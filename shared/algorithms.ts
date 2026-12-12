@@ -1,6 +1,6 @@
 import { localDate, parseLocalDate, shiftDate } from './dates';
 import { calculateGoals, calculateTdee, calculateTargetsForTdee } from './nutrition';
-import type { Goals, Macros, Profile, WeightLog, Streak } from './types';
+import type { FoodLog, Goals, Macros, Profile, WeightLog, Streak } from './types';
 
 export { calculateBmr, calculateTdee, calculateTdeeBreakdown, calculateGoals, calculateHybridBMR, calculateDailyTargets, type TdeeBreakdown } from './nutrition';
 
@@ -112,21 +112,80 @@ export function calculateAdaptiveTdee(input: AdaptiveTdeeInput): AdaptiveTdeeRes
     suggestedGoals: calculateTargetsForTdee(profile, tdee) };
 }
 
-/** Today may still be pending: yesterday's active chain remains current until midnight. */
-export function calculateStreak(loggedDates: readonly string[], asOfDate = localDate()): Streak {
+/**
+ * Streak rules, shown in the app:
+ * A day counts only when food was actually logged on that same local
+ * calendar day. Backfilling an older diary date still counts for nutrition,
+ * but it never creates or extends a streak. Today may still be pending, so
+ * yesterday's chain remains current until midnight. Every 5 real streak
+ * days earns 1 freeze, up to 3 saved. A freeze is auto used for one missed
+ * day and protects the chain without adding a fake logging day.
+ */
+export function calculateStreak(
+  logged: readonly (string | Pick<FoodLog, 'date' | 'createdAt'>)[],
+  asOfDate = localDate(),
+): Streak {
   dayNumber(asOfDate);
-  const dates = [...new Set(loggedDates.filter(date => {
-    try { dayNumber(date); return date <= asOfDate; } catch { return false; }
+  const realDates = [...new Set(logged.flatMap(entry => {
+    const date = typeof entry === 'string' ? entry : entry.date;
+    try {
+      dayNumber(date);
+      if (date > asOfDate) return [];
+      if (typeof entry !== 'string') {
+        const created = new Date(entry.createdAt);
+        if (!Number.isFinite(created.getTime()) || localDate(created) !== date) return [];
+      }
+      return [date];
+    } catch { return []; }
   }))].sort();
-  let longest = 0, chain = 0, previous: string | undefined;
-  for (const date of dates) {
-    chain = previous && dayNumber(date) - dayNumber(previous) === 1 ? chain + 1 : 1;
-    longest = Math.max(longest, chain); previous = date;
+
+  let chain = 0;
+  let longest = 0;
+  let freezes = 0;
+  let freezesUsed = 0;
+  const protectedDates: string[] = [];
+  const earnedMilestones = new Set<number>();
+  let previous: string | undefined;
+
+  const applyMissedDays = (from: string, to: string) => {
+    for (let cursor = from; cursor <= to; cursor = shiftDate(cursor, 1)) {
+      if (chain > 0 && freezes > 0) {
+        freezes--;
+        freezesUsed++;
+        protectedDates.push(cursor);
+      } else {
+        chain = 0;
+        earnedMilestones.clear();
+        break;
+      }
+    }
+  };
+
+  for (const date of realDates) {
+    if (previous && dayNumber(date) - dayNumber(previous) > 1) {
+      applyMissedDays(shiftDate(previous, 1), shiftDate(date, -1));
+    }
+    chain++;
+    longest = Math.max(longest, chain);
+    if (chain % 5 === 0 && !earnedMilestones.has(chain)) {
+      earnedMilestones.add(chain);
+      freezes = Math.min(3, freezes + 1);
+    }
+    previous = date;
   }
-  let cursor = dates.includes(asOfDate) ? asOfDate : shiftDate(asOfDate, -1);
-  const set = new Set(dates); let current = 0;
-  while (set.has(cursor)) { current++; cursor = shiftDate(cursor, -1); }
-  return { current, longest };
+
+  if (previous && previous < shiftDate(asOfDate, -1)) {
+    applyMissedDays(shiftDate(previous, 1), shiftDate(asOfDate, -1));
+  }
+
+  return {
+    current: chain,
+    longest,
+    freezes,
+    freezesUsed,
+    nextFreezeIn: chain % 5 === 0 ? 5 : 5 - (chain % 5),
+    protectedDates,
+  };
 }
 
 /**

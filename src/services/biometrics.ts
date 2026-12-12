@@ -10,7 +10,7 @@ export interface BiometricResult {
  * Gracefully returns success on web or when the native module is unavailable in Expo Go.
  */
 export async function authenticateWithBiometrics(
-  promptMessage = 'Unlock Reshape'
+  promptMessage = 'Unlock Oakawol Calorie Tracker'
 ): Promise<BiometricResult> {
   if (Platform.OS === 'web') {
     return { success: true };

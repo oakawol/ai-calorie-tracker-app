@@ -65,6 +65,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [healthSyncMessage, setHealthSyncMessage] = useState<string | null>(null);
   const coachPending = useRef(false);
+  const healthSyncing = useRef(false);
+  const [foregroundTick, setForegroundTick] = useState(0);
   const revision = useRef(0);
   const persistQueue = useRef(Promise.resolve());
   const mutationQueue = useRef<Promise<unknown>>(Promise.resolve());
@@ -113,7 +115,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       authSubscription = subscription;
     }
     const listener = AppState.addEventListener('change', state => {
-      if (state === 'active') setToday(localDate());
+      if (state === 'active') { setToday(localDate()); setForegroundTick(tick => tick + 1); }
       if (!supabase || Platform.OS === 'web') return;
       if (state === 'active') supabase.auth.startAutoRefresh(); else supabase.auth.stopAutoRefresh();
     });
@@ -147,7 +149,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     const now = localDate();
     const oldTotal = sumMacros(before.logs.filter(log => log.date === date));
     const newTotal = sumMacros(next.logs.filter(log => log.date === date));
-    const extended = calculateStreak(next.logs.map(log => log.date), now).current > calculateStreak(before.logs.map(log => log.date), now).current;
+    const extended = calculateStreak(next.logs, now).current > calculateStreak(before.logs, now).current;
     const reached = date === now && ((oldTotal.calories < next.goals.calories && newTotal.calories >= next.goals.calories) || (oldTotal.protein < next.goals.protein && newTotal.protein >= next.goals.protein));
     void hapticFoodUploaded().then(() => { if (extended || reached) return hapticGoalCelebration(); }).catch(() => {});
   }
@@ -187,6 +189,37 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   // A failed network attempt is retried when diary data changes or the app reopens.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, today, data]);
+  async function syncHealthInternal(manual = true): Promise<void> {
+    if (healthSyncing.current) return;
+    const owner = userRef.current?.id; const turn = revision.current;
+    const status = await getHealthStatus(owner).catch(() => null);
+    if (!status?.available || !status.enabled) {
+      if (manual) throw new Error(status?.message ?? 'Apple Health is unavailable.');
+      return;
+    }
+    healthSyncing.current = true;
+    setHealthSyncMessage('Syncing Apple Health…');
+    try {
+      await flushHealthDeletes(owner);
+      const imported = await readHealthWeights(90, owner);
+      if (turn !== revision.current) return;
+      const fresh = imported.filter(entry => !dataRef.current.weights.some(weight => weight.date === entry.date));
+      if (fresh.length) await mutate(current => ({ ...current, weights: [...current.weights, ...fresh.filter(entry => !current.weights.some(weight => weight.date === entry.date))].sort((a,b) => a.date.localeCompare(b.date)) }), async account => { for (const entry of fresh) await saveWeight(account, entry); });
+      const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - 90); const first = localDate(cutoff);
+      for (const log of dataRef.current.logs.filter(entry => entry.date >= first)) { if (turn !== revision.current) return; await writeMealToHealth(log, owner); }
+      for (const weight of dataRef.current.weights.filter(entry => entry.date >= first)) { if (turn !== revision.current) return; await writeWeightToHealth(weight, owner); }
+      if (turn === revision.current) setHealthSyncMessage('Health sync finished automatically. Apple controls which health data is shared; missing readings can mean no data or restricted access.');
+    } catch (err) {
+      if (turn === revision.current) setHealthSyncMessage(err instanceof Error ? err.message : 'Apple Health sync could not finish. Try again.');
+      if (manual) throw err;
+    } finally { healthSyncing.current = false; }
+  }
+  useEffect(() => {
+    if (!ready || !dataRef.current.profile.onboardingCompleted) return;
+    void syncHealthInternal(false);
+  // Runs on first ready load and every foreground return.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, foregroundTick, user?.id]);
   const value: NutritionContext = { ...data, ready, user, configured: isSupabaseConfigured, selectedDate,
     healthSyncMessage, runWeeklyCoach,
     async addWater(amountMl, date = selectedDate) {
@@ -200,24 +233,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       const result = await mutate(current => ({ ...current, waterLogs: current.waterLogs.filter(entry => entry.id !== entryId) }), owner => removeWater(owner, entryId));
       if (result) void hapticRingTick();
     },
-    async syncHealth() {
-      const owner = userRef.current?.id; const turn = revision.current;
-      setHealthSyncMessage('Syncing Apple Health…');
-      try {
-        const status = await getHealthStatus(owner);
-        if (!status.available || !status.enabled) throw new Error(status.message);
-        await flushHealthDeletes(owner);
-        const imported = await readHealthWeights(90, owner);
-        if (turn !== revision.current) return;
-        const fresh = imported.filter(entry => !dataRef.current.weights.some(weight => weight.date === entry.date));
-        if (fresh.length) await mutate(current => ({ ...current, weights: [...current.weights, ...fresh.filter(entry => !current.weights.some(weight => weight.date === entry.date))].sort((a,b) => a.date.localeCompare(b.date)) }), async account => { for (const entry of fresh) await saveWeight(account, entry); });
-        const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - 90); const first = localDate(cutoff);
-        for (const log of dataRef.current.logs.filter(entry => entry.date >= first)) { if (turn !== revision.current) return; await writeMealToHealth(log, owner); }
-        for (const weight of dataRef.current.weights.filter(entry => entry.date >= first)) { if (turn !== revision.current) return; await writeWeightToHealth(weight, owner); }
-        if (turn === revision.current) setHealthSyncMessage('Sync finished. Apple controls which health data is shared; missing readings can mean no data or restricted access.');
-      } catch (err) { if (turn === revision.current) setHealthSyncMessage(err instanceof Error ? err.message : 'Apple Health sync could not finish. Try again.'); throw err; }
-    },
-    recentFoods: data.foodHistory, frequentFoods: frequentFoods(data.foodHistory), streak: calculateStreak(data.logs.map(log => log.date), today),
+    async syncHealth() { await syncHealthInternal(true); },
+    recentFoods: data.foodHistory, frequentFoods: frequentFoods(data.foodHistory), streak: calculateStreak(data.logs, today),
     setSelectedDate: date => { parseLocalDate(date); setSelectedDate(date); }, syncStatus, error, dismissError: () => setError(null),
     async addFood(food, meal, date = selectedDate) {
       parseLocalDate(date);

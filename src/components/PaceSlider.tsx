@@ -97,7 +97,7 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
         <Text style={{ color: '#FFB59F', fontSize: 15, fontWeight: '800' }}>Fast pace check</Text>
       </View>
       <Text style={{ color: colors.text, fontSize: 13, lineHeight: 20 }}>{warning}</Text>
-      <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 18 }}>This is general guidance, not medical advice. Talk to a clinician first if you have a medical condition, are pregnant, take medicines affected by weight change, or feel unwell. Reshape will also cap your calorie adjustment for safety.</Text>
+      <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 18 }}>This is general guidance, not medical advice. Talk to a clinician first if you have a medical condition, are pregnant, take medicines affected by weight change, or feel unwell. Oakawol Calorie Tracker will also cap your calorie adjustment for safety.</Text>
       <View
         accessible
         accessibilityRole="checkbox"

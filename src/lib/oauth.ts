@@ -16,7 +16,7 @@ export async function finishGoogleSignIn(callbackUrl: string): Promise<void> {
 export async function signInWithGoogle(): Promise<void> {
   if (!supabase) throw new Error('Connect Supabase to sign in.');
   if (Platform.OS !== 'web' && Constants.executionEnvironment === ExecutionEnvironment.StoreClient) {
-    throw new Error('Google sign-in needs a Reshape development or production build. Email sign-in works in Expo Go.');
+    throw new Error('Google sign-in needs an Oakawol Calorie Tracker development or production build. Email sign-in works in Expo Go.');
   }
   const redirectTo = Platform.OS === 'web' ? `${window.location.origin}/auth/callback` : 'reshape://auth/callback';
   const { data, error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo, skipBrowserRedirect: true } });

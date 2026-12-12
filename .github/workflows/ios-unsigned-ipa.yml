@@ -40,14 +40,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/Payload"
           cp -R "$APP" "$RUNNER_TEMP/Payload/"
           cd "$RUNNER_TEMP"
-          zip -qry Reshape-unsigned.ipa Payload
-          shasum -a 256 Reshape-unsigned.ipa > Reshape-unsigned.ipa.sha256
-          ls -lh Reshape-unsigned.ipa
+          zip -qry Oakawol-Calorie-Tracker-unsigned.ipa Payload
+          shasum -a 256 Oakawol-Calorie-Tracker-unsigned.ipa > Oakawol-Calorie-Tracker-unsigned.ipa.sha256
+          ls -lh Oakawol-Calorie-Tracker-unsigned.ipa
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Payload/*.app/Info.plist
       - uses: actions/upload-artifact@v4
         with:
-          name: Reshape-unsigned-ipa
+          name: Oakawol-Calorie-Tracker-unsigned-ipa
           path: |
-            ${{ runner.temp }}/Reshape-unsigned.ipa
-            ${{ runner.temp }}/Reshape-unsigned.ipa.sha256
+            ${{ runner.temp }}/Oakawol-Calorie-Tracker-unsigned.ipa
+            ${{ runner.temp }}/Oakawol-Calorie-Tracker-unsigned.ipa.sha256
           retention-days: 30

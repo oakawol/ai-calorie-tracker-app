@@ -1,4 +1,4 @@
-# Reshape
+# Oakawol Calorie Tracker
 
 A dark, mobile-first nutrition tracker built with Expo SDK 55, React Native, Expo Router, and strict TypeScript. Runs on iOS, Android, and the web.
 

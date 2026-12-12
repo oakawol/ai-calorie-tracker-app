@@ -97,7 +97,7 @@ export default function ReshapeBuddy({ mood, streak, spriteId, onPress }: Reshap
   return (
     <Card style={{ paddingVertical: 14 }}>
       <Pressable
-        accessibilityLabel="Tap Reshape Buddy"
+        accessibilityLabel="Tap your companion"
         onPress={handleTap}
         style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}
       >

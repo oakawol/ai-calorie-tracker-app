@@ -54,7 +54,7 @@ export async function askCompanion(question: string, ctx: CompanionContext): Pro
     const { mode, apiKey } = await getScannerCredentials();
     if (mode === 'byok' && apiKey) {
       const prompt = [
-        'You are a cozy, cute Stardew Valley-style nutrition companion inside the Reshape app.',
+        'You are a cozy, cute Stardew Valley-style nutrition companion inside the Oakawol Calorie Tracker app.',
         `Context: remainingCalories=${Math.round(ctx.remainingCalories)}, remainingProtein=${Math.round(ctx.remainingProtein)}g, streak=${ctx.streak}d, mealsLogged=${ctx.mealsCount}.`,
         'Reply in 2-3 warm, encouraging sentences with practical Indian or whole-food tips if asked.',
         `User: ${trimmed}`,

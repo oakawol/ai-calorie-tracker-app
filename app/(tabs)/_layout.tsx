@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Redirect, Slot, router, usePathname } from 'expo-router';
 import { ActivityIndicator, Animated, PanResponder, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowUpRight, ChartNoAxesCombined, CircleUserRound, Cloud, Flame, LayoutDashboard, ScanLine, Sparkles, X } from 'lucide-react-native';
+import { ArrowUpRight, ChartNoAxesCombined, CircleUserRound, LayoutDashboard, ScanLine, Sparkles, X } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { hapticRingTick, hapticTabSelect } from '../../src/utils/haptics';
@@ -68,7 +68,7 @@ export default function TabLayout() {
   });
   return <View style={{ flex: 1, flexDirection: desktop ? 'row' : 'column', backgroundColor: colors.bg }}>
     {desktop && <View style={styles.sidebar}>
-      <View style={styles.brand}><View style={styles.mark}><View style={styles.markInner} /></View><Text style={styles.brandText}>reshape<Text style={{ color: '#FF6B4A' }}>.</Text></Text></View>
+      <View style={styles.brand}><View style={styles.mark}><View style={styles.markInner} /></View><Text style={[styles.brandText,{fontSize:21,lineHeight:25}]}>Oakawol<Text style={{ color: '#FF6B4A' }}> Calorie Tracker</Text></Text></View>
       <Text style={styles.tagline}>NUTRITION, IN BALANCE.</Text>
       <View style={{ gap: 8, marginTop: 42 }}>{navigation}</View>
       <View style={{ flex: 1 }} />
@@ -76,9 +76,8 @@ export default function TabLayout() {
       <Pressable accessibilityLabel="Open profile" onPress={() => router.navigate('/profile')} style={styles.profile}><View style={styles.avatar}><Text style={{ color: '#F0C1AF', fontWeight: '600', fontSize: 12 }}>{n.profile.displayName.slice(0, 2).toUpperCase()}</Text></View><View style={{ flex: 1, gap: 4 }}><Text style={{ color: '#E7E7EE', fontSize: 12, fontWeight: '600' }}>{n.user ? n.profile.displayName : 'Your personal space'}</Text><Text style={{ color: '#7F7F8D', fontSize: 10 }}>{n.user ? 'Your account' : 'Local sample diary'}</Text></View><CircleUserRound size={16} color="#7F7F8D" /></Pressable>
     </View>}
     <View style={{ flex: 1, minWidth: 0, paddingTop: desktop ? 0 : insets.top }}>
-      <View style={[styles.topbar, !desktop && { paddingHorizontal: 20, height: 58 }]}>
-        {desktop ? <Text style={{ color: colors.muted, fontSize: 12 }}>My workspace <Text style={{ color: colors.muted }}>  /  </Text><Text style={{ color: colors.text }}>{current.label}</Text></Text> : <Text style={{ color: colors.text, fontWeight: '700', letterSpacing: -.8, fontSize: 24 }}>reshape<Text style={{ color: colors.coral }}>.</Text></Text>}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 17 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><View style={{ width: 5, height: 5, borderRadius: 5, backgroundColor: n.syncStatus === 'error' ? '#FF6B4A' : '#4ADE80' }} /><Text style={{ color: '#8F8F9E', fontSize: 10 }}>{n.syncStatus === 'local' ? 'On your device' : n.syncStatus === 'syncing' ? 'Syncing…' : n.syncStatus === 'error' ? 'Sync unavailable' : 'All changes synced'}</Text></View><View style={styles.topIcon}>{n.user ? <Cloud size={16} color="#AAAAB6" /> : <Flame size={16} color="#FF6B4A" />}</View></View>
+      <View style={[styles.topbar, !desktop && { paddingHorizontal: 20, height: 58, justifyContent: 'center' }]}>
+        {desktop ? <Text style={{ color: colors.muted, fontSize: 12 }}>My workspace <Text style={{ color: colors.muted }}>  /  </Text><Text style={{ color: colors.text }}>{current.label}</Text></Text> : <Text accessibilityRole="header" style={{ color: colors.text, fontWeight: '700', letterSpacing: -.5, fontSize: 18, textAlign: 'center' }}>Oakawol<Text style={{ color: colors.coral }}> Calorie Tracker</Text></Text>}
       </View>
       {n.error && <View style={{ backgroundColor: '#341C1B', padding: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}><Text style={{ flex: 1, color: '#FFC3B5', fontSize: 12 }}>{n.error}</Text><Pressable accessibilityLabel="Dismiss error" onPress={n.dismissError}><X size={17} color="#FFC3B5" /></Pressable></View>}
       <View style={{ flex: 1, width: '100%', maxWidth: 1320, alignSelf: 'center', minHeight: 0 }}>

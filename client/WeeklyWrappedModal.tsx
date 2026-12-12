@@ -29,7 +29,7 @@ export default function WeeklyWrappedModal({
   const handleShare = async () => {
     void hapticGoalCelebration();
     await Share.share({
-      message: `🔥 ${streakDays}-day Reshape streak! Logged ${mealsLogged} meals this week, averaging ${Math.round(avgProteinG)}g protein/day (${deltaLabel} weight trend).`,
+      message: `🔥 ${streakDays}-day Oakawol Calorie Tracker streak! Logged ${mealsLogged} meals this week, averaging ${Math.round(avgProteinG)}g protein/day (${deltaLabel} weight trend).`,
     });
   };
 

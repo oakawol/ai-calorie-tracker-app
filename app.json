@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Reshape",
+    "name": "Oakawol Calorie Tracker",
     "slug": "reshape-nutrition",
     "scheme": "reshape",
     "version": "1.0.0",
@@ -18,7 +18,7 @@
     "web": {
       "bundler": "metro",
       "output": "single",
-      "name": "Reshape — Nutrition, in balance.",
+      "name": "Oakawol Calorie Tracker — Nutrition, in balance.",
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
@@ -28,8 +28,8 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow Reshape to scan food barcodes and meal photos.",
-          "microphonePermission": "Allow Reshape to record spoken meal descriptions when you tap Record.",
+          "cameraPermission": "Allow Oakawol Calorie Tracker to scan food barcodes and meal photos.",
+          "microphonePermission": "Allow Oakawol Calorie Tracker to record spoken meal descriptions when you tap Record.",
           "recordAudioAndroid": false
         }
       ],
@@ -37,7 +37,7 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow Reshape to record spoken meal descriptions when you tap Record.",
+          "microphonePermission": "Allow Oakawol Calorie Tracker to record spoken meal descriptions when you tap Record.",
           "enableBackgroundPlayback": false,
           "enableBackgroundRecording": false
         }
@@ -46,8 +46,8 @@
       [
         "@kingstinct/react-native-healthkit",
         {
-          "NSHealthShareUsageDescription": "Allow Reshape to read steps, active energy, and weight from Apple Health.",
-          "NSHealthUpdateUsageDescription": "Allow Reshape to save logged nutrition and weight to Apple Health.",
+          "NSHealthShareUsageDescription": "Allow Oakawol Calorie Tracker to read steps, active energy, weight, sleep, and workouts from Apple Health.",
+          "NSHealthUpdateUsageDescription": "Allow Oakawol Calorie Tracker to save logged nutrition and weight to Apple Health.",
           "background": false
         }
       ],

@@ -10,7 +10,7 @@ export interface Food {
 export interface FoodLog extends Food { date: string; meal: MealType; createdAt: string }
 export interface FoodHistoryEntry extends Food { lastLoggedAt: string; logCount: number }
 export interface SavedFood { id: string; name: string; foods: Food[]; meal: MealType; createdAt: string; updatedAt: string }
-export interface Streak { current: number; longest: number }
+export interface Streak { current: number; longest: number; freezes: number; freezesUsed: number; nextFreezeIn: number; protectedDates: string[] }
 export interface WeightLog { id: string; date: string; weight: number; note?: string }
 export interface WaterLog { id: string; date: string; amountMl: number; createdAt: string }
 export interface CoachCheckin {
