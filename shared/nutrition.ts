@@ -11,14 +11,57 @@ function assertProfile(profile: Profile): void {
   if (!['male', 'female'].includes(profile.sex) || !['lose', 'maintain', 'gain'].includes(profile.goal)) throw new RangeError('Choose a valid calculation sex and goal.');
   if (profile.bodyFatPct !== undefined && (!Number.isFinite(profile.bodyFatPct) || profile.bodyFatPct < 5 || profile.bodyFatPct > 60)) throw new RangeError('Body fat must be between 5 and 60 percent, or left blank.');
   if (profile.weeklyRateKg !== undefined && (!Number.isFinite(profile.weeklyRateKg) || profile.weeklyRateKg < 0 || profile.weeklyRateKg > 1 || (profile.goal !== 'maintain' && profile.weeklyRateKg === 0))) throw new RangeError('Choose a weekly rate greater than 0 and up to 1 kg, or 0 for maintenance.');
+  if (profile.dailyStepsGoal !== undefined && (!Number.isFinite(profile.dailyStepsGoal) || profile.dailyStepsGoal < 0 || profile.dailyStepsGoal > 30000)) throw new RangeError('Daily steps must be between 0 and 30,000.');
 }
 /** Mifflin–St Jeor estimate in kcal/day, using kg and cm. */
 export function calculateBmr(profile: Profile): number {
   assertProfile(profile);
   return Math.round(10 * profile.weight + 6.25 * profile.height - 5 * profile.age + (profile.sex === 'male' ? 5 : -161));
 }
+export interface TdeeBreakdown {
+  bmr: number;
+  tef: number;
+  steps: number;
+  neatAndExercise: number;
+  maintenance: number;
+  dailySteps: number;
+  baselineSteps: number;
+}
+
+const BASELINE_STEPS: Record<Profile['activity'], number> = {
+  1.2: 4000,
+  1.375: 6000,
+  1.55: 8000,
+  1.725: 10000,
+  1.9: 12000,
+};
+
+/**
+ * Transparent maintenance estimate with no double counting.
+ * The activity multiplier already assumes a baseline step count for that
+ * activity level. Only steps above or below that baseline adjust TDEE.
+ * TEF is estimated at 10 percent of maintenance. The remaining activity
+ * calories are shown as NEAT and exercise, so every part sums to TDEE.
+ */
+export function calculateTdeeBreakdown(profile: Profile): TdeeBreakdown {
+  assertProfile(profile);
+  const bmr = calculateHybridBMR(profile);
+  const baselineSteps = BASELINE_STEPS[profile.activity];
+  const dailySteps = Math.round(profile.dailyStepsGoal ?? baselineSteps);
+  const stepKcal = (steps: number) => steps * profile.weight * 0.0005;
+  const steps = Math.round(stepKcal(dailySteps));
+  const activityTdee = bmr * profile.activity + stepKcal(dailySteps - baselineSteps);
+  // Keep NEAT and exercise nonnegative even for a sedentary profile with a
+  // very high step goal. TEF remains 10 percent of the final maintenance.
+  const minimumTdee = (bmr + steps) / 0.9;
+  const maintenance = Math.round(Math.max(activityTdee, minimumTdee));
+  const tef = Math.round(maintenance * 0.1);
+  const neatAndExercise = Math.max(0, maintenance - bmr - tef - steps);
+  return { bmr, tef, steps, neatAndExercise, maintenance, dailySteps, baselineSteps };
+}
+
 export function calculateTdee(profile: Profile): number {
-  return Math.round(calculateHybridBMR(profile) * profile.activity);
+  return calculateTdeeBreakdown(profile).maintenance;
 }
 /** Katch–McArdle uses estimated lean mass; an omitted body-fat value uses Mifflin. */
 export function calculateHybridBMR(profile: Profile): number {

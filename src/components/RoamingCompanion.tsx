@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Text, View, useWindowDimensions } from 'react-native';
-import PixelAvatar from '../../client/PixelAvatar';
+import PixelAvatar, { type PixelSpriteId } from '../../client/PixelAvatar';
 import { firstNameFrom } from '../../shared/name';
 import { companionLine, type CompanionFocus } from '../../shared/companion';
 import { hapticRingTick } from '../utils/haptics';
 
 const SPOTS: Record<CompanionFocus, { x: number; y: number }> = {
-  none: { x: 0.02, y: 0.13 },
+  none: { x: 0.02, y: 0.78 },
   target: { x: 0.68, y: 0.39 },
   pace: { x: 0.02, y: 0.47 },
   name: { x: 0.5, y: 0.27 },
@@ -16,12 +16,13 @@ const SPOTS: Record<CompanionFocus, { x: number; y: number }> = {
   bodyFat: { x: 0.62, y: 0.42 },
 };
 
-export function RoamingCompanion({ step, focus, name, rate, goal }: {
+export function RoamingCompanion({ step, focus, name, rate, goal, spriteId }: {
   step: number;
   focus: CompanionFocus;
   name: string;
   rate: number;
   goal: string;
+  spriteId?: PixelSpriteId;
 }) {
   const { width, height } = useWindowDimensions();
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -77,7 +78,7 @@ export function RoamingCompanion({ step, focus, name, rate, goal }: {
       transform: [...position.getTranslateTransform(), { translateY: bob }],
     }}
   >
-    <View pointerEvents="none"><PixelAvatar seed={firstName || 'reshape buddy'} size={52} /></View>
+    <View pointerEvents="none"><PixelAvatar spriteId={spriteId} seed={firstName || 'reshape buddy'} size={52} /></View>
     <View pointerEvents="none" style={{ flex: 1, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2, borderRadius: 14, paddingHorizontal: 11, paddingVertical: 9, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.28, shadowRadius: 7, elevation: 7 }}>
       <Text style={{ color: '#4A2E18', fontSize: 12, lineHeight: 16, fontWeight: '800' }}>{line}</Text>
     </View>

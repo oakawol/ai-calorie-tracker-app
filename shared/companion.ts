@@ -1,8 +1,9 @@
 import { firstNameFrom } from './name';
+import { pickCompanionLine } from './companionLines';
 
 export type CompanionFocus = 'none' | 'target' | 'pace' | 'name' | 'age' | 'height' | 'weight' | 'bodyFat';
 
-export function companionLine(step: number, focus: CompanionFocus, name: string, rate: number, goal: string): string {
+export function companionLine(step: number, focus: CompanionFocus, name: string, rate: number, goal: string, seen: readonly string[] = [], random: () => number = Math.random): string {
   const firstName = firstNameFrom(name);
   if (focus === 'name' && firstName.length >= 2) return `Cool name, ${firstName}! 🌻`;
   if (focus === 'name') return 'Type your name, I am listening.';
@@ -12,13 +13,7 @@ export function companionLine(step: number, focus: CompanionFocus, name: string,
   if (focus === 'height') return 'Centimetres, nice and simple.';
   if (focus === 'weight') return 'No judgement here, only planning.';
   if (focus === 'bodyFat') return 'Optional. Skip it if unsure.';
-  return [
-    'Pick your cozy quest. No rush!',
-    goal === 'maintain' ? 'Stay in your rhythm.' : 'Choose a pace you can enjoy.',
-    firstName.length >= 2 ? `Nice to meet you, ${firstName}.` : 'Tell me a little about you.',
-    'How much shall we wander daily?',
-    'Optional. Skip anytime.',
-    'Ta da! Your cozy plan is ready!',
-  ][step] ?? 'I am right here with you.';
+  if (step === 2 && firstName.length >= 2) return `Nice to meet you, ${firstName}.`;
+  return pickCompanionLine('onboarding', seen, random).line;
 }
 

@@ -6,22 +6,30 @@ import PixelAvatar, { PIXEL_SPRITES, pickDefaultSprite, type PixelSpriteId } fro
 import { C, Card, s } from './ui';
 
 const STORAGE_KEY = 'reshape.pixel_sprite';
+const listeners = new Set<(id: PixelSpriteId) => void>();
 
 export function useUserPixelSprite(seed: string) {
   const [spriteId, setSpriteId] = useState<PixelSpriteId>(() => pickDefaultSprite(seed));
 
   useEffect(() => {
+    const listener = (id: PixelSpriteId) => setSpriteId(id);
+    listeners.add(listener);
     void AsyncStorage.getItem(STORAGE_KEY).then((saved) => {
       if (saved && PIXEL_SPRITES.some((p) => p.id === saved)) {
         setSpriteId(saved as PixelSpriteId);
       } else {
-        setSpriteId(pickDefaultSprite(seed));
+        const chosen = pickDefaultSprite(seed);
+        setSpriteId(chosen);
+        listeners.forEach(listener => listener(chosen));
+        void AsyncStorage.setItem(STORAGE_KEY, chosen).catch(() => undefined);
       }
     });
+    return () => { listeners.delete(listener); };
   }, [seed]);
 
   const chooseSprite = async (id: PixelSpriteId) => {
     setSpriteId(id);
+    listeners.forEach(listener => listener(id));
     await AsyncStorage.setItem(STORAGE_KEY, id);
     void hapticGoalCelebration();
   };

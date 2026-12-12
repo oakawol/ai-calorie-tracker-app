@@ -4,7 +4,7 @@ import { Send, Sparkles, X } from 'lucide-react-native';
 import { askCompanion, getCompanionTimeState, type CompanionContext } from '../src/services/companionAI';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
-import PixelAvatar from './PixelAvatar';
+import PixelAvatar, { type PixelSpriteId } from './PixelAvatar';
 import { Card, s } from './ui';
 
 interface ChatMsg {
@@ -23,10 +23,11 @@ interface CompanionChatModalProps {
   visible: boolean;
   onClose: () => void;
   seed: string;
+  spriteId?: PixelSpriteId;
   context: CompanionContext;
 }
 
-export default function CompanionChatModal({ visible, onClose, seed, context }: CompanionChatModalProps) {
+export default function CompanionChatModal({ visible, onClose, seed, spriteId, context }: CompanionChatModalProps) {
   const { colors } = useAppTheme();
   const timeInfo = getCompanionTimeState();
   const [messages, setMessages] = useState<ChatMsg[]>([
@@ -69,7 +70,7 @@ export default function CompanionChatModal({ visible, onClose, seed, context }: 
         >
           <View style={[s.row, { justifyContent: 'space-between' }]}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <PixelAvatar seed={seed} size={42} />
+              <PixelAvatar spriteId={spriteId} seed={seed} size={42} />
               <View>
                 <Text style={{ color: colors.text, fontSize: 16, fontWeight: '700' }}>
                   Cozy Nutrition Buddy

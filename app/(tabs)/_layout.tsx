@@ -1,11 +1,11 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Redirect, Slot, router, usePathname } from 'expo-router';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Animated, PanResponder, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowUpRight, ChartNoAxesCombined, CircleUserRound, Cloud, Flame, LayoutDashboard, ScanLine, Sparkles, X } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
-import { hapticTabSelect } from '../../src/utils/haptics';
+import { hapticRingTick, hapticTabSelect } from '../../src/utils/haptics';
 const TABS = [
   { path: '/', label: 'Home', icon: LayoutDashboard },
   { path: '/log', label: 'Scan', icon: ScanLine },
@@ -15,11 +15,52 @@ const TABS = [
 export default function TabLayout() {
   const { width } = useWindowDimensions(); const desktop = width >= 900;
   const insets = useSafeAreaInsets(); const pathname = usePathname(); const n = useNutrition(); const { colors } = useAppTheme();
+  const activeIndex = Math.max(0, TABS.findIndex(tab => tab.path === pathname));
+  const [barWidth, setBarWidth] = useState(0);
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+  const pillX = useRef(new Animated.Value(0)).current;
+  const draggingRef = useRef(false);
+  const previewRef = useRef(activeIndex);
+  const tabWidth = barWidth > 12 ? (barWidth - 12) / TABS.length : 0;
+  useEffect(() => {
+    if (!tabWidth || draggingRef.current) return;
+    previewRef.current = activeIndex;
+    Animated.spring(pillX, { toValue: activeIndex * tabWidth, damping: 18, stiffness: 220, mass: 0.8, useNativeDriver: true }).start();
+  }, [activeIndex, pillX, tabWidth]);
+  const movePill = (locationX: number) => {
+    if (!tabWidth) return;
+    const x = Math.max(0, Math.min((TABS.length - 1) * tabWidth, locationX - 6 - tabWidth / 2));
+    pillX.setValue(x);
+    const index = Math.max(0, Math.min(TABS.length - 1, Math.round(x / tabWidth)));
+    if (index !== previewRef.current) {
+      previewRef.current = index;
+      setPreviewIndex(index);
+      void hapticRingTick();
+    }
+  };
+  const finishPill = (navigate: boolean) => {
+    draggingRef.current = false;
+    const index = previewRef.current;
+    if (tabWidth) Animated.spring(pillX, { toValue: index * tabWidth, damping: 16, stiffness: 260, mass: 0.75, useNativeDriver: true }).start();
+    setPreviewIndex(null);
+    if (navigate) {
+      void hapticTabSelect();
+      router.navigate(TABS[index]!.path);
+    }
+  };
+  const pillPan = PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_event, gesture) => Math.abs(gesture.dx) > 7 && Math.abs(gesture.dx) > Math.abs(gesture.dy),
+    onPanResponderGrant: event => { draggingRef.current = true; setPreviewIndex(previewRef.current); movePill(event.nativeEvent.locationX); },
+    onPanResponderMove: event => movePill(event.nativeEvent.locationX),
+    onPanResponderRelease: () => finishPill(true),
+    onPanResponderTerminate: () => finishPill(false),
+    onPanResponderTerminationRequest: () => false,
+  });
   if (n.ready && !n.profile.onboardingCompleted && n.syncStatus !== 'error') return <Redirect href="/onboarding" />;
   const current = TABS.find(tab => tab.path === pathname) ?? TABS[0];
-  const navigation = TABS.map(tab => { const active = pathname === tab.path; const Icon = tab.icon;
+  const navigation = TABS.map((tab, index) => { const active = desktop ? pathname === tab.path : (previewIndex ?? activeIndex) === index; const Icon = tab.icon;
     return <Pressable key={tab.path} accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={tab.label} onPress={() => { if (!active) void hapticTabSelect(); router.navigate(tab.path); }}
-      style={[styles.navItem, desktop ? styles.desktopNav : styles.mobileNav, active && desktop && { backgroundColor: '#FF6B4A13' }, active && !desktop && styles.mobileNavActive]}>
+      style={[styles.navItem, desktop ? styles.desktopNav : styles.mobileNav, active && desktop && { backgroundColor: '#FF6B4A13' }, false]}>
       {active && desktop && <View style={styles.navIndicator} />}
       <Icon color={active ? colors.coral : colors.muted} size={desktop ? 19 : 20} strokeWidth={active ? 2.2 : 1.7} />
       <Text style={{ color: active ? colors.coral : colors.muted, fontSize: desktop ? 13 : 10, fontWeight: active ? '700' : '500' }}>{tab.label}</Text>
@@ -43,7 +84,10 @@ export default function TabLayout() {
       <View style={{ flex: 1, width: '100%', maxWidth: 1320, alignSelf: 'center', minHeight: 0 }}>
         {n.ready ? <Slot /> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 15 }}><ActivityIndicator color="#FF6B4A" /><Text style={{ color: '#92929E', fontSize: 13 }}>Getting your diary ready…</Text></View>}
       </View>
-      {!desktop && <View style={[styles.mobileBar, { bottom: Math.max(12, insets.bottom), backgroundColor: colors.card, borderColor: colors.line }]}>{navigation}</View>}
+      {!desktop && <View {...pillPan.panHandlers} accessibilityLabel="Tab bar. Hold and slide to change tabs." onLayout={event => setBarWidth(event.nativeEvent.layout.width)} style={[styles.mobileBar, { bottom: Math.max(12, insets.bottom), backgroundColor: colors.card, borderColor: colors.line }]}>
+        {tabWidth > 0 && <Animated.View pointerEvents="none" style={[styles.mobilePill, { width: tabWidth, transform: [{ translateX: pillX }] }]} />}
+        {navigation}
+      </View>}
     </View>
   </View>;
 }
@@ -56,8 +100,8 @@ const styles = StyleSheet.create({
   tagline: { color: '#696975', letterSpacing: 1.5, fontSize: 7.5, marginTop: 11, marginLeft: 36 },
   navItem: { flexDirection: 'row', alignItems: 'center', gap: 13 },
   desktopNav: { padding: 14, borderRadius: 9, marginHorizontal: -5 },
-  mobileNav: { flex: 1, flexDirection: 'column', gap: 4, paddingVertical: 8, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
-  mobileNavActive: { backgroundColor: 'rgba(255, 107, 74, 0.16)', borderWidth: 1, borderColor: 'rgba(255, 107, 74, 0.28)' },
+  mobileNav: { zIndex: 1, flex: 1, flexDirection: 'column', gap: 4, paddingVertical: 8, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
+  mobilePill: { position: 'absolute', left: 6, top: 6, bottom: 6, borderRadius: 24, backgroundColor: 'rgba(255, 107, 74, 0.16)', borderWidth: 1, borderColor: 'rgba(255, 107, 74, 0.28)' },
   navIndicator: { position: 'absolute', left: 0, width: 3, height: 16, borderRadius: 3, backgroundColor: '#FF6B4A' },
   sidebarNote: { backgroundColor: '#17151B', borderColor: '#FFFFFF08', borderWidth: 1, borderRadius: 13, padding: 16, marginTop: 30, marginBottom: 27 },
   profile: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingTop: 21, borderTopWidth: 1, borderColor: '#FFFFFF09' },

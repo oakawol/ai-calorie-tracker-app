@@ -2,7 +2,7 @@ import { localDate, parseLocalDate, shiftDate } from './dates';
 import { calculateGoals, calculateTdee, calculateTargetsForTdee } from './nutrition';
 import type { Goals, Macros, Profile, WeightLog, Streak } from './types';
 
-export { calculateBmr, calculateTdee, calculateGoals, calculateHybridBMR, calculateDailyTargets } from './nutrition';
+export { calculateBmr, calculateTdee, calculateTdeeBreakdown, calculateGoals, calculateHybridBMR, calculateDailyTargets, type TdeeBreakdown } from './nutrition';
 
 export interface WeightTrendPoint { date: string; weight: number; trend: number }
 export interface DailyIntake { date: string; calories: number; complete: boolean }
