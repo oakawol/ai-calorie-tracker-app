@@ -10,6 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { hapticTabSelect } from '../src/utils/haptics';
+import { getCompanionTimeState } from '../src/services/companionAI';
 import { C, Card } from './ui';
 
 export type BuddyMood = 'sleepy' | 'happy' | 'flexing' | 'hydrated' | 'festive';
@@ -17,6 +18,7 @@ export type BuddyMood = 'sleepy' | 'happy' | 'flexing' | 'hydrated' | 'festive';
 interface ReshapeBuddyProps {
   mood: BuddyMood;
   streak: number;
+  onPress?: () => void;
 }
 
 const MOOD_COPY: Record<BuddyMood, { color: string; line: string; badge: string }> = {
@@ -47,10 +49,12 @@ const MOOD_COPY: Record<BuddyMood, { color: string; line: string; badge: string 
   },
 };
 
-export default function ReshapeBuddy({ mood, streak }: ReshapeBuddyProps) {
+export default function ReshapeBuddy({ mood, streak, onPress }: ReshapeBuddyProps) {
   const floatY = useSharedValue(0);
   const scale = useSharedValue(1);
   const [taps, setTaps] = useState(0);
+  const timeInfo = getCompanionTimeState();
+  const effectiveMood: BuddyMood = timeInfo.state === 'sleepy' && mood !== 'festive' ? 'sleepy' : mood;
 
   useEffect(() => {
     floatY.value = withRepeat(
@@ -67,7 +71,7 @@ export default function ReshapeBuddy({ mood, streak }: ReshapeBuddyProps) {
     transform: [{ translateY: floatY.value }, { scale: scale.value }],
   }));
 
-  const info = MOOD_COPY[mood];
+  const info = MOOD_COPY[effectiveMood];
 
   const handleTap = () => {
     void hapticTabSelect();
@@ -76,6 +80,7 @@ export default function ReshapeBuddy({ mood, streak }: ReshapeBuddyProps) {
       withSpring(1.14, { damping: 8, stiffness: 260 }),
       withSpring(1, { damping: 12, stiffness: 200 })
     );
+    onPress?.();
   };
 
   return (
@@ -88,7 +93,7 @@ export default function ReshapeBuddy({ mood, streak }: ReshapeBuddyProps) {
         <Animated.View style={animStyle}>
           <Svg width={56} height={56} viewBox="0 0 56 56">
             <Circle cx={28} cy={28} r={24} fill={`${info.color}22`} stroke={info.color} strokeWidth={2.5} />
-            {mood === 'sleepy' ? (
+            {effectiveMood === 'sleepy' ? (
               <>
                 <Path d="M18 25 Q21 28 24 25" stroke={C.text} strokeWidth={2.2} strokeLinecap="round" fill="none" />
                 <Path d="M32 25 Q35 28 38 25" stroke={C.text} strokeWidth={2.2} strokeLinecap="round" fill="none" />
@@ -118,9 +123,14 @@ export default function ReshapeBuddy({ mood, streak }: ReshapeBuddyProps) {
             {streak > 0 && (
               <Text style={{ color: C.muted, fontSize: 12 }}>· 🔥 {streak}d</Text>
             )}
+            <Text style={{ color: C.muted, fontSize: 11 }}>· Tap to chat 💬</Text>
           </View>
           <Text style={{ color: C.text, fontSize: 14, fontWeight: '500' }}>
-            {taps > 0 && taps % 3 === 0 ? 'Hehe, that tickles! Keep logging!' : info.line}
+            {timeInfo.state === 'sleepy'
+              ? timeInfo.greeting
+              : taps > 0 && taps % 3 === 0
+                ? 'Hehe, that tickles! Keep logging!'
+                : info.line}
           </Text>
         </View>
       </Pressable>

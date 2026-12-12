@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, ArrowUpRight, ShieldCheck } from 'lucide-react-native';
 import { useNutrition } from '../src/store';
 import { signInWithGoogle } from '../src/lib/oauth';
-import { hapticTabSelect } from '../src/utils/haptics';
+import { hapticButtonPress, hapticDelete, hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 import { Button, C, Card, Page, s } from '../client/ui';
 
 export default function AuthScreen() {
@@ -23,8 +23,10 @@ export default function AuthScreen() {
   const submit = async (google = false) => {
     if (busy || !n.ready || !n.configured) return;
     if (!google && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || password.length < 6)) {
+      void hapticDelete();
       setMessage('Enter a valid email and a password with at least 6 characters.'); return;
     }
+    void hapticButtonPress();
     setBusy(true); setMessage('');
     try {
       if (google) await signInWithGoogle();
@@ -32,8 +34,9 @@ export default function AuthScreen() {
         const confirmation = await n.signUp(email, password);
         if (confirmation) setMessage(confirmation);
       } else await n.signIn(email, password);
+      void hapticGoalCelebration();
       // Wait for the auth observer to finish switching account data before navigation.
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'Sign-in could not finish. Please try again.'); }
+    } catch (error) { void hapticDelete(); setMessage(error instanceof Error ? error.message : 'Sign-in could not finish. Please try again.'); }
     finally { setBusy(false); }
   };
   return <KeyboardAvoidingView style={{flex: 1, backgroundColor: C.bg, paddingTop: insets.top}} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><Page><View style={{width: '100%', maxWidth: 480, alignSelf: 'center', gap: 24, paddingTop: 12}}>

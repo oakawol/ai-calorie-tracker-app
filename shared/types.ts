@@ -48,7 +48,7 @@ export interface IndianFood {
 export interface Profile {
   displayName: string; age: number; height: number; weight: number; targetWeight: number;
   sex: 'male' | 'female'; activity: ActivityLevel; goal: 'lose' | 'maintain' | 'gain';
-  bodyFatPct?: number; weeklyRateKg?: number; onboardingCompleted?: boolean;
+  bodyFatPct?: number; weeklyRateKg?: number; dailyStepsGoal?: number; onboardingCompleted?: boolean;
 }
 export interface ScannerEstimate {
   food_name: string; serving_description: string; estimated_calories: number;

@@ -1,10 +1,135 @@
 import React from 'react';
-import {View,Text,Pressable,TextInput,StyleSheet,ScrollView,useWindowDimensions,type ViewStyle} from 'react-native';
-export const C={bg:'#0A0A0F',card:'rgba(22, 22, 30, 0.84)',line:'rgba(255,255,255,0.11)',text:'#F6F5F8',muted:'#90909E',coral:'#FF6B4A',green:'#4ADE80',blue:'#60A5FA',yellow:'#FBBF24'};
-export const s=StyleSheet.create({page:{padding:32,paddingTop:34,gap:24,paddingBottom:124},eyebrow:{fontSize:10,fontWeight:'700',letterSpacing:2,color:C.muted},title:{fontSize:34,fontWeight:'700',letterSpacing:-1.3,color:C.text},sub:{color:C.muted,fontSize:13,lineHeight:21},card:{backgroundColor:C.card,borderWidth:1,borderColor:C.line,borderRadius:24,padding:24,gap:16,shadowColor:'#000',shadowOffset:{width:0,height:10},shadowOpacity:0.28,shadowRadius:20,elevation:8},row:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:12},label:{fontSize:16,fontWeight:'600',color:C.text},input:{backgroundColor:'#0F0F16',color:C.text,borderWidth:1,borderColor:'#292932',borderRadius:12,padding:14,fontSize:14},button:{backgroundColor:C.coral,borderRadius:12,paddingVertical:13,paddingHorizontal:20,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:8},buttonText:{color:'#15100F',fontWeight:'700',fontSize:13},pill:{paddingHorizontal:13,paddingVertical:9,borderRadius:10,backgroundColor:'#202029'},pillText:{color:C.muted,fontSize:12,fontWeight:'600'},error:{color:'#FF967D',fontSize:13,lineHeight:20}});
-export function Page({children}:{children:React.ReactNode}){const {width}=useWindowDimensions();return <ScrollView contentContainerStyle={[s.page,width<700&&{padding:20,paddingTop:25,paddingBottom:124}]}>{children}</ScrollView>}
-export function Card({children,style}:{children:React.ReactNode,style?:ViewStyle}){return <View style={[s.card,style]}>{children}</View>}
-export function Button({title,onPress,secondary=false,disabled=false}:{title:string,onPress:()=>void,secondary?:boolean,disabled?:boolean}){return <Pressable accessibilityRole="button" accessibilityLabel={title} disabled={disabled} onPress={onPress} style={[s.button,secondary&&{backgroundColor:'#25252E'},disabled&&{opacity:.5}]}><Text style={[s.buttonText,secondary&&{color:C.text}]}>{title}</Text></Pressable>}
-export function Heading({eyebrow,title,subtitle,action}:{eyebrow:string,title:string,subtitle:string,action?:React.ReactNode}){return <View style={[s.row,{alignItems:'flex-start',flexWrap:'wrap'}]}><View style={{gap:8}}><Text style={s.eyebrow}>{eyebrow}</Text><Text style={s.title}>{title}</Text><Text style={s.sub}>{subtitle}</Text></View>{action}</View>}
-export function Field({label,value,onChange,keyboard=false}:{label:string,value:string,onChange:(v:string)=>void,keyboard?:boolean}){return <View style={{gap:8,flexGrow:1}}><Text style={[s.sub,{fontSize:12}]}>{label}</Text><TextInput accessibilityLabel={label} value={value} onChangeText={onChange} keyboardType={keyboard?'decimal-pad':'default'} style={s.input} placeholderTextColor={C.muted}/></View>}
-export function Progress({value,color}:{value:number,color:string}){return <View style={{height:6,backgroundColor:'#282831',borderRadius:8,overflow:'hidden'}}><View style={{height:6,width:(Math.min(100,Math.max(0,value*100))+'%') as any,backgroundColor:color,borderRadius:8}}/></View>}
+import { View, Text, Pressable, TextInput, StyleSheet, ScrollView, useWindowDimensions, type ViewStyle } from 'react-native';
+import { useAppTheme } from '../src/theme/ThemeContext';
+
+export const C = {
+  bg: '#141118',
+  card: 'rgba(31, 26, 36, 0.90)',
+  line: 'rgba(245, 184, 65, 0.22)',
+  text: '#FFF8EC',
+  muted: '#B8A89A',
+  coral: '#F5B841',
+  green: '#6EE7B7',
+  blue: '#7DD3FC',
+  yellow: '#FBBF24',
+};
+
+export const s = StyleSheet.create({
+  page: { padding: 32, paddingTop: 34, gap: 24, paddingBottom: 124 },
+  eyebrow: { fontSize: 10, fontWeight: '700', letterSpacing: 2, color: C.muted },
+  title: { fontSize: 34, fontWeight: '700', letterSpacing: -1.3, color: C.text },
+  sub: { color: C.muted, fontSize: 13, lineHeight: 21 },
+  card: {
+    backgroundColor: C.card,
+    borderWidth: 1,
+    borderColor: C.line,
+    borderRadius: 24,
+    padding: 24,
+    gap: 16,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.28,
+    shadowRadius: 20,
+    elevation: 8,
+  },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  label: { fontSize: 16, fontWeight: '600', color: C.text },
+  input: { backgroundColor: '#0F0F16', color: C.text, borderWidth: 1, borderColor: '#292932', borderRadius: 12, padding: 14, fontSize: 14 },
+  button: { backgroundColor: C.coral, borderRadius: 12, paddingVertical: 13, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  buttonText: { color: '#15100F', fontWeight: '700', fontSize: 13 },
+  pill: { paddingHorizontal: 13, paddingVertical: 9, borderRadius: 10, backgroundColor: '#202029' },
+  pillText: { color: C.muted, fontSize: 12, fontWeight: '600' },
+  error: { color: '#FF967D', fontSize: 13, lineHeight: 20 },
+});
+
+export function Page({ children }: { children: React.ReactNode }) {
+  const { width } = useWindowDimensions();
+  const { colors } = useAppTheme();
+  return (
+    <ScrollView
+      style={{ backgroundColor: colors.bg }}
+      contentContainerStyle={[s.page, width < 700 && { padding: 20, paddingTop: 25, paddingBottom: 124 }]}
+    >
+      {children}
+    </ScrollView>
+  );
+}
+
+export function Card({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
+  const { colors, mode } = useAppTheme();
+  return (
+    <View
+      style={[
+        s.card,
+        {
+          backgroundColor: colors.card,
+          borderColor: colors.line,
+          borderWidth: mode === 'stardew_dark' ? 1.5 : 1,
+          borderRadius: mode === 'stardew_dark' ? 18 : 24,
+        },
+        style,
+      ]}
+    >
+      {children}
+    </View>
+  );
+}
+
+export function Button({ title, onPress, secondary = false, disabled = false }: { title: string; onPress: () => void; secondary?: boolean; disabled?: boolean }) {
+  const { colors } = useAppTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      disabled={disabled}
+      onPress={onPress}
+      style={[
+        s.button,
+        { backgroundColor: secondary ? colors.cardInner : colors.coral },
+        disabled && { opacity: 0.5 },
+      ]}
+    >
+      <Text style={[s.buttonText, { color: secondary ? colors.text : '#15100F' }]}>{title}</Text>
+    </Pressable>
+  );
+}
+
+export function Heading({ eyebrow, title, subtitle, action }: { eyebrow: string; title: string; subtitle: string; action?: React.ReactNode }) {
+  const { colors } = useAppTheme();
+  return (
+    <View style={[s.row, { alignItems: 'flex-start', flexWrap: 'wrap' }]}>
+      <View style={{ gap: 8 }}>
+        <Text style={[s.eyebrow, { color: colors.muted }]}>{eyebrow}</Text>
+        <Text style={[s.title, { color: colors.text }]}>{title}</Text>
+        <Text style={[s.sub, { color: colors.muted }]}>{subtitle}</Text>
+      </View>
+      {action}
+    </View>
+  );
+}
+
+export function Field({ label, value, onChange, keyboard = false }: { label: string; value: string; onChange: (v: string) => void; keyboard?: boolean }) {
+  const { colors } = useAppTheme();
+  return (
+    <View style={{ gap: 8, flexGrow: 1 }}>
+      <Text style={[s.sub, { fontSize: 12, color: colors.muted }]}>{label}</Text>
+      <TextInput
+        accessibilityLabel={label}
+        value={value}
+        onChangeText={onChange}
+        keyboardType={keyboard ? 'decimal-pad' : 'default'}
+        style={[s.input, { backgroundColor: colors.cardInner, color: colors.text, borderColor: colors.line }]}
+        placeholderTextColor={colors.muted}
+      />
+    </View>
+  );
+}
+
+export function Progress({ value, color }: { value: number; color: string }) {
+  const { colors } = useAppTheme();
+  return (
+    <View style={{ height: 6, backgroundColor: colors.cardInner, borderRadius: 8, overflow: 'hidden' }}>
+      <View style={{ height: 6, width: (Math.min(100, Math.max(0, value * 100)) + '%') as `${number}%`, backgroundColor: color, borderRadius: 8 }} />
+    </View>
+  );
+}

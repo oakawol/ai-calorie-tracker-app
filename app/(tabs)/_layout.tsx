@@ -4,6 +4,7 @@ import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, useWindowDime
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowUpRight, ChartNoAxesCombined, CircleUserRound, Cloud, Flame, LayoutDashboard, ScanLine, Sparkles, X } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
+import { useAppTheme } from '../../src/theme/ThemeContext';
 import { hapticTabSelect } from '../../src/utils/haptics';
 const TABS = [
   { path: '/', label: 'Home', icon: LayoutDashboard },
@@ -13,18 +14,18 @@ const TABS = [
 ] as const;
 export default function TabLayout() {
   const { width } = useWindowDimensions(); const desktop = width >= 900;
-  const insets = useSafeAreaInsets(); const pathname = usePathname(); const n = useNutrition();
+  const insets = useSafeAreaInsets(); const pathname = usePathname(); const n = useNutrition(); const { colors } = useAppTheme();
   if (n.ready && !n.profile.onboardingCompleted && n.syncStatus !== 'error') return <Redirect href="/onboarding" />;
   const current = TABS.find(tab => tab.path === pathname) ?? TABS[0];
   const navigation = TABS.map(tab => { const active = pathname === tab.path; const Icon = tab.icon;
     return <Pressable key={tab.path} accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={tab.label} onPress={() => { if (!active) void hapticTabSelect(); router.navigate(tab.path); }}
       style={[styles.navItem, desktop ? styles.desktopNav : styles.mobileNav, active && desktop && { backgroundColor: '#FF6B4A13' }, active && !desktop && styles.mobileNavActive]}>
       {active && desktop && <View style={styles.navIndicator} />}
-      <Icon color={active ? '#FF6B4A' : '#858592'} size={desktop ? 19 : 20} strokeWidth={active ? 2.2 : 1.7} />
-      <Text style={{ color: active ? '#FF6B4A' : '#9A9AA8', fontSize: desktop ? 13 : 10, fontWeight: active ? '700' : '500' }}>{tab.label}</Text>
+      <Icon color={active ? colors.coral : colors.muted} size={desktop ? 19 : 20} strokeWidth={active ? 2.2 : 1.7} />
+      <Text style={{ color: active ? colors.coral : colors.muted, fontSize: desktop ? 13 : 10, fontWeight: active ? '700' : '500' }}>{tab.label}</Text>
     </Pressable>;
   });
-  return <View style={{ flex: 1, flexDirection: desktop ? 'row' : 'column', backgroundColor: '#0A0A0F' }}>
+  return <View style={{ flex: 1, flexDirection: desktop ? 'row' : 'column', backgroundColor: colors.bg }}>
     {desktop && <View style={styles.sidebar}>
       <View style={styles.brand}><View style={styles.mark}><View style={styles.markInner} /></View><Text style={styles.brandText}>reshape<Text style={{ color: '#FF6B4A' }}>.</Text></Text></View>
       <Text style={styles.tagline}>NUTRITION, IN BALANCE.</Text>
@@ -35,14 +36,14 @@ export default function TabLayout() {
     </View>}
     <View style={{ flex: 1, minWidth: 0, paddingTop: desktop ? 0 : insets.top }}>
       <View style={[styles.topbar, !desktop && { paddingHorizontal: 20, height: 58 }]}>
-        {desktop ? <Text style={{ color: '#737380', fontSize: 12 }}>My workspace <Text style={{ color: '#494953' }}>  /  </Text><Text style={{ color: '#D9D9E0' }}>{current.label}</Text></Text> : <Text style={{ color: '#F6F5F8', fontWeight: '700', letterSpacing: -.8, fontSize: 24 }}>reshape<Text style={{ color: '#FF6B4A' }}>.</Text></Text>}
+        {desktop ? <Text style={{ color: colors.muted, fontSize: 12 }}>My workspace <Text style={{ color: colors.muted }}>  /  </Text><Text style={{ color: colors.text }}>{current.label}</Text></Text> : <Text style={{ color: colors.text, fontWeight: '700', letterSpacing: -.8, fontSize: 24 }}>reshape<Text style={{ color: colors.coral }}>.</Text></Text>}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 17 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><View style={{ width: 5, height: 5, borderRadius: 5, backgroundColor: n.syncStatus === 'error' ? '#FF6B4A' : '#4ADE80' }} /><Text style={{ color: '#8F8F9E', fontSize: 10 }}>{n.syncStatus === 'local' ? 'On your device' : n.syncStatus === 'syncing' ? 'Syncing…' : n.syncStatus === 'error' ? 'Sync unavailable' : 'All changes synced'}</Text></View><View style={styles.topIcon}>{n.user ? <Cloud size={16} color="#AAAAB6" /> : <Flame size={16} color="#FF6B4A" />}</View></View>
       </View>
       {n.error && <View style={{ backgroundColor: '#341C1B', padding: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}><Text style={{ flex: 1, color: '#FFC3B5', fontSize: 12 }}>{n.error}</Text><Pressable accessibilityLabel="Dismiss error" onPress={n.dismissError}><X size={17} color="#FFC3B5" /></Pressable></View>}
       <View style={{ flex: 1, width: '100%', maxWidth: 1320, alignSelf: 'center', minHeight: 0 }}>
         {n.ready ? <Slot /> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 15 }}><ActivityIndicator color="#FF6B4A" /><Text style={{ color: '#92929E', fontSize: 13 }}>Getting your diary ready…</Text></View>}
       </View>
-      {!desktop && <View style={[styles.mobileBar, { bottom: Math.max(12, insets.bottom) }]}>{navigation}</View>}
+      {!desktop && <View style={[styles.mobileBar, { bottom: Math.max(12, insets.bottom), backgroundColor: colors.card, borderColor: colors.line }]}>{navigation}</View>}
     </View>
   </View>;
 }
