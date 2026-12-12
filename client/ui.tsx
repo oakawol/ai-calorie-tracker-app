@@ -108,7 +108,7 @@ export function Heading({ eyebrow, title, subtitle, action }: { eyebrow: string;
   );
 }
 
-export function Field({ label, value, onChange, keyboard = false }: { label: string; value: string; onChange: (v: string) => void; keyboard?: boolean }) {
+export function Field({ label, value, onChange, keyboard = false, onFocus, onBlur }: { label: string; value: string; onChange: (v: string) => void; keyboard?: boolean; onFocus?: () => void; onBlur?: () => void }) {
   const { colors } = useAppTheme();
   return (
     <View style={{ gap: 8, flexGrow: 1 }}>
@@ -117,6 +117,8 @@ export function Field({ label, value, onChange, keyboard = false }: { label: str
         accessibilityLabel={label}
         value={value}
         onChangeText={onChange}
+        onFocus={onFocus}
+        onBlur={onBlur}
         keyboardType={keyboard ? 'decimal-pad' : 'default'}
         style={[s.input, { backgroundColor: colors.cardInner, color: colors.text, borderColor: colors.line }]}
         placeholderTextColor={colors.muted}

@@ -68,3 +68,11 @@ export async function hapticButtonPress(): Promise<void> {
   if (performingPattern || !active()) return;
   await safely(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Soft));
 }
+
+let lastWheelTick = -Infinity;
+/** Strong detent for Apple style picker wheels. */
+export async function hapticWheelTick(): Promise<void> {
+  if (performingPattern || Date.now() - lastWheelTick < 35 || !active()) return;
+  lastWheelTick = Date.now();
+  await safely(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium));
+}
