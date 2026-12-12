@@ -1,0 +1,77 @@
+import { localDate, weekDates } from './dates';
+import type { FoodLog, Goals, Macros, Profile, WeeklySummary } from './types';
+export const ZERO_MACROS: Readonly<Macros> = Object.freeze({ calories: 0, protein: 0, carbs: 0, fat: 0 });
+function assertProfile(profile: Profile): void {
+  if (![profile.age, profile.height, profile.weight, profile.targetWeight, profile.activity].every(Number.isFinite) ||
+      profile.age < 18 || profile.age > 100 || profile.height < 100 || profile.height > 250 ||
+      profile.weight < 30 || profile.weight > 400 || profile.targetWeight < 30 || profile.targetWeight > 400 ||
+      ![1.2, 1.375, 1.55, 1.725, 1.9].includes(profile.activity)) {
+    throw new RangeError('Enter a valid adult age (18–100), height (100–250 cm), and weight (30–400 kg).');
+  }
+  if (!['male', 'female'].includes(profile.sex) || !['lose', 'maintain', 'gain'].includes(profile.goal)) throw new RangeError('Choose a valid calculation sex and goal.');
+  if (profile.bodyFatPct !== undefined && (!Number.isFinite(profile.bodyFatPct) || profile.bodyFatPct < 5 || profile.bodyFatPct > 60)) throw new RangeError('Body fat must be between 5 and 60 percent, or left blank.');
+  if (profile.weeklyRateKg !== undefined && (!Number.isFinite(profile.weeklyRateKg) || profile.weeklyRateKg < 0 || profile.weeklyRateKg > 1 || (profile.goal !== 'maintain' && profile.weeklyRateKg === 0))) throw new RangeError('Choose a weekly rate greater than 0 and up to 1 kg, or 0 for maintenance.');
+}
+/** Mifflin–St Jeor estimate in kcal/day, using kg and cm. */
+export function calculateBmr(profile: Profile): number {
+  assertProfile(profile);
+  return Math.round(10 * profile.weight + 6.25 * profile.height - 5 * profile.age + (profile.sex === 'male' ? 5 : -161));
+}
+export function calculateTdee(profile: Profile): number {
+  return Math.round(calculateHybridBMR(profile) * profile.activity);
+}
+/** Katch–McArdle uses estimated lean mass; an omitted body-fat value uses Mifflin. */
+export function calculateHybridBMR(profile: Profile): number {
+  assertProfile(profile);
+  return profile.bodyFatPct === undefined ? calculateBmr(profile) : Math.round(370 + 21.6 * profile.weight * (1 - profile.bodyFatPct / 100));
+}
+/** Moderate goal adjustment, protein 1.8 g/kg, 30% fat, remaining carbohydrate. */
+export function calculateGoals(profile: Profile): Goals {
+  return calculateTargetsForTdee(profile, calculateTdee(profile));
+}
+/** Shared target allocation for baseline and reviewable adaptive maintenance estimates. */
+export function calculateTargetsForTdee(profile: Profile, tdee: number): Goals {
+  assertProfile(profile);
+  if (!Number.isFinite(tdee) || tdee <= 0) throw new RangeError('Maintenance calories must be positive.');
+  // 7700 kcal/kg is a planning approximation, not a predicted long-term weight trajectory.
+  const requested = profile.weeklyRateKg === undefined ? (profile.goal === 'lose' ? 350 : 250) : profile.weeklyRateKg * 7700 / 7;
+  const adjustment = profile.goal === 'lose' ? -Math.min(requested, tdee * 0.25) : profile.goal === 'gain' ? Math.min(requested, tdee * 0.15) : 0;
+  const calories = Math.max(profile.sex === 'male' ? 1500 : 1200, Math.round((tdee + adjustment) / 10) * 10);
+  return calculateMacrosForCalories(profile, calories);
+}
+/** Allocate a supplied calorie budget without applying the goal offset again. */
+export function calculateMacrosForCalories(profile: Profile, calories: number): Goals {
+  assertProfile(profile);
+  if (!Number.isFinite(calories) || calories <= 0 || calories > 10000) throw new RangeError('Calories must be positive and no greater than 10,000.');
+  const protein = Math.round(Math.min(profile.weight * 1.8, calories * 0.4 / 4));
+  const fat = Math.round(calories * 0.3 / 9);
+  return { calories, protein, carbs: Math.max(0, Math.round((calories - protein * 4 - fat * 9) / 4)), fat };
+}
+export function calculateDailyTargets(profile: Profile): Goals { return calculateGoals(profile); }
+export function sumMacros(items: readonly { macros: Macros }[]): Macros {
+  return items.reduce<Macros>((total, { macros }) => ({
+    calories: total.calories + macros.calories, protein: total.protein + macros.protein,
+    carbs: total.carbs + macros.carbs, fat: total.fat + macros.fat,
+  }), { ...ZERO_MACROS });
+}
+export function scaleMacros(macros: Macros, multiplier: number): Macros {
+  if (!Number.isFinite(multiplier) || multiplier <= 0) throw new RangeError('Serving multiplier must be positive.');
+  return { calories: Math.round(macros.calories * multiplier), protein: Math.round(macros.protein * multiplier * 10) / 10,
+    carbs: Math.round(macros.carbs * multiplier * 10) / 10, fat: Math.round(macros.fat * multiplier * 10) / 10 };
+}
+function adherence(actual: number, goal: number): number {
+  return goal > 0 ? Math.round(Math.max(0, 1 - Math.abs(actual - goal) / goal) * 100) : 0;
+}
+/** Averages and adherence include logged days only; missing days stay visibly empty. */
+export function calculateWeeklySummary(logs: readonly FoodLog[], goals: Goals, endDate: string = localDate()): WeeklySummary {
+  const days = weekDates(endDate).map(date => {
+    const entries = logs.filter(log => log.date === date); const macros = sumMacros(entries);
+    return { date, macros, logged: entries.length > 0, adherence: entries.length ? adherence(macros.calories, goals.calories) : 0 };
+  });
+  const logged = days.filter(day => day.logged); const totals = sumMacros(logged); const count = logged.length;
+  const average: Macros = { calories: count ? Math.round(totals.calories / count) : 0, protein: count ? Math.round(totals.protein / count) : 0,
+    carbs: count ? Math.round(totals.carbs / count) : 0, fat: count ? Math.round(totals.fat / count) : 0 };
+  return { days, loggedDays: count, average, adherence: count ? Math.round(logged.reduce((sum, day) => sum + day.adherence, 0) / count) : 0,
+    proteinAdherence: count ? adherence(average.protein, goals.protein) : 0,
+    carbsAdherence: count ? adherence(average.carbs, goals.carbs) : 0, fatAdherence: count ? adherence(average.fat, goals.fat) : 0 };
+}

@@ -1,70 +1,83 @@
-import { SymbolView } from 'expo-symbols';
-import { Link, Tabs } from 'expo-router';
-import { Platform, Pressable } from 'react-native';
-
-import Colors from '@/constants/Colors';
-import { useColorScheme } from '@/components/useColorScheme';
-import { useClientOnlyValue } from '@/components/useClientOnlyValue';
-
+import React from 'react';
+import { Redirect, Slot, router, usePathname } from 'expo-router';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ArrowUpRight, ChartNoAxesCombined, CircleUserRound, Cloud, Flame, LayoutDashboard, ScanLine, Sparkles, X } from 'lucide-react-native';
+import { useNutrition } from '../../src/store';
+import { hapticTabSelect } from '../../src/utils/haptics';
+const TABS = [
+  { path: '/', label: 'Home', icon: LayoutDashboard },
+  { path: '/log', label: 'Scan', icon: ScanLine },
+  { path: '/progress', label: 'History', icon: ChartNoAxesCombined },
+  { path: '/profile', label: 'Profile', icon: CircleUserRound },
+] as const;
 export default function TabLayout() {
-  const colorScheme = useColorScheme();
-
-  return (
-    <Tabs
-      screenOptions={{
-        tabBarActiveTintColor: Colors[colorScheme].tint,
-        // Disable the static render of the header on web
-        // to prevent a hydration error in React Navigation v6.
-        headerShown: useClientOnlyValue(false, true),
-      }}>
-      <Tabs.Screen
-        name="index"
-        options={{
-          title: 'Tab One',
-          tabBarIcon: ({ color }) => (
-            <SymbolView
-              name={{
-                ios: 'chevron.left.forwardslash.chevron.right',
-                android: 'code',
-                web: 'code',
-              }}
-              tintColor={color}
-              size={28}
-            />
-          ),
-          headerRight: () => (
-            <Link href="/modal" asChild>
-              <Pressable style={{ marginRight: 15 }}>
-                {({ pressed }) => (
-                  <SymbolView
-                    name={{ ios: 'info.circle', android: 'info', web: 'info' }}
-                    size={25}
-                    tintColor={Colors[colorScheme].text}
-                    style={{ opacity: pressed ? 0.5 : 1 }}
-                  />
-                )}
-              </Pressable>
-            </Link>
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="two"
-        options={{
-          title: 'Tab Two',
-          tabBarIcon: ({ color }) => (
-            <SymbolView
-              name={{
-                ios: 'chevron.left.forwardslash.chevron.right',
-                android: 'code',
-                web: 'code',
-              }}
-              tintColor={color}
-              size={28}
-            />
-          ),
-        }}
-      />
-    </Tabs>
-  );
+  const { width } = useWindowDimensions(); const desktop = width >= 900;
+  const insets = useSafeAreaInsets(); const pathname = usePathname(); const n = useNutrition();
+  if (n.ready && !n.profile.onboardingCompleted && n.syncStatus !== 'error') return <Redirect href="/onboarding" />;
+  const current = TABS.find(tab => tab.path === pathname) ?? TABS[0];
+  const navigation = TABS.map(tab => { const active = pathname === tab.path; const Icon = tab.icon;
+    return <Pressable key={tab.path} accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={tab.label} onPress={() => { if (!active) void hapticTabSelect(); router.navigate(tab.path); }}
+      style={[styles.navItem, desktop ? styles.desktopNav : styles.mobileNav, active && desktop && { backgroundColor: '#FF6B4A13' }, active && !desktop && styles.mobileNavActive]}>
+      {active && desktop && <View style={styles.navIndicator} />}
+      <Icon color={active ? '#FF6B4A' : '#858592'} size={desktop ? 19 : 20} strokeWidth={active ? 2.2 : 1.7} />
+      <Text style={{ color: active ? '#FF6B4A' : '#9A9AA8', fontSize: desktop ? 13 : 10, fontWeight: active ? '700' : '500' }}>{tab.label}</Text>
+    </Pressable>;
+  });
+  return <View style={{ flex: 1, flexDirection: desktop ? 'row' : 'column', backgroundColor: '#0A0A0F' }}>
+    {desktop && <View style={styles.sidebar}>
+      <View style={styles.brand}><View style={styles.mark}><View style={styles.markInner} /></View><Text style={styles.brandText}>reshape<Text style={{ color: '#FF6B4A' }}>.</Text></Text></View>
+      <Text style={styles.tagline}>NUTRITION, IN BALANCE.</Text>
+      <View style={{ gap: 8, marginTop: 42 }}>{navigation}</View>
+      <View style={{ flex: 1 }} />
+      <View style={styles.sidebarNote}><Sparkles color="#FF6B4A" size={18} /><Text style={{ color: '#ECEBF0', fontSize: 13, fontWeight: '600', marginTop: 10 }}>A little better, every day.</Text><Text style={{ color: '#858592', fontSize: 11, lineHeight: 19, marginTop: 7 }}>Build habits that feel as good as your progress looks.</Text><Pressable onPress={() => router.navigate('/progress')} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 15 }}><Text style={{ color: '#FF6B4A', fontSize: 11, fontWeight: '600' }}>See your progress</Text><ArrowUpRight color="#FF6B4A" size={13} /></Pressable></View>
+      <Pressable accessibilityLabel="Open profile" onPress={() => router.navigate('/profile')} style={styles.profile}><View style={styles.avatar}><Text style={{ color: '#F0C1AF', fontWeight: '600', fontSize: 12 }}>{n.profile.displayName.slice(0, 2).toUpperCase()}</Text></View><View style={{ flex: 1, gap: 4 }}><Text style={{ color: '#E7E7EE', fontSize: 12, fontWeight: '600' }}>{n.user ? n.profile.displayName : 'Your personal space'}</Text><Text style={{ color: '#7F7F8D', fontSize: 10 }}>{n.user ? 'Your account' : 'Local sample diary'}</Text></View><CircleUserRound size={16} color="#7F7F8D" /></Pressable>
+    </View>}
+    <View style={{ flex: 1, minWidth: 0, paddingTop: desktop ? 0 : insets.top }}>
+      <View style={[styles.topbar, !desktop && { paddingHorizontal: 20, height: 58 }]}>
+        {desktop ? <Text style={{ color: '#737380', fontSize: 12 }}>My workspace <Text style={{ color: '#494953' }}>  /  </Text><Text style={{ color: '#D9D9E0' }}>{current.label}</Text></Text> : <Text style={{ color: '#F6F5F8', fontWeight: '700', letterSpacing: -.8, fontSize: 24 }}>reshape<Text style={{ color: '#FF6B4A' }}>.</Text></Text>}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 17 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><View style={{ width: 5, height: 5, borderRadius: 5, backgroundColor: n.syncStatus === 'error' ? '#FF6B4A' : '#4ADE80' }} /><Text style={{ color: '#8F8F9E', fontSize: 10 }}>{n.syncStatus === 'local' ? 'On your device' : n.syncStatus === 'syncing' ? 'Syncing…' : n.syncStatus === 'error' ? 'Sync unavailable' : 'All changes synced'}</Text></View><View style={styles.topIcon}>{n.user ? <Cloud size={16} color="#AAAAB6" /> : <Flame size={16} color="#FF6B4A" />}</View></View>
+      </View>
+      {n.error && <View style={{ backgroundColor: '#341C1B', padding: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}><Text style={{ flex: 1, color: '#FFC3B5', fontSize: 12 }}>{n.error}</Text><Pressable accessibilityLabel="Dismiss error" onPress={n.dismissError}><X size={17} color="#FFC3B5" /></Pressable></View>}
+      <View style={{ flex: 1, width: '100%', maxWidth: 1320, alignSelf: 'center', minHeight: 0 }}>
+        {n.ready ? <Slot /> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 15 }}><ActivityIndicator color="#FF6B4A" /><Text style={{ color: '#92929E', fontSize: 13 }}>Getting your diary ready…</Text></View>}
+      </View>
+      {!desktop && <View style={[styles.mobileBar, { bottom: Math.max(12, insets.bottom) }]}>{navigation}</View>}
+    </View>
+  </View>;
 }
+const styles = StyleSheet.create({
+  sidebar: { width: 228, backgroundColor: '#0F0F15', borderRightWidth: 1, borderColor: '#FFFFFF09', padding: 23, paddingTop: 35 },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  brandText: { color: '#F7F5F7', fontSize: 30, letterSpacing: -1.5, fontWeight: '700' },
+  mark: { width: 26, height: 31, borderWidth: 5, borderColor: '#FF6B4A', borderRadius: 15, transform: [{ rotate: '30deg' }], alignItems: 'center', justifyContent: 'center' },
+  markInner: { width: 5, height: 12, backgroundColor: '#0F0F15', position: 'absolute', top: -5, right: -5 },
+  tagline: { color: '#696975', letterSpacing: 1.5, fontSize: 7.5, marginTop: 11, marginLeft: 36 },
+  navItem: { flexDirection: 'row', alignItems: 'center', gap: 13 },
+  desktopNav: { padding: 14, borderRadius: 9, marginHorizontal: -5 },
+  mobileNav: { flex: 1, flexDirection: 'column', gap: 4, paddingVertical: 8, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
+  mobileNavActive: { backgroundColor: 'rgba(255, 107, 74, 0.16)', borderWidth: 1, borderColor: 'rgba(255, 107, 74, 0.28)' },
+  navIndicator: { position: 'absolute', left: 0, width: 3, height: 16, borderRadius: 3, backgroundColor: '#FF6B4A' },
+  sidebarNote: { backgroundColor: '#17151B', borderColor: '#FFFFFF08', borderWidth: 1, borderRadius: 13, padding: 16, marginTop: 30, marginBottom: 27 },
+  profile: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingTop: 21, borderTopWidth: 1, borderColor: '#FFFFFF09' },
+  avatar: { width: 32, height: 32, borderRadius: 11, backgroundColor: '#302520', alignItems: 'center', justifyContent: 'center' },
+  topbar: { height: 72, borderBottomWidth: 1, borderColor: '#FFFFFF09', paddingHorizontal: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  topIcon: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: '#18181F', borderWidth: 1, borderColor: '#FFFFFF09' },
+  mobileBar: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    flexDirection: 'row',
+    padding: 6,
+    borderRadius: 32,
+    backgroundColor: 'rgba(20, 20, 28, 0.82)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.45,
+    shadowRadius: 24,
+    elevation: 16,
+    ...(Platform.OS === 'web' ? ({ backdropFilter: 'blur(24px)', WebkitBackdropFilter: 'blur(24px)' } as Record<string, string>) : {}),
+  },
+});

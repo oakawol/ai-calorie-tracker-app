@@ -1,0 +1,7 @@
+@media (min-width: 0px) {
+  html, body, #root { background: #0A0A0F; height: 100%; }
+  body { margin: 0; }
+  * { scrollbar-width: thin; scrollbar-color: #30303b #0A0A0F; }
+  input:focus { outline: 1px solid #FF6B4A !important; }
+  :focus-visible { outline: 2px solid #FF6B4A; outline-offset: 4px; }
+}

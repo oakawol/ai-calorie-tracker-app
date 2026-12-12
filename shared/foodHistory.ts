@@ -1,0 +1,79 @@
+import type { Food, FoodHistoryEntry, FoodLog } from './types';
+import { sha256 } from './sha256';
+
+function normalize(value: string): string { return value.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim(); }
+function validateFood(food: Food): void {
+  if (!food.name.trim() || food.name.length > 300 || !food.serving.trim() || food.serving.length > 500 ||
+      (food.brand?.length ?? 0) > 300 || (food.foodId?.length ?? 0) > 500 ||
+      !Object.values(food.macros).every(value => Number.isFinite(value) && value >= 0) ||
+      food.macros.calories > 20000 || Math.max(food.macros.protein, food.macros.carbs, food.macros.fat) > 3000) {
+    throw new RangeError('Food history requires a name, serving and finite nonnegative nutrition.');
+  }
+}
+/** Portion and macros are part of identity: two servings must not overwrite one serving. */
+export function foodHistoryKey(food: Food): string {
+  validateFood(food);
+  // A fixed-size key also fits PostgreSQL B-tree indexes with long Unicode names.
+  return 'history:' + sha256(JSON.stringify([normalize(food.foodId ?? food.name), normalize(food.brand ?? ''), normalize(food.serving),
+    food.macros.calories, food.macros.protein, food.macros.carbs, food.macros.fat]));
+}
+function snapshot(food: Food): Food {
+  return { id: foodHistoryKey(food), foodId: food.foodId, name: food.name.trim(), brand: food.brand, serving: food.serving,
+    source: food.source, image: food.image, macros: { ...food.macros } };
+}
+function timestamp(value: string): number {
+  const time = Date.parse(value);
+  if (!Number.isFinite(time)) throw new RangeError('A valid food history timestamp is required.');
+  return time;
+}
+function recentOrder(a: FoodHistoryEntry, b: FoodHistoryEntry): number {
+  return Date.parse(b.lastLoggedAt) - Date.parse(a.lastLoggedAt) || b.logCount - a.logCount || a.id.localeCompare(b.id);
+}
+
+/** Call once after a successful new log, never during hydration or a render. */
+export function recordFoodHistory(history: readonly FoodHistoryEntry[], food: Food, loggedAt: string): FoodHistoryEntry[] {
+  timestamp(loggedAt);
+  const key = foodHistoryKey(food);
+  const previous = history.find(entry => foodHistoryKey(entry) === key);
+  const newer = !previous || timestamp(loggedAt) >= timestamp(previous.lastLoggedAt);
+  const next: FoodHistoryEntry = { ...snapshot(newer ? food : previous!),
+    lastLoggedAt: newer ? loggedAt : previous!.lastLoggedAt, logCount: (previous?.logCount ?? 0) + 1 };
+  return [...history.filter(entry => foodHistoryKey(entry) !== key), next].sort(recentOrder);
+}
+
+/**
+ * Reconstruct legacy logs and reconcile durable history without recounting them.
+ * Counts use max(existing, visible logs), because deleted logs remain in history.
+ * New writes must use recordFoodHistory, not sum these overlapping snapshots.
+ */
+export function buildFoodHistory(logs: readonly FoodLog[], existing: readonly FoodHistoryEntry[] = []): FoodHistoryEntry[] {
+  const visible = new Map<string, FoodHistoryEntry>();
+  for (const log of logs) {
+    const key = foodHistoryKey(log); timestamp(log.createdAt);
+    const previous = visible.get(key);
+    const newer = !previous || timestamp(log.createdAt) >= timestamp(previous.lastLoggedAt);
+    visible.set(key, { ...snapshot(newer ? log : previous!), lastLoggedAt: newer ? log.createdAt : previous!.lastLoggedAt, logCount: (previous?.logCount ?? 0) + 1 });
+  }
+  for (const entry of existing) {
+    const key = foodHistoryKey(entry); timestamp(entry.lastLoggedAt);
+    if (!Number.isInteger(entry.logCount) || entry.logCount < 1) throw new RangeError('Food history counts must be positive integers.');
+    const previous = visible.get(key);
+    const newer = !previous || timestamp(entry.lastLoggedAt) >= timestamp(previous.lastLoggedAt);
+    visible.set(key, { ...snapshot(newer ? entry : previous!), lastLoggedAt: newer ? entry.lastLoggedAt : previous!.lastLoggedAt, logCount: Math.max(entry.logCount, previous?.logCount ?? 0) });
+  }
+  return [...visible.values()].sort(recentOrder);
+}
+export function frequentFoods(history: readonly FoodHistoryEntry[], limit = 20): FoodHistoryEntry[] {
+  return [...history].sort((a, b) => b.logCount - a.logCount || recentOrder(a, b)).slice(0, Math.max(0, limit));
+}
+
+/** A routine is logged as one named snapshot with the sum of its saved portions. */
+export function combineFoods(name: string, foods: readonly Food[]): Food {
+  if (!name.trim() || name.trim().length > 300 || foods.length === 0 || foods.length > 30) throw new RangeError('Name your routine and include 1–30 foods.');
+  foods.forEach(validateFood);
+  const macros = foods.reduce((sum, food) => ({ calories: sum.calories + food.macros.calories, protein: sum.protein + food.macros.protein,
+    carbs: sum.carbs + food.macros.carbs, fat: sum.fat + food.macros.fat }), { calories: 0, protein: 0, carbs: 0, fat: 0 });
+  if (macros.calories > 20000 || Math.max(macros.protein, macros.carbs, macros.fat) > 3000) throw new RangeError('This routine exceeds the supported meal size.');
+  const food: Food = { id: '', name: name.trim(), serving: foods.length === 1 ? foods[0]!.serving : `1 routine (${foods.length} foods)`, source: 'manual', macros };
+  return { ...food, id: foodHistoryKey(food) };
+}

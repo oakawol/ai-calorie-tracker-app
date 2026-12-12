@@ -1,0 +1,31 @@
+import type { Macros } from '../../shared/types';
+
+export type CookingStyle = 'less_oil' | 'normal' | 'rich_tadka' | 'ghee_topped';
+
+export interface CookingStyleOption {
+  id: CookingStyle;
+  label: string;
+  calorieDelta: number;
+  fatDeltaG: number;
+  note: string;
+}
+
+export const COOKING_STYLE_OPTIONS: CookingStyleOption[] = [
+  { id: 'less_oil', label: 'Less Oil', calorieDelta: -45, fatDeltaG: -5, note: '1 tsp less oil' },
+  { id: 'normal', label: 'Home Normal', calorieDelta: 0, fatDeltaG: 0, note: 'Standard home tadka' },
+  { id: 'rich_tadka', label: 'Rich Tadka', calorieDelta: 70, fatDeltaG: 8, note: '+1.5 tsp oil/butter' },
+  { id: 'ghee_topped', label: 'Ghee Topped', calorieDelta: 90, fatDeltaG: 10, note: '+1 tbsp desi ghee' },
+];
+
+/**
+ * Adjusts macro estimates for cooking oil, butter, or ghee without mutating the base food.
+ */
+export function applyCookingStyle(base: Macros, style: CookingStyle): Macros {
+  const option = COOKING_STYLE_OPTIONS.find((o) => o.id === style) ?? COOKING_STYLE_OPTIONS[1]!;
+  return {
+    calories: Math.max(0, Math.round(base.calories + option.calorieDelta)),
+    protein: base.protein,
+    carbs: base.carbs,
+    fat: Math.max(0, Math.round((base.fat + option.fatDeltaG) * 10) / 10),
+  };
+}

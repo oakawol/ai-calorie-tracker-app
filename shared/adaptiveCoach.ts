@@ -1,0 +1,86 @@
+import { smoothWeightTrend } from './algorithms';
+import { parseLocalDate, shiftDate } from './dates';
+import { calculateMacrosForCalories, calculateTdee } from './nutrition';
+import type { CoachCheckin, FoodLog, Goals, Profile, WeightLog } from './types';
+
+export interface WeeklyCoachInput {
+  profile: Profile; goals: Goals; weights: readonly Pick<WeightLog, 'date' | 'weight'>[];
+  logs: readonly Pick<FoodLog, 'date' | 'macros'>[]; completedDays: readonly string[]; asOfDate: string;
+}
+export interface WeeklyCoachResult extends CoachCheckin {
+  ready: boolean; expectedWeeklyChange: number; observedWeeklyChange: number | null; averageIntake: number | null;
+}
+
+/** Calendar Sunday, with local noon preventing daylight-saving midnight ambiguity. */
+export function sundayWeekStart(date: string): string { return shiftDate(date, -parseLocalDate(date).getDay()); }
+function dayNumber(date: string): number {
+  parseLocalDate(date);
+  const [year, month, day] = date.split('-').map(Number);
+  return Date.UTC(year!, month! - 1, day!) / 86400000;
+}
+
+/**
+ * Conservative weekly feedback heuristic, not a metabolic measurement. Each week
+ * evaluates the seven completed days before Sunday and excludes later inputs,
+ * so opening the app midweek cannot change that week's evidence window.
+ * 7700 kcal/kg is only a short-term planning approximation; see NIDDK Body Weight
+ * Planner research for why long-term weight dynamics require richer models.
+ */
+export function evaluateWeeklyCoach(input: WeeklyCoachInput): WeeklyCoachResult {
+  const { profile, goals, weights, logs, completedDays, asOfDate } = input;
+  const baseline = calculateTdee(profile);
+  const weekStart = sundayWeekStart(asOfDate);
+  if (!Object.values(goals).every(value => Number.isFinite(value) && value >= 0) || goals.calories <= 0) throw new RangeError('Current goals must contain finite nonnegative nutrition.');
+  const requestedRate = profile.weeklyRateKg ?? (profile.goal === 'lose' ? 350 : 250) * 7 / 7700;
+  const expectedWeeklyChange = profile.goal === 'lose' ? -requestedRate : profile.goal === 'gain' ? requestedRate : 0;
+  const result: WeeklyCoachResult = { weekStart, date: asOfDate, previousGoals: { ...goals }, goals: { ...goals },
+    adjustment: 0, explanation: 'Confirm all seven food diaries before this Sunday and log at least three recent weigh-ins spanning a week.',
+    status: 'insufficient_data', ready: false, expectedWeeklyChange, observedWeeklyChange: null, averageIntake: null };
+  const days = Array.from({ length: 7 }, (_, i) => shiftDate(weekStart, i - 7));
+  const confirmed = new Set(completedDays);
+  if (days.some(date => !confirmed.has(date))) return result;
+  let calories = 0;
+  for (const date of days) {
+    const entries = logs.filter(log => log.date === date);
+    const total = entries.reduce((sum, log) => sum + log.macros.calories, 0);
+    if (!entries.length || !Number.isFinite(total) || total <= 0 || total > 20000 || entries.some(log => log.macros.calories < 0)) return result;
+    calories += total;
+  }
+  const averageIntake = calories / 7; result.averageIntake = Math.round(averageIntake);
+  const start = shiftDate(weekStart, -14);
+  const data = smoothWeightTrend(weights.filter(weight => weight.date >= start && weight.date <= weekStart));
+  const first = data[0], last = data.at(-1);
+  if (data.length < 3 || !first || !last || dayNumber(last.date) - dayNumber(first.date) < 7 || dayNumber(weekStart) - dayNumber(last.date) > 3 ||
+      data.some((point, i) => i > 0 && dayNumber(point.date) - dayNumber(data[i - 1]!.date) > 7)) return result;
+  const xs = data.map(point => dayNumber(point.date) - dayNumber(first.date));
+  const meanX = xs.reduce((sum, value) => sum + value, 0) / xs.length;
+  const meanY = data.reduce((sum, point) => sum + point.trend, 0) / data.length;
+  const denominator = xs.reduce((sum, value) => sum + (value - meanX) ** 2, 0);
+  const observed = data.reduce((sum, point, i) => sum + (xs[i]! - meanX) * (point.trend - meanY), 0) / denominator * 7;
+  result.observedWeeklyChange = Math.round(observed * 100) / 100;
+  if (Math.abs(observed) > profile.weight * 0.015 || averageIntake < baseline * 0.5 || averageIntake > baseline * 1.5) {
+    result.explanation = 'Intake or weight changed too much for a reliable weekly adjustment. Keep targets steady and review your records.'; return result;
+  }
+  result.ready = true; result.status = 'steady';
+  // Avoid lowering targets to compensate for consistently missing the current intake target.
+  if (Math.abs(averageIntake - goals.calories) > Math.max(200, goals.calories * 0.15)) {
+    result.explanation = 'Your completed diaries differ substantially from your current target. Build consistency before changing the target.'; return result;
+  }
+  const deviation = expectedWeeklyChange - observed;
+  const tolerance = Math.max(0.1, Math.abs(expectedWeeklyChange) * 0.2);
+  if (Math.abs(deviation) <= tolerance) { result.explanation = 'Your smoothed weight trend is close to your planned weekly rate. Keep the same targets this week.'; return result; }
+  const floor = profile.sex === 'male' ? 1500 : 1200;
+  const minimum = Math.max(floor, Math.ceil(baseline * 0.75));
+  const maximum = Math.max(minimum, Math.floor(baseline * 1.15));
+  if (goals.calories < minimum || goals.calories > maximum) {
+    result.explanation = 'Your current calories are outside the coach’s conservative range. Review your profile and targets before automatic adjustments.'; return result;
+  }
+  const step = Math.sign(deviation) * Math.min(150, Math.max(50, Math.round(Math.abs(deviation) * 7700 / 7 / 50) * 50));
+  const bounded = Math.max(minimum, Math.min(maximum, goals.calories + step));
+  // Keep all actual changes at 50–150 kcal rather than sneaking past a safety boundary.
+  const adjustment = Math.sign(step) * Math.floor(Math.abs(bounded - goals.calories) / 50) * 50;
+  if (Math.abs(adjustment) < 50) { result.explanation = 'Your targets are already at the coach’s conservative calorie boundary. Keep them steady this week.'; return result; }
+  result.adjustment = adjustment; result.goals = calculateMacrosForCalories(profile, goals.calories + adjustment); result.status = 'adjusted';
+  result.explanation = `Your smoothed trend is ${observed.toFixed(2)} kg/week versus a plan of ${expectedWeeklyChange.toFixed(2)} kg/week. ${adjustment < 0 ? 'Lower' : 'Raise'} your target by ${Math.abs(adjustment)} kcal/day for a small weekly correction.`;
+  return result;
+}

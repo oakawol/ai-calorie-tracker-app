@@ -1,0 +1,48 @@
+import { beforeEach,describe,expect,it,vi } from 'vitest';
+const state=vi.hoisted(()=>({os:'web',storage:new Map<string,string>(),get:vi.fn(),set:vi.fn(),remove:vi.fn(),session:vi.fn(),invoke:vi.fn()}));
+vi.mock('react-native',()=>({Platform:{get OS(){return state.os;}}}));
+vi.mock('expo-secure-store',()=>({WHEN_UNLOCKED_THIS_DEVICE_ONLY:6,getItemAsync:state.get,setItemAsync:state.set,deleteItemAsync:state.remove}));
+vi.mock('../src/lib/supabase',()=>({supabase:{auth:{getSession:state.session},functions:{invoke:state.invoke}}}));
+const key='AIza'+'A'.repeat(35);const image='AAAA'.repeat(30);
+const estimate={food_name:'Dal rice',serving_description:'1 plate',estimated_calories:450,protein_g:16,carbs_g:72,fat_g:11,confidence:'medium'};
+beforeEach(()=>{
+  vi.resetModules();vi.clearAllMocks();vi.unstubAllGlobals();state.os='web';state.storage.clear();
+  state.get.mockImplementation(async(name:string)=>state.storage.get(name)??null);
+  state.set.mockImplementation(async(name:string,value:string)=>{state.storage.set(name,value);});
+  state.remove.mockImplementation(async(name:string)=>{state.storage.delete(name);});
+  state.session.mockResolvedValue({data:{session:null}});
+});
+describe('scanner key storage and transports',()=>{
+  it('keeps browser keys in memory only and clears explicitly',async()=>{
+    const settings=await import('../src/lib/scannerSettings');
+    await expect(settings.saveScannerSettings('byok','bad')).rejects.toThrow('valid');
+    await settings.saveScannerSettings('byok',key);await settings.saveScannerSettings('byok','');
+    expect(await settings.getScannerSettings()).toEqual({mode:'byok',hasApiKey:true});
+    expect(state.set).not.toHaveBeenCalled();expect(state.storage.size).toBe(0);
+    await settings.clearScannerApiKey();expect(await settings.getScannerSettings()).toEqual({mode:'proxy',hasApiKey:false});
+  });
+  it('persists native keys to device-only secure storage and retains them on a blank save',async()=>{
+    state.os='ios';const settings=await import('../src/lib/scannerSettings');
+    await settings.saveScannerSettings('byok',key);
+    expect(state.set).toHaveBeenCalledWith(expect.any(String),key,{keychainAccessible:6});
+    await settings.saveScannerSettings('byok','');expect(await settings.getScannerSettings()).toEqual({mode:'byok',hasApiKey:true});
+    await settings.clearScannerApiKey();expect(state.remove).toHaveBeenCalled();expect(await settings.getScannerSettings()).toEqual({mode:'proxy',hasApiKey:false});
+  });
+  it('sends BYOK in a header to Google, never the URL, and validates structured nutrition',async()=>{
+    const settings=await import('../src/lib/scannerSettings');await settings.saveScannerSettings('byok',key);
+    const request=vi.fn().mockResolvedValue(new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(estimate)}]}}]})));vi.stubGlobal('fetch',request);
+    const scanner=await import('../src/services/aiMealScanner');expect(await scanner.scanMealPhoto(image)).toEqual(estimate);
+    const [url,options]=request.mock.calls[0]!;expect(url).toContain('generativelanguage.googleapis.com');expect(url).not.toContain(key);expect(options.headers['x-goog-api-key']).toBe(key);expect(JSON.parse(options.body).generationConfig.responseJsonSchema.required).toContain('confidence');
+    expect(state.session).not.toHaveBeenCalled();
+  });
+  it('redacts upstream errors, rejects invalid images, and authenticates the proxy',async()=>{
+    const settings=await import('../src/lib/scannerSettings');await settings.saveScannerSettings('byok',key);
+    const request=vi.fn().mockResolvedValue(new Response(key,{status:403}));vi.stubGlobal('fetch',request);
+    const scanner=await import('../src/services/aiMealScanner');
+    await expect(scanner.scanMealPhoto('bad')).rejects.toThrow('valid');expect(request).not.toHaveBeenCalled();
+    await expect(scanner.scanMealPhoto(image)).rejects.toThrow('authorize');
+    await settings.saveScannerSettings('proxy');await expect(scanner.scanMealPhoto(image)).rejects.toThrow('Sign in');
+    state.session.mockResolvedValue({data:{session:{access_token:'session'}}});state.invoke.mockResolvedValue({data:estimate,error:null});expect(await scanner.scanMealPhoto(image)).toEqual(estimate);
+  });
+  it('rejects negative, nonfinite and excessive estimates',async()=>{const {validateEstimate}=await import('../src/services/aiMealScanner');for(const value of [-1,Infinity,20001])expect(()=>validateEstimate({...estimate,estimated_calories:value})).toThrow();expect(()=>validateEstimate({...estimate,food_name:''})).toThrow();});
+});

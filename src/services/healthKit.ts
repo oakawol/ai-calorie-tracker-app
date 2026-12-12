@@ -1,0 +1,194 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { isRunningInExpoGo } from 'expo';
+import { Platform } from 'react-native';
+import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
+import { sha256 } from '../../shared/sha256';
+import type { FoodLog, WeightLog } from '../../shared/types';
+
+type HealthKit = typeof import('@kingstinct/react-native-healthkit');
+export interface HealthStatus { available: boolean; enabled: boolean; requiresDevelopmentBuild: boolean; message: string }
+export interface HealthSummary { date: string; steps: number | null; activeCalories: number | null; weightKg: number | null }
+const READ_TYPES = ['HKQuantityTypeIdentifierStepCount', 'HKQuantityTypeIdentifierActiveEnergyBurned', 'HKQuantityTypeIdentifierBodyMass'] as const;
+const NUTRITION_TYPES = ['HKQuantityTypeIdentifierDietaryEnergyConsumed', 'HKQuantityTypeIdentifierDietaryProtein', 'HKQuantityTypeIdentifierDietaryCarbohydrates', 'HKQuantityTypeIdentifierDietaryFatTotal'] as const;
+const WRITE_TYPES = [...NUTRITION_TYPES, 'HKQuantityTypeIdentifierBodyMass'] as const;
+const scope = (accountId?: string) => sha256(accountId || 'guest').slice(0, 24);
+const settingsKey = (accountId?: string) => `@reshape/apple-health/${scope(accountId)}/v1`;
+const pendingDeleteKey = (accountId?: string) => `@reshape/apple-health/${scope(accountId)}/pending-meal-deletes/v1`;
+const syncId = (kind: string, id: string, accountId?: string) => `reshape:${scope(accountId)}:${kind}:${sha256(id)}`;
+let nativeModule: Promise<HealthKit | null> | undefined;
+let writeQueue: Promise<unknown> = Promise.resolve();
+function ordered<T>(action: () => Promise<T>): Promise<T> {
+  const next = writeQueue.catch(() => undefined).then(action); writeQueue = next; return next;
+}
+async function loadHealthKit(): Promise<HealthKit | null> {
+  // Never evaluate the Nitro native module in Expo Go or on other platforms.
+  if (Platform.OS !== 'ios' || isRunningInExpoGo()) return null;
+  nativeModule ??= import('@kingstinct/react-native-healthkit').then(module => module.isHealthDataAvailable() ? module : null).catch(() => null);
+  return nativeModule;
+}
+async function optedIn(accountId?: string): Promise<boolean> {
+  return await AsyncStorage.getItem(settingsKey(accountId)) === 'true';
+}
+async function connected(accountId?: string): Promise<HealthKit | null> {
+  if (!await optedIn(accountId)) return null;
+  const module = await loadHealthKit();
+  if (!module) throw new Error('Apple Health is unavailable. Use an iOS development build with HealthKit enabled.');
+  return module;
+}
+function unavailableStatus(): HealthStatus {
+  const ios = Platform.OS === 'ios';
+  return { available: false, enabled: false, requiresDevelopmentBuild: ios, message: ios ? 'Apple Health requires an iOS development build with HealthKit enabled.' : 'Apple Health is available on iOS.' };
+}
+/** Availability and Reshape opt-in only. Apple deliberately hides read denials. */
+export async function getHealthStatus(accountId?: string): Promise<HealthStatus> {
+  const module = await loadHealthKit();
+  if (!module) return unavailableStatus();
+  const enabled = await optedIn(accountId);
+  return { available: true, enabled, requiresDevelopmentBuild: false, message: enabled
+    ? 'Apple Health sync is enabled. Only data you allow in Apple Health is available; no data can also mean read access was declined.'
+    : 'Connect Apple Health to read steps, active energy and weight, and save logged meals and weight.' };
+}
+/** Manual sync must not report success while disconnected or in Expo Go. */
+export async function requireHealthConnection(accountId?: string): Promise<HealthStatus> {
+  const status = await getHealthStatus(accountId);
+  if (!status.available || !status.enabled) throw new Error(status.message);
+  return status;
+}
+/** Explicit user action: asks HealthKit to show its type-by-type permission sheet. */
+export async function requestHealthAccess(accountId?: string): Promise<HealthStatus> {
+  const module = await loadHealthKit();
+  if (!module) throw new Error(unavailableStatus().message);
+  const completed = await module.requestAuthorization({ toRead: READ_TYPES, toShare: WRITE_TYPES });
+  if (!completed) throw new Error('Apple Health authorization could not finish. Please try connecting again.');
+  // A completed sheet does not mean that every read/write permission was granted.
+  await AsyncStorage.setItem(settingsKey(accountId), 'true');
+  return getHealthStatus(accountId);
+}
+/** Disconnects Reshape; OS permissions are managed separately in Apple Health. */
+export async function setHealthEnabled(enabled: boolean, accountId?: string): Promise<HealthStatus> {
+  if (enabled) return requestHealthAccess(accountId);
+  await AsyncStorage.setItem(settingsKey(accountId), 'false');
+  return getHealthStatus(accountId);
+}
+function dateRange(date: string): { startDate: Date; endDate: Date; strictStartDate: true; strictEndDate: true } {
+  const startDate = parseLocalDate(date); startDate.setHours(0, 0, 0, 0);
+  const endDate = new Date(startDate); endDate.setDate(endDate.getDate() + 1);
+  return { startDate, endDate, strictStartDate: true, strictEndDate: true };
+}
+function nonnegative(value: number | undefined): number | null { return value !== undefined && Number.isFinite(value) && value >= 0 ? value : null; }
+/** Uses HealthKit statistics, which reconcile overlapping device step/energy data. */
+export async function readHealthSummary(date: string, accountId?: string): Promise<HealthSummary> {
+  const range = dateRange(date); const module = await connected(accountId);
+  if (!module) return { date, steps: null, activeCalories: null, weightKg: null };
+  const [steps, energy, weight] = await Promise.all([
+    module.queryStatisticsForQuantity(READ_TYPES[0], ['cumulativeSum'], { unit: 'count', filter: { date: range } }),
+    module.queryStatisticsForQuantity(READ_TYPES[1], ['cumulativeSum'], { unit: 'kcal', filter: { date: range } }),
+    module.queryQuantitySamples(READ_TYPES[2], { unit: 'kg', limit: 1, ascending: false, filter: { date: range } }),
+  ]);
+  return { date, steps: nonnegative(steps.sumQuantity?.quantity), activeCalories: nonnegative(energy.sumQuantity?.quantity), weightKg: nonnegative(weight[0]?.quantity) };
+}
+/** Latest external sample per local day; own exports are excluded to prevent loops. */
+export async function readHealthWeights(days = 90, accountId?: string): Promise<WeightLog[]> {
+  if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error('Choose between 1 and 365 days of Apple Health weights.');
+  const module = await connected(accountId); if (!module) return [];
+  const end = dateRange(localDate()).endDate; const start = dateRange(shiftDate(localDate(), 1 - days)).startDate;
+  const samples = await module.queryQuantitySamples(READ_TYPES[2], { unit: 'kg', limit: 0, ascending: false, filter: { date: { startDate: start, endDate: end, strictStartDate: true, strictEndDate: true } } });
+  const dates = new Map<string, WeightLog>();
+  for (const sample of samples) {
+    if (String(sample.metadata.HKSyncIdentifier ?? '').startsWith('reshape:') || sample.sourceRevision.source.bundleIdentifier === 'app.reshape.nutrition') continue;
+    if (!Number.isFinite(sample.quantity) || sample.quantity < 30 || sample.quantity > 400) continue;
+    const date = localDate(sample.startDate);
+    if (date > localDate() || dates.has(date)) continue;
+    dates.set(date, { id: `health-${sha256(sample.uuid).slice(0, 32)}`, date, weight: Math.round(sample.quantity * 1000) / 1000, note: `Imported from Apple Health (${sample.uuid})` });
+  }
+  return [...dates.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+function ensureSharing(module: HealthKit, types: readonly (typeof WRITE_TYPES[number])[]): void {
+  if (types.some(type => module.authorizationStatusFor(type) !== module.AuthorizationStatus.sharingAuthorized)) {
+    throw new Error('Allow Reshape to write nutrition and weight in Apple Health to finish syncing.');
+  }
+}
+function logTimestamp(log: FoodLog): Date {
+  const created = new Date(log.createdAt);
+  return Number.isFinite(created.getTime()) && localDate(created) === log.date ? created : parseLocalDate(log.date);
+}
+async function readPendingDeletes(accountId?: string): Promise<string[]> {
+  const raw = await AsyncStorage.getItem(pendingDeleteKey(accountId));
+  if (!raw) return [];
+  // A damaged outbox must surface an error instead of silently dropping deletions.
+  const value: unknown = JSON.parse(raw);
+  if (!Array.isArray(value) || !value.every(item => typeof item === 'string' && item.length > 0 && item.length <= 500)) {
+    throw new Error('Pending Apple Health deletions could not be read. Please try syncing again.');
+  }
+  return [...new Set(value as string[])];
+}
+async function deleteMealSamples(module: HealthKit, id: string, accountId?: string): Promise<void> {
+  ensureSharing(module, NUTRITION_TYPES);
+  for (const type of NUTRITION_TYPES) {
+    await module.deleteObjects(type, { metadata: { withMetadataKey: 'HKSyncIdentifier', operatorType: module.ComparisonPredicateOperator.equalTo, value: syncId(type, id, accountId) } });
+  }
+}
+async function clearPendingDelete(id: string, accountId?: string): Promise<void> {
+  const remaining = (await readPendingDeletes(accountId)).filter(item => item !== id);
+  await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify(remaining));
+}
+/** Immutable diary IDs + stable sync versions make retries idempotent in HealthKit. */
+export function writeMealToHealth(log: FoodLog, accountId?: string): Promise<void> {
+  return ordered(async () => {
+    const module = await connected(accountId); if (!module) return;
+    if (!log.id || !Object.values(log.macros).every(value => Number.isFinite(value) && value >= 0)) throw new Error('This meal has invalid nutrition values.');
+    // A stale export snapshot must never overwrite an outstanding delete.
+    if ((await readPendingDeletes(accountId)).includes(log.id)) {
+      await deleteMealSamples(module, log.id, accountId);
+      await clearPendingDelete(log.id, accountId);
+      return;
+    }
+    ensureSharing(module, NUTRITION_TYPES);
+    const timestamp = logTimestamp(log);
+    const values = [log.macros.calories, log.macros.protein, log.macros.carbs, log.macros.fat];
+    for (let index = 0; index < NUTRITION_TYPES.length; index++) {
+      const type = NUTRITION_TYPES[index]!; const value = values[index]!;
+      // Zero samples are unnecessary; the diary remains the complete source record.
+      if (value === 0) continue;
+      const result = await module.saveQuantitySample(type, type === NUTRITION_TYPES[0] ? 'kcal' : 'g', value, timestamp, timestamp, { HKSyncIdentifier: syncId(type, log.id, accountId), HKSyncVersion: 1, HKWasUserEntered: true });
+      if (!result) throw new Error('Apple Health could not save this meal. Your diary is saved; try syncing again.');
+    }
+  });
+}
+/** Deletes only samples exported for this account and diary ID. */
+export function removeMealFromHealth(id: string, accountId?: string): Promise<void> {
+  return ordered(async () => {
+    if (!await optedIn(accountId)) return;
+    if (!id || id.length > 500) throw new Error('This meal has an invalid sync identifier.');
+    const pending = await readPendingDeletes(accountId);
+    if (!pending.includes(id)) await AsyncStorage.setItem(pendingDeleteKey(accountId), JSON.stringify([...pending, id]));
+    // Persist before checking native availability or permissions: a failure must be retryable.
+    const module = await connected(accountId); if (!module) return;
+    await deleteMealSamples(module, id, accountId);
+    await clearPendingDelete(id, accountId);
+  });
+}
+/** Retry durable deletions before exporting the current diary. No nested queue calls. */
+export function flushHealthDeletes(accountId?: string): Promise<void> {
+  return ordered(async () => {
+    const module = await connected(accountId); if (!module) return;
+    for (const id of await readPendingDeletes(accountId)) {
+      await deleteMealSamples(module, id, accountId);
+      // Clear each completed meal separately so a later failure retains unfinished work.
+      await clearPendingDelete(id, accountId);
+    }
+  });
+}
+/** Imported Health samples never get exported back into HealthKit. */
+export function writeWeightToHealth(log: WeightLog, accountId?: string): Promise<void> {
+  return ordered(async () => {
+    if (log.note?.startsWith('Imported from Apple Health (')) return;
+    const module = await connected(accountId); if (!module) return;
+    if (!Number.isFinite(log.weight) || log.weight < 30 || log.weight > 400) throw new Error('This weight is outside the supported range.');
+    const type = READ_TYPES[2]; ensureSharing(module, [type]);
+    const timestamp = parseLocalDate(log.date);
+    // One sync identity per calendar day lets an edited weigh-in replace its export.
+    const result = await module.saveQuantitySample(type, 'kg', log.weight, timestamp, timestamp, { HKSyncIdentifier: syncId('weight', log.date, accountId), HKSyncVersion: Date.now(), HKWasUserEntered: true });
+    if (!result) throw new Error('Apple Health could not save this weight. Your weigh-in is saved in Reshape.');
+  });
+}

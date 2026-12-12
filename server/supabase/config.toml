@@ -1,0 +1,5 @@
+project_id = "reshape-nutrition"
+
+[functions.scan-meal]
+# The function validates the bearer token with Supabase Auth before any AI call.
+verify_jwt = false
