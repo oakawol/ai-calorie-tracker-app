@@ -16,26 +16,59 @@ function distance(a: string, b: string): number {
   }
   return row[b.length]!;
 }
+
+const SYNONYMS: Record<string, string[]> = {
+  sabzi: ['curry','masala','gravy','vegetable','vegetarian'], sabji: ['curry','masala','gravy','vegetable','vegetarian'],
+  sabjii: ['curry','masala','gravy'], curry: ['masala','gravy','sabzi'],
+  dal: ['daal','lentil'], daal: ['dal','lentil'], roti: ['chapati','phulka'], chapati: ['roti','phulka'],
+  chawal: ['rice','bhaat'], bhaat: ['rice','chawal'], chai: ['tea'], chaai: ['tea','chai'],
+  doodh: ['milk'], dahi: ['curd','yogurt','yoghurt'], curd: ['dahi','yogurt'],
+  aloo: ['potato'], aalu: ['potato','aloo'], gajar: ['carrot'], matar: ['peas','pea'],
+  pyaaz: ['onion'], pyaz: ['onion','pyaaz'], tamatar: ['tomato'], adrak: ['ginger'],
+  lehsun: ['garlic'], haldi: ['turmeric'], mirchi: ['chilli','chili'], mirch: ['chilli','chili'],
+  chilli: ['chili','mirchi'], chili: ['chilli','mirchi'], murgh: ['chicken'], murgi: ['chicken'],
+  anda: ['egg'], andaa: ['egg','anda'], machli: ['fish'], machhli: ['fish'],
+  mithaas: ['sweet','mithai'], mithai: ['sweet'], namkeen: ['snack','namkin'],
+  nashta: ['breakfast','snack'], khana: ['meal','thali'], tiffin: ['thali','meal'],
+  paratha: ['parantha'], parantha: ['paratha'], poha: ['pohe'], upma: ['uppma'],
+  idli: ['idly'], dosa: ['dosai'], sambar: ['sambhar'], sambhar: ['sambar'],
+  rajma: ['rajmah','kidney'], chole: ['chana','chickpea'], chana: ['chole','chickpea'],
+  bhindi: ['okra'], baingan: ['brinjal','eggplant','aubergine'], lauki: ['bottle','gourd'],
+  karela: ['bitter','gourd'], palak: ['spinach'], methi: ['fenugreek'], sarso: ['mustard'],
+  imli: ['tamarind'], nimbu: ['lemon','lime'], aam: ['mango'], kela: ['banana'],
+  seb: ['apple'], angoor: ['grapes','grape'], santra: ['orange'], tarbooz: ['watermelon'],
+};
+function termMatches(term: string, words: string[]): number {
+  let best = 0;
+  const variants = [term, ...(SYNONYMS[term] ?? [])];
+  for (const variant of variants) {
+    const synonym = variant !== term;
+    for (const word of words) {
+      if (word === variant) best = Math.max(best, synonym ? 14 : 20);
+      else if (word.startsWith(variant) || variant.startsWith(word)) best = Math.max(best, synonym ? 10 : 16);
+      else if (variant.length >= 3) {
+        const edits = distance(variant, word);
+        if (edits <= (variant.length >= 6 ? 2 : 1)) best = Math.max(best, (synonym ? 8 : 12) - edits * 3);
+      }
+    }
+  }
+  return best;
+}
 function relevance(name: string, query: string): number {
   if (name === query) return 120;
   if (name.startsWith(query)) return 100;
   if (name.includes(query)) return 85;
   const terms = query.split(' '), words = name.split(' ');
-  let score = 70;
+  let score = 70, matched = 0;
   for (const term of terms) {
-    let best = 0;
-    for (const word of words) {
-      if (word === term) best = Math.max(best, 20);
-      else if (word.startsWith(term)) best = Math.max(best, 16);
-      else if (term.length >= 3) {
-        const edits = distance(term, word);
-        if (edits <= (term.length >= 6 ? 2 : 1)) best = Math.max(best, 12 - edits * 3);
-      }
-    }
-    if (!best) return 0;
+    const best = termMatches(term, words);
+    if (best) matched++;
     score += best / terms.length;
   }
-  return score;
+  if (!matched) return 0;
+  // One strong term plus a dish word like sabzi still surfaces real dishes.
+  if (matched < terms.length) score -= (terms.length - matched) * 9;
+  return score > 72 ? score : 0;
 }
 export function indianFoodToFood(food: IndianFood): Food {
   return { id: food.id, foodId: food.id, name: food.name, source: 'search',
@@ -53,7 +86,7 @@ export function searchIndianFoods(query: string, foods: readonly IndianFood[], l
     entry.count++; entry.latest = Math.max(entry.latest, Date.parse(log.createdAt) || 0); history.set(key, entry);
   }
   return foods.map(food => {
-    const names = [food.name, ...food.local_names].map(normalizeFoodName);
+    const names = [food.name, ...food.local_names, `${food.name} ${food.category}`].map(normalizeFoodName);
     const match = normalized ? Math.max(...names.map(name => relevance(name, normalized))) : 1;
     const personal = history.get(food.id) ?? history.get(names[0]!);
     const age = personal ? Math.max(0, (now - personal.latest) / 86400000) : Infinity;

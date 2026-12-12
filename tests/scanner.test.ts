@@ -17,16 +17,16 @@ describe('scanner key storage and transports',()=>{
     const settings=await import('../src/lib/scannerSettings');
     await expect(settings.saveScannerSettings('byok','bad')).rejects.toThrow('valid');
     await settings.saveScannerSettings('byok',key);await settings.saveScannerSettings('byok','');
-    expect(await settings.getScannerSettings()).toEqual({mode:'byok',hasApiKey:true});
+    expect(await settings.getScannerSettings()).toEqual({mode:'byok',hasApiKey:true,hasOpenAiKey:false,openAiBaseUrl:'https://api.openai.com/v1',openAiModel:'gpt-4o-mini'});
     expect(state.set).not.toHaveBeenCalled();expect(state.storage.size).toBe(0);
-    await settings.clearScannerApiKey();expect(await settings.getScannerSettings()).toEqual({mode:'proxy',hasApiKey:false});
+    await settings.clearScannerApiKey();expect(await settings.getScannerSettings()).toEqual({mode:'proxy',hasApiKey:false,hasOpenAiKey:false,openAiBaseUrl:'https://api.openai.com/v1',openAiModel:'gpt-4o-mini'});
   });
   it('persists native keys to device-only secure storage and retains them on a blank save',async()=>{
     state.os='ios';const settings=await import('../src/lib/scannerSettings');
     await settings.saveScannerSettings('byok',key);
     expect(state.set).toHaveBeenCalledWith(expect.any(String),key,{keychainAccessible:6});
-    await settings.saveScannerSettings('byok','');expect(await settings.getScannerSettings()).toEqual({mode:'byok',hasApiKey:true});
-    await settings.clearScannerApiKey();expect(state.remove).toHaveBeenCalled();expect(await settings.getScannerSettings()).toEqual({mode:'proxy',hasApiKey:false});
+    await settings.saveScannerSettings('byok','');expect(await settings.getScannerSettings()).toEqual({mode:'byok',hasApiKey:true,hasOpenAiKey:false,openAiBaseUrl:'https://api.openai.com/v1',openAiModel:'gpt-4o-mini'});
+    await settings.clearScannerApiKey();expect(state.remove).toHaveBeenCalled();expect(await settings.getScannerSettings()).toEqual({mode:'proxy',hasApiKey:false,hasOpenAiKey:false,openAiBaseUrl:'https://api.openai.com/v1',openAiModel:'gpt-4o-mini'});
   });
   it('sends BYOK in a header to Google, never the URL, and validates structured nutrition',async()=>{
     const settings=await import('../src/lib/scannerSettings');await settings.saveScannerSettings('byok',key);

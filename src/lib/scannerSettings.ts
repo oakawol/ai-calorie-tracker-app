@@ -1,31 +1,53 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
-export type ScannerMode = 'proxy' | 'byok';
-export interface ScannerSettings { mode: ScannerMode; hasApiKey: boolean }
+export type ScannerMode = 'proxy' | 'byok' | 'openai';
+export interface ScannerSettings { mode: ScannerMode; hasApiKey: boolean; hasOpenAiKey: boolean; openAiBaseUrl: string; openAiModel: string }
 
 const MODE_KEY = 'reshape.scanner.mode.v1';
 const API_KEY = 'reshape.scanner.gemini-key.v1';
+const OPENAI_KEY = 'reshape.scanner.openai-key.v1';
+const OPENAI_BASE = 'reshape.scanner.openai-base.v1';
+const OPENAI_MODEL = 'reshape.scanner.openai-model.v1';
+export const DEFAULT_OPENAI_BASE = 'https://api.openai.com/v1';
+export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
 const KEY_OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
 // A browser key stays in this page's memory. It is never written to browser storage.
 let browserMode: ScannerMode = 'proxy';
 let browserApiKey: string | null = null;
+let browserOpenAi = { key: null as string | null, baseUrl: DEFAULT_OPENAI_BASE, model: DEFAULT_OPENAI_MODEL };
 let pendingWrite: Promise<void> = Promise.resolve();
 
 function isApiKey(value: string): boolean {
   return /^AIza[A-Za-z0-9_-]{35}$/.test(value) && !/placeholder|replace|example|your[_-]?key/i.test(value);
 }
 
-async function readConfiguration(): Promise<{ mode: ScannerMode; apiKey: string | null }> {
-  if (Platform.OS === 'web') return { mode: browserMode, apiKey: browserApiKey };
+export function validOpenAiBaseUrl(value: string): string | null {
   try {
-    const [mode, apiKey] = await Promise.all([
+    const url = new URL(value.trim());
+    const local = ['localhost', '127.0.0.1'].includes(url.hostname);
+    if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) return null;
+    if (url.username || url.password) return null;
+    return url.toString().replace(/\/+$/, '');
+  } catch { return null; }
+}
+function validOpenAiKey(value: string): boolean { return value.length >= 8 && value.length <= 500 && !/\s/.test(value); }
+async function readConfiguration(): Promise<{ mode: ScannerMode; apiKey: string | null; openAiKey: string | null; openAiBaseUrl: string; openAiModel: string }> {
+  if (Platform.OS === 'web') return { mode: browserMode, apiKey: browserApiKey, openAiKey: browserOpenAi.key, openAiBaseUrl: browserOpenAi.baseUrl, openAiModel: browserOpenAi.model };
+  try {
+    const [mode, apiKey, openAiKey, base, model] = await Promise.all([
       SecureStore.getItemAsync(MODE_KEY, KEY_OPTIONS),
       SecureStore.getItemAsync(API_KEY, KEY_OPTIONS),
+      SecureStore.getItemAsync(OPENAI_KEY, KEY_OPTIONS),
+      SecureStore.getItemAsync(OPENAI_BASE, KEY_OPTIONS),
+      SecureStore.getItemAsync(OPENAI_MODEL, KEY_OPTIONS),
     ]);
-    return { mode: mode === 'byok' ? 'byok' : 'proxy', apiKey: apiKey && isApiKey(apiKey) ? apiKey : null };
+    return { mode: mode === 'byok' || mode === 'openai' ? mode : 'proxy', apiKey: apiKey && isApiKey(apiKey) ? apiKey : null,
+      openAiKey: openAiKey && validOpenAiKey(openAiKey) ? openAiKey : null,
+      openAiBaseUrl: (base && validOpenAiBaseUrl(base)) || DEFAULT_OPENAI_BASE,
+      openAiModel: model?.trim() ? model.trim().slice(0, 120) : DEFAULT_OPENAI_MODEL };
   } catch {
     throw new Error('Scanner settings are unavailable. Unlock your device and try again.');
   }
@@ -39,32 +61,43 @@ function writeInOrder(action: () => Promise<void>): Promise<void> {
 
 export async function getScannerSettings(): Promise<ScannerSettings> {
   await pendingWrite;
-  const { mode, apiKey } = await readConfiguration();
-  return { mode, hasApiKey: apiKey !== null };
+  const config = await readConfiguration();
+  return { mode: config.mode, hasApiKey: config.apiKey !== null, hasOpenAiKey: config.openAiKey !== null, openAiBaseUrl: config.openAiBaseUrl, openAiModel: config.openAiModel };
 }
 
 /** Used only by the scanner transport. Never render or log this value. */
-export async function getScannerCredentials(): Promise<{ mode: ScannerMode; apiKey: string | null }> {
+export async function getScannerCredentials(): Promise<{ mode: ScannerMode; apiKey: string | null; openAiKey: string | null; openAiBaseUrl: string; openAiModel: string }> {
   await pendingWrite;
   return readConfiguration();
 }
 
 /** A blank key preserves a previously stored key; clearing is an explicit action. */
-export async function saveScannerSettings(mode: ScannerMode, apiKey?: string): Promise<void> {
-  if (mode !== 'proxy' && mode !== 'byok') throw new Error('Choose a valid meal scanner mode.');
+export async function saveScannerSettings(mode: ScannerMode, apiKey?: string, openAi?: { key?: string; baseUrl?: string; model?: string }): Promise<void> {
+  if (mode !== 'proxy' && mode !== 'byok' && mode !== 'openai') throw new Error('Choose a valid meal scanner mode.');
   const newKey = apiKey?.trim();
   if (newKey && !isApiKey(newKey)) throw new Error('Enter a valid Google AI Studio API key.');
   await writeInOrder(async () => {
     const previous = await readConfiguration();
     const nextKey = newKey || previous.apiKey;
     if (mode === 'byok' && !nextKey) throw new Error('Add your Google AI Studio API key to use your own scanner.');
+    const nextOpenAiKey = openAi?.key?.trim() || previous.openAiKey;
+    if (openAi?.key?.trim() && !validOpenAiKey(openAi.key.trim())) throw new Error('Enter a valid OpenAI compatible API key.');
+    const nextBase = openAi?.baseUrl !== undefined ? validOpenAiBaseUrl(openAi.baseUrl) : previous.openAiBaseUrl;
+    if (!nextBase) throw new Error('Enter an https OpenAI compatible base URL.');
+    const nextModel = (openAi?.model ?? previous.openAiModel).trim().slice(0, 120);
+    if (mode === 'openai' && !nextOpenAiKey) throw new Error('Add your OpenAI compatible API key.');
+    if (mode === 'openai' && !nextModel) throw new Error('Enter a vision model name.');
     if (Platform.OS === 'web') {
       browserApiKey = nextKey;
+      browserOpenAi = { key: nextOpenAiKey, baseUrl: nextBase, model: nextModel || DEFAULT_OPENAI_MODEL };
       browserMode = mode;
       return;
     }
     try {
       if (newKey) await SecureStore.setItemAsync(API_KEY, newKey, KEY_OPTIONS);
+      if (openAi?.key?.trim()) await SecureStore.setItemAsync(OPENAI_KEY, openAi.key.trim(), KEY_OPTIONS);
+      await SecureStore.setItemAsync(OPENAI_BASE, nextBase, KEY_OPTIONS);
+      await SecureStore.setItemAsync(OPENAI_MODEL, nextModel || DEFAULT_OPENAI_MODEL, KEY_OPTIONS);
       await SecureStore.setItemAsync(MODE_KEY, mode, KEY_OPTIONS);
     } catch {
       throw new Error('Could not save scanner settings securely. Please try again.');
@@ -105,4 +138,33 @@ export async function testGeminiApiKey(apiKey?: string): Promise<void> {
   if (response.status === 400 || response.status === 401 || response.status === 403) throw new Error('Google rejected this key. Check the key and its API restrictions.');
   if (response.status === 429) throw new Error('This key works but its Gemini quota is unavailable right now.');
   if (!response.ok) throw new Error('Gemini test failed. Please try again later.');
+}
+
+export async function clearOpenAiKey(): Promise<void> {
+  await writeInOrder(async () => {
+    if (Platform.OS === 'web') { browserOpenAi = { ...browserOpenAi, key: null }; if (browserMode === 'openai') browserMode = 'proxy'; return; }
+    const config = await readConfiguration();
+    if (config.mode === 'openai') await SecureStore.setItemAsync(MODE_KEY, 'proxy', KEY_OPTIONS);
+    await SecureStore.deleteItemAsync(OPENAI_KEY, KEY_OPTIONS);
+  });
+}
+export async function testOpenAiConnection(input?: { key?: string; baseUrl?: string; model?: string }): Promise<void> {
+  const config = await getScannerCredentials();
+  const key = input?.key?.trim() || config.openAiKey;
+  const base = input?.baseUrl ? validOpenAiBaseUrl(input.baseUrl) : config.openAiBaseUrl;
+  const model = (input?.model ?? config.openAiModel).trim();
+  if (!key || !validOpenAiKey(key)) throw new Error('Enter a valid OpenAI compatible API key first.');
+  if (!base) throw new Error('Enter an https OpenAI compatible base URL.');
+  if (!model) throw new Error('Enter a vision model name.');
+  let response: Response;
+  try {
+    response = await fetch(`${base}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+      body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Reply with OK.' }], max_tokens: 4 }),
+    });
+  } catch { throw new Error('Could not reach that provider. Check the base URL and internet.'); }
+  if ([400, 401, 403, 404].includes(response.status)) throw new Error('Provider rejected the key, model or base URL.');
+  if (response.status === 429) throw new Error('This key works but provider quota is unavailable right now.');
+  if (!response.ok) throw new Error('Provider test failed. Please try again later.');
 }

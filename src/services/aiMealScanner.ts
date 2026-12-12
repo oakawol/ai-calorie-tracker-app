@@ -118,12 +118,56 @@ async function scanWithOwnKey(imageBase64: string, mimeType: string, apiKey: str
   return validateEstimate(estimate);
 }
 
+async function scanWithOpenAiCompatible(imageBase64: string, mimeType: string, config: { key: string; baseUrl: string; model: string }, signal: AbortSignal, hint?: string): Promise<ScannerEstimate> {
+  const body = JSON.stringify({
+    model: config.model,
+    messages: [{ role: 'user', content: [
+      { type: 'text', text: buildMealPrompt(hint) },
+      { type: 'image_url', image_url: { url: `data:${mimeType};base64,${imageBase64}` } },
+    ] }],
+    max_tokens: 700,
+    response_format: { type: 'json_object' },
+  });
+  if (body.length > MAX_BODY_BYTES) throw new Error('The photo is too large. Take a smaller meal photo.');
+  let response: Response;
+  try {
+    response = await fetch(`${config.baseUrl}/chat/completions`, {
+      method: 'POST', signal,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.key}` },
+      body,
+    });
+  } catch {
+    throw new Error(signal.aborted ? 'Meal scanning timed out. Please try again.' : 'Could not reach your AI provider. Check the base URL and connection.');
+  }
+  if (!response.ok) {
+    if ([400, 401, 403, 404].includes(response.status)) throw new Error('Your AI provider rejected this scan. Check key, model and base URL in Profile. The model must support images.');
+    if (response.status === 429) throw new Error('Your AI provider quota is unavailable. Try again later.');
+    throw new Error('Your AI provider is temporarily unavailable. Please try again.');
+  }
+  const text = await response.text();
+  if (text.length > 262144) throw new Error('The scanner returned an unreadable estimate. Try a clearer photo.');
+  let payload: unknown;
+  try { payload = JSON.parse(text); } catch { throw new Error('The scanner returned an unreadable estimate. Try a clearer photo.'); }
+  const choices = isRecord(payload) && Array.isArray(payload.choices) ? payload.choices : [];
+  const first: unknown = choices[0];
+  const message = isRecord(first) && isRecord(first.message) ? first.message : null;
+  const content = typeof message?.content === 'string' ? message.content : '';
+  const jsonText = content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  let estimate: unknown;
+  try { estimate = JSON.parse(jsonText); } catch { throw new Error('No meal estimate was returned. Try a vision model or clearer photo.'); }
+  return validateEstimate(estimate);
+}
+
 export async function scanMealPhoto(imageBase64: string, mimeType = 'image/jpeg', hint?: string): Promise<ScannerEstimate> {
   validateImage(imageBase64, mimeType);
-  const { mode, apiKey } = await getScannerCredentials();
+  const { mode, apiKey, openAiKey, openAiBaseUrl, openAiModel } = await getScannerCredentials();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
+    if (mode === 'openai') {
+      if (!openAiKey) throw new Error('Add your OpenAI compatible key in Profile to scan meals.');
+      return await scanWithOpenAiCompatible(imageBase64, mimeType, { key: openAiKey, baseUrl: openAiBaseUrl, model: openAiModel }, controller.signal, hint);
+    }
     if (mode === 'byok') {
       if (!apiKey) throw new Error('Add your Google AI Studio key in Profile to use your own meal scanner.');
       return await scanWithOwnKey(imageBase64, mimeType, apiKey, controller.signal, hint);

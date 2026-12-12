@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, Platform } from 'react-native';
-import type { User } from '@supabase/supabase-js';
+
 import type { Food, FoodHistoryEntry, FoodLog, Goals, MealType, Profile, SavedFood, Streak, WeightLog, CoachCheckin, WaterLog } from '../shared/types';
 import { evaluateWeeklyCoach, sundayWeekStart } from '../shared/adaptiveCoach';
 import { buildFoodHistory, combineFoods, frequentFoods, recordFoodHistory } from '../shared/foodHistory';
@@ -13,16 +13,19 @@ import { getHealthStatus, flushHealthDeletes, readHealthWeights, writeMealToHeal
 import { createDemoLogs, createDemoWeights, DEFAULT_GOALS, DEFAULT_PROFILE } from '../shared/seed';
 import { localDate, parseLocalDate } from '../shared/dates';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
+import { oracleCurrentUser, oracleLoadDiary, oracleLogout, oracleSaveDiary, requestEmailOtp, verifyEmailOtp } from './lib/oracleAuth';
 import { loadAccount, removeFood, saveFood, saveGoals, saveWeight, saveDayComplete, saveRoutine as saveCloudRoutine, removeRoutine, foodSnapshot, saveWater, removeWater, saveCoachCheckin, type AccountData } from './lib/database';
 
+export interface AppUser { id: string; email?: string }
 interface NutritionContext extends AccountData {
-  ready: boolean; selectedDate: string; setSelectedDate(date: string): void; user: User | null; configured: boolean;
+  ready: boolean; selectedDate: string; setSelectedDate(date: string): void; user: AppUser | null; configured: boolean;
   syncStatus: 'local' | 'syncing' | 'synced' | 'error'; error: string | null; dismissError(): void;
   addFood(food: Food, meal: MealType, date?: string): Promise<void>; deleteFood(id: string): Promise<void>;
   addWeight(weight: number, date?: string): Promise<void>; updateGoals(goals: Goals, profile?: Profile): Promise<void>;
   resetDemo(): Promise<void>; signIn(email: string, password: string): Promise<void>;
   setDayComplete(date: string, complete: boolean): Promise<void>;
   signUp(email: string, password: string): Promise<string | undefined>; signOut(): Promise<void>;
+  requestOtp(email: string): Promise<void>; verifyOtp(email: string, code: string): Promise<void>;
   recentFoods: FoodHistoryEntry[]; frequentFoods: FoodHistoryEntry[]; streak: Streak;
   saveRoutine(name: string, foods: Food[], meal: MealType): Promise<void>;
   removeSavedFood(id: string): Promise<void>; addSavedFood(id: string, date?: string): Promise<void>;
@@ -59,8 +62,10 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [selectedDate, setSelectedDate] = useState(localDate());
   const [today, setToday] = useState(localDate());
-  const [user, setUser] = useState<User | null>(null);
-  const userRef = useRef<User | null>(null);
+  const [user, setUser] = useState<AppUser | null>(null);
+  const userRef = useRef<AppUser | null>(null);
+  const authKind = useRef<'guest' | 'supabase' | 'oracle'>('guest');
+  const oracleSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [syncStatus, setSyncStatus] = useState<NutritionContext['syncStatus']>('local');
   const [error, setError] = useState<string | null>(null);
   const [healthSyncMessage, setHealthSyncMessage] = useState<string | null>(null);
@@ -76,9 +81,49 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     const pending = persistQueue.current.catch(() => {}).then(() => AsyncStorage.setItem(key, payload));
     persistQueue.current = pending; await pending;
   };
+  const scheduleOracleSync = (next: AccountData) => {
+    if (authKind.current !== 'oracle') return;
+    if (oracleSyncTimer.current) clearTimeout(oracleSyncTimer.current);
+    oracleSyncTimer.current = setTimeout(() => {
+      void oracleSaveDiary(next).then(() => setSyncStatus('synced')).catch(() => setSyncStatus('error'));
+    }, 800);
+  };
+  async function loadOracleAccount(oracleUser: AppUser) {
+    const turn = ++revision.current;
+    authKind.current = 'oracle';
+    userRef.current = oracleUser; setUser(oracleUser); setReady(false); setError(null); setHealthSyncMessage(null);
+    void activateReminderAccount(oracleUser.id).catch(() => {});
+    try {
+      const cached = readData(await AsyncStorage.getItem(accountKey(oracleUser.id)));
+      if (cached) apply(cached);
+      setSyncStatus('syncing');
+      const remote = await oracleLoadDiary<AccountData>();
+      if (turn !== revision.current) return;
+      const parsed = remote ? readData(JSON.stringify(remote)) : null;
+      if (parsed) { await persist(parsed, accountKey(oracleUser.id)); if (turn !== revision.current) return; apply(parsed); }
+      else if (cached) await oracleSaveDiary(cached);
+      else { const guest = readData(await AsyncStorage.getItem(GUEST_KEY)); if (guest) { apply(guest); await persist(guest, accountKey(oracleUser.id)); await oracleSaveDiary(guest); } }
+      if (turn === revision.current) setSyncStatus('synced');
+    } catch {
+      if (turn === revision.current) { setSyncStatus('error'); setError('Your diary is on this device. Oakawol cloud sync could not load right now.'); }
+    } finally { if (turn === revision.current) setReady(true); }
+  }
+  async function loadGuestAccount() {
+    const turn = ++revision.current;
+    authKind.current = 'guest';
+    userRef.current = null; setUser(null); setReady(false); setError(null);
+    try {
+      const cached = readData(await AsyncStorage.getItem(GUEST_KEY));
+      if (turn !== revision.current) return;
+      if (cached) apply(cached); else { apply(emptyAccount()); await persist(dataRef.current, GUEST_KEY); }
+      setSyncStatus('local');
+    } finally { if (turn === revision.current) setReady(true); }
+  }
   useEffect(() => {
     let active = true;
-    const switchAccount = async (nextUser: User | null) => {
+    const switchAccount = async (nextUser: AppUser | null) => {
+      if (!nextUser && authKind.current === 'oracle') return;
+      authKind.current = nextUser ? 'supabase' : 'guest';
       const turn = ++revision.current;
       userRef.current = nextUser; setUser(nextUser); setReady(false); setError(null); setHealthSyncMessage(null);
       void activateReminderAccount(nextUser?.id).catch(() => {});
@@ -102,7 +147,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         if (active && turn === revision.current) { setError(err instanceof Error ? err.message : 'Could not load your data.'); setSyncStatus('error'); }
       } finally { if (active && turn === revision.current) setReady(true); }
     };
-    void switchAccount(null);
+    void (async () => { const oracleUser = await oracleCurrentUser(); if (!active) return; if (oracleUser) await loadOracleAccount(oracleUser); else await switchAccount(null); })();
     let authSubscription: { unsubscribe(): void } | undefined;
     if (supabase) {
       const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
@@ -129,12 +174,12 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     const pending = mutationQueue.current.catch(() => {}).then(async () => {
       try {
         if (turn !== revision.current) throw new Error('Your account changed. Please try again.');
-        if (owner && cloud) { setSyncStatus('syncing'); await cloud(owner); }
+        if (owner && cloud && authKind.current === 'supabase') { setSyncStatus('syncing'); await cloud(owner); }
         if (turn !== revision.current) throw new Error('Your account changed. Please try again.');
         const before = dataRef.current; const next = change(before);
         await persist(next, owner ? accountKey(owner) : GUEST_KEY);
         if (turn !== revision.current) return;
-        apply(next); setError(null); setSyncStatus(owner ? 'synced' : 'local');
+        apply(next); setError(null); setSyncStatus(owner ? 'synced' : 'local'); scheduleOracleSync(next);
         return { before, next };
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Could not save. Please try again.';
@@ -299,7 +344,13 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (error) throw new Error(error.message);
       if (!data.session) return 'Check your email to confirm your account, then sign in here.';
     },
-    async signOut() { if (supabase) { const { error } = await supabase.auth.signOut(); if (error) throw new Error(error.message); } },
+    async requestOtp(email) { await requestEmailOtp(email); },
+    async verifyOtp(email, code) { const oracleUser = await verifyEmailOtp(email, code); await loadOracleAccount(oracleUser); },
+    async signOut() {
+      if (authKind.current === 'oracle') { await oracleLogout(); await loadGuestAccount(); return; }
+      if (supabase) { const { error } = await supabase.auth.signOut(); if (error) throw new Error(error.message); }
+      else await loadGuestAccount();
+    },
   };
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
