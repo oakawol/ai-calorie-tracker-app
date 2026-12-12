@@ -21,3 +21,8 @@ reshape-client.env
 
 expo-env.d.ts
 # @end expo-cli
+
+android/
+ios/
+*.apk
+*.ipa

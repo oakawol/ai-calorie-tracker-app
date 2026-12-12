@@ -1,4 +1,3 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export type CompanionTimeState = 'waking' | 'awake' | 'sleepy';
 
@@ -51,8 +50,9 @@ export async function askCompanion(question: string, ctx: CompanionContext): Pro
   if (!trimmed) return buildOfflineReply('', ctx);
 
   try {
-    const apiKey = await AsyncStorage.getItem('reshape.gemini_key');
-    if (apiKey && apiKey.trim().length > 10) {
+    const { getScannerCredentials } = await import('../lib/scannerSettings');
+    const { mode, apiKey } = await getScannerCredentials();
+    if (mode === 'byok' && apiKey) {
       const prompt = [
         'You are a cozy, cute Stardew Valley-style nutrition companion inside the Reshape app.',
         `Context: remainingCalories=${Math.round(ctx.remainingCalories)}, remainingProtein=${Math.round(ctx.remainingProtein)}g, streak=${ctx.streak}d, mealsLogged=${ctx.mealsCount}.`,
@@ -61,10 +61,10 @@ export async function askCompanion(question: string, ctx: CompanionContext): Pro
       ].join('\n');
 
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey.trim())}`,
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
           body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
         }
       );

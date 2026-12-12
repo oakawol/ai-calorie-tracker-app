@@ -87,3 +87,22 @@ export async function clearScannerApiKey(): Promise<void> {
     }
   });
 }
+
+
+export async function testGeminiApiKey(apiKey?: string): Promise<void> {
+  const candidate = apiKey?.trim() || (await getScannerCredentials()).apiKey;
+  if (!candidate || !isApiKey(candidate)) throw new Error('Enter a valid Google AI Studio API key first.');
+  let response: Response;
+  try {
+    response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': candidate },
+      body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with OK.' }] }], generationConfig: { maxOutputTokens: 4 } }),
+    });
+  } catch {
+    throw new Error('Could not reach Google. Check your internet and try again.');
+  }
+  if (response.status === 400 || response.status === 401 || response.status === 403) throw new Error('Google rejected this key. Check the key and its API restrictions.');
+  if (response.status === 429) throw new Error('This key works but its Gemini quota is unavailable right now.');
+  if (!response.ok) throw new Error('Gemini test failed. Please try again later.');
+}
