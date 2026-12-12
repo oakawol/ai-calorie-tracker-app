@@ -7,6 +7,7 @@ import { useUserPixelSprite } from '../PixelAvatarPicker';
 import MicronutrientsCard from '../MicronutrientsCard';
 import FoodSprite from '../FoodSprite';
 import CompanionChatModal from '../CompanionChatModal';
+import PixelGardenCard from '../PixelGardenCard';
 import { applyFestiveCalorieBoost, getFestivalForDate } from '../../src/data/indianFestivals';
 import React, {useState} from 'react';
 import {View,Text,Pressable,Image,Platform,useWindowDimensions} from 'react-native';
@@ -26,7 +27,7 @@ const photos={toast:require('../../assets/foods/toast.jpg'),latte:require('../..
 function foodPhoto(food:{name:string,image?:string}){if(food.image)return {uri:food.image};const name=food.name.toLowerCase();return name.includes('toast')?photos.toast:name.includes('latte')||name.includes('coffee')?photos.latte:name.includes('yogurt')||name.includes('berries')?photos.yogurt:name.includes('almond')?photos.almonds:photos.bowl;}
 export default function TodayScreen(){
  const n=useNutrition(),wide=useWindowDimensions().width>1050;const today=localDate();
- const entries=n.logs.filter(l=>l.date===n.selectedDate),total=sumMacros(entries),remaining=rebalanceRemainingMacros(n.goals,total),week=calculateWeeklySummary(n.logs,n.goals,n.selectedDate);
+ const entries=n.logs.filter(l=>l.date===n.selectedDate),waterMl=n.waterLogs.filter(l=>l.date===n.selectedDate).reduce((sum,l)=>sum+l.amountMl,0),total=sumMacros(entries),remaining=rebalanceRemainingMacros(n.goals,total),week=calculateWeeklySummary(n.logs,n.goals,n.selectedDate);
  const [error,setError]=useState('');
  const [festiveMode,setFestiveMode]=useState(false);
  const [chatOpen,setChatOpen]=useState(false);
@@ -38,6 +39,7 @@ export default function TodayScreen(){
  return <Page><Heading eyebrow="MAKE EVERY BITE COUNT" title="Your day, in balance." subtitle="A little awareness. A healthier you." action={<Button title="＋  Log food" onPress={()=>router.push('/log')}/>}/>
  <FestiveBanner selectedDate={n.selectedDate} festiveMode={festiveMode} onToggleFestiveMode={()=>setFestiveMode(v=>!v)}/>
  <ReshapeBuddy mood={buddyMood} streak={n.streak.current} onPress={()=>setChatOpen(true)}/>
+ <PixelGardenCard calories={total.calories} calorieGoal={activeCalorieGoal} protein={total.protein} proteinGoal={n.goals.protein} waterMl={waterMl} mealsLogged={entries.length}/>
  <View style={[s.row,{flexWrap:'wrap',alignItems:'center'}]}><PixelAvatar spriteId={spriteId} size={42} onPress={()=>setChatOpen(true)}/><View style={[s.pill,{flexDirection:'row',gap:7}]}><Flame color={C.coral} size={16}/><Text style={{color:C.coral,fontWeight:'600'}}>{n.streak.current} day streak</Text></View><Text style={s.sub}>Best streak · {n.streak.longest} days</Text></View>
  <View style={[s.row,{flexWrap:'wrap'}]}><View style={s.row}><Pressable accessibilityLabel="Previous day" onPress={()=>select(shiftDate(n.selectedDate,-1))}><ChevronLeft color={C.muted}/></Pressable><Text style={s.label}>{n.selectedDate===today?'Today':parseLocalDate(n.selectedDate).toLocaleDateString('en-US',{month:'long',day:'numeric'})}</Text><Pressable accessibilityLabel="Next day" onPress={()=>select(shiftDate(n.selectedDate,1))}><ChevronRight color={C.muted}/></Pressable></View><View style={{flexDirection:'row',gap:5}}>{Array.from({length:7},(_,i)=>shiftDate(today,i-6)).map(d=><Pressable key={d} accessibilityLabel={'Select '+d} onPress={()=>select(d)} style={[s.pill,{paddingHorizontal:11},d===n.selectedDate&&{backgroundColor:'#FF6B4A20'}]}><Text style={{color:d===n.selectedDate?C.coral:C.muted}}>{parseLocalDate(d).getDate()}</Text></Pressable>)}</View></View>
  <View style={{flexDirection:wide?'row':'column',gap:20}}><Card style={{flex:1}}><Text style={s.label}>Calorie budget</Text><CalorieRing consumed={total.calories} goal={activeCalorieGoal} dateKey={n.selectedDate}/><View style={s.row}><Text style={s.sub}>Consumed {total.calories} kcal</Text><Text style={s.sub}>Daily goal {activeCalorieGoal} kcal</Text></View></Card><Card style={{flex:1}}><Text style={s.label}>Your macros</Text>{(['protein','carbs','fat'] as const).map((key,i)=><View key={key} style={{gap:12,marginVertical:8}}><View style={s.row}><Text style={s.label}>{key.charAt(0).toUpperCase()+key.slice(1)}</Text><Text style={s.sub}>{Math.round(total[key])} / {n.goals[key]} g</Text></View><Progress value={total[key]/n.goals[key]} color={[C.green,C.blue,C.yellow][i]!}/><Text style={s.sub}>{Math.max(0,Math.round(n.goals[key]-total[key]))} g left to reach your goal</Text></View>)}</Card></View>
