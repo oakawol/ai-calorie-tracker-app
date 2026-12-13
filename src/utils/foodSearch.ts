@@ -103,6 +103,16 @@ const PREPARED_WORDS = new Set(['chaat','lassi','juice','smoothie','shake','sala
 const PRODUCE_WORDS = new Set(['salad','kachumber','raw','boiled']);
 const COMMON_FRUITS = ['Apple','Banana','Mango','Orange','Kiwi','Strawberry','Grapes','Papaya','Guava','Pomegranate','Watermelon','Pineapple','Avocado','Dragon Fruit','Blueberry','Pear','Peach','Plum','Cherry','Fig','Litchi','Muskmelon','Chikoo','Custard Apple','Jackfruit Ripe'];
 
+const NAME_CACHE = new WeakMap<IndianFood, string[]>();
+function foodNames(food: IndianFood): string[] {
+  let names = NAME_CACHE.get(food);
+  if (!names) {
+    names = [food.name, ...food.local_names, `${food.name} ${food.category}`].map(normalizeFoodName);
+    NAME_CACHE.set(food, names);
+  }
+  return names;
+}
+
 /** Relevance leads; bounded personal boosts never introduce unrelated foods. */
 export function searchIndianFoods(query: string, foods: readonly IndianFood[], logs: readonly FoodLog[], limit = 20, now = Date.now()): Food[] {
   const normalized = normalizeFoodName(query).slice(0, 120);
@@ -116,7 +126,7 @@ export function searchIndianFoods(query: string, foods: readonly IndianFood[], l
     entry.count++; entry.latest = Math.max(entry.latest, Date.parse(log.createdAt) || 0); history.set(key, entry);
   }
   return foods.map(food => {
-    const names = [food.name, ...food.local_names, `${food.name} ${food.category}`].map(normalizeFoodName);
+    const names = foodNames(food);
     let match = effective ? Math.max(...names.map(name => relevance(name, effective))) : 1;
     if (effective && match > 0) {
       const nameWords = names[0]!.split(' ');
