@@ -19,7 +19,7 @@ import { paceNeedsAcknowledgement } from '../shared/pace';
 import { Button, C, Card, Field, Page, s } from '../client/ui';
 
 const TITLES = ['What brings you here?', 'Set your cozy pace.', 'Tell me about you.', 'Steps & daily rhythm.', 'A little more precision.', 'Your cozy starting plan!'];
-const ACTIVITIES: readonly [ActivityLevel, string, string][] = [[1.2, 'Mostly sitting', 'Desk days, with little planned exercise'], [1.375, 'Lightly active', 'Light exercise around 1–3 days a week'], [1.55, 'Moderately active', 'Exercise around 3–5 days a week'], [1.725, 'Very active', 'Hard exercise around 6–7 days a week'], [1.9, 'Extra active', 'Physical work and demanding training']];
+const ACTIVITIES: readonly [ActivityLevel, string, string][] = [[1.2, 'Mostly sitting', 'Desk days, with little planned exercise'], [1.375, 'Lightly active', 'Light exercise around 1–3 days a week'], [1.45, 'Moderately active', 'Exercise around 3–5 days a week'], [1.625, 'Very active', 'Hard exercise around 6–7 days a week'], [1.8, 'Extra active', 'Physical work and demanding training']];
 const numeric = (value: string, low: number, high: number) => value.trim() !== '' && Number.isFinite(Number(value)) && Number(value) >= low && Number(value) <= high;
 
 export default function OnboardingScreen() {
@@ -27,7 +27,7 @@ export default function OnboardingScreen() {
   const [step, setStep] = useState(0); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const [goal, setGoal] = useState<Profile['goal']>('lose'); const [target, setTarget] = useState('64'); const [rate, setRate] = useState(.5); const [paceAcknowledged, setPaceAcknowledged] = useState(false); const [companionFocus, setCompanionFocus] = useState<CompanionFocus>('none');
   const [name, setName] = useState(''); const [age, setAge] = useState('24'); const [height, setHeight] = useState('170'); const [weight, setWeight] = useState('70');
-  const [sex, setSex] = useState<Profile['sex']>('male'); const [activity, setActivity] = useState<ActivityLevel>(1.55); const [dailySteps, setDailySteps] = useState(8000); const [bodyFat, setBodyFat] = useState('');
+  const [sex, setSex] = useState<Profile['sex']>('male'); const [activity, setActivity] = useState<ActivityLevel>(1.45); const [dailySteps, setDailySteps] = useState(8000); const [bodyFat, setBodyFat] = useState('');
   const owner = n.user?.id ?? 'guest'; const initialized = useRef<string | null>(null); const lastScrollActivityAt = useRef(Date.now());
   useEffect(() => {
     if (!n.ready || initialized.current === owner) return;
@@ -36,7 +36,7 @@ export default function OnboardingScreen() {
     if (n.profile.onboardingCompleted) {
       const p = n.profile; setGoal(p.goal); setTarget(String(p.targetWeight)); setRate(p.weeklyRateKg || .5); setPaceAcknowledged(false); setName(p.displayName);
       setAge(String(p.age)); setHeight(String(p.height)); setWeight(String(p.weight)); setSex(p.sex); setActivity(p.activity); setDailySteps(p.dailyStepsGoal ?? 8000); setBodyFat(p.bodyFatPct === undefined ? '' : String(p.bodyFatPct));
-    } else {setGoal('lose'); setTarget('64'); setRate(.5); setPaceAcknowledged(false); setName(''); setAge('24'); setHeight('170'); setWeight('70'); setSex('male'); setActivity(1.55); setDailySteps(8000); setBodyFat('');}
+    } else {setGoal('lose'); setTarget('64'); setRate(.5); setPaceAcknowledged(false); setName(''); setAge('24'); setHeight('170'); setWeight('70'); setSex('male'); setActivity(1.45); setDailySteps(8000); setBodyFat('');}
   }, [n.ready, n.profile, owner]);
   const profile: Profile = {displayName: name.trim(), age: Number(age), height: Number(height), weight: Number(weight), targetWeight: goal === 'maintain' ? Number(weight) : Number(target), sex, activity, goal, weeklyRateKg: goal === 'maintain' ? 0 : rate, dailyStepsGoal: dailySteps, bodyFatPct: bodyFat.trim() ? Number(bodyFat) : undefined, onboardingCompleted: true};
   let targets: ReturnType<typeof calculateDailyTargets> | null = null; let bmr: number | null = null; let tdeeBreakdown: ReturnType<typeof calculateTdeeBreakdown> | null = null;

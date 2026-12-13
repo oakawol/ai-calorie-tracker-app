@@ -2,12 +2,12 @@ import {describe,expect,it} from 'vitest';
 import {calculateHybridBMR,calculateDailyTargets,calculateStreak} from '../shared/algorithms';
 import {buildFoodHistory,recordFoodHistory,combineFoods,foodHistoryKey,frequentFoods} from '../shared/foodHistory';
 import type {Food,FoodLog,Profile} from '../shared/types';
-const p:Profile={displayName:'QA',age:30,height:180,weight:80,targetWeight:75,sex:'male',activity:1.55,goal:'lose'};
+const p:Profile={displayName:'QA',age:30,height:180,weight:80,targetWeight:75,sex:'male',activity:1.45,goal:'lose'};
 const food:Food={id:'oats',name:'Morning oats',serving:'1 bowl',source:'manual',macros:{calories:300,protein:20,carbs:40,fat:7}};
 const log=(id:string,date:string):FoodLog=>({...food,id,date:date.slice(0,10),createdAt:date,meal:'breakfast'});
 describe('hybrid onboarding targets',()=>{
  it('uses lean mass only with a supplied valid body-fat value',()=>{expect(calculateHybridBMR(p)).toBe(1780);expect(calculateHybridBMR({...p,bodyFatPct:20})).toBe(1752);for(const bodyFatPct of [0,61,NaN,Infinity])expect(()=>calculateHybridBMR({...p,bodyFatPct})).toThrow();});
- it('applies weekly planning rates and bounds aggressive changes',()=>{expect(calculateDailyTargets({...p,weeklyRateKg:.5}).calories).toBe(2210);expect(calculateDailyTargets({...p,weeklyRateKg:1}).calories).toBeGreaterThanOrEqual(2060);expect(calculateDailyTargets({...p,goal:'maintain',weeklyRateKg:0}).calories).toBe(2760);expect(()=>calculateDailyTargets({...p,weeklyRateKg:2})).toThrow();expect(calculateDailyTargets({...p,weight:40,height:145,age:80,activity:1.2,weeklyRateKg:1}).calories).toBe(1500);});
+ it('applies weekly planning rates and bounds aggressive changes',()=>{expect(calculateDailyTargets({...p,weeklyRateKg:.5}).calories).toBe(2031);expect(calculateDailyTargets({...p,weeklyRateKg:1}).calories).toBe(1936);expect(calculateDailyTargets({...p,goal:'maintain',weeklyRateKg:0}).calories).toBe(2581);expect(()=>calculateDailyTargets({...p,weeklyRateKg:2})).toThrow();expect(calculateDailyTargets({...p,weight:40,height:145,age:80,activity:1.2,weeklyRateKg:1}).calories).toBe(1500);});
 });
 describe('calendar streaks',()=>{
  it('deduplicates meals, ignores invalid/future days and allows an unfinished today',()=>{expect(calculateStreak(['2026-12-11','2026-12-12','2026-12-12','2026-12-14','invalid'],'2026-12-13')).toMatchObject({current:2,longest:2});expect(calculateStreak(['2026-12-10'],'2026-12-13')).toMatchObject({current:0,longest:1});});

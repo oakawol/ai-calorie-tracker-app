@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { calculateAdaptiveTdee, completedIntakeFromLogs, rebalanceRemainingMacros, smoothWeightTrend } from '../shared/algorithms';
 import { shiftDate } from '../shared/dates';
 import type { Profile } from '../shared/types';
-const profile: Profile = { displayName:'QA',age:30,height:180,weight:80,targetWeight:75,sex:'male',activity:1.55,goal:'lose' };
+const profile: Profile = { displayName:'QA',age:30,height:180,weight:80,targetWeight:75,sex:'male',activity:1.45,goal:'lose' };
 const asOfDate='2026-12-13';
 const weights=Array.from({length:29},(_,i)=>({date:shiftDate(asOfDate,i-28),weight:80}));
 const intake=weights.slice(0,-1).map(w=>({date:w.date,calories:2500,complete:true}));

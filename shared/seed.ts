@@ -3,7 +3,7 @@ import type { Food, FoodLog, Goals, MealType, Profile, WeightLog } from './types
 export const DEFAULT_GOALS: Goals = { calories: 2200, protein: 150, carbs: 250, fat: 67 };
 export const DEFAULT_PROFILE: Profile = {
   displayName: 'Alex', age: 28, height: 175, weight: 72.4, targetWeight: 70,
-  sex: 'male', activity: 1.55, goal: 'lose',
+  sex: 'male', activity: 1.45, goal: 'lose',
 };
 export const FOOD_CATALOG: Food[] = [
   { id: 'avocado-toast', name: 'Avocado & egg toast', serving: '2 slices · 240 g', source: 'manual',

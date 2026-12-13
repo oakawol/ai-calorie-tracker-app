@@ -40,7 +40,7 @@ test('water portions follow the selected day, persist and undo without changing 
 test('Sunday coaching applies once and acknowledges a persistent weekly update', async ({ page }) => {
   const errors = trackErrors(page);
   await page.clock.setFixedTime(new Date('2026-12-13T12:00:00Z'));
-  const profile: Profile = { displayName: 'QA', age: 30, height: 180, weight: 80, targetWeight: 75, sex: 'male', activity: 1.55, goal: 'lose', weeklyRateKg: .5, onboardingCompleted: true };
+  const profile: Profile = { displayName: 'QA', age: 30, height: 180, weight: 80, targetWeight: 75, sex: 'male', activity: 1.45, goal: 'lose', weeklyRateKg: .5, onboardingCompleted: true };
   const goals = calculateMacrosForCalories(profile, 2700);
   const completedDays = Array.from({ length: 7 }, (_, i) => shiftDate('2026-12-13', i - 7));
   const data = { profile, goals, completedDays, savedFoods: [], foodHistory: [], waterLogs: [], coachCheckins: [],

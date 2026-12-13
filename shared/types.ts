@@ -1,11 +1,11 @@
 export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 export type FoodSource = 'manual' | 'barcode' | 'ai_scan' | 'search';
-export type ActivityLevel = 1.2 | 1.375 | 1.55 | 1.725 | 1.9;
+export type ActivityLevel = 1.2 | 1.375 | 1.45 | 1.625 | 1.8;
 export interface Macros { calories: number; protein: number; carbs: number; fat: number }
-export interface Goals extends Macros {}
+export interface Goals extends Macros { fiber?: number; waterMl?: number }
 export interface Food {
   id: string; name: string; brand?: string; serving: string; macros: Macros;
-  image?: string; photoId?: string; source: FoodSource; foodId?: string;
+  image?: string; photoId?: string; source: FoodSource; foodId?: string; waterMl?: number; favorite?: boolean;
 }
 export interface FoodLog extends Food { date: string; meal: MealType; createdAt: string }
 export interface FoodHistoryEntry extends Food { lastLoggedAt: string; logCount: number }
@@ -49,6 +49,8 @@ export interface Profile {
   displayName: string; age: number; height: number; weight: number; targetWeight: number;
   sex: 'male' | 'female'; activity: ActivityLevel; goal: 'lose' | 'maintain' | 'gain';
   bodyFatPct?: number; weeklyRateKg?: number; dailyStepsGoal?: number; onboardingCompleted?: boolean;
+  avatarId?: string; dynamicCalories?: boolean; sleepGoalHours?: number; sleepStart?: string; sleepEnd?: string;
+  waterGoalMl?: number; proteinGoalG?: number; fiberGoalG?: number; startWeight?: number; journeyStartDate?: string;
 }
 export interface ScannerEstimate {
   food_name: string; serving_description: string; estimated_calories: number;
@@ -58,4 +60,25 @@ export interface WeeklyDay { date: string; macros: Macros; logged: boolean; adhe
 export interface WeeklySummary {
   days: WeeklyDay[]; loggedDays: number; average: Macros; adherence: number;
   proteinAdherence: number; carbsAdherence: number; fatAdherence: number;
+}
+
+export interface ExerciseSet { reps: number; weightKg?: number; done?: boolean }
+export interface WorkoutExercise { exerciseId: string; name: string; muscle: string; sets: ExerciseSet[] }
+export interface WorkoutLog {
+  id: string; date: string; kind: 'strength' | 'cardio'; title: string; minutes: number; calories: number;
+  exercises?: WorkoutExercise[]; source?: 'manual' | 'appleHealth'; createdAt: string;
+}
+export interface SavedSession { id: string; name: string; muscles: string; exercises: WorkoutExercise[]; lastTrainedAt?: string }
+export interface WorkoutPlan { id: string; name: string; gymAccess: boolean; daysPerWeek: number; goal: string; sessions: { weekday: number; name: string; muscles: string; exercises: WorkoutExercise[] }[]; createdAt: string }
+export interface SleepLog { id: string; date: string; hours: number; start?: string; end?: string }
+export interface Routine { id: string; name: string; time?: string; doneDates: string[] }
+export interface Milestone { id: string; date: string; title: string; value: string; detail: string; likes: number; liked?: boolean; comments: string[] }
+export interface BodyLog { id: string; date: string; bodyFatPct?: number; waistCm?: number; chestCm?: number; armCm?: number; thighCm?: number }
+export interface BiomarkerLog { id: string; date: string; name: string; value: string }
+export interface ProgressPhoto { id: string; date: string; photoId?: string; image?: string }
+export interface AppSettingsState {
+  theme?: string; language: string; unitSystem: 'metric' | 'imperial'; navigationStyle: 'floating' | 'classic';
+  soundEffects: boolean; soundVolume: number; dayCutoffHour: number; dynamicCalories: boolean; fastingTracker: boolean;
+  glassSizeMl: number; waterUnit: 'ml' | 'floz'; homeNutrients: string[]; wakingTime: string; sleepingTime: string;
+  reminderFrequency: number; automaticReminders: boolean; healthSourcePriority: string[];
 }

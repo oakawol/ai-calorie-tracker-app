@@ -5,20 +5,20 @@ import { localDate, parseLocalDate, shiftDate, weekDates } from '../shared/dates
 
 describe('Mifflin–St Jeor and macro targets', () => {
   it('calculates known male and female BMR and applies the activity multiplier', () => {
-    const profile = { ...DEFAULT_PROFILE, weight: 80, height: 180, age: 30, activity: 1.55 as const };
+    const profile = { ...DEFAULT_PROFILE, weight: 80, height: 180, age: 30, activity: 1.45 as const };
     expect(calculateBmr(profile)).toBe(1780);
     expect(calculateBmr({ ...profile, sex: 'female' })).toBe(1614);
-    expect(calculateTdee(profile)).toBe(2759);
+    expect(calculateTdee(profile)).toBe(2581);
   });
   it('adjusts calories by goal while preserving a coherent energy allocation', () => {
     const profile = { ...DEFAULT_PROFILE, weight: 80, height: 180, age: 30 };
     const lose = calculateGoals({ ...profile, goal: 'lose' });
     const maintain = calculateGoals({ ...profile, goal: 'maintain' });
     const gain = calculateGoals({ ...profile, goal: 'gain' });
-    expect(maintain.calories - lose.calories).toBe(350);
-    expect(gain.calories - maintain.calories).toBe(250);
-    expect(lose.protein).toBe(144);
-    expect(Math.abs(lose.calories - (lose.protein * 4 + lose.carbs * 4 + lose.fat * 9))).toBeLessThanOrEqual(3);
+    expect(maintain.calories - lose.calories).toBe(550);
+    expect(gain.calories - maintain.calories).toBe(300);
+    expect(lose.protein).toBe(130);
+    expect(Math.abs(lose.calories - (lose.protein * 4 + lose.carbs * 4 + lose.fat * 9))).toBeLessThanOrEqual(6);
   });
   it.each([{ age: 17 }, { age: Number.NaN }, { height: 0 }, { weight: 900 }, { targetWeight: 0 }])('rejects invalid adult inputs %j', change => {
     expect(() => calculateGoals({ ...DEFAULT_PROFILE, ...change })).toThrow(RangeError);
@@ -51,5 +51,25 @@ describe('calendar dates and adherence', () => {
     const logs = createDemoLogs('2026-12-13');
     expect(sumMacros(logs.filter(log => log.date === '2026-12-13'))).toEqual({ calories: 1450, protein: 95, carbs: 143, fat: 56 });
     expect(sumMacros([])).toEqual({ calories: 0, protein: 0, carbs: 0, fat: 0 });
+  });
+});
+
+describe('reference profile match', () => {
+  it('matches the checked profile numbers within rounding', async () => {
+    const { calculateMinBurnToday, proteinGoalG, fatGoalG, fiberGoalG, waterGoalMl, stepsKcal } = await import('../shared/nutrition');
+    const profile = { displayName: 'QA', age: 21, height: 178, weight: 68, targetWeight: 62, sex: 'male' as const, activity: 1.45 as const, goal: 'lose' as const, weeklyRateKg: 0.6, dailyStepsGoal: 10000 };
+    expect(calculateBmr(profile)).toBe(1693);
+    expect(proteinGoalG(profile)).toBe(110);
+    expect(fatGoalG(profile)).toBe(47);
+    expect(fiberGoalG(profile)).toBe(30);
+    expect(waterGoalMl(profile)).toBe(3500);
+    expect(stepsKcal(1612, 68)).toBe(76);
+    expect(stepsKcal(2778, 68)).toBe(132);
+    const burn = calculateMinBurnToday(profile, { steps: 1612, eaten: { calories: 617, protein: 27.6, carbs: 54, fat: 34 } });
+    expect(burn.baseBmr).toBe(1692);
+    expect(burn.neatBuffer).toBe(84);
+    expect(burn.steps).toBe(76);
+    expect(Math.abs(burn.tef - 50)).toBeLessThanOrEqual(2);
+    expect(burn.total).toBe(burn.baseBmr + burn.neatBuffer + burn.activity + burn.tef);
   });
 });

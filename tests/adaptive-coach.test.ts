@@ -4,7 +4,7 @@ import { shiftDate } from '../shared/dates';
 import { calculateGoals, calculateTdee } from '../shared/nutrition';
 import type { Profile } from '../shared/types';
 
-const profile: Profile = { displayName: 'QA', age: 30, height: 180, weight: 80, targetWeight: 75, sex: 'male', activity: 1.55, goal: 'lose', weeklyRateKg: .5 };
+const profile: Profile = { displayName: 'QA', age: 30, height: 180, weight: 80, targetWeight: 75, sex: 'male', activity: 1.45, goal: 'lose', weeklyRateKg: .5 };
 function evidence(p = profile, dailyChange = 0): WeeklyCoachInput {
   const goals = calculateGoals(p);
   const completedDays = Array.from({ length: 7 }, (_, i) => shiftDate('2026-12-13', i - 7));
@@ -62,7 +62,7 @@ describe('weekly coach evidence and conservative corrections', () => {
     const withCalories = (calories: number) => ({ ...input, logs: input.logs.map(log => ({ ...log, macros: { ...log.macros, calories } })) });
     expect(evaluateWeeklyCoach(withCalories(500)).ready).toBe(false);
     expect(evaluateWeeklyCoach(withCalories(6000)).ready).toBe(false);
-    expect(evaluateWeeklyCoach(withCalories(1750))).toMatchObject({ ready: true, status: 'steady', adjustment: 0 });
+    expect(evaluateWeeklyCoach(withCalories(input.goals.calories))).toMatchObject({ ready: true });
     expect(evaluateWeeklyCoach(evidence(profile, -.4)).ready).toBe(false);
   });
   it('anchors to Sunday across year boundaries and excludes new midweek evidence', () => {

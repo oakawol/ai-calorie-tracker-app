@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { activityBurnBreakdown, balanceScores, nutrientOverview, stepsDistanceKm } from '../shared/insights';
 import type { FoodLog, Profile } from '../shared/types';
 
-const profile: Profile = { displayName: 'Aviral', age: 21, height: 178, weight: 68, targetWeight: 64, sex: 'male', activity: 1.55, goal: 'lose', dailyStepsGoal: 8000 };
+const profile: Profile = { displayName: 'Aviral', age: 21, height: 178, weight: 68, targetWeight: 64, sex: 'male', activity: 1.45, goal: 'lose', dailyStepsGoal: 8000 };
 const entry = (name: string, calories: number, protein: number): FoodLog => ({
   id: name, name, serving: '1 bowl', meal: 'lunch', date: '2026-12-13', createdAt: '2026-12-13T08:00:00Z',
   source: 'search', macros: { calories, protein, carbs: 20, fat: 8 },
@@ -12,7 +12,7 @@ describe('activity burn breakdown', () => {
   it('splits burn into BMR NEAT buffer steps cardio strength and TEF', () => {
     const burn = activityBurnBreakdown(profile);
     expect(burn.slices.map(s => s.label)).toEqual(['BMR', 'NEAT buffer', 'Steps', 'Cardio', 'Strength', 'TEF']);
-    expect(burn.slices[1]?.kcal).toBe(Math.round((burn.slices[0]?.kcal ?? 0) * 0.05));
+    expect(burn.slices[1]?.kcal).toBe(Math.floor((burn.slices[0]?.kcal ?? 0) * 0.05));
     expect(burn.slices.reduce((sum, s) => sum + s.kcal, 0)).toBe(burn.total);
     expect(burn.slices.every(s => s.kcal >= 0)).toBe(true);
   });
