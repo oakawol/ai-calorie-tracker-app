@@ -1,15 +1,355 @@
+import React, { useEffect, useState } from 'react';
+import { Pressable, Switch, Text, TextInput, View } from 'react-native';
+import { router } from 'expo-router';
+import { CalendarRange, ChevronRight, Settings as SettingsIcon } from 'lucide-react-native';
 import NativeIntegrationsCard from '../NativeIntegrationsCard';
 import AppIconPicker from '../AppIconPicker';
+import PixelAvatar from '../PixelAvatar';
 import PixelAvatarPicker from '../PixelAvatarPicker';
-import {THEME_OPTIONS,useAppTheme} from '../../src/theme/ThemeContext';
-import {hapticGoalCelebration,hapticTabSelect} from '../../src/utils/haptics';
-import {router} from 'expo-router';
-import {signInWithGoogle} from '../../src/lib/oauth';import {IntelligenceSettings} from '../IntelligenceSettings';import React,{useEffect,useState} from 'react';
-import {View,Text,TextInput,Pressable} from 'react-native';
-import {useNutrition} from '../../src/store';
-import {calculateGoals,calculateTdee,calculateTdeeBreakdown} from '../../shared/nutrition';
-import {TdeeBreakdown} from '../../src/components/TdeeBreakdown';
-import type {Profile} from '../../shared/types';
-import {C,s,Page,Card,Heading,Button,Field} from '../ui';
-export default function ProfileScreen(){const n=useNutrition();const {mode,colors,setMode}=useAppTheme();const [p,setP]=useState<Profile>(n.profile);const [email,setEmail]=useState('');const [password,setPassword]=useState('');const [message,setMessage]=useState('');const [signup,setSignup]=useState(false);const [busy,setBusy]=useState(false);const [confirmDelete,setConfirmDelete]=useState(false);const [weeklyReport,setWeeklyReport]=useState<boolean|null>(null);useEffect(()=>{if(n.authKind==='oracle')void n.weeklyReportEmail().then(setWeeklyReport).catch(()=>setWeeklyReport(null))},[n.authKind]);let tdee:number|null=null;let tdeeBreakdown:ReturnType<typeof calculateTdeeBreakdown>|null=null;try{tdee=calculateTdee(p);tdeeBreakdown=calculateTdeeBreakdown(p)}catch{/* Incomplete form values have no valid estimate. */}const act=async(fn:()=>Promise<unknown>,success:string)=>{setBusy(true);setMessage('');try{const result=await fn();setMessage(typeof result==='string'?result:success)}catch(e){setMessage(e instanceof Error?e.message:'Something went wrong.')}finally{setBusy(false)}};return <Page><Heading eyebrow="BUILT AROUND YOU" title="Your goals, your way." subtitle="A starting point that grows with you."/><Card><Text style={s.label}>Your personal plan</Text><Button title={n.profile.onboardingCompleted?"Review onboarding":"Complete setup"} onPress={()=>router.push('/onboarding')}/>{!n.user&&<Button title="Sign in or create account" secondary onPress={()=>router.push('/auth')}/>}</Card><Card><Text style={s.label}>Your daily targets</Text><View style={[s.row,{flexWrap:'wrap'}]}>{([['calories','Calories',C.coral],['protein','Protein',C.green],['carbs','Carbs',C.blue],['fat','Fat',C.yellow]] as const).map(([key,label,color])=><View key={key} style={{gap:8}}><Text style={s.sub}>{label}</Text><Text style={{color,fontSize:27,fontWeight:'600'}}>{n.goals[key]}<Text style={s.sub}> {key==='calories'?'kcal':'g'}</Text></Text></View>)}</View></Card><Card><Text style={s.label}>Find your balance</Text><Text style={s.sub}>Your plan uses Katch–McArdle when body fat is provided, otherwise Mifflin–St Jeor. These targets are a starting point, not medical advice.</Text><Field label="Display name" value={p.displayName} onChange={displayName=>setP({...p,displayName})}/><View style={[s.row,{flexWrap:'wrap'}]}>{(['age','height','weight','targetWeight'] as const).map(key=><Field key={key} label={{age:'Age',height:'Height (cm)',weight:'Weight (kg)',targetWeight:'Target weight (kg)'}[key]} value={String(p[key])} onChange={v=>setP({...p,[key]:v===''?0:Number(v)})} keyboard/>)}</View><Field label="Body fat % (optional)" value={p.bodyFatPct===undefined?'':String(p.bodyFatPct)} onChange={v=>setP({...p,bodyFatPct:v.trim()?Number(v):undefined})} keyboard/><Field label="Weekly rate (kg/week, optional)" value={p.weeklyRateKg===undefined?'':String(p.weeklyRateKg)} onChange={v=>setP({...p,weeklyRateKg:v.trim()?Number(v):undefined})} keyboard/><Field label="Daily steps goal" value={String(p.dailyStepsGoal??8000)} onChange={v=>setP({...p,dailyStepsGoal:v.trim()?Number(v):undefined})} keyboard/><Text style={s.sub}>Sex used for calculation</Text><View style={{flexDirection:'row',gap:8}}>{(['male','female'] as const).map(sex=><Pressable key={sex} onPress={()=>{void hapticTabSelect();setP({...p,sex})}} style={[s.pill,p.sex===sex&&{backgroundColor:'#FF6B4A22'}]}><Text style={[s.pillText,p.sex===sex&&{color:C.coral}]}>{sex==='male'?'Male':'Female'}</Text></Pressable>)}</View><Text style={s.sub}>Activity level</Text><View style={{flexDirection:'row',gap:8,flexWrap:'wrap'}}>{([[1.2,'Sedentary'],[1.375,'Light'],[1.45,'Moderate'],[1.625,'Active'],[1.8,'Very active']] as const).map(([activity,label])=><Pressable key={activity} onPress={()=>{void hapticTabSelect();setP({...p,activity})}} style={[s.pill,p.activity===activity&&{backgroundColor:'#FF6B4A22'}]}><Text style={[s.pillText,p.activity===activity&&{color:C.coral}]}>{label}</Text></Pressable>)}</View><Text style={s.sub}>Your focus</Text><View style={{flexDirection:'row',gap:8}}>{(['lose','maintain','gain'] as const).map(goal=><Pressable key={goal} onPress={()=>{void hapticTabSelect();setP({...p,goal})}} style={[s.pill,p.goal===goal&&{backgroundColor:'#FF6B4A22'}]}><Text style={[s.pillText,p.goal===goal&&{color:C.coral}]}>{goal==='lose'?'Lose weight':goal==='gain'?'Build muscle':'Maintain'}</Text></Pressable>)}</View>{tdeeBreakdown?<TdeeBreakdown value={tdeeBreakdown}/>:<View style={{borderTopWidth:1,borderColor:C.line,paddingTop:16,gap:6}}><Text style={s.sub}>Estimated maintenance · TDEE</Text><Text style={{color:C.text,fontSize:25,fontWeight:'600'}}>{tdee===null?'—':tdee.toLocaleString()}<Text style={s.sub}> kcal/day</Text></Text></View>}<Button title="Calculate & save goals" disabled={busy} onPress={()=>void act(async()=>n.updateGoals(calculateGoals(p),p),'Your goals are updated.')}/></Card><IntelligenceSettings/><NativeIntegrationsCard/><AppIconPicker/><PixelAvatarPicker seed={n.user?.id??n.profile.displayName}/><Card><Text style={[s.label,{color:colors.text}]}>Appearance</Text><Text style={[s.sub,{color:colors.muted}]}>Default is Stardew Valley Cozy Pixel Dark. Switch anytime.</Text><View style={{flexDirection:'row',gap:8,flexWrap:'wrap'}}>{THEME_OPTIONS.map(t=><Pressable key={t.id} onPress={()=>{void hapticGoalCelebration();void setMode(t.id)}} style={[s.pill,{backgroundColor:mode===t.id?`${colors.coral}24`:colors.cardInner,borderWidth:1,borderColor:mode===t.id?colors.coral:colors.line}]}><Text style={[s.pillText,{color:mode===t.id?colors.coral:colors.text}]}>{t.label}</Text></Pressable>)}</View></Card><Card><Text style={s.label}>{n.user?'Your account':'Make your progress go with you'}</Text><Text style={s.sub}>{n.user?n.user.email:n.configured?'Sign in to sync your meals and goals across devices.':'You’re in local demo mode. Add Supabase credentials to enable secure accounts and cloud sync.'}</Text>{n.user?<Button title="Sign out" secondary onPress={()=>void act(n.signOut,'Signed out.')}/>:n.configured?<><Button title="Continue with Google" disabled={busy} onPress={()=>void act(signInWithGoogle,"Welcome back.")}/><Field label="Email" value={email} onChange={setEmail}/><View style={{gap:8}}><Text style={s.sub}>Password</Text><TextInput accessibilityLabel="Password" secureTextEntry style={s.input} value={password} onChangeText={setPassword}/></View><Button title={signup?'Create account':'Sign in'} disabled={busy} onPress={()=>void act(()=>signup?n.signUp(email,password):n.signIn(email,password),signup?'Check your email to confirm your account.':'Welcome back.')}/><Pressable onPress={()=>setSignup(!signup)}><Text style={{color:C.coral,fontSize:13}}>{signup?'Already have an account? Sign in':'New here? Create an account'}</Text></Pressable></>:<Button title="Reset demo data" secondary onPress={()=>void act(n.resetDemo,'Demo restored.')}/>}</Card>{n.authKind==='oracle'&&<Card><Text style={s.label}>Your private meal photos</Text><Text style={s.sub}>Meal photos you save while signed in are stored privately on the Oakawol server for your account only. Other users cannot open them. Deleting a meal removes its photo when nothing else uses it.</Text><Text style={s.label}>Weekly PDF report email</Text><Text style={s.sub}>Every Monday morning we email a PDF summary of your week to {n.user?.email}. Turn it off anytime here or from the email footer.</Text><Button title={weeklyReport===null?'Loading weekly report setting':weeklyReport?'Weekly report email is on. Tap to turn off':'Weekly report email is off. Tap to turn on'} secondary disabled={busy||weeklyReport===null} onPress={()=>void act(async()=>setWeeklyReport(await n.setWeeklyReportEmail(!weeklyReport)),'Weekly report email setting saved.')}/><Text style={[s.label,{color:C.danger}]}>Delete account</Text><Text style={s.sub}>This permanently deletes your Oakawol account, diary and private meal photos from the live server. Private backups expire within 14 days. This cannot be undone.</Text>{confirmDelete?<><Button title="Yes, permanently delete my account" disabled={busy} onPress={()=>void act(async()=>{await n.deleteAccount();setConfirmDelete(false)},'Your account and private photos were deleted.')}/><Button title="Keep my account" secondary disabled={busy} onPress={()=>setConfirmDelete(false)}/></>:<Button title="Delete my account" secondary disabled={busy} onPress={()=>setConfirmDelete(true)}/>}</Card>}{!!message&&<Text accessibilityRole="alert" style={s.sub}>{message}</Text>}</Page>}
+import { IntelligenceSettings } from '../IntelligenceSettings';
+import { THEME_OPTIONS, useAppTheme } from '../../src/theme/ThemeContext';
+import { hapticGoalCelebration, hapticTabSelect } from '../../src/utils/haptics';
+import { signInWithGoogle } from '../../src/lib/oauth';
+import { useNutrition } from '../../src/store';
+import { bmi, calculateBmr, calculateGoals, calculateTdee, calculateTdeeBreakdown } from '../../shared/nutrition';
+import { localDate, shiftDate } from '../../shared/dates';
+import { workoutReps, workoutVolume } from '../../shared/workouts';
+import { TdeeBreakdown } from '../../src/components/TdeeBreakdown';
+import type { Profile } from '../../shared/types';
+import { PIXEL_SPRITES, type PixelSpriteId } from '../PixelAvatar';
+import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
 
+export default function ProfileScreen() {
+  const n = useNutrition();
+  const { mode, colors, setMode } = useAppTheme();
+  const [p, setP] = useState<Profile>(n.profile);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [message, setMessage] = useState('');
+  const [signup, setSignup] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [weeklyReport, setWeeklyReport] = useState<boolean | null>(null);
+  const [fatLossRate, setFatLossRate] = useState(String(n.profile.weeklyRateKg ?? 0.5));
+  const [proteinGoal, setProteinGoal] = useState(String(n.profile.proteinGoalG ?? n.goals.protein));
+  const [fiberGoal, setFiberGoal] = useState(String(n.profile.fiberGoalG ?? n.goals.fiber ?? 30));
+  const [stepsGoal, setStepsGoal] = useState(String(n.profile.dailyStepsGoal ?? 8000));
+  const [waterGoal, setWaterGoal] = useState(String(((n.profile.waterGoalMl ?? n.goals.waterMl ?? 2500) / 1000).toFixed(2)));
+  const [sleepStart, setSleepStart] = useState(n.profile.sleepStart ?? '11:00 PM');
+  const [sleepEnd, setSleepEnd] = useState(n.profile.sleepEnd ?? '7:00 AM');
+  const [sleepHours, setSleepHours] = useState(String(n.profile.sleepGoalHours ?? 8));
+  const [weightGoal, setWeightGoal] = useState(String(n.profile.targetWeight));
+  const dynamicOn = n.profile.dynamicCalories ?? n.appSettings.dynamicCalories;
+
+  useEffect(() => {
+    if (n.authKind === 'oracle') void n.weeklyReportEmail().then(setWeeklyReport).catch(() => setWeeklyReport(null));
+  }, [n.authKind]);
+
+  let tdee: number | null = null;
+  let tdeeBreakdown: ReturnType<typeof calculateTdeeBreakdown> | null = null;
+  try {
+    tdee = calculateTdee(p);
+    tdeeBreakdown = calculateTdeeBreakdown(p);
+  } catch {
+    tdee = null;
+  }
+  let bmr: number | null = null;
+  let bmiValue: number | null = null;
+  try {
+    bmr = calculateBmr(n.profile);
+    bmiValue = bmi(n.profile);
+  } catch {
+    bmr = null;
+  }
+
+  const act = async (fn: () => Promise<unknown>, success: string) => {
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await fn();
+      setMessage(typeof result === 'string' ? result : success);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'Something went wrong.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const latestWeight = [...n.weights].sort((a, b) => a.date.localeCompare(b.date)).at(-1)?.weight ?? n.profile.weight;
+  const startWeight = n.profile.startWeight ?? [...n.weights].sort((a, b) => a.date.localeCompare(b.date))[0]?.weight ?? n.profile.weight;
+  const goalWeight = n.profile.targetWeight;
+  const journeyTotal = Math.abs(startWeight - goalWeight);
+  const journeyDone = journeyTotal > 0 ? Math.min(1, Math.max(0, Math.abs(startWeight - latestWeight) / journeyTotal)) : 0;
+  const weeklyRate = n.profile.weeklyRateKg ?? 0.5;
+  const remainingKg = Math.abs(latestWeight - goalWeight);
+  const expectedGoalDate = weeklyRate > 0 && remainingKg > 0.05
+    ? shiftDate(localDate(), Math.ceil((remainingKg / weeklyRate) * 7))
+    : null;
+  const goalName = n.profile.goal === 'lose' ? 'Lose weight journey' : n.profile.goal === 'gain' ? 'Build muscle journey' : 'Maintain and feel great';
+  const firstMealDate = [...n.logs].sort((a, b) => a.date.localeCompare(b.date))[0]?.date;
+  const stats: [string, string, string][] = [
+    ['Longest streak', `${n.streak.longest} days`, `Current ${n.streak.current} days`],
+    ['Meals logged', String(n.logs.length), firstMealDate ? `First meal ${firstMealDate}` : 'No meals yet'],
+    ['Calories consumed', `${Math.round(n.logs.reduce((sum, log) => sum + log.macros.calories, 0)).toLocaleString()} kcal`, 'All time from your diary'],
+    ['Protein consumed', `${Math.round(n.logs.reduce((sum, log) => sum + log.macros.protein, 0)).toLocaleString()} g`, 'All time from your diary'],
+    ['Workout days', String(new Set(n.workouts.map((workout) => workout.date)).size), `${n.workouts.length} sessions total`],
+    ['Volume lifted', `${Math.round(n.workouts.reduce((sum, workout) => sum + workoutVolume(workout), 0)).toLocaleString()} kg`, 'Reps times weight'],
+    ['Reps completed', String(n.workouts.reduce((sum, workout) => sum + workoutReps(workout), 0)), 'Across strength sessions'],
+  ];
+  const spriteId = PIXEL_SPRITES.some((item) => item.id === n.profile.avatarId) ? (n.profile.avatarId as PixelSpriteId) : undefined;
+  const weekStart = shiftDate(localDate(), -6);
+
+  const saveJourney = () => void act(async () => {
+    const patch: Partial<Profile> = {
+      weeklyRateKg: Math.min(1, Math.max(0.05, Number(fatLossRate) || 0.5)),
+      proteinGoalG: Math.max(20, Math.round(Number(proteinGoal) || n.goals.protein)),
+      fiberGoalG: Math.max(5, Math.round(Number(fiberGoal) || 30)),
+      dailyStepsGoal: Math.max(0, Math.round(Number(stepsGoal) || 8000)),
+      waterGoalMl: Math.max(250, Math.round((Number(waterGoal) || 2.5) * 1000)),
+      sleepStart,
+      sleepEnd,
+      sleepGoalHours: Math.min(14, Math.max(3, Number(sleepHours) || 8)),
+      targetWeight: Math.max(30, Number(weightGoal) || n.profile.targetWeight),
+    };
+    await n.updateProfile(patch);
+    setP({ ...p, ...patch });
+  }, 'Journey targets saved.');
+
+  return (
+    <Page>
+      <Heading eyebrow="BUILT AROUND YOU" title="Profile" subtitle="Your journey, your targets and your cozy companion." />
+      <Card>
+        <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+          <PixelAvatar spriteId={spriteId} seed={n.user?.id ?? n.profile.displayName} size={88} />
+          <View style={{ flex: 1, minWidth: 200, gap: 4 }}>
+            <Text style={[s.title, { fontSize: 27 }]}>{n.profile.displayName}</Text>
+            <Text style={s.sub}>{n.profile.age} years · {n.profile.sex === 'male' ? 'Male' : 'Female'}</Text>
+            <Text style={s.sub}>{latestWeight.toFixed(1)} kg · {n.profile.height} cm · BMI {bmiValue ? bmiValue.toFixed(1) : '—'} · BMR {bmr ? `${bmr.toLocaleString()} kcal` : '—'}</Text>
+          </View>
+        </View>
+        <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
+          <View style={{ flex: 1, minWidth: 160 }}>
+            <Button title={n.profile.onboardingCompleted ? 'Review onboarding' : 'Complete setup'} secondary onPress={() => router.push('/onboarding')} />
+          </View>
+          {!n.user && (
+            <View style={{ flex: 1, minWidth: 160 }}>
+              <Button title="Sign in or create account" onPress={() => router.push('/auth')} />
+            </View>
+          )}
+        </View>
+      </Card>
+
+      <Pressable accessibilityLabel="Open weekly report" onPress={() => { void hapticTabSelect(); router.push('/weekly-report' as never); }}>
+        <Card>
+          <View style={s.row}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+              <CalendarRange color={C.coral} size={26} />
+              <View style={{ flex: 1 }}>
+                <Text style={s.label}>Weekly Report</Text>
+                <Text style={s.sub}>{weekStart} to {localDate()} · summary, nutrition, activity and next week actions</Text>
+              </View>
+            </View>
+            <ChevronRight color={C.muted} size={20} />
+          </View>
+        </Card>
+      </Pressable>
+
+      <Card>
+        <Text style={s.label}>Current Journey</Text>
+        <Text style={[s.title, { fontSize: 24 }]}>{goalName}</Text>
+        <View style={{ gap: 8 }}>
+          <View style={s.row}>
+            <Text style={s.sub}>Start {startWeight.toFixed(1)} kg</Text>
+            <Text style={[s.sub, { color: C.coral, fontWeight: '800' }]}>Now {latestWeight.toFixed(1)} kg</Text>
+            <Text style={s.sub}>Goal {goalWeight.toFixed(1)} kg</Text>
+          </View>
+          <Progress value={journeyDone} color={C.coral} />
+          <Text style={s.sub}>
+            {Math.round(journeyDone * 100)}% of the way
+            {expectedGoalDate ? ` · expected goal date ${expectedGoalDate} at ${weeklyRate} kg per week` : remainingKg <= 0.05 ? ' · goal reached, amazing work' : ''}
+          </Text>
+        </View>
+        <Text style={s.sub}>Daily targets now: {n.goals.calories} kcal · protein {n.goals.protein} g · carbs {n.goals.carbs} g · fat {n.goals.fat} g</Text>
+      </Card>
+
+      <Card>
+        <Text style={s.label}>Your stats</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+          {stats.map(([label, value, detail]) => (
+            <View key={label} style={{ flexGrow: 1, minWidth: 145, backgroundColor: C.cardInner, borderRadius: 14, padding: 14, gap: 3 }}>
+              <Text style={{ color: C.text, fontSize: 20, fontWeight: '800' }}>{value}</Text>
+              <Text style={{ color: C.text, fontSize: 12, fontWeight: '700' }}>{label}</Text>
+              <Text style={[s.sub, { fontSize: 11 }]}>{detail}</Text>
+            </View>
+          ))}
+        </View>
+      </Card>
+
+      <Card>
+        <Text style={s.label}>Edit Current Journey</Text>
+        <Button title="Start a new journey" secondary onPress={() => router.push('/onboarding')} />
+        <View style={s.row}>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: C.text, fontWeight: '700' }}>Dynamic Calories</Text>
+            <Text style={s.sub}>Workout and activity burn raises your eating target for the day.</Text>
+          </View>
+          <Switch
+            accessibilityLabel="Dynamic Calories toggle"
+            value={dynamicOn}
+            onValueChange={(value) => {
+              void hapticGoalCelebration();
+              void n.updateProfile({ dynamicCalories: value });
+              void n.updateAppSettings({ dynamicCalories: value });
+            }}
+            trackColor={{ true: C.coral, false: C.cardInner }}
+            thumbColor={C.text}
+          />
+        </View>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+          <Field label="Fat loss target kg per week" value={fatLossRate} onChange={setFatLossRate} keyboard />
+          <Field label="Protein goal g" value={proteinGoal} onChange={setProteinGoal} keyboard />
+          <Field label="Fiber goal g" value={fiberGoal} onChange={setFiberGoal} keyboard />
+          <Field label="Steps goal" value={stepsGoal} onChange={setStepsGoal} keyboard />
+          <Field label="Water goal litres" value={waterGoal} onChange={setWaterGoal} keyboard />
+          <Field label="Weight goal kg" value={weightGoal} onChange={setWeightGoal} keyboard />
+          <Field label="Sleep start" value={sleepStart} onChange={setSleepStart} />
+          <Field label="Sleep end" value={sleepEnd} onChange={setSleepEnd} />
+          <Field label="Sleep goal hours" value={sleepHours} onChange={setSleepHours} keyboard />
+        </View>
+        <Button title="Save journey targets" disabled={busy} onPress={saveJourney} />
+      </Card>
+
+      <Card>
+        <Text style={s.label}>Find your balance</Text>
+        <Text style={s.sub}>Your plan uses Katch-McArdle when body fat is provided, otherwise Mifflin-St Jeor. These targets are a starting point, not medical advice.</Text>
+        <Field label="Display name" value={p.displayName} onChange={(displayName) => setP({ ...p, displayName })} />
+        <View style={[s.row, { flexWrap: 'wrap' }]}>
+          {(['age', 'height', 'weight', 'targetWeight'] as const).map((key) => (
+            <Field
+              key={key}
+              label={{ age: 'Age', height: 'Height (cm)', weight: 'Weight (kg)', targetWeight: 'Target weight (kg)' }[key]}
+              value={String(p[key])}
+              onChange={(value) => setP({ ...p, [key]: value === '' ? 0 : Number(value) })}
+              keyboard
+            />
+          ))}
+        </View>
+        <Field label="Body fat percent optional" value={p.bodyFatPct === undefined ? '' : String(p.bodyFatPct)} onChange={(value) => setP({ ...p, bodyFatPct: value.trim() ? Number(value) : undefined })} keyboard />
+        <Field label="Weekly rate kg per week optional" value={p.weeklyRateKg === undefined ? '' : String(p.weeklyRateKg)} onChange={(value) => setP({ ...p, weeklyRateKg: value.trim() ? Number(value) : undefined })} keyboard />
+        <Field label="Daily steps goal" value={String(p.dailyStepsGoal ?? 8000)} onChange={(value) => setP({ ...p, dailyStepsGoal: value.trim() ? Number(value) : undefined })} keyboard />
+        <Text style={s.sub}>Sex used for calculation</Text>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          {(['male', 'female'] as const).map((sex) => (
+            <Pressable key={sex} onPress={() => { void hapticTabSelect(); setP({ ...p, sex }); }} style={[s.pill, p.sex === sex && { backgroundColor: C.coral }]}>
+              <Text style={[s.pillText, p.sex === sex && { color: C.onAccent }]}>{sex === 'male' ? 'Male' : 'Female'}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Text style={s.sub}>Activity level</Text>
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          {([[1.2, 'Sedentary'], [1.375, 'Light'], [1.45, 'Moderate'], [1.625, 'Active'], [1.8, 'Very active']] as const).map(([activity, label]) => (
+            <Pressable key={activity} onPress={() => { void hapticTabSelect(); setP({ ...p, activity }); }} style={[s.pill, p.activity === activity && { backgroundColor: C.coral }]}>
+              <Text style={[s.pillText, p.activity === activity && { color: C.onAccent }]}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Text style={s.sub}>Your focus</Text>
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          {(['lose', 'maintain', 'gain'] as const).map((goal) => (
+            <Pressable key={goal} onPress={() => { void hapticTabSelect(); setP({ ...p, goal }); }} style={[s.pill, p.goal === goal && { backgroundColor: C.coral }]}>
+              <Text style={[s.pillText, p.goal === goal && { color: C.onAccent }]}>{goal === 'lose' ? 'Lose weight' : goal === 'gain' ? 'Build muscle' : 'Maintain'}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {tdeeBreakdown ? <TdeeBreakdown value={tdeeBreakdown} /> : (
+          <View style={{ borderTopWidth: 1, borderColor: C.line, paddingTop: 16, gap: 6 }}>
+            <Text style={s.sub}>Estimated maintenance · TDEE</Text>
+            <Text style={{ color: C.text, fontSize: 25, fontWeight: '600' }}>{tdee === null ? '—' : tdee.toLocaleString()}<Text style={s.sub}> kcal/day</Text></Text>
+          </View>
+        )}
+        <Button title="Calculate and save goals" disabled={busy} onPress={() => void act(async () => n.updateGoals(calculateGoals(p), p), 'Your goals are updated.')} />
+      </Card>
+
+      <PixelAvatarPicker seed={n.user?.id ?? n.profile.displayName} />
+      <IntelligenceSettings />
+      <NativeIntegrationsCard />
+      <AppIconPicker />
+
+      <Card>
+        <Text style={[s.label, { color: colors.text }]}>Appearance</Text>
+        <Text style={[s.sub, { color: colors.muted }]}>Default is Stardew Night. Switch anytime. More choices live in Settings.</Text>
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          {THEME_OPTIONS.map((theme) => (
+            <Pressable key={theme.id} onPress={() => { void hapticGoalCelebration(); void setMode(theme.id); void n.updateAppSettings({ theme: theme.id }); }} style={[s.pill, { backgroundColor: mode === theme.id ? colors.coral : colors.cardInner, borderWidth: 1, borderColor: mode === theme.id ? colors.coral : colors.line }]}>
+              <Text style={[s.pillText, { color: mode === theme.id ? colors.onAccent : colors.text }]}>{theme.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </Card>
+
+      <Pressable accessibilityLabel="Open settings" onPress={() => { void hapticTabSelect(); router.push('/settings' as never); }}>
+        <Card>
+          <View style={s.row}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+              <SettingsIcon color={C.coral} size={24} />
+              <View style={{ flex: 1 }}>
+                <Text style={s.label}>Settings</Text>
+                <Text style={s.sub}>Personal info, app settings, sources, subscription and more</Text>
+              </View>
+            </View>
+            <ChevronRight color={C.muted} size={20} />
+          </View>
+        </Card>
+      </Pressable>
+
+      <Card>
+        <Text style={s.label}>{n.user ? 'Your account' : 'Make your progress go with you'}</Text>
+        <Text style={s.sub}>{n.user ? n.user.email : n.configured ? 'Sign in to sync your meals and goals across devices.' : 'You are in local mode on this device. Sign in with your Oakawol email account from the sign in screen to sync.'}</Text>
+        {n.user ? (
+          <Button title="Sign out" secondary onPress={() => void act(n.signOut, 'Signed out.')} />
+        ) : n.configured ? (
+          <>
+            <Button title="Continue with Google" disabled={busy} onPress={() => void act(signInWithGoogle, 'Welcome back.')} />
+            <Field label="Email" value={email} onChange={setEmail} />
+            <View style={{ gap: 8 }}>
+              <Text style={s.sub}>Password</Text>
+              <TextInput accessibilityLabel="Password" secureTextEntry style={s.input} value={password} onChangeText={setPassword} />
+            </View>
+            <Button title={signup ? 'Create account' : 'Sign in'} disabled={busy} onPress={() => void act(() => signup ? n.signUp(email, password) : n.signIn(email, password), signup ? 'Check your email to confirm your account.' : 'Welcome back.')} />
+            <Pressable onPress={() => setSignup(!signup)}>
+              <Text style={{ color: C.coral, fontSize: 13 }}>{signup ? 'Already have an account? Sign in' : 'New here? Create an account'}</Text>
+            </Pressable>
+          </>
+        ) : (
+          <Button title="Reset demo data" secondary onPress={() => void act(n.resetDemo, 'Demo restored.')} />
+        )}
+      </Card>
+
+      {n.authKind === 'oracle' && (
+        <Card>
+          <Text style={s.label}>Your private meal photos</Text>
+          <Text style={s.sub}>Meal photos you save while signed in are stored privately on the Oakawol server for your account only. Other users cannot open them. Deleting a meal removes its photo when nothing else uses it.</Text>
+          <Text style={s.label}>Weekly PDF report email</Text>
+          <Text style={s.sub}>Every Monday morning we email a PDF summary of your week to {n.user?.email}. Turn it off anytime here or from the email footer.</Text>
+          <Button
+            title={weeklyReport === null ? 'Loading weekly report setting' : weeklyReport ? 'Weekly report email is on. Tap to turn off' : 'Weekly report email is off. Tap to turn on'}
+            secondary
+            disabled={busy || weeklyReport === null}
+            onPress={() => void act(async () => setWeeklyReport(await n.setWeeklyReportEmail(!weeklyReport)), 'Weekly report email setting saved.')}
+          />
+          <Text style={[s.label, { color: C.danger }]}>Delete account</Text>
+          <Text style={s.sub}>This permanently deletes your Oakawol account, diary and private meal photos from the live server. Private backups expire within 14 days. This cannot be undone.</Text>
+          {confirmDelete ? (
+            <>
+              <Button title="Yes, permanently delete my account" disabled={busy} onPress={() => void act(async () => { await n.deleteAccount(); setConfirmDelete(false); }, 'Your account and private photos were deleted.')} />
+              <Button title="Keep my account" secondary disabled={busy} onPress={() => setConfirmDelete(false)} />
+            </>
+          ) : (
+            <Button title="Delete my account" secondary disabled={busy} onPress={() => setConfirmDelete(true)} />
+          )}
+        </Card>
+      )}
+      {!!message && <Text accessibilityRole="alert" style={s.sub}>{message}</Text>}
+    </Page>
+  );
+}

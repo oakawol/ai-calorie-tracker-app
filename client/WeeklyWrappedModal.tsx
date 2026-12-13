@@ -3,6 +3,7 @@ import { Animated, Modal, Pressable, Share, Text, View } from 'react-native';
 import { ChevronLeft, ChevronRight, Flame, Share2, X } from 'lucide-react-native';
 import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 import { C, s } from './ui';
+import PixelAvatar from './PixelAvatar';
 
 interface WeeklyWrappedModalProps {
   visible: boolean;
@@ -14,6 +15,8 @@ interface WeeklyWrappedModalProps {
   topFood?: string;
   avgCalories?: number;
   loggedDays?: number;
+  workoutsDone?: number;
+  waterLitres?: number;
 }
 
 export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
@@ -27,6 +30,7 @@ export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
     { eyebrow: 'YOUR TOP FOOD', title: props.topFood || 'A fresh plate', big: props.topFood || '—', unit: 'most loved this week', note: 'Your comfort pick. Balance loves a favourite it can plan around.', color: C.green },
     { eyebrow: 'PROTEIN STORY', title: 'Stronger, one meal at a time.', big: `${Math.round(avgProteinG)} g`, unit: 'average protein a day', note: props.avgCalories ? `Around ${Math.round(props.avgCalories).toLocaleString()} kcal a day on logged days.` : 'Protein first keeps hunger calmer.', color: C.blue },
     { eyebrow: 'STREAK AND TREND', title: 'Small steps, real progress.', big: `${streakDays} days`, unit: 'current streak', note: `Weight trend ${deltaLabel}. The trend matters more than one morning.`, color: C.yellow },
+    { eyebrow: 'TRAINING AND WATER', title: 'Strong roots, steady rain.', big: `${props.workoutsDone ?? 0} workouts`, unit: 'completed this week', note: props.waterLitres !== undefined ? `You logged ${props.waterLitres.toFixed(1)} litres of water across the week.` : 'Water logs will appear here as you drink.', color: C.green },
     { eyebrow: 'YOUR WEEKLY PERSONALITY', title: personality, big: personality, unit: 'this week you were', note: 'Share your week, then let next week surprise you.', color: C.coral },
   ];
   useEffect(() => { if (visible) setSlide(0); }, [visible]);
@@ -55,7 +59,7 @@ export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
           <Pressable accessibilityLabel="Close Weekly Wrapped" onPress={onClose}><X color={C.muted} size={21} /></Pressable>
         </View>
         <Animated.View style={{ opacity: fade, flex: 1, gap: 16, justifyContent: 'center' }}>
-          <Flame color={current.color} size={34} />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}><PixelAvatar seed="weekly-wrapped" size={64} /><Flame color={current.color} size={34} /></View>
           <Text style={{ color: C.text, fontSize: 30, lineHeight: 37, fontWeight: '800' }}>{current.title}</Text>
           <View style={{ gap: 3 }}>
             <Text style={{ color: current.color, fontSize: current.big.length > 14 ? 34 : 54, lineHeight: current.big.length > 14 ? 40 : 60, fontWeight: '800' }}>{current.big}</Text>

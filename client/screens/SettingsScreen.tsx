@@ -1,0 +1,456 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Pressable, Share, Switch, Text, TextInput, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { router } from 'expo-router';
+import { Check, ChevronDown, ChevronUp, HeartHandshake, Search, Share2 } from 'lucide-react-native';
+import { useNutrition } from '../../src/store';
+import { THEME_OPTIONS, useAppTheme } from '../../src/theme/ThemeContext';
+import { hapticGoalCelebration, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
+import { setRemindersEnabled } from '../../src/services/notifications';
+import { supabase } from '../../src/lib/supabase';
+import PixelAvatar, { PIXEL_SPRITES, type PixelSpriteId } from '../PixelAvatar';
+import NativeIntegrationsCard from '../NativeIntegrationsCard';
+import { IntelligenceSettings } from '../IntelligenceSettings';
+import { C, s, Page, Card, Heading, Button, Field } from '../ui';
+
+const HOME_NUTRIENTS = ['Protein', 'Fiber', 'Carbs', 'Fat', 'Sugar', 'Sodium', 'Iron', 'Calcium', 'Vitamin C', 'Vitamin D', 'Potassium', 'Magnesium'];
+const LOCAL_KEY = 'oakawol.settings.local.v1';
+
+function ToggleRow({ label, detail, value, onChange }: { label: string; detail: string; value: boolean; onChange: (value: boolean) => void }) {
+  return (
+    <View style={s.row}>
+      <View style={{ flex: 1 }}>
+        <Text style={{ color: C.text, fontWeight: '700' }}>{label}</Text>
+        <Text style={s.sub}>{detail}</Text>
+      </View>
+      <Switch
+        accessibilityLabel={label}
+        value={value}
+        onValueChange={(next) => { void hapticGoalCelebration(); onChange(next); }}
+        trackColor={{ true: C.coral, false: C.cardInner }}
+        thumbColor={C.text}
+      />
+    </View>
+  );
+}
+
+function ChoiceRow({ label, options, value, onChange }: { label: string; options: string[]; value: string; onChange: (value: string) => void }) {
+  return (
+    <View style={{ gap: 8 }}>
+      <Text style={s.sub}>{label}</Text>
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+        {options.map((option) => (
+          <Pressable key={option} accessibilityLabel={`${label} ${option}`} onPress={() => { void hapticTabSelect(); onChange(option); }} style={[s.pill, value === option && { backgroundColor: C.coral }]}>
+            <Text style={[s.pillText, value === option && { color: C.onAccent }]}>{option}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function SegmentSlider({ label, value, min, max, step, format, onChange }: {
+  label: string; value: number; min: number; max: number; step: number; format: (value: number) => string; onChange: (value: number) => void;
+}) {
+  const steps = Math.round((max - min) / step);
+  return (
+    <View style={{ gap: 8 }}>
+      <View style={s.row}>
+        <Text style={s.sub}>{label}</Text>
+        <Text style={{ color: C.coral, fontWeight: '800' }}>{format(value)}</Text>
+      </View>
+      <View style={{ flexDirection: 'row', gap: 3 }}>
+        {Array.from({ length: steps + 1 }, (_, index) => {
+          const segmentValue = min + index * step;
+          const active = segmentValue <= value;
+          return (
+            <Pressable
+              key={segmentValue}
+              accessibilityLabel={`${label} ${format(segmentValue)}`}
+              onPress={() => { void hapticWheelTick(); onChange(segmentValue); }}
+              style={{ flex: 1, height: 26, borderRadius: 6, backgroundColor: active ? C.coral : C.cardInner }}
+            />
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+export default function SettingsScreen() {
+  const n = useNutrition();
+  const { mode, setMode } = useAppTheme();
+  const settings = n.appSettings;
+  const [search, setSearch] = useState('');
+  const [openSection, setOpenSection] = useState('Personal Info');
+  const [message, setMessage] = useState('');
+  const [name, setName] = useState(n.profile.displayName);
+  const [phone, setPhone] = useState('');
+  const [dob, setDob] = useState('');
+  const [heightUnit, setHeightUnit] = useState<'cm' | 'ft'>('cm');
+  const [heightInput, setHeightInput] = useState(String(n.profile.height));
+  const [bodyFat, setBodyFat] = useState(Math.round(n.profile.bodyFatPct ?? 20));
+  const [resetEmail, setResetEmail] = useState(n.user?.email ?? '');
+  const spriteId = PIXEL_SPRITES.some((item) => item.id === n.profile.avatarId) ? (n.profile.avatarId as PixelSpriteId) : undefined;
+
+  useEffect(() => {
+    void AsyncStorage.getItem(LOCAL_KEY).then((raw) => {
+      if (!raw) return;
+      try {
+        const parsed = JSON.parse(raw) as { phone?: string; dob?: string };
+        if (parsed.phone) setPhone(parsed.phone);
+        if (parsed.dob) setDob(parsed.dob);
+      } catch {
+        return;
+      }
+    }).catch(() => undefined);
+  }, []);
+
+  const saveLocal = async (nextPhone: string, nextDob: string) => {
+    await AsyncStorage.setItem(LOCAL_KEY, JSON.stringify({ phone: nextPhone, dob: nextDob }));
+  };
+
+  const sections = useMemo(() => [
+    'Personal Info', 'App Settings', 'Body Fat Precision', 'Gemini API Key', 'Reset Password',
+    'Manage Subscription', 'Help and Support', 'Refer a Friend', 'Sources', 'About', 'Log Out',
+  ], []);
+  const visibleSections = sections.filter((section) => section.toLowerCase().includes(search.trim().toLowerCase())
+    || (section === 'App Settings' && 'system features nutrition notifications integrations theme language glass fasting'.includes(search.trim().toLowerCase())));
+
+  const sectionHeader = (title: string) => (
+    <Pressable
+      accessibilityLabel={`Toggle ${title}`}
+      onPress={() => { void hapticTabSelect(); setOpenSection(openSection === title ? '' : title); }}
+      style={s.row}
+    >
+      <Text style={s.label}>{title}</Text>
+      {openSection === title ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
+    </Pressable>
+  );
+
+  const glassLabel = (ml: number) => settings.waterUnit === 'floz' ? `${(ml / 29.5735).toFixed(1)} fl oz` : `${ml} ml`;
+
+  return (
+    <Page>
+      <Heading eyebrow="YOUR FARMHOUSE RULES" title="Settings" subtitle="Personal info, app choices, sources and account in one place." />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 14, paddingHorizontal: 14 }}>
+        <Search color={C.muted} size={18} />
+        <TextInput
+          accessibilityLabel="Search settings"
+          placeholder="Search settings"
+          placeholderTextColor={C.muted}
+          value={search}
+          onChangeText={setSearch}
+          style={{ flex: 1, color: C.text, paddingVertical: 14, fontSize: 15 }}
+        />
+      </View>
+      {!!message && <Text accessibilityRole="alert" style={s.sub}>{message}</Text>}
+      {visibleSections.length === 0 && <Text style={s.sub}>No settings match that search.</Text>}
+
+      {visibleSections.includes('Personal Info') && (
+        <Card>
+          {sectionHeader('Personal Info')}
+          {openSection === 'Personal Info' && (
+            <>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+                <PixelAvatar spriteId={spriteId} seed={n.user?.id ?? n.profile.displayName} size={64} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: C.text, fontWeight: '800', fontSize: 17 }}>{n.profile.displayName}</Text>
+                  <Text style={s.sub}>{n.user?.email ?? 'Guest on this device'}{n.user ? ' · email verified by sign in' : ''}</Text>
+                </View>
+              </View>
+              <Field label="Full name" value={name} onChange={setName} />
+              <Field label="Email" value={n.user?.email ?? ''} onChange={() => undefined} />
+              <Text style={s.sub}>{n.user ? 'Email is verified through your sign in. Changing email is not available in this build.' : 'Sign in to verify an email for sync and weekly reports.'}</Text>
+              <Field label="Phone with country code" value={phone} onChange={setPhone} />
+              <Text style={s.sub}>Phone is stored only on this device for now. WhatsApp verification is not connected yet, so no code is sent.</Text>
+              <Field label="Date of birth" value={dob} onChange={setDob} />
+              <Text style={s.sub}>Date of birth is stored only on this device. Age in your profile still drives calculations.</Text>
+              <ChoiceRow label="Biological sex for calculations" options={['Male', 'Female']} value={n.profile.sex === 'male' ? 'Male' : 'Female'} onChange={(value) => void n.updateProfile({ sex: value === 'Male' ? 'male' : 'female' })} />
+              <ChoiceRow
+                label="Height unit"
+                options={['cm', 'ft']}
+                value={heightUnit}
+                onChange={(value) => {
+                  const next = value as 'cm' | 'ft';
+                  setHeightUnit(next);
+                  setHeightInput(next === 'ft' ? (n.profile.height / 30.48).toFixed(2) : String(n.profile.height));
+                }}
+              />
+              <Field label={heightUnit === 'cm' ? 'Height cm' : 'Height ft'} value={heightInput} onChange={setHeightInput} keyboard />
+              <Button title="Save personal info" onPress={() => {
+                const heightCm = heightUnit === 'ft' ? Math.round((Number(heightInput) || 0) * 30.48) : Math.round(Number(heightInput) || 0);
+                if (heightCm < 100 || heightCm > 250) { setMessage('Height should be between 100 and 250 cm.'); return; }
+                void Promise.all([
+                  n.updateProfile({ displayName: name.trim() || n.profile.displayName, height: heightCm }),
+                  saveLocal(phone, dob),
+                ]).then(() => setMessage('Personal info saved. Phone and date of birth stay on this device.'))
+                  .catch((error) => setMessage(error instanceof Error ? error.message : 'Could not save personal info.'));
+              }} />
+            </>
+          )}
+        </Card>
+      )}
+
+      {visibleSections.includes('App Settings') && (
+        <Card>
+          {sectionHeader('App Settings')}
+          {openSection === 'App Settings' && (
+            <>
+              <Text style={[s.label, { color: C.coral }]}>System</Text>
+              <Text style={s.sub}>Theme</Text>
+              <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                {THEME_OPTIONS.map((theme) => (
+                  <Pressable key={theme.id} accessibilityLabel={`Theme ${theme.label}`} onPress={() => { void hapticGoalCelebration(); void setMode(theme.id); void n.updateAppSettings({ theme: theme.id }); }} style={[s.pill, mode === theme.id && { backgroundColor: C.coral }]}>
+                    <Text style={[s.pillText, mode === theme.id && { color: C.onAccent }]}>{theme.label}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              <ChoiceRow label="Language" options={['English', 'Hindi', 'Hinglish']} value={settings.language} onChange={(language) => void n.updateAppSettings({ language })} />
+              <Text style={s.sub}>Language choice is saved. Full Hindi translation is still being added screen by screen.</Text>
+              <ChoiceRow label="Unit system" options={['Metric', 'Imperial']} value={settings.unitSystem === 'metric' ? 'Metric' : 'Imperial'} onChange={(value) => void n.updateAppSettings({ unitSystem: value === 'Metric' ? 'metric' : 'imperial' })} />
+              <ChoiceRow label="Navigation bar style" options={['Floating', 'Classic']} value={settings.navigationStyle === 'floating' ? 'Floating' : 'Classic'} onChange={(value) => void n.updateAppSettings({ navigationStyle: value === 'Floating' ? 'floating' : 'classic' })} />
+              <ToggleRow label="Sound effects" detail="Gentle farm sounds for wins and taps." value={settings.soundEffects} onChange={(soundEffects) => void n.updateAppSettings({ soundEffects })} />
+              <SegmentSlider label="Sound volume" value={Math.round(settings.soundVolume * 10)} min={0} max={10} step={1} format={(value) => `${value * 10}%`} onChange={(value) => void n.updateAppSettings({ soundVolume: value / 10 })} />
+
+              <Text style={[s.label, { color: C.coral, marginTop: 8 }]}>Features</Text>
+              <SegmentSlider label="Day cutoff hour" value={settings.dayCutoffHour} min={0} max={6} step={1} format={(value) => `${String(value).padStart(2, '0')}:00`} onChange={(dayCutoffHour) => void n.updateAppSettings({ dayCutoffHour })} />
+              <Text style={s.sub}>Meals logged before the cutoff count toward the previous day once day grouping uses this setting everywhere.</Text>
+
+              <Text style={[s.label, { color: C.coral, marginTop: 8 }]}>Nutrition</Text>
+              <Text style={s.sub}>Home nutrients. Pick up to 2 extra nutrients to show on Home. Already on Home: calories, protein, fiber and water.</Text>
+              <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                {HOME_NUTRIENTS.map((nutrient) => {
+                  const active = settings.homeNutrients.includes(nutrient);
+                  return (
+                    <Pressable
+                      key={nutrient}
+                      accessibilityLabel={`Home nutrient ${nutrient}`}
+                      onPress={() => {
+                        void hapticTabSelect();
+                        const next = active
+                          ? settings.homeNutrients.filter((item) => item !== nutrient)
+                          : settings.homeNutrients.length >= 2
+                            ? [...settings.homeNutrients.slice(1), nutrient]
+                            : [...settings.homeNutrients, nutrient];
+                        void n.updateAppSettings({ homeNutrients: next });
+                      }}
+                      style={[s.pill, { flexDirection: 'row', alignItems: 'center', gap: 5 }, active && { backgroundColor: C.coral }]}
+                    >
+                      {active && <Check color={C.onAccent} size={13} />}
+                      <Text style={[s.pillText, active && { color: C.onAccent }]}>{nutrient}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <ToggleRow
+                label="Dynamic Calories"
+                detail="Adjusts your eating target with daily activity and workout burn."
+                value={settings.dynamicCalories}
+                onChange={(dynamicCalories) => { void n.updateAppSettings({ dynamicCalories }); void n.updateProfile({ dynamicCalories }); }}
+              />
+              <ToggleRow label="Fasting tracker" detail="Shows a fasting timer on the Nutrition tab." value={settings.fastingTracker} onChange={(fastingTracker) => void n.updateAppSettings({ fastingTracker })} />
+              <ChoiceRow label="Hydration unit" options={['ml', 'fl oz']} value={settings.waterUnit === 'ml' ? 'ml' : 'fl oz'} onChange={(value) => void n.updateAppSettings({ waterUnit: value === 'ml' ? 'ml' : 'fl oz' === value ? 'floz' : 'ml' })} />
+              <Text style={s.sub}>Glass size</Text>
+              <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                {[100, 150, 200, 250, 300].map((ml) => (
+                  <Pressable key={ml} accessibilityLabel={`Glass size ${glassLabel(ml)}`} onPress={() => { void hapticWheelTick(); void n.updateAppSettings({ glassSizeMl: ml }); }} style={[s.pill, settings.glassSizeMl === ml && { backgroundColor: C.coral }]}>
+                    <Text style={[s.pillText, settings.glassSizeMl === ml && { color: C.onAccent }]}>{glassLabel(ml)}</Text>
+                  </Pressable>
+                ))}
+              </View>
+
+              <Text style={[s.label, { color: C.coral, marginTop: 8 }]}>Notifications and Reminders</Text>
+              <Field label="Waking time" value={settings.wakingTime} onChange={(wakingTime) => void n.updateAppSettings({ wakingTime })} />
+              <Field label="Sleeping time" value={settings.sleepingTime} onChange={(sleepingTime) => void n.updateAppSettings({ sleepingTime })} />
+              <SegmentSlider label="Reminder frequency per day" value={settings.reminderFrequency} min={1} max={6} step={1} format={(value) => `${value} times`} onChange={(reminderFrequency) => void n.updateAppSettings({ reminderFrequency })} />
+              <ToggleRow
+                label="Automatic reminders"
+                detail="Meal and water reminders on this device. Permission is asked when you turn this on."
+                value={settings.automaticReminders}
+                onChange={(automaticReminders) => {
+                  void n.updateAppSettings({ automaticReminders });
+                  void setRemindersEnabled(automaticReminders, n.user?.id)
+                    .then(() => setMessage(automaticReminders ? 'Reminders are on for this device.' : 'Reminders are off.'))
+                    .catch((error) => setMessage(error instanceof Error ? error.message : 'Reminders could not change.'));
+                }}
+              />
+              <Text style={s.sub}>Reminder times follow the built in meal and water schedule. Waking and sleeping times guide quiet hours as scheduling support lands.</Text>
+
+              <Text style={[s.label, { color: C.coral, marginTop: 8 }]}>Integrations</Text>
+              <Text style={s.sub}>Apple Health, Garmin, WHOOP, Google Health and phone tracking live in the card below with honest connection states.</Text>
+            </>
+          )}
+        </Card>
+      )}
+      {visibleSections.includes('App Settings') && openSection === 'App Settings' && <NativeIntegrationsCard />}
+
+      {visibleSections.includes('Body Fat Precision') && (
+        <Card>
+          {sectionHeader('Body Fat Precision')}
+          {openSection === 'Body Fat Precision' && (
+            <>
+              <Text style={s.sub}>Slide in one percent steps. Each step gives a small haptic tick so you can feel the number.</Text>
+              <SegmentSlider label="Body fat" value={bodyFat} min={5} max={50} step={1} format={(value) => `${value}%`} onChange={setBodyFat} />
+              <Text style={s.sub}>With body fat saved, resting burn uses Katch-McArdle from lean mass. Without it, resting burn uses Mifflin-St Jeor from weight, height, age and sex.</Text>
+              <Button title="Save body fat" onPress={() => void n.updateProfile({ bodyFatPct: bodyFat }).then(() => setMessage(`Body fat saved at ${bodyFat}%. Katch-McArdle now guides your burn estimate.`))} />
+              <Button title="Clear body fat and use Mifflin-St Jeor" secondary onPress={() => void n.updateProfile({ bodyFatPct: undefined }).then(() => setMessage('Body fat cleared. Mifflin-St Jeor now guides your burn estimate.'))} />
+            </>
+          )}
+        </Card>
+      )}
+
+      {visibleSections.includes('Gemini API Key') && (
+        <>
+          <Card>{sectionHeader('Gemini API Key')}</Card>
+          {openSection === 'Gemini API Key' && <IntelligenceSettings />}
+        </>
+      )}
+
+      {visibleSections.includes('Reset Password') && (
+        <Card>
+          {sectionHeader('Reset Password')}
+          {openSection === 'Reset Password' && (
+            <>
+              {n.authKind === 'oracle' ? (
+                <>
+                  <Text style={s.sub}>Your Oakawol account signs in with a one time email code, so there is no password to reset. Sign out and request a fresh code whenever you need access.</Text>
+                  <Button title="Go to sign in" secondary onPress={() => router.push('/auth')} />
+                </>
+              ) : supabase ? (
+                <>
+                  <Text style={s.sub}>We email a secure reset link. The link opens a page where you choose a new password. We never see or store your password in the app.</Text>
+                  <Field label="Email" value={resetEmail} onChange={setResetEmail} />
+                  <Button title="Email me a reset link" onPress={() => {
+                    if (!resetEmail.trim()) { setMessage('Add your account email first.'); return; }
+                    void supabase!.auth.resetPasswordForEmail(resetEmail.trim())
+                      .then(({ error }) => setMessage(error ? error.message : 'Reset link sent. Check your email.'))
+                      .catch(() => setMessage('Reset email could not send right now.'));
+                  }} />
+                </>
+              ) : (
+                <Text style={s.sub}>Password accounts are not configured in this build. Oakawol email sign in uses a one time code instead of a password.</Text>
+              )}
+            </>
+          )}
+        </Card>
+      )}
+
+      {visibleSections.includes('Manage Subscription') && (
+        <Card>
+          {sectionHeader('Manage Subscription')}
+          {openSection === 'Manage Subscription' && (
+            <>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <HeartHandshake color={C.green} size={24} />
+                <Text style={{ color: C.text, fontWeight: '800', fontSize: 17 }}>Free for friends</Text>
+              </View>
+              <Text style={s.sub}>Oakawol Calorie Tracker is free for you and your friends right now. There is no paid plan, no trial clock and nothing to cancel. If a paid plan ever arrives, it will be explained here before any charge.</Text>
+            </>
+          )}
+        </Card>
+      )}
+
+      {visibleSections.includes('Help and Support') && (
+        <Card>
+          {sectionHeader('Help and Support')}
+          {openSection === 'Help and Support' && (
+            <>
+              <Text style={s.sub}>Stuck on a number or a sync. Check Sources below for how targets are calculated, then check Integrations for health connection state.</Text>
+              <Text style={s.sub}>For account or photo help, sign in with your Oakawol email and mention the date and screen where the problem happened.</Text>
+              <Button title="Share a support summary" secondary onPress={() => void Share.share({ message: `Oakawol Calorie Tracker support. Account ${n.user?.email ?? 'guest'}. Meals ${n.logs.length}. Workouts ${n.workouts.length}. Theme ${mode}.` })} />
+            </>
+          )}
+        </Card>
+      )}
+
+      {visibleSections.includes('Refer a Friend') && (
+        <Card>
+          {sectionHeader('Refer a Friend')}
+          {openSection === 'Refer a Friend' && (
+            <>
+              <Text style={s.sub}>Invite a friend to grow their own cozy garden of habits with you.</Text>
+              <Button title="Share Oakawol with a friend" onPress={() => void Share.share({ message: 'Try Oakawol Calorie Tracker with me. Cozy pixel garden, honest nutrition targets, workouts, weekly reports and milestones we can cheer on together.' })} />
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Share2 color={C.muted} size={16} />
+                <Text style={s.sub}>Sharing opens your device share sheet. Nothing is sent without your tap.</Text>
+              </View>
+            </>
+          )}
+        </Card>
+      )}
+
+      {visibleSections.includes('Sources') && (
+        <Card>
+          {sectionHeader('Sources')}
+          {openSection === 'Sources' && (
+            <>
+              <Text style={s.label}>Calculation Sources</Text>
+              <Text style={s.sub}>Every formula below is written in our own words so you can check your targets.</Text>
+              <Text style={{ color: C.text, fontWeight: '800' }}>Resting burn with Mifflin-St Jeor</Text>
+              <Text style={s.sub}>Men: BMR = 5 + 10 x weight kg + 6.25 x height cm - 5 x age.</Text>
+              <Text style={s.sub}>Women: BMR = -161 + 10 x weight kg + 6.25 x height cm - 5 x age.</Text>
+              <Text style={s.sub}>When body fat is saved, Katch-McArdle estimates resting burn from lean mass instead.</Text>
+              <Text style={{ color: C.text, fontWeight: '800' }}>BMI</Text>
+              <Text style={s.sub}>BMI = weight kg divided by height in metres squared. BMI helps choose fitness goals and protein basis.</Text>
+              <Text style={{ color: C.text, fontWeight: '800' }}>Daily calorie targets</Text>
+              <Text style={s.sub}>Maintenance TDEE = BMR x activity factor. Weight loss calories subtract a factor times your recommended fat loss rate. Muscle gain calories add 300 kcal.</Text>
+              <Text style={s.sub}>Activity factors: little or no activity 1.2 · lightly active 1.375 · moderately active 1.45 · very active 1.625 · dynamic movement 1.8.</Text>
+              <Text style={{ color: C.text, fontWeight: '800' }}>Protein</Text>
+              <Text style={s.sub}>Standard protein = weight x goal factor. When BMI is above 27.5, lean body mass is used instead. Men lean mass = 0.407 x weight + 0.267 x height - 19.2. Women lean mass = 0.252 x weight + 0.473 x height - 48.3.</Text>
+              <Text style={s.sub}>Goal factors: lose weight 1.2 to 1.6 g per kg · gain muscle 2.0 to 2.2 g per kg · lifestyle 0.9 to 1.4 g per kg · lose weight and gain muscle 1.9 to 2.2 g per kg.</Text>
+              <Text style={{ color: C.text, fontWeight: '800' }}>Fat</Text>
+              <Text style={s.sub}>Fat goal = weight x 0.7 g per kg with a minimum of 30 g a day. Above BMI 27.5 the same 0.7 factor uses lean body mass.</Text>
+              <Text style={{ color: C.text, fontWeight: '800' }}>Fiber</Text>
+              <Text style={s.sub}>Men: 30 g a day under age 50 and 25 g a day at 50 plus. Women: 25 g a day under age 50 and 21 g a day at 50 plus.</Text>
+              <View style={{ backgroundColor: C.cardInner, borderRadius: 12, padding: 12 }}>
+                <Text style={[s.sub, { color: C.text }]}>Important note: these are estimates and individual needs vary. Talk to a qualified healthcare professional before making big changes to food, training or medication.</Text>
+              </View>
+            </>
+          )}
+        </Card>
+      )}
+
+      {visibleSections.includes('About') && (
+        <Card>
+          {sectionHeader('About')}
+          {openSection === 'About' && (
+            <>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+                <PixelAvatar spriteId={spriteId} seed="oakawol-about" size={60} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: C.text, fontWeight: '800', fontSize: 17 }}>Oakawol Calorie Tracker</Text>
+                  <Text style={s.sub}>A cozy pixel companion for food, training, water, sleep and steady progress.</Text>
+                </View>
+              </View>
+              <Text style={s.sub}>Built first for oakawol and friends. Honest numbers, no fake connections and a garden that grows with your habits.</Text>
+              <Text style={{ color: C.text, fontWeight: '800' }}>License</Text>
+              <Text style={s.sub}>Personal use build shared with friends. App code and artwork stay with their owners unless a file says otherwise.</Text>
+              <Text style={{ color: C.text, fontWeight: '800' }}>Privacy</Text>
+              <Text style={s.sub}>Guest data stays on this device. Signed in meal photos are private to your account on the Oakawol server. Your Gemini key stays in secure device storage and is never built into the app.</Text>
+            </>
+          )}
+        </Card>
+      )}
+
+      {visibleSections.includes('Log Out') && (
+        <Card>
+          {sectionHeader('Log Out')}
+          {openSection === 'Log Out' && (
+            n.user ? (
+              <>
+                <Text style={s.sub}>Signed in as {n.user.email}. Your synced diary stays safe on your account.</Text>
+                <Button title="Log out" onPress={() => void n.signOut().then(() => setMessage('Logged out. See you soon.')).catch((error) => setMessage(error instanceof Error ? error.message : 'Log out failed.'))} />
+              </>
+            ) : (
+              <>
+                <Text style={s.sub}>You are browsing as a guest on this device, so there is no account session to log out.</Text>
+                <Button title="Sign in" secondary onPress={() => router.push('/auth')} />
+              </>
+            )
+          )}
+        </Card>
+      )}
+    </Page>
+  );
+}
