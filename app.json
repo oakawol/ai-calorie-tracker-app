@@ -26,8 +26,8 @@
     "android": {
       "package": "app.reshape.nutrition",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/icon.png",
-        "backgroundColor": "#181226"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#6C4424"
       }
     },
     "web": {
