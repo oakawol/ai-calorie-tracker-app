@@ -27,3 +27,28 @@ describe('meal photo references', () => {
     expect(orphanedPhotoIds(before, after)).toEqual(['p1']);
   });
 });
+
+import { base64ToBytes, bytesToBase64, stripJpegMetadataBase64 } from '../shared/mealPhoto';
+
+describe('jpeg metadata stripping', () => {
+  const segment = (marker: number, payload: number[]) => [0xff, marker, 0, payload.length + 2, ...payload];
+  const jpeg = new Uint8Array([
+    0xff, 0xd8,
+    ...segment(0xe0, [0x4a, 0x46, 0x49, 0x46, 0]),
+    ...segment(0xe1, [0x45, 0x78, 0x69, 0x66, 0, 0, 1, 2, 3]),
+    ...segment(0xfe, [104, 105]),
+    ...segment(0xdb, [0, 1, 2, 3]),
+    0xff, 0xda, 0, 4, 1, 1, 0x11, 0x22, 0xff, 0xd9,
+  ]);
+  it('removes EXIF and comment segments but keeps image data', () => {
+    const stripped = base64ToBytes(stripJpegMetadataBase64(bytesToBase64(jpeg)));
+    const text = [...stripped].map(b => String.fromCharCode(b)).join('');
+    expect(text).toContain('JFIF');
+    expect(text).not.toContain('Exif');
+    expect(stripped[0]).toBe(0xff);
+    expect(stripped[stripped.length - 1]).toBe(0xd9);
+  });
+  it('rejects non jpeg data', () => {
+    expect(() => stripJpegMetadataBase64(bytesToBase64(new Uint8Array([1, 2, 3, 4])))).toThrow();
+  });
+});
