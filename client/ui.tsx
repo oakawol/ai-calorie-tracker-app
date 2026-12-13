@@ -74,13 +74,15 @@ export const s: SharedStyles = new Proxy({} as SharedStyles, {
   }),
 });
 
-export function Page({ children }: { children: React.ReactNode }) {
+export function Page({ children, onScrollActivity }: { children: React.ReactNode; onScrollActivity?: () => void }) {
   const { width } = useWindowDimensions();
   const { colors } = useAppTheme();
   return (
     <ScrollView
       style={{ backgroundColor: colors.bg }}
       contentContainerStyle={[s.page, width < 700 && { padding: 20, paddingTop: 25, paddingBottom: 124 }]}
+      onScroll={onScrollActivity}
+      scrollEventThrottle={250}
     >
       {children}
     </ScrollView>
