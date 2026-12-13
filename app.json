@@ -20,10 +20,15 @@
     "icon": "./assets/icon.png",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "app.reshape.nutrition"
+      "bundleIdentifier": "app.reshape.nutrition",
+      "icon": "./assets/icon.png"
     },
     "android": {
-      "package": "app.reshape.nutrition"
+      "package": "app.reshape.nutrition",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#181226"
+      }
     },
     "web": {
       "bundler": "metro",
@@ -72,6 +77,11 @@
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "splash": {
+      "image": "./assets/icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#181226"
     }
   }
 }
