@@ -8,7 +8,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,7 +29,7 @@ jobs:
         run: npx expo prebuild --platform android --no-install
       - name: Build release APK
         working-directory: android
-        run: ./gradlew assembleRelease --console=plain
+        run: ./gradlew assembleRelease --console=plain --max-workers=2 -Dorg.gradle.jvmargs='-Xmx4096m -XX:MaxMetaspaceSize=1024m'
       - name: Package APK
         run: |
           APK=$(find android/app/build/outputs/apk/release -name '*.apk' | head -1)
