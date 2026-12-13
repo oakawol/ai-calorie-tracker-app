@@ -328,7 +328,7 @@ export default function ProfileScreen() {
         )}
       </Card>
 
-      {n.authKind === 'oracle' && (
+      {n.authKind === 'oracle' && (<>
         <Card>
           <Text style={s.label}>Your private meal photos</Text>
           <Text style={s.sub}>Meal photos you save while signed in are stored privately on the Oakawol server for your account only. Other users cannot open them. Deleting a meal removes its photo when nothing else uses it.</Text>
@@ -371,7 +371,7 @@ export default function ProfileScreen() {
             </>
           )}
         </Card>
-      )}
+      </>)}
       {!!message && <Text accessibilityRole="alert" style={s.sub}>{message}</Text>}
     </Page>
   );

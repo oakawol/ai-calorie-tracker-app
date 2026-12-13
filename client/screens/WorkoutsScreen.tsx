@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Modal, Pressable, Text, TextInput, View } from 'react-native';
-import Svg, { Circle, Ellipse, Line, Path, Polygon, Text as SvgText } from 'react-native-svg';
+import { Animated, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import Svg, { Circle, Line, Polygon, Text as SvgText } from 'react-native-svg';
 import { Activity, BarChart3, Bike, CalendarDays, Check, Dumbbell, Flame, HeartPulse, Leaf, Play, Plus, Sparkles, Timer, Trash2, Waves, X } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import type { WorkoutExercise, WorkoutLog } from '../../shared/types';
 import {
   EXERCISE_CATALOG, MUSCLE_GROUPS, activityStreaks, analyticsSummary, buildWeeklyPlan,
-  estimateStrengthCalories, exerciseById, exerciseTotals, exerciseVolume, findAppleHealthOverlap,
+  estimateStrengthCalories, exerciseTotals, exerciseVolume, findAppleHealthOverlap,
   lowCoverageMuscles, matchCatalogExercises, muscleCoverage, radarValues, templateSession,
   trainingCalendar, trainingDay, volumeTrend, workoutVolume,
   type ExerciseDef, type MuscleGroup,
@@ -15,6 +15,10 @@ import {
 import { getScannerCredentials } from '../../src/lib/scannerSettings';
 import { hapticGoalCelebration, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
 import PixelAvatar, { PIXEL_SPRITES, type PixelSpriteId } from '../PixelAvatar';
+import { EXERCISE_LIBRARY, filterExercises, libraryExerciseById } from '../exercises/catalog';
+import ExerciseAnimation from '../exercises/ExerciseAnimation';
+import DetailedMuscleMap from '../exercises/MuscleMap';
+import { ZONE_LABELS, type ExerciseEntry } from '../exercises/types';
 import { C, Card, Heading, Page, Button, Field, Progress, s } from '../ui';
 
 const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -33,65 +37,16 @@ function coverageColor(value: number): string {
 }
 
 export function MuscleMap({ coverage, height = 210 }: { coverage: Record<MuscleGroup, number>; height?: number }) {
-  const bodyPath = 'M50 8 a11 11 0 1 1 0.01 0 M38 30 Q50 24 62 30 L78 44 Q84 50 82 62 L76 104 Q75 112 68 110 L64 108 L66 150 L64 202 Q63 210 56 209 Q50 208 50 200 L49 150 L48 200 Q48 208 42 209 Q35 210 35 202 L34 150 L36 108 L32 110 Q25 112 24 104 L18 62 Q16 50 22 44 Z';
-  const regions: { muscle: MuscleGroup; front: [number, number, number, number][]; back: [number, number, number, number][] }[] = [
-    { muscle: 'Shoulders', front: [[29, 46, 12, 9], [71, 46, 12, 9]], back: [[29, 46, 12, 9], [71, 46, 12, 9]] },
-    { muscle: 'Chest', front: [[50, 64, 19, 13]], back: [] },
-    { muscle: 'Back', front: [], back: [[50, 72, 18, 24]] },
-    { muscle: 'Arms', front: [[20, 88, 7, 24], [80, 88, 7, 24]], back: [[20, 88, 7, 24], [80, 88, 7, 24]] },
-    { muscle: 'Core', front: [[50, 98, 14, 19]], back: [[50, 104, 12, 12]] },
-    { muscle: 'Legs', front: [[40, 158, 10, 40], [60, 158, 10, 40]], back: [[40, 158, 10, 40], [60, 158, 10, 40]] },
-  ];
-  const figure = (side: 'front' | 'back', offsetX: number) => (
-    <React.Fragment key={side}>
-      <Path d={bodyPath} transform={`translate(${offsetX} 0)`} fill={C.cardInner} stroke={C.line} strokeWidth={1.6} />
-      {regions.flatMap((region) => region[side].map(([cx, cy, rx, ry], index) => {
-        const value = coverage[region.muscle];
-        return (
-          <Ellipse
-            key={`${side}-${region.muscle}-${index}`}
-            cx={cx + offsetX}
-            cy={cy}
-            rx={rx}
-            ry={ry}
-            fill={coverageColor(value)}
-            opacity={value === 0 ? 0.14 : 0.25 + (value / 100) * 0.65}
-          />
-        );
-      }))}
-      <SvgText x={offsetX + 50} y={226} fill={C.muted} fontSize={10} textAnchor="middle">{side === 'front' ? 'Front' : 'Back'}</SvgText>
-    </React.Fragment>
-  );
-  return (
-    <Svg viewBox="0 0 220 232" width="100%" height={height} accessibilityLabel="Muscle coverage body map">
-      {figure('front', 4)}
-      {figure('back', 116)}
-    </Svg>
-  );
+  return <DetailedMuscleMap coverage={coverage} height={height} />;
 }
 
-function AnimatedExerciseFigure({ exercise }: { exercise: ExerciseDef }) {
-  const lift = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    const loop = Animated.loop(Animated.sequence([
-      Animated.timing(lift, { toValue: 1, duration: 750, useNativeDriver: true }),
-      Animated.timing(lift, { toValue: 0, duration: 750, useNativeDriver: true }),
-    ]));
-    loop.start();
-    return () => loop.stop();
-  }, [lift]);
-  const coverage = Object.fromEntries(MUSCLE_GROUPS.map((muscle) => [muscle, muscle === exercise.muscle ? 100 : 12])) as Record<MuscleGroup, number>;
+function AnimatedExerciseFigure({ exercise }: { exercise: ExerciseEntry }) {
   return (
-    <View style={{ alignItems: 'center', gap: 4 }}>
-      <Animated.View style={{ transform: [{ translateY: lift.interpolate({ inputRange: [0, 1], outputRange: [6, -8] }) }] }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-          <View style={{ width: 12, height: 30, borderRadius: 4, backgroundColor: C.coral }} />
-          <View style={{ width: 54, height: 7, borderRadius: 4, backgroundColor: C.muted }} />
-          <View style={{ width: 12, height: 30, borderRadius: 4, backgroundColor: C.coral }} />
-        </View>
-      </Animated.View>
-      <MuscleMap coverage={coverage} height={190} />
-      <Text style={[s.sub, { color: C.coral, fontWeight: '700' }]}>{exercise.muscle} working</Text>
+    <View style={{ gap: 10 }}>
+      <ExerciseAnimation exercise={exercise} height={248} />
+      <View style={{ backgroundColor: C.cardInner, borderRadius: 18, paddingVertical: 8 }}>
+        <DetailedMuscleMap zones={[exercise.zones[0]!]} secondaryZones={exercise.zones.slice(1)} height={176} />
+      </View>
     </View>
   );
 }
@@ -203,8 +158,11 @@ export default function WorkoutsScreen() {
   const [draftTitle, setDraftTitle] = useState('Strength session');
   const [draft, setDraft] = useState<WorkoutExercise[]>([]);
   const [draftMinutes, setDraftMinutes] = useState('45');
-  const [detail, setDetail] = useState<ExerciseDef | null>(null);
+  const [detail, setDetail] = useState<ExerciseEntry | null>(null);
   const [pickerMuscle, setPickerMuscle] = useState<MuscleGroup | 'All'>('All');
+  const [pickerSetting, setPickerSetting] = useState<'All' | 'Home' | 'Gym'>('All');
+  const [pickerQuery, setPickerQuery] = useState('');
+  const [pickerLimit, setPickerLimit] = useState(30);
   const [cardioName, setCardioName] = useState('Cardio');
   const [cardioMinutes, setCardioMinutes] = useState('30');
   const [cardioCalories, setCardioCalories] = useState('180');
@@ -537,7 +495,7 @@ export default function WorkoutsScreen() {
           </View>
           {draft.length === 0 && <Text style={s.sub}>Your session is empty. Pick your first exercise from the catalog below.</Text>}
           {draft.map((exercise, exerciseIndex) => {
-            const def = exerciseById(exercise.exerciseId);
+            const def = libraryExerciseById(exercise.exerciseId);
             return (
               <View key={`${exercise.exerciseId}-${exerciseIndex}`} style={{ backgroundColor: C.cardInner, borderRadius: 16, padding: 14, gap: 10 }}>
                 <View style={s.row}>
@@ -577,25 +535,59 @@ export default function WorkoutsScreen() {
             void n.saveSession({ name: draftTitle.trim() || 'Saved session', muscles: [...new Set(draft.map((exercise) => exercise.muscle))].join(' and '), exercises: draft, lastTrainedAt: new Date().toISOString() })
               .then(() => setMessage('Session saved. Repeat it in one tap from Add Session.'));
           }} />
-          <Text style={[s.label, { marginTop: 4 }]}>Exercise picker</Text>
+          <Text style={[s.label, { marginTop: 4 }]}>Exercise library · {EXERCISE_LIBRARY.length} exercises</Text>
+          <Text style={s.sub}>Gym machines and cables plus full home training. Every push up and pull up variation included. Tap one to watch the figure perform it.</Text>
+          <TextInput
+            accessibilityLabel="Search exercises"
+            placeholder="Search push up, pull up, glutes, cable..."
+            placeholderTextColor={C.muted}
+            value={pickerQuery}
+            onChangeText={(value) => { setPickerQuery(value); setPickerLimit(30); }}
+            style={s.input}
+          />
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            {(['All', 'Home', 'Gym'] as const).map((setting) => (
+              <Pressable key={setting} accessibilityLabel={`Show ${setting} exercises`} onPress={() => { void hapticTabSelect(); setPickerSetting(setting); setPickerLimit(30); }} style={[s.pill, pickerSetting === setting && { backgroundColor: C.coral }]}>
+                <Text style={[s.pillText, pickerSetting === setting && { color: C.onAccent }]}>{setting === 'All' ? 'Home and gym' : setting}</Text>
+              </Pressable>
+            ))}
+          </View>
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
             {(['All', ...MUSCLE_GROUPS] as const).map((muscle) => (
-              <Pressable key={muscle} accessibilityLabel={`Show ${muscle} exercises`} onPress={() => { void hapticTabSelect(); setPickerMuscle(muscle); setPanel('picker'); }} style={[s.pill, pickerMuscle === muscle && { backgroundColor: C.coral }]}>
+              <Pressable key={muscle} accessibilityLabel={`Show ${muscle} exercises`} onPress={() => { void hapticTabSelect(); setPickerMuscle(muscle); setPanel('picker'); setPickerLimit(30); }} style={[s.pill, pickerMuscle === muscle && { backgroundColor: C.coral }]}>
                 <Text style={[s.pillText, pickerMuscle === muscle && { color: C.onAccent }]}>{muscle}</Text>
               </Pressable>
             ))}
           </View>
-          {EXERCISE_CATALOG.filter((item) => pickerMuscle === 'All' || item.muscle === pickerMuscle).map((item) => (
-            <View key={item.id} style={{ flexDirection: 'row', gap: 12, alignItems: 'center', borderTopWidth: 1, borderColor: C.line, paddingTop: 12 }}>
-              <Pressable accessibilityLabel={`View ${item.name}`} onPress={() => setDetail(item)} style={{ flex: 1 }}>
-                <Text style={{ color: C.text, fontWeight: '800' }}>{item.name}</Text>
-                <Text style={s.sub}>{item.muscle} · {item.equipment} · tap for animation and steps</Text>
-              </Pressable>
-              <Pressable accessibilityLabel={`Add ${item.name}`} onPress={() => addExerciseToDraft(item)} style={{ backgroundColor: C.coral, borderRadius: 999, padding: 10 }}>
-                <Plus color={C.onAccent} size={18} />
-              </Pressable>
-            </View>
-          ))}
+          {(() => {
+            const filtered = filterExercises({ muscle: pickerMuscle, setting: pickerSetting, query: pickerQuery });
+            return (
+              <>
+                <Text style={s.sub}>{filtered.length} exercises found{filtered.length > pickerLimit ? ` · showing ${pickerLimit}` : ''}</Text>
+                {filtered.length === 0 && <Text style={s.sub}>No exercise matches that search. Try a muscle like glutes or equipment like cable.</Text>}
+                {filtered.slice(0, pickerLimit).map((item) => (
+                  <View key={item.id} style={{ flexDirection: 'row', gap: 12, alignItems: 'center', borderTopWidth: 1, borderColor: C.line, paddingTop: 12 }}>
+                    <Pressable accessibilityLabel={`View ${item.name}`} onPress={() => setDetail(item)} style={{ flex: 1, flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+                      <View style={{ width: 82 }}>
+                        <ExerciseAnimation exercise={item} height={62} staticPhase={0.3} showControls={false} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ color: C.text, fontWeight: '800' }}>{item.name}</Text>
+                        <Text style={s.sub}>{item.zones.map((zone) => ZONE_LABELS[zone]).join(' · ')}</Text>
+                        <Text style={s.sub}>{item.equipment} · {item.setting} · {item.difficulty}</Text>
+                      </View>
+                    </Pressable>
+                    <Pressable accessibilityLabel={`Add ${item.name}`} onPress={() => addExerciseToDraft(item)} style={{ backgroundColor: C.coral, borderRadius: 999, padding: 10 }}>
+                      <Plus color={C.onAccent} size={18} />
+                    </Pressable>
+                  </View>
+                ))}
+                {filtered.length > pickerLimit && (
+                  <Button title={`Show more exercises (${filtered.length - pickerLimit} left)`} secondary onPress={() => setPickerLimit(pickerLimit + 30)} />
+                )}
+              </>
+            );
+          })()}
         </Card>
       )}
 
@@ -726,7 +718,7 @@ export default function WorkoutsScreen() {
 
       <Modal visible={!!detail} transparent animationType="slide" onRequestClose={() => setDetail(null)}>
         <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.72)', justifyContent: 'flex-end', padding: 14 }}>
-          <Card style={{ maxHeight: '92%' }}>
+          <Card style={{ maxHeight: '94%' }}>
             {detail && (
               <>
                 <View style={s.row}>
@@ -735,6 +727,16 @@ export default function WorkoutsScreen() {
                     <Text style={s.sub}>{detail.muscle} · {detail.equipment}</Text>
                   </View>
                   <Pressable accessibilityLabel="Close exercise detail" onPress={() => setDetail(null)}><X color={C.muted} size={22} /></Pressable>
+                </View>
+                <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 14 }}>
+                <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                  {detail.zones.map((zone, index) => (
+                    <View key={zone} style={[s.pill, index === 0 && { backgroundColor: '#FF453A' }]}>
+                      <Text style={[s.pillText, index === 0 && { color: '#FFFFFF' }]}>{ZONE_LABELS[zone]}{index === 0 ? ' · main' : ''}</Text>
+                    </View>
+                  ))}
+                  <View style={s.pill}><Text style={s.pillText}>{detail.setting}</Text></View>
+                  <View style={s.pill}><Text style={s.pillText}>{detail.difficulty}</Text></View>
                 </View>
                 <AnimatedExerciseFigure exercise={detail} />
                 <Text style={s.label}>How to do it</Text>
@@ -745,6 +747,7 @@ export default function WorkoutsScreen() {
                   <Text style={[s.sub, { color: C.text }]}>Form cue: {detail.cue}</Text>
                 </View>
                 <Button title={`Add ${detail.name} to session`} onPress={() => { addExerciseToDraft(detail); setDetail(null); }} />
+                </ScrollView>
               </>
             )}
           </Card>

@@ -1,0 +1,327 @@
+import type { MuscleGroup } from '../../shared/workouts';
+import type { EquipmentKind, ExerciseEntry, ExerciseVariant, MovementPattern, MuscleZone } from './types';
+
+/**
+ * Expanded exercise catalog: gym machines and cables plus a full home
+ * library (every push up and pull up variation included). Ids of the
+ * original shared catalog are kept so saved sessions still resolve.
+ * Each entry carries its movement pattern and equipment kind, which the
+ * parametric figure uses to perform the exact movement.
+ */
+
+// How-to action steps per movement pattern, joined with the per-exercise setup.
+const ACTION: Partial<Record<MovementPattern, string>> = {
+  'bench-press': 'Lower the weight to mid chest with elbows near forty five degrees|Press up until arms are straight without bouncing',
+  'incline-press': 'Lower the weight beside your upper chest with wrists stacked over elbows|Press up and slightly together then lower slowly to a stretch',
+  'decline-press': 'Lower the weight to your lower chest under control|Press up until arms are straight and squeeze your chest',
+  'chest-fly': 'Open your arms in a wide arc until you feel a gentle chest stretch|Bring hands together in front of your chest like hugging a tree',
+  'machine-press': 'Press the handles forward until arms are nearly straight|Return slowly until you feel a chest stretch without the stack crashing',
+  'push-up': 'Lower your whole body as one straight line until your chest nearly touches down|Push the floor away until arms lock out',
+  'push-up-wide': 'Lower with elbows flaring wider than usual for a deep chest stretch|Push up hard keeping hips level with shoulders',
+  'push-up-diamond': 'Lower your chest toward your hands keeping elbows close to ribs|Press up squeezing triceps at the top',
+  'push-up-decline': 'Lower until your chest nears the floor with hips level|Push up until arms lock out without sagging',
+  'push-up-incline': 'Lower your chest toward the edge keeping a straight body line|Push away until arms are straight',
+  'push-up-knee': 'Lower your chest toward the floor with a straight line from head to knees|Push up until arms lock out',
+  'push-up-wall': 'Bend elbows to lean your chest toward the wall|Push the wall away until arms are straight',
+  'pike-push-up': 'Bend elbows to lower the top of your head toward the floor|Press up until arms are straight and hips stay high',
+  'hindu-push-up': 'Swoop your chest down and forward then up into a cobra stretch|Push hips back up to the starting pike and repeat smoothly',
+  'archer-push-up': 'Shift your weight to one arm and bend it while the other stays straight|Push back to centre and repeat on the other side',
+  'clap-push-up': 'Lower under control then explode up so hands leave the floor|Clap quickly and land softly with bent elbows',
+  'one-arm-push-up': 'Lower slowly on one arm keeping hips square to the floor|Press up until the arm locks without twisting',
+  dip: 'Lower until upper arms are near parallel to the floor|Press up without shrugging your shoulders to your ears',
+  'bench-dip': 'Bend elbows to lower your hips toward the floor|Press through palms until arms are straight',
+  deadlift: 'Brace hard and lift by driving hips and knees together keeping the bar close|Stand tall then hinge back down with a flat back',
+  hinge: 'Push hips back sliding the weight down your legs until hamstrings stretch|Squeeze glutes to stand tall without leaning back',
+  'kettlebell-swing': 'Hike the bell back between your legs with a flat back|Snap hips forward so the bell floats to chest height',
+  'pull-up': 'Pull elbows down to your ribs until your chin clears the bar|Lower slowly to straight arms without swinging',
+  'lat-pulldown': 'Pull the bar to your upper chest driving elbows down to your sides|Let the bar rise slowly until arms are straight',
+  'barbell-row': 'Pull the weight into your stomach squeezing shoulder blades together|Lower with control keeping your torso still',
+  'seated-row': 'Pull the handle to your belly finishing with shoulder blades pinched|Reach forward slowly without rounding your back',
+  'one-arm-row': 'Pull the weight to your hip keeping your back flat and still|Lower slowly until the arm is straight',
+  'inverted-row': 'Pull your chest to the bar keeping your body one straight line|Lower slowly until arms are straight',
+  'straight-arm-pulldown': 'Sweep the bar down to your thighs with nearly straight arms|Let it rise slowly feeling lats stretch overhead',
+  superman: 'Lift arms chest and legs off the floor squeezing your back and glutes|Lower slowly without letting your head drop',
+  squat: 'Sit down between your heels until thighs are near parallel|Drive through whole feet to stand tall',
+  'goblet-squat': 'Sit down between your heels keeping elbows inside knees|Drive through whole feet and squeeze glutes at the top',
+  'leg-press': 'Lower the platform until knees bend near ninety degrees|Press away without locking knees hard or curling your back',
+  'hack-squat': 'Slide down until thighs are near parallel to the platform|Press through whole feet to stand without locking knees',
+  'leg-extension': 'Extend knees until legs are straight and squeeze quads hard|Lower slowly without letting the stack slam',
+  'leg-curl': 'Curl heels toward your glutes keeping hips pressed down|Lower slowly until legs are nearly straight',
+  lunge: 'Step and lower until both knees bend with front thigh near parallel|Push through the front foot to return or step through',
+  'split-squat': 'Drop straight down until the front thigh is near parallel|Drive through the front foot to stand tall',
+  'step-up': 'Drive through the top foot to stand tall on the step|Lower slowly with the same leg doing the work',
+  'glute-bridge': 'Drive through heels to lift hips until knees hips and shoulders align|Squeeze glutes for a second then lower slowly',
+  'hip-thrust': 'Drive through heels to lift hips until thighs are parallel to the floor|Pause squeezing glutes then lower under control',
+  'calf-raise': 'Rise onto toes as high as you can and pause at the top|Lower slowly below level for a deep calf stretch',
+  'seated-calf': 'Press through the balls of your feet to lift the pad as high as possible|Lower slowly into a full stretch',
+  'wall-sit': 'Slide down until thighs are parallel to the floor and hold|Breathe steadily keeping knees over ankles',
+  'jump-squat': 'Squat down then explode up leaving the floor|Land softly into the next squat with knees tracking over toes',
+  'lateral-lunge': 'Step wide and sit into one hip keeping the other leg straight|Push through the bent leg to return to centre',
+  'nordic-curl': 'Lower your body slowly toward the floor resisting with hamstrings|Catch yourself with hands and push back up as needed',
+  'donkey-kick': 'Kick one heel toward the ceiling squeezing your glute|Lower slowly without arching your lower back',
+  'fire-hydrant': 'Lift one knee out to the side keeping hips square|Lower slowly without rocking your torso',
+  'hip-abduction': 'Push knees or the leg outward against resistance|Return slowly without letting the weight stack crash',
+  'cable-kickback': 'Kick the leg back squeezing your glute at the top|Return slowly keeping hips square and torso still',
+  'hamstring-slide': 'Slide heels away until legs are nearly straight keeping hips lifted|Drag heels back in squeezing hamstrings and glutes',
+  'overhead-press': 'Press overhead until arms are straight beside your ears|Lower to shoulder height with control',
+  'lateral-raise': 'Raise arms out to the sides leading with elbows to shoulder height|Lower slowly without swinging your body',
+  'front-raise': 'Raise the weight in front to shoulder height with soft elbows|Lower slowly keeping your torso still',
+  'rear-fly': 'Open arms out to the sides squeezing rear shoulders and shoulder blades|Lower slowly keeping your neck relaxed',
+  'face-pull': 'Pull the rope to your forehead splitting the ends apart with elbows high|Return slowly keeping shoulders down away from ears',
+  'upright-row': 'Pull the weight up close to your body leading with elbows|Lower slowly until arms are straight',
+  shrug: 'Shrug shoulders straight up toward your ears and pause|Lower slowly into a full stretch',
+  'landmine-press': 'Press the bar up and forward until the arm is straight|Lower slowly to your shoulder keeping ribs down',
+  curl: 'Curl the weight to shoulder height keeping elbows pinned at your sides|Lower slowly until arms are straight',
+  'preacher-curl': 'Curl up squeezing biceps without lifting elbows off the pad|Lower slowly to a full stretch',
+  'concentration-curl': 'Curl the dumbbell to your shoulder keeping the upper arm still|Lower slowly until the arm is straight',
+  'triceps-pushdown': 'Press down until arms are fully straight locking elbows at your sides|Let it rise slowly until forearms are near parallel',
+  'overhead-extension': 'Lower the weight behind your head keeping elbows pointing forward|Extend arms straight without flaring elbows',
+  'skull-crusher': 'Bend elbows to lower the weight toward your forehead|Extend arms straight squeezing triceps',
+  kickback: 'Extend the forearm back until the arm is straight and squeeze triceps|Bend the elbow slowly back to the start',
+  plank: 'Brace stomach and glutes making one straight line head to heels|Breathe steadily holding the brace without hips sagging',
+  'side-plank': 'Lift hips until your body is one straight diagonal line|Hold breathing steadily without rolling forward',
+  'shoulder-tap': 'Tap one hand to the opposite shoulder keeping hips perfectly still|Switch sides slowly without rocking',
+  'dead-bug': 'Lower opposite arm and leg slowly keeping lower back pressed down|Return and switch sides without arching',
+  'bird-dog': 'Reach one arm forward and the opposite leg back in a straight line|Return slowly and switch sides keeping hips level',
+  crunch: 'Curl ribs toward pelvis lifting shoulder blades off the floor|Lower slowly without pulling on your neck',
+  'sit-up': 'Curl all the way up until your chest nears your knees|Lower slowly one vertebra at a time',
+  bicycle: 'Rotate one elbow toward the opposite knee while the other leg extends|Switch sides in a smooth pedalling rhythm',
+  'reverse-crunch': 'Curl hips off the floor bringing knees toward your chest|Lower slowly without letting feet touch down',
+  'lying-leg-raise': 'Raise straight legs until they point at the ceiling|Lower slowly stopping before your back arches',
+  'hanging-raise': 'Raise legs or knees with your stomach avoiding any swing|Lower slowly to a dead hang',
+  'russian-twist': 'Rotate your whole chest to one side keeping hips still|Rotate to the other side under control',
+  'mountain-climber': 'Drive one knee toward your chest keeping hips level|Switch legs quickly while bracing your core',
+  burpee: 'Drop to the floor do a push up then jump feet back in|Explode up into a jump and land softly',
+  'hollow-hold': 'Press lower back into the floor with arms and legs hovering|Hold breathing shallowly without your back lifting',
+  'flutter-kick': 'Kick legs up and down in small fast alternating beats|Keep lower back pressed down the whole set',
+  'ab-wheel': 'Roll forward slowly until your body is nearly straight|Pull back with your stomach without bending at hips',
+  woodchopper: 'Rotate and sweep the handle diagonally across your body|Return slowly controlling the cable',
+  pallof: 'Press hands straight out resisting the cable pulling you sideways|Bring hands back to your chest without rotating',
+  'jumping-jack': 'Jump feet wide while arms sweep overhead|Jump back to centre landing softly',
+  'high-knees': 'Drive knees up to hip height alternating fast|Stay tall on the balls of your feet',
+  inchworm: 'Walk hands out to a plank keeping legs as straight as you can|Walk hands back and stand tall',
+  'bear-crawl': 'Hover knees just off the floor and crawl opposite hand and foot|Keep hips low and back flat moving slowly',
+};
+
+type Row = [string, string, MuscleGroup, string, 0 | 1, MovementPattern, EquipmentKind, string, string, string, (ExerciseVariant | undefined)?];
+
+const BEGINNER = new Set(['push-up-wall', 'push-up-knee', 'push-up-incline', 'wall-sit', 'glute-bridge', 'bird-dog', 'dead-bug', 'bodyweight-squat', 'assisted-pull-up', 'machine-chest-press', 'leg-press', 'lat-pulldown', 'seated-cable-row', 'plank', 'knee-plank', 'jumping-jack', 'march-in-place', 'wall-push-up-hold', 'standing-calf-raise', 'inverted-row', 'goblet-squat', 'box-squat']);
+const ADVANCED = new Set(['one-arm-push-up', 'clap-push-up', 'archer-push-up', 'handstand-push-up', 'muscle-up', 'nordic-curl', 'pistol-squat', 'weighted-pull-up', 'weighted-dip', 'ab-wheel-rollout', 'dragon-flag', 'hanging-leg-raise', 'deadlift', 'front-squat', 'bulgarian-split-squat', 'burpee', 'hindu-push-up']);
+
+const ROWS: Row[] = [
+  // ---- Chest: gym ----
+  ['bench-press', 'Barbell Bench Press', 'Chest', 'Barbell and bench', 0, 'bench-press', 'barbell-rack', 'chest,shoulders,triceps', 'Lie on the bench feet planted grip just wider than shoulders', 'Press the bar up and slightly back toward your face'],
+  ['incline-barbell-press', 'Incline Barbell Press', 'Chest', 'Barbell and incline bench', 0, 'incline-press', 'barbell-rack', 'chest,shoulders,triceps', 'Set bench to a gentle incline and grip just wider than shoulders', 'Touch the bar to upper chest every rep'],
+  ['decline-bench-press', 'Decline Bench Press', 'Chest', 'Barbell and decline bench', 0, 'decline-press', 'barbell-rack', 'chest,triceps,shoulders', 'Hook feet in and lie back on the decline bench', 'Keep wrists straight and press in a slight arc'],
+  ['dumbbell-bench-press', 'Dumbbell Bench Press', 'Chest', 'Dumbbells and bench', 1, 'bench-press', 'dumbbells', 'chest,shoulders,triceps', 'Lie on a bench holding dumbbells beside your chest', 'Let dumbbells travel in a natural arc'],
+  ['incline-db-press', 'Incline Dumbbell Press', 'Chest', 'Dumbbells and incline bench', 1, 'incline-press', 'dumbbells', 'chest,shoulders,triceps', 'Set bench to a gentle incline and sit tall with dumbbells at shoulders', 'Keep wrists stacked over elbows'],
+  ['decline-db-press', 'Decline Dumbbell Press', 'Chest', 'Dumbbells and decline bench', 0, 'decline-press', 'dumbbells', 'chest,triceps', 'Lie on decline bench with dumbbells beside lower chest', 'Squeeze chest hard at the top'],
+  ['cable-fly', 'Cable Fly', 'Chest', 'Cable machine', 0, 'chest-fly', 'cable-cross', 'chest,shoulders', 'Stand tall one handle in each hand at shoulder height step forward', 'Hug a big tree with a soft elbow bend'],
+  ['low-cable-fly', 'Low Cable Fly', 'Chest', 'Cable machine', 0, 'chest-fly', 'cable-cross', 'chest,shoulders', 'Set pulleys low and hold handles beside your thighs', 'Sweep hands up and together to chin height'],
+  ['pec-deck', 'Pec Deck Fly', 'Chest', 'Pec deck machine', 0, 'chest-fly', 'pec-deck', 'chest,shoulders', 'Sit tall with forearms on the pads and back flat', 'Bring pads together and pause squeezing chest'],
+  ['machine-chest-press', 'Machine Chest Press', 'Chest', 'Chest press machine', 0, 'machine-press', 'machine', 'chest,triceps,shoulders', 'Adjust seat so handles sit at mid chest height', 'Keep shoulder blades pinned to the pad'],
+  ['smith-bench-press', 'Smith Machine Bench Press', 'Chest', 'Smith machine and bench', 0, 'bench-press', 'smith', 'chest,triceps,shoulders', 'Centre the bench under the bar and lie with feet planted', 'Unrack by rotating the bar then press in its fixed path'],
+  ['dips', 'Chest Dips', 'Chest', 'Dip bars', 0, 'dip', 'dip-bars', 'chest,triceps,shoulders', 'Support yourself on bars arms straight and lean slightly forward', 'Lean forward so chest does more work'],
+  ['weighted-dip', 'Weighted Dip', 'Chest', 'Dip bars and belt', 0, 'dip', 'dip-bars', 'chest,triceps,shoulders', 'Hang a plate from a dip belt and mount the bars', 'Stay tight and do not swing the plate', 'weighted'],
+  ['close-grip-bench-press', 'Close Grip Bench Press', 'Arms', 'Barbell and bench', 0, 'bench-press', 'barbell-rack', 'triceps,chest,shoulders', 'Lie on bench with hands shoulder width apart', 'Keep elbows tucked close to ribs', 'close'],
+  // ---- Chest: every push up variation (home) ----
+  ['push-up', 'Push Up', 'Chest', 'Bodyweight', 1, 'push-up', 'floor', 'chest,triceps,shoulders,abs', 'Hands under shoulders body in one straight line', 'Your body stays one straight line head to heels'],
+  ['wide-push-up', 'Wide Push Up', 'Chest', 'Bodyweight', 1, 'push-up-wide', 'floor', 'chest,shoulders,triceps', 'Place hands well outside shoulder width fingers forward', 'Feel the stretch across your chest', 'wide'],
+  ['diamond-push-up', 'Diamond Push Up', 'Arms', 'Bodyweight', 1, 'push-up-diamond', 'floor', 'triceps,chest,shoulders', 'Make a diamond shape with thumbs and index fingers under chest', 'Elbows brush your ribs every rep', 'close'],
+  ['decline-push-up', 'Decline Push Up', 'Chest', 'Bodyweight and chair', 1, 'push-up-decline', 'chair', 'chest,shoulders,triceps', 'Put feet on a chair hands on floor under shoulders', 'Hips stay level do not pike up'],
+  ['incline-push-up', 'Incline Push Up', 'Chest', 'Bodyweight and table', 1, 'push-up-incline', 'box', 'chest,triceps,shoulders', 'Hands on a table or step edge body straight', 'Walk feet back to make it harder'],
+  ['archer-push-up', 'Archer Push Up', 'Chest', 'Bodyweight', 1, 'archer-push-up', 'floor', 'chest,triceps,abs', 'Hands wide apart fingers pointing outward', 'The straight arm is just a kickstand'],
+  ['pike-push-up', 'Pike Push Up', 'Shoulders', 'Bodyweight', 1, 'pike-push-up', 'floor', 'shoulders,triceps,chest', 'Hips high in a pike hands under shoulders', 'Head travels between your hands'],
+  ['hindu-push-up', 'Hindu Push Up', 'Chest', 'Bodyweight', 1, 'hindu-push-up', 'floor', 'chest,shoulders,triceps,back', 'Start in a pike hips high heels down', 'Flow like a wave down and up'],
+  ['clap-push-up', 'Clap Push Up', 'Chest', 'Bodyweight', 1, 'clap-push-up', 'floor', 'chest,triceps,shoulders', 'Standard push up position brace hard', 'Explode fast enough to clap'],
+  ['one-arm-push-up', 'One Arm Push Up', 'Chest', 'Bodyweight', 1, 'one-arm-push-up', 'floor', 'chest,triceps,abs,obliques', 'Feet wide one hand under chest other behind back', 'Keep hips square like a table'],
+  ['wall-push-up', 'Wall Push Up', 'Chest', 'Bodyweight and wall', 1, 'push-up-wall', 'wall', 'chest,triceps,shoulders', 'Stand arm length from a wall palms flat at chest height', 'Step feet back to make it harder'],
+  ['knee-push-up', 'Knee Push Up', 'Chest', 'Bodyweight', 1, 'push-up-knee', 'floor', 'chest,triceps,shoulders', 'Knees down ankles crossed hands under shoulders', 'Straight line from head to knees'],
+  ['spiderman-push-up', 'Spiderman Push Up', 'Chest', 'Bodyweight', 1, 'mountain-climber', 'floor', 'chest,abs,obliques,triceps', 'Standard push up position', 'Knee drives to elbow as you lower'],
+  ['shoulder-tap-push-up', 'Shoulder Tap Push Up', 'Chest', 'Bodyweight', 1, 'shoulder-tap', 'floor', 'chest,abs,shoulders', 'Push up position feet a little wider than usual', 'Hips stay still during the tap'],
+  ['bench-dip', 'Bench Dip', 'Arms', 'Chair or bench', 1, 'bench-dip', 'chair', 'triceps,chest,shoulders', 'Hands on chair edge behind you legs straight heels down', 'Shoulders stay down away from ears'],
+  ['floor-press', 'Dumbbell Floor Press', 'Chest', 'Dumbbells', 1, 'bench-press', 'dumbbells', 'chest,triceps,shoulders', 'Lie on floor knees bent dumbbells above chest', 'Upper arms lightly touch floor each rep'],
+  // ---- Back: gym ----
+  ['deadlift', 'Deadlift', 'Back', 'Barbell', 0, 'deadlift', 'barbell', 'back,glutes,hamstrings,traps,forearms', 'Bar over mid foot hinge and grip outside knees', 'Push the floor away bar close to legs'],
+  ['trap-bar-deadlift', 'Trap Bar Deadlift', 'Back', 'Trap bar', 0, 'deadlift', 'barbell', 'back,quads,glutes,traps', 'Stand inside the trap bar and grip the handles', 'Chest tall drive through whole feet', 'neutral'],
+  ['lat-pulldown', 'Lat Pulldown', 'Back', 'Cable machine', 0, 'lat-pulldown', 'lat-machine', 'back,biceps,shoulders', 'Sit thighs pinned grip bar wide palms forward', 'Chest tall elbows drive down'],
+  ['close-grip-pulldown', 'Close Grip Pulldown', 'Back', 'Cable machine', 0, 'lat-pulldown', 'lat-machine', 'back,biceps', 'Attach a V handle and sit tall thighs pinned', 'Pull to upper chest elbows close', 'close'],
+  ['barbell-row', 'Barbell Row', 'Back', 'Barbell', 0, 'barbell-row', 'barbell', 'back,biceps,traps', 'Hinge forward holding bar below knees back flat', 'Row to lower ribs not chest'],
+  ['pendlay-row', 'Pendlay Row', 'Back', 'Barbell', 0, 'barbell-row', 'barbell', 'back,biceps,traps', 'Hinge until torso is parallel bar resting on floor', 'Explode up and reset every rep'],
+  ['seated-row', 'Seated Cable Row', 'Back', 'Cable machine', 0, 'seated-row', 'row-machine', 'back,biceps,traps', 'Sit tall feet braced arms straight holding handle', 'Pinch shoulder blades at the finish'],
+  ['chest-supported-row', 'Chest Supported Row', 'Back', 'Incline bench and dumbbells', 1, 'barbell-row', 'incline-bench', 'back,biceps,traps', 'Lie chest down on incline bench dumbbells hanging', 'No momentum just squeeze'],
+  ['one-arm-db-row', 'One Arm Dumbbell Row', 'Back', 'Dumbbell and bench', 1, 'one-arm-row', 'dumbbell', 'back,biceps', 'One knee and hand on bench other foot planted', 'Pull elbow to hip pocket'],
+  ['t-bar-row', 'T Bar Row', 'Back', 'T bar machine', 0, 'barbell-row', 'barbell', 'back,biceps,traps', 'Straddle the bar hinge and grip handles chest up', 'Squeeze shoulder blades hard'],
+  ['machine-row', 'Machine Row', 'Back', 'Row machine', 0, 'seated-row', 'machine', 'back,biceps,traps', 'Chest against pad grip handles arms straight', 'Drive elbows back past ribs'],
+  ['straight-arm-pulldown', 'Straight Arm Pulldown', 'Back', 'Cable machine', 0, 'straight-arm-pulldown', 'cable-high', 'back,triceps,abs', 'Stand facing high cable grip bar arms overhead', 'Arms stay nearly straight lats do the work'],
+  ['single-arm-cable-row', 'Single Arm Cable Row', 'Back', 'Cable machine', 0, 'seated-row', 'cable-low', 'back,biceps,obliques', 'Sit or stand sideways to low cable one handle in hand', 'Do not twist as you pull'],
+  ['rack-pull', 'Rack Pull', 'Back', 'Barbell and rack', 0, 'deadlift', 'barbell-rack', 'back,traps,glutes,hamstrings', 'Set bar on rack pins just below knees', 'Lock out squeezing glutes and traps'],
+  ['good-morning', 'Good Morning', 'Back', 'Barbell and rack', 0, 'hinge', 'barbell-rack', 'hamstrings,glutes,back', 'Bar on upper back feet hip width soft knees', 'Hips back chest proud never round'],
+  // ---- Back: pull up family (home and gym) ----
+  ['pull-up', 'Pull Up', 'Back', 'Pull up bar', 1, 'pull-up', 'pullup-bar', 'back,biceps,forearms,abs', 'Hang overhand grip just outside shoulders', 'Pull elbows down to ribs'],
+  ['chin-up', 'Chin Up', 'Back', 'Pull up bar', 1, 'pull-up', 'pullup-bar', 'back,biceps,forearms', 'Hang underhand grip shoulder width palms facing you', 'Biceps help more on chin ups', 'chin-up'],
+  ['neutral-grip-pull-up', 'Neutral Grip Pull Up', 'Back', 'Pull up bar', 1, 'pull-up', 'pullup-bar', 'back,biceps,forearms', 'Grip parallel handles palms facing each other', 'Easiest on shoulders and elbows', 'neutral'],
+  ['wide-grip-pull-up', 'Wide Grip Pull Up', 'Back', 'Pull up bar', 1, 'pull-up', 'pullup-bar', 'back,biceps,traps', 'Hang overhand grip well outside shoulders', 'Pull chest toward the bar', 'wide'],
+  ['close-grip-pull-up', 'Close Grip Pull Up', 'Back', 'Pull up bar', 1, 'pull-up', 'pullup-bar', 'back,biceps,forearms', 'Hang overhand hands close together', 'Elbows travel in front of ribs', 'close'],
+  ['assisted-pull-up', 'Assisted Pull Up', 'Back', 'Pull up bar and band', 1, 'pull-up', 'pullup-bar', 'back,biceps', 'Loop a band over the bar and put one knee in it', 'Use the thinnest band you can', 'assisted'],
+  ['negative-pull-up', 'Negative Pull Up', 'Back', 'Pull up bar and step', 1, 'pull-up', 'pullup-bar', 'back,biceps,forearms', 'Step up so chin is over the bar', 'Lower as slowly as you can five seconds', 'negative'],
+  ['weighted-pull-up', 'Weighted Pull Up', 'Back', 'Pull up bar and belt', 0, 'pull-up', 'pullup-bar', 'back,biceps,forearms', 'Hang a plate from a belt and grip the bar', 'No swinging strict reps only', 'weighted'],
+  ['inverted-row', 'Inverted Row', 'Back', 'Table or low bar', 1, 'inverted-row', 'barbell-rack', 'back,biceps,traps', 'Hang under a sturdy table or low bar heels on floor', 'Body stays one straight plank'],
+  ['superman', 'Superman Hold', 'Back', 'Bodyweight', 1, 'superman', 'floor', 'back,glutes,shoulders', 'Lie face down arms stretched overhead', 'Look at the floor neck neutral'],
+  ['towel-row', 'Towel Row', 'Back', 'Towel and door', 1, 'seated-row', 'band', 'back,biceps', 'Loop a towel around a door handle lean back holding ends', 'Walk feet closer to make it harder'],
+  ['muscle-up', 'Muscle Up', 'Back', 'Pull up bar', 1, 'pull-up', 'pullup-bar', 'back,chest,triceps,biceps', 'Hang with a false grip thumbs over bar', 'Pull to stomach then throw chest over'],
+];
+
+const ROWS2: Row[] = [
+  // ---- Legs, glutes, calves: gym ----
+  ['squat', 'Barbell Squat', 'Legs', 'Barbell and rack', 0, 'squat', 'barbell-rack', 'quads,glutes,hamstrings,abs', 'Bar on upper back unrack and step back feet shoulder width', 'Knees track over toes chest proud'],
+  ['front-squat', 'Front Squat', 'Legs', 'Barbell and rack', 0, 'squat', 'barbell-rack', 'quads,glutes,abs', 'Bar resting on front shoulders elbows high', 'Elbows stay up the whole rep'],
+  ['smith-squat', 'Smith Machine Squat', 'Legs', 'Smith machine', 0, 'squat', 'smith', 'quads,glutes', 'Bar on upper back feet slightly forward of the bar', 'Sit down between your heels'],
+  ['leg-press', 'Leg Press', 'Legs', 'Leg press machine', 0, 'leg-press', 'leg-press', 'quads,glutes,hamstrings', 'Sit back feet shoulder width on the platform', 'Lower back never curls off the pad'],
+  ['hack-squat', 'Hack Squat', 'Legs', 'Hack squat machine', 0, 'hack-squat', 'machine', 'quads,glutes', 'Shoulders under pads feet on platform hip width', 'Knees travel forward over toes'],
+  ['leg-extension', 'Leg Extension', 'Legs', 'Leg extension machine', 0, 'leg-extension', 'leg-machine', 'quads', 'Sit with pad above ankles knees aligned with pivot', 'Pause and squeeze quads at top'],
+  ['leg-curl', 'Lying Leg Curl', 'Legs', 'Leg curl machine', 0, 'leg-curl', 'leg-machine', 'hamstrings,calves', 'Lie face down pad just above heels', 'Hips stay pressed into the pad'],
+  ['seated-leg-curl', 'Seated Leg Curl', 'Legs', 'Leg curl machine', 0, 'leg-curl', 'leg-machine', 'hamstrings,calves', 'Sit tall pad behind ankles thigh pad locked down', 'Curl heels under the seat'],
+  ['romanian-deadlift', 'Romanian Deadlift', 'Legs', 'Barbell or dumbbells', 1, 'hinge', 'barbell', 'hamstrings,glutes,back', 'Hold weight in front of thighs soft knees', 'Hips travel back like closing a door'],
+  ['stiff-leg-deadlift', 'Stiff Leg Deadlift', 'Legs', 'Dumbbells', 1, 'hinge', 'dumbbells', 'hamstrings,glutes,back', 'Stand on a small step holding dumbbells legs nearly straight', 'Feel hamstrings load like cables'],
+  ['hip-thrust', 'Barbell Hip Thrust', 'Legs', 'Bench and barbell', 0, 'hip-thrust', 'bench', 'glutes,hamstrings', 'Upper back on bench bar padded across hips feet flat', 'Chin tucked ribs down squeeze glutes'],
+  ['cable-glute-kickback', 'Cable Glute Kickback', 'Legs', 'Cable machine and ankle strap', 0, 'cable-kickback', 'cable-low', 'glutes,hamstrings', 'Strap on ankle face the low cable hold frame', 'Kick back not up hips square'],
+  ['hip-abduction-machine', 'Hip Abduction Machine', 'Legs', 'Abduction machine', 0, 'hip-abduction', 'machine', 'glutes', 'Sit tall pads outside knees feet on rests', 'Push knees wide and pause'],
+  ['hip-adduction-machine', 'Hip Adduction Machine', 'Legs', 'Adduction machine', 0, 'hip-abduction', 'machine', 'quads,glutes', 'Sit tall pads inside knees legs wide', 'Squeeze knees together slowly'],
+  ['standing-calf-machine', 'Standing Calf Raise Machine', 'Legs', 'Calf machine', 0, 'calf-raise', 'calf-machine', 'calves', 'Shoulders under pads balls of feet on platform edge', 'Full stretch then full squeeze'],
+  ['seated-calf-raise', 'Seated Calf Raise', 'Legs', 'Seated calf machine', 0, 'seated-calf', 'calf-machine', 'calves', 'Sit pad on thighs balls of feet on platform', 'Slow tempo no bouncing'],
+  ['walking-lunge', 'Walking Lunge', 'Legs', 'Dumbbells or bodyweight', 1, 'lunge', 'dumbbells', 'quads,glutes,hamstrings', 'Stand tall dumbbells by sides clear space ahead', 'Long step torso tall'],
+  ['bulgarian-split-squat', 'Bulgarian Split Squat', 'Legs', 'Bench and dumbbells', 1, 'split-squat', 'bench', 'quads,glutes,hamstrings', 'Rear foot on bench front foot far enough forward', 'Drop straight down not forward'],
+  ['kettlebell-swing', 'Kettlebell Swing', 'Legs', 'Kettlebell', 1, 'kettlebell-swing', 'kettlebell', 'glutes,hamstrings,back,abs', 'Bell a foot in front hinge and grip handle', 'It is a hinge not a squat'],
+  // ---- Legs, glutes, calves: home ----
+  ['bodyweight-squat', 'Bodyweight Squat', 'Legs', 'Bodyweight', 1, 'goblet-squat', 'floor', 'quads,glutes,hamstrings', 'Feet shoulder width toes slightly out arms forward', 'Sit between your heels'],
+  ['goblet-squat', 'Goblet Squat', 'Legs', 'Dumbbell or kettlebell', 1, 'goblet-squat', 'dumbbell', 'quads,glutes,abs', 'Hold one weight at chest elbows tucked', 'Elbows brush inside knees'],
+  ['box-squat', 'Box Squat', 'Legs', 'Chair or box', 1, 'squat', 'box', 'quads,glutes', 'Stand in front of a chair feet shoulder width', 'Tap the chair lightly do not collapse'],
+  ['sumo-squat', 'Sumo Squat', 'Legs', 'Bodyweight or dumbbell', 1, 'goblet-squat', 'dumbbell', 'glutes,quads', 'Feet wide toes turned out weight between legs', 'Knees push out over toes', 'wide'],
+  ['jump-squat', 'Jump Squat', 'Legs', 'Bodyweight', 1, 'jump-squat', 'floor', 'quads,glutes,calves', 'Feet shoulder width arms ready to swing', 'Land like a cat quiet feet'],
+  ['pistol-squat', 'Pistol Squat', 'Legs', 'Bodyweight', 1, 'split-squat', 'floor', 'quads,glutes,abs', 'Stand on one leg other leg straight ahead arms forward', 'Heel stays glued to floor', 'single-leg'],
+  ['forward-lunge', 'Forward Lunge', 'Legs', 'Bodyweight or dumbbells', 1, 'lunge', 'floor', 'quads,glutes,hamstrings', 'Stand tall hands on hips or holding weights', 'Front knee tracks over toes'],
+  ['reverse-lunge', 'Reverse Lunge', 'Legs', 'Bodyweight or dumbbells', 1, 'lunge', 'floor', 'glutes,quads,hamstrings', 'Stand tall clear space behind you', 'Kinder on knees than forward lunges'],
+  ['lateral-lunge', 'Lateral Lunge', 'Legs', 'Bodyweight', 1, 'lateral-lunge', 'floor', 'glutes,quads,hamstrings', 'Stand tall feet together', 'Sit hips back into the bent leg'],
+  ['curtsy-lunge', 'Curtsy Lunge', 'Legs', 'Bodyweight or dumbbells', 1, 'lateral-lunge', 'floor', 'glutes,quads', 'Stand tall holding weights by sides', 'Step behind and across like a curtsy'],
+  ['split-squat', 'Split Squat', 'Legs', 'Bodyweight or dumbbells', 1, 'split-squat', 'floor', 'quads,glutes', 'Staggered stance front foot flat heel of back foot up', 'Torso tall drop straight down'],
+  ['step-up', 'Step Up', 'Legs', 'Step or chair', 1, 'step-up', 'step', 'quads,glutes,calves', 'Face a sturdy step one foot fully on top', 'No pushing off the floor foot'],
+  ['glute-bridge', 'Glute Bridge', 'Legs', 'Bodyweight', 1, 'glute-bridge', 'floor', 'glutes,hamstrings', 'Lie on back knees bent heels near glutes arms by sides', 'Squeeze glutes like cracking a walnut'],
+  ['single-leg-glute-bridge', 'Single Leg Glute Bridge', 'Legs', 'Bodyweight', 1, 'glute-bridge', 'floor', 'glutes,hamstrings,abs', 'Lie on back one heel down other leg up', 'Hips stay level no tilting', 'single-leg'],
+  ['hip-thrust-home', 'Sofa Hip Thrust', 'Legs', 'Sofa and dumbbell', 1, 'hip-thrust', 'chair', 'glutes,hamstrings', 'Upper back on sofa edge dumbbell across hips', 'Pause two seconds at the top'],
+  ['donkey-kick', 'Donkey Kick', 'Legs', 'Bodyweight', 1, 'donkey-kick', 'floor', 'glutes,hamstrings', 'On all fours wrists under shoulders knees under hips', 'Heel stamps the ceiling'],
+  ['fire-hydrant', 'Fire Hydrant', 'Legs', 'Bodyweight', 1, 'fire-hydrant', 'floor', 'glutes', 'On all fours back flat brace stomach', 'Hips square only the leg moves'],
+  ['standing-glute-kickback', 'Standing Glute Kickback', 'Legs', 'Chair for balance', 1, 'cable-kickback', 'chair', 'glutes,hamstrings', 'Hold a chair lean slightly forward one leg back', 'Squeeze glute do not arch back'],
+  ['wall-sit', 'Wall Sit', 'Legs', 'Wall', 1, 'wall-sit', 'wall', 'quads,glutes,calves', 'Back flat on wall feet a step away from wall', 'Thighs parallel like sitting on air'],
+  ['nordic-curl', 'Nordic Hamstring Curl', 'Legs', 'Partner or sofa anchor', 1, 'nordic-curl', 'floor', 'hamstrings,glutes,calves', 'Kneel tall ankles anchored under a sofa', 'Body straight from knees to head'],
+  ['hamstring-slide-curl', 'Hamstring Slide Curl', 'Legs', 'Socks and smooth floor', 1, 'hamstring-slide', 'floor', 'hamstrings,glutes', 'Lie on back heels on towels hips lifted', 'Hips stay up the whole set'],
+  ['calf-raise', 'Standing Calf Raise', 'Legs', 'Step or floor', 1, 'calf-raise', 'step', 'calves', 'Balls of feet on step edge hold wall for balance', 'Pause top stretch bottom'],
+  ['single-leg-calf-raise', 'Single Leg Calf Raise', 'Legs', 'Step or floor', 1, 'calf-raise', 'step', 'calves', 'One foot on step edge other tucked behind ankle', 'Slow full range every rep', 'single-leg'],
+  ['seated-calf-home', 'Seated Calf Raise at Home', 'Legs', 'Chair and dumbbell', 1, 'seated-calf', 'chair', 'calves', 'Sit dumbbell on knees balls of feet on a book', 'Press through big toe side'],
+  ['high-knees', 'High Knees', 'Legs', 'Bodyweight', 1, 'high-knees', 'floor', 'quads,calves,abs', 'Stand tall arms bent like running', 'Fast feet tall posture'],
+  // ---- Shoulders ----
+  ['overhead-press', 'Overhead Press', 'Shoulders', 'Barbell or dumbbells', 1, 'overhead-press', 'barbell', 'shoulders,triceps,traps,abs', 'Weights at shoulder height forearms vertical', 'Squeeze glutes lower back stays quiet'],
+  ['seated-db-shoulder-press', 'Seated Dumbbell Shoulder Press', 'Shoulders', 'Dumbbells and bench', 1, 'overhead-press', 'dumbbells', 'shoulders,triceps', 'Sit tall back supported dumbbells at ear height', 'Press up and slightly together'],
+  ['arnold-press', 'Arnold Press', 'Shoulders', 'Dumbbells', 1, 'overhead-press', 'dumbbells', 'shoulders,triceps', 'Start palms facing you at chin height', 'Rotate palms out as you press'],
+  ['machine-shoulder-press', 'Machine Shoulder Press', 'Shoulders', 'Shoulder press machine', 0, 'overhead-press', 'machine', 'shoulders,triceps', 'Seat set handles at shoulder height back flat', 'Press without shrugging'],
+  ['lateral-raise', 'Lateral Raise', 'Shoulders', 'Dumbbells', 1, 'lateral-raise', 'dumbbells', 'shoulders,traps', 'Stand tall light dumbbells by sides slight lean forward', 'Lead with elbows stop at shoulder height'],
+  ['cable-lateral-raise', 'Cable Lateral Raise', 'Shoulders', 'Cable machine', 0, 'lateral-raise', 'cable-low', 'shoulders', 'Stand sideways to low cable handle in far hand', 'Constant tension no resting at bottom', 'single-leg'],
+  ['front-raise', 'Front Raise', 'Shoulders', 'Dumbbells or plate', 1, 'front-raise', 'dumbbells', 'shoulders', 'Stand tall weights in front of thighs', 'No swinging from hips'],
+  ['rear-delt-fly', 'Rear Delt Fly', 'Shoulders', 'Dumbbells', 1, 'rear-fly', 'dumbbells', 'shoulders,back,traps', 'Hinge forward dumbbells hanging below chest', 'Open arms like wings'],
+  ['reverse-pec-deck', 'Reverse Pec Deck', 'Shoulders', 'Pec deck machine', 0, 'rear-fly', 'pec-deck', 'shoulders,back,traps', 'Face the pad chest tall grip handles in front', 'Squeeze shoulder blades together'],
+  ['face-pull', 'Face Pull', 'Shoulders', 'Cable machine and rope', 0, 'face-pull', 'cable-rope', 'shoulders,traps,back', 'Cable at face height grip rope thumbs toward you', 'Pull to forehead elbows high', 'rope'],
+  ['band-face-pull', 'Band Face Pull', 'Shoulders', 'Resistance band', 1, 'face-pull', 'band', 'shoulders,traps,back', 'Band anchored at face height hold ends', 'Split the band around your head'],
+  ['upright-row', 'Upright Row', 'Shoulders', 'Barbell or dumbbells', 1, 'upright-row', 'barbell', 'shoulders,traps,biceps', 'Hold weight in front of thighs close grip', 'Elbows lead wrists stay below'],
+  ['dumbbell-shrug', 'Dumbbell Shrug', 'Shoulders', 'Dumbbells', 1, 'shrug', 'dumbbells', 'traps,forearms', 'Stand tall heavy dumbbells by sides', 'Shoulders to ears no rolling'],
+  ['barbell-shrug', 'Barbell Shrug', 'Shoulders', 'Barbell', 0, 'shrug', 'barbell', 'traps,forearms', 'Hold bar in front of thighs overhand grip', 'Pause at the very top'],
+  ['landmine-press', 'Landmine Press', 'Shoulders', 'Landmine barbell', 0, 'landmine-press', 'landmine', 'shoulders,triceps,chest', 'Bar end in landmine hold sleeve at shoulder staggered stance', 'Press up and forward ribs down'],
+  ['handstand-push-up', 'Wall Handstand Push Up', 'Shoulders', 'Wall', 1, 'pike-push-up', 'wall', 'shoulders,triceps,abs', 'Kick up to wall hands shoulder width fingers spread', 'Lower head to a cushion press hard'],
+  ['wall-walk', 'Wall Walk', 'Shoulders', 'Wall', 1, 'inchworm', 'wall', 'shoulders,abs,triceps', 'Start in plank feet near a wall', 'Walk feet up hands toward wall slowly'],
+  // ---- Arms ----
+  ['barbell-curl', 'Barbell Curl', 'Arms', 'Barbell', 0, 'curl', 'barbell', 'biceps,forearms', 'Palms up grip shoulder width bar at thighs', 'Elbows pinned only forearms move'],
+  ['ez-bar-curl', 'EZ Bar Curl', 'Arms', 'EZ curl bar', 0, 'curl', 'barbell', 'biceps,forearms', 'Grip the angled parts of the EZ bar palms up', 'Kinder on wrists than straight bar', 'ez-bar'],
+  ['dumbbell-curl', 'Dumbbell Curl', 'Arms', 'Dumbbells', 1, 'curl', 'dumbbells', 'biceps,forearms', 'Stand tall dumbbells by sides palms forward', 'No swinging from the hips'],
+  ['hammer-curl', 'Hammer Curl', 'Arms', 'Dumbbells', 1, 'curl', 'dumbbells', 'biceps,forearms', 'Dumbbells by sides thumbs pointing up', 'Thumbs up whole rep', 'neutral'],
+  ['incline-curl', 'Incline Dumbbell Curl', 'Arms', 'Dumbbells and incline bench', 1, 'curl', 'incline-bench', 'biceps,forearms', 'Lie back on incline arms hanging behind torso', 'Deep stretch at the bottom'],
+  ['preacher-curl', 'Preacher Curl', 'Arms', 'Preacher bench and EZ bar', 0, 'preacher-curl', 'bench', 'biceps,forearms', 'Upper arms flat on pad grip bar palms up', 'No bouncing at the bottom', 'ez-bar'],
+  ['concentration-curl', 'Concentration Curl', 'Arms', 'Dumbbell', 1, 'concentration-curl', 'dumbbell', 'biceps', 'Sit elbow braced inside thigh dumbbell hanging', 'Watch the biceps squeeze'],
+  ['cable-curl', 'Cable Curl', 'Arms', 'Cable machine', 0, 'curl', 'cable-low', 'biceps,forearms', 'Face low cable grip bar palms up step back', 'Tension never leaves biceps'],
+  ['spider-curl', 'Spider Curl', 'Arms', 'Incline bench and dumbbells', 1, 'preacher-curl', 'incline-bench', 'biceps', 'Lie chest down on incline arms hanging straight down', 'Peak squeeze at the top'],
+  ['reverse-curl', 'Reverse Curl', 'Arms', 'Barbell or dumbbells', 1, 'curl', 'barbell', 'forearms,biceps', 'Overhand grip palms facing down weight at thighs', 'Wrists stay straight and strong'],
+  ['band-curl', 'Band Curl', 'Arms', 'Resistance band', 1, 'curl', 'band', 'biceps,forearms', 'Stand on band hold ends palms forward', 'Step wider for more tension'],
+  ['triceps-pushdown', 'Triceps Pushdown', 'Arms', 'Cable machine', 0, 'triceps-pushdown', 'cable-high', 'triceps', 'Grip bar at chest height elbows at sides', 'Lock elbows press down hard'],
+  ['rope-pushdown', 'Rope Triceps Pushdown', 'Arms', 'Cable machine and rope', 0, 'triceps-pushdown', 'cable-rope', 'triceps', 'Grip rope ends thumbs up elbows pinned', 'Split rope apart at the bottom', 'rope'],
+  ['overhead-extension', 'Overhead Triceps Extension', 'Arms', 'Dumbbell', 1, 'overhead-extension', 'dumbbell', 'triceps', 'Hold one dumbbell overhead both hands', 'Elbows point forward close to head'],
+  ['cable-overhead-extension', 'Cable Overhead Extension', 'Arms', 'Cable machine and rope', 0, 'overhead-extension', 'cable-rope', 'triceps', 'Face away from low cable rope behind head staggered stance', 'Stretch then extend fully', 'rope'],
+  ['skull-crusher', 'Skull Crusher', 'Arms', 'EZ bar and bench', 0, 'skull-crusher', 'bench', 'triceps', 'Lie on bench bar above forehead arms straight', 'Only elbows bend upper arms still', 'ez-bar'],
+  ['dumbbell-kickback', 'Triceps Kickback', 'Arms', 'Dumbbell', 1, 'kickback', 'dumbbell', 'triceps', 'Hinge forward upper arm parallel to floor', 'Straighten arm squeeze triceps'],
+  ['band-pushdown', 'Band Triceps Pushdown', 'Arms', 'Resistance band', 1, 'triceps-pushdown', 'band', 'triceps', 'Band anchored high grip ends elbows at sides', 'Press down until arms lock'],
+  // ---- Core and conditioning ----
+  ['plank', 'Plank', 'Core', 'Bodyweight', 1, 'plank', 'floor', 'abs,obliques,shoulders,glutes', 'Forearms down elbows under shoulders legs straight', 'Ribs down squeeze glutes'],
+  ['high-plank', 'High Plank', 'Core', 'Bodyweight', 1, 'shoulder-tap', 'floor', 'abs,shoulders,chest', 'Hands under shoulders body one straight line', 'Push floor away shoulders strong'],
+  ['side-plank', 'Side Plank', 'Core', 'Bodyweight', 1, 'side-plank', 'floor', 'obliques,abs,shoulders,glutes', 'On one forearm feet stacked hips down', 'Lift hips high top arm to ceiling'],
+  ['plank-shoulder-tap', 'Plank Shoulder Tap', 'Core', 'Bodyweight', 1, 'shoulder-tap', 'floor', 'abs,obliques,shoulders', 'High plank feet wide for balance', 'Imagine a glass of water on your back'],
+  ['dead-bug', 'Dead Bug', 'Core', 'Bodyweight', 1, 'dead-bug', 'floor', 'abs,obliques', 'Lie on back arms up knees bent ninety degrees', 'Lower back glued to floor'],
+  ['bird-dog', 'Bird Dog', 'Core', 'Bodyweight', 1, 'bird-dog', 'floor', 'abs,back,glutes', 'All fours wrists under shoulders knees under hips', 'Reach long not high'],
+  ['crunch', 'Crunch', 'Core', 'Bodyweight', 1, 'crunch', 'floor', 'abs', 'Lie knees bent feet flat hands by ears', 'Curl ribs to pelvis'],
+  ['sit-up', 'Sit Up', 'Core', 'Bodyweight', 1, 'sit-up', 'floor', 'abs,quads', 'Lie knees bent feet anchored arms crossed', 'Roll up smoothly no jerking'],
+  ['bicycle-crunch', 'Bicycle Crunch', 'Core', 'Bodyweight', 1, 'bicycle', 'floor', 'abs,obliques', 'Lie hands by ears legs lifted knees bent', 'Rotate chest not just elbows'],
+  ['reverse-crunch', 'Reverse Crunch', 'Core', 'Bodyweight', 1, 'reverse-crunch', 'floor', 'abs', 'Lie arms by sides knees bent feet hovering', 'Curl hips off floor'],
+  ['lying-leg-raise', 'Lying Leg Raise', 'Core', 'Bodyweight', 1, 'lying-leg-raise', 'floor', 'abs,quads', 'Lie legs straight hands under glutes', 'Stop before back arches'],
+  ['hanging-leg-raise', 'Hanging Leg Raise', 'Core', 'Pull up bar', 1, 'hanging-raise', 'pullup-bar', 'abs,quads,forearms', 'Hang firm grip legs straight together', 'Lift with stomach no swinging'],
+  ['hanging-knee-raise', 'Hanging Knee Raise', 'Core', 'Pull up bar', 1, 'hanging-raise', 'pullup-bar', 'abs,quads,forearms', 'Hang firm grip knees together', 'Curl pelvis up at top', 'close'],
+  ['captains-chair-raise', 'Captains Chair Knee Raise', 'Core', 'Captains chair machine', 0, 'hanging-raise', 'machine', 'abs,quads', 'Forearms on pads back against support legs hanging', 'No swinging between reps'],
+  ['cable-crunch', 'Cable Crunch', 'Core', 'Cable machine and rope', 0, 'crunch', 'cable-rope', 'abs,obliques', 'Kneel facing cable rope held by head', 'Curl ribs to pelvis hips still', 'rope'],
+  ['russian-twist', 'Russian Twist', 'Core', 'Bodyweight or light weight', 1, 'russian-twist', 'floor', 'obliques,abs', 'Sit lean back slightly feet lifted or planted', 'Turn whole chest side to side'],
+  ['mountain-climber', 'Mountain Climber', 'Core', 'Bodyweight', 1, 'mountain-climber', 'floor', 'abs,quads,shoulders,calves', 'High plank hands under shoulders', 'Hips level knees drive fast'],
+  ['burpee', 'Burpee', 'Core', 'Bodyweight', 1, 'burpee', 'floor', 'abs,chest,quads,glutes,calves', 'Stand tall clear space around you', 'Smooth rhythm beats sloppy speed'],
+  ['hollow-hold', 'Hollow Body Hold', 'Core', 'Bodyweight', 1, 'hollow-hold', 'floor', 'abs,quads', 'Lie arms overhead legs straight lower back pressed down', 'Banana shape hold tight'],
+  ['flutter-kicks', 'Flutter Kicks', 'Core', 'Bodyweight', 1, 'flutter-kick', 'floor', 'abs,quads', 'Lie legs straight hovering hands under glutes', 'Small fast kicks back pressed down'],
+  ['heel-taps', 'Heel Taps', 'Core', 'Bodyweight', 1, 'crunch', 'floor', 'obliques,abs', 'Lie knees bent shoulders lifted arms by sides', 'Reach side to side touching heels'],
+  ['toe-touch-crunch', 'Toe Touch Crunch', 'Core', 'Bodyweight', 1, 'crunch', 'floor', 'abs', 'Lie legs straight up arms reaching to ceiling', 'Reach fingers toward toes'],
+  ['ab-wheel-rollout', 'Ab Wheel Rollout', 'Core', 'Ab wheel', 1, 'ab-wheel', 'ab-wheel', 'abs,shoulders,back', 'Kneel holding wheel under shoulders brace hard', 'Roll only as far as you control'],
+  ['cable-woodchopper', 'Cable Woodchopper', 'Core', 'Cable machine', 0, 'woodchopper', 'cable-high', 'obliques,abs,shoulders', 'Stand sideways to high cable grip handle both hands', 'Rotate hips and chest together'],
+  ['pallof-press', 'Pallof Press', 'Core', 'Cable machine or band', 1, 'pallof', 'cable-low', 'abs,obliques,glutes', 'Stand sideways to cable handle at chest', 'Resist rotation ribs down'],
+  ['jumping-jack', 'Jumping Jack', 'Core', 'Bodyweight', 1, 'jumping-jack', 'floor', 'calves,shoulders,quads', 'Stand tall arms by sides', 'Light springy landings'],
+  ['inchworm', 'Inchworm', 'Core', 'Bodyweight', 1, 'inchworm', 'floor', 'abs,shoulders,hamstrings', 'Stand tall hinge hands to floor', 'Walk out slow feel hamstrings stretch'],
+  ['bear-crawl', 'Bear Crawl', 'Core', 'Bodyweight', 1, 'bear-crawl', 'floor', 'abs,shoulders,quads', 'All fours knees hovering two inches off floor', 'Hips low back flat like a table'],
+  ['dragon-flag', 'Dragon Flag', 'Core', 'Bench', 0, 'lying-leg-raise', 'bench', 'abs,back,glutes', 'Lie on bench grip behind head body straight', 'Lower as one rigid plank'],
+  ['march-in-place', 'March in Place', 'Legs', 'Bodyweight', 1, 'high-knees', 'floor', 'quads,calves,glutes', 'Stand tall near a wall for balance if needed', 'Knees up arms swing opposite'],
+];
+
+function build(row: Row): ExerciseEntry {
+  const [id, name, muscle, equipment, home, pattern, equipmentKind, zones, setup, cue, variant] = row;
+  const action = ACTION[pattern] ?? 'Move through a full comfortable range of motion|Return slowly to the start position';
+  return {
+    id, name, muscle, equipment, homeFriendly: home === 1, cue,
+    steps: [setup, ...action.split('|')],
+    pattern, equipmentKind,
+    zones: zones.split(',') as MuscleZone[],
+    variant,
+    difficulty: ADVANCED.has(id) ? 'Advanced' : BEGINNER.has(id) ? 'Beginner' : 'Intermediate',
+    setting: home === 1 ? 'Home or gym' : 'Gym',
+  };
+}
+
+export const EXERCISE_LIBRARY: ExerciseEntry[] = [...ROWS, ...ROWS2].map(build);
+
+const BY_ID = new Map(EXERCISE_LIBRARY.map((item) => [item.id, item]));
+
+export function libraryExerciseById(id: string): ExerciseEntry | undefined {
+  return BY_ID.get(id);
+}
+
+export function filterExercises(input: {
+  muscle?: MuscleGroup | 'All';
+  setting?: 'All' | 'Home' | 'Gym';
+  query?: string;
+}): ExerciseEntry[] {
+  const query = (input.query ?? '').trim().toLowerCase();
+  return EXERCISE_LIBRARY.filter((item) => {
+    if (input.muscle && input.muscle !== 'All' && item.muscle !== input.muscle) return false;
+    if (input.setting === 'Home' && !item.homeFriendly) return false;
+    if (input.setting === 'Gym' && item.homeFriendly && item.setting === 'Home') return false;
+    if (query && !`${item.name} ${item.muscle} ${item.equipment} ${item.zones.join(' ')}`.toLowerCase().includes(query)) return false;
+    return true;
+  });
+}
