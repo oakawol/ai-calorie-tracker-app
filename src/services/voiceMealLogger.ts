@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 import type { ScannerEstimate } from '../../shared/types';
-import { supabase } from '../lib/supabase';
+import { oracleScannerRequest } from '../lib/oracleAuth';
 import { getScannerCredentials } from '../lib/scannerSettings';
 import { validateEstimate } from './aiMealScanner';
 
@@ -171,12 +171,10 @@ export async function estimateVoiceMeal(input: VoiceMealInput): Promise<ScannerE
       if (!apiKey) throw new Error('Add your Google AI Studio key in Profile to estimate a voice meal.');
       return await estimateWithOwnKey(normalized, apiKey, controller.signal);
     }
-    if (!supabase) throw new Error('Connect Supabase or add your Google AI Studio key in Profile to enable voice meals.');
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) throw new Error('Sign in, or add your Google AI Studio key in Profile to estimate a voice meal.');
-    const { data, error } = await supabase.functions.invoke('scan-voice', { body: normalized, signal: controller.signal });
-    if (error) throw new Error(controller.signal.aborted ? 'Voice meal estimation timed out. Please try again.' : 'The voice meal estimator could not finish. Check your connection and scanner settings.');
-    if (data === null || (isRecord(data) && data.error)) throw new Error('No meal was understood. Try describing the foods and quantities again.');
+    // Server scanner mode goes to the Oracle calorie API, which holds the
+    // Gemini key server side and requires the Oakawol email session.
+    const data = await oracleScannerRequest('/scanner/voice', { ...normalized }, controller.signal);
+    if (data === null) throw new Error('No meal was understood. Try describing the foods and quantities again.');
     return validateEstimate(data);
   } finally { clearTimeout(timer); }
 }

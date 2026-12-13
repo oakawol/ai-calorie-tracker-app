@@ -11,7 +11,7 @@ describe('companion peek behaviour', () => {
     expect(companionPeekSide(0.58)).toBe('right');
   });
   it('leaves only a small tappable sliver visible', () => {
-    expect(COMPANION_PEEK_VISIBLE_PX).toBe(24);
-    expect(companionPeekOffset(52)).toBe(-28);
+    expect(COMPANION_PEEK_VISIBLE_PX).toBe(15);
+    expect(companionPeekOffset(52)).toBe(-37);
   });
 });

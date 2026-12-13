@@ -1,8 +1,8 @@
 import { beforeEach,describe,expect,it,vi } from 'vitest';
-const state=vi.hoisted(()=>({os:'web',storage:new Map<string,string>(),get:vi.fn(),set:vi.fn(),remove:vi.fn(),session:vi.fn(),invoke:vi.fn()}));
+const state=vi.hoisted(()=>({os:'web',storage:new Map<string,string>(),get:vi.fn(),set:vi.fn(),remove:vi.fn(),oracle:vi.fn()}));
 vi.mock('react-native',()=>({Platform:{get OS(){return state.os;}}}));
 vi.mock('expo-secure-store',()=>({WHEN_UNLOCKED_THIS_DEVICE_ONLY:6,getItemAsync:state.get,setItemAsync:state.set,deleteItemAsync:state.remove}));
-vi.mock('../src/lib/supabase',()=>({supabase:{auth:{getSession:state.session},functions:{invoke:state.invoke}}}));
+vi.mock('../src/lib/oracleAuth',()=>({oracleScannerRequest:state.oracle}));
 const key='AIza'+'A'.repeat(35);const image='AAAA'.repeat(30);
 const estimate={food_name:'Dal rice',serving_description:'1 plate',estimated_calories:450,protein_g:16,carbs_g:72,fat_g:11,confidence:'medium'};
 beforeEach(()=>{
@@ -10,7 +10,7 @@ beforeEach(()=>{
   state.get.mockImplementation(async(name:string)=>state.storage.get(name)??null);
   state.set.mockImplementation(async(name:string,value:string)=>{state.storage.set(name,value);});
   state.remove.mockImplementation(async(name:string)=>{state.storage.delete(name);});
-  state.session.mockResolvedValue({data:{session:null}});
+  state.oracle.mockRejectedValue(new Error('Sign in with your Oakawol email account to use the server scanner.'));
 });
 describe('scanner key storage and transports',()=>{
   it('keeps browser keys in memory only and clears explicitly',async()=>{
@@ -33,7 +33,7 @@ describe('scanner key storage and transports',()=>{
     const request=vi.fn().mockResolvedValue(new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(estimate)}]}}]})));vi.stubGlobal('fetch',request);
     const scanner=await import('../src/services/aiMealScanner');expect(await scanner.scanMealPhoto(image)).toEqual(estimate);
     const [url,options]=request.mock.calls[0]!;expect(url).toContain('generativelanguage.googleapis.com');expect(url).not.toContain(key);expect(options.headers['x-goog-api-key']).toBe(key);expect(JSON.parse(options.body).generationConfig.responseJsonSchema.required).toContain('confidence');
-    expect(state.session).not.toHaveBeenCalled();
+    expect(state.oracle).not.toHaveBeenCalled();
   });
   it('redacts upstream errors, rejects invalid images, and authenticates the proxy',async()=>{
     const settings=await import('../src/lib/scannerSettings');await settings.saveScannerSettings('byok',key);
@@ -42,7 +42,8 @@ describe('scanner key storage and transports',()=>{
     await expect(scanner.scanMealPhoto('bad')).rejects.toThrow('valid');expect(request).not.toHaveBeenCalled();
     await expect(scanner.scanMealPhoto(image)).rejects.toThrow('authorize');
     await settings.saveScannerSettings('proxy');await expect(scanner.scanMealPhoto(image)).rejects.toThrow('Sign in');
-    state.session.mockResolvedValue({data:{session:{access_token:'session'}}});state.invoke.mockResolvedValue({data:estimate,error:null});expect(await scanner.scanMealPhoto(image)).toEqual(estimate);
+    state.oracle.mockResolvedValue(estimate);expect(await scanner.scanMealPhoto(image,'image/jpeg','  less oil ')).toEqual(estimate);
+    expect(state.oracle).toHaveBeenCalledWith('/scanner/photo',{imageBase64:image,mimeType:'image/jpeg',hint:'less oil'},expect.any(AbortSignal));
   });
   it('rejects negative, nonfinite and excessive estimates',async()=>{const {validateEstimate}=await import('../src/services/aiMealScanner');for(const value of [-1,Infinity,20001])expect(()=>validateEstimate({...estimate,estimated_calories:value})).toThrow();expect(()=>validateEstimate({...estimate,food_name:''})).toThrow();});
 });

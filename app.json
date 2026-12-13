@@ -4,6 +4,16 @@
     "slug": "reshape-nutrition",
     "scheme": "reshape",
     "version": "1.0.0",
+    "runtimeVersion": "1.0.0",
+    "updates": {
+      "url": "https://oakawol.online/calorie-api/updates/manifest",
+      "enabled": true,
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0,
+      "requestHeaders": {
+        "expo-channel-name": "production"
+      }
+    },
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#0A0A0F",
@@ -57,7 +67,8 @@
         {
           "photosPermission": "Allow Oakawol Calorie Tracker to choose meal and progress photos from your gallery. Photos stay private to your account."
         }
-      ]
+      ],
+      "expo-updates"
     ],
     "experiments": {
       "typedRoutes": true

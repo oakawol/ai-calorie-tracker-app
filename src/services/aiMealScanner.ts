@@ -1,5 +1,5 @@
 import type { ScannerEstimate } from '../../shared/types';
-import { supabase } from '../lib/supabase';
+import { oracleScannerRequest } from '../lib/oracleAuth';
 import { getScannerCredentials } from '../lib/scannerSettings';
 
 export const AI_MEAL_PROMPT = `You are a precision nutritionist AI. Analyze the meal in this image and estimate its nutritional content.
@@ -172,14 +172,11 @@ export async function scanMealPhoto(imageBase64: string, mimeType = 'image/jpeg'
       if (!apiKey) throw new Error('Add your Google AI Studio key in Profile to use your own meal scanner.');
       return await scanWithOwnKey(imageBase64, mimeType, apiKey, controller.signal, hint);
     }
-    if (!supabase) throw new Error('Connect Supabase or add your Google AI Studio key in Profile to enable AI meal scanning.');
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) throw new Error('Sign in on the Profile tab, or use your own Gemini key to scan meals.');
-    const { data, error } = await supabase.functions.invoke('scan-meal', {
-      body: { imageBase64, mimeType, hint: cleanMealHint(hint) || undefined }, signal: controller.signal,
-    });
-    if (error) throw new Error(controller.signal.aborted ? 'Meal scanning timed out. Please try again.' : 'The meal scanner could not finish. Check your connection and your scanner configuration.');
-    if (isRecord(data) && data.error) throw new Error('The meal scanner could not finish. Check your connection and your scanner configuration.');
+    // Server scanner mode goes to the Oracle calorie API, which holds the
+    // Gemini key server side and requires the Oakawol email session.
+    const data = await oracleScannerRequest('/scanner/photo', {
+      imageBase64, mimeType, hint: cleanMealHint(hint) || undefined,
+    }, controller.signal);
     return validateEstimate(data);
   } finally {
     clearTimeout(timeout);

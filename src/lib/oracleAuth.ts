@@ -112,3 +112,39 @@ export async function oracleSetWeeklyReportPreference(enabled: boolean): Promise
   const body = await call('/reports/weekly/preference', { method: 'PUT', body: JSON.stringify({ enabled }) }, true);
   return body.weeklyReportEmail !== false;
 }
+
+/**
+ * Server scanner transport. The Gemini key stays on Oracle; the app only
+ * sends the meal photo, recording, or text with its Oakawol session token.
+ */
+export async function oracleScannerRequest(
+  path: '/scanner/photo' | '/scanner/voice',
+  body: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  const token = await getToken();
+  if (!token) {
+    throw new Error('Sign in with your Oakawol email account to use the server scanner, or add your own Gemini key in Settings.');
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${CALORIE_API_URL}${path}`, {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error(signal?.aborted
+      ? 'Meal scanning timed out. Please try again.'
+      : 'Could not reach the Oakawol server scanner. Check your internet and try again.');
+  }
+  let payload: Record<string, unknown> = {};
+  try { payload = await response.json() as Record<string, unknown>; } catch { /* empty */ }
+  if (!response.ok) {
+    throw new Error(typeof payload.error === 'string' && payload.error
+      ? payload.error
+      : 'The server scanner could not finish. Please try again.');
+  }
+  return payload;
+}

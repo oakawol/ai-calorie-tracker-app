@@ -2,6 +2,8 @@ node_modules/
 .expo/
 dist/
 dist-ios/
+.ota-export/
+.ota-publish/
 .env
 .env.local
 .env.*.local

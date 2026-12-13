@@ -11,6 +11,7 @@ import { supabase } from '../../src/lib/supabase';
 import PixelAvatar, { PIXEL_SPRITES, type PixelSpriteId } from '../PixelAvatar';
 import NativeIntegrationsCard from '../NativeIntegrationsCard';
 import { IntelligenceSettings } from '../IntelligenceSettings';
+import { AppUpdateCard } from '../AppUpdateCard';
 import { C, s, Page, Card, Heading, Button, Field } from '../ui';
 
 const HOME_NUTRIENTS = ['Protein', 'Fiber', 'Carbs', 'Fat', 'Sugar', 'Sodium', 'Iron', 'Calcium', 'Vitamin C', 'Vitamin D', 'Potassium', 'Magnesium'];
@@ -114,7 +115,7 @@ export default function SettingsScreen() {
   };
 
   const sections = useMemo(() => [
-    'Personal Info', 'App Settings', 'Body Fat Precision', 'Gemini API Key', 'Reset Password',
+    'Personal Info', 'App Settings', 'App Updates', 'Body Fat Precision', 'Gemini API Key', 'Reset Password',
     'Manage Subscription', 'Help and Support', 'Refer a Friend', 'Sources', 'About', 'Log Out',
   ], []);
   const visibleSections = sections.filter((section) => section.toLowerCase().includes(search.trim().toLowerCase())
@@ -287,6 +288,13 @@ export default function SettingsScreen() {
         </Card>
       )}
       {visibleSections.includes('App Settings') && openSection === 'App Settings' && <NativeIntegrationsCard />}
+
+      {visibleSections.includes('App Updates') && (
+        <>
+          <Card>{sectionHeader('App Updates')}</Card>
+          {openSection === 'App Updates' && <AppUpdateCard />}
+        </>
+      )}
 
       {visibleSections.includes('Body Fat Precision') && (
         <Card>

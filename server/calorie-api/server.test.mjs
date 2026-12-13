@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const UPDATE_ID = '11111111-2222-4333-8444-555555555555';
+const TOKEN = 'test-session-token';
+
+async function startServer(t, extraEnv = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'calorie-api-test-'));
+  const dbPath = path.join(dir, 'calorie.db');
+  const updatesDir = path.join(dir, 'updates');
+  const manifestDir = path.join(updatesDir, 'production', '1.0.0', 'ios');
+  const assetDir = path.join(updatesDir, 'assets', UPDATE_ID);
+  fs.mkdirSync(manifestDir, { recursive: true });
+  fs.mkdirSync(assetDir, { recursive: true });
+  const bundle = Buffer.from('fake-bundle-bytes');
+  fs.writeFileSync(path.join(assetDir, 'abc123.hbc'), bundle);
+  const manifest = {
+    id: UPDATE_ID,
+    createdAt: '2026-12-14T00:00:00.000+00:00',
+    runtimeVersion: '1.0.0',
+    launchAsset: {
+      hash: crypto.createHash('sha256').update(bundle).digest('base64url').replace(/=+$/, ''),
+      key: 'abc123',
+      contentType: 'application/javascript',
+      url: `https://oakawol.online/calorie-api/updates/assets/${UPDATE_ID}/abc123.hbc`,
+    },
+    assets: [],
+    metadata: { channel: 'production' },
+    extra: { expoClient: { name: 'Oakawol Calorie Tracker' }, scopeKey: 'https://oakawol.online' },
+  };
+  fs.writeFileSync(path.join(manifestDir, 'manifest.json'), JSON.stringify(manifest));
+
+  const db = new DatabaseSync(dbPath);
+  db.exec(`
+    CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL);
+    CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL);
+  `);
+  db.prepare('INSERT INTO users (id, email, created_at) VALUES (?, ?, ?)').run('user-1', 'friend@example.com', Date.now());
+  const tokenHash = crypto.createHash('sha256').update(TOKEN).digest('hex');
+  db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+    .run(tokenHash, 'user-1', Date.now() + 86400000, Date.now());
+  db.close();
+
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    cwd: dir,
+    env: {
+      ...process.env,
+      PORT: String(port),
+      DB_PATH: dbPath,
+      PHOTO_DIR: path.join(dir, 'photos'),
+      UPDATES_DIR: updatesDir,
+      AUTH_SECRET: 'test-auth-secret-at-least-32-characters-long',
+      GEMINI_API_KEY: '',
+      RESEND_API_KEY: '',
+      SMTP_HOST: '',
+      ...extraEnv,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  t.after(() => { child.kill('SIGKILL'); fs.rmSync(dir, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${port}`;
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    try {
+      const res = await fetch(`${base}/health`);
+      if (res.ok) return { base, manifest };
+    } catch { /* not up yet */ }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error('server did not start');
+}
+
+test('health reports scanner not configured and published update', async t => {
+  const { base } = await startServer(t);
+  const health = await (await fetch(`${base}/health`)).json();
+  assert.equal(health.scannerConfigured, false);
+  assert.equal(health.scannerModel, 'gemini-3.5-flash-lite');
+  assert.equal(health.updatesPublished.ios.id, UPDATE_ID);
+  assert.equal(health.updatesPublished.android, null);
+});
+
+test('scanner requires login, then reports missing GEMINI_API_KEY clearly', async t => {
+  const { base } = await startServer(t);
+  const anonymous = await fetch(`${base}/scanner/photo`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+  });
+  assert.equal(anonymous.status, 401);
+  const signedIn = await fetch(`${base}/scanner/voice`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({ text: '2 roti aur dal' }),
+  });
+  assert.equal(signedIn.status, 503);
+  const body = await signedIn.json();
+  assert.equal(body.code, 'scanner_not_configured');
+  assert.match(body.error, /GEMINI_API_KEY is missing/);
+});
+
+test('update manifest serves multipart, json, 204 and assets per protocol v1', async t => {
+  const { base, manifest } = await startServer(t);
+  const headers = {
+    'Expo-Platform': 'ios',
+    'Expo-Runtime-Version': '1.0.0',
+    'Expo-Channel-Name': 'production',
+    'Expo-Protocol-Version': '1',
+  };
+  const multipart = await fetch(`${base}/updates/manifest`, {
+    headers: { ...headers, Accept: 'multipart/mixed,application/expo+json,application/json' },
+  });
+  assert.equal(multipart.status, 200);
+  assert.match(multipart.headers.get('content-type'), /^multipart\/mixed; boundary=/);
+  assert.equal(multipart.headers.get('expo-protocol-version'), '1');
+  assert.equal(multipart.headers.get('expo-sfv-version'), '0');
+  const multipartBody = await multipart.text();
+  assert.match(multipartBody, /name="manifest"/);
+  assert.match(multipartBody, /name="extensions"/);
+  assert.ok(multipartBody.includes(UPDATE_ID));
+
+  const jsonRes = await fetch(`${base}/updates/manifest`, {
+    headers: { ...headers, Accept: 'application/expo+json' },
+  });
+  assert.equal(jsonRes.status, 200);
+  assert.deepEqual(await jsonRes.json(), manifest);
+
+  const current = await fetch(`${base}/updates/manifest`, {
+    headers: { ...headers, Accept: 'multipart/mixed', 'Expo-Current-Update-ID': UPDATE_ID },
+  });
+  assert.equal(current.status, 204);
+
+  const wrongRuntime = await fetch(`${base}/updates/manifest`, {
+    headers: { ...headers, 'Expo-Runtime-Version': '2.0.0', Accept: 'multipart/mixed' },
+  });
+  assert.equal(wrongRuntime.status, 204);
+
+  const badPlatform = await fetch(`${base}/updates/manifest`, {
+    headers: { ...headers, 'Expo-Platform': 'web', Accept: 'multipart/mixed' },
+  });
+  assert.equal(badPlatform.status, 400);
+
+  const asset = await fetch(`${base}/updates/assets/${UPDATE_ID}/abc123.hbc`);
+  assert.equal(asset.status, 200);
+  assert.equal(asset.headers.get('content-type'), 'application/javascript');
+  assert.match(asset.headers.get('cache-control'), /immutable/);
+  assert.equal(await asset.text(), 'fake-bundle-bytes');
+
+  const traversal = await fetch(`${base}/updates/assets/${UPDATE_ID}/..%2Fmanifest.json`);
+  assert.equal(traversal.status, 404);
+});

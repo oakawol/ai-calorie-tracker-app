@@ -9,3 +9,23 @@ Codes are HMAC hashed, expire in 10 minutes, allow 5 attempts, and requests are 
 Meal photos are compressed in the app to JPEG at most 1280 pixels on the longest side. The server accepts JPEG only, at most 1 MB and 1600 pixels on either side, rejects EXIF and comment metadata, and allows each account at most 2000 photos and 250 MB. Files live under PHOTO_DIR in a per account directory with private permissions. Photo list, download and delete routes require the account session and only return that account photos. Diary sync rejects inline base64 photos so diary records store photo IDs only.
 
 DELETE /account removes the account, diary, sessions, pending code, photo records and photo files. Daily backups keep the database and photos for 14 days, so deleted material can remain in an older private backup until that backup expires. Backups do not include the environment file or email provider key.
+
+## Server scanner
+
+POST /scanner/photo and POST /scanner/voice run Gemini gemini-3.5-flash-lite on Oracle so the app needs no built in key. Both require the Oakawol email session token. The key is read only from the GEMINI_API_KEY environment variable in the server .env file. Never commit it and never put it in an EXPO_PUBLIC_ variable. When the key is missing the endpoints return 503 with code scanner_not_configured and the app tells the user to use their own key in Settings.
+
+Limits: request body at most 8 MB, decoded photo or audio at most 6 MB, photo JPEG PNG or WebP, voice text at most 2000 characters or one supported audio recording, hint at most 300 characters. Rate limits default to 40 scans per account per hour, 200 per account per day and 80 per IP per hour. Override with SCANNER_USER_HOURLY_LIMIT, SCANNER_USER_DAILY_LIMIT and SCANNER_IP_HOURLY_LIMIT. GET /health reports scannerConfigured and scannerModel without exposing the key.
+
+## Self hosted Expo Updates
+
+The app checks https://oakawol.online/calorie-api/updates/manifest with runtimeVersion 1.0.0 and channel production. This service implements Expo Updates protocol version 1. It returns a multipart/mixed manifest part plus extensions part when the client accepts multipart, an application/expo+json manifest otherwise, and 204 when no update is published for that platform runtime and channel or when the phone already runs the published update. Assets are served immutable from /updates/assets/<updateId>/<file>.
+
+Published files live under UPDATES_DIR, default ./data/updates relative to the service working directory, so /home/ubuntu/apps/calorie-api/data/updates on Oracle:
+
+    production/1.0.0/ios/manifest.json
+    production/1.0.0/android/manifest.json
+    assets/<updateId>/<md5>.<ext>
+
+Publish from a dev machine with npm run ota:publish -- --message "what changed". The script exports iOS and Android bundles, hashes every asset with md5 keys and base64url SHA-256 hashes, writes manifests into .ota-publish and prints rsync commands. Assets upload before manifests. Old assets are never deleted. A native rebuild and reinstall is required once so the installed binary contains expo-updates with this URL and runtime. After that, JavaScript and asset changes ship over the air. Native changes need a new binary and a new runtimeVersion.
+
+There is no manifest code signing yet. Transport is HTTPS and asset hashes are verified by the client, but anyone who can write to UPDATES_DIR can publish an update. Protect the Oracle account and consider Expo code signing before wider distribution.
