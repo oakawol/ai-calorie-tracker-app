@@ -51,8 +51,12 @@ export function validateFoods(foods) {
     const macroMass = food.protein_g + food.carbs_g + food.fat_g;
     if (macroMass > food.serving_grams * 1.05) fail('macronutrient mass exceeds portion mass');
     const macroEnergy = food.protein_g * 4 + food.carbs_g * 4 + food.fat_g * 9;
-    if (Math.abs(food.calories - macroEnergy) > Math.max(3, macroEnergy * 0.08)) {
-      fail('calories do not agree with approximate 4/4/9 macro energy');
+    // Reference fruit energy uses specific Atwater factors: fibre and fruit
+    // acids yield less than 4 kcal/g, so USDA-style fruit calories sit below
+    // gross 4/4/9. Accept that range, reject calories outside it.
+    const fiberAdjustedEnergy = macroEnergy - food.fiber_g * 2;
+    if (food.calories > macroEnergy * 1.08 + 3 || food.calories < fiberAdjustedEnergy * 0.7 - 3) {
+      fail('calories do not agree with approximate macro energy');
     }
     if (food.calories > food.serving_grams * 9.1 || food.calories > 10000) fail('implausible energy density');
     if (!food.micronutrients || typeof food.micronutrients !== 'object') fail('micronutrients must be an object');

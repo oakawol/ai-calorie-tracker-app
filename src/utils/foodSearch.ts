@@ -37,17 +37,36 @@ const SYNONYMS: Record<string, string[]> = {
   karela: ['bitter','gourd'], palak: ['spinach'], methi: ['fenugreek'], sarso: ['mustard'],
   imli: ['tamarind'], nimbu: ['lemon','lime'], aam: ['mango'], kela: ['banana'],
   seb: ['apple'], angoor: ['grapes','grape'], santra: ['orange'], tarbooz: ['watermelon'],
+  phal: ['fruit'], fal: ['fruit'], fruits: ['fruit'], kivi: ['kiwi'],
+  lychee: ['litchi'], litchi: ['lychee'], amrood: ['guava'], papita: ['papaya'],
+  anar: ['pomegranate'], ananas: ['pineapple'], nashpati: ['pear'], aadu: ['peach'],
+  kharbuja: ['muskmelon','cantaloupe'], narangi: ['orange'], khajoor: ['dates'],
+  anjeer: ['fig'], kishmish: ['raisins'], shahtoot: ['mulberry'], rasbhari: ['goldenberry'],
+  ber: ['jujube'], bel: ['bael'], kamrakh: ['star'], nariyal: ['coconut'],
+  chikoo: ['sapota'], sitaphal: ['custard'], kathal: ['jackfruit'], aamla: ['amla'],
+  chakotra: ['grapefruit'], strawberi: ['strawberry'], avacado: ['avocado'],
 };
+/** Light plural stemming so strawberries/cherries/grapes find the singular entry. */
+function stem(word: string): string {
+  if (word.length > 4 && word.endsWith('ies')) return `${word.slice(0, -3)}y`;
+  if (word.length > 4 && word.endsWith('oes')) return word.slice(0, -2);
+  if (word.length > 4 && word.endsWith('ches')) return word.slice(0, -2);
+  if (word.length > 3 && word.endsWith('s') && !word.endsWith('ss')) return word.slice(0, -1);
+  return word;
+}
 function termMatches(term: string, words: string[]): number {
   let best = 0;
   const variants = [term, ...(SYNONYMS[term] ?? [])];
   for (const variant of variants) {
     const synonym = variant !== term;
+    const stemmedVariant = stem(variant);
     for (const word of words) {
-      if (word === variant) best = Math.max(best, synonym ? 14 : 20);
-      else if (word.startsWith(variant) || variant.startsWith(word)) best = Math.max(best, synonym ? 10 : 16);
+      const stemmedWord = stem(word);
+      if (word === variant || stemmedWord === stemmedVariant) best = Math.max(best, synonym ? 14 : 20);
+      // A two-letter word like "ki" must not prefix-match a typo like "kiwii".
+      else if (word.startsWith(variant) || (word.length >= 3 && variant.startsWith(word)) || stemmedWord.startsWith(stemmedVariant)) best = Math.max(best, synonym ? 10 : 16);
       else if (variant.length >= 3) {
-        const edits = distance(variant, word);
+        const edits = distance(stemmedVariant, stemmedWord);
         if (edits <= (variant.length >= 6 ? 2 : 1)) best = Math.max(best, (synonym ? 8 : 12) - edits * 3);
       }
     }
@@ -56,7 +75,11 @@ function termMatches(term: string, words: string[]): number {
 }
 function relevance(name: string, query: string): number {
   if (name === query) return 120;
-  if (name.startsWith(query)) return 100;
+  // Mango the fruit beats mangosteen for "mango": a whole first word scores
+  // more than the query merely being a prefix of a longer word.
+  if (name.startsWith(query)) return name.length === query.length || name[query.length] === ' ' ? 100 : 88;
+  // Whole-word phrase (custard apple for apple) beats a substring (pineapple).
+  if (` ${name} `.includes(` ${query} `)) return 92;
   if (name.includes(query)) return 85;
   const terms = query.split(' '), words = name.split(' ');
   let score = 70, matched = 0;
@@ -76,9 +99,16 @@ export function indianFoodToFood(food: IndianFood): Food {
     macros: { calories: food.calories, protein: food.protein_g, carbs: food.carbs_g, fat: food.fat_g } };
 }
 
+const PREPARED_WORDS = new Set(['chaat','lassi','juice','smoothie','shake','salad','pickle','chutney','jam','jelly','cake','pastry','raita','sharbat','squash','syrup','candy','halwa','kheer','bajji','pakoda','icecream','kulfi','panna','murabba','curry','masala']);
+const PRODUCE_WORDS = new Set(['salad','kachumber','raw','boiled']);
+const COMMON_FRUITS = ['Apple','Banana','Mango','Orange','Kiwi','Strawberry','Grapes','Papaya','Guava','Pomegranate','Watermelon','Pineapple','Avocado','Dragon Fruit','Blueberry','Pear','Peach','Plum','Cherry','Fig','Litchi','Muskmelon','Chikoo','Custard Apple','Jackfruit Ripe'];
+
 /** Relevance leads; bounded personal boosts never introduce unrelated foods. */
 export function searchIndianFoods(query: string, foods: readonly IndianFood[], logs: readonly FoodLog[], limit = 20, now = Date.now()): Food[] {
   const normalized = normalizeFoodName(query).slice(0, 120);
+  const genericFruit = ['fruit','fruits','phal','fal'].includes(normalized);
+  // "kiwi fruit" / "apple phal" means the plain fruit, not a dish with fruit in it.
+  const effective = genericFruit ? normalized : normalized.replace(/ (?:fruit|fruits|phal)$/, '');
   const history = new Map<string, { count: number; latest: number }>();
   for (const log of logs) {
     const key = log.foodId ?? normalizeFoodName(log.name);
@@ -87,10 +117,24 @@ export function searchIndianFoods(query: string, foods: readonly IndianFood[], l
   }
   return foods.map(food => {
     const names = [food.name, ...food.local_names, `${food.name} ${food.category}`].map(normalizeFoodName);
-    const match = normalized ? Math.max(...names.map(name => relevance(name, normalized))) : 1;
+    let match = effective ? Math.max(...names.map(name => relevance(name, effective))) : 1;
+    if (effective && match > 0) {
+      const nameWords = names[0]!.split(' ');
+      const plainFruit = food.category.toLowerCase().startsWith('fruit') && !nameWords.some(word => PRODUCE_WORDS.has(word));
+      if (genericFruit) {
+        // Plain fruit first, common fruit before obscure; chaat and salads trail.
+        const commonIndex = COMMON_FRUITS.indexOf(food.name);
+        match = plainFruit ? (commonIndex >= 0 ? 120 - commonIndex * 0.1 : 110) : match - 30;
+      } else {
+        if (plainFruit && (names.includes(effective) || names.includes(normalized))) match += 10;
+        // A single fruit word means the plain fruit before chaat/lassi/juice,
+        // including prepared aliases such as apple gourd curry for tinda.
+        if (!effective.includes(' ') && names.slice(0, -1).join(' ').split(' ').some(word => word !== effective && PREPARED_WORDS.has(word))) match -= 22;
+      }
+    }
     const personal = history.get(food.id) ?? history.get(names[0]!);
     const age = personal ? Math.max(0, (now - personal.latest) / 86400000) : Infinity;
     const boost = personal ? Math.min(8, Math.log2(personal.count + 1) * 2) + 7 * Math.exp(-age / 14) : 0;
     return { food, score: match > 0 ? match + boost : 0 };
-  }).filter(item => item.score > 0).sort((a, b) => b.score - a.score || a.food.name.localeCompare(b.food.name)).slice(0, Math.max(0, Math.min(50, Math.trunc(limit)))).map(item => indianFoodToFood(item.food));
+  }).filter(item => item.score > 0).sort((a, b) => b.score - a.score || a.food.name.length - b.food.name.length || a.food.name.localeCompare(b.food.name)).slice(0, Math.max(0, Math.min(50, Math.trunc(limit)))).map(item => indianFoodToFood(item.food));
 }
