@@ -9,9 +9,10 @@ const entry = (name: string, calories: number, protein: number): FoodLog => ({
 });
 
 describe('activity burn breakdown', () => {
-  it('splits burn into BMR NEAT steps cardio strength and TEF', () => {
+  it('splits burn into BMR NEAT buffer steps cardio strength and TEF', () => {
     const burn = activityBurnBreakdown(profile);
-    expect(burn.slices.map(s => s.label)).toEqual(['BMR', 'NEAT', 'Steps', 'Cardio', 'Strength', 'TEF']);
+    expect(burn.slices.map(s => s.label)).toEqual(['BMR', 'NEAT buffer', 'Steps', 'Cardio', 'Strength', 'TEF']);
+    expect(burn.slices[1]?.kcal).toBe(Math.round((burn.slices[0]?.kcal ?? 0) * 0.05));
     expect(burn.slices.reduce((sum, s) => sum + s.kcal, 0)).toBe(burn.total);
     expect(burn.slices.every(s => s.kcal >= 0)).toBe(true);
   });

@@ -4,19 +4,17 @@ import { calculateTdeeBreakdown, sumMacros } from './nutrition';
 export interface BurnSlice { key: string; label: string; note: string; kcal: number; share: number }
 export interface ActivityBurn { total: number; slices: BurnSlice[]; dailySteps: number }
 
-const EXERCISE_SHARE: Record<number, number> = { 1.2: 0, 1.375: 0.25, 1.55: 0.45, 1.725: 0.6, 1.9: 0.7 };
-
 export function activityBurnBreakdown(profile: Profile): ActivityBurn {
   const base = calculateTdeeBreakdown(profile);
-  const exercise = Math.round(base.neatAndExercise * (EXERCISE_SHARE[profile.activity] ?? 0.3));
+  const exercise = base.exercise;
   const cardio = Math.round(exercise * 0.6);
   const strength = exercise - cardio;
-  const neat = base.neatAndExercise - exercise;
+  const neat = base.neatBuffer;
   const raw: [string, string, string, number][] = [
     ['bmr', 'BMR', 'Resting body energy', base.bmr],
-    ['neat', 'NEAT', 'Everyday movement at home and work', neat],
+    ['neat', 'NEAT buffer', '5 percent of BMR for everyday movement', neat],
     ['steps', 'Steps', `${base.dailySteps.toLocaleString()} steps planned`, base.steps],
-    ['cardio', 'Cardio', 'Walking fast, cycling, running and sport', cardio],
+    ['cardio', 'Cardio', 'Exercise only. Steps are counted separately', cardio],
     ['strength', 'Strength', 'Weights and resistance training', strength],
     ['tef', 'TEF', 'Digestion, about 10 percent', base.tef],
   ];
