@@ -35,10 +35,10 @@ function sharedStyles(): SharedStyles {
   if (cachedPalette === colors && cachedStyles) return cachedStyles;
   cachedPalette = colors;
   cachedStyles = {
-    page: { padding: 32, paddingTop: 34, gap: 24, paddingBottom: 124 },
+    page: { padding: 32, paddingTop: 34, gap: 24, paddingBottom: 190, width: '100%', maxWidth: '100%' },
     eyebrow: { fontSize: 10, fontWeight: '700', letterSpacing: 2, color: colors.muted },
     title: { fontSize: 34, fontWeight: '700', letterSpacing: -1.3, color: colors.text },
-    sub: { color: colors.muted, fontSize: 13, lineHeight: 21 },
+    sub: { color: colors.muted, fontSize: 13, lineHeight: 21, flexShrink: 1 },
     card: {
       backgroundColor: colors.card,
       borderWidth: 1,
@@ -80,7 +80,7 @@ export function Page({ children, onScrollActivity }: { children: React.ReactNode
   return (
     <ScrollView
       style={{ backgroundColor: colors.bg }}
-      contentContainerStyle={[s.page, width < 700 && { padding: 20, paddingTop: 25, paddingBottom: 124 }]}
+      contentContainerStyle={[s.page, width < 700 && { padding: 18, paddingTop: 25, paddingBottom: 190 }]}
       onScroll={onScrollActivity}
       scrollEventThrottle={250}
     >
@@ -95,7 +95,7 @@ export function Card({ children, style }: { children: React.ReactNode; style?: V
     <View
       style={[
         s.card,
-        {
+        { width: '100%', maxWidth: '100%', alignSelf: 'stretch', overflow: 'hidden',
           backgroundColor: colors.card,
           borderColor: colors.line,
           borderWidth: mode === 'stardew_dark' || mode === 'matcha_forest' ? 2 : mode === 'light' ? 1.5 : 1,
@@ -123,7 +123,7 @@ export function Button({ title, onPress, secondary = false, disabled = false }: 
         disabled && { opacity: 0.5 },
       ]}
     >
-      <Text style={[s.buttonText, { color: secondary ? colors.text : colors.onAccent }]}>{title}</Text>
+      <Text style={[s.buttonText, { color: secondary ? colors.text : colors.onAccent, textAlign: 'center', flexShrink: 1 }]}>{title}</Text>
     </Pressable>
   );
 }

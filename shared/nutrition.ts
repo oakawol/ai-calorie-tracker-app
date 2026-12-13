@@ -78,7 +78,8 @@ export function calculateMinBurnToday(profile: Profile, input: { steps?: number;
   const strength = Math.max(0, Math.round(input.strengthKcal ?? 0));
   const activity = steps + cardio + strength;
   const tef = input.eaten ? tefKcal(input.eaten) : 0;
-  return { baseBmr, neatBuffer, steps, cardio, strength, activity, tef, total: baseBmr + neatBuffer + activity + tef };
+  const rawBmr = profile.bodyFatPct === undefined ? calculateBmrRaw(profile) : calculateHybridBMR(profile);
+  return { baseBmr, neatBuffer, steps, cardio, strength, activity, tef, total: Math.round(rawBmr * 1.05) + activity + tef };
 }
 /** Rough water inside food when the food record has no measured water value. */
 export function foodWaterEstimateMl(name: string, calories: number): number {
@@ -115,12 +116,9 @@ const BASELINE_STEPS: Record<number, number> = {
 };
 
 /**
- * Transparent maintenance estimate with no double counting.
- * The activity multiplier already assumes a baseline step count for that
- * activity level. Only steps above or below that baseline adjust TDEE.
- * TEF is estimated at 10 percent of maintenance. NEAT buffer is exactly
- * 5 percent of BMR. Exercise is only the remaining activity calories.
- * Steps and exercise are separate parts and every part sums to TDEE.
+ * Maintenance estimate uses the reference activity factor only.
+ * TDEE equals BMR times activity factor. Steps and food TEF are not
+ * added again here because Min burn today grows from real daily data.
  */
 export function calculateTdeeBreakdown(profile: Profile): TdeeBreakdown {
   assertProfile(profile);
@@ -128,18 +126,9 @@ export function calculateTdeeBreakdown(profile: Profile): TdeeBreakdown {
   const factor = normalizeActivity(profile.activity);
   const baselineSteps = BASELINE_STEPS[factor]!;
   const dailySteps = Math.round(profile.dailyStepsGoal ?? baselineSteps);
-  const stepKcal = (steps: number) => steps * profile.weight * 0.0007;
-  const steps = Math.round(stepKcal(dailySteps));
-  const activityTdee = bmr * factor + stepKcal(dailySteps - baselineSteps);
   const neatBuffer = Math.floor(bmr * 0.05);
-  // The floor reserves the full NEAT buffer before exercise is counted.
-  // TEF remains 10 percent of the final maintenance.
-  const minimumTdee = (bmr + neatBuffer + steps) / 0.9;
-  const maintenance = Math.round(Math.max(activityTdee, minimumTdee));
-  const tef = Math.round(maintenance * 0.1);
-  const exercise = Math.max(0, maintenance - bmr - tef - steps - neatBuffer);
-  const neatAndExercise = neatBuffer + exercise;
-  return { bmr, tef, steps, neatBuffer, exercise, neatAndExercise, maintenance, dailySteps, baselineSteps };
+  const maintenance = Math.round(bmr * factor);
+  return { bmr, tef: 0, steps: 0, neatBuffer, exercise: 0, neatAndExercise: neatBuffer, maintenance, dailySteps, baselineSteps };
 }
 
 export function calculateTdee(profile: Profile): number {

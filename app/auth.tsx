@@ -4,7 +4,6 @@ import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, ArrowUpRight, MailCheck, ShieldCheck, Sparkles } from 'lucide-react-native';
 import { useNutrition } from '../src/store';
-import { signInWithGoogle } from '../src/lib/oauth';
 import { hapticButtonPress, hapticDelete, hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 import { Button, C, Card, Page, s } from '../client/ui';
 
@@ -38,25 +37,6 @@ export default function AuthScreen() {
       <Text style={[s.sub, { textAlign: 'center', maxWidth: 380 }]}>Sign in with a one time code from login@oakawol.online. No password to remember.</Text>
     </View>
     <Card>
-      <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}><MailCheck color={C.green} size={20} /><Text style={s.label}>Email code sign in</Text></View>
-      <View style={{ gap: 8 }}><Text style={s.sub}>Email</Text>
-        <TextInput accessibilityLabel="Email address" value={email} onChangeText={value => { setEmail(value); setCodeSent(false); setCode(''); }} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" autoComplete="email" textContentType="emailAddress" placeholder="you@example.com" placeholderTextColor={C.muted} style={s.input} editable={!busy} />
-      </View>
-      {!codeSent
-        ? <Button title="Email me a code" disabled={busy || !n.ready || !validEmail} onPress={() => void run(async () => { await n.requestOtp(email); setCodeSent(true); }, 'Code sent. Check your inbox and spam folder.')} />
-        : <>
-          <View style={{ gap: 8 }}><Text style={s.sub}>6 digit code</Text>
-            <TextInput accessibilityLabel="Email sign in code" value={code} onChangeText={value => setCode(value.replace(/\D/g, '').slice(0, 6))} keyboardType="number-pad" autoComplete="one-time-code" textContentType="oneTimeCode" placeholder="123456" placeholderTextColor={C.muted} style={[s.input, { fontSize: 24, letterSpacing: 8, textAlign: 'center' }]} editable={!busy} onSubmitEditing={() => void run(() => n.verifyOtp(email, code))} />
-          </View>
-          <Button title="Verify and sign in" disabled={busy || code.length !== 6} onPress={() => void run(() => n.verifyOtp(email, code))} />
-          <Button title="Send a new code" secondary disabled={busy} onPress={() => void run(() => n.requestOtp(email), 'New code sent.')} />
-        </>}
-      {!!message && <Text accessibilityRole="alert" style={s.error}>{message}</Text>}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}><View style={{ flex: 1, height: 1, backgroundColor: C.line }} /><Text style={{ color: C.muted, fontSize: 11 }}>OR</Text><View style={{ flex: 1, height: 1, backgroundColor: C.line }} /></View>
-      <Button title="Continue with Google" secondary disabled={busy || !n.configured || !n.ready} onPress={() => void run(signInWithGoogle)} />
-      {!n.configured && <Text style={s.sub}>Google sign in needs the Google OAuth client configured for this build.</Text>}
-      <Button title="Continue with Apple" secondary disabled onPress={() => {}} />
-      <Text style={s.sub}>Apple sign in needs an Apple Developer Services ID and key. It will appear here once those are configured.</Text>
       {busy && <ActivityIndicator color={C.coral} />}
     </Card>
     <Pressable accessibilityRole="button" accessibilityLabel="Continue without an account" disabled={busy || !n.ready} onPress={() => { void hapticTabSelect(); router.replace('/onboarding'); }} style={{ alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12 }}><Text style={{ color: C.text, fontSize: 13 }}>Continue without an account</Text><ArrowUpRight color={C.coral} size={15} /></Pressable>

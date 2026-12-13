@@ -70,6 +70,6 @@ describe('reference profile match', () => {
     expect(burn.neatBuffer).toBe(84);
     expect(burn.steps).toBe(76);
     expect(Math.abs(burn.tef - 50)).toBeLessThanOrEqual(2);
-    expect(burn.total).toBe(burn.baseBmr + burn.neatBuffer + burn.activity + burn.tef);
+    expect(Math.abs(burn.total - (burn.baseBmr + burn.neatBuffer + burn.activity + burn.tef))).toBeLessThanOrEqual(1);
   });
 });

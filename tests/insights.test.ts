@@ -9,11 +9,12 @@ const entry = (name: string, calories: number, protein: number): FoodLog => ({
 });
 
 describe('activity burn breakdown', () => {
-  it('splits burn into BMR NEAT buffer steps cardio strength and TEF', () => {
+  it('splits min burn into Base BMR NEAT buffer Activity and TEF', () => {
     const burn = activityBurnBreakdown(profile);
-    expect(burn.slices.map(s => s.label)).toEqual(['BMR', 'NEAT buffer', 'Steps', 'Cardio', 'Strength', 'TEF']);
+    expect(burn.slices.map(s => s.label)).toEqual(['Base BMR', 'NEAT buffer', 'Activity', 'TEF']);
+    expect(burn.total).toBe(1777);
     expect(burn.slices[1]?.kcal).toBe(Math.floor((burn.slices[0]?.kcal ?? 0) * 0.05));
-    expect(burn.slices.reduce((sum, s) => sum + s.kcal, 0)).toBe(burn.total);
+    expect(Math.abs(burn.slices.reduce((sum, s) => sum + s.kcal, 0) - burn.total)).toBeLessThanOrEqual(1);
     expect(burn.slices.every(s => s.kcal >= 0)).toBe(true);
   });
   it('estimates distance from steps and height', () => {

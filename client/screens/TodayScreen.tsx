@@ -163,13 +163,16 @@ export default function TodayScreen() {
           <Text style={{ color: C.text, fontSize: 24, fontWeight: '900', letterSpacing: -0.5 }}>{greeting}{firstName ? ', ' + firstName : ''}</Text>
           <Text style={[s.sub, { fontSize: 13 }]}>“{dailyQuote(today)}”</Text>
         </View>
-        <View style={{ alignItems: 'flex-end', gap: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6 }}>
             <Flame color={C.coral} size={16} />
             <Text style={{ color: C.text, fontSize: 14, fontWeight: '900' }}>{n.streak.current}</Text>
             <Text style={{ color: C.muted, fontSize: 11, fontWeight: '700' }}>{n.streak.current === 1 ? 'day' : 'days'}</Text>
           </View>
-          <PixelAvatar spriteId={avatarId} size={46} onPress={() => go('/profile')} />
+          <Pressable accessibilityRole="button" accessibilityLabel="Open your profile" onPress={() => go('/profile')}
+            style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 3, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.25, shadowRadius: 5, elevation: 5 }}>
+            <PixelAvatar spriteId={avatarId} size={56} bare interactive={false} />
+          </Pressable>
         </View>
       </View>
 

@@ -112,6 +112,7 @@ export default function OnboardingScreen() {
   const [activityHint, setActivityHint] = useState('');
   const [healthMessage, setHealthMessage] = useState('');
   const [healthBusy, setHealthBusy] = useState(false);
+  const [healthConnected, setHealthConnected] = useState(false);
   const owner = n.user?.id ?? 'guest';
   const initialized = useRef<string | null>(null);
   const lastScrollActivityAt = useRef(Date.now());
@@ -141,7 +142,7 @@ export default function OnboardingScreen() {
     if (step !== 3) return;
     let live = true;
     void getHealthStatus(n.user?.id)
-      .then(status => { if (live) setHealthMessage(status.message); })
+      .then(status => { if (live) { setHealthConnected(status.enabled); setHealthMessage(status.enabled ? 'Apple Health is connected. Your real steps can fill your day.' : status.message); } })
       .catch(() => { if (live) setHealthMessage('Apple Health status could not be read here.'); });
     return () => { live = false; };
   }, [n.user?.id, step]);
@@ -232,7 +233,8 @@ export default function OnboardingScreen() {
     setHealthBusy(true);
     try {
       const status = await requestHealthAccess(n.user?.id);
-      setHealthMessage(status.message);
+      setHealthConnected(status.enabled);
+      setHealthMessage(status.enabled ? 'Apple Health is connected. Your real steps can fill your day.' : status.message);
       void hapticGoalCelebration();
     } catch (reason) {
       setHealthMessage(reason instanceof Error ? reason.message : 'Apple Health could not be connected here.');
@@ -533,7 +535,7 @@ export default function OnboardingScreen() {
                     <Text style={[s.sub, { fontSize: 12, color: colors.muted }]}>
                       {healthMessage || 'Connect Apple Health so your real steps can fill your day.'}
                     </Text>
-                    <Button title={healthBusy ? 'Opening Apple Health…' : 'Connect Apple Health'} secondary disabled={healthBusy} onPress={() => { void connectHealth(); }} />
+                    {healthConnected ? <View accessibilityRole="text" accessibilityLabel="Apple Health connected" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#EAF6EC', borderColor: '#2E7D32', borderWidth: 1.5, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12 }}><Text style={{ color: '#2E7D32', fontSize: 15, fontWeight: '900' }}>✓ Connected</Text><Text style={{ color: '#2E7D32', fontSize: 12, fontWeight: '700' }}>Apple Health</Text></View> : <Button title={healthBusy ? 'Opening Apple Health…' : 'Connect Apple Health'} secondary disabled={healthBusy} onPress={() => { void connectHealth(); }} />}
                   </View>
                 </>
               )}

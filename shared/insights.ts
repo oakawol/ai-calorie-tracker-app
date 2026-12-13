@@ -1,27 +1,21 @@
 import type { FoodLog, Goals, Micronutrients, Profile } from './types';
-import { calculateTdeeBreakdown, sumMacros } from './nutrition';
+import { calculateMinBurnToday, sumMacros } from './nutrition';
 
 export interface BurnSlice { key: string; label: string; note: string; kcal: number; share: number }
 export interface ActivityBurn { total: number; slices: BurnSlice[]; dailySteps: number }
 
 export function activityBurnBreakdown(profile: Profile): ActivityBurn {
-  const base = calculateTdeeBreakdown(profile);
-  const exercise = base.exercise;
-  const cardio = Math.round(exercise * 0.6);
-  const strength = exercise - cardio;
-  const neat = base.neatBuffer;
+  const base = calculateMinBurnToday(profile, { steps: 0, cardioKcal: 0, strengthKcal: 0 });
   const raw: [string, string, string, number][] = [
-    ['bmr', 'BMR', 'Resting body energy', base.bmr],
-    ['neat', 'NEAT buffer', '5 percent of BMR for everyday movement', neat],
-    ['steps', 'Steps', `${base.dailySteps.toLocaleString()} steps planned`, base.steps],
-    ['cardio', 'Cardio', 'Exercise only. Steps are counted separately', cardio],
-    ['strength', 'Strength', 'Weights and resistance training', strength],
-    ['tef', 'TEF', 'Digestion, about 10 percent', base.tef],
+    ['bmr', 'Base BMR', 'Resting body energy', base.baseBmr],
+    ['neat', 'NEAT buffer', '5 percent of BMR for everyday movement', base.neatBuffer],
+    ['activity', 'Activity', 'Real steps plus cardio plus strength today', base.activity],
+    ['tef', 'TEF', 'Digestion energy from food eaten', base.tef],
   ];
-  const total = raw.reduce((sum, row) => sum + row[3], 0);
+  const total = base.total;
   return {
     total,
-    dailySteps: base.dailySteps,
+    dailySteps: profile.dailyStepsGoal ?? 8000,
     slices: raw.map(([key, label, note, kcal]) => ({ key, label, note, kcal, share: total > 0 ? kcal / total : 0 })),
   };
 }

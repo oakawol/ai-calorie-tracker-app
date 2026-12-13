@@ -21,7 +21,8 @@ let browserOpenAi = { key: null as string | null, baseUrl: DEFAULT_OPENAI_BASE, 
 let pendingWrite: Promise<void> = Promise.resolve();
 
 function isApiKey(value: string): boolean {
-  return /^AIza[A-Za-z0-9_-]{35}$/.test(value) && !/placeholder|replace|example|your[_-]?key/i.test(value);
+  const key = value.trim();
+  return /^(AIza[A-Za-z0-9_-]{35}|AQ\.[A-Za-z0-9_-]{20,})$/.test(key) && !/placeholder|replace|example|your[_-]?key/i.test(key);
 }
 
 export function validOpenAiBaseUrl(value: string): string | null {

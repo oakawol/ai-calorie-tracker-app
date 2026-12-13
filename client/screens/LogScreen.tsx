@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Modal, PanResponder, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, PanResponder, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
@@ -459,6 +459,19 @@ export default function LogScreen() {
     </>}
 
     {mode === 'QuickAdd' && <Card>
+      <Pressable accessibilityRole="button" accessibilityLabel="Back to search" onPress={() => {
+        const typed = Object.values(quick).some(value => value.trim().length > 0);
+        const leave = () => { void hapticTabSelect(); setMode('Search'); setMessage(''); };
+        if (!typed) { leave(); return; }
+        if (Platform.OS === 'web') { if (window.confirm('Discard what you typed?')) leave(); return; }
+        Alert.alert('Discard typed food?', 'What you typed will be removed.', [
+          { text: 'Keep typing', style: 'cancel' },
+          { text: 'Discard', style: 'destructive', onPress: leave },
+        ]);
+      }} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9 }}>
+        <ChevronLeft color={C.text} size={17} />
+        <Text style={{ color: C.text, fontSize: 13, fontWeight: '800' }}>Back</Text>
+      </Pressable>
       <Text style={s.label}>Enter manually</Text>
       <Text style={s.sub}>Nutrition for one serving. You can edit every number again in the preview.</Text>
       {(['name', 'calories', 'protein', 'carbs', 'fat'] as const).map(k =>

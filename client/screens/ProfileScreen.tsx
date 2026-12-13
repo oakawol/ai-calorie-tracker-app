@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, Switch, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
-import { CalendarRange, ChevronRight, Settings as SettingsIcon } from 'lucide-react-native';
+import { CalendarRange, ChevronRight, Settings as SettingsIcon, TriangleAlert } from 'lucide-react-native';
 import NativeIntegrationsCard from '../NativeIntegrationsCard';
 import AppIconPicker from '../AppIconPicker';
 import PixelAvatar from '../PixelAvatar';
@@ -9,9 +9,8 @@ import PixelAvatarPicker from '../PixelAvatarPicker';
 import { IntelligenceSettings } from '../IntelligenceSettings';
 import { THEME_OPTIONS, useAppTheme } from '../../src/theme/ThemeContext';
 import { hapticGoalCelebration, hapticTabSelect } from '../../src/utils/haptics';
-import { signInWithGoogle } from '../../src/lib/oauth';
 import { useNutrition } from '../../src/store';
-import { bmi, calculateBmr, calculateGoals, calculateTdee, calculateTdeeBreakdown } from '../../shared/nutrition';
+import { bmi, calculateBmr, calculateDailyTargets, calculateGoals, calculateMinBurnToday } from '../../shared/nutrition';
 import { localDate, shiftDate } from '../../shared/dates';
 import { workoutReps, workoutVolume } from '../../shared/workouts';
 import { TdeeBreakdown } from '../../src/components/TdeeBreakdown';
@@ -29,6 +28,8 @@ export default function ProfileScreen() {
   const [signup, setSignup] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteText, setDeleteText] = useState('');
+  const [showCalculation, setShowCalculation] = useState(false);
   const [weeklyReport, setWeeklyReport] = useState<boolean | null>(null);
   const [fatLossRate, setFatLossRate] = useState(String(n.profile.weeklyRateKg ?? 0.5));
   const [proteinGoal, setProteinGoal] = useState(String(n.profile.proteinGoalG ?? n.goals.protein));
@@ -45,13 +46,14 @@ export default function ProfileScreen() {
     if (n.authKind === 'oracle') void n.weeklyReportEmail().then(setWeeklyReport).catch(() => setWeeklyReport(null));
   }, [n.authKind]);
 
-  let tdee: number | null = null;
-  let tdeeBreakdown: ReturnType<typeof calculateTdeeBreakdown> | null = null;
+  let finalTargets: ReturnType<typeof calculateDailyTargets> | null = null;
+  let minBurn: ReturnType<typeof calculateMinBurnToday> | null = null;
   try {
-    tdee = calculateTdee(p);
-    tdeeBreakdown = calculateTdeeBreakdown(p);
+    finalTargets = calculateDailyTargets(p);
+    minBurn = calculateMinBurnToday(p, { steps: 0, cardioKcal: 0, strengthKcal: 0 });
   } catch {
-    tdee = null;
+    finalTargets = null;
+    minBurn = null;
   }
   let bmr: number | null = null;
   let bmiValue: number | null = null;
@@ -220,8 +222,8 @@ export default function ProfileScreen() {
       </Card>
 
       <Card>
-        <Text style={s.label}>Find your balance</Text>
-        <Text style={s.sub}>Your plan uses Katch-McArdle when body fat is provided, otherwise Mifflin-St Jeor. These targets are a starting point, not medical advice.</Text>
+        <Text style={s.label}>Your daily target</Text>
+        {finalTargets ? <View style={{ gap: 4 }}><Text style={{ color: C.coral, fontSize: 34, fontWeight: '900' }}>{finalTargets.calories.toLocaleString()} kcal</Text><Text style={s.sub}>Protein {finalTargets.protein} g · Carbs {finalTargets.carbs} g · Fat {finalTargets.fat} g · Fiber {finalTargets.fiber ?? 30} g · Water {(finalTargets.waterMl / 1000).toFixed(1)} L · Steps {(p.dailyStepsGoal ?? 8000).toLocaleString()}</Text></View> : <Text style={s.sub}>Enter valid details to see your daily target.</Text>}
         <Field label="Display name" value={p.displayName} onChange={(displayName) => setP({ ...p, displayName })} />
         <View style={[s.row, { flexWrap: 'wrap' }]}>
           {(['age', 'height', 'weight', 'targetWeight'] as const).map((key) => (
@@ -237,7 +239,7 @@ export default function ProfileScreen() {
         <Field label="Body fat percent optional" value={p.bodyFatPct === undefined ? '' : String(p.bodyFatPct)} onChange={(value) => setP({ ...p, bodyFatPct: value.trim() ? Number(value) : undefined })} keyboard />
         <Field label="Weekly rate kg per week optional" value={p.weeklyRateKg === undefined ? '' : String(p.weeklyRateKg)} onChange={(value) => setP({ ...p, weeklyRateKg: value.trim() ? Number(value) : undefined })} keyboard />
         <Field label="Daily steps goal" value={String(p.dailyStepsGoal ?? 8000)} onChange={(value) => setP({ ...p, dailyStepsGoal: value.trim() ? Number(value) : undefined })} keyboard />
-        <Text style={s.sub}>Sex used for calculation</Text>
+        
         <View style={{ flexDirection: 'row', gap: 8 }}>
           {(['male', 'female'] as const).map((sex) => (
             <Pressable key={sex} onPress={() => { void hapticTabSelect(); setP({ ...p, sex }); }} style={[s.pill, p.sex === sex && { backgroundColor: C.coral }]}>
@@ -245,11 +247,17 @@ export default function ProfileScreen() {
             </Pressable>
           ))}
         </View>
-        <Text style={s.sub}>Activity level</Text>
-        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-          {([[1.2, 'Sedentary'], [1.375, 'Light'], [1.45, 'Moderate'], [1.625, 'Active'], [1.8, 'Very active']] as const).map(([activity, label]) => (
-            <Pressable key={activity} onPress={() => { void hapticTabSelect(); setP({ ...p, activity }); }} style={[s.pill, p.activity === activity && { backgroundColor: C.coral }]}>
-              <Text style={[s.pillText, p.activity === activity && { color: C.onAccent }]}>{label}</Text>
+        <Text style={s.sub}>How active is your day?</Text>
+        <View style={{ gap: 10 }}>
+          {([[1.2, 'Mostly sitting', 'Desk job or study all day', 'sitting'], [1.375, 'Lightly active', 'College, home work, some walking', 'standing'], [1.45, 'Moderately active', 'Walking daily or gym 3 to 5 days', 'walking'], [1.625, 'Very active', 'Field work or hard training most days', 'running']] as const).map(([activity, label, note, pose]) => (
+            <Pressable key={activity} accessibilityRole="radio" accessibilityState={{ checked: p.activity === activity }} accessibilityLabel={label} onPress={() => { void hapticTabSelect(); setP({ ...p, activity }); }}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 16, borderWidth: p.activity === activity ? 2.5 : 1.5, borderColor: p.activity === activity ? '#8A5A2B' : C.line, backgroundColor: p.activity === activity ? '#FFF1CF' : C.cardInner }}>
+              <PixelAvatar spriteId={spriteId} seed={n.profile.displayName} size={54} pose={pose} bare interactive={false} />
+              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <Text style={{ color: p.activity === activity ? '#4A2E18' : C.text, fontSize: 15, fontWeight: '900' }}>{label}</Text>
+                <Text style={{ color: p.activity === activity ? '#7C5846' : C.muted, fontSize: 12 }}>{note}</Text>
+              </View>
+              {p.activity === activity && <Text style={{ color: '#8A5A2B', fontSize: 18, fontWeight: '900' }}>✓</Text>}
             </Pressable>
           ))}
         </View>
@@ -261,13 +269,9 @@ export default function ProfileScreen() {
             </Pressable>
           ))}
         </View>
-        {tdeeBreakdown ? <TdeeBreakdown value={tdeeBreakdown} /> : (
-          <View style={{ borderTopWidth: 1, borderColor: C.line, paddingTop: 16, gap: 6 }}>
-            <Text style={s.sub}>Estimated maintenance · TDEE</Text>
-            <Text style={{ color: C.text, fontSize: 25, fontWeight: '600' }}>{tdee === null ? '—' : tdee.toLocaleString()}<Text style={s.sub}> kcal/day</Text></Text>
-          </View>
-        )}
-        <Button title="Calculate and save goals" disabled={busy} onPress={() => void act(async () => n.updateGoals(calculateGoals(p), p), 'Your goals are updated.')} />
+        <Button title={showCalculation ? 'Hide calculation detail' : 'See calculation detail'} secondary onPress={() => setShowCalculation(value => !value)} />
+        {showCalculation && minBurn && <TdeeBreakdown value={minBurn} />}
+        <Button title="Save my daily target" disabled={busy} onPress={() => void act(async () => n.updateGoals(calculateGoals(p), p), 'Your goals are updated.')} />
       </Card>
 
       <PixelAvatarPicker seed={n.user?.id ?? n.profile.displayName} />
@@ -309,7 +313,6 @@ export default function ProfileScreen() {
           <Button title="Sign out" secondary onPress={() => void act(n.signOut, 'Signed out.')} />
         ) : n.configured ? (
           <>
-            <Button title="Continue with Google" disabled={busy} onPress={() => void act(signInWithGoogle, 'Welcome back.')} />
             <Field label="Email" value={email} onChange={setEmail} />
             <View style={{ gap: 8 }}>
               <Text style={s.sub}>Password</Text>
@@ -329,23 +332,43 @@ export default function ProfileScreen() {
         <Card>
           <Text style={s.label}>Your private meal photos</Text>
           <Text style={s.sub}>Meal photos you save while signed in are stored privately on the Oakawol server for your account only. Other users cannot open them. Deleting a meal removes its photo when nothing else uses it.</Text>
-          <Text style={s.label}>Weekly PDF report email</Text>
-          <Text style={s.sub}>Every Monday morning we email a PDF summary of your week to {n.user?.email}. Turn it off anytime here or from the email footer.</Text>
-          <Button
-            title={weeklyReport === null ? 'Loading weekly report setting' : weeklyReport ? 'Weekly report email is on. Tap to turn off' : 'Weekly report email is off. Tap to turn on'}
-            secondary
-            disabled={busy || weeklyReport === null}
-            onPress={() => void act(async () => setWeeklyReport(await n.setWeeklyReportEmail(!weeklyReport)), 'Weekly report email setting saved.')}
-          />
-          <Text style={[s.label, { color: C.danger }]}>Delete account</Text>
-          <Text style={s.sub}>This permanently deletes your Oakawol account, diary and private meal photos from the live server. Private backups expire within 14 days. This cannot be undone.</Text>
-          {confirmDelete ? (
-            <>
-              <Button title="Yes, permanently delete my account" disabled={busy} onPress={() => void act(async () => { await n.deleteAccount(); setConfirmDelete(false); }, 'Your account and private photos were deleted.')} />
-              <Button title="Keep my account" secondary disabled={busy} onPress={() => setConfirmDelete(false)} />
-            </>
+          <View style={s.row}>
+            <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+              <Text style={s.label}>Weekly PDF report email</Text>
+              <Text style={s.sub}>Every Monday morning we email a PDF summary of your week to {n.user?.email}.</Text>
+            </View>
+            <View style={{ alignItems: 'center', gap: 3 }}>
+              <Switch accessibilityLabel="Weekly PDF report email switch" value={weeklyReport === true} disabled={busy || weeklyReport === null}
+                onValueChange={(value) => void act(async () => setWeeklyReport(await n.setWeeklyReportEmail(value)), 'Weekly report email setting saved.')}
+                trackColor={{ true: '#2E7D32', false: C.cardInner }} thumbColor={C.text} />
+              <Text style={{ color: weeklyReport ? '#2E7D32' : C.muted, fontSize: 12, fontWeight: '900' }}>{weeklyReport === null ? 'Loading' : weeklyReport ? 'On' : 'Off'}</Text>
+            </View>
+          </View>
+        </Card>
+        <Card style={{ borderColor: C.danger, borderWidth: 2, backgroundColor: '#2A1116', shadowColor: C.danger, shadowOpacity: 0.45 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <TriangleAlert color={C.danger} size={26} />
+            <Text style={[s.label, { color: C.danger, fontSize: 19 }]}>Danger zone</Text>
+          </View>
+          <Text style={[s.label, { color: '#FFD7D7' }]}>Delete account</Text>
+          <Text style={[s.sub, { color: '#F3C6C6' }]}>This permanently deletes your Oakawol account, diary and private meal photos from the live server. Private backups expire within 14 days. This cannot be undone.</Text>
+          {!confirmDelete ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Delete my account" disabled={busy} onPress={() => setConfirmDelete(true)}
+              style={{ backgroundColor: C.danger, borderRadius: 12, paddingVertical: 14, alignItems: 'center' }}>
+              <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '900' }}>Delete my account</Text>
+            </Pressable>
           ) : (
-            <Button title="Delete my account" secondary disabled={busy} onPress={() => setConfirmDelete(true)} />
+            <>
+              <Text style={[s.sub, { color: '#FFD7D7', fontWeight: '800' }]}>Type DELETE to confirm. This cannot be undone.</Text>
+              <TextInput accessibilityLabel="Type DELETE to confirm account deletion" value={deleteText} onChangeText={setDeleteText} autoCapitalize="characters" autoCorrect={false}
+                placeholder="DELETE" placeholderTextColor={C.muted} style={[s.input, { borderColor: C.danger, color: '#FFFFFF', backgroundColor: '#1A0B0F' }]} />
+              <Pressable accessibilityRole="button" accessibilityLabel="Permanently delete my account" disabled={busy || deleteText !== 'DELETE'}
+                onPress={() => void act(async () => { await n.deleteAccount(); setConfirmDelete(false); setDeleteText(''); }, 'Your account and private photos were deleted.')}
+                style={{ backgroundColor: deleteText === 'DELETE' ? C.danger : C.cardInner, borderRadius: 12, paddingVertical: 14, alignItems: 'center', opacity: deleteText === 'DELETE' ? 1 : 0.55 }}>
+                <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '900' }}>Permanently delete my account</Text>
+              </Pressable>
+              <Button title="Keep my account" secondary disabled={busy} onPress={() => { setConfirmDelete(false); setDeleteText(''); }} />
+            </>
           )}
         </Card>
       )}
