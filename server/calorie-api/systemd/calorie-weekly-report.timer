@@ -1,0 +1,11 @@
+[Unit]
+Description=Send Oakawol weekly calorie reports every Monday morning IST
+
+[Timer]
+OnCalendar=Mon 02:30 UTC
+Persistent=true
+RandomizedDelaySec=10m
+Unit=calorie-weekly-report.service
+
+[Install]
+WantedBy=timers.target

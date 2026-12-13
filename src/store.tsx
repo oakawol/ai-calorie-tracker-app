@@ -13,7 +13,7 @@ import { getHealthStatus, flushHealthDeletes, readHealthWeights, writeMealToHeal
 import { createDemoLogs, createDemoWeights, DEFAULT_GOALS, DEFAULT_PROFILE } from '../shared/seed';
 import { localDate, parseLocalDate } from '../shared/dates';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
-import { oracleCurrentUser, oracleDeleteAccount, oracleDeletePhoto, oracleLoadDiary, oracleLogout, oracleSaveDiary, oracleUploadPhoto, requestEmailOtp, verifyEmailOtp } from './lib/oracleAuth';
+import { oracleCurrentUser, oracleDeleteAccount, oracleDeletePhoto, oracleLoadDiary, oracleLogout, oracleSaveDiary, oracleSetWeeklyReportPreference, oracleUploadPhoto, oracleWeeklyReportPreference, requestEmailOtp, verifyEmailOtp } from './lib/oracleAuth';
 import { hasInlineMealPhoto, inlinePhotoBase64, orphanedPhotoIds } from '../shared/mealPhoto';
 import { loadAccount, removeFood, saveFood, saveGoals, saveWeight, saveDayComplete, saveRoutine as saveCloudRoutine, removeRoutine, foodSnapshot, saveWater, removeWater, saveCoachCheckin, type AccountData } from './lib/database';
 
@@ -37,6 +37,8 @@ interface NutritionContext extends AccountData {
   authKind: 'guest' | 'supabase' | 'oracle';
   uploadMealPhoto(imageBase64: string): Promise<string | null>;
   deleteAccount(): Promise<void>;
+  weeklyReportEmail(): Promise<boolean>;
+  setWeeklyReportEmail(enabled: boolean): Promise<boolean>;
 }
 const Context = createContext<NutritionContext | null>(null);
 const GUEST_KEY = '@reshape/guest/v1';
@@ -309,6 +311,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   }, [ready, foregroundTick, user?.id]);
   const value: NutritionContext = { ...data, ready, user, configured: isSupabaseConfigured, selectedDate, authKind: authKindState,
     async uploadMealPhoto(imageBase64) { if (authKind.current !== 'oracle') return null; return oracleUploadPhoto(imageBase64); },
+    async weeklyReportEmail() { if (authKind.current !== 'oracle') return false; return oracleWeeklyReportPreference(); },
+    async setWeeklyReportEmail(enabled) { if (authKind.current !== 'oracle') throw new Error('Sign in with your Oakawol email account first.'); return oracleSetWeeklyReportPreference(enabled); },
     async deleteAccount() { if (authKind.current !== 'oracle' || !userRef.current) throw new Error('Account deletion is available for your Oakawol email account.'); const owner = userRef.current.id; await oracleDeleteAccount(); await AsyncStorage.removeItem(accountKey(owner)); await loadGuestAccount(); },
     healthSyncMessage, runWeeklyCoach,
     async addWater(amountMl, date = selectedDate) {

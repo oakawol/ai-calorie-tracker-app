@@ -1,0 +1,14 @@
+[Unit]
+Description=Oakawol weekly calorie report emails
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/apps/calorie-api
+ExecStart=/usr/bin/node send-weekly-reports.mjs
+UMask=0077
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=full
+ReadWritePaths=/home/ubuntu/apps/calorie-api/data

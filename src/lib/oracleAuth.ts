@@ -103,3 +103,12 @@ export async function oracleDeleteAccount(): Promise<void> {
   await call('/account', { method: 'DELETE' }, true);
   await setToken(null);
 }
+
+export async function oracleWeeklyReportPreference(): Promise<boolean> {
+  const body = await call('/reports/weekly/preference', {}, true);
+  return body.weeklyReportEmail !== false;
+}
+export async function oracleSetWeeklyReportPreference(enabled: boolean): Promise<boolean> {
+  const body = await call('/reports/weekly/preference', { method: 'PUT', body: JSON.stringify({ enabled }) }, true);
+  return body.weeklyReportEmail !== false;
+}

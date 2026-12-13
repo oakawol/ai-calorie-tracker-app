@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { weeklyReportPdf } from './report.mjs';
 
 const PORT = Number(process.env.PORT || 8793);
 const DB_PATH = process.env.DB_PATH || './calorie.db';
@@ -27,6 +28,7 @@ CREATE TABLE IF NOT EXISTS diary (user_id TEXT PRIMARY KEY, json TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS rate (key TEXT PRIMARY KEY, count INTEGER NOT NULL, window_start INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, sha256 TEXT NOT NULL, mime_type TEXT NOT NULL, bytes INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, created_at INTEGER NOT NULL, UNIQUE(user_id, sha256));
 CREATE INDEX IF NOT EXISTS photos_user_created ON photos(user_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS report_prefs (user_id TEXT PRIMARY KEY, weekly_enabled INTEGER NOT NULL DEFAULT 1, last_sent_week TEXT, updated_at INTEGER NOT NULL);
 `);
 const hmac = value => crypto.createHmac('sha256', SECRET).update(value).digest('hex');
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
@@ -182,10 +184,40 @@ const server = http.createServer(async (req, res) => {
       db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').run(sha(token), user.id, now() + 30 * 86400000, now());
       return json(res, 200, { token, user });
     }
+    if (req.method === 'GET' && url.pathname === '/reports/unsubscribe') {
+      const uid = url.searchParams.get('u') || '';
+      const token = url.searchParams.get('t') || '';
+      const expected = hmac(`unsubscribe:${uid}`);
+      const ok = token.length === expected.length && crypto.timingSafeEqual(Buffer.from(token), Buffer.from(expected));
+      if (!ok) { res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end('<h1>Link not valid</h1><p>Open Profile in the app to change weekly report emails.</p>'); }
+      db.prepare('INSERT INTO report_prefs (user_id, weekly_enabled, updated_at) VALUES (?, 0, ?) ON CONFLICT(user_id) DO UPDATE SET weekly_enabled = 0, updated_at = excluded.updated_at').run(uid, now());
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end('<h1>Weekly report emails off</h1><p>You will not get the weekly PDF report. You can turn it back on in Profile.</p>');
+    }
     const user = sessionUser(req);
     if (req.method === 'GET' && url.pathname === '/me') {
       if (!user) return json(res, 401, { error: 'Sign in again.' });
       return json(res, 200, { user: { id: user.id, email: user.email } });
+    }
+    if (url.pathname === '/reports/weekly/preference' && (req.method === 'GET' || req.method === 'PUT')) {
+      if (!user) return json(res, 401, { error: 'Sign in again.' });
+      if (req.method === 'PUT') {
+        const body = await readBody(req);
+        const enabled = body.enabled === true ? 1 : body.enabled === false ? 0 : null;
+        if (enabled === null) return json(res, 400, { error: 'Choose on or off.' });
+        db.prepare('INSERT INTO report_prefs (user_id, weekly_enabled, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET weekly_enabled = excluded.weekly_enabled, updated_at = excluded.updated_at').run(user.id, enabled, now());
+      }
+      const row = db.prepare('SELECT weekly_enabled FROM report_prefs WHERE user_id = ?').get(user.id);
+      return json(res, 200, { weeklyReportEmail: row ? row.weekly_enabled === 1 : true });
+    }
+    if (req.method === 'GET' && url.pathname === '/reports/weekly.pdf') {
+      if (!user) return json(res, 401, { error: 'Sign in again.' });
+      if (!rateLimit(`report:${user.id}`, 20, 3600000)) return json(res, 429, { error: 'Too many reports requested. Try again shortly.' });
+      const row = db.prepare('SELECT json FROM diary WHERE user_id = ?').get(user.id);
+      const diary = row ? JSON.parse(row.json) : {};
+      const { pdf } = weeklyReportPdf(diary);
+      res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="oakawol-weekly-report.pdf"', 'Cache-Control': 'private, no-store' });
+      return res.end(pdf);
     }
     if (url.pathname === '/diary' && (req.method === 'GET' || req.method === 'PUT')) {
       if (!user) return json(res, 401, { error: 'Sign in again.' });
@@ -281,6 +313,7 @@ const server = http.createServer(async (req, res) => {
       try {
         db.prepare('DELETE FROM photos WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM diary WHERE user_id = ?').run(user.id);
+        db.prepare('DELETE FROM report_prefs WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM otp WHERE email = ?').run(user.email);
         db.prepare('DELETE FROM users WHERE id = ?').run(user.id);
