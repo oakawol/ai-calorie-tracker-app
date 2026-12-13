@@ -1,78 +1,175 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import React, { useEffect, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, Text, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { Check } from 'lucide-react-native';
 import { hapticGoalCelebration } from '../src/utils/haptics';
-import PixelAvatar, { PIXEL_SPRITES, pickDefaultSprite, type PixelSpriteId } from './PixelAvatar';
+import { useNutrition } from '../src/store';
+import PixelAvatar, {
+  avatarSpritesForSex,
+  isPixelSpriteId,
+  pickDefaultSprite,
+  type AvatarSex,
+  type PixelSpriteId,
+} from './PixelAvatar';
 import { C, Card, s } from './ui';
 
 const STORAGE_KEY = 'reshape.pixel_sprite';
 const listeners = new Set<(id: PixelSpriteId) => void>();
 
-export function useUserPixelSprite(seed: string) {
-  const [spriteId, setSpriteId] = useState<PixelSpriteId>(() => pickDefaultSprite(seed));
+export function useUserPixelSprite(seed: string, preferredId?: string) {
+  const [spriteId, setSpriteId] = useState<PixelSpriteId>(() =>
+    isPixelSpriteId(preferredId) ? preferredId : pickDefaultSprite(seed),
+  );
 
   useEffect(() => {
     const listener = (id: PixelSpriteId) => setSpriteId(id);
     listeners.add(listener);
-    void AsyncStorage.getItem(STORAGE_KEY).then((saved) => {
-      if (saved && PIXEL_SPRITES.some((p) => p.id === saved)) {
-        setSpriteId(saved as PixelSpriteId);
-      } else {
-        const chosen = pickDefaultSprite(seed);
-        setSpriteId(chosen);
-        listeners.forEach(listener => listener(chosen));
-        void AsyncStorage.setItem(STORAGE_KEY, chosen).catch(() => undefined);
-      }
-    });
+    if (isPixelSpriteId(preferredId)) {
+      setSpriteId(preferredId);
+      listeners.forEach(item => item(preferredId));
+      void AsyncStorage.setItem(STORAGE_KEY, preferredId).catch(() => undefined);
+    } else {
+      void AsyncStorage.getItem(STORAGE_KEY).then(saved => {
+        if (isPixelSpriteId(saved ?? undefined)) {
+          setSpriteId(saved as PixelSpriteId);
+        } else {
+          const chosen = pickDefaultSprite(seed);
+          setSpriteId(chosen);
+          listeners.forEach(item => item(chosen));
+          void AsyncStorage.setItem(STORAGE_KEY, chosen).catch(() => undefined);
+        }
+      }).catch(() => undefined);
+    }
     return () => { listeners.delete(listener); };
-  }, [seed]);
+  }, [preferredId, seed]);
 
   const chooseSprite = async (id: PixelSpriteId) => {
     setSpriteId(id);
     listeners.forEach(listener => listener(id));
-    await AsyncStorage.setItem(STORAGE_KEY, id);
+    await AsyncStorage.setItem(STORAGE_KEY, id).catch(() => undefined);
     void hapticGoalCelebration();
   };
 
   return { spriteId, chooseSprite };
 }
 
-export default function PixelAvatarPicker({ seed }: { seed: string }) {
-  const { spriteId, chooseSprite } = useUserPixelSprite(seed);
+const ITEM_WIDTH = 96;
+
+export function AvatarCarousel({ sex, value, onChange }: {
+  sex: AvatarSex;
+  value: PixelSpriteId;
+  onChange: (id: PixelSpriteId) => void;
+}) {
+  const sprites = avatarSpritesForSex(sex);
+  const { width } = useWindowDimensions();
+  const scrollRef = useRef<ScrollView>(null);
+  const selectedIndex = Math.max(0, sprites.findIndex(sprite => sprite.id === value));
+  const sidePadding = Math.max(24, Math.min(width, 570) / 2 - ITEM_WIDTH / 2 - 44);
+  const lastIndex = useRef(selectedIndex);
+
+  useEffect(() => {
+    lastIndex.current = selectedIndex;
+    const timer = setTimeout(() => {
+      scrollRef.current?.scrollTo({ x: selectedIndex * ITEM_WIDTH, animated: true });
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [selectedIndex, sex]);
+
+  const chooseIndex = (index: number, scroll = true) => {
+    const clamped = Math.max(0, Math.min(sprites.length - 1, index));
+    const sprite = sprites[clamped];
+    if (!sprite) return;
+    if (scroll) scrollRef.current?.scrollTo({ x: clamped * ITEM_WIDTH, animated: true });
+    if (clamped !== lastIndex.current || sprite.id !== value) {
+      lastIndex.current = clamped;
+      void hapticGoalCelebration();
+      onChange(sprite.id);
+    }
+  };
+
+  const settle = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    chooseIndex(Math.round(event.nativeEvent.contentOffset.x / ITEM_WIDTH), false);
+  };
 
   return (
-    <Card style={{ gap: 12 }}>
-      <Text style={s.label}>Your Pixel Companion</Text>
-      <Text style={s.sub}>
-        Every user gets a cute Stardew-style sprite automatically—tap any below to switch anytime.
-      </Text>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-        {PIXEL_SPRITES.map((item) => {
-          const active = spriteId === item.id;
+    <View style={{ gap: 8 }}>
+      <ScrollView
+        ref={scrollRef}
+        horizontal
+        nestedScrollEnabled
+        showsHorizontalScrollIndicator={false}
+        snapToInterval={ITEM_WIDTH}
+        decelerationRate="fast"
+        contentContainerStyle={{ paddingHorizontal: sidePadding, alignItems: 'center' }}
+        onMomentumScrollEnd={settle}
+        onScrollEndDrag={settle}
+        scrollEventThrottle={16}
+      >
+        {sprites.map((sprite, index) => {
+          const active = sprite.id === value;
           return (
             <Pressable
-              key={item.id}
-              accessibilityLabel={`Choose ${item.label}`}
-              onPress={() => void chooseSprite(item.id)}
-              style={{ alignItems: 'center', gap: 6 }}
+              key={sprite.id}
+              accessibilityRole="radio"
+              accessibilityLabel={`Choose avatar ${sprite.label}`}
+              accessibilityState={{ checked: active }}
+              onPress={() => chooseIndex(index)}
+              style={{ width: ITEM_WIDTH, alignItems: 'center', justifyContent: 'center', gap: 5, paddingVertical: 6 }}
             >
               <View
                 style={{
-                  borderRadius: 16,
-                  borderWidth: active ? 2 : 0,
-                  borderColor: C.coral,
-                  padding: active ? 2 : 0,
+                  width: active ? 92 : 66,
+                  height: active ? 92 : 66,
+                  borderRadius: active ? 24 : 18,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: active ? '#FFF1CF' : C.cardInner,
+                  borderWidth: active ? 3 : 1,
+                  borderColor: active ? '#8A5A2B' : C.line,
+                  shadowColor: '#F5B841',
+                  shadowOffset: { width: 0, height: 4 },
+                  shadowOpacity: active ? 0.45 : 0,
+                  shadowRadius: 10,
+                  elevation: active ? 6 : 0,
                 }}
               >
-                <PixelAvatar spriteId={item.id} size={52} onPress={() => void chooseSprite(item.id)} />
+                <PixelAvatar spriteId={sprite.id} size={active ? 82 : 58} selected={active} bare interactive={false} />
+                {active && (
+                  <View style={{ position: 'absolute', right: -5, top: -5, width: 28, height: 28, borderRadius: 14, backgroundColor: '#8A5A2B', borderWidth: 2, borderColor: '#FFF1CF', alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-8deg' }] }}>
+                    <Check color="#FFF8EC" size={16} strokeWidth={3.4} />
+                  </View>
+                )}
               </View>
-              <Text style={{ color: active ? C.coral : C.muted, fontSize: 11, fontWeight: '600' }}>
-                {item.label}
-              </Text>
+              <Text style={{ color: active ? C.text : C.muted, fontSize: active ? 13 : 11, fontWeight: '800' }}>{sprite.label}</Text>
             </Pressable>
           );
         })}
-      </View>
+      </ScrollView>
+      <Text style={{ color: C.muted, fontSize: 11, textAlign: 'center', fontWeight: '700' }}>
+        Swipe to choose your sprite. Every sprite is free.
+      </Text>
+    </View>
+  );
+}
+
+export default function PixelAvatarPicker({ seed }: { seed: string }) {
+  const n = useNutrition();
+  const sex: AvatarSex = n.profile.sex === 'female' ? 'female' : 'male';
+  const { spriteId, chooseSprite } = useUserPixelSprite(seed, n.profile.avatarId);
+  const value: PixelSpriteId = avatarSpritesForSex(sex).some(sprite => sprite.id === spriteId)
+    ? spriteId
+    : avatarSpritesForSex(sex)[0]!.id;
+
+  const choose = (id: PixelSpriteId) => {
+    void chooseSprite(id);
+    void n.updateProfile({ avatarId: id }).catch(() => undefined);
+  };
+
+  return (
+    <Card style={{ gap: 12 }}>
+      <Text style={s.label}>Your sprite avatar</Text>
+      <Text style={s.sub}>Swipe and pick the sprite that feels like you. You can change it anytime.</Text>
+      <AvatarCarousel sex={sex} value={value} onChange={choose} />
     </Card>
   );
 }

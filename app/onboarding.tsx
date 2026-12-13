@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check, Flame, Heart, Sprout, TrendingUp } from 'lucide-react-native';
 import type { ActivityLevel, Profile } from '../shared/types';
-import { calculateDailyTargets, calculateHybridBMR, calculateTdeeBreakdown } from '../shared/algorithms';
+import { calculateDailyTargets, calculateMinBurnToday, fiberGoalG, stepsKcal, waterGoalMl } from '../shared/nutrition';
 import { useNutrition } from '../src/store';
 import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 import { THEME_OPTIONS, useAppTheme } from '../src/theme/ThemeContext';
@@ -13,71 +13,603 @@ import { RoamingCompanion } from '../src/components/RoamingCompanion';
 import { WheelPicker } from '../src/components/WheelPicker';
 import { StepsSlider } from '../src/components/StepsSlider';
 import { TdeeBreakdown } from '../src/components/TdeeBreakdown';
-import { useUserPixelSprite } from '../client/PixelAvatarPicker';
+import { AvatarCarousel, useUserPixelSprite } from '../client/PixelAvatarPicker';
+import PixelAvatar, { avatarSpritesForSex, isAvatarSpriteId, type PixelAvatarPose, type PixelSpriteId } from '../client/PixelAvatar';
 import type { CompanionFocus } from '../shared/companion';
 import { paceNeedsAcknowledgement } from '../shared/pace';
-import { Button, C, Card, Field, Page, s } from '../client/ui';
+import { getHealthStatus, requestHealthAccess } from '../src/services/healthKit';
+import { Button, Card, Field, Page, s } from '../client/ui';
 
-const TITLES = ['What brings you here?', 'Set your cozy pace.', 'Tell me about you.', 'Steps & daily rhythm.', 'A little more precision.', 'Your cozy starting plan!'];
-const ACTIVITIES: readonly [ActivityLevel, string, string][] = [[1.2, 'Mostly sitting', 'Desk days, with little planned exercise'], [1.375, 'Lightly active', 'Light exercise around 1–3 days a week'], [1.45, 'Moderately active', 'Exercise around 3–5 days a week'], [1.625, 'Very active', 'Hard exercise around 6–7 days a week'], [1.8, 'Extra active', 'Physical work and demanding training']];
-const numeric = (value: string, low: number, high: number) => value.trim() !== '' && Number.isFinite(Number(value)) && Number(value) >= low && Number(value) <= high;
+const TITLES = ['What brings you here?', 'Set your cozy pace.', 'Tell me about you.', 'Steps & daily rhythm.', 'Your cozy starting plan!'];
+const SUBTITLES = [
+  'Start with your focus. You can change it as life changes.',
+  'Choose a target and a pace that feels kind.',
+  'Pick your sprite and share the basics.',
+  'Choose your daily rhythm and step goal.',
+  'A flexible plan for your next chapter.',
+];
+const ACTIVITIES: readonly { value: ActivityLevel; title: string; description: string; steps: number; pose: PixelAvatarPose }[] = [
+  { value: 1.2, title: 'Mostly sitting', description: 'Desk job or study at home. Little planned exercise.', steps: 4000, pose: 'sitting' },
+  { value: 1.375, title: 'Lightly active', description: 'College days or light walks 1 to 3 days a week.', steps: 6000, pose: 'standing' },
+  { value: 1.45, title: 'Moderately active', description: 'Field work or gym 3 to 5 days a week.', steps: 8000, pose: 'walking' },
+  { value: 1.625, title: 'Very active', description: 'Hard gym or sport 6 to 7 days a week.', steps: 10000, pose: 'running' },
+];
+const KG_TO_LB = 2.20462;
+
+function Stamp({ active }: { active: boolean }) {
+  const scale = useRef(new Animated.Value(active ? 1 : 0)).current;
+  useEffect(() => {
+    Animated.spring(scale, { toValue: active ? 1 : 0, damping: 8, stiffness: 300, mass: 0.7, useNativeDriver: true }).start();
+  }, [active, scale]);
+  if (!active) return null;
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={{
+        position: 'absolute', right: 10, top: 10, width: 34, height: 34, borderRadius: 17,
+        backgroundColor: '#8A5A2B', borderWidth: 2.5, borderColor: '#FFF1CF',
+        alignItems: 'center', justifyContent: 'center',
+        shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.35, shadowRadius: 5, elevation: 6,
+        transform: [{ rotate: '-10deg' }, { scale }],
+      }}
+    >
+      <Check color="#FFF8EC" size={19} strokeWidth={3.6} />
+    </Animated.View>
+  );
+}
+
+function UnitToggle({ options, value, onChange, colors }: {
+  options: readonly string[];
+  value: string;
+  onChange: (value: string) => void;
+  colors: { text: string; muted: string; cardInner: string; line: string; coral: string; onAccent: string };
+}) {
+  return (
+    <View style={{ flexDirection: 'row', alignSelf: 'flex-end', borderRadius: 999, borderWidth: 1.5, borderColor: colors.line, backgroundColor: colors.cardInner, padding: 3, gap: 3 }}>
+      {options.map(option => {
+        const active = option === value;
+        return (
+          <Pressable
+            key={option}
+            accessibilityRole="radio"
+            accessibilityLabel={`Unit ${option}`}
+            accessibilityState={{ checked: active }}
+            onPress={() => { void hapticTabSelect(); onChange(option); }}
+            style={{ paddingHorizontal: 13, paddingVertical: 6, borderRadius: 999, backgroundColor: active ? colors.coral : 'transparent' }}
+          >
+            <Text style={{ color: active ? colors.onAccent : colors.muted, fontSize: 12, fontWeight: '900' }}>{option}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
 
 export default function OnboardingScreen() {
-  const n = useNutrition(); const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName); const insets = useSafeAreaInsets(); const { mode, isDark, colors, setMode, toggleMode } = useAppTheme();
-  const [step, setStep] = useState(0); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
-  const [goal, setGoal] = useState<Profile['goal']>('lose'); const [target, setTarget] = useState('64'); const [rate, setRate] = useState(.5); const [paceAcknowledged, setPaceAcknowledged] = useState(false); const [companionFocus, setCompanionFocus] = useState<CompanionFocus>('none');
-  const [name, setName] = useState(''); const [age, setAge] = useState('24'); const [height, setHeight] = useState('170'); const [weight, setWeight] = useState('70');
-  const [sex, setSex] = useState<Profile['sex']>('male'); const [activity, setActivity] = useState<ActivityLevel>(1.45); const [dailySteps, setDailySteps] = useState(8000); const [bodyFat, setBodyFat] = useState('');
-  const owner = n.user?.id ?? 'guest'; const initialized = useRef<string | null>(null); const lastScrollActivityAt = useRef(Date.now());
+  const n = useNutrition();
+  const { chooseSprite } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
+  const insets = useSafeAreaInsets();
+  const { mode, colors, setMode } = useAppTheme();
+  const [step, setStep] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [goal, setGoal] = useState<Profile['goal']>('lose');
+  const [targetKg, setTargetKg] = useState(64);
+  const [targetUnit, setTargetUnit] = useState('kg');
+  const [rate, setRate] = useState(0.5);
+  const [paceAcknowledged, setPaceAcknowledged] = useState(false);
+  const [companionFocus, setCompanionFocus] = useState<CompanionFocus>('none');
+  const [name, setName] = useState('');
+  const [age, setAge] = useState(24);
+  const [heightCm, setHeightCm] = useState(170);
+  const [heightUnit, setHeightUnit] = useState('cm');
+  const [weightKg, setWeightKg] = useState(70);
+  const [weightUnit, setWeightUnit] = useState('kg');
+  const [sex, setSex] = useState<Profile['sex']>('male');
+  const [avatarId, setAvatarId] = useState<PixelSpriteId>('male-01');
+  const [activity, setActivity] = useState<ActivityLevel>(1.45);
+  const [dailySteps, setDailySteps] = useState(8000);
+  const [activityHint, setActivityHint] = useState('');
+  const [healthMessage, setHealthMessage] = useState('');
+  const [healthBusy, setHealthBusy] = useState(false);
+  const owner = n.user?.id ?? 'guest';
+  const initialized = useRef<string | null>(null);
+  const lastScrollActivityAt = useRef(Date.now());
+
   useEffect(() => {
     if (!n.ready || initialized.current === owner) return;
     initialized.current = owner;
-    setStep(0); setError('');
+    setStep(0);
+    setError('');
     if (n.profile.onboardingCompleted) {
-      const p = n.profile; setGoal(p.goal); setTarget(String(p.targetWeight)); setRate(p.weeklyRateKg || .5); setPaceAcknowledged(false); setName(p.displayName);
-      setAge(String(p.age)); setHeight(String(p.height)); setWeight(String(p.weight)); setSex(p.sex); setActivity(p.activity); setDailySteps(p.dailyStepsGoal ?? 8000); setBodyFat(p.bodyFatPct === undefined ? '' : String(p.bodyFatPct));
-    } else {setGoal('lose'); setTarget('64'); setRate(.5); setPaceAcknowledged(false); setName(''); setAge('24'); setHeight('170'); setWeight('70'); setSex('male'); setActivity(1.45); setDailySteps(8000); setBodyFat('');}
-  }, [n.ready, n.profile, owner]);
-  const profile: Profile = {displayName: name.trim(), age: Number(age), height: Number(height), weight: Number(weight), targetWeight: goal === 'maintain' ? Number(weight) : Number(target), sex, activity, goal, weeklyRateKg: goal === 'maintain' ? 0 : rate, dailyStepsGoal: dailySteps, bodyFatPct: bodyFat.trim() ? Number(bodyFat) : undefined, onboardingCompleted: true};
-  let targets: ReturnType<typeof calculateDailyTargets> | null = null; let bmr: number | null = null; let tdeeBreakdown: ReturnType<typeof calculateTdeeBreakdown> | null = null;
-  try { targets = calculateDailyTargets(profile); bmr = calculateHybridBMR(profile); tdeeBreakdown = calculateTdeeBreakdown(profile); } catch { /* Inputs are validated before the review step. */ }
-  const choose = (action: () => void) => { void hapticTabSelect(); action(); setError(''); };
-  const validate = () => {
-    if (step === 1 && goal !== 'maintain' && !numeric(target, 30, 400)) return 'Enter a target weight between 30 and 400 kg.';
-    if (step === 1 && paceNeedsAcknowledgement(goal, rate) && !paceAcknowledged) return 'Please tick the fast pace check, or slide back to a gentler pace.';
-    if (step === 2) {
-      if (!name.trim() || name.trim().length > 100) return 'Enter your name (up to 100 characters).';
-      if (!numeric(age, 18, 100) || !Number.isInteger(Number(age))) return 'Enter an adult age between 18 and 100.';
-      if (!numeric(height, 100, 250)) return 'Enter a height between 100 and 250 cm.';
-      if (!numeric(weight, 30, 400)) return 'Enter a weight between 30 and 400 kg.';
-      if (goal === 'lose' && Number(target) >= Number(weight)) return 'For weight loss, choose a target below your current weight. Go back to adjust it.';
-      if (goal === 'gain' && Number(target) <= Number(weight)) return 'For weight gain, choose a target above your current weight. Go back to adjust it.';
+      const p = n.profile;
+      setGoal(p.goal);
+      setTargetKg(Math.round(p.targetWeight));
+      setRate(p.weeklyRateKg || 0.5);
+      setName(p.displayName);
+      setAge(p.age);
+      setHeightCm(Math.round(p.height));
+      setWeightKg(Math.round(p.weight));
+      setSex(p.sex);
+      setAvatarId(isAvatarSpriteId(p.avatarId) && p.avatarId.startsWith(p.sex) ? p.avatarId : avatarSpritesForSex(p.sex)[0]!.id);
+      setActivity(p.activity === 1.8 ? 1.625 : p.activity);
+      setDailySteps(p.dailyStepsGoal ?? 8000);
     }
-    if (step === 4 && bodyFat.trim() && !numeric(bodyFat, 5, 60)) return 'Enter body fat between 5 and 60%, or leave it blank.';
+  }, [n.profile, n.ready, owner]);
+
+  useEffect(() => {
+    if (step !== 3) return;
+    let live = true;
+    void getHealthStatus(n.user?.id)
+      .then(status => { if (live) setHealthMessage(status.message); })
+      .catch(() => { if (live) setHealthMessage('Apple Health status could not be read here.'); });
+    return () => { live = false; };
+  }, [n.user?.id, step]);
+
+  const profile: Profile = {
+    displayName: name.trim(),
+    age,
+    height: heightCm,
+    weight: weightKg,
+    targetWeight: goal === 'maintain' ? weightKg : targetKg,
+    sex,
+    activity,
+    goal,
+    weeklyRateKg: goal === 'maintain' ? 0 : rate,
+    dailyStepsGoal: dailySteps,
+    bodyFatPct: n.profile.bodyFatPct,
+    avatarId,
+    onboardingCompleted: true,
+  };
+
+  let targets: ReturnType<typeof calculateDailyTargets> | null = null;
+  let minBurn: ReturnType<typeof calculateMinBurnToday> | null = null;
+  try {
+    targets = calculateDailyTargets(profile);
+    minBurn = calculateMinBurnToday(profile, { steps: 0, cardioKcal: 0, strengthKcal: 0 });
+  } catch {
+    targets = null;
+    minBurn = null;
+  }
+
+  const choose = (action: () => void) => {
+    void hapticGoalCelebration();
+    action();
+    setError('');
+  };
+
+  const bmiValue = weightKg / Math.pow(heightCm / 100, 2);
+  const bmiHint = bmiValue < 18.5
+    ? 'Your BMI is below the usual healthy range. A gentle plan can help.'
+    : bmiValue <= 24.9
+      ? 'Your BMI sits in the usual healthy range. Nice and steady.'
+      : bmiValue <= 29.9
+        ? 'Your BMI is a little above the usual healthy range. Small steps count.'
+        : 'Your BMI is above the usual healthy range. We will plan kindly and steadily.';
+
+  const validate = () => {
+    if (step === 1 && goal !== 'maintain' && paceNeedsAcknowledgement(goal, rate) && !paceAcknowledged) {
+      return 'Please tick the fast pace check. Or slide back to a gentler pace.';
+    }
+    if (step === 2) {
+      if (!name.trim() || name.trim().length > 100) return 'Enter your name.';
+      if (goal === 'lose' && targetKg >= weightKg) return 'For weight loss your target should be below your current weight. Go back to adjust it.';
+      if (goal === 'gain' && targetKg <= weightKg) return 'For weight gain your target should be above your current weight. Go back to adjust it.';
+    }
     return '';
   };
-  const next = () => { const message = validate(); if (message) {setError(message); return;} choose(() => {setCompanionFocus('none'); setStep(value => Math.min(5, value + 1));}); };
-  const finish = async () => {
-    if (!targets || busy || !n.ready) return; setBusy(true); setError('');
-    try { await n.completeOnboarding(profile); void hapticGoalCelebration(); router.replace('/'); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'Your goals could not be saved. Please try again.'); }
-    finally {setBusy(false);}
+
+  const next = () => {
+    const message = validate();
+    if (message) {
+      setError(message);
+      return;
+    }
+    void hapticTabSelect();
+    setCompanionFocus('none');
+    setError('');
+    setStep(value => Math.min(4, value + 1));
   };
-  if (!n.ready) return <View style={{flex: 1, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center'}}><ActivityIndicator color={colors.coral}/></View>;
-  return <KeyboardAvoidingView style={{flex: 1, backgroundColor: colors.bg, paddingTop: insets.top}} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><RoamingCompanion step={step} focus={companionFocus} name={name} rate={rate} goal={goal} spriteId={spriteId} lastScrollActivityAt={lastScrollActivityAt}/><Page onScrollActivity={() => { lastScrollActivityAt.current = Date.now(); }}><View style={{width: '100%', maxWidth: 570, alignSelf: 'center', gap: 24, paddingTop: 12}}>
-    <View style={[s.row, {flexWrap: 'wrap'}]}><Text style={{color: colors.text, fontSize: 20, fontWeight: '700', letterSpacing: -.6}}>Oakawol<Text style={{color: colors.coral}}> Calorie Tracker</Text></Text><View style={{flexDirection: 'row', alignItems: 'center', gap: 10}}><Pressable accessibilityLabel="Toggle theme" onPress={() => {void hapticTabSelect(); void toggleMode();}} style={[s.pill, {backgroundColor: colors.cardInner}]}><Text style={{color: colors.text, fontSize: 12}}>{isDark ? '☀️ Cozy Light' : '🌾 Stardew Dark'}</Text></Pressable><Pressable accessibilityRole="button" onPress={() => {void hapticTabSelect(); router.push('/auth');}}><Text style={{color: colors.coral, fontSize: 12}}>{n.user ? 'Connected' : 'Sign in'}</Text></Pressable></View></View>
-    <View style={{gap: 12}}><View style={s.row}><Text style={s.eyebrow}>A PLAN THAT FITS YOUR LIFE</Text><Text style={s.sub}>{step + 1} of 6</Text></View><View style={{flexDirection: 'row', gap: 6}}>{TITLES.map((_, index) => <View key={index} style={{flex: 1, height: 4, borderRadius: 4, backgroundColor: index <= step ? C.coral : colors.cardInner}}/>)}</View></View>
-    <View style={{gap: 9}}><Text style={[s.title, {fontSize: 31, color: colors.text}]}>{TITLES[step]}</Text><Text style={[s.sub, {color: colors.muted}]}>{['Start with your focus. You can change it as life changes.', 'Choose a gradual pace. Your calorie target will stay within our planning limits.', 'We use these details to estimate your daily energy needs.', 'Choose your weekly rhythm and daily step goal.', 'Body fat is optional. A reliable estimate lets us use your lean body mass.', 'A flexible plan for your next chapter. You can adjust it in Profile.'][step]}</Text></View>
-    <Card style={{backgroundColor: colors.card, borderColor: colors.line}}>
-      {step === 0 && <><Text style={[s.label, {fontSize: 14, color: colors.text}]}>Choose your vibe</Text><View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>{THEME_OPTIONS.map(t => <Pressable key={t.id} accessibilityLabel={`Theme ${t.label}`} onPress={() => {void hapticTabSelect(); void setMode(t.id);}} style={[s.pill, {backgroundColor: mode === t.id ? `${colors.coral}24` : colors.cardInner, borderWidth: 1, borderColor: mode === t.id ? colors.coral : colors.line}]}><Text style={{color: mode === t.id ? colors.coral : colors.text, fontSize: 12, fontWeight: '600'}}>{t.label}</Text></Pressable>)}</View>{([['lose', 'Lose weight', 'Build a steady, sustainable rhythm.', Sprout], ['maintain', 'Maintain weight', 'Stay nourished and feel your best.', Heart], ['gain', 'Gain weight', 'Fuel strength and gradual growth.', TrendingUp]] as const).map(([value, title, description, Icon]) => <Pressable key={value} accessibilityRole="radio" accessibilityLabel={title} accessibilityState={{checked: goal === value}} onPress={() => choose(() => {setGoal(value); setPaceAcknowledged(false); if (value === 'gain') setRate(.25);})} style={{borderRadius: 15, padding: 17, borderWidth: 1, borderColor: goal === value ? colors.coral : colors.line, backgroundColor: goal === value ? `${colors.coral}14` : colors.cardInner, gap: 8}}><View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}><Icon color={goal === value ? colors.coral : colors.muted} size={21}/><Text style={[s.label, {flex: 1, fontSize: 15, color: colors.text}]}>{title}</Text>{goal === value && <Check color={colors.coral} size={17}/>}</View><Text style={[s.sub, {fontSize: 12, color: colors.muted}]}>{description}</Text></Pressable>)}</>}
-      {step === 1 && (goal === 'maintain' ? <><Text style={s.label}>Stay in your rhythm.</Text><Text style={s.sub}>Your target will match the current weight you enter next. No weekly weight change is planned.</Text></> : <><WheelPicker label="Target weight" value={Number(target) || 64} min={30} max={200} unit="kg" onChange={value => setTarget(String(value))} onFocus={() => setCompanionFocus('target')} colors={colors}/><PaceSlider goal={goal} rate={rate} onRateChange={value => {setCompanionFocus('pace'); setRate(value); setError('');}} acknowledged={paceAcknowledged} onAcknowledgedChange={value => {setPaceAcknowledged(value); setError('');}} colors={colors}/></>)}
-      {step === 2 && <><Field label="Your name" value={name} onChange={setName} onFocus={() => setCompanionFocus('name')} onBlur={() => setCompanionFocus('none')}/><WheelPicker label="Age" value={Number(age) || 24} min={18} max={100} unit="years" onChange={value => setAge(String(value))} onFocus={() => setCompanionFocus('age')} colors={colors}/><View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 12}}><WheelPicker label="Height" fill value={Number(height) || 170} min={100} max={250} unit="cm" onChange={value => setHeight(String(value))} onFocus={() => setCompanionFocus('height')} colors={colors}/><WheelPicker label="Current weight" fill value={Number(weight) || 70} min={30} max={200} unit="kg" onChange={value => setWeight(String(value))} onFocus={() => setCompanionFocus('weight')} colors={colors}/></View><Text style={s.sub}>Sex used for the energy calculation</Text><View style={{flexDirection: 'row', gap: 8}}>{(['male', 'female'] as const).map(value => <Pressable key={value} accessibilityRole="radio" accessibilityLabel={value === 'male' ? 'Male' : 'Female'} accessibilityState={{checked: sex === value}} onPress={() => choose(() => setSex(value))} style={[s.pill, sex === value && {backgroundColor: '#FF6B4A22'}]}><Text style={[s.pillText, sex === value && {color: C.coral}]}>{value === 'male' ? 'Male' : 'Female'}</Text></Pressable>)}</View></>}
-      {step === 3 && <>{ACTIVITIES.map(([value, title, description]) => <Pressable key={value} accessibilityRole="radio" accessibilityLabel={title} accessibilityState={{checked: activity === value}} onPress={() => choose(() => setActivity(value))} style={{padding: 15, gap: 6, borderRadius: 13, borderWidth: 1, borderColor: activity === value ? colors.coral : C.line, backgroundColor: activity === value ? `${colors.coral}18` : colors.cardInner}}><View style={s.row}><Text style={[s.label, {fontSize: 14}]}>{title}</Text>{activity === value && <Check color={C.coral} size={16}/>}</View><Text style={[s.sub, {fontSize: 12}]}>{description}</Text></Pressable>)}<View style={{marginTop: 8, paddingTop: 14, borderTopWidth: 1, borderColor: C.line}}><StepsSlider value={dailySteps} onChange={setDailySteps} colors={colors}/></View></>}
-      {step === 4 && <><Field label="Body fat (%) — optional" value={bodyFat} onChange={setBodyFat} keyboard onFocus={() => setCompanionFocus('bodyFat')} onBlur={() => setCompanionFocus('none')}/><Text style={s.sub}>Leave this blank if you do not have a reliable measurement. We’ll use Mifflin–St Jeor. With body fat, we use Katch–McArdle to estimate energy from lean mass.</Text><Button title="Skip body fat" secondary onPress={() => choose(() => {setBodyFat(''); setStep(5);})}/></>}
-      {step === 5 && targets && <><View style={{flexDirection: 'row', gap: 10, alignItems: 'center'}}><Flame color={C.coral} size={21}/><Text style={s.label}>Your daily starting target</Text></View><Text style={{color: C.coral, fontSize: 48, fontWeight: '700', letterSpacing: -1.8}}>{targets.calories.toLocaleString()}<Text style={s.sub}> kcal</Text></Text><View style={[s.row, {flexWrap: 'wrap'}]}>{([['Protein', targets.protein, C.green], ['Carbs', targets.carbs, C.blue], ['Fat', targets.fat, C.yellow]] as const).map(([label, grams, color]) => <View key={label} style={{gap: 6}}><Text style={{color, fontSize: 25, fontWeight: '600'}}>{grams}<Text style={s.sub}> g</Text></Text><Text style={s.sub}>{label}</Text></View>)}</View><View style={{height: 1, backgroundColor: C.line}}/><Text style={s.sub}>{name.trim()} · {goal === 'lose' ? 'Lose weight' : goal === 'gain' ? 'Gain weight' : 'Maintain weight'} · {profile.targetWeight} kg target · {dailySteps.toLocaleString()} steps/day</Text><Text style={s.sub}>{profile.bodyFatPct === undefined ? 'Mifflin–St Jeor' : 'Katch–McArdle'} BMR: {bmr?.toLocaleString()} kcal/day.</Text>{tdeeBreakdown && <TdeeBreakdown value={tdeeBreakdown}/>}<Text style={s.sub}>These are estimates, not a measurement of your metabolism. Your targets can evolve with your logged intake and weight trend.</Text></>}
-    </Card>
-    {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
-    <View style={{gap: 12}}><Button title={busy ? 'Saving your plan…' : step === 5 ? 'Start my journey' : 'Continue'} disabled={busy || (step === 5 && !targets)} onPress={() => {if (step === 5) void finish(); else next();}}/>{step > 0 && <Button title="Back" secondary disabled={busy} onPress={() => choose(() => {setCompanionFocus('none'); setStep(value => value - 1);})}/>}</View>
-    <View style={{paddingBottom: 12, gap: 5}}><Text style={[s.sub, {fontSize: 11, textAlign: 'center'}]}>{n.user ? 'Saved to your personal account.' : 'Your plan stays on this device. Connect an account whenever you’re ready.'}</Text><Text style={[s.sub, {fontSize: 11, textAlign: 'center'}]}>Built for adults 18 and over.</Text></View>
-  </View></Page></KeyboardAvoidingView>;
+
+  const finish = async () => {
+    if (!targets || busy || !n.ready) return;
+    setBusy(true);
+    setError('');
+    try {
+      await n.completeOnboarding(profile);
+      await chooseSprite(avatarId);
+      void hapticGoalCelebration();
+      router.replace('/');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Your goals could not be saved. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const connectHealth = async () => {
+    if (healthBusy) return;
+    setHealthBusy(true);
+    try {
+      const status = await requestHealthAccess(n.user?.id);
+      setHealthMessage(status.message);
+      void hapticGoalCelebration();
+    } catch (reason) {
+      setHealthMessage(reason instanceof Error ? reason.message : 'Apple Health could not be connected here.');
+    } finally {
+      setHealthBusy(false);
+    }
+  };
+
+  const pickActivity = (item: typeof ACTIVITIES[number]) => {
+    choose(() => {
+      const bmrApprox = 10 * weightKg + 6.25 * heightCm - 5 * age + (sex === 'male' ? 5 : -161);
+      const oldBaseline = ACTIVITIES.find(entry => entry.value === activity)?.steps ?? dailySteps;
+      const oldBurn = bmrApprox * activity + stepsKcal(Math.max(0, dailySteps - oldBaseline), weightKg);
+      const newBurn = bmrApprox * item.value;
+      const burnChange = Math.round(newBurn - oldBurn);
+      setActivity(item.value);
+      setDailySteps(item.steps);
+      setActivityHint(`Step goal set to ${item.steps.toLocaleString()}. Daily burn changes by about ${burnChange >= 0 ? '+' : ''}${burnChange.toLocaleString()} kcal.`);
+    });
+  };
+
+  const pickSex = (value: Profile['sex']) => {
+    choose(() => {
+      setSex(value);
+      if (!avatarId.startsWith(value)) setAvatarId(avatarSpritesForSex(value)[0]!.id);
+    });
+  };
+
+  if (!n.ready) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg, alignItems: 'center', justifyContent: 'center' }}>
+        <ActivityIndicator color={colors.coral} />
+      </View>
+    );
+  }
+
+  return (
+    <KeyboardAvoidingView
+      style={{ flex: 1, backgroundColor: colors.bg, paddingTop: insets.top }}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+      <View style={{ paddingHorizontal: 20, paddingTop: 10, gap: 12, width: '100%', maxWidth: 610, alignSelf: 'center' }}>
+        <View style={[s.row, { flexWrap: 'wrap' }]}>
+          <Text style={{ color: colors.text, fontSize: 20, fontWeight: '900', letterSpacing: -0.6 }}>
+            Oakawol<Text style={{ color: colors.coral }}> Calorie Tracker</Text>
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={n.user ? 'Connected' : 'Sign in'}
+            onPress={() => { void hapticTabSelect(); router.push('/auth'); }}
+            style={{
+              paddingHorizontal: 15, paddingVertical: 8, borderRadius: 9,
+              backgroundColor: '#8A5A2B', borderWidth: 2, borderColor: '#5B3A1E',
+              shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.3, shadowRadius: 4, elevation: 4,
+              transform: [{ rotate: '-1deg' }],
+            }}
+          >
+            <Text style={{ color: '#FFF8EC', fontSize: 13, fontWeight: '900', letterSpacing: 0.3 }}>{n.user ? 'Connected' : 'Sign in'}</Text>
+          </Pressable>
+        </View>
+        <View style={{ gap: 8 }}>
+          <View style={s.row}>
+            <Text style={[s.eyebrow, { color: colors.muted }]}>A PLAN THAT FITS YOUR LIFE</Text>
+            <Text style={[s.sub, { color: colors.muted, fontWeight: '800' }]}>{step + 1} of 5</Text>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            {TITLES.map((_, index) => (
+              <View key={index} style={{ flex: 1, height: 5, borderRadius: 5, backgroundColor: index <= step ? colors.coral : colors.cardInner }} />
+            ))}
+          </View>
+        </View>
+      </View>
+
+      <RoamingCompanion
+        step={step}
+        focus={companionFocus}
+        name={name}
+        rate={rate}
+        goal={goal}
+        spriteId={avatarId}
+        steps={dailySteps}
+        lastScrollActivityAt={lastScrollActivityAt}
+      />
+
+      <View style={{ flex: 1 }}>
+        <Page onScrollActivity={() => { lastScrollActivityAt.current = Date.now(); }}>
+          <View style={{ width: '100%', maxWidth: 570, alignSelf: 'center', gap: 18 }}>
+            <View style={{ gap: 7 }}>
+              <Text style={[s.title, { fontSize: 31, color: colors.text }]}>{TITLES[step]}</Text>
+              <Text style={[s.sub, { color: colors.muted }]}>{SUBTITLES[step]}</Text>
+            </View>
+
+            <Card style={{ backgroundColor: colors.card, borderColor: colors.line }}>
+              {step === 0 && (
+                <>
+                  <Text style={[s.label, { fontSize: 14, color: colors.text }]}>Choose your vibe</Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 9 }}>
+                    {THEME_OPTIONS.map(theme => {
+                      const active = mode === theme.id;
+                      return (
+                        <Pressable
+                          key={theme.id}
+                          accessibilityRole="radio"
+                          accessibilityLabel={`Theme ${theme.label}`}
+                          accessibilityState={{ checked: active }}
+                          onPress={() => choose(() => { void setMode(theme.id); })}
+                          style={{
+                            flexGrow: 1, flexBasis: '46%', minHeight: 72, borderRadius: 15, padding: 13, gap: 7,
+                            borderWidth: active ? 2.5 : 1.5, borderColor: active ? '#8A5A2B' : colors.line,
+                            backgroundColor: theme.colors.bg,
+                          }}
+                        >
+                          <Stamp active={active} />
+                          <View style={{ flexDirection: 'row', gap: 5 }}>
+                            {[theme.colors.coral, theme.colors.green, theme.colors.yellow].map((dot, index) => (
+                              <View key={index} style={{ width: 11, height: 11, borderRadius: 3, backgroundColor: dot }} />
+                            ))}
+                          </View>
+                          <Text style={{ color: theme.colors.text, fontSize: 13, fontWeight: '900' }}>{theme.label}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  {([
+                    ['lose', 'Lose weight', 'Build a steady and sustainable rhythm.', Sprout],
+                    ['maintain', 'Maintain weight', 'Stay nourished and feel your best.', Heart],
+                    ['gain', 'Gain weight', 'Fuel strength and gradual growth.', TrendingUp],
+                  ] as const).map(([value, title, description, Icon]) => {
+                    const active = goal === value;
+                    return (
+                      <Pressable
+                        key={value}
+                        accessibilityRole="radio"
+                        accessibilityLabel={title}
+                        accessibilityState={{ checked: active }}
+                        onPress={() => choose(() => { setGoal(value); setPaceAcknowledged(false); if (value === 'gain') setRate(0.25); })}
+                        style={{ borderRadius: 16, padding: 17, borderWidth: active ? 2.5 : 1.5, borderColor: active ? '#8A5A2B' : colors.line, backgroundColor: active ? `${colors.coral}14` : colors.cardInner, gap: 8 }}
+                      >
+                        <Stamp active={active} />
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingRight: 34 }}>
+                          <Icon color={active ? colors.coral : colors.muted} size={22} />
+                          <Text style={[s.label, { flex: 1, fontSize: 15, color: colors.text }]}>{title}</Text>
+                        </View>
+                        <Text style={[s.sub, { fontSize: 12, color: colors.muted }]}>{description}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </>
+              )}
+
+              {step === 1 && (goal === 'maintain' ? (
+                <>
+                  <Text style={[s.label, { color: colors.text }]}>Stay in your rhythm.</Text>
+                  <Text style={[s.sub, { color: colors.muted }]}>Your target will match the current weight you enter next. No weekly weight change is planned.</Text>
+                </>
+              ) : (
+                <>
+                  <UnitToggle options={['kg', 'lb']} value={targetUnit} onChange={setTargetUnit} colors={colors} />
+                  {targetUnit === 'kg' ? (
+                    <WheelPicker label="Target weight" value={targetKg} min={30} max={200} unit="kg" onChange={setTargetKg} onFocus={() => setCompanionFocus('target')} colors={colors} />
+                  ) : (
+                    <WheelPicker
+                      label="Target weight"
+                      value={Math.round(targetKg * KG_TO_LB)}
+                      min={66}
+                      max={441}
+                      unit="lb"
+                      onChange={value => setTargetKg(Math.round(value / KG_TO_LB * 10) / 10)}
+                      onFocus={() => setCompanionFocus('target')}
+                      colors={colors}
+                    />
+                  )}
+                  <PaceSlider
+                    goal={goal}
+                    rate={rate}
+                    onRateChange={value => { setCompanionFocus('pace'); setRate(value); setError(''); }}
+                    acknowledged={paceAcknowledged}
+                    onAcknowledgedChange={value => { setPaceAcknowledged(value); setError(''); }}
+                    colors={colors}
+                  />
+                </>
+              ))}
+
+              {step === 2 && (
+                <>
+                  <Field label="Your name" value={name} onChange={value => { setName(value); setCompanionFocus('name'); }} onFocus={() => setCompanionFocus('name')} onBlur={() => setCompanionFocus('none')} />
+                  <WheelPicker label="Age" value={age} min={18} max={100} unit="years" onChange={setAge} onFocus={() => setCompanionFocus('age')} colors={colors} />
+                  <View style={{ gap: 8 }}>
+                    <View style={s.row}>
+                      <Text style={[s.label, { fontSize: 14, color: colors.text }]}>Height</Text>
+                      <UnitToggle options={['cm', 'ft/in']} value={heightUnit} onChange={setHeightUnit} colors={colors} />
+                    </View>
+                    {heightUnit === 'cm' ? (
+                      <WheelPicker label="Height in cm" value={heightCm} min={100} max={250} unit="cm" onChange={setHeightCm} onFocus={() => setCompanionFocus('height')} colors={colors} />
+                    ) : (
+                      <WheelPicker
+                        label="Height in feet and inches"
+                        value={Math.round(heightCm / 2.54)}
+                        min={39}
+                        max={98}
+                        unit="in"
+                        formatValue={value => `${Math.floor(value / 12)}′${value % 12}″`}
+                        onChange={value => setHeightCm(Math.round(value * 2.54))}
+                        onFocus={() => setCompanionFocus('height')}
+                        colors={colors}
+                      />
+                    )}
+                  </View>
+                  <View style={{ gap: 8 }}>
+                    <View style={s.row}>
+                      <Text style={[s.label, { fontSize: 14, color: colors.text }]}>Current weight</Text>
+                      <UnitToggle options={['kg', 'lb']} value={weightUnit} onChange={setWeightUnit} colors={colors} />
+                    </View>
+                    {weightUnit === 'kg' ? (
+                      <WheelPicker label="Current weight" value={weightKg} min={30} max={200} unit="kg" onChange={setWeightKg} onFocus={() => setCompanionFocus('weight')} colors={colors} />
+                    ) : (
+                      <WheelPicker
+                        label="Current weight"
+                        value={Math.round(weightKg * KG_TO_LB)}
+                        min={66}
+                        max={441}
+                        unit="lb"
+                        onChange={value => setWeightKg(Math.round(value / KG_TO_LB * 10) / 10)}
+                        onFocus={() => setCompanionFocus('weight')}
+                        colors={colors}
+                      />
+                    )}
+                  </View>
+                  <Text style={[s.sub, { color: colors.muted, fontSize: 12 }]}>
+                    BMI {bmiValue.toFixed(1)}. {bmiHint}
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    {(['male', 'female'] as const).map(value => {
+                      const active = sex === value;
+                      return (
+                        <Pressable
+                          key={value}
+                          accessibilityRole="radio"
+                          accessibilityLabel={value === 'male' ? 'Male' : 'Female'}
+                          accessibilityState={{ checked: active }}
+                          onPress={() => pickSex(value)}
+                          style={{
+                            flex: 1, minHeight: 92, borderRadius: 18, padding: 16, alignItems: 'center', justifyContent: 'center', gap: 7,
+                            borderWidth: active ? 2.5 : 1.5, borderColor: active ? '#8A5A2B' : colors.line,
+                            backgroundColor: active ? `${colors.coral}16` : colors.cardInner,
+                          }}
+                        >
+                          <Stamp active={active} />
+                          <PixelAvatar spriteId={avatarSpritesForSex(value)[0]!.id} size={46} bare interactive={false} />
+                          <Text style={{ color: colors.text, fontSize: 16, fontWeight: '900' }}>{value === 'male' ? 'Male' : 'Female'}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  <View style={{ gap: 6 }}>
+                    <Text style={[s.label, { fontSize: 14, color: colors.text }]}>Choose your sprite{name.trim() ? `, ${name.trim().split(/\s+/)[0]}` : ''}</Text>
+                    <AvatarCarousel sex={sex} value={avatarId} onChange={id => { setAvatarId(id); setError(''); }} />
+                  </View>
+                </>
+              )}
+
+              {step === 3 && (
+                <>
+                  {ACTIVITIES.map(item => {
+                    const active = activity === item.value;
+                    return (
+                      <Pressable
+                        key={item.value}
+                        accessibilityRole="radio"
+                        accessibilityLabel={item.title}
+                        accessibilityState={{ checked: active }}
+                        onPress={() => pickActivity(item)}
+                        style={{
+                          padding: 14, borderRadius: 16, borderWidth: active ? 2.5 : 1.5,
+                          borderColor: active ? '#8A5A2B' : colors.line,
+                          backgroundColor: active ? `${colors.coral}14` : colors.cardInner,
+                          flexDirection: 'row', alignItems: 'center', gap: 13,
+                        }}
+                      >
+                        <Stamp active={active} />
+                        <View style={{ width: 72, height: 72, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+                          <PixelAvatar spriteId={avatarId} size={64} pose={item.pose} bare interactive={false} />
+                        </View>
+                        <View style={{ flex: 1, gap: 4, paddingRight: 30 }}>
+                          <Text style={[s.label, { fontSize: 15, color: colors.text }]}>{item.title}</Text>
+                          <Text style={[s.sub, { fontSize: 12, color: colors.muted }]}>{item.description}</Text>
+                          <Text style={{ color: colors.coral, fontSize: 11, fontWeight: '900' }}>{item.steps.toLocaleString()} steps a day</Text>
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                  {!!activityHint && <Text style={[s.sub, { color: colors.muted, fontSize: 12 }]}>{activityHint}</Text>}
+                  <View style={{ marginTop: 4, paddingTop: 14, borderTopWidth: 1, borderColor: colors.line }}>
+                    <StepsSlider value={dailySteps} onChange={setDailySteps} colors={colors} />
+                  </View>
+                  <View style={{ gap: 9, padding: 14, borderRadius: 16, borderWidth: 1.5, borderColor: colors.line, backgroundColor: colors.cardInner }}>
+                    <Text style={[s.label, { fontSize: 14, color: colors.text }]}>Apple Health steps</Text>
+                    <Text style={[s.sub, { fontSize: 12, color: colors.muted }]}>
+                      {healthMessage || 'Connect Apple Health so your real steps can fill your day.'}
+                    </Text>
+                    <Button title={healthBusy ? 'Opening Apple Health…' : 'Connect Apple Health'} secondary disabled={healthBusy} onPress={() => { void connectHealth(); }} />
+                  </View>
+                </>
+              )}
+
+              {step === 4 && targets && minBurn && (
+                <>
+                  <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+                    <PixelAvatar spriteId={avatarId} size={58} selected bare interactive={false} />
+                    <View style={{ flex: 1, gap: 3 }}>
+                      <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                        <Flame color={colors.coral} size={20} />
+                        <Text style={[s.label, { color: colors.text }]}>Your daily starting target</Text>
+                      </View>
+                      <Text style={[s.sub, { color: colors.muted, fontSize: 12 }]}>
+                        {name.trim()} · {goal === 'lose' ? 'Lose weight' : goal === 'gain' ? 'Gain weight' : 'Maintain weight'} · {profile.targetWeight} kg target · {dailySteps.toLocaleString()} steps a day
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={{ color: colors.coral, fontSize: 48, fontWeight: '900', letterSpacing: -1.8 }}>
+                    {targets.calories.toLocaleString()}<Text style={[s.sub, { color: colors.muted }]}> kcal</Text>
+                  </Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
+                    {([
+                      ['Protein', `${targets.protein} g`, colors.green],
+                      ['Carbs', `${targets.carbs} g`, colors.blue],
+                      ['Fat', `${targets.fat} g`, colors.yellow],
+                      ['Fiber', `${targets.fiber ?? fiberGoalG(profile)} g`, colors.green],
+                      ['Water', `${((targets.waterMl ?? waterGoalMl(profile)) / 1000).toFixed(1)} L`, colors.blue],
+                    ] as const).map(([label, value, color]) => (
+                      <View key={label} style={{ gap: 5, minWidth: 82 }}>
+                        <Text style={{ color, fontSize: 24, fontWeight: '900' }}>{value}</Text>
+                        <Text style={[s.sub, { color: colors.muted }]}>{label}</Text>
+                      </View>
+                    ))}
+                  </View>
+                  <TdeeBreakdown value={minBurn} />
+                  <Text style={[s.sub, { color: colors.muted, fontSize: 11 }]}>
+                    These are estimates. Your targets can evolve with your logged intake and weight trend.
+                  </Text>
+                </>
+              )}
+            </Card>
+            {!!error && <Text accessibilityRole="alert" style={[s.error, { color: colors.danger }]}>{error}</Text>}
+          </View>
+        </Page>
+      </View>
+
+      <View
+        style={{
+          paddingHorizontal: 20, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 12) + 8,
+          backgroundColor: colors.bg, borderTopWidth: 1, borderColor: colors.line, gap: 9,
+          width: '100%', maxWidth: 610, alignSelf: 'center',
+        }}
+      >
+        <Button
+          title={busy ? 'Saving your plan…' : step === 4 ? 'Start my journey' : 'Continue'}
+          disabled={busy || (step === 4 && !targets)}
+          onPress={() => { if (step === 4) void finish(); else next(); }}
+        />
+        {step > 0 && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Back"
+            disabled={busy}
+            onPress={() => { void hapticTabSelect(); setCompanionFocus('none'); setError(''); setStep(value => value - 1); }}
+            style={{
+              alignSelf: 'center', paddingHorizontal: 22, paddingVertical: 8, borderRadius: 9,
+              backgroundColor: '#8A5A2B', borderWidth: 2, borderColor: '#5B3A1E',
+              shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.28, shadowRadius: 4, elevation: 4,
+              opacity: busy ? 0.5 : 1,
+            }}
+          >
+            <Text style={{ color: '#FFF8EC', fontSize: 13, fontWeight: '900' }}>Back</Text>
+          </Pressable>
+        )}
+      </View>
+    </KeyboardAvoidingView>
+  );
 }

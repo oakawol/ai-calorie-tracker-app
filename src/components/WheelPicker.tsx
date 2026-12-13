@@ -1,13 +1,12 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Pressable, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
-import { Minus, Plus } from 'lucide-react-native';
+import { ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { hapticWheelTick } from '../utils/haptics';
 import { wheelValues } from '../../shared/wheel';
 
-const ITEM_HEIGHT = 38;
+const ITEM_HEIGHT = 40;
 const VISIBLE = 5;
 
-export function WheelPicker({ label, value, min, max, step = 1, unit, onChange, onFocus, colors, fill = false }: {
+export function WheelPicker({ label, value, min, max, step = 1, unit, onChange, onFocus, colors, fill = false, formatValue }: {
   label: string;
   value: number;
   min: number;
@@ -18,15 +17,20 @@ export function WheelPicker({ label, value, min, max, step = 1, unit, onChange, 
   onFocus?: () => void;
   colors: { text: string; muted: string; cardInner: string; line: string; coral: string };
   fill?: boolean;
+  formatValue?: (value: number) => string;
 }) {
   const values = useMemo(() => wheelValues(min, max, step), [max, min, step]);
   const index = Math.max(0, Math.min(values.length - 1, Math.round((value - min) / step)));
   const scrollRef = useRef<ScrollView>(null);
   const lastIndex = useRef(index);
   const dragging = useRef(false);
+  const mounted = useRef(false);
 
   useEffect(() => {
-    if (!dragging.current) scrollRef.current?.scrollTo({ y: index * ITEM_HEIGHT, animated: false });
+    if (!dragging.current) {
+      scrollRef.current?.scrollTo({ y: index * ITEM_HEIGHT, animated: mounted.current });
+    }
+    mounted.current = true;
     lastIndex.current = index;
   }, [index]);
 
@@ -37,9 +41,11 @@ export function WheelPicker({ label, value, min, max, step = 1, unit, onChange, 
     onChange(values[clamped] ?? min);
     if (haptic) void hapticWheelTick();
   };
+
   const fromScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     chooseIndex(Math.round(event.nativeEvent.contentOffset.y / ITEM_HEIGHT));
   };
+
   const nudge = (direction: 1 | -1) => {
     onFocus?.();
     const next = Math.max(0, Math.min(values.length - 1, lastIndex.current + direction));
@@ -47,47 +53,58 @@ export function WheelPicker({ label, value, min, max, step = 1, unit, onChange, 
     scrollRef.current?.scrollTo({ y: next * ITEM_HEIGHT, animated: true });
   };
 
-  return <View style={{ flex: fill ? 1 : undefined, alignSelf: 'stretch', gap: 8, minWidth: 132 }}>
-    <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '700' }}>{label}</Text>
-    <View
-      accessible
-      accessibilityRole="adjustable"
-      accessibilityLabel={`${label} picker`}
-      accessibilityHint="Scroll the wheel or use plus and minus buttons"
-      accessibilityValue={{ min, max, now: value, text: `${value} ${unit}` }}
-      accessibilityActions={[{ name: 'increment', label: `Increase ${label}` }, { name: 'decrement', label: `Decrease ${label}` }]}
-      onAccessibilityAction={event => nudge(event.nativeEvent.actionName === 'increment' ? 1 : -1)}
-      style={{ height: ITEM_HEIGHT * VISIBLE, borderRadius: 18, overflow: 'hidden', backgroundColor: colors.cardInner, borderWidth: 1, borderColor: colors.line }}
-    >
-      <View pointerEvents="none" style={{ position: 'absolute', left: 8, right: 8, top: ITEM_HEIGHT * 2, height: ITEM_HEIGHT, borderRadius: 11, borderWidth: 1, borderColor: colors.coral, backgroundColor: `${colors.coral}18`, zIndex: 2 }} />
-      <ScrollView
-        ref={scrollRef}
-        nestedScrollEnabled
-        showsVerticalScrollIndicator={false}
-        snapToInterval={ITEM_HEIGHT}
-        decelerationRate="fast"
-        contentContainerStyle={{ paddingVertical: ITEM_HEIGHT * 2 }}
-        onScrollBeginDrag={() => { dragging.current = true; onFocus?.(); }}
-        onScrollEndDrag={() => { dragging.current = false; }}
-        onMomentumScrollEnd={event => { dragging.current = false; fromScroll(event); }}
-        onScroll={fromScroll}
-        scrollEventThrottle={16}
+  const display = (item: number) => formatValue ? formatValue(item) : `${item}`;
+
+  return (
+    <View style={{ flex: fill ? 1 : undefined, alignSelf: 'stretch', gap: 8, minWidth: 132 }}>
+      <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '800', letterSpacing: 0.4 }}>{label}</Text>
+      <View
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel={`${label} picker`}
+        accessibilityHint="Scroll the wheel to choose a value"
+        accessibilityValue={{ min, max, now: value, text: `${display(value)} ${unit}` }}
+        accessibilityActions={[{ name: 'increment', label: `Increase ${label}` }, { name: 'decrement', label: `Decrease ${label}` }]}
+        onAccessibilityAction={event => nudge(event.nativeEvent.actionName === 'increment' ? 1 : -1)}
+        style={{ height: ITEM_HEIGHT * VISIBLE, borderRadius: 18, overflow: 'hidden', backgroundColor: colors.cardInner, borderWidth: 1.5, borderColor: colors.line }}
       >
-        {values.map((item, itemIndex) => {
-          const distance = Math.abs(itemIndex - index);
-          return <View key={item} style={{ height: ITEM_HEIGHT, alignItems: 'center', justifyContent: 'center', transform: [{ scale: distance === 0 ? 1.08 : distance === 1 ? 0.94 : 0.84 }] }}>
-            <Text style={{ color: distance === 0 ? colors.text : colors.muted, opacity: distance === 0 ? 1 : distance === 1 ? 0.62 : 0.3, fontSize: distance === 0 ? 23 : 18, fontWeight: distance === 0 ? '800' : '600' }}>
-              {item}<Text style={{ fontSize: 12, color: colors.muted }}> {unit}</Text>
-            </Text>
-          </View>;
-        })}
-      </ScrollView>
-      <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 42, backgroundColor: `${colors.cardInner}CC` }} />
-      <View pointerEvents="none" style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 42, backgroundColor: `${colors.cardInner}CC` }} />
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute', left: 7, right: 7, top: ITEM_HEIGHT * 2, height: ITEM_HEIGHT,
+            borderRadius: 12, borderWidth: 2.5, borderColor: '#8A5A2B',
+            backgroundColor: 'rgba(245, 184, 65, 0.18)', zIndex: 2,
+            shadowColor: '#F5B841', shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.75, shadowRadius: 9, elevation: 5,
+          }}
+        />
+        <ScrollView
+          ref={scrollRef}
+          nestedScrollEnabled
+          showsVerticalScrollIndicator={false}
+          snapToInterval={ITEM_HEIGHT}
+          decelerationRate="fast"
+          contentContainerStyle={{ paddingVertical: ITEM_HEIGHT * 2 }}
+          onScrollBeginDrag={() => { dragging.current = true; onFocus?.(); }}
+          onScrollEndDrag={event => { dragging.current = false; fromScroll(event); }}
+          onMomentumScrollEnd={event => { dragging.current = false; fromScroll(event); }}
+          onScroll={fromScroll}
+          scrollEventThrottle={16}
+        >
+          {values.map((item, itemIndex) => {
+            const distance = Math.abs(itemIndex - index);
+            return (
+              <View key={`${item}-${itemIndex}`} style={{ height: ITEM_HEIGHT, alignItems: 'center', justifyContent: 'center', transform: [{ scale: distance === 0 ? 1.08 : distance === 1 ? 0.94 : 0.84 }] }}>
+                <Text style={{ color: distance === 0 ? colors.text : colors.muted, opacity: distance === 0 ? 1 : distance === 1 ? 0.62 : 0.3, fontSize: distance === 0 ? 23 : 18, fontWeight: distance === 0 ? '900' : '600' }}>
+                  {display(item)}
+                  {!formatValue && <Text style={{ fontSize: 12, color: colors.muted }}> {unit}</Text>}
+                </Text>
+              </View>
+            );
+          })}
+        </ScrollView>
+        <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 34, backgroundColor: `${colors.cardInner}B8` }} />
+        <View pointerEvents="none" style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 34, backgroundColor: `${colors.cardInner}B8` }} />
+      </View>
     </View>
-    <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 10 }}>
-      <Pressable accessibilityRole="button" accessibilityLabel={`Decrease ${label}`} onPress={() => nudge(-1)} style={{ width: 38, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cardInner, borderWidth: 1, borderColor: colors.line }}><Minus color={colors.text} size={17} /></Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel={`Increase ${label}`} onPress={() => nudge(1)} style={{ width: 38, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cardInner, borderWidth: 1, borderColor: colors.line }}><Plus color={colors.text} size={17} /></Pressable>
-    </View>
-  </View>;
+  );
 }

@@ -1,8 +1,22 @@
-import React, { useRef, useState } from 'react';
-import { PanResponder, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { PanResponder, Pressable, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
 import { STEPS_MAX, STEPS_MIN, STEPS_STEP, snapSteps, stepsDifficulty } from '../../shared/steps';
-import { hapticRingTick, hapticTabSelect } from '../utils/haptics';
+import { hapticDelete, hapticGoalCelebration, hapticTabSelect, hapticWheelTick } from '../utils/haptics';
 import { s } from '../../client/ui';
+
+const CHIPS = [
+  { label: 'Easy', range: '4k to 6k', target: 5000, color: '#22C55E' },
+  { label: 'Moderate', range: '6.5k to 9k', target: 8000, color: '#84CC16' },
+  { label: 'Hard', range: '9.5k to 12k', target: 11000, color: '#F59E0B' },
+  { label: 'Very hard', range: '12.5k to 16k', target: 14000, color: '#EF4444' },
+] as const;
+
+function stepsColor(value: number): string {
+  if (value <= 6000) return '#22C55E';
+  if (value <= 9000) return '#84CC16';
+  if (value <= 12000) return '#F59E0B';
+  return '#EF4444';
+}
 
 export function StepsSlider({ value, onChange, colors }: {
   value: number;
@@ -10,20 +24,57 @@ export function StepsSlider({ value, onChange, colors }: {
   colors: { text: string; muted: string; cardInner: string; line: string; coral: string; green: string; yellow: string; danger: string };
 }) {
   const [width, setWidth] = useState(0);
+  const [display, setDisplay] = useState(value);
   const valueRef = useRef(value);
   valueRef.current = value;
+  const displayRef = useRef(value);
+  const animation = useRef<ReturnType<typeof setInterval> | null>(null);
+  const roll = useRef<ReturnType<typeof setInterval> | null>(null);
   const label = stepsDifficulty(value);
-  const color = label === 'Very hard' ? colors.danger : label === 'Hard' ? colors.yellow : colors.green;
+  const color = stepsColor(value);
   const fraction = (value - STEPS_MIN) / (STEPS_MAX - STEPS_MIN);
+
+  useEffect(() => {
+    if (roll.current) clearInterval(roll.current);
+    const start = displayRef.current;
+    const startedAt = Date.now();
+    roll.current = setInterval(() => {
+      const progress = Math.min(1, (Date.now() - startedAt) / 260);
+      const next = Math.round(start + (value - start) * progress);
+      displayRef.current = next;
+      setDisplay(next);
+      if (progress >= 1 && roll.current) {
+        clearInterval(roll.current);
+        roll.current = null;
+      }
+    }, 16);
+    return () => {
+      if (roll.current) clearInterval(roll.current);
+    };
+  }, [value]);
+
+  useEffect(() => () => {
+    if (animation.current) clearInterval(animation.current);
+  }, []);
+
+  const applyValue = (next: number) => {
+    const snapped = snapSteps(next);
+    if (snapped === valueRef.current) return;
+    const crossedVeryHard = valueRef.current < 12500 && snapped >= 12500;
+    valueRef.current = snapped;
+    onChange(snapped);
+    if (crossedVeryHard) void hapticDelete();
+    else void hapticWheelTick();
+  };
+
   const setFromX = (x: number) => {
     if (!width) return;
-    const next = snapSteps(STEPS_MIN + Math.min(1, Math.max(0, x / width)) * (STEPS_MAX - STEPS_MIN));
-    if (next === valueRef.current) return;
-    valueRef.current = next;
-    onChange(next);
-    void hapticRingTick();
+    if (animation.current) clearInterval(animation.current);
+    applyValue(STEPS_MIN + Math.min(1, Math.max(0, x / width)) * (STEPS_MAX - STEPS_MIN));
   };
+
   const setFromEvent = (event: GestureResponderEvent) => setFromX(event.nativeEvent.locationX);
+
   const pan = PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
@@ -33,47 +84,70 @@ export function StepsSlider({ value, onChange, colors }: {
     onPanResponderTerminate: () => { void hapticTabSelect(); },
     onPanResponderTerminationRequest: () => false,
   });
-  const adjust = (direction: 1 | -1) => {
-    const next = snapSteps(valueRef.current + direction * STEPS_STEP);
-    if (next === valueRef.current) return;
-    valueRef.current = next;
-    onChange(next);
-    void hapticRingTick();
+
+  const animateTo = (target: number) => {
+    if (animation.current) clearInterval(animation.current);
+    void hapticGoalCelebration();
+    const start = valueRef.current;
+    const startedAt = Date.now();
+    animation.current = setInterval(() => {
+      const progress = Math.min(1, (Date.now() - startedAt) / 420);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      applyValue(start + (target - start) * eased);
+      if (progress >= 1 && animation.current) {
+        clearInterval(animation.current);
+        animation.current = null;
+        if (target >= 12500) void hapticDelete();
+      }
+    }, 16);
   };
-  return <View style={{ gap: 12 }}>
-    <View style={s.row}>
-      <Text style={[s.label, { fontSize: 14, color: colors.text }]}>Daily step goal</Text>
-      <View style={{ alignItems: 'flex-end', gap: 2 }}>
-        <Text style={{ color, fontSize: 22, fontWeight: '800' }}>{value.toLocaleString()} steps</Text>
-        <Text style={{ color: colors.muted, fontSize: 11, fontWeight: '700', letterSpacing: 0.8 }}>{label.toUpperCase()}</Text>
+
+  const adjust = (direction: 1 | -1) => applyValue(valueRef.current + direction * STEPS_STEP);
+
+  return (
+    <View style={{ gap: 12 }}>
+      <View style={s.row}>
+        <Text style={[s.label, { fontSize: 14, color: colors.text }]}>Daily step goal</Text>
+        <View style={{ alignItems: 'flex-end', gap: 2 }}>
+          <Text style={{ color, fontSize: 22, fontWeight: '900' }}>{display.toLocaleString()} steps</Text>
+          <Text style={{ color, fontSize: 11, fontWeight: '900', letterSpacing: 0.8 }}>{label.toUpperCase()}</Text>
+        </View>
+      </View>
+      <View
+        {...pan.panHandlers}
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel="Daily step goal slider"
+        accessibilityHint="Swipe to change your daily step goal"
+        accessibilityValue={{ min: STEPS_MIN, max: STEPS_MAX, now: value, text: `${value} steps per day` }}
+        accessibilityActions={[{ name: 'increment', label: 'Increase daily steps' }, { name: 'decrement', label: 'Decrease daily steps' }]}
+        onAccessibilityAction={event => adjust(event.nativeEvent.actionName === 'increment' ? 1 : -1)}
+        onLayout={(event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width)}
+        style={{ height: 48, justifyContent: 'center' }}
+      >
+        <View pointerEvents="none" style={{ height: 12, borderRadius: 999, backgroundColor: colors.cardInner, borderWidth: 1.5, borderColor: colors.line, overflow: 'hidden' }}>
+          <View style={{ width: `${fraction * 100}%`, height: '100%', borderRadius: 999, backgroundColor: color }} />
+        </View>
+        <View pointerEvents="none" style={{ position: 'absolute', left: `${fraction * 100}%`, marginLeft: -17, width: 34, height: 34, borderRadius: 17, backgroundColor: color, borderWidth: 4, borderColor: '#FFF8EC', shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.35, shadowRadius: 6, elevation: 6 }} />
+      </View>
+      <View style={{ flexDirection: 'row', gap: 6 }}>
+        {CHIPS.map(chip => {
+          const active = label === chip.label;
+          return (
+            <Pressable
+              key={chip.label}
+              accessibilityRole="radio"
+              accessibilityLabel={`${chip.label} step goal`}
+              accessibilityState={{ checked: active }}
+              onPress={() => animateTo(chip.target)}
+              style={{ flex: 1, alignItems: 'center', gap: 2, paddingVertical: 9, paddingHorizontal: 2, borderRadius: 12, borderWidth: active ? 2 : 1, borderColor: active ? chip.color : colors.line, backgroundColor: active ? `${chip.color}26` : colors.cardInner }}
+            >
+              <Text style={{ color: active ? chip.color : colors.muted, fontSize: 11, fontWeight: '900', textAlign: 'center' }}>{chip.label}</Text>
+              <Text style={{ color: colors.muted, fontSize: 9, fontWeight: '700', textAlign: 'center' }}>{chip.range}</Text>
+            </Pressable>
+          );
+        })}
       </View>
     </View>
-    <View
-      {...pan.panHandlers}
-      accessible
-      accessibilityRole="adjustable"
-      accessibilityLabel="Daily step goal slider"
-      accessibilityHint="Swipe up or down to change your daily step goal. Haptic ticks mark each five hundred steps."
-      accessibilityValue={{ min: STEPS_MIN, max: STEPS_MAX, now: value, text: `${value} steps per day` }}
-      accessibilityActions={[{ name: 'increment', label: 'Increase daily steps' }, { name: 'decrement', label: 'Decrease daily steps' }]}
-      onAccessibilityAction={event => adjust(event.nativeEvent.actionName === 'increment' ? 1 : -1)}
-      onLayout={(event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width)}
-      style={{ height: 48, justifyContent: 'center' }}
-    >
-      <View pointerEvents="none" style={{ height: 10, borderRadius: 999, backgroundColor: colors.cardInner, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }}>
-        <View style={{ width: `${fraction * 100}%`, height: '100%', borderRadius: 999, backgroundColor: color }} />
-      </View>
-      {[6000, 9000, 12000].map(tick => <View key={tick} pointerEvents="none" style={{ position: 'absolute', left: `${((tick - STEPS_MIN) / (STEPS_MAX - STEPS_MIN)) * 100}%`, marginLeft: -1, width: 2, height: 16, borderRadius: 2, backgroundColor: colors.muted, opacity: 0.75 }} />)}
-      <View pointerEvents="none" style={{ position: 'absolute', left: `${fraction * 100}%`, marginLeft: -17, width: 34, height: 34, borderRadius: 17, backgroundColor: color, borderWidth: 4, borderColor: colors.text, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.35, shadowRadius: 6, elevation: 6 }} />
-    </View>
-    <View style={{ flexDirection: 'row', gap: 6 }}>
-      {([['Easy', '4k–6k', colors.green], ['Moderate', '6.5k–9k', colors.green], ['Hard', '9.5k–12k', colors.yellow], ['Very hard', '12.5k–16k', colors.danger]] as const).map(([name, range, itemColor]) => {
-        const active = label === name;
-        return <View key={name} style={{ flex: 1, alignItems: 'center', gap: 2, paddingVertical: 8, paddingHorizontal: 2, borderRadius: 11, borderWidth: 1, borderColor: active ? itemColor : colors.line, backgroundColor: active ? `${itemColor}22` : colors.cardInner }}>
-          <Text style={{ color: active ? itemColor : colors.muted, fontSize: 11, fontWeight: '800', textAlign: 'center' }}>{name}</Text>
-          <Text style={{ color: colors.muted, fontSize: 9, fontWeight: '600', textAlign: 'center' }}>{range}</Text>
-        </View>;
-      })}
-    </View>
-  </View>;
+  );
 }
