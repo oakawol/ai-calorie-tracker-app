@@ -1,8 +1,8 @@
-import React from 'react';
-import { Modal, Pressable, Share, Text, View } from 'react-native';
-import { Flame, Share2, X } from 'lucide-react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Modal, Pressable, Share, Text, View } from 'react-native';
+import { ChevronLeft, ChevronRight, Flame, Share2, X } from 'lucide-react-native';
 import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
-import { C, Card, s } from './ui';
+import { C, s } from './ui';
 
 interface WeeklyWrappedModalProps {
   visible: boolean;
@@ -11,101 +11,75 @@ interface WeeklyWrappedModalProps {
   avgProteinG: number;
   mealsLogged: number;
   weightDeltaKg: number;
+  topFood?: string;
+  avgCalories?: number;
+  loggedDays?: number;
 }
 
-export default function WeeklyWrappedModal({
-  visible,
-  onClose,
-  streakDays,
-  avgProteinG,
-  mealsLogged,
-  weightDeltaKg,
-}: WeeklyWrappedModalProps) {
-  const deltaLabel =
-    weightDeltaKg === 0
-      ? '0.0 kg'
-      : `${weightDeltaKg > 0 ? '+' : ''}${weightDeltaKg.toFixed(1)} kg`;
-
-  const handleShare = async () => {
-    void hapticGoalCelebration();
-    await Share.share({
-      message: `🔥 ${streakDays}-day Oakawol Calorie Tracker streak! Logged ${mealsLogged} meals this week, averaging ${Math.round(avgProteinG)}g protein/day (${deltaLabel} weight trend).`,
+export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
+  const { visible, onClose, streakDays, avgProteinG, mealsLogged, weightDeltaKg } = props;
+  const [slide, setSlide] = useState(0);
+  const fade = useRef(new Animated.Value(1)).current;
+  const deltaLabel = weightDeltaKg === 0 ? '0.0 kg' : `${weightDeltaKg > 0 ? '+' : ''}${weightDeltaKg.toFixed(1)} kg`;
+  const personality = avgProteinG >= 100 ? 'Protein Powerhouse' : streakDays >= 5 ? 'Streak Keeper' : mealsLogged >= 14 ? 'Steady Logger' : 'Gentle Starter';
+  const slides = [
+    { eyebrow: 'OAKAWOL WEEKLY WRAPPED', title: 'Your week, in balance.', big: `${mealsLogged}`, unit: 'meals logged', note: props.loggedDays ? `Across ${props.loggedDays} nourished days. Every log taught your plan something.` : 'Every log taught your plan something.', color: C.coral },
+    { eyebrow: 'YOUR TOP FOOD', title: props.topFood || 'A fresh plate', big: props.topFood || '—', unit: 'most loved this week', note: 'Your comfort pick. Balance loves a favourite it can plan around.', color: C.green },
+    { eyebrow: 'PROTEIN STORY', title: 'Stronger, one meal at a time.', big: `${Math.round(avgProteinG)} g`, unit: 'average protein a day', note: props.avgCalories ? `Around ${Math.round(props.avgCalories).toLocaleString()} kcal a day on logged days.` : 'Protein first keeps hunger calmer.', color: C.blue },
+    { eyebrow: 'STREAK AND TREND', title: 'Small steps, real progress.', big: `${streakDays} days`, unit: 'current streak', note: `Weight trend ${deltaLabel}. The trend matters more than one morning.`, color: C.yellow },
+    { eyebrow: 'YOUR WEEKLY PERSONALITY', title: personality, big: personality, unit: 'this week you were', note: 'Share your week, then let next week surprise you.', color: C.coral },
+  ];
+  useEffect(() => { if (visible) setSlide(0); }, [visible]);
+  const go = (next: number) => {
+    const target = Math.max(0, Math.min(slides.length - 1, next));
+    if (target === slide) return;
+    void hapticTabSelect();
+    Animated.timing(fade, { toValue: 0, duration: 120, useNativeDriver: true }).start(() => {
+      setSlide(target);
+      Animated.timing(fade, { toValue: 1, duration: 220, useNativeDriver: true }).start();
     });
   };
-
-  return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View
-        style={{
-          flex: 1,
-          backgroundColor: 'rgba(0,0,0,0.78)',
-          justifyContent: 'center',
-          padding: 20,
-        }}
-      >
-        <Card style={{ borderColor: C.coral, gap: 16 }}>
-          <View style={[s.row, { justifyContent: 'space-between', alignItems: 'center' }]}>
-            <Text style={{ color: C.coral, fontSize: 12, fontWeight: '700', letterSpacing: 1.2 }}>
-              WEEKLY WRAPPED
-            </Text>
-            <Pressable
-              accessibilityLabel="Close Weekly Wrapped"
-              onPress={() => {
-                void hapticTabSelect();
-                onClose();
-              }}
-            >
-              <X color={C.muted} size={20} />
-            </Pressable>
+  const current = slides[slide]!;
+  const share = async () => {
+    void hapticGoalCelebration();
+    await Share.share({ message: `My Oakawol Weekly Wrapped: ${personality}. ${mealsLogged} meals, ${Math.round(avgProteinG)} g protein a day, ${streakDays} day streak${props.topFood ? `, top food ${props.topFood}` : ''}.` });
+  };
+  return <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.82)', justifyContent: 'center', padding: 18 }}>
+      <View style={{ backgroundColor: C.card, borderColor: current.color, borderWidth: 2, borderRadius: 28, padding: 24, gap: 18, minHeight: 520 }}>
+        <View style={{ flexDirection: 'row', gap: 6 }}>
+          {slides.map((item, i) => <View key={item.eyebrow} style={{ flex: 1, height: 5, borderRadius: 999, backgroundColor: i <= slide ? current.color : C.cardInner }} />)}
+        </View>
+        <View style={s.row}>
+          <Text style={{ color: current.color, fontSize: 11, fontWeight: '800', letterSpacing: 1.4 }}>{current.eyebrow}</Text>
+          <Pressable accessibilityLabel="Close Weekly Wrapped" onPress={onClose}><X color={C.muted} size={21} /></Pressable>
+        </View>
+        <Animated.View style={{ opacity: fade, flex: 1, gap: 16, justifyContent: 'center' }}>
+          <Flame color={current.color} size={34} />
+          <Text style={{ color: C.text, fontSize: 30, lineHeight: 37, fontWeight: '800' }}>{current.title}</Text>
+          <View style={{ gap: 3 }}>
+            <Text style={{ color: current.color, fontSize: current.big.length > 14 ? 34 : 54, lineHeight: current.big.length > 14 ? 40 : 60, fontWeight: '800' }}>{current.big}</Text>
+            <Text style={[s.sub, { fontSize: 14 }]}>{current.unit}</Text>
           </View>
-
-          <Text style={{ color: C.text, fontSize: 24, fontWeight: '700' }}>
-            Your week, in balance.
-          </Text>
-
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-            <View style={{ flex: 1, minWidth: 120, backgroundColor: C.cardInner, padding: 14, borderRadius: 14, gap: 4 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Flame color={C.coral} size={16} />
-                <Text style={s.sub}>Streak</Text>
-              </View>
-              <Text style={{ color: C.text, fontSize: 22, fontWeight: '700' }}>{streakDays} days</Text>
-            </View>
-
-            <View style={{ flex: 1, minWidth: 120, backgroundColor: C.cardInner, padding: 14, borderRadius: 14, gap: 4 }}>
-              <Text style={s.sub}>Avg Protein</Text>
-              <Text style={{ color: C.green, fontSize: 22, fontWeight: '700' }}>{Math.round(avgProteinG)} g</Text>
-            </View>
-
-            <View style={{ flex: 1, minWidth: 120, backgroundColor: C.cardInner, padding: 14, borderRadius: 14, gap: 4 }}>
-              <Text style={s.sub}>Meals Logged</Text>
-              <Text style={{ color: C.blue, fontSize: 22, fontWeight: '700' }}>{mealsLogged}</Text>
-            </View>
-
-            <View style={{ flex: 1, minWidth: 120, backgroundColor: C.cardInner, padding: 14, borderRadius: 14, gap: 4 }}>
-              <Text style={s.sub}>Weight Trend</Text>
-              <Text style={{ color: C.yellow, fontSize: 22, fontWeight: '700' }}>{deltaLabel}</Text>
-            </View>
-          </View>
-
-          <Pressable
-            accessibilityLabel="Share Weekly Wrapped"
-            onPress={() => void handleShare()}
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              backgroundColor: C.coral,
-              paddingVertical: 14,
-              borderRadius: 14,
-            }}
-          >
-            <Share2 color={C.onAccent} size={18} />
-            <Text style={{ color: C.onAccent, fontWeight: '700', fontSize: 15 }}>Share Summary</Text>
+          <Text style={[s.sub, { fontSize: 15, lineHeight: 23 }]}>{current.note}</Text>
+        </Animated.View>
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <Pressable accessibilityLabel="Previous Wrapped slide" disabled={slide === 0} onPress={() => go(slide - 1)}
+            style={{ width: 52, height: 52, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, opacity: slide === 0 ? 0.4 : 1 }}>
+            <ChevronLeft color={C.text} size={24} />
           </Pressable>
-        </Card>
+          {slide < slides.length - 1
+            ? <Pressable accessibilityLabel="Next Wrapped slide" onPress={() => go(slide + 1)}
+                style={{ flex: 1, height: 52, borderRadius: 999, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: current.color }}>
+                <Text style={{ color: C.onAccent, fontWeight: '800', fontSize: 15 }}>Next</Text><ChevronRight color={C.onAccent} size={20} />
+              </Pressable>
+            : <Pressable accessibilityLabel="Share Weekly Wrapped" onPress={() => void share()}
+                style={{ flex: 1, height: 52, borderRadius: 999, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: current.color }}>
+                <Share2 color={C.onAccent} size={18} /><Text style={{ color: C.onAccent, fontWeight: '800', fontSize: 15 }}>Share Summary</Text>
+              </Pressable>}
+        </View>
+        <Text style={[s.sub, { textAlign: 'center', fontSize: 11 }]}>{slide + 1} of {slides.length} · Tap Next to keep unwrapping</Text>
       </View>
-    </Modal>
-  );
+    </View>
+  </Modal>;
 }
