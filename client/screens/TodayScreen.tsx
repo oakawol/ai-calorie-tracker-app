@@ -5,6 +5,7 @@ import ReshapeBuddy, { type BuddyMood } from '../ReshapeBuddy';
 import PixelAvatar from '../PixelAvatar';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 import BalanceBoard from '../BalanceBoard';
+import FloatingAdd from '../FloatingAdd';
 import FoodSprite from '../FoodSprite';
 import PrivateMealPhoto from '../PrivateMealPhoto';
 import CompanionChatModal from '../CompanionChatModal';
@@ -36,7 +37,7 @@ export default function TodayScreen(){
  const activeCalorieGoal=applyFestiveCalorieBoost(n.goals.calories, Boolean(festival?.isFeastDay && festiveMode));
  const buddyMood:BuddyMood=festival?'festive':entries.length===0?'sleepy':total.protein>=n.goals.protein?'flexing':'happy';
  const select=(date:string)=>{void hapticRingTick();n.setSelectedDate(date)};
- return <Page><Heading eyebrow="MAKE EVERY BITE COUNT" title="Your day, in balance." subtitle="A little awareness. A healthier you." action={<Button title="＋  Log food" onPress={()=>router.push('/log')}/>}/>
+ return <><Page><Heading eyebrow="MAKE EVERY BITE COUNT" title="Your day, in balance." subtitle="A little awareness. A healthier you." action={<Button title="＋  Log food" onPress={()=>router.push('/log')}/>}/>
  <Card><Text style={s.eyebrow}>TODAY’S LITTLE BOOST</Text><Text style={{color:C.text,fontSize:17,lineHeight:25,fontWeight:'600'}}>“{dailyQuote(today)}”</Text><Text style={s.sub}>A new quote every day.</Text></Card>
  <FestiveBanner selectedDate={n.selectedDate} festiveMode={festiveMode} onToggleFestiveMode={()=>setFestiveMode(v=>!v)}/>
  <ReshapeBuddy mood={buddyMood} streak={n.streak.current} spriteId={spriteId} onPress={()=>setChatOpen(true)}/>
@@ -49,6 +50,6 @@ export default function TodayScreen(){
  {(['breakfast','lunch','dinner','snack'] as MealType[]).map(meal=>{const foods=entries.filter(f=>f.meal===meal),label=meal==='snack'?'Snacks':meal.charAt(0).toUpperCase()+meal.slice(1);return <Card key={meal}><View style={s.row}><Text style={s.label}>{label} · {sumMacros(foods).calories} kcal</Text><Pressable accessibilityLabel={'Add '+label} onPress={()=>router.push({pathname:'/log',params:{meal}})}><Plus color={C.coral}/></Pressable></View>{foods.map(food=>{const remove=()=>void n.deleteFood(food.id).catch(()=>{});const row=<View style={s.row}>{food.photoId||food.image?<PrivateMealPhoto food={food} size={46}/>:<FoodSprite name={food.name} size={44}/>}<View style={{flex:1,gap:5}}><Text style={s.label}>{food.name}</Text><Text style={s.sub}>{food.serving} · P {food.macros.protein} · C {food.macros.carbs} · F {food.macros.fat}</Text></View><Text style={s.sub}>{food.macros.calories} kcal</Text><Pressable accessibilityLabel={'Delete '+food.name} onPress={remove}><Trash2 size={17} color={C.muted}/></Pressable></View>;return Platform.OS==='web'?<View key={food.id}>{row}</View>:<Swipeable key={food.id} renderRightActions={()=><Button title={'Delete '+food.name} onPress={remove}/>}>{row}</Swipeable>})}{!foods.length&&<Text style={s.sub}>Add your {label.toLowerCase()} to start logging.</Text>}</Card>})}
  <Card><Text style={s.label}>A little perspective</Text><Text style={s.sub}>Suggested remaining: {remaining.calories} kcal · P {remaining.protein} g · C {remaining.carbs} g · F {remaining.fat} g. Protein comes first within your remaining calorie budget.</Text><Text style={{color:C.green}}>{week.loggedDays} days nourished this week</Text></Card>
  <CompanionChatModal visible={chatOpen} onClose={()=>setChatOpen(false)} seed={n.user?.id??n.profile.displayName} spriteId={spriteId} context={{remainingCalories:activeCalorieGoal-total.calories,remainingProtein:n.goals.protein-total.protein,streak:n.streak.current,mealsCount:entries.length}}/>
- </Page>;
+ </Page><FloatingAdd/></>;
 }
 

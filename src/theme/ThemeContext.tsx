@@ -27,12 +27,12 @@ export interface ThemeOption {
 }
 
 export const STARDEW_DARK_PALETTE: AppPalette = {
-  bg: '#141118',
-  card: 'rgba(31, 26, 36, 0.90)',
-  cardInner: '#282130',
+  bg: '#1B1220',
+  card: 'rgba(43, 30, 43, 0.96)',
+  cardInner: '#37263A',
   line: 'rgba(245, 184, 65, 0.22)',
   text: '#FFF8EC',
-  muted: '#B8A89A',
+  muted: '#D8C3B0',
   coral: '#F5B841',
   green: '#6EE7B7',
   blue: '#7DD3FC',
@@ -43,11 +43,11 @@ export const STARDEW_DARK_PALETTE: AppPalette = {
 
 export const PURE_DARK_PALETTE: AppPalette = {
   bg: '#000000',
-  card: 'rgba(18, 18, 22, 0.88)',
-  cardInner: '#0C0C10',
+  card: 'rgba(16, 16, 20, 0.97)',
+  cardInner: '#1C1C22',
   line: 'rgba(255,255,255,0.11)',
   text: '#F6F5F8',
-  muted: '#90909E',
+  muted: '#B4B4C2',
   coral: '#FF6B4A',
   green: '#4ADE80',
   blue: '#60A5FA',
@@ -72,12 +72,12 @@ export const LIGHT_PALETTE: AppPalette = {
 };
 
 export const MATCHA_FOREST_PALETTE: AppPalette = {
-  bg: '#0C1612',
-  card: 'rgba(20, 35, 29, 0.88)',
-  cardInner: '#111F19',
+  bg: '#0A1F16',
+  card: 'rgba(18, 42, 31, 0.96)',
+  cardInner: '#173527',
   line: 'rgba(74, 222, 128, 0.18)',
   text: '#ECFDF5',
-  muted: '#86A898',
+  muted: '#A9CCB6',
   coral: '#4ADE80',
   green: '#34D399',
   blue: '#38BDF8',
@@ -89,29 +89,29 @@ export const MATCHA_FOREST_PALETTE: AppPalette = {
 export const THEME_OPTIONS: ThemeOption[] = [
   {
     id: 'stardew_dark',
-    label: '🌾 Stardew Dark',
-    subtitle: 'Cozy pixel-warm berry & gold',
+    label: '🌾 Stardew Night',
+    subtitle: 'Berry wood, warm gold and farmhouse dusk',
     isDark: true,
     colors: STARDEW_DARK_PALETTE,
   },
   {
     id: 'pure_dark',
-    label: '🖤 Pure OLED',
-    subtitle: 'Sleek black Liquid Glass',
+    label: '🌙 Midnight Farm',
+    subtitle: 'True black OLED with harvest coral',
     isDark: true,
     colors: PURE_DARK_PALETTE,
   },
   {
     id: 'light',
-    label: '☀️ Cozy White',
-    subtitle: 'Warm parchment daylight',
+    label: '☀️ Parchment Day',
+    subtitle: 'Cream paper, clay red and leaf green',
     isDark: false,
     colors: LIGHT_PALETTE,
   },
   {
     id: 'matcha_forest',
     label: '🍵 Matcha Forest',
-    subtitle: 'Calm sage & emerald',
+    subtitle: 'Deep forest, matcha and morning dew',
     isDark: true,
     colors: MATCHA_FOREST_PALETTE,
   },

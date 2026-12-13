@@ -96,8 +96,8 @@ export function Card({ children, style }: { children: React.ReactNode; style?: V
         {
           backgroundColor: colors.card,
           borderColor: colors.line,
-          borderWidth: mode === 'stardew_dark' ? 1.5 : 1,
-          borderRadius: mode === 'stardew_dark' ? 18 : 24,
+          borderWidth: mode === 'stardew_dark' || mode === 'matcha_forest' ? 2 : mode === 'light' ? 1.5 : 1,
+          borderRadius: mode === 'stardew_dark' ? 16 : mode === 'matcha_forest' ? 20 : mode === 'light' ? 24 : 28,
         },
         style,
       ]}
