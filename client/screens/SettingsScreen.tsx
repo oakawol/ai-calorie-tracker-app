@@ -23,13 +23,16 @@ function ToggleRow({ label, detail, value, onChange }: { label: string; detail: 
         <Text style={{ color: C.text, fontWeight: '700' }}>{label}</Text>
         <Text style={s.sub}>{detail}</Text>
       </View>
-      <Switch
-        accessibilityLabel={label}
-        value={value}
-        onValueChange={(next) => { void hapticGoalCelebration(); onChange(next); }}
-        trackColor={{ true: C.coral, false: C.cardInner }}
-        thumbColor={C.text}
-      />
+      <View style={{ alignItems: 'center', gap: 3 }}>
+        <Switch
+          accessibilityLabel={label}
+          value={value}
+          onValueChange={(next) => { void hapticGoalCelebration(); onChange(next); }}
+          trackColor={{ true: '#2E7D32', false: C.cardInner }}
+          thumbColor={C.text}
+        />
+        <Text style={{ color: value ? '#2E7D32' : C.muted, fontSize: 12, fontWeight: '900' }}>{value ? 'On' : 'Off'}</Text>
+      </View>
     </View>
   );
 }
