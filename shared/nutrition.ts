@@ -22,6 +22,8 @@ export interface TdeeBreakdown {
   bmr: number;
   tef: number;
   steps: number;
+  neatBuffer: number;
+  exercise: number;
   neatAndExercise: number;
   maintenance: number;
   dailySteps: number;
@@ -40,8 +42,9 @@ const BASELINE_STEPS: Record<Profile['activity'], number> = {
  * Transparent maintenance estimate with no double counting.
  * The activity multiplier already assumes a baseline step count for that
  * activity level. Only steps above or below that baseline adjust TDEE.
- * TEF is estimated at 10 percent of maintenance. The remaining activity
- * calories are shown as NEAT and exercise, so every part sums to TDEE.
+ * TEF is estimated at 10 percent of maintenance. NEAT buffer is exactly
+ * 5 percent of BMR. Exercise is only the remaining activity calories.
+ * Steps and exercise are separate parts and every part sums to TDEE.
  */
 export function calculateTdeeBreakdown(profile: Profile): TdeeBreakdown {
   assertProfile(profile);
@@ -51,13 +54,15 @@ export function calculateTdeeBreakdown(profile: Profile): TdeeBreakdown {
   const stepKcal = (steps: number) => steps * profile.weight * 0.0005;
   const steps = Math.round(stepKcal(dailySteps));
   const activityTdee = bmr * profile.activity + stepKcal(dailySteps - baselineSteps);
-  // Keep NEAT and exercise nonnegative even for a sedentary profile with a
-  // very high step goal. TEF remains 10 percent of the final maintenance.
-  const minimumTdee = (bmr + steps) / 0.9;
+  const neatBuffer = Math.round(bmr * 0.05);
+  // The floor reserves the full NEAT buffer before exercise is counted.
+  // TEF remains 10 percent of the final maintenance.
+  const minimumTdee = (bmr + neatBuffer + steps) / 0.9;
   const maintenance = Math.round(Math.max(activityTdee, minimumTdee));
   const tef = Math.round(maintenance * 0.1);
-  const neatAndExercise = Math.max(0, maintenance - bmr - tef - steps);
-  return { bmr, tef, steps, neatAndExercise, maintenance, dailySteps, baselineSteps };
+  const exercise = Math.max(0, maintenance - bmr - tef - steps - neatBuffer);
+  const neatAndExercise = neatBuffer + exercise;
+  return { bmr, tef, steps, neatBuffer, exercise, neatAndExercise, maintenance, dailySteps, baselineSteps };
 }
 
 export function calculateTdee(profile: Profile): number {

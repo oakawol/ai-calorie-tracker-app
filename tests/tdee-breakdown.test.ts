@@ -3,9 +3,11 @@ import { calculateTdee, calculateTdeeBreakdown } from '../shared/nutrition';
 import { DEFAULT_PROFILE } from '../shared/seed';
 
 describe('TDEE breakdown', () => {
-  it('sums BMR TEF steps and NEAT exercise exactly', () => {
+  it('sums BMR TEF steps NEAT buffer and exercise exactly', () => {
     const result = calculateTdeeBreakdown({ ...DEFAULT_PROFILE, dailyStepsGoal: 8000 });
-    expect(result.bmr + result.tef + result.steps + result.neatAndExercise).toBe(result.maintenance);
+    expect(result.bmr + result.tef + result.steps + result.neatBuffer + result.exercise).toBe(result.maintenance);
+    expect(result.neatBuffer).toBe(Math.round(result.bmr * 0.05));
+    expect(result.neatAndExercise).toBe(result.neatBuffer + result.exercise);
     expect(result.maintenance).toBe(calculateTdee({ ...DEFAULT_PROFILE, dailyStepsGoal: 8000 }));
   });
 
@@ -20,11 +22,14 @@ describe('TDEE breakdown', () => {
     const more = calculateTdeeBreakdown({ ...DEFAULT_PROFILE, weight: 80, dailyStepsGoal: 10000 });
     expect(more.maintenance - base.maintenance).toBe(80);
     expect(more.steps - base.steps).toBe(80);
+    expect(more.neatBuffer).toBe(base.neatBuffer);
+    expect(base.exercise - more.exercise).toBe(more.tef - base.tef);
   });
 
-  it('keeps NEAT nonnegative for sedentary high step goals', () => {
+  it('keeps the full NEAT buffer and nonnegative exercise for sedentary high step goals', () => {
     const result = calculateTdeeBreakdown({ ...DEFAULT_PROFILE, activity: 1.2, dailyStepsGoal: 16000 });
-    expect(result.neatAndExercise).toBeGreaterThanOrEqual(0);
-    expect(result.bmr + result.tef + result.steps + result.neatAndExercise).toBe(result.maintenance);
+    expect(result.neatBuffer).toBe(Math.round(result.bmr * 0.05));
+    expect(result.exercise).toBeGreaterThanOrEqual(0);
+    expect(result.bmr + result.tef + result.steps + result.neatBuffer + result.exercise).toBe(result.maintenance);
   });
 });
