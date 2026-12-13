@@ -8,6 +8,7 @@ import { useNutrition } from '../store';
 import { firstNameFrom } from '../../shared/name';
 import { pickCompanionLine, type CompanionCategory } from '../../shared/companionLines';
 import { COMPANION_SPEAK_MS, companionPeekOffset, companionPeekSide } from '../../shared/companionVisibility';
+import { shouldCompanionSpeak, type CompanionSpeechReason } from '../../shared/companionSpeech';
 import { hapticTabSelect } from '../utils/haptics';
 
 const ROUTES: Record<string, { x: number; y: number; category: CompanionCategory }> = {
@@ -40,12 +41,25 @@ export function GlobalCompanion() {
   const seenRef = useRef<Record<string, string[]>>({});
   const seenLoadedRef = useRef<Promise<void> | null>(null);
   const countsRef = useRef<{ logs: number; water: number; weights: number } | null>(null);
+  const [displayPathname, setDisplayPathname] = useState(pathname);
+  const displayRoute = ROUTES[displayPathname] ?? route;
+  const lastSpokeAtRef = useRef<number | null>(null);
+  const lastEventKeyRef = useRef<string | null>(null);
+  const speechTokenRef = useRef(0);
+  const routeVisitRef = useRef(0);
+  const previousPathnameRef = useRef<string | null>(null);
 
   const scheduleHide = useCallback(() => {
     if (hideTimer.current) clearTimeout(hideTimer.current);
     hideTimer.current = setTimeout(() => setPeeking(true), COMPANION_SPEAK_MS);
   }, []);
-  const speak = useCallback((category: CompanionCategory, prefix?: string) => {
+  const speak = useCallback((category: CompanionCategory, reason: CompanionSpeechReason, eventKey: string, prefix?: string) => {
+    const now = Date.now();
+    if (!shouldCompanionSpeak({ now, lastSpokeAt: lastSpokeAtRef.current, reason, eventKey, lastEventKey: lastEventKeyRef.current })) return false;
+    lastSpokeAtRef.current = now;
+    lastEventKeyRef.current = eventKey;
+    const token = ++speechTokenRef.current;
+    setDisplayPathname(pathname);
     setPeeking(false);
     scheduleHide();
     if (!seenLoadedRef.current) {
@@ -56,17 +70,23 @@ export function GlobalCompanion() {
       }).catch(() => undefined);
     }
     void seenLoadedRef.current.then(() => {
+      if (token !== speechTokenRef.current) return;
       const result = pickCompanionLine(category, seenRef.current[category] ?? []);
       seenRef.current = { ...seenRef.current, [category]: result.seen };
       void AsyncStorage.setItem(SEEN_KEY, JSON.stringify(seenRef.current)).catch(() => undefined);
       setLine(prefix ? `${prefix} ${result.line}` : result.line);
     });
-  }, [scheduleHide]);
+    return true;
+  }, [pathname, scheduleHide]);
 
   useEffect(() => () => { if (hideTimer.current) clearTimeout(hideTimer.current); }, []);
 
   useEffect(() => {
-    if (route && n.ready) speak(route.category, pathname === '/' && firstName.length >= 2 ? `Hi ${firstName}!` : undefined);
+    if (!route || !n.ready || previousPathnameRef.current === pathname) return;
+    const firstVisit = previousPathnameRef.current === null;
+    previousPathnameRef.current = pathname;
+    routeVisitRef.current += 1;
+    speak(route.category, 'route', `route:${pathname}:${routeVisitRef.current}`, firstVisit && pathname === '/' && firstName.length >= 2 ? `Hi ${firstName}!` : undefined);
   }, [firstName, n.ready, pathname, route, speak]);
 
   useEffect(() => {
@@ -77,11 +97,11 @@ export function GlobalCompanion() {
     if (!previous) return;
     if (counts.logs > previous.logs) {
       const latest = [...n.logs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-      speak('foodLogged', latest?.name ? `Nice, ${latest.name} logged!` : undefined);
+      speak('foodLogged', 'meaningful', `food:${counts.logs}`, latest?.name ? `Nice, ${latest.name} logged!` : undefined);
     } else if (counts.water > previous.water) {
-      speak('water');
+      speak('water', 'meaningful', `water:${counts.water}`);
     } else if (counts.weights > previous.weights) {
-      speak('weight');
+      speak('weight', 'meaningful', `weight:${counts.weights}`);
     }
   }, [n.logs, n.ready, n.waterLogs.length, n.weights.length, speak]);
 
@@ -93,13 +113,13 @@ export function GlobalCompanion() {
   }, []);
 
   useEffect(() => {
-    if (!route) return;
-    const side = companionPeekSide(route.x);
+    if (!displayRoute) return;
+    const side = companionPeekSide(displayRoute.x);
     const target = peeking
-      ? { x: side === 'left' ? -196 : width + 12, y: Math.max(76, Math.min(height - 210, route.y * height)) }
+      ? { x: side === 'left' ? -196 : width + 12, y: Math.max(76, Math.min(height - 210, displayRoute.y * height)) }
       : {
-          x: Math.max(4, Math.min(width - 196, route.x * width)),
-          y: Math.max(76, Math.min(height - 210, route.y * height)),
+          x: Math.max(4, Math.min(width - 196, displayRoute.x * width)),
+          y: Math.max(76, Math.min(height - 210, displayRoute.y * height)),
         };
     Animated.timing(bubbleOpacity, { toValue: peeking ? 0 : 1, duration: reducedMotion ? 0 : 260, useNativeDriver: true }).start();
     if (reducedMotion) {
@@ -145,7 +165,7 @@ export function GlobalCompanion() {
       runBob.stop();
       runTilt.stop();
     };
-  }, [bob, bubbleOpacity, height, pathname, peeking, position, reducedMotion, route, tilt, width]);
+  }, [bob, bubbleOpacity, displayRoute, height, peeking, position, reducedMotion, tilt, width]);
 
   useEffect(() => {
     if (!reducedMotion) {
@@ -158,17 +178,17 @@ export function GlobalCompanion() {
     }
   }, [bob, reducedMotion, running]);
 
-  if (!route || !n.ready) return null;
-  const bubbleOnLeft = route.x > 0.5;
-  const peekSide = companionPeekSide(route.x);
-  const peekTop = Math.max(76, Math.min(height - 210, route.y * height)) + 8;
+  if (!route || !displayRoute || !n.ready) return null;
+  const bubbleOnLeft = displayRoute.x > 0.5;
+  const peekSide = companionPeekSide(displayRoute.x);
+  const peekTop = Math.max(76, Math.min(height - 210, displayRoute.y * height)) + 8;
   const rotate = tilt.interpolate({ inputRange: [-0.1, 0.1], outputRange: ['-6deg', '6deg'] });
 
   return <>
   {showPeek && <Pressable
     accessibilityRole="button"
     accessibilityLabel="Bring your companion back"
-    onPress={() => { void hapticTabSelect(); speak(route.category); }}
+    onPress={() => { void hapticTabSelect(); speak(route.category, 'explicit', `tap:${Date.now()}`); }}
     style={{ position: 'absolute', top: peekTop, zIndex: 61, elevation: 61, width: 52, height: 64, alignItems: 'center', justifyContent: 'center', ...(peekSide === 'left' ? { left: companionPeekOffset(52) } : { right: companionPeekOffset(52) }) }}
   >
     <PixelAvatar spriteId={spriteId} seed={firstName || 'reshape buddy'} size={52} />
@@ -190,7 +210,7 @@ export function GlobalCompanion() {
       <PixelAvatar spriteId={spriteId} seed={firstName || 'reshape buddy'} size={52} />
     </Animated.View>
     <Animated.View pointerEvents="none" style={{ opacity: bubbleOpacity, flex: 1, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2, borderRadius: 14, paddingHorizontal: 11, paddingVertical: 9, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.28, shadowRadius: 7, elevation: 7 }}>
-      <Text style={{ color: '#4A2E18', fontSize: 12, lineHeight: 16, fontWeight: '800' }}>{running && !peeking ? 'Coming with you!' : line}</Text>
+      <Text style={{ color: '#4A2E18', fontSize: 12, lineHeight: 16, fontWeight: '800' }}>{line}</Text>
     </Animated.View>
   </Animated.View></>;
 }
