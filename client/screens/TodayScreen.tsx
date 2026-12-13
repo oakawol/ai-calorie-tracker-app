@@ -13,6 +13,7 @@ import { LowChips, microSummary } from '../MicronutrientsCard';
 import PixelAvatar, { PIXEL_SPRITES, type PixelSpriteId } from '../PixelAvatar';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 import PixelGardenCard from '../PixelGardenCard';
+import ThemeLogo from '../ThemeLogo';
 import WeeklyCoachCard from '../WeeklyCoachCard';
 import CalorieRing from '../../src/components/CalorieRing';
 import { getHealthStatus, readHealthSummary, type HealthSummary } from '../../src/services/healthKit';
@@ -159,6 +160,7 @@ export default function TodayScreen() {
   return <>
     <Page>
       <View style={[s.row, { alignItems: 'flex-start' }]}>
+        <ThemeLogo size={52} />
         <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
           <Text style={{ color: C.text, fontSize: 24, fontWeight: '900', letterSpacing: -0.5 }}>{greeting}{firstName ? ', ' + firstName : ''}</Text>
           <Text style={[s.sub, { fontSize: 13 }]}>“{dailyQuote(today)}”</Text>

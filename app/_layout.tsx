@@ -9,6 +9,7 @@ import { NutritionProvider } from '../src/store';
 import { ThemeProvider, useAppTheme } from '../src/theme/ThemeContext';
 import { GlobalCompanion } from '../src/components/GlobalCompanion';
 import PixelAvatar from '../client/PixelAvatar';
+import ThemeLogo from '../client/ThemeLogo';
 import { hapticFoodUploaded, hapticGoalCelebration, hapticWheelTick } from '../src/utils/haptics';
 import './global.css';
 
@@ -146,7 +147,7 @@ function SplashOverlay() {
       ))}
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, gap: 14 }}>
         <Animated.View style={{ opacity: sprout, transform: [{ translateY: sproutLift }, { scale: sproutScale }] }}>
-          <PixelAvatar spriteId="sprout" size={104} bare interactive={false} />
+          <ThemeLogo size={132} />
         </Animated.View>
         <Animated.Text
           style={{

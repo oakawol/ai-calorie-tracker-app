@@ -9,6 +9,7 @@ import { hapticGoalCelebration, hapticTabSelect, hapticWheelTick } from '../../s
 import { setRemindersEnabled } from '../../src/services/notifications';
 import { supabase } from '../../src/lib/supabase';
 import PixelAvatar, { PIXEL_SPRITES, type PixelSpriteId } from '../PixelAvatar';
+import ThemeLogo from '../ThemeLogo';
 import NativeIntegrationsCard from '../NativeIntegrationsCard';
 import { IntelligenceSettings } from '../IntelligenceSettings';
 import { AppUpdateCard } from '../AppUpdateCard';
@@ -205,7 +206,8 @@ export default function SettingsScreen() {
               <Text style={s.sub}>Theme</Text>
               <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                 {THEME_OPTIONS.map((theme) => (
-                  <Pressable key={theme.id} accessibilityLabel={`Theme ${theme.label}`} onPress={() => { void hapticGoalCelebration(); void setMode(theme.id); void n.updateAppSettings({ theme: theme.id }); }} style={[s.pill, mode === theme.id && { backgroundColor: C.coral }]}>
+                  <Pressable key={theme.id} accessibilityLabel={`Theme ${theme.label}`} onPress={() => { void hapticGoalCelebration(); void setMode(theme.id); void n.updateAppSettings({ theme: theme.id }); }} style={[s.pill, { flexDirection: 'row', alignItems: 'center', gap: 8 }, mode === theme.id && { backgroundColor: C.coral }]}>
+                    <ThemeLogo mode={theme.id} size={28} />
                     <Text style={[s.pillText, mode === theme.id && { color: C.onAccent }]}>{theme.label}</Text>
                   </Pressable>
                 ))}
@@ -428,7 +430,7 @@ export default function SettingsScreen() {
           {openSection === 'About' && (
             <>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-                <PixelAvatar spriteId={spriteId} seed="oakawol-about" size={60} />
+                <ThemeLogo size={64} />
                 <View style={{ flex: 1 }}>
                   <Text style={{ color: C.text, fontWeight: '800', fontSize: 17 }}>Oakawol Calorie Tracker</Text>
                   <Text style={s.sub}>A cozy pixel companion for food, training, water, sleep and steady progress.</Text>
