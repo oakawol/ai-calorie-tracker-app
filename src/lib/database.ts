@@ -1,8 +1,12 @@
-import type { Food, FoodHistoryEntry, FoodLog, WeightLog, Goals, Profile, SavedFood, WaterLog, CoachCheckin } from '../../shared/types';
+import type { AppSettingsState, BiomarkerLog, BodyLog, Food, FoodHistoryEntry, FoodLog, Milestone, ProgressPhoto, Routine, SleepLog, WeightLog, Goals, Profile, SavedFood, SavedSession, WaterLog, CoachCheckin, WorkoutLog, WorkoutPlan } from '../../shared/types';
 import { buildFoodHistory, foodHistoryKey } from '../../shared/foodHistory';
 import { DEFAULT_GOALS, DEFAULT_PROFILE } from '../../shared/seed';
 import { supabase } from './supabase';
-export interface AccountData { logs: FoodLog[]; weights: WeightLog[]; goals: Goals; profile: Profile; completedDays: string[]; foodHistory: FoodHistoryEntry[]; savedFoods: SavedFood[]; waterLogs: WaterLog[]; coachCheckins: CoachCheckin[] }
+export interface AccountData { logs: FoodLog[]; weights: WeightLog[]; goals: Goals; profile: Profile; completedDays: string[]; foodHistory: FoodHistoryEntry[]; savedFoods: SavedFood[]; waterLogs: WaterLog[]; coachCheckins: CoachCheckin[];
+  workouts: WorkoutLog[]; savedSessions: SavedSession[]; workoutPlan: WorkoutPlan | null; sleepLogs: SleepLog[]; routines: Routine[];
+  milestones: Milestone[]; bodyLogs: BodyLog[]; biomarkers: BiomarkerLog[]; progressPhotos: ProgressPhoto[]; appSettings: AppSettingsState }
+export const DEFAULT_APP_SETTINGS: AppSettingsState = { language: 'English', unitSystem: 'metric', navigationStyle: 'floating', soundEffects: true, soundVolume: 0.7, dayCutoffHour: 0, dynamicCalories: true, fastingTracker: false, glassSizeMl: 250, waterUnit: 'ml', homeNutrients: [], wakingTime: '8:00 AM', sleepingTime: '11:00 PM', reminderFrequency: 3, automaticReminders: true, healthSourcePriority: ['Apple Health', 'Garmin', 'WHOOP', 'Google Health', 'Phone'] };
+export const emptyExtras = () => ({ workouts: [] as WorkoutLog[], savedSessions: [] as SavedSession[], workoutPlan: null as WorkoutPlan | null, sleepLogs: [] as SleepLog[], routines: [] as Routine[], milestones: [] as Milestone[], bodyLogs: [] as BodyLog[], biomarkers: [] as BiomarkerLog[], progressPhotos: [] as ProgressPhoto[], appSettings: { ...DEFAULT_APP_SETTINGS } });
 // PostgREST caps each response. Read every page so long-lived diaries remain complete.
 async function readRows(table: string, userId: string, order: string) {
   if (!supabase) throw new Error('Cloud sync is not configured.');
@@ -42,6 +46,7 @@ export async function loadAccount(userId: string): Promise<AccountData> {
     if (error) throw new Error(error.message);
   }
   return {
+    ...emptyExtras(),
     logs, foodHistory,
     waterLogs: water.data.map(row => ({ id: row.id, date: row.logged_date, amountMl: row.amount_ml, createdAt: row.created_at })),
     coachCheckins: coach.data.map(mapCoachRow),

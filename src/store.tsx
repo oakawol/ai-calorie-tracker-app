@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useRef, useState } from 'r
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, Platform } from 'react-native';
 
-import type { Food, FoodHistoryEntry, FoodLog, Goals, MealType, Profile, SavedFood, Streak, WeightLog, CoachCheckin, WaterLog } from '../shared/types';
+import type { AppSettingsState, BiomarkerLog, BodyLog, Food, FoodHistoryEntry, FoodLog, Goals, MealType, Milestone, Profile, ProgressPhoto, Routine, SavedFood, SavedSession, SleepLog, Streak, WeightLog, CoachCheckin, WaterLog, WorkoutLog, WorkoutPlan } from '../shared/types';
 import { evaluateWeeklyCoach, sundayWeekStart } from '../shared/adaptiveCoach';
 import { buildFoodHistory, combineFoods, frequentFoods, recordFoodHistory } from '../shared/foodHistory';
 import { calculateDailyTargets, calculateStreak } from '../shared/algorithms';
@@ -15,7 +15,7 @@ import { localDate, parseLocalDate } from '../shared/dates';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { oracleCurrentUser, oracleDeleteAccount, oracleDeletePhoto, oracleLoadDiary, oracleLogout, oracleSaveDiary, oracleSetWeeklyReportPreference, oracleUploadPhoto, oracleWeeklyReportPreference, requestEmailOtp, verifyEmailOtp } from './lib/oracleAuth';
 import { hasInlineMealPhoto, inlinePhotoBase64, orphanedPhotoIds } from '../shared/mealPhoto';
-import { loadAccount, removeFood, saveFood, saveGoals, saveWeight, saveDayComplete, saveRoutine as saveCloudRoutine, removeRoutine, foodSnapshot, saveWater, removeWater, saveCoachCheckin, type AccountData } from './lib/database';
+import { DEFAULT_APP_SETTINGS, emptyExtras, loadAccount, removeFood, saveFood, saveGoals, saveWeight, saveDayComplete, saveRoutine as saveCloudRoutine, removeRoutine, foodSnapshot, saveWater, removeWater, saveCoachCheckin, type AccountData } from './lib/database';
 
 export interface AppUser { id: string; email?: string }
 interface NutritionContext extends AccountData {
@@ -37,14 +37,25 @@ interface NutritionContext extends AccountData {
   authKind: 'guest' | 'supabase' | 'oracle';
   uploadMealPhoto(imageBase64: string): Promise<string | null>;
   deleteAccount(): Promise<void>;
+  addWorkout(workout: Omit<WorkoutLog, 'id' | 'createdAt'>): Promise<void>; deleteWorkout(id: string): Promise<void>;
+  saveSession(session: Omit<SavedSession, 'id'>): Promise<void>; deleteSession(id: string): Promise<void>;
+  setWorkoutPlan(plan: WorkoutPlan | null): Promise<void>;
+  addSleep(log: Omit<SleepLog, 'id'>): Promise<void>;
+  addRoutine(name: string, time?: string): Promise<void>; toggleRoutine(id: string, date: string): Promise<void>; deleteRoutine(id: string): Promise<void>;
+  addMilestone(milestone: Omit<Milestone, 'id' | 'likes' | 'comments'>): Promise<void>;
+  toggleMilestoneLike(id: string): Promise<void>; commentMilestone(id: string, text: string): Promise<void>;
+  addBodyLog(log: Omit<BodyLog, 'id'>): Promise<void>; addBiomarker(log: Omit<BiomarkerLog, 'id'>): Promise<void>;
+  addProgressPhoto(photo: Omit<ProgressPhoto, 'id'>): Promise<void>;
+  updateAppSettings(patch: Partial<AppSettingsState>): Promise<void>;
+  updateProfile(patch: Partial<Profile>): Promise<void>;
   weeklyReportEmail(): Promise<boolean>;
   setWeeklyReportEmail(enabled: boolean): Promise<boolean>;
 }
 const Context = createContext<NutritionContext | null>(null);
 const GUEST_KEY = '@reshape/guest/v1';
 const accountKey = (id: string) => `@reshape/account/${id}/v1`;
-const createDemo = (): AccountData => { const logs = createDemoLogs(); return { logs, weights: createDemoWeights(), goals: { ...DEFAULT_GOALS }, profile: { ...DEFAULT_PROFILE, onboardingCompleted: true }, completedDays: [], foodHistory: buildFoodHistory(logs), savedFoods: [], waterLogs: [], coachCheckins: [] }; };
-const emptyAccount = (): AccountData => ({ logs: [], weights: [], goals: { ...DEFAULT_GOALS }, profile: { ...DEFAULT_PROFILE, onboardingCompleted: false }, completedDays: [], foodHistory: [], savedFoods: [], waterLogs: [], coachCheckins: [] });
+const createDemo = (): AccountData => { const logs = createDemoLogs(); return { logs, weights: createDemoWeights(), goals: { ...DEFAULT_GOALS }, profile: { ...DEFAULT_PROFILE, onboardingCompleted: true }, completedDays: [], foodHistory: buildFoodHistory(logs), savedFoods: [], waterLogs: [], coachCheckins: [], ...emptyExtras() }; };
+const emptyAccount = (): AccountData => ({ logs: [], weights: [], goals: { ...DEFAULT_GOALS }, profile: { ...DEFAULT_PROFILE, onboardingCompleted: false }, completedDays: [], foodHistory: [], savedFoods: [], waterLogs: [], coachCheckins: [], ...emptyExtras() });
 const id = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 function readData(raw: string | null): AccountData | null {
   if (!raw) return null;
@@ -55,6 +66,10 @@ function readData(raw: string | null): AccountData | null {
       value.savedFoods = Array.isArray(value.savedFoods) ? value.savedFoods : [];
       value.waterLogs = Array.isArray(value.waterLogs) ? value.waterLogs : [];
       value.coachCheckins = Array.isArray(value.coachCheckins) ? value.coachCheckins : [];
+      const extras = emptyExtras();
+      for (const key of ['workouts','savedSessions','sleepLogs','routines','milestones','bodyLogs','biomarkers','progressPhotos'] as const) value[key] = Array.isArray(value[key]) ? value[key] : extras[key];
+      value.workoutPlan = value.workoutPlan ?? null;
+      value.appSettings = { ...DEFAULT_APP_SETTINGS, ...(value.appSettings ?? {}) };
       // Existing installations keep their diary; new installs start with guided setup.
       value.profile.onboardingCompleted ??= true;
       return value;
@@ -310,6 +325,23 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, foregroundTick, user?.id]);
   const value: NutritionContext = { ...data, ready, user, configured: isSupabaseConfigured, selectedDate, authKind: authKindState,
+    async addWorkout(workout) { await mutate(current => ({ ...current, workouts: [...current.workouts, { ...workout, id: id(), createdAt: new Date().toISOString() }] })); void hapticGoalCelebration(); },
+    async deleteWorkout(workoutId) { await mutate(current => ({ ...current, workouts: current.workouts.filter(w => w.id !== workoutId) })); },
+    async saveSession(session) { await mutate(current => ({ ...current, savedSessions: [...current.savedSessions, { ...session, id: id() }] })); },
+    async deleteSession(sessionId) { await mutate(current => ({ ...current, savedSessions: current.savedSessions.filter(x => x.id !== sessionId) })); },
+    async setWorkoutPlan(plan) { await mutate(current => ({ ...current, workoutPlan: plan })); },
+    async addSleep(log) { await mutate(current => ({ ...current, sleepLogs: [...current.sleepLogs.filter(x => x.date !== log.date), { ...log, id: id() }] })); },
+    async addRoutine(name, time) { await mutate(current => ({ ...current, routines: [...current.routines, { id: id(), name, time, doneDates: [] }] })); },
+    async toggleRoutine(routineId, date) { await mutate(current => ({ ...current, routines: current.routines.map(r => r.id === routineId ? { ...r, doneDates: r.doneDates.includes(date) ? r.doneDates.filter(d => d !== date) : [...r.doneDates, date] } : r) })); },
+    async deleteRoutine(routineId) { await mutate(current => ({ ...current, routines: current.routines.filter(r => r.id !== routineId) })); },
+    async addMilestone(milestone) { await mutate(current => ({ ...current, milestones: [{ ...milestone, id: id(), likes: 0, comments: [] }, ...current.milestones] })); },
+    async toggleMilestoneLike(milestoneId) { await mutate(current => ({ ...current, milestones: current.milestones.map(m => m.id === milestoneId ? { ...m, liked: !m.liked, likes: Math.max(0, m.likes + (m.liked ? -1 : 1)) } : m) })); },
+    async commentMilestone(milestoneId, text) { await mutate(current => ({ ...current, milestones: current.milestones.map(m => m.id === milestoneId ? { ...m, comments: [...m.comments, text] } : m) })); },
+    async addBodyLog(log) { await mutate(current => ({ ...current, bodyLogs: [...current.bodyLogs, { ...log, id: id() }] })); },
+    async addBiomarker(log) { await mutate(current => ({ ...current, biomarkers: [...current.biomarkers, { ...log, id: id() }] })); },
+    async addProgressPhoto(photo) { await mutate(current => ({ ...current, progressPhotos: [...current.progressPhotos, { ...photo, id: id() }] })); },
+    async updateAppSettings(patch) { await mutate(current => ({ ...current, appSettings: { ...current.appSettings, ...patch } })); },
+    async updateProfile(patch) { await mutate(current => { const profile = { ...current.profile, ...patch }; return { ...current, profile, goals: calculateDailyTargets(profile) }; }); },
     async uploadMealPhoto(imageBase64) { if (authKind.current !== 'oracle') return null; return oracleUploadPhoto(imageBase64); },
     async weeklyReportEmail() { if (authKind.current !== 'oracle') return false; return oracleWeeklyReportPreference(); },
     async setWeeklyReportEmail(enabled) { if (authKind.current !== 'oracle') throw new Error('Sign in with your Oakawol email account first.'); return oracleSetWeeklyReportPreference(enabled); },
