@@ -18,7 +18,7 @@
     "web": {
       "bundler": "metro",
       "output": "single",
-      "name": "Oakawol Calorie Tracker — Nutrition, in balance.",
+      "name": "Oakawol Calorie Tracker \u2014 Nutrition, in balance.",
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
@@ -51,7 +51,13 @@
           "background": false
         }
       ],
-      "expo-asset"
+      "expo-asset",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Oakawol Calorie Tracker to choose meal and progress photos from your gallery. Photos stay private to your account."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

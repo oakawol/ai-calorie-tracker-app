@@ -1,51 +1,71 @@
-import React, { useRef, useState } from 'react';
-import { Animated, Pressable, Text, View } from 'react-native';
-import { router } from 'expo-router';
-import { Camera, Mic, Plus, Search, Sparkles, X } from 'lucide-react-native';
-import { hapticTabSelect } from '../src/utils/haptics';
-import { C } from './ui';
+import React, { useState } from 'react';
+import { Modal, Pressable, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { router, usePathname } from 'expo-router';
+import { Camera, Check, Mic, Plus, ScanBarcode, Search, X } from 'lucide-react-native';
+import { localDate } from '../shared/dates';
+import { useNutrition } from '../src/store';
+import { hapticButtonPress, hapticTabSelect } from '../src/utils/haptics';
+import { C, s } from './ui';
 
 const ACTIONS = [
-  { label: 'Voice meal', note: 'Bol kar batao', mode: 'Voice', icon: Mic },
-  { label: 'Camera AI', note: 'Photo se estimate', mode: 'AI Photo', icon: Camera },
-  { label: 'Describe meal', note: 'Type karke AI log', mode: 'Describe', icon: Sparkles },
-  { label: 'Search food', note: 'Typo chalega', mode: 'Search', icon: Search },
+  { label: 'Photo', note: 'Gallery or camera. AI reads the plate.', mode: 'Photo', icon: Camera },
+  { label: 'Voice', note: 'Hindi, English or mix. Bol kar batao.', mode: 'Voice', icon: Mic },
+  { label: 'Search', note: 'Recent and saved first. Typo chalega.', mode: 'Search', icon: Search },
+  { label: 'Barcode', note: 'Scan a packet and check the numbers.', mode: 'Barcode', icon: ScanBarcode },
 ] as const;
 
 export default function FloatingAdd() {
   const [open, setOpen] = useState(false);
-  const anim = useRef(new Animated.Value(0)).current;
-  const toggle = () => {
-    void hapticTabSelect();
-    const next = !open;
-    setOpen(next);
-    Animated.spring(anim, { toValue: next ? 1 : 0, damping: 16, stiffness: 220, useNativeDriver: true }).start();
-  };
+  const insets = useSafeAreaInsets();
+  const pathname = usePathname();
+  const n = useNutrition();
   const go = (mode: string) => {
     void hapticTabSelect();
     setOpen(false);
-    anim.setValue(0);
-    router.push({ pathname: '/log', params: { mode } });
+    if (pathname === '/') n.setSelectedDate(localDate());
+    router.push({ pathname: '/log', params: { mode, t: String(Date.now()) } });
   };
-  return <View pointerEvents="box-none" style={{ position: 'absolute', right: 18, bottom: 104, zIndex: 55, alignItems: 'flex-end', gap: 10 }}>
-    {open && ACTIONS.map((action, i) => {
-      const Icon = action.icon;
-      return <Animated.View key={action.label} style={{ opacity: anim, transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [14 + i * 4, 0] }) }, { scale: anim.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) }] }}>
-        <Pressable accessibilityRole="button" accessibilityLabel={action.label} onPress={() => go(action.mode)}
-          style={{ flexDirection: 'row', alignItems: 'center', gap: 11, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 999, paddingVertical: 10, paddingLeft: 12, paddingRight: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.25, shadowRadius: 9, elevation: 8 }}>
-          <View style={{ width: 36, height: 36, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner }}>
-            <Icon color={C.coral} size={18} />
+  return <>
+    <Pressable accessibilityRole="button" accessibilityLabel="Add food" accessibilityState={{ expanded: open }}
+      onPress={() => { void hapticButtonPress(); setOpen(true); }}
+      style={{ position: 'absolute', right: 18, bottom: Math.max(104, insets.bottom + 92), zIndex: 55, width: 62, height: 62, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.coral, borderWidth: 2.5, borderColor: '#8A5A2B', shadowColor: '#000', shadowOffset: { width: 0, height: 7 }, shadowOpacity: 0.32, shadowRadius: 12, elevation: 10 }}>
+      <Plus color={C.onAccent} size={30} strokeWidth={2.8} />
+    </Pressable>
+    <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
+      <Pressable accessibilityLabel="Close add food sheet" onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: '#0009', justifyContent: 'flex-end' }}>
+        <Pressable onPress={() => undefined} style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 2, borderColor: '#8A5A2B', padding: 22, paddingBottom: Math.max(26, insets.bottom + 14), gap: 16 }}>
+          <View style={s.row}>
+            <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+              <Text style={s.eyebrow}>ADD FOOD</Text>
+              <Text style={{ color: C.text, fontSize: 22, fontWeight: '900' }}>How are we logging?</Text>
+              <Text style={s.sub}>Meal is picked by time of day. You can change it before saving.</Text>
+            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => setOpen(false)}
+              style={{ width: 38, height: 38, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
+              <X color={C.muted} size={19} />
+            </Pressable>
           </View>
-          <View style={{ gap: 1 }}>
-            <Text style={{ color: C.text, fontSize: 13, fontWeight: '800' }}>{action.label}</Text>
-            <Text style={{ color: C.muted, fontSize: 11 }}>{action.note}</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+            {ACTIONS.map(action => {
+              const Icon = action.icon;
+              return <Pressable key={action.mode} accessibilityRole="button" accessibilityLabel={'Add food by ' + action.label} onPress={() => go(action.mode)}
+                style={{ flexGrow: 1, flexBasis: '46%', minHeight: 128, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2, borderRadius: 20, padding: 16, gap: 9, shadowColor: '#000', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                  <View style={{ width: 46, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#8A5A2B' }}>
+                    <Icon color="#FFF1CF" size={24} />
+                  </View>
+                  <View style={{ width: 22, height: 22, borderRadius: 7, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-7deg' }] }}>
+                    <Check color="#8A5A2B" size={14} strokeWidth={3.4} />
+                  </View>
+                </View>
+                <Text style={{ color: '#4A2E18', fontSize: 19, fontWeight: '900' }}>{action.label}</Text>
+                <Text style={{ color: '#7C5846', fontSize: 12, lineHeight: 17, fontWeight: '600' }}>{action.note}</Text>
+              </Pressable>;
+            })}
           </View>
         </Pressable>
-      </Animated.View>;
-    })}
-    <Pressable accessibilityRole="button" accessibilityLabel={open ? 'Close add meal menu' : 'Add meal'} accessibilityState={{ expanded: open }} onPress={toggle}
-      style={{ width: 62, height: 62, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.coral, borderWidth: 2, borderColor: C.line, shadowColor: '#000', shadowOffset: { width: 0, height: 7 }, shadowOpacity: 0.32, shadowRadius: 12, elevation: 10 }}>
-      {open ? <X color={C.onAccent} size={27} /> : <Plus color={C.onAccent} size={30} />}
-    </Pressable>
-  </View>;
+      </Pressable>
+    </Modal>
+  </>;
 }

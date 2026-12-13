@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useRef, useState } from 'r
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, Platform } from 'react-native';
 
-import type { AppSettingsState, BiomarkerLog, BodyLog, Food, FoodHistoryEntry, FoodLog, Goals, MealType, Milestone, Profile, ProgressPhoto, Routine, SavedFood, SavedSession, SleepLog, Streak, WeightLog, CoachCheckin, WaterLog, WorkoutLog, WorkoutPlan } from '../shared/types';
+import type { AppSettingsState, BiomarkerLog, BodyLog, Food, FoodHistoryEntry, FoodLog, Goals, MealType, Milestone, Profile, ProgressPhoto, SavedFood, SavedSession, SleepLog, Streak, WeightLog, CoachCheckin, WaterLog, WorkoutLog, WorkoutPlan } from '../shared/types';
 import { evaluateWeeklyCoach, sundayWeekStart } from '../shared/adaptiveCoach';
 import { buildFoodHistory, combineFoods, frequentFoods, recordFoodHistory } from '../shared/foodHistory';
 import { calculateDailyTargets, calculateStreak } from '../shared/algorithms';

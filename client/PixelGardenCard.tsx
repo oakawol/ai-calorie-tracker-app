@@ -69,6 +69,7 @@ interface PixelGardenCardProps {
   protein: number;
   proteinGoal: number;
   waterMl: number;
+  waterGoalMl?: number;
   mealsLogged: number;
 }
 
@@ -96,7 +97,7 @@ export default function PixelGardenCard(props: PixelGardenCardProps) {
           <Text style={[s.label, { color: colors.text }]}>Cozy Pixel Garden</Text>
           <Text style={[s.sub, { color: colors.muted }]}>
             {completedCount === 4
-              ? '✨ 4/4 Golden Harvest complete!'
+              ? '4/4 Golden Harvest complete!'
               : `${completedCount}/4 Daily Quests harvested`}
           </Text>
         </View>
@@ -124,14 +125,19 @@ export default function PixelGardenCard(props: PixelGardenCardProps) {
                 paddingVertical: 10,
                 paddingHorizontal: 4,
                 borderRadius: 14,
-                backgroundColor: isSelected ? `${q.cropColor}18` : colors.cardInner,
-                borderWidth: 1,
-                borderColor: isSelected ? q.cropColor : colors.line,
+                backgroundColor: isSelected ? '#FFF1CF' : colors.cardInner,
+                borderWidth: isSelected ? 2 : 1,
+                borderColor: isSelected ? '#8A5A2B' : colors.line,
                 gap: 4,
               }}
             >
+              {isSelected && (
+                <View style={{ position: 'absolute', top: 5, right: 5, width: 18, height: 18, borderRadius: 6, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-7deg' }] }}>
+                  <Text style={{ color: '#8A5A2B', fontSize: 11, fontWeight: '900' }}>✓</Text>
+                </View>
+              )}
               <PixelCrop stage={q.stage} color={q.cropColor} />
-              <Text numberOfLines={1} style={{ color: colors.text, fontSize: 10, fontWeight: '600' }}>
+              <Text numberOfLines={1} style={{ color: isSelected ? '#4A2E18' : colors.text, fontSize: 10, fontWeight: '700' }}>
                 {q.cropName}
               </Text>
             </Pressable>

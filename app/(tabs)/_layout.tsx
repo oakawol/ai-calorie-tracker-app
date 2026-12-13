@@ -2,15 +2,16 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Redirect, Slot, router, usePathname } from 'expo-router';
 import { ActivityIndicator, Animated, PanResponder, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowUpRight, ChartNoAxesCombined, CircleUserRound, LayoutDashboard, ScanLine, Sparkles, X } from 'lucide-react-native';
+import { Apple, ArrowUpRight, ChartNoAxesCombined, CircleUserRound, Dumbbell, LayoutDashboard, Sparkles, Users, X } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { hapticRingTick, hapticTabSelect } from '../../src/utils/haptics';
 const TABS = [
   { path: '/', label: 'Home', icon: LayoutDashboard },
-  { path: '/log', label: 'Scan', icon: ScanLine },
-  { path: '/progress', label: 'History', icon: ChartNoAxesCombined },
-  { path: '/profile', label: 'Profile', icon: CircleUserRound },
+  { path: '/log', label: 'Nutrition', icon: Apple },
+  { path: '/workouts', label: 'Workouts', icon: Dumbbell },
+  { path: '/progress', label: 'Progress', icon: ChartNoAxesCombined },
+  { path: '/social', label: 'Social', icon: Users },
 ] as const;
 export default function TabLayout() {
   const { width } = useWindowDimensions(); const desktop = width >= 900;
@@ -45,7 +46,7 @@ export default function TabLayout() {
     setPreviewIndex(null);
     if (navigate) {
       void hapticTabSelect();
-      router.navigate(TABS[index]!.path);
+      router.navigate(TABS[index]!.path as never);
     }
   };
   const pillPan = PanResponder.create({
@@ -58,8 +59,8 @@ export default function TabLayout() {
   });
   if (n.ready && !n.profile.onboardingCompleted && n.syncStatus !== 'error') return <Redirect href="/onboarding" />;
   const current = TABS.find(tab => tab.path === pathname) ?? TABS[0];
-  const navigation = TABS.map((tab, index) => { const active = desktop ? pathname === tab.path : (previewIndex ?? activeIndex) === index; const Icon = tab.icon;
-    return <Pressable key={tab.path} accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={tab.label} onPress={() => { if (!active) void hapticTabSelect(); router.navigate(tab.path); }}
+  const navigation = TABS.map((tab, index) => { const active = previewIndex !== null ? previewIndex === index : pathname === tab.path; const Icon = tab.icon;
+    return <Pressable key={tab.path} accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={tab.label} onPress={() => { if (!active) void hapticTabSelect(); router.navigate(tab.path as never); }}
       style={[styles.navItem, desktop ? styles.desktopNav : styles.mobileNav, active && desktop && { backgroundColor: `${colors.coral}22` }, false]}>
       {active && desktop && <View style={styles.navIndicator} />}
       <Icon color={active ? colors.coral : colors.muted} size={desktop ? 19 : 20} strokeWidth={active ? 2.2 : 1.7} />
