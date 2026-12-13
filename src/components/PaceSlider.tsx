@@ -13,13 +13,13 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
   onRateChange: (rate: number) => void;
   acknowledged: boolean;
   onAcknowledgedChange: (value: boolean) => void;
-  colors: { text: string; muted: string; cardInner: string; line: string; coral: string };
+  colors: { text: string; muted: string; cardInner: string; line: string; coral: string; green: string; yellow: string; danger: string };
 }) {
   const [width, setWidth] = useState(0);
   const rateRef = useRef(rate);
   rateRef.current = rate;
   const warning = paceWarning(goal, rate);
-  const paceColor = rate >= PACE_CAUTION ? '#FF7A59' : rate > 0.5 ? '#F5B841' : '#6EE7B7';
+  const paceColor = rate >= PACE_CAUTION ? colors.danger : rate > 0.5 ? colors.yellow : colors.green;
   const paceLabel = paceDifficulty(rate);
   const fraction = (rate - PACE_MIN) / (PACE_MAX - PACE_MIN);
 
@@ -78,11 +78,11 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
       <View pointerEvents="none" style={{ height: 10, borderRadius: 999, backgroundColor: colors.cardInner, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }}>
         <View style={{ width: `${fraction * 100}%`, height: '100%', borderRadius: 999, backgroundColor: paceColor }} />
       </View>
-      {[0.25, 0.5, 0.75, 1].map(tick => <View key={tick} pointerEvents="none" style={{ position: 'absolute', left: `${((tick - PACE_MIN) / (PACE_MAX - PACE_MIN)) * 100}%`, marginLeft: -1, width: 2, height: tick >= PACE_CAUTION ? 18 : 14, borderRadius: 2, backgroundColor: tick >= PACE_CAUTION ? '#FF7A59' : colors.muted, opacity: 0.75 }} />)}
-      <View pointerEvents="none" style={{ position: 'absolute', left: `${fraction * 100}%`, marginLeft: -17, width: 34, height: 34, borderRadius: 17, backgroundColor: paceColor, borderWidth: 4, borderColor: '#FFF8EC', shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.35, shadowRadius: 6, elevation: 6 }} />
+      {[0.25, 0.5, 0.75, 1].map(tick => <View key={tick} pointerEvents="none" style={{ position: 'absolute', left: `${((tick - PACE_MIN) / (PACE_MAX - PACE_MIN)) * 100}%`, marginLeft: -1, width: 2, height: tick >= PACE_CAUTION ? 18 : 14, borderRadius: 2, backgroundColor: tick >= PACE_CAUTION ? colors.danger : colors.muted, opacity: 0.75 }} />)}
+      <View pointerEvents="none" style={{ position: 'absolute', left: `${fraction * 100}%`, marginLeft: -17, width: 34, height: 34, borderRadius: 17, backgroundColor: paceColor, borderWidth: 4, borderColor: colors.text, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.35, shadowRadius: 6, elevation: 6 }} />
     </View>
     <View style={{ flexDirection: 'row', gap: 6 }}>
-      {([['Easy', '0.1–0.35', '#6EE7B7'], ['Moderate', '0.4–0.6', '#A7F3D0'], ['Hard', '0.65–0.85', '#F5B841'], ['Very hard', '0.9–1', '#FF7A59']] as const).map(([label, range, color]) => {
+      {([['Easy', '0.1–0.35', colors.green], ['Moderate', '0.4–0.6', colors.green], ['Hard', '0.65–0.85', colors.yellow], ['Very hard', '0.9–1', colors.danger]] as const).map(([label, range, color]) => {
         const active = paceLabel === label;
         return <View key={label} style={{ flex: 1, alignItems: 'center', gap: 2, paddingVertical: 8, paddingHorizontal: 2, borderRadius: 11, borderWidth: 1, borderColor: active ? color : colors.line, backgroundColor: active ? `${color}22` : colors.cardInner }}>
           <Text style={{ color: active ? color : colors.muted, fontSize: 11, fontWeight: '800', textAlign: 'center' }}>{label}</Text>
@@ -91,10 +91,10 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
       })}
     </View>
 
-    {warning && <View accessibilityRole="alert" style={{ gap: 12, padding: 16, borderRadius: 16, borderWidth: 1, borderColor: '#FF7A5966', backgroundColor: '#FF6B4A14' }}>
+    {warning && <View accessibilityRole="alert" style={{ gap: 12, padding: 16, borderRadius: 16, borderWidth: 1, borderColor: colors.danger, backgroundColor: colors.cardInner }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-        <AlertTriangle color="#FF967D" size={20} />
-        <Text style={{ color: '#FFB59F', fontSize: 15, fontWeight: '800' }}>Fast pace check</Text>
+        <AlertTriangle color={colors.danger} size={20} />
+        <Text style={{ color: colors.danger, fontSize: 15, fontWeight: '800' }}>Fast pace check</Text>
       </View>
       <Text style={{ color: colors.text, fontSize: 13, lineHeight: 20 }}>{warning}</Text>
       <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 18 }}>This is general guidance, not medical advice. Talk to a clinician first if you have a medical condition, are pregnant, take medicines affected by weight change, or feel unwell. Oakawol Calorie Tracker will also cap your calorie adjustment for safety.</Text>
@@ -105,14 +105,14 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
         accessibilityState={{ checked: acknowledged }}
         onStartShouldSetResponder={() => true}
         onResponderRelease={() => { void hapticTabSelect(); onAcknowledgedChange(!acknowledged); }}
-        style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 11, padding: 13, borderRadius: 13, borderWidth: 1, borderColor: acknowledged ? '#6EE7B7' : colors.line, backgroundColor: acknowledged ? '#6EE7B714' : colors.cardInner }}
+        style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 11, padding: 13, borderRadius: 13, borderWidth: 1, borderColor: acknowledged ? colors.green : colors.line, backgroundColor: acknowledged ? `${colors.green}18` : colors.cardInner }}
       >
-        <View style={{ width: 24, height: 24, borderRadius: 7, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: acknowledged ? '#6EE7B7' : colors.muted, backgroundColor: acknowledged ? '#6EE7B7' : 'transparent' }}>
+        <View style={{ width: 24, height: 24, borderRadius: 7, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: acknowledged ? colors.green : colors.muted, backgroundColor: acknowledged ? colors.green : 'transparent' }}>
           {acknowledged && <Check color="#10251C" size={16} strokeWidth={3} />}
         </View>
         <Text style={{ flex: 1, color: colors.text, fontSize: 13, lineHeight: 19, fontWeight: '600' }}>I understand this fast pace can be harmful. I still want to continue.</Text>
       </View>
-      {!acknowledged && <Text style={{ color: '#FFB59F', fontSize: 12, fontWeight: '700' }}>Tick this check to continue, or slide back to a gentler pace.</Text>}
+      {!acknowledged && <Text style={{ color: colors.danger, fontSize: 12, fontWeight: '700' }}>Tick this check to continue, or slide back to a gentler pace.</Text>}
     </View>}
     <Text style={[s.sub, { color: colors.muted }]}>This is a planning preference, not a promised result. The final calorie adjustment is capped at 25% below maintenance for loss or 15% above for gain.</Text>
   </View>;

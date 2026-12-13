@@ -66,3 +66,40 @@ export async function oracleLogout(): Promise<void> {
   try { await call('/auth/logout', { method: 'POST', body: '{}' }, true); } catch { /* clear locally anyway */ }
   await setToken(null);
 }
+
+export async function oracleUploadPhoto(imageBase64: string): Promise<string> {
+  const body = await call('/photos', { method: 'POST', body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64 }) }, true);
+  const photo = body.photo as { id?: string } | undefined;
+  if (!photo?.id) throw new Error('Your meal photo could not be saved. Please try again.');
+  return photo.id;
+}
+const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+function bytesToBase64(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i]!, b = bytes[i + 1], c = bytes[i + 2];
+    out += BASE64_CHARS[a >> 2];
+    out += BASE64_CHARS[((a & 3) << 4) | ((b ?? 0) >> 4)];
+    out += b === undefined ? '=' : BASE64_CHARS[((b & 15) << 2) | ((c ?? 0) >> 6)];
+    out += c === undefined ? '=' : BASE64_CHARS[c & 63];
+  }
+  return out;
+}
+export async function oracleDownloadPhotoDataUri(photoId: string): Promise<string> {
+  const token = await getToken();
+  if (!token) throw new Error('Sign in again.');
+  let response: Response;
+  try {
+    response = await fetch(`${CALORIE_API_URL}/photos/${encodeURIComponent(photoId)}`, { headers: { Authorization: `Bearer ${token}` } });
+  } catch { throw new Error('Could not reach the Oakawol server.'); }
+  if (!response.ok) throw new Error('This meal photo is not available.');
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return `data:image/jpeg;base64,${bytesToBase64(bytes)}`;
+}
+export async function oracleDeletePhoto(photoId: string): Promise<void> {
+  await call(`/photos/${encodeURIComponent(photoId)}`, { method: 'DELETE' }, true);
+}
+export async function oracleDeleteAccount(): Promise<void> {
+  await call('/account', { method: 'DELETE' }, true);
+  await setToken(null);
+}

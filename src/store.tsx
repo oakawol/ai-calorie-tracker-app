@@ -13,7 +13,8 @@ import { getHealthStatus, flushHealthDeletes, readHealthWeights, writeMealToHeal
 import { createDemoLogs, createDemoWeights, DEFAULT_GOALS, DEFAULT_PROFILE } from '../shared/seed';
 import { localDate, parseLocalDate } from '../shared/dates';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
-import { oracleCurrentUser, oracleLoadDiary, oracleLogout, oracleSaveDiary, requestEmailOtp, verifyEmailOtp } from './lib/oracleAuth';
+import { oracleCurrentUser, oracleDeleteAccount, oracleDeletePhoto, oracleLoadDiary, oracleLogout, oracleSaveDiary, oracleUploadPhoto, requestEmailOtp, verifyEmailOtp } from './lib/oracleAuth';
+import { hasInlineMealPhoto, inlinePhotoBase64, orphanedPhotoIds } from '../shared/mealPhoto';
 import { loadAccount, removeFood, saveFood, saveGoals, saveWeight, saveDayComplete, saveRoutine as saveCloudRoutine, removeRoutine, foodSnapshot, saveWater, removeWater, saveCoachCheckin, type AccountData } from './lib/database';
 
 export interface AppUser { id: string; email?: string }
@@ -33,6 +34,9 @@ interface NutritionContext extends AccountData {
   addWater(amountMl: number, date?: string): Promise<void>; deleteWater(id: string): Promise<void>;
   runWeeklyCoach(): Promise<CoachCheckin>;
   healthSyncMessage: string | null; syncHealth(): Promise<void>;
+  authKind: 'guest' | 'supabase' | 'oracle';
+  uploadMealPhoto(imageBase64: string): Promise<string | null>;
+  deleteAccount(): Promise<void>;
 }
 const Context = createContext<NutritionContext | null>(null);
 const GUEST_KEY = '@reshape/guest/v1';
@@ -65,6 +69,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AppUser | null>(null);
   const userRef = useRef<AppUser | null>(null);
   const authKind = useRef<'guest' | 'supabase' | 'oracle'>('guest');
+  const [authKindState, setAuthKindState] = useState<'guest' | 'supabase' | 'oracle'>('guest');
+  const setAuthKind = (kind: 'guest' | 'supabase' | 'oracle') => { authKind.current = kind; setAuthKindState(kind); };
   const oracleSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [syncStatus, setSyncStatus] = useState<NutritionContext['syncStatus']>('local');
   const [error, setError] = useState<string | null>(null);
@@ -85,12 +91,35 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     if (authKind.current !== 'oracle') return;
     if (oracleSyncTimer.current) clearTimeout(oracleSyncTimer.current);
     oracleSyncTimer.current = setTimeout(() => {
-      void oracleSaveDiary(next).then(() => setSyncStatus('synced')).catch(() => setSyncStatus('error'));
+      void (async () => {
+        const migrated = await migrateInlinePhotos(next);
+        if (migrated.failures > 0) throw new Error('photo upload failed');
+        if (migrated.data !== next) { await persist(migrated.data, userRef.current ? accountKey(userRef.current.id) : GUEST_KEY); apply(migrated.data); }
+        await oracleSaveDiary(migrated.data);
+      })().then(() => setSyncStatus('synced')).catch(() => setSyncStatus('error'));
     }, 800);
   };
+  async function migrateInlinePhotos(data: AccountData): Promise<{ data: AccountData; failures: number }> {
+    if (!hasInlineMealPhoto(data)) return { data, failures: 0 };
+    const cache = new Map<string, string>();
+    let failures = 0;
+    const convert = async <T extends Food>(food: T): Promise<T> => {
+      const base64 = inlinePhotoBase64(food.image);
+      if (!base64 || food.photoId) return food;
+      try {
+        let photoId = cache.get(base64);
+        if (!photoId) { photoId = await oracleUploadPhoto(base64); cache.set(base64, photoId); }
+        return { ...food, image: undefined, photoId };
+      } catch { failures += 1; return food; }
+    };
+    const logs = await Promise.all(data.logs.map(convert));
+    const foodHistory = await Promise.all(data.foodHistory.map(convert));
+    const savedFoods = await Promise.all(data.savedFoods.map(async routine => ({ ...routine, foods: await Promise.all(routine.foods.map(convert)) })));
+    return { data: { ...data, logs, foodHistory, savedFoods }, failures };
+  }
   async function loadOracleAccount(oracleUser: AppUser) {
     const turn = ++revision.current;
-    authKind.current = 'oracle';
+    setAuthKind('oracle');
     userRef.current = oracleUser; setUser(oracleUser); setReady(false); setError(null); setHealthSyncMessage(null);
     void activateReminderAccount(oracleUser.id).catch(() => {});
     try {
@@ -100,9 +129,16 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       const remote = await oracleLoadDiary<AccountData>();
       if (turn !== revision.current) return;
       const parsed = remote ? readData(JSON.stringify(remote)) : null;
-      if (parsed) { await persist(parsed, accountKey(oracleUser.id)); if (turn !== revision.current) return; apply(parsed); }
-      else if (cached) await oracleSaveDiary(cached);
-      else { const guest = readData(await AsyncStorage.getItem(GUEST_KEY)); if (guest) { apply(guest); await persist(guest, accountKey(oracleUser.id)); await oracleSaveDiary(guest); } }
+      const source = parsed ?? cached ?? readData(await AsyncStorage.getItem(GUEST_KEY));
+      if (source) {
+        const migrated = await migrateInlinePhotos(source);
+        if (turn !== revision.current) return;
+        await persist(migrated.data, accountKey(oracleUser.id));
+        if (turn !== revision.current) return;
+        apply(migrated.data);
+        if (migrated.failures > 0) { setSyncStatus('error'); setError('Your diary is on this device. A meal photo could not upload to your private Oakawol storage yet.'); return; }
+        await oracleSaveDiary(migrated.data);
+      }
       if (turn === revision.current) setSyncStatus('synced');
     } catch {
       if (turn === revision.current) { setSyncStatus('error'); setError('Your diary is on this device. Oakawol cloud sync could not load right now.'); }
@@ -110,7 +146,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   }
   async function loadGuestAccount() {
     const turn = ++revision.current;
-    authKind.current = 'guest';
+    setAuthKind('guest');
     userRef.current = null; setUser(null); setReady(false); setError(null);
     try {
       const cached = readData(await AsyncStorage.getItem(GUEST_KEY));
@@ -123,7 +159,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     const switchAccount = async (nextUser: AppUser | null) => {
       if (!nextUser && authKind.current === 'oracle') return;
-      authKind.current = nextUser ? 'supabase' : 'guest';
+      setAuthKind(nextUser ? 'supabase' : 'guest');
       const turn = ++revision.current;
       userRef.current = nextUser; setUser(nextUser); setReady(false); setError(null); setHealthSyncMessage(null);
       void activateReminderAccount(nextUser?.id).catch(() => {});
@@ -189,6 +225,12 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     });
     mutationQueue.current = pending;
     return await pending;
+  }
+  function cleanupOrphanPhotos(before: AccountData, after: AccountData) {
+    if (authKind.current !== 'oracle') return;
+    for (const photoId of orphanedPhotoIds(before, after)) {
+      void oracleDeletePhoto(photoId).catch(() => setError('The meal was removed. Its private photo could not be deleted yet.'));
+    }
   }
   function uploadFeedback(before: AccountData, next: AccountData, date: string) {
     const now = localDate();
@@ -265,7 +307,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   // Runs on first ready load and every foreground return.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, foregroundTick, user?.id]);
-  const value: NutritionContext = { ...data, ready, user, configured: isSupabaseConfigured, selectedDate,
+  const value: NutritionContext = { ...data, ready, user, configured: isSupabaseConfigured, selectedDate, authKind: authKindState,
+    async uploadMealPhoto(imageBase64) { if (authKind.current !== 'oracle') return null; return oracleUploadPhoto(imageBase64); },
+    async deleteAccount() { if (authKind.current !== 'oracle' || !userRef.current) throw new Error('Account deletion is available for your Oakawol email account.'); const owner = userRef.current.id; await oracleDeleteAccount(); await AsyncStorage.removeItem(accountKey(owner)); await loadGuestAccount(); },
     healthSyncMessage, runWeeklyCoach,
     async addWater(amountMl, date = selectedDate) {
       parseLocalDate(date);
@@ -290,7 +334,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (result) uploadFeedback(result.before, result.next, date);
       if (result) { const owner = userRef.current?.id; void healthWrite(() => writeMealToHealth(log, owner), owner); }
     },
-    async deleteFood(logId) { const result = await mutate(current => ({ ...current, logs: current.logs.filter(log => log.id !== logId), completedDays: current.completedDays.filter(day => day !== current.logs.find(log => log.id === logId)?.date) }), owner => removeFood(owner, logId)); if (result) { void hapticDelete(); const owner = userRef.current?.id; void healthWrite(() => removeMealFromHealth(logId, owner), owner); } },
+    async deleteFood(logId) { const result = await mutate(current => { const logs = current.logs.filter(log => log.id !== logId); const used = new Set<string>(); logs.forEach(log => { if (log.photoId) used.add(log.photoId); }); current.savedFoods.forEach(r => r.foods.forEach(f => { if (f.photoId) used.add(f.photoId); })); return { ...current, logs, foodHistory: current.foodHistory.map(entry => entry.photoId && !used.has(entry.photoId) ? { ...entry, photoId: undefined } : entry), completedDays: current.completedDays.filter(day => day !== current.logs.find(log => log.id === logId)?.date) }; }, owner => removeFood(owner, logId)); if (result) { cleanupOrphanPhotos(result.before, result.next); void hapticDelete(); const owner = userRef.current?.id; void healthWrite(() => removeMealFromHealth(logId, owner), owner); } },
     async saveRoutine(name, foods, meal) {
       if (foods.length > 30 || !['breakfast','lunch','dinner','snack'].includes(meal)) throw new Error('Choose a meal and include up to 30 foods.');
       combineFoods(name, foods);
@@ -300,7 +344,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     },
     async removeSavedFood(routineId) {
       const result = await mutate(current => ({ ...current, savedFoods: current.savedFoods.filter(food => food.id !== routineId) }), owner => removeRoutine(owner, routineId));
-      if (result) void hapticDelete();
+      if (result) { cleanupOrphanPhotos(result.before, result.next); void hapticDelete(); }
     },
     async addSavedFood(routineId, date = localDate()) {
       const routine = dataRef.current.savedFoods.find(food => food.id === routineId);

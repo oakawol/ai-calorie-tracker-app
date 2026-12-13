@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import { C } from './ui';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
 interface FoodSpriteProps {
@@ -41,7 +42,7 @@ export default function FoodSprite({ name, size = 36 }: FoodSpriteProps) {
   return (
     <Animated.View style={animStyle}>
       <Svg width={size} height={size} viewBox="0 0 36 36">
-        <Rect x={2} y={2} width={32} height={32} rx={10} fill="#FFFFFF0D" />
+        <Rect x={2} y={2} width={32} height={32} rx={10} fill={C.cardInner} />
         {kind === 'roti' && (
           <>
             <Circle cx={18} cy={18} r={10} fill="#FBBF24" />

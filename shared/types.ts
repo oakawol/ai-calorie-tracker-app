@@ -5,7 +5,7 @@ export interface Macros { calories: number; protein: number; carbs: number; fat:
 export interface Goals extends Macros {}
 export interface Food {
   id: string; name: string; brand?: string; serving: string; macros: Macros;
-  image?: string; source: FoodSource; foodId?: string;
+  image?: string; photoId?: string; source: FoodSource; foodId?: string;
 }
 export interface FoodLog extends Food { date: string; meal: MealType; createdAt: string }
 export interface FoodHistoryEntry extends Food { lastLoggedAt: string; logCount: number }

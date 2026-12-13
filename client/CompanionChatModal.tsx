@@ -106,7 +106,7 @@ export default function CompanionChatModal({ visible, onClose, seed, spriteId, c
                   borderColor: colors.line,
                 }}
               >
-                <Text style={{ color: m.role === 'user' ? '#15100F' : colors.text, fontSize: 14, lineHeight: 20 }}>
+                <Text style={{ color: m.role === 'user' ? colors.onAccent : colors.text, fontSize: 14, lineHeight: 20 }}>
                   {m.text}
                 </Text>
               </View>
@@ -147,7 +147,7 @@ export default function CompanionChatModal({ visible, onClose, seed, spriteId, c
                 opacity: busy || !input.trim() ? 0.5 : 1,
               }}
             >
-              <Send color="#15100F" size={18} />
+              <Send color={colors.onAccent} size={18} />
             </Pressable>
           </View>
         </Card>

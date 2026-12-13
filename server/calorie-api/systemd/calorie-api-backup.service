@@ -1,0 +1,17 @@
+[Unit]
+Description=Oakawol Calorie Tracker private backup
+After=network.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/apps/calorie-api
+EnvironmentFile=/home/ubuntu/apps/calorie-api/.env
+Environment=BACKUP_DIR=/home/ubuntu/backups/calorie-api
+Environment=BACKUP_RETENTION_DAYS=14
+ExecStart=/usr/bin/node backup.mjs
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/home/ubuntu/apps/calorie-api/data /home/ubuntu/backups/calorie-api

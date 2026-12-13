@@ -41,7 +41,7 @@ export default function FestiveBanner({ selectedDate, festiveMode, onToggleFesti
   };
 
   return (
-    <Card style={{ borderColor: '#FF6B4A40', backgroundColor: '#19141C' }}>
+    <Card style={{ borderColor: C.coral }}>
       <View style={[s.row, { justifyContent: 'space-between', alignItems: 'center' }]}>
         <View style={{ flex: 1, gap: 4 }}>
           <Text style={[s.label, { color: C.coral }]}>
@@ -59,8 +59,8 @@ export default function FestiveBanner({ selectedDate, festiveMode, onToggleFesti
             style={[
               s.pill,
               {
-                backgroundColor: festiveMode ? '#FF6B4A28' : '#FFFFFF10',
-                borderColor: festiveMode ? C.coral : '#FFFFFF18',
+                backgroundColor: festiveMode ? `${C.coral}28` : C.cardInner,
+                borderColor: festiveMode ? C.coral : C.line,
                 borderWidth: 1,
               },
             ]}
@@ -84,8 +84,8 @@ export default function FestiveBanner({ selectedDate, festiveMode, onToggleFesti
                 style={[
                   s.pill,
                   {
-                    backgroundColor: '#FFFFFF0D',
-                    borderColor: '#FFFFFF1A',
+                    backgroundColor: C.cardInner,
+                    borderColor: C.line,
                     borderWidth: 1,
                     paddingHorizontal: 12,
                     paddingVertical: 7,

@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Oakawol Calorie Tracker private backup
+
+[Timer]
+OnCalendar=*-*-* 21:45:00 UTC
+Persistent=true
+RandomizedDelaySec=10m
+Unit=calorie-api-backup.service
+
+[Install]
+WantedBy=timers.target

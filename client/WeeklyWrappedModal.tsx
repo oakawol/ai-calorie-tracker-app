@@ -43,7 +43,7 @@ export default function WeeklyWrappedModal({
           padding: 20,
         }}
       >
-        <Card style={{ borderColor: '#FF6B4A50', backgroundColor: '#12121A', gap: 16 }}>
+        <Card style={{ borderColor: C.coral, gap: 16 }}>
           <View style={[s.row, { justifyContent: 'space-between', alignItems: 'center' }]}>
             <Text style={{ color: C.coral, fontSize: 12, fontWeight: '700', letterSpacing: 1.2 }}>
               WEEKLY WRAPPED
@@ -64,7 +64,7 @@ export default function WeeklyWrappedModal({
           </Text>
 
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-            <View style={{ flex: 1, minWidth: 120, backgroundColor: '#FFFFFF08', padding: 14, borderRadius: 14, gap: 4 }}>
+            <View style={{ flex: 1, minWidth: 120, backgroundColor: C.cardInner, padding: 14, borderRadius: 14, gap: 4 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <Flame color={C.coral} size={16} />
                 <Text style={s.sub}>Streak</Text>
@@ -72,17 +72,17 @@ export default function WeeklyWrappedModal({
               <Text style={{ color: C.text, fontSize: 22, fontWeight: '700' }}>{streakDays} days</Text>
             </View>
 
-            <View style={{ flex: 1, minWidth: 120, backgroundColor: '#FFFFFF08', padding: 14, borderRadius: 14, gap: 4 }}>
+            <View style={{ flex: 1, minWidth: 120, backgroundColor: C.cardInner, padding: 14, borderRadius: 14, gap: 4 }}>
               <Text style={s.sub}>Avg Protein</Text>
               <Text style={{ color: C.green, fontSize: 22, fontWeight: '700' }}>{Math.round(avgProteinG)} g</Text>
             </View>
 
-            <View style={{ flex: 1, minWidth: 120, backgroundColor: '#FFFFFF08', padding: 14, borderRadius: 14, gap: 4 }}>
+            <View style={{ flex: 1, minWidth: 120, backgroundColor: C.cardInner, padding: 14, borderRadius: 14, gap: 4 }}>
               <Text style={s.sub}>Meals Logged</Text>
               <Text style={{ color: C.blue, fontSize: 22, fontWeight: '700' }}>{mealsLogged}</Text>
             </View>
 
-            <View style={{ flex: 1, minWidth: 120, backgroundColor: '#FFFFFF08', padding: 14, borderRadius: 14, gap: 4 }}>
+            <View style={{ flex: 1, minWidth: 120, backgroundColor: C.cardInner, padding: 14, borderRadius: 14, gap: 4 }}>
               <Text style={s.sub}>Weight Trend</Text>
               <Text style={{ color: C.yellow, fontSize: 22, fontWeight: '700' }}>{deltaLabel}</Text>
             </View>
@@ -101,8 +101,8 @@ export default function WeeklyWrappedModal({
               borderRadius: 14,
             }}
           >
-            <Share2 color="#0A0A0F" size={18} />
-            <Text style={{ color: '#0A0A0F', fontWeight: '700', fontSize: 15 }}>Share Summary</Text>
+            <Share2 color={C.onAccent} size={18} />
+            <Text style={{ color: C.onAccent, fontWeight: '700', fontSize: 15 }}>Share Summary</Text>
           </Pressable>
         </Card>
       </View>

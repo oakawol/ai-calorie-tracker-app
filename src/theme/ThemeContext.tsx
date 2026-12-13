@@ -14,6 +14,8 @@ export interface AppPalette {
   green: string;
   blue: string;
   yellow: string;
+  danger: string;
+  onAccent: string;
 }
 
 export interface ThemeOption {
@@ -35,6 +37,8 @@ export const STARDEW_DARK_PALETTE: AppPalette = {
   green: '#6EE7B7',
   blue: '#7DD3FC',
   yellow: '#FBBF24',
+  danger: '#FF967D',
+  onAccent: '#15100F',
 };
 
 export const PURE_DARK_PALETTE: AppPalette = {
@@ -48,6 +52,8 @@ export const PURE_DARK_PALETTE: AppPalette = {
   green: '#4ADE80',
   blue: '#60A5FA',
   yellow: '#FBBF24',
+  danger: '#FF967D',
+  onAccent: '#15100F',
 };
 
 export const LIGHT_PALETTE: AppPalette = {
@@ -56,11 +62,13 @@ export const LIGHT_PALETTE: AppPalette = {
   cardInner: '#F1EAE0',
   line: 'rgba(120, 90, 58, 0.16)',
   text: '#2B2118',
-  muted: '#7B6A58',
-  coral: '#D95B38',
-  green: '#2E8B57',
-  blue: '#3B7DD8',
-  yellow: '#C98A1C',
+  muted: '#66523F',
+  coral: '#B94727',
+  green: '#1F6B43',
+  blue: '#2F639F',
+  yellow: '#8A5A00',
+  danger: '#B42318',
+  onAccent: '#FFFFFF',
 };
 
 export const MATCHA_FOREST_PALETTE: AppPalette = {
@@ -74,6 +82,8 @@ export const MATCHA_FOREST_PALETTE: AppPalette = {
   green: '#34D399',
   blue: '#38BDF8',
   yellow: '#FBBF24',
+  danger: '#FF967D',
+  onAccent: '#07130D',
 };
 
 export const THEME_OPTIONS: ThemeOption[] = [
@@ -109,6 +119,9 @@ export const THEME_OPTIONS: ThemeOption[] = [
 
 export const DARK_PALETTE = STARDEW_DARK_PALETTE;
 const STORAGE_KEY = 'reshape.theme_id';
+let currentPalette: AppPalette = STARDEW_DARK_PALETTE;
+export function getCurrentPalette(): AppPalette { return currentPalette; }
+function setCurrentPalette(palette: AppPalette) { currentPalette = palette; }
 
 interface ThemeContextValue {
   mode: ThemeId;
@@ -138,6 +151,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setMode = async (next: ThemeId) => {
+    const option = THEME_OPTIONS.find((t) => t.id === next) ?? THEME_OPTIONS[0]!;
+    setCurrentPalette(option.colors);
     setModeState(next);
     await AsyncStorage.setItem(STORAGE_KEY, next);
   };
@@ -147,6 +162,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   };
 
   const current = THEME_OPTIONS.find((t) => t.id === mode) ?? THEME_OPTIONS[0]!;
+  setCurrentPalette(current.colors);
 
   return (
     <ThemeContext.Provider

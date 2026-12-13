@@ -1,45 +1,77 @@
 import React from 'react';
-import { View, Text, Pressable, TextInput, StyleSheet, ScrollView, useWindowDimensions, type ViewStyle } from 'react-native';
-import { useAppTheme } from '../src/theme/ThemeContext';
+import { View, Text, Pressable, TextInput, ScrollView, useWindowDimensions, type TextStyle, type ViewStyle } from 'react-native';
+import { getCurrentPalette, useAppTheme, type AppPalette } from '../src/theme/ThemeContext';
 
-export const C = {
-  bg: '#141118',
-  card: 'rgba(31, 26, 36, 0.90)',
-  line: 'rgba(245, 184, 65, 0.22)',
-  text: '#FFF8EC',
-  muted: '#B8A89A',
-  coral: '#F5B841',
-  green: '#6EE7B7',
-  blue: '#7DD3FC',
-  yellow: '#FBBF24',
+export const C: AppPalette = new Proxy({} as AppPalette, {
+  get: (_target, property) => getCurrentPalette()[property as keyof AppPalette],
+  ownKeys: () => Reflect.ownKeys(getCurrentPalette()),
+  getOwnPropertyDescriptor: (_target, property) => ({
+    enumerable: true,
+    configurable: true,
+    value: getCurrentPalette()[property as keyof AppPalette],
+  }),
+});
+
+type SharedStyles = {
+  page: ViewStyle;
+  eyebrow: TextStyle;
+  title: TextStyle;
+  sub: TextStyle;
+  card: ViewStyle;
+  row: ViewStyle;
+  label: TextStyle;
+  input: TextStyle;
+  button: ViewStyle;
+  buttonText: TextStyle;
+  pill: ViewStyle;
+  pillText: TextStyle;
+  error: TextStyle;
 };
 
-export const s = StyleSheet.create({
-  page: { padding: 32, paddingTop: 34, gap: 24, paddingBottom: 124 },
-  eyebrow: { fontSize: 10, fontWeight: '700', letterSpacing: 2, color: C.muted },
-  title: { fontSize: 34, fontWeight: '700', letterSpacing: -1.3, color: C.text },
-  sub: { color: C.muted, fontSize: 13, lineHeight: 21 },
-  card: {
-    backgroundColor: C.card,
-    borderWidth: 1,
-    borderColor: C.line,
-    borderRadius: 24,
-    padding: 24,
-    gap: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.28,
-    shadowRadius: 20,
-    elevation: 8,
-  },
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  label: { fontSize: 16, fontWeight: '600', color: C.text },
-  input: { backgroundColor: '#0F0F16', color: C.text, borderWidth: 1, borderColor: '#292932', borderRadius: 12, padding: 14, fontSize: 14 },
-  button: { backgroundColor: C.coral, borderRadius: 12, paddingVertical: 13, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  buttonText: { color: '#15100F', fontWeight: '700', fontSize: 13 },
-  pill: { paddingHorizontal: 13, paddingVertical: 9, borderRadius: 10, backgroundColor: '#202029' },
-  pillText: { color: C.muted, fontSize: 12, fontWeight: '600' },
-  error: { color: '#FF967D', fontSize: 13, lineHeight: 20 },
+let cachedPalette: AppPalette | null = null;
+let cachedStyles: SharedStyles | null = null;
+function sharedStyles(): SharedStyles {
+  const colors = getCurrentPalette();
+  if (cachedPalette === colors && cachedStyles) return cachedStyles;
+  cachedPalette = colors;
+  cachedStyles = {
+    page: { padding: 32, paddingTop: 34, gap: 24, paddingBottom: 124 },
+    eyebrow: { fontSize: 10, fontWeight: '700', letterSpacing: 2, color: colors.muted },
+    title: { fontSize: 34, fontWeight: '700', letterSpacing: -1.3, color: colors.text },
+    sub: { color: colors.muted, fontSize: 13, lineHeight: 21 },
+    card: {
+      backgroundColor: colors.card,
+      borderWidth: 1,
+      borderColor: colors.line,
+      borderRadius: 24,
+      padding: 24,
+      gap: 16,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 10 },
+      shadowOpacity: 0.28,
+      shadowRadius: 20,
+      elevation: 8,
+    },
+    row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+    label: { fontSize: 16, fontWeight: '600', color: colors.text },
+    input: { backgroundColor: colors.cardInner, color: colors.text, borderWidth: 1, borderColor: colors.line, borderRadius: 12, padding: 14, fontSize: 14 },
+    button: { backgroundColor: colors.coral, borderRadius: 12, paddingVertical: 13, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+    buttonText: { color: colors.onAccent, fontWeight: '700', fontSize: 13 },
+    pill: { paddingHorizontal: 13, paddingVertical: 9, borderRadius: 10, backgroundColor: colors.cardInner },
+    pillText: { color: colors.muted, fontSize: 12, fontWeight: '600' },
+    error: { color: colors.danger, fontSize: 13, lineHeight: 20 },
+  };
+  return cachedStyles;
+}
+
+export const s: SharedStyles = new Proxy({} as SharedStyles, {
+  get: (_target, property) => sharedStyles()[property as keyof SharedStyles],
+  ownKeys: () => Reflect.ownKeys(sharedStyles()),
+  getOwnPropertyDescriptor: (_target, property) => ({
+    enumerable: true,
+    configurable: true,
+    value: sharedStyles()[property as keyof SharedStyles],
+  }),
 });
 
 export function Page({ children }: { children: React.ReactNode }) {
@@ -89,7 +121,7 @@ export function Button({ title, onPress, secondary = false, disabled = false }: 
         disabled && { opacity: 0.5 },
       ]}
     >
-      <Text style={[s.buttonText, { color: secondary ? colors.text : '#15100F' }]}>{title}</Text>
+      <Text style={[s.buttonText, { color: secondary ? colors.text : colors.onAccent }]}>{title}</Text>
     </Pressable>
   );
 }
@@ -98,7 +130,7 @@ export function Heading({ eyebrow, title, subtitle, action }: { eyebrow: string;
   const { colors } = useAppTheme();
   return (
     <View style={[s.row, { alignItems: 'flex-start', flexWrap: 'wrap' }]}>
-      <View style={{ gap: 8 }}>
+      <View style={{ gap: 8, flex: 1, minWidth: 0 }}>
         <Text style={[s.eyebrow, { color: colors.muted }]}>{eyebrow}</Text>
         <Text style={[s.title, { color: colors.text }]}>{title}</Text>
         <Text style={[s.sub, { color: colors.muted }]}>{subtitle}</Text>

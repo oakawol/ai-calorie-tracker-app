@@ -97,7 +97,7 @@ export async function saveGoals(userId: string, goals: Goals, profile: Profile):
   if (error) throw new Error(error.message);
 }
 export function foodSnapshot(food: Food): Food {
-  return { id: foodHistoryKey(food), name: food.name, brand: food.brand, foodId: food.foodId, serving: food.serving, source: food.source, image: food.image, macros: { ...food.macros } };
+  return { id: foodHistoryKey(food), name: food.name, brand: food.brand, foodId: food.foodId, serving: food.serving, source: food.source, image: food.image, photoId: food.photoId, macros: { ...food.macros } };
 }
 export async function saveRoutine(userId: string, routine: SavedFood): Promise<void> {
   if (!supabase) throw new Error('Cloud sync is not configured.');

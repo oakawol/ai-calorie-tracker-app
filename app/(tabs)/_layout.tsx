@@ -14,7 +14,7 @@ const TABS = [
 ] as const;
 export default function TabLayout() {
   const { width } = useWindowDimensions(); const desktop = width >= 900;
-  const insets = useSafeAreaInsets(); const pathname = usePathname(); const n = useNutrition(); const { colors } = useAppTheme();
+  const insets = useSafeAreaInsets(); const pathname = usePathname(); const n = useNutrition(); const { colors, mode } = useAppTheme();
   const activeIndex = Math.max(0, TABS.findIndex(tab => tab.path === pathname));
   const [barWidth, setBarWidth] = useState(0);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
@@ -60,31 +60,31 @@ export default function TabLayout() {
   const current = TABS.find(tab => tab.path === pathname) ?? TABS[0];
   const navigation = TABS.map((tab, index) => { const active = desktop ? pathname === tab.path : (previewIndex ?? activeIndex) === index; const Icon = tab.icon;
     return <Pressable key={tab.path} accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={tab.label} onPress={() => { if (!active) void hapticTabSelect(); router.navigate(tab.path); }}
-      style={[styles.navItem, desktop ? styles.desktopNav : styles.mobileNav, active && desktop && { backgroundColor: '#FF6B4A13' }, false]}>
+      style={[styles.navItem, desktop ? styles.desktopNav : styles.mobileNav, active && desktop && { backgroundColor: `${colors.coral}22` }, false]}>
       {active && desktop && <View style={styles.navIndicator} />}
       <Icon color={active ? colors.coral : colors.muted} size={desktop ? 19 : 20} strokeWidth={active ? 2.2 : 1.7} />
       <Text style={{ color: active ? colors.coral : colors.muted, fontSize: desktop ? 13 : 10, fontWeight: active ? '700' : '500' }}>{tab.label}</Text>
     </Pressable>;
   });
   return <View style={{ flex: 1, flexDirection: desktop ? 'row' : 'column', backgroundColor: colors.bg }}>
-    {desktop && <View style={styles.sidebar}>
-      <View style={styles.brand}><View style={styles.mark}><View style={styles.markInner} /></View><Text style={[styles.brandText,{fontSize:21,lineHeight:25}]}>Oakawol<Text style={{ color: '#FF6B4A' }}> Calorie Tracker</Text></Text></View>
-      <Text style={styles.tagline}>NUTRITION, IN BALANCE.</Text>
+    {desktop && <View style={[styles.sidebar, { backgroundColor: colors.card, borderRightColor: colors.line }]}>
+      <View style={styles.brand}><View style={[styles.mark, { borderColor: colors.coral }]}><View style={[styles.markInner, { backgroundColor: colors.card }]} /></View><Text style={[styles.brandText,{fontSize:21,lineHeight:25,color:colors.text}]}>Oakawol<Text style={{ color: colors.coral }}> Calorie Tracker</Text></Text></View>
+      <Text style={[styles.tagline, { color: colors.muted }]}>NUTRITION, IN BALANCE.</Text>
       <View style={{ gap: 8, marginTop: 42 }}>{navigation}</View>
       <View style={{ flex: 1 }} />
-      <View style={styles.sidebarNote}><Sparkles color="#FF6B4A" size={18} /><Text style={{ color: '#ECEBF0', fontSize: 13, fontWeight: '600', marginTop: 10 }}>A little better, every day.</Text><Text style={{ color: '#858592', fontSize: 11, lineHeight: 19, marginTop: 7 }}>Build habits that feel as good as your progress looks.</Text><Pressable onPress={() => router.navigate('/progress')} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 15 }}><Text style={{ color: '#FF6B4A', fontSize: 11, fontWeight: '600' }}>See your progress</Text><ArrowUpRight color="#FF6B4A" size={13} /></Pressable></View>
-      <Pressable accessibilityLabel="Open profile" onPress={() => router.navigate('/profile')} style={styles.profile}><View style={styles.avatar}><Text style={{ color: '#F0C1AF', fontWeight: '600', fontSize: 12 }}>{n.profile.displayName.slice(0, 2).toUpperCase()}</Text></View><View style={{ flex: 1, gap: 4 }}><Text style={{ color: '#E7E7EE', fontSize: 12, fontWeight: '600' }}>{n.user ? n.profile.displayName : 'Your personal space'}</Text><Text style={{ color: '#7F7F8D', fontSize: 10 }}>{n.user ? 'Your account' : 'Local sample diary'}</Text></View><CircleUserRound size={16} color="#7F7F8D" /></Pressable>
+      <View style={[styles.sidebarNote, { backgroundColor: colors.cardInner, borderColor: colors.line }]}><Sparkles color={colors.coral} size={18} /><Text style={{ color: colors.text, fontSize: 13, fontWeight: '600', marginTop: 10 }}>A little better, every day.</Text><Text style={{ color: colors.muted, fontSize: 11, lineHeight: 19, marginTop: 7 }}>Build habits that feel as good as your progress looks.</Text><Pressable onPress={() => router.navigate('/progress')} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 15 }}><Text style={{ color: colors.coral, fontSize: 11, fontWeight: '600' }}>See your progress</Text><ArrowUpRight color={colors.coral} size={13} /></Pressable></View>
+      <Pressable accessibilityLabel="Open profile" onPress={() => router.navigate('/profile')} style={[styles.profile, { borderTopColor: colors.line }]}><View style={[styles.avatar, { backgroundColor: colors.cardInner }]}><Text style={{ color: colors.coral, fontWeight: '600', fontSize: 12 }}>{n.profile.displayName.slice(0, 2).toUpperCase()}</Text></View><View style={{ flex: 1, gap: 4 }}><Text style={{ color: colors.text, fontSize: 12, fontWeight: '600' }}>{n.user ? n.profile.displayName : 'Your personal space'}</Text><Text style={{ color: colors.muted, fontSize: 10 }}>{n.user ? 'Your account' : 'Local sample diary'}</Text></View><CircleUserRound size={16} color={colors.muted} /></Pressable>
     </View>}
     <View style={{ flex: 1, minWidth: 0, paddingTop: desktop ? 0 : insets.top }}>
-      <View style={[styles.topbar, !desktop && { paddingHorizontal: 20, height: 58, justifyContent: 'center' }]}>
+      <View style={[styles.topbar, { borderBottomColor: colors.line }, !desktop && { paddingHorizontal: 20, height: 58, justifyContent: 'center' }]}>
         {desktop ? <Text style={{ color: colors.muted, fontSize: 12 }}>My workspace <Text style={{ color: colors.muted }}>  /  </Text><Text style={{ color: colors.text }}>{current.label}</Text></Text> : <Text accessibilityRole="header" style={{ color: colors.text, fontWeight: '700', letterSpacing: -.5, fontSize: 18, textAlign: 'center' }}>Oakawol<Text style={{ color: colors.coral }}> Calorie Tracker</Text></Text>}
       </View>
-      {n.error && <View style={{ backgroundColor: '#341C1B', padding: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}><Text style={{ flex: 1, color: '#FFC3B5', fontSize: 12 }}>{n.error}</Text><Pressable accessibilityLabel="Dismiss error" onPress={n.dismissError}><X size={17} color="#FFC3B5" /></Pressable></View>}
+      {n.error && <View style={{ backgroundColor: colors.cardInner, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}><Text style={{ flex: 1, color: colors.danger, fontSize: 12 }}>{n.error}</Text><Pressable accessibilityLabel="Dismiss error" onPress={n.dismissError}><X size={17} color={colors.danger} /></Pressable></View>}
       <View style={{ flex: 1, width: '100%', maxWidth: 1320, alignSelf: 'center', minHeight: 0 }}>
-        {n.ready ? <Slot /> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 15 }}><ActivityIndicator color="#FF6B4A" /><Text style={{ color: '#92929E', fontSize: 13 }}>Getting your diary ready…</Text></View>}
+        {n.ready ? <Slot key={mode} /> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 15 }}><ActivityIndicator color={colors.coral} /><Text style={{ color: colors.muted, fontSize: 13 }}>Getting your diary ready…</Text></View>}
       </View>
       {!desktop && <View {...pillPan.panHandlers} accessibilityLabel="Tab bar. Hold and slide to change tabs." onLayout={event => setBarWidth(event.nativeEvent.layout.width)} style={[styles.mobileBar, { bottom: Math.max(12, insets.bottom), backgroundColor: colors.card, borderColor: colors.line }]}>
-        {tabWidth > 0 && <Animated.View pointerEvents="none" style={[styles.mobilePill, { width: tabWidth, transform: [{ translateX: pillX }] }]} />}
+        {tabWidth > 0 && <Animated.View pointerEvents="none" style={[styles.mobilePill, { backgroundColor: `${colors.coral}24`, borderColor: `${colors.coral}55`, width: tabWidth, transform: [{ translateX: pillX }] }]} />}
         {navigation}
       </View>}
     </View>
@@ -100,7 +100,7 @@ const styles = StyleSheet.create({
   navItem: { flexDirection: 'row', alignItems: 'center', gap: 13 },
   desktopNav: { padding: 14, borderRadius: 9, marginHorizontal: -5 },
   mobileNav: { zIndex: 1, flex: 1, flexDirection: 'column', gap: 4, paddingVertical: 8, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
-  mobilePill: { position: 'absolute', left: 6, top: 6, bottom: 6, borderRadius: 24, backgroundColor: 'rgba(255, 107, 74, 0.16)', borderWidth: 1, borderColor: 'rgba(255, 107, 74, 0.28)' },
+  mobilePill: { position: 'absolute', left: 6, top: 6, bottom: 6, borderRadius: 24, backgroundColor: 'rgba(185, 71, 39, 0.16)', borderWidth: 1, borderColor: 'rgba(185, 71, 39, 0.32)' },
   navIndicator: { position: 'absolute', left: 0, width: 3, height: 16, borderRadius: 3, backgroundColor: '#FF6B4A' },
   sidebarNote: { backgroundColor: '#17151B', borderColor: '#FFFFFF08', borderWidth: 1, borderRadius: 13, padding: 16, marginTop: 30, marginBottom: 27 },
   profile: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingTop: 21, borderTopWidth: 1, borderColor: '#FFFFFF09' },

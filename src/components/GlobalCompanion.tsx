@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { AccessibilityInfo, Animated, Text, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, Animated, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { usePathname } from 'expo-router';
 import PixelAvatar from '../../client/PixelAvatar';
 import { useUserPixelSprite } from '../../client/PixelAvatarPicker';
 import { useNutrition } from '../store';
 import { firstNameFrom } from '../../shared/name';
 import { pickCompanionLine, type CompanionCategory } from '../../shared/companionLines';
+import { COMPANION_SPEAK_MS, companionPeekOffset, companionPeekSide } from '../../shared/companionVisibility';
+import { hapticTabSelect } from '../utils/haptics';
 
 const ROUTES: Record<string, { x: number; y: number; category: CompanionCategory }> = {
   '/': { x: 0.58, y: 0.72, category: 'home' },
@@ -23,6 +25,11 @@ export function GlobalCompanion() {
   const { width, height } = useWindowDimensions();
   const [reducedMotion, setReducedMotion] = useState(false);
   const [running, setRunning] = useState(false);
+  const [peeking, setPeeking] = useState(false);
+  const [showPeek, setShowPeek] = useState(false);
+  useEffect(() => { if (!peeking) { setShowPeek(false); return; } const t = setTimeout(() => setShowPeek(true), 550); return () => clearTimeout(t); }, [peeking]);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bubbleOpacity = useRef(new Animated.Value(1)).current;
   const position = useRef(new Animated.ValueXY({ x: -210, y: 130 })).current;
   const bob = useRef(new Animated.Value(0)).current;
   const tilt = useRef(new Animated.Value(0)).current;
@@ -34,7 +41,13 @@ export function GlobalCompanion() {
   const seenLoadedRef = useRef<Promise<void> | null>(null);
   const countsRef = useRef<{ logs: number; water: number; weights: number } | null>(null);
 
+  const scheduleHide = useCallback(() => {
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    hideTimer.current = setTimeout(() => setPeeking(true), COMPANION_SPEAK_MS);
+  }, []);
   const speak = useCallback((category: CompanionCategory, prefix?: string) => {
+    setPeeking(false);
+    scheduleHide();
     if (!seenLoadedRef.current) {
       seenLoadedRef.current = AsyncStorage.getItem(SEEN_KEY).then(saved => {
         if (saved) {
@@ -48,7 +61,9 @@ export function GlobalCompanion() {
       void AsyncStorage.setItem(SEEN_KEY, JSON.stringify(seenRef.current)).catch(() => undefined);
       setLine(prefix ? `${prefix} ${result.line}` : result.line);
     });
-  }, []);
+  }, [scheduleHide]);
+
+  useEffect(() => () => { if (hideTimer.current) clearTimeout(hideTimer.current); }, []);
 
   useEffect(() => {
     if (route && n.ready) speak(route.category, pathname === '/' && firstName.length >= 2 ? `Hi ${firstName}!` : undefined);
@@ -79,10 +94,14 @@ export function GlobalCompanion() {
 
   useEffect(() => {
     if (!route) return;
-    const target = {
-      x: Math.max(4, Math.min(width - 196, route.x * width)),
-      y: Math.max(76, Math.min(height - 210, route.y * height)),
-    };
+    const side = companionPeekSide(route.x);
+    const target = peeking
+      ? { x: side === 'left' ? -196 : width + 12, y: Math.max(76, Math.min(height - 210, route.y * height)) }
+      : {
+          x: Math.max(4, Math.min(width - 196, route.x * width)),
+          y: Math.max(76, Math.min(height - 210, route.y * height)),
+        };
+    Animated.timing(bubbleOpacity, { toValue: peeking ? 0 : 1, duration: reducedMotion ? 0 : 260, useNativeDriver: true }).start();
     if (reducedMotion) {
       position.setValue(target);
       bob.setValue(0);
@@ -126,7 +145,7 @@ export function GlobalCompanion() {
       runBob.stop();
       runTilt.stop();
     };
-  }, [bob, height, pathname, position, reducedMotion, route, tilt, width]);
+  }, [bob, bubbleOpacity, height, pathname, peeking, position, reducedMotion, route, tilt, width]);
 
   useEffect(() => {
     if (!reducedMotion) {
@@ -141,9 +160,23 @@ export function GlobalCompanion() {
 
   if (!route || !n.ready) return null;
   const bubbleOnLeft = route.x > 0.5;
+  const peekSide = companionPeekSide(route.x);
+  const peekTop = Math.max(76, Math.min(height - 210, route.y * height)) + 8;
   const rotate = tilt.interpolate({ inputRange: [-0.1, 0.1], outputRange: ['-6deg', '6deg'] });
 
-  return <Animated.View
+  return <>
+  {showPeek && <Pressable
+    accessibilityRole="button"
+    accessibilityLabel="Bring your companion back"
+    onPress={() => { void hapticTabSelect(); speak(route.category); }}
+    style={{ position: 'absolute', top: peekTop, zIndex: 61, elevation: 61, width: 52, height: 64, alignItems: 'center', justifyContent: 'center', ...(peekSide === 'left' ? { left: companionPeekOffset(52) } : { right: companionPeekOffset(52) }) }}
+  >
+    <PixelAvatar spriteId={spriteId} seed={firstName || 'reshape buddy'} size={52} />
+    <View style={{ position: 'absolute', top: 2, ...(peekSide === 'left' ? { right: 0 } : { left: 0 }), backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1.5, borderRadius: 999, paddingHorizontal: 5, paddingVertical: 1 }}>
+      <Text style={{ color: '#4A2E18', fontSize: 10, fontWeight: '900' }}>…</Text>
+    </View>
+  </Pressable>}
+  <Animated.View
     pointerEvents="none"
     accessibilityRole="alert"
     accessibilityLabel={line}
@@ -156,8 +189,8 @@ export function GlobalCompanion() {
     <Animated.View pointerEvents="none" style={{ transform: [{ rotate }] }}>
       <PixelAvatar spriteId={spriteId} seed={firstName || 'reshape buddy'} size={52} />
     </Animated.View>
-    <View pointerEvents="none" style={{ flex: 1, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2, borderRadius: 14, paddingHorizontal: 11, paddingVertical: 9, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.28, shadowRadius: 7, elevation: 7 }}>
-      <Text style={{ color: '#4A2E18', fontSize: 12, lineHeight: 16, fontWeight: '800' }}>{running ? 'Coming with you!' : line}</Text>
-    </View>
-  </Animated.View>;
+    <Animated.View pointerEvents="none" style={{ opacity: bubbleOpacity, flex: 1, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2, borderRadius: 14, paddingHorizontal: 11, paddingVertical: 9, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.28, shadowRadius: 7, elevation: 7 }}>
+      <Text style={{ color: '#4A2E18', fontSize: 12, lineHeight: 16, fontWeight: '800' }}>{running && !peeking ? 'Coming with you!' : line}</Text>
+    </Animated.View>
+  </Animated.View></>;
 }

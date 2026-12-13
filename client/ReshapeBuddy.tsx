@@ -24,7 +24,7 @@ interface ReshapeBuddyProps {
 
 const MOOD_COPY: Record<BuddyMood, { color: string; line: string; badge: string }> = {
   sleepy: {
-    color: '#94A3B8',
+    color: C.muted,
     line: 'Ready when you are! Log your first meal.',
     badge: '💤 Waiting',
   },

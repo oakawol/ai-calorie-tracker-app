@@ -6,6 +6,7 @@ import Animated, {
   withSequence,
   withSpring,
 } from 'react-native-reanimated';
+import { C } from './ui';
 import Svg, { Rect } from 'react-native-svg';
 import {
   PIXEL_GRIDS,
@@ -52,11 +53,11 @@ export default function PixelAvatar({ spriteId, seed = 'reshape', size = 52, onP
             width: size,
             height: size,
             borderRadius: 14,
-            backgroundColor: '#FFFFFF0D',
+            backgroundColor: C.cardInner,
             alignItems: 'center',
             justifyContent: 'center',
             borderWidth: 1,
-            borderColor: '#FFFFFF1A',
+            borderColor: C.line,
           },
         ]}
       >

@@ -1,5 +1,7 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const PORT = Number(process.env.PORT || 8793);
@@ -9,6 +11,11 @@ const EMAIL_FROM = process.env.EMAIL_FROM || 'Oakawol Calorie Tracker <login@oak
 const RESEND_API_KEY = process.env.RESEND_API_KEY || '';
 const SMTP_HOST = process.env.SMTP_HOST || '';
 const emailConfigured = Boolean(RESEND_API_KEY || SMTP_HOST);
+const PHOTO_DIR = process.env.PHOTO_DIR || './data/photos';
+const PHOTO_MAX_BYTES = Number(process.env.PHOTO_MAX_BYTES || 1024 * 1024);
+const PHOTO_MAX_DIMENSION = Number(process.env.PHOTO_MAX_DIMENSION || 1600);
+const PHOTO_USER_MAX_BYTES = Number(process.env.PHOTO_USER_MAX_BYTES || 250 * 1024 * 1024);
+const PHOTO_USER_MAX_COUNT = Number(process.env.PHOTO_USER_MAX_COUNT || 2000);
 if (!SECRET || SECRET.length < 32) { console.error('AUTH_SECRET missing or too short'); process.exit(1); }
 
 const db = new DatabaseSync(DB_PATH);
@@ -18,6 +25,8 @@ CREATE TABLE IF NOT EXISTS otp (email TEXT PRIMARY KEY, code_hash TEXT NOT NULL,
 CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS diary (user_id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS rate (key TEXT PRIMARY KEY, count INTEGER NOT NULL, window_start INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, sha256 TEXT NOT NULL, mime_type TEXT NOT NULL, bytes INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, created_at INTEGER NOT NULL, UNIQUE(user_id, sha256));
+CREATE INDEX IF NOT EXISTS photos_user_created ON photos(user_id, created_at DESC);
 `);
 const hmac = value => crypto.createHmac('sha256', SECRET).update(value).digest('hex');
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
@@ -40,7 +49,7 @@ async function sendEmail(to, code) {
   if (RESEND_API_KEY) {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json', 'User-Agent': 'oakawol-calorie-tracker/1.0' },
       body: JSON.stringify({ from: EMAIL_FROM, to: [to], subject, text, html }),
     });
     if (!res.ok) throw new Error('email provider rejected');
@@ -75,6 +84,50 @@ function sessionUser(req) {
   if (!row || row.expires_at < now()) return null;
   return { id: row.id, email: row.email, tokenHash };
 }
+
+fs.mkdirSync(PHOTO_DIR, { recursive: true, mode: 0o700 });
+try { fs.chmodSync(PHOTO_DIR, 0o700); } catch {}
+function photoDirFor(userId) {
+  return path.join(PHOTO_DIR, sha(userId));
+}
+function photoPathFor(userId, photoId) {
+  return path.join(photoDirFor(userId), `${photoId}.jpg`);
+}
+function jpegInfo(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8 || buffer[buffer.length - 2] !== 0xff || buffer[buffer.length - 1] !== 0xd9) return null;
+  let offset = 2;
+  let width = 0;
+  let height = 0;
+  while (offset + 4 <= buffer.length) {
+    if (buffer[offset] !== 0xff) return null;
+    let marker = buffer[offset + 1];
+    while (marker === 0xff && offset + 2 < buffer.length) { offset += 1; marker = buffer[offset + 1]; }
+    if (marker === 0xda) break;
+    if (marker === 0xd9) break;
+    const length = buffer.readUInt16BE(offset + 2);
+    if (length < 2 || offset + 2 + length > buffer.length) return null;
+    const segment = buffer.subarray(offset + 4, offset + 2 + length);
+    if (marker === 0xe1 || marker === 0xec || marker === 0xfe) return null;
+    if ([0xc0, 0xc1, 0xc2].includes(marker)) {
+      if (segment.length < 5) return null;
+      height = segment.readUInt16BE(1);
+      width = segment.readUInt16BE(3);
+    }
+    offset += 2 + length;
+  }
+  if (!width || !height || width > PHOTO_MAX_DIMENSION || height > PHOTO_MAX_DIMENSION) return null;
+  return { width, height };
+}
+function photoMetadata(row) {
+  return { id: row.id, mimeType: row.mime_type, bytes: row.bytes, width: row.width, height: row.height, createdAt: row.created_at };
+}
+function containsInlinePhoto(value, depth = 0) {
+  if (depth > 12) return false;
+  if (typeof value === 'string') return value.startsWith('data:image/') && value.includes(';base64,');
+  if (Array.isArray(value)) return value.some(item => containsInlinePhoto(item, depth + 1));
+  if (value && typeof value === 'object') return Object.values(value).some(item => containsInlinePhoto(item, depth + 1));
+  return false;
+}
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin || '';
   if (['https://oakawol.online', 'https://www.oakawol.online'].includes(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
@@ -87,7 +140,7 @@ const server = http.createServer(async (req, res) => {
   const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
   try {
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM });
+      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES });
     }
     if (req.method === 'POST' && url.pathname === '/auth/otp/request') {
       const body = await readBody(req);
@@ -143,9 +196,79 @@ const server = http.createServer(async (req, res) => {
       if (!rateLimit(`diary:${user.id}`, 600, 3600000)) return json(res, 429, { error: 'Sync is too frequent. Try again shortly.' });
       const body = await readBody(req, 2 * 1024 * 1024);
       if (!body.data || typeof body.data !== 'object' || Array.isArray(body.data)) return json(res, 400, { error: 'Invalid diary data.' });
+      if (containsInlinePhoto(body.data)) return json(res, 400, { error: 'Upload meal photos separately before syncing the diary.', code: 'photo_upload_required' });
       db.prepare('INSERT INTO diary (user_id, json, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at')
         .run(user.id, JSON.stringify(body.data), now());
       return json(res, 200, { ok: true });
+    }
+
+    if (url.pathname === '/photos' && req.method === 'GET') {
+      if (!user) return json(res, 401, { error: 'Sign in again.' });
+      const rows = db.prepare('SELECT id, mime_type, bytes, width, height, created_at FROM photos WHERE user_id = ? ORDER BY created_at DESC LIMIT ?').all(user.id, PHOTO_USER_MAX_COUNT);
+      const usage = db.prepare('SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS bytes FROM photos WHERE user_id = ?').get(user.id);
+      return json(res, 200, { photos: rows.map(photoMetadata), usage: { count: usage.count, bytes: usage.bytes, maxCount: PHOTO_USER_MAX_COUNT, maxBytes: PHOTO_USER_MAX_BYTES } });
+    }
+    if (url.pathname === '/photos' && req.method === 'POST') {
+      if (!user) return json(res, 401, { error: 'Sign in again.' });
+      if (!rateLimit(`photo-upload:${user.id}`, 60, 3600000) || !rateLimit(`photo-upload-ip:${ip}`, 120, 3600000)) {
+        return json(res, 429, { error: 'Too many photo uploads. Wait a few minutes.' });
+      }
+      const body = await readBody(req, Math.ceil(PHOTO_MAX_BYTES * 1.4) + 65536);
+      if (body.mimeType !== 'image/jpeg' || typeof body.imageBase64 !== 'string') return json(res, 400, { error: 'Upload a compressed JPEG meal photo.' });
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body.imageBase64) || body.imageBase64.length % 4 !== 0) return json(res, 400, { error: 'The meal photo could not be read.' });
+      const buffer = Buffer.from(body.imageBase64, 'base64');
+      if (buffer.length < 1024 || buffer.length > PHOTO_MAX_BYTES) return json(res, 413, { error: 'The meal photo is too large after compression.' });
+      const info = jpegInfo(buffer);
+      if (!info) return json(res, 400, { error: 'Upload a compressed JPEG meal photo without location metadata.' });
+      const digest = crypto.createHash('sha256').update(buffer).digest('hex');
+      const existing = db.prepare('SELECT id, mime_type, bytes, width, height, created_at FROM photos WHERE user_id = ? AND sha256 = ?').get(user.id, digest);
+      if (existing) return json(res, 200, { photo: photoMetadata(existing), duplicate: true });
+      const usage = db.prepare('SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS bytes FROM photos WHERE user_id = ?').get(user.id);
+      if (usage.count >= PHOTO_USER_MAX_COUNT || usage.bytes + buffer.length > PHOTO_USER_MAX_BYTES) {
+        return json(res, 413, { error: 'Your private photo storage is full. Delete old meal photos and try again.', code: 'photo_quota_full' });
+      }
+      const photo = { id: crypto.randomUUID(), mime_type: 'image/jpeg', bytes: buffer.length, width: info.width, height: info.height, created_at: now() };
+      const dir = photoDirFor(user.id);
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      try { fs.chmodSync(dir, 0o700); } catch {}
+      const finalPath = photoPathFor(user.id, photo.id);
+      const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+      const fd = fs.openSync(tempPath, 'wx', 0o600);
+      try { fs.writeFileSync(fd, buffer); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      fs.renameSync(tempPath, finalPath);
+      fs.chmodSync(finalPath, 0o600);
+      try {
+        db.prepare('INSERT INTO photos (id, user_id, sha256, mime_type, bytes, width, height, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(photo.id, user.id, digest, photo.mime_type, photo.bytes, photo.width, photo.height, photo.created_at);
+      } catch (error) {
+        try { fs.unlinkSync(finalPath); } catch {}
+        throw error;
+      }
+      return json(res, 201, { photo: photoMetadata(photo) });
+    }
+    const photoMatch = url.pathname.match(/^\/photos\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
+    if (photoMatch && (req.method === 'GET' || req.method === 'DELETE')) {
+      if (!user) return json(res, 401, { error: 'Sign in again.' });
+      const row = db.prepare('SELECT id, mime_type, bytes, width, height, created_at FROM photos WHERE id = ? AND user_id = ?').get(photoMatch[1], user.id);
+      if (!row) return json(res, 404, { error: 'Photo not found.' });
+      if (req.method === 'DELETE') {
+        db.prepare('DELETE FROM photos WHERE id = ? AND user_id = ?').run(row.id, user.id);
+        try { fs.unlinkSync(photoPathFor(user.id, row.id)); } catch {}
+        return json(res, 200, { ok: true });
+      }
+      if (!rateLimit(`photo-download:${user.id}`, 600, 3600000)) return json(res, 429, { error: 'Too many photo downloads. Wait a few minutes.' });
+      let buffer;
+      try { buffer = fs.readFileSync(photoPathFor(user.id, row.id)); }
+      catch { return json(res, 404, { error: 'Photo not found.' }); }
+      res.writeHead(200, {
+        'Content-Type': row.mime_type,
+        'Content-Length': buffer.length,
+        'Cache-Control': 'private, no-store, max-age=0',
+        'Content-Disposition': 'inline; filename="meal-photo.jpg"',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end(buffer);
+      return;
     }
     if (req.method === 'POST' && url.pathname === '/auth/logout') {
       if (user) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(user.tokenHash);
@@ -153,10 +276,24 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'DELETE' && url.pathname === '/account') {
       if (!user) return json(res, 401, { error: 'Sign in again.' });
-      db.prepare('DELETE FROM diary WHERE user_id = ?').run(user.id);
-      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
-      db.prepare('DELETE FROM users WHERE id = ?').run(user.id);
-      return json(res, 200, { ok: true });
+      const photoRows = db.prepare('SELECT id FROM photos WHERE user_id = ?').all(user.id);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.prepare('DELETE FROM photos WHERE user_id = ?').run(user.id);
+        db.prepare('DELETE FROM diary WHERE user_id = ?').run(user.id);
+        db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+        db.prepare('DELETE FROM otp WHERE email = ?').run(user.email);
+        db.prepare('DELETE FROM users WHERE id = ?').run(user.id);
+        db.exec('COMMIT');
+      } catch (error) {
+        try { db.exec('ROLLBACK'); } catch {}
+        throw error;
+      }
+      for (const row of photoRows) {
+        try { fs.unlinkSync(photoPathFor(user.id, row.id)); } catch {}
+      }
+      try { fs.rmdirSync(photoDirFor(user.id)); } catch {}
+      return json(res, 200, { ok: true, deletedPhotos: photoRows.length });
     }
     return json(res, 404, { error: 'Not found.' });
   } catch (error) {

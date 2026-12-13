@@ -7,7 +7,7 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
-import { Card } from './ui';
+import { C, Card } from './ui';
 
 interface SkeletonCardProps {
   lines?: number;
@@ -43,7 +43,7 @@ export default function SkeletonCard({ lines = 3 }: SkeletonCardProps) {
                 height: i === 0 ? 18 : 12,
                 width: i === 0 ? '55%' : i === lines - 1 ? '70%' : '92%',
                 borderRadius: 8,
-                backgroundColor: '#FFFFFF18',
+                backgroundColor: C.cardInner,
               },
             ]}
           />

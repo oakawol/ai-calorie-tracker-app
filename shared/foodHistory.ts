@@ -19,7 +19,7 @@ export function foodHistoryKey(food: Food): string {
 }
 function snapshot(food: Food): Food {
   return { id: foodHistoryKey(food), foodId: food.foodId, name: food.name.trim(), brand: food.brand, serving: food.serving,
-    source: food.source, image: food.image, macros: { ...food.macros } };
+    source: food.source, image: food.image, photoId: food.photoId, macros: { ...food.macros } };
 }
 function timestamp(value: string): number {
   const time = Date.parse(value);
@@ -74,6 +74,6 @@ export function combineFoods(name: string, foods: readonly Food[]): Food {
   const macros = foods.reduce((sum, food) => ({ calories: sum.calories + food.macros.calories, protein: sum.protein + food.macros.protein,
     carbs: sum.carbs + food.macros.carbs, fat: sum.fat + food.macros.fat }), { calories: 0, protein: 0, carbs: 0, fat: 0 });
   if (macros.calories > 20000 || Math.max(macros.protein, macros.carbs, macros.fat) > 3000) throw new RangeError('This routine exceeds the supported meal size.');
-  const food: Food = { id: '', name: name.trim(), serving: foods.length === 1 ? foods[0]!.serving : `1 routine (${foods.length} foods)`, source: 'manual', macros };
+  const food: Food = { id: '', name: name.trim(), serving: foods.length === 1 ? foods[0]!.serving : `1 routine (${foods.length} foods)`, source: 'manual', macros, ...(foods.length === 1 ? { image: foods[0]!.image, photoId: foods[0]!.photoId } : {}) };
   return { ...food, id: foodHistoryKey(food) };
 }

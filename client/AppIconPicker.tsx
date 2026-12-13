@@ -38,7 +38,7 @@ export default function AppIconPicker() {
                   alignItems: 'center',
                   justifyContent: 'center',
                   borderWidth: active ? 2.5 : 1,
-                  borderColor: active ? C.coral : '#FFFFFF22',
+                  borderColor: active ? C.coral : C.line,
                 }}
               >
                 <View
