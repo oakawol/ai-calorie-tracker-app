@@ -16,12 +16,19 @@ import { audioUriToPayload } from '../../src/services/voiceMealLogger';
 import { registerChatNotifications, setActiveChatRoom } from '../../src/services/chatNotifications';
 import { chatComposerBottomMargin, chatKeyboardBehavior } from '../../shared/chatKeyboard';
 import { setChatImmersive } from '../../shared/chatImmersive';
+import { CHAT_TOKENS } from '../../shared/chatContrast';
 import { hapticButtonPress, hapticTabSelect } from '../../src/utils/haptics';
 import PixelAvatar from '../PixelAvatar';
 import { ChatCamera } from '../ChatCamera';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 
+function isEmojiOnly(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 24) return false;
+  return /^[\p{Extended_Pictographic}\p{Emoji_Presentation}\uFE0F\u200D\s]+$/u.test(trimmed);
+}
 const EMOJIS = ['😀', '😂', '❤️', '👍', '🙏', '😮', '😢', '🔥', '💪', '🥗', '🍎', '☕', '🎉', '👏', '😴', '🤔'];
+type ChatDisplayItem = { kind: 'message'; message: RoomMessage } | { kind: 'stack'; key: string; messages: RoomMessage[] };
 const REACTIONS = ['❤️', '😂', '👍', '😮', '😢', '🙏'];
 const WALLPAPERS = [
   { id: 'farm-night', label: 'Farm Night', bg: '#241631', dot: '#3A2450' },
@@ -185,10 +192,10 @@ function VoiceBubble({ roomId, message, own, colors }: { roomId: string; message
           try { if (playerRef.current) playerRef.current.playbackRate = next; } catch { /* speed optional */ }
         }}
           style={[styles.speedChip, { borderColor: own ? '#D8EAD9' : '#C98A4B', backgroundColor: own ? 'rgba(255,255,255,0.14)' : '#FFF1CF' }]}>
-          <Text style={{ color: own ? '#EFFFF5' : '#2B1D12', fontSize: 11, fontWeight: '800' }}>{speed}x</Text>
+          <Text style={{ color: own ? CHAT_TOKENS.own.text : CHAT_TOKENS.other.text, fontSize: 11, fontWeight: '800' }}>{speed}x</Text>
         </Pressable>
       </View>
-      <Text style={{ color: own ? '#D8EAD9' : '#7A6248', fontSize: 11, marginTop: 4, fontWeight: '600' }}>{durationLabel(message.durationMs)}{error ? ` · ${error}` : ''}</Text>
+      <Text style={{ color: own ? CHAT_TOKENS.own.meta : CHAT_TOKENS.other.meta, fontSize: 11, marginTop: 4, fontWeight: '600' }}>{durationLabel(message.durationMs)}{error ? ` · ${error}` : ''}</Text>
     </View>
   );
 }
@@ -268,11 +275,19 @@ function VideoBubble({ roomId, message, colors }: { roomId: string; message: Roo
 
 
 function SheetModal({ visible, onClose, children }: { visible: boolean; onClose: () => void; children: React.ReactNode }) {
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  useEffect(() => {
+    if (!visible) { setKeyboardHeight(0); return; }
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', event => setKeyboardHeight(event.endCoordinates?.height ?? 0));
+    const frame = Keyboard.addListener('keyboardWillChangeFrame', event => setKeyboardHeight(event.endCoordinates?.height ?? 0));
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardHeight(0));
+    return () => { show.remove(); frame.remove(); hide.remove(); };
+  }, [visible]);
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView style={styles.modalWrap} behavior={chatKeyboardBehavior(Platform.OS)}>
+      <View style={[styles.modalWrap, { paddingBottom: keyboardHeight }]}>
         {children}
-      </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 }
@@ -317,20 +332,44 @@ export default function RoomChatScreen() {
   const socketRef = useRef<RoomSocket | null>(null);
   const busyRef = useRef(false);
   const activeRoomRef = useRef<string | null>(null);
-  const listRef = useRef<FlatList<RoomMessage>>(null);
+  const listRef = useRef<FlatList<ChatDisplayItem>>(null);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recorderState = useAudioRecorderState(recorder, 200);
   const [recording, setRecording] = useState(false);
+  const [recordElapsedMs, setRecordElapsedMs] = useState(0);
+  const [expandedStacks, setExpandedStacks] = useState<Set<string>>(new Set());
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
 
   useEffect(() => {
-    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setKeyboardOpen(true));
-    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardOpen(false));
-    return () => { show.remove(); hide.remove(); };
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', event => {
+      setKeyboardOpen(true);
+      setKeyboardHeight(event.endCoordinates?.height ?? 0);
+    });
+    const frame = Keyboard.addListener('keyboardWillChangeFrame', event => {
+      setKeyboardHeight(event.endCoordinates?.height ?? 0);
+    });
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => {
+      setKeyboardOpen(false);
+      setKeyboardHeight(0);
+    });
+    return () => { show.remove(); frame.remove(); hide.remove(); };
   }, []);
   const recordStartRef = useRef(0);
+  useEffect(() => {
+    if (!recording) { setRecordElapsedMs(0); return; }
+    const tick = () => setRecordElapsedMs(Math.min(300000, Date.now() - recordStartRef.current));
+    tick();
+    const timer = setInterval(tick, 250);
+    return () => clearInterval(timer);
+  }, [recording]);
+  useEffect(() => {
+    if (recording && recordElapsedMs >= 300000) void finishRecording(true);
+    // finishRecording is stable enough for the auto stop edge.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recording, recordElapsedMs]);
 
   const activeRoom = rooms.find(room => room.id === activeRoomId) ?? null;
   const wallpaperKey = `reshape.chatWallpaper.${n.user?.id ?? 'guest'}`;
@@ -516,7 +555,7 @@ export default function RoomChatScreen() {
     try {
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await recorder.prepareToRecordAsync();
-      recorder.recordForDuration(120);
+      recorder.recordForDuration(300);
     } catch {
       await setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
       throw new Error('Recording shuru nahi hui 🐣 Dobara try karo.');
@@ -540,7 +579,7 @@ export default function RoomChatScreen() {
     if (!uri) throw new Error('Voice note record nahi hua 🐣 Dobara try karo.');
     if (durationMs < 700) throw new Error('Voice note bahut chhota hai 🐣');
     const payload = await audioUriToPayload(uri).catch(() => { throw new Error('Voice note padh nahi paya 🐣 Dobara record karo.'); });
-    if (!payload.audioBase64 || payload.audioBase64.length > 2.8 * 1024 * 1024) throw new Error('Voice note bahut bada hai 🐣 Chhota record karo.');
+    if (!payload.audioBase64 || payload.audioBase64.length > 11 * 1024 * 1024) throw new Error('Voice note bahut bada hai 🐣 Chhota record karo.');
     const message = await sendRoomMessage(activeRoom.id, {
       kind: 'voice', mimeType: payload.mimeType, dataBase64: payload.audioBase64,
       durationMs, replyTo: replyTo?.id,
@@ -641,6 +680,17 @@ export default function RoomChatScreen() {
   const visibleMessages = roomSearch.trim()
     ? messages.filter(message => message.text.toLowerCase().includes(roomSearch.trim().toLowerCase()) || message.senderName.toLowerCase().includes(roomSearch.trim().toLowerCase()))
     : messages;
+  const displayItems = useMemo(() => {
+    const items: ChatDisplayItem[] = [];
+    for (const message of visibleMessages) {
+      if (message.kind === 'system') {
+        const last = items[items.length - 1];
+        if (last?.kind === 'stack') last.messages.push(message);
+        else items.push({ kind: 'stack', key: `stack-${message.id}`, messages: [message] });
+      } else items.push({ kind: 'message', message });
+    }
+    return items;
+  }, [visibleMessages]);
   const sharedWallpaper = activeRoom?.wallpaper ?? null;
   const preset = WALLPAPERS.find(item => item.id === (sharedWallpaper?.kind === 'preset' ? sharedWallpaper.id : wallpaper.kind === 'preset' ? wallpaper.id : '')) ?? WALLPAPERS[0];
   const showWallpaperPhoto = sharedWallpaper?.kind === 'photo' && !!wallpaperPhotoUri;
@@ -769,7 +819,7 @@ export default function RoomChatScreen() {
 
   let lastDay = '';
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: preset.bg }} behavior={chatKeyboardBehavior(Platform.OS)}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: preset.bg }} behavior={undefined}>
       {showWallpaperPhoto && <Image source={{ uri: wallpaperPhotoUri ?? '' }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
       {showWallpaperPhoto && <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(10,6,14,0.58)' }]} />}
       {!showWallpaperPhoto && (
@@ -838,8 +888,8 @@ export default function RoomChatScreen() {
       {loading && !messages.length ? <ActivityIndicator color={colors.coral} style={{ marginTop: 24 }} /> : null}
       <FlatList
         ref={listRef}
-        data={visibleMessages}
-        keyExtractor={message => message.id}
+        data={displayItems}
+        keyExtractor={item => item.kind === 'stack' ? item.key : item.message.id}
         contentContainerStyle={{ padding: 12, paddingBottom: 16 }}
         onScrollToIndexFailed={info => { listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: true }); }}
         ListHeaderComponent={hasMore && !roomSearch ? (
@@ -853,7 +903,41 @@ export default function RoomChatScreen() {
             <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>Purane messages dekho</Text>
           </Pressable>
         ) : null}
-        renderItem={({ item: message }) => {
+        renderItem={({ item }) => {
+          if (item.kind === 'stack') {
+            const group = item.messages;
+            const latest = group[group.length - 1] as RoomMessage;
+            const day = dayLabel(latest.createdAt);
+            const showDay = day !== lastDay;
+            lastDay = day;
+            const expanded = expandedStacks.has(item.key);
+            const sameText = group.every(entry => entry.text === (group[0] as RoomMessage).text);
+            const label = group.length === 1 ? latest.text
+              : sameText ? `${(group[0] as RoomMessage).text} · ${group.length} baar`
+              : `${group.length} updates · tap karke dekho`;
+            return (
+              <View>
+                {showDay && (
+                  <View style={[styles.dayChip, { backgroundColor: CHAT_TOKENS.system.bg, borderColor: '#C98A4B' }]}>
+                    <Text style={{ color: CHAT_TOKENS.system.text, fontSize: 11, fontWeight: '700' }}>{day}</Text>
+                  </View>
+                )}
+                <Pressable accessibilityLabel="System updates" onPress={() => setExpandedStacks(current => {
+                  const next = new Set(current);
+                  if (next.has(item.key)) next.delete(item.key); else next.add(item.key);
+                  return next;
+                })} style={[styles.systemChip, { backgroundColor: CHAT_TOKENS.system.bg, borderColor: '#C98A4B' }]}>
+                  <Text style={{ color: CHAT_TOKENS.system.text, fontSize: 12, fontWeight: '700', textAlign: 'center' }}>{label}</Text>
+                </Pressable>
+                {expanded && group.map(entry => (
+                  <View key={entry.id} style={[styles.systemChip, { backgroundColor: CHAT_TOKENS.system.bg, borderColor: '#C98A4B88', marginVertical: 3 }]}>
+                    <Text style={{ color: CHAT_TOKENS.system.text, fontSize: 12, textAlign: 'center' }}>{entry.text} · {timeLabel(entry.createdAt)}</Text>
+                  </View>
+                ))}
+              </View>
+            );
+          }
+          const message = item.message;
           const own = message.userId === me;
           const day = dayLabel(message.createdAt);
           const showDay = day !== lastDay;
@@ -861,8 +945,8 @@ export default function RoomChatScreen() {
           return (
             <View>
               {showDay && (
-                <View style={[styles.dayChip, { backgroundColor: colors.card, borderColor: colors.line }]}>
-                  <Text style={{ color: colors.muted, fontSize: 11, fontWeight: '700' }}>{day}</Text>
+                <View style={[styles.dayChip, { backgroundColor: CHAT_TOKENS.system.bg, borderColor: '#C98A4B' }]}>
+                  <Text style={{ color: CHAT_TOKENS.system.text, fontSize: 11, fontWeight: '700' }}>{day}</Text>
                 </View>
               )}
               {message.kind === 'system' ? (
@@ -877,33 +961,33 @@ export default function RoomChatScreen() {
                   accessibilityLabel="Message options"
                   onLongPress={() => setActionFor(message)}
                   style={[styles.bubble, (message.kind === 'image' || message.kind === 'video') ? { paddingHorizontal: 6, paddingVertical: 6 } : null, highlightId === message.id ? { borderColor: '#E8B45A', borderWidth: 2.5 } : null, own
-                    ? { backgroundColor: '#245C43', borderBottomRightRadius: 5, borderColor: '#C98A4B55', borderWidth: 1 }
-                    : { backgroundColor: '#FFF6E3', borderBottomLeftRadius: 5, borderColor: '#C98A4B66', borderWidth: 1 }]}>
-                  {!own && <Text style={{ color: '#B5471F', fontSize: 12, fontWeight: '800', marginBottom: 2 }}>{message.senderName}</Text>}
+                    ? { backgroundColor: CHAT_TOKENS.own.bg, borderBottomRightRadius: 5, borderColor: '#C98A4B55', borderWidth: 1 }
+                    : { backgroundColor: CHAT_TOKENS.other.bg, borderBottomLeftRadius: 5, borderColor: '#C98A4B66', borderWidth: 1 }]}>
+                  {!own && <Text style={{ color: CHAT_TOKENS.other.name, fontSize: 12, fontWeight: '800', marginBottom: 2 }}>{message.senderName}</Text>}
                   {message.replyTo && (
                     <Pressable accessibilityLabel="Go to original message" onPress={() => message.replyTo && jumpToMessage(message.replyTo.id)} style={[styles.quote, { borderLeftColor: colors.coral, backgroundColor: 'rgba(0,0,0,0.22)' }]}>
                       <Text style={{ color: colors.coral, fontSize: 11, fontWeight: '800' }}>{message.replyTo.senderName}</Text>
-                      <Text numberOfLines={2} style={{ color: own ? '#D8EAD9' : '#5A4632', fontSize: 12 }}>
+                      <Text numberOfLines={2} style={{ color: own ? CHAT_TOKENS.own.quote : CHAT_TOKENS.other.quote, fontSize: 12 }}>
                         {message.replyTo.deleted ? 'Message deleted' : message.replyTo.kind === 'image' ? '📷 Photo' : message.replyTo.kind === 'voice' ? '🎤 Voice note' : message.replyTo.kind === 'video' ? '🎬 Video' : message.replyTo.text}
                       </Text>
                     </Pressable>
                   )}
                   {message.deleted ? (
-                    <Text style={{ color: colors.muted, fontStyle: 'italic', fontSize: 14 }}>🚫 Ye message delete ho gaya</Text>
+                    <Text style={{ color: own ? CHAT_TOKENS.own.meta : CHAT_TOKENS.other.meta, fontStyle: 'italic', fontSize: 14 }}>🚫 Ye message delete ho gaya</Text>
                   ) : message.kind === 'image' ? (
                     <View>
                       <ImageBubble roomId={activeRoom.id} message={message} onOpen={setFullImage} />
-                      {!!message.text && <Text style={{ color: '#FFF8EC', fontSize: 15, marginTop: 6 }}>{message.text}</Text>}
+                      {!!message.text && <Text style={{ color: own ? CHAT_TOKENS.own.text : CHAT_TOKENS.other.text, fontSize: 15, marginTop: 6 }}>{message.text}</Text>}
                     </View>
                   ) : message.kind === 'video' ? (
                     <View>
                       <VideoBubble roomId={activeRoom.id} message={message} colors={colors} />
-                      {!!message.text && <Text style={{ color: own ? '#EFFFF5' : '#2B1D12', fontSize: 15, marginTop: 6 }}>{message.text}</Text>}
+                      {!!message.text && <Text style={{ color: own ? CHAT_TOKENS.own.text : CHAT_TOKENS.other.text, fontSize: 15, marginTop: 6 }}>{message.text}</Text>}
                     </View>
                   ) : message.kind === 'voice' ? (
                     <VoiceBubble roomId={activeRoom.id} message={message} own={own} colors={colors} />
                   ) : (
-                    <Text style={{ color: own ? '#EFFFF5' : '#2B1D12', fontSize: 15, lineHeight: 21 }}>{message.text}</Text>
+                    <Text style={{ color: own ? CHAT_TOKENS.own.text : CHAT_TOKENS.other.text, fontSize: isEmojiOnly(message.text) ? 44 : 15, lineHeight: isEmojiOnly(message.text) ? 52 : 21 }}>{message.text}</Text>
                   )}
                   {message.reactions.length > 0 && (
                     <View style={[styles.reactionChip, { backgroundColor: colors.cardInner, borderColor: colors.line }]}>
@@ -911,13 +995,13 @@ export default function RoomChatScreen() {
                     </View>
                   )}
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-end', marginTop: 3 }}>
-                    {!!message.editedAt && !message.deleted && <Text style={{ color: own ? '#D8EAD9' : '#7A6248', fontSize: 10 }}>edited</Text>}
-                    <Text style={{ color: own ? '#E6F2E4' : '#7A6248', fontSize: 10, fontWeight: '600' }}>{timeLabel(message.createdAt)}</Text>
+                    {!!message.editedAt && !message.deleted && <Text style={{ color: own ? CHAT_TOKENS.own.meta : CHAT_TOKENS.other.meta, fontSize: 10 }}>edited</Text>}
+                    <Text style={{ color: own ? CHAT_TOKENS.own.meta : CHAT_TOKENS.other.meta, fontSize: 10, fontWeight: '600' }}>{timeLabel(message.createdAt)}</Text>
                     {own && (message.read
-                      ? <CheckCheck size={16} color="#6FD3FF" />
+                      ? <CheckCheck size={16} color={CHAT_TOKENS.own.tickRead} />
                       : message.delivered
-                        ? <CheckCheck size={16} color="#D8EAD9" />
-                        : <Check size={16} color="#D8EAD9" />)}
+                        ? <CheckCheck size={16} color={CHAT_TOKENS.own.tick} />
+                        : <Check size={16} color={CHAT_TOKENS.own.tick} />)}
                   </View>
                 </Pressable>
               </View>
@@ -958,23 +1042,23 @@ export default function RoomChatScreen() {
         </View>
       )}
       {recording ? (
-        <View style={[styles.composer, { backgroundColor: colors.card, borderColor: colors.line, marginBottom: chatComposerBottomMargin(keyboardOpen, true) }]}>
+        <View style={[styles.composer, { backgroundColor: CHAT_TOKENS.input.bg, borderColor: '#C98A4B', marginBottom: keyboardOpen ? keyboardHeight + 10 : chatComposerBottomMargin(false, true) }]}>
           <Pressable accessibilityLabel="Cancel voice note" onPress={() => void finishRecording(false)} style={[styles.roundButton, { backgroundColor: colors.danger }]}>
             <Trash2 size={19} color="#fff" />
           </Pressable>
           <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: '#FF4D4D' }} />
-            <Text style={{ color: colors.text, fontWeight: '700' }}>{durationLabel(recorderState.durationMillis)}</Text>
-            <Text style={{ color: colors.muted, fontSize: 12 }}>Recording…</Text>
+            <Text style={{ color: CHAT_TOKENS.input.text, fontWeight: '800' }}>{durationLabel(recordElapsedMs)}</Text>
+            <Text style={{ color: CHAT_TOKENS.input.placeholder, fontSize: 12 }}>{recordElapsedMs > 270000 ? `${durationLabel(300000 - recordElapsedMs)} bacha hai` : 'Recording… max 5:00'}</Text>
           </View>
           <Pressable accessibilityLabel="Send voice note" disabled={busy} onPress={() => { void hapticButtonPress(); void finishRecording(true); }} style={[styles.roundButton, { backgroundColor: colors.green }]}>
             <Send size={19} color="#10231A" />
           </Pressable>
         </View>
       ) : (
-        <View style={[styles.composer, { backgroundColor: colors.card, borderColor: colors.line, marginBottom: chatComposerBottomMargin(keyboardOpen, true) }]}>
+        <View style={[styles.composer, { backgroundColor: CHAT_TOKENS.input.bg, borderColor: '#C98A4B', marginBottom: keyboardOpen ? keyboardHeight + 10 : chatComposerBottomMargin(false, true) }]}>
           <Pressable accessibilityLabel="Emoji" onPress={() => setShowEmoji(current => !current)} style={styles.iconButton}>
-            <Smile size={23} color={colors.muted} />
+            <Smile size={23} color={CHAT_TOKENS.input.icon} />
           </Pressable>
           <TextInput
             accessibilityLabel="Type a message"
@@ -982,8 +1066,8 @@ export default function RoomChatScreen() {
             multiline
             maxLength={2000}
             placeholder="Message likho"
-            placeholderTextColor={colors.muted}
-            style={{ flex: 1, color: colors.text, fontSize: 16, maxHeight: 110, paddingVertical: 8 }}
+            placeholderTextColor={CHAT_TOKENS.input.placeholder}
+            style={{ flex: 1, color: CHAT_TOKENS.input.text, fontSize: 16, maxHeight: 110, paddingVertical: 8 }}
             onChangeText={value => {
               setDraft(value);
               socketRef.current?.sendTyping(activeRoom.id, value.trim().length > 0);
@@ -992,11 +1076,11 @@ export default function RoomChatScreen() {
             }}
           />
           <Pressable accessibilityLabel="Attach photo" onPress={() => setShowAttach(true)} style={styles.iconButton}>
-            <Paperclip size={22} color={colors.muted} />
+            <Paperclip size={22} color={CHAT_TOKENS.input.icon} />
           </Pressable>
           {!draft.trim() && (
             <Pressable accessibilityLabel="Camera with filters" onPress={() => setShowCamera(true)} style={styles.iconButton}>
-              <Camera size={22} color={colors.muted} />
+              <Camera size={22} color={CHAT_TOKENS.input.icon} />
             </Pressable>
           )}
           {draft.trim() ? (

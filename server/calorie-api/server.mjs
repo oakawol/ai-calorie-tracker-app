@@ -65,7 +65,7 @@ const GEMINI_INSTALL_TOKEN_FILE = process.env.GEMINI_INSTALL_TOKEN_FILE || './da
 // media files stay on Oracle disk and media is served to members only.
 const CHAT_MEDIA_DIR = process.env.CHAT_MEDIA_DIR || './data/chat-media';
 const ROOM_IMAGE_MAX_BYTES = Number(process.env.ROOM_IMAGE_MAX_BYTES || 5 * 1024 * 1024);
-const ROOM_VOICE_MAX_BYTES = Number(process.env.ROOM_VOICE_MAX_BYTES || 2 * 1024 * 1024);
+const ROOM_VOICE_MAX_BYTES = 8 * 1024 * 1024;
 const ROOM_TEXT_MAX_CHARS = 2000;
 const ROOM_VIDEO_MAX_BYTES = Number(process.env.ROOM_VIDEO_MAX_BYTES || 20 * 1024 * 1024);
 const ROOM_VIDEO_SOURCE_MAX_BYTES = Number(process.env.ROOM_VIDEO_SOURCE_MAX_BYTES || 200 * 1024 * 1024);
@@ -1786,8 +1786,8 @@ const server = http.createServer(async (req, res) => {
         if (kind === 'voice') {
           mimeType = ROOM_VOICE_TYPES[String(body.mimeType || '').split(';')[0].trim().toLowerCase()] ? String(body.mimeType).split(';')[0].trim().toLowerCase() : null;
           buffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_VOICE_MAX_BYTES) : null;
-          durationMs = Math.min(180000, Math.max(0, Number(body.durationMs || 0)));
-          if (!buffer) return json(res, 400, { error: 'Voice note 2 MB se chhota hona chahiye.' });
+          durationMs = Math.min(300000, Math.max(0, Number(body.durationMs || 0)));
+          if (!buffer) return json(res, 400, { error: 'Voice note 5 minute se chhota hona chahiye.' });
         }
         const row = {
           id: crypto.randomUUID(), room_id: roomId, user_id: user.id,
