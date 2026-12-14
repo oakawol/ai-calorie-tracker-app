@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -83,7 +84,8 @@ test('health reports scanner not configured and published update', async t => {
   const { base } = await startServer(t);
   const health = await (await fetch(`${base}/health`)).json();
   assert.equal(health.scannerConfigured, false);
-  assert.equal(health.scannerModel, 'gemini-3.5-flash-lite');
+  assert.equal(health.scannerModel, 'Qwen3.5-397B-A17B');
+  assert.equal(health.scannerFallbackModel, 'gemini-3.5-flash-lite');
   assert.equal(health.foodSpriteConfigured, false);
   assert.equal(health.foodSpriteModel, 'gemini-2.5-flash-image');
   assert.equal(health.updatesPublished.ios.id, UPDATE_ID);
@@ -362,4 +364,38 @@ test('AI chat tries Cohere first and falls back to Cloudflare', async t => {
   assert.equal((await fallback.json()).provider, 'cloudflare');
   assert.equal(cohereCalls, 2);
   assert.equal(cloudflareCalls, 1);
+});
+
+test('food photo tries Qwen first and falls back to Gemini on 429', async t => {
+  let qwenCalls = 0; let geminiCalls = 0;
+  const upstream = http.createServer((req, res) => {
+    let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
+      res.writeHead(req.url.startsWith('/qwen') && qwenCalls > 0 ? 429 : 200, { 'Content-Type': 'application/json' });
+      if (req.url.startsWith('/qwen')) {
+        qwenCalls += 1;
+        if (qwenCalls > 1) return res.end(JSON.stringify({ message: 'API rate limit exceeded' }));
+        const parsed = JSON.parse(body);
+        assert.equal(parsed.model, 'Qwen3.5-397B-A17B');
+        assert.equal(parsed.messages[0].content[1].type, 'image_url');
+        return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ food_name: 'Apple', serving_description: '1 apple', estimated_calories: 95, protein_g: 0.5, carbs_g: 25, fat_g: 0.3, confidence: 'high' }) } }] }));
+      }
+      geminiCalls += 1;
+      return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ food_name: 'Gemini Apple', serving_description: '1 apple', estimated_calories: 96, protein_g: 0.5, carbs_g: 25, fat_g: 0.3, confidence: 'medium' }) }] } }] }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
+  const { base } = await startServer(t, {
+    GEMINI_API_KEY: 'test-key', QWEN_API_BASE: `${upstreamBase}/qwen`, GEMINI_API_BASE: upstreamBase,
+  });
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const imageBase64 = Buffer.alloc(300, 7).toString('base64');
+  const first = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/png', imageBase64 }) })).json();
+  assert.equal(first.food_name, 'Apple');
+  assert.equal(geminiCalls, 0);
+  const second = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/png', imageBase64, kind: 'label' }) })).json();
+  assert.equal(second.food_name, 'Gemini Apple');
+  assert.equal(qwenCalls, 2);
+  assert.equal(geminiCalls, 1);
 });
