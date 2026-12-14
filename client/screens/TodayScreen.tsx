@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { Modal, Pressable, Text, TextInput, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
+import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, G } from 'react-native-svg';
 import {
   Activity, BedDouble, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp,
@@ -58,6 +59,60 @@ function TargetRing({ label, value, fraction, done, color }: { label: string; va
     <Text style={{ color: C.text, fontSize: 11, fontWeight: '800', textAlign: 'center' }}>{label}</Text>
     <Text style={[s.sub, { fontSize: 10, lineHeight: 13, textAlign: 'center' }]}>{value}</Text>
   </View>;
+}
+
+function StepsPremiumCard({ steps, goal, burnKcal, distanceKm, spriteId, onPress }: {
+  steps: number | null; goal: number; burnKcal: number | null; distanceKm: number | null; spriteId: string; onPress: () => void;
+}) {
+  const percent = steps === null ? 0 : Math.min(100, Math.round(steps / Math.max(1, goal) * 100));
+  const fill = steps === null || steps <= 0 ? 0 : Math.max(7, Math.min(100, steps / Math.max(1, goal) * 100));
+  return <Pressable accessibilityRole="button" accessibilityLabel="Open steps detail" accessibilityValue={{ min: 0, max: 100, now: percent, text: percent + ' percent of steps goal' }}
+    onPress={() => { void hapticTabSelect(); onPress(); }}
+    style={({ pressed }) => ({ borderRadius: 24, overflow: 'hidden', borderWidth: 2, borderColor: '#8A5A2B', shadowColor: '#5C3A17', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.24, shadowRadius: 16, elevation: 7, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
+    <LinearGradient colors={['#FFF8E6', '#F7E3B8', '#EBCB91']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ padding: 16, gap: 12 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <View style={{ width: 54, height: 54, borderRadius: 18, overflow: 'hidden', borderWidth: 2, borderColor: '#A97435', backgroundColor: '#FFF3D6', alignItems: 'center', justifyContent: 'center' }}>
+          <PixelAvatar spriteId={spriteId} size={52} pose="walking" bare interactive={false} breathing={false} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Footprints color="#7A4A1D" size={17} />
+            <Text style={{ color: '#6B4423', fontSize: 11, fontWeight: '900', letterSpacing: 1.4 }}>AAJ KE STEPS</Text>
+          </View>
+          <Text numberOfLines={1} style={{ color: '#2E1D10', fontSize: 27, lineHeight: 32, fontWeight: '900', letterSpacing: -0.7 }}>
+            {steps === null ? 'Steps' : steps.toLocaleString()}<Text style={{ color: '#7A5A38', fontSize: 13, fontWeight: '800' }}>  / {goal.toLocaleString()} goal</Text>
+          </Text>
+        </View>
+        <View style={{ minWidth: 58, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 16, backgroundColor: '#6C4424', borderWidth: 1.5, borderColor: '#4A2E18', alignItems: 'center' }}>
+          <Text style={{ color: '#FFF3D6', fontSize: 19, lineHeight: 22, fontWeight: '900' }}>{percent}%</Text>
+          <Text style={{ color: '#F2D7A0', fontSize: 9, fontWeight: '900', letterSpacing: 1 }}>GOAL</Text>
+        </View>
+      </View>
+
+      <View>
+        <View style={{ height: 18, borderRadius: 999, backgroundColor: '#D9BE8D', borderWidth: 2, borderColor: '#8A5A2B', overflow: 'hidden', shadowColor: '#7A4A1D', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.22, shadowRadius: 3 }}>
+          <LinearGradient colors={['#7BC47F', '#2E9E5B', '#F5B841']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+            style={{ width: (fill + '%') as `${number}%`, minWidth: fill ? 22 : 0, height: '100%', borderRadius: 999, borderRightWidth: fill ? 2 : 0, borderRightColor: '#FFF3D6' }} />
+          {[25, 50, 75].map(mark => <View key={mark} style={{ position: 'absolute', left: (mark + '%') as `${number}%`, top: 2, bottom: 2, width: 2, marginLeft: -1, borderRadius: 2, backgroundColor: 'rgba(74,46,24,0.55)' }} />)}
+        </View>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 5, paddingHorizontal: 1 }}>
+          {[0, 25, 50, 75, 100].map(mark => <Text key={mark} style={{ color: percent >= mark ? '#356B35' : '#8A6A45', fontSize: 9.5, fontWeight: '900' }}>{mark}%</Text>)}
+        </View>
+      </View>
+
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        {([
+          ['Burn', burnKcal === null ? '—' : Math.round(burnKcal).toLocaleString() + ' kcal'],
+          ['Distance', distanceKm === null ? '—' : distanceKm.toFixed(1) + ' km'],
+          ['Bache', steps === null ? '—' : Math.max(0, goal - steps).toLocaleString() + ' steps'],
+        ] as [string, string][]).map(([label, value]) => <View key={label} style={{ flex: 1, minWidth: 0, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: 'rgba(255,248,230,0.72)', borderWidth: 1, borderColor: 'rgba(138,90,43,0.38)' }}>
+          <Text style={{ color: '#8A6A45', fontSize: 9.5, fontWeight: '900', letterSpacing: 0.8 }}>{label.toUpperCase()}</Text>
+          <Text numberOfLines={1} style={{ color: '#2E1D10', fontSize: 13.5, fontWeight: '900', marginTop: 2 }}>{value}</Text>
+        </View>)}
+      </View>
+      {steps === null && <Text style={{ color: '#6B4423', fontSize: 12, fontWeight: '700' }}>{HEALTH_PROVIDER_NAME} connect karo. Detail ke liye tap karo.</Text>}
+    </LinearGradient>
+  </Pressable>;
 }
 
 export default function TodayScreen() {
@@ -133,23 +188,12 @@ export default function TodayScreen() {
 
   return <>
     <Page>
-      <View style={[s.row, { alignItems: 'center', gap: 12 }]}>
-        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <Text numberOfLines={2} style={{ color: C.text, fontSize: 21, lineHeight: 25, fontWeight: '900', letterSpacing: -0.5 }}>{greeting}</Text>
-          {!!cuteNightLine && <Text numberOfLines={2} style={[s.sub, { fontSize: 12, lineHeight: 16 }]}>{cuteNightLine}</Text>}
-        </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Open steps detail" onPress={() => setStepsOpen(true)}
-          style={{ width: 132, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 18, padding: 10, gap: 4 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-            <Footprints color={C.blue} size={16} />
-            <Text style={{ color: C.text, fontSize: 15, fontWeight: '900' }}>{steps === null ? 'Steps' : steps.toLocaleString()}</Text>
-          </View>
-          <Text style={[s.sub, { fontSize: 11 }]}>{steps === null ? `${HEALTH_PROVIDER_NAME} connect karo` : `goal ${stepsGoal.toLocaleString()} · ${Math.min(100, Math.round(steps / Math.max(1, stepsGoal) * 100))}%`}</Text>
-          <Progress value={steps === null ? 0 : steps / Math.max(1, stepsGoal)} color={C.blue} />
-          <Text style={[s.sub, { fontSize: 11 }]}>{health?.activeCalories != null ? `${Math.round(health.activeCalories)} kcal burn` : 'Detail ke liye tap karo'}</Text>
-        </Pressable>
+      <View style={{ gap: 3 }}>
+        <Text numberOfLines={2} style={{ color: C.text, fontSize: 23, lineHeight: 28, fontWeight: '900', letterSpacing: -0.5 }}>{greeting}</Text>
+        {!!cuteNightLine && <Text numberOfLines={2} style={[s.sub, { fontSize: 12.5, lineHeight: 17 }]}>{cuteNightLine}</Text>}
       </View>
-
+      <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={health?.activeCalories ?? burn?.steps ?? null}
+        distanceKm={steps === null ? null : stepsDistanceKm(steps, n.profile.height)} spriteId={avatarId} onPress={() => setStepsOpen(true)} />
       <Card style={{ alignItems: 'center', gap: 10 }}>
         <Text style={[s.eyebrow, { alignSelf: 'flex-start' }]}>TODAY CALORIES</Text>
         <CalorieRing consumed={total.calories} goal={goal.calories} dateKey={today} />
