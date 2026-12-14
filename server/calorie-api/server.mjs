@@ -92,12 +92,27 @@ CREATE TABLE IF NOT EXISTS room_messages (id TEXT PRIMARY KEY, room_id TEXT NOT 
 CREATE INDEX IF NOT EXISTS room_messages_room_created ON room_messages(room_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS push_tokens (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, platform TEXT, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS room_reactions (message_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, PRIMARY KEY (message_id, user_id));
+CREATE TABLE IF NOT EXISTS room_pins (room_id TEXT NOT NULL, message_id TEXT NOT NULL, pinned_by TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (room_id, message_id));
 `);
 const chatColumns = db.prepare('PRAGMA table_info(chat_history)').all().map(row => row.name);
 if (!chatColumns.includes('client_message_id')) db.exec('ALTER TABLE chat_history ADD COLUMN client_message_id TEXT');
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS chat_history_user_client ON chat_history(user_id, client_message_id) WHERE client_message_id IS NOT NULL');
 const roomMessageColumns = db.prepare('PRAGMA table_info(room_messages)').all().map(row => row.name);
 if (roomMessageColumns.length && !roomMessageColumns.includes('media_status')) db.exec("ALTER TABLE room_messages ADD COLUMN media_status TEXT NOT NULL DEFAULT 'ready'");
+// Shared room wallpaper and room icon columns, added in place so existing
+// rooms keep working. Wallpaper kind is preset or photo. Icon kind is
+// photo, preset or emoji.
+const roomColumns = db.prepare('PRAGMA table_info(rooms)').all().map(row => row.name);
+for (const [column, type] of [
+  ['wallpaper_kind', 'TEXT'], ['wallpaper_id', 'TEXT'], ['wallpaper_mime', 'TEXT'],
+  ['wallpaper_updated_by', 'TEXT'], ['wallpaper_updated_at', 'INTEGER'],
+  ['icon_kind', 'TEXT'], ['icon_value', 'TEXT'], ['icon_mime', 'TEXT'],
+  ['icon_updated_by', 'TEXT'], ['icon_updated_at', 'INTEGER'],
+]) {
+  if (roomColumns.length && !roomColumns.includes(column)) db.exec(`ALTER TABLE rooms ADD COLUMN ${column} ${type}`);
+}
+const roomMemberColumns = db.prepare('PRAGMA table_info(room_members)').all().map(row => row.name);
+if (roomMemberColumns.length && !roomMemberColumns.includes('pinned')) db.exec('ALTER TABLE room_members ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
 const prefColumns = db.prepare('PRAGMA table_info(report_prefs)').all().map(row => row.name);
 if (!prefColumns.includes('last_message_id')) db.exec('ALTER TABLE report_prefs ADD COLUMN last_message_id TEXT');
 const hmac = value => crypto.createHmac('sha256', SECRET).update(value).digest('hex');
@@ -827,6 +842,65 @@ const ROOM_IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp'
 const ROOM_VIDEO_TYPES = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/x-m4v': 'mp4' };
 const ROOM_VOICE_TYPES = { 'audio/m4a': 'm4a', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/ogg': 'ogg', 'audio/webm': 'webm', 'audio/wav': 'wav', 'audio/x-wav': 'wav' };
 const ROOM_REACTIONS = new Set(['❤️', '😂', '👍', '😮', '😢', '🙏']);
+const ROOM_WALLPAPER_PRESETS = new Set(['farm-night', 'parchment', 'matcha', 'midnight', 'sunset']);
+// Photo and video filter bake. Only these ids may reach ffmpeg. Each entry
+// is the full strength look. Intensity 0..1 interpolates every value back
+// toward neutral (saturation 1, brightness 0, contrast 1, gamma 1, hue 0,
+// colorbalance 0) so a half strength filter is a true half look.
+// eq: s saturation, b brightness, c contrast, g gamma.
+// hue: h degrees. cb: colorbalance rs gs bs rm gm bm rh gh bh.
+const ROOM_FILTERS = {
+  'original': null,
+  'golden-hour': { s: 1.18, b: 0.05, c: 1.04, cb: [0.12, 0.03, -0.12, 0.10, 0.02, -0.10, 0.06, 0.01, -0.05] },
+  'farm-morning': { s: 1.08, b: 0.09, c: 0.97, g: 1.05, cb: [0.03, 0.06, -0.04, 0.01, 0.04, -0.02, 0, 0.02, 0] },
+  'matcha': { s: 0.94, b: 0.03, c: 0.98, h: -8, cb: [-0.04, 0.10, -0.03, -0.02, 0.07, -0.01, 0, 0.03, 0] },
+  'rose': { s: 1.1, b: 0.05, c: 0.98, cb: [0.12, -0.02, 0.04, 0.09, -0.01, 0.03, 0.05, 0, 0.02] },
+  'peach': { s: 1.06, b: 0.07, c: 0.96, g: 1.04, cb: [0.11, 0.03, -0.05, 0.08, 0.02, -0.03, 0.04, 0.01, -0.01] },
+  'vintage': { s: 0.72, b: 0.02, c: 0.9, g: 1.06, cb: [0.08, 0.02, -0.08, 0.06, 0.01, -0.05, -0.02, 0, 0.03] },
+  'film': { s: 0.88, b: -0.01, c: 1.12, cb: [0.02, 0.01, -0.03, 0.01, 0, -0.02, -0.03, 0, 0.04] },
+  'mono': { s: 0, b: 0.02, c: 1.08 },
+  'noir': { s: 0, b: -0.08, c: 1.32, g: 0.92 },
+  'sepia': { s: 0.42, b: 0.01, c: 0.98, cb: [0.16, 0.05, -0.16, 0.13, 0.03, -0.12, 0.08, 0.01, -0.06] },
+  'cool-blue': { s: 0.96, b: 0.02, c: 1.05, cb: [-0.06, 0, 0.12, -0.04, 0.01, 0.09, -0.02, 0, 0.05] },
+  'ocean': { s: 1.16, b: 0.01, c: 1.08, h: -6, cb: [-0.05, 0.05, 0.11, -0.03, 0.04, 0.08, -0.01, 0.02, 0.04] },
+  'sunset': { s: 1.22, b: 0.02, c: 1.06, cb: [0.14, 0.02, -0.10, 0.11, 0, -0.07, 0.04, -0.01, 0.02] },
+  'lavender': { s: 0.98, b: 0.06, c: 0.96, g: 1.05, cb: [0.05, -0.02, 0.11, 0.04, -0.01, 0.08, 0.02, 0, 0.05] },
+  'mint': { s: 1.02, b: 0.07, c: 0.96, g: 1.04, cb: [-0.05, 0.09, 0.03, -0.03, 0.06, 0.02, 0, 0.03, 0.01] },
+  'honey': { s: 1.14, b: 0.04, c: 1.03, cb: [0.11, 0.05, -0.11, 0.09, 0.03, -0.08, 0.05, 0.01, -0.04] },
+  'cocoa': { s: 0.9, b: -0.03, c: 1.06, g: 0.97, cb: [0.09, 0.02, -0.07, 0.07, 0.01, -0.05, 0.03, 0, -0.02] },
+  'berry': { s: 1.18, b: 0, c: 1.07, h: 6, cb: [0.10, -0.04, 0.06, 0.08, -0.03, 0.04, 0.03, -0.01, 0.03] },
+  'neon-night': { s: 1.42, b: -0.02, c: 1.22, g: 0.95, cb: [0.06, -0.05, 0.14, 0.04, -0.03, 0.10, -0.02, 0.02, 0.08] },
+  'dreamy': { s: 0.92, b: 0.11, c: 0.88, g: 1.12, cb: [0.04, 0, 0.05, 0.03, 0, 0.03, 0.01, 0, 0.02] },
+  'soft-glow': { s: 0.96, b: 0.1, c: 0.92, g: 1.10 },
+  'vivid': { s: 1.48, b: 0.03, c: 1.14 },
+  'faded': { s: 0.62, b: 0.08, c: 0.84, g: 1.08 },
+  'autumn': { s: 1.12, b: 0, c: 1.05, h: -10, cb: [0.12, 0.02, -0.09, 0.09, 0.01, -0.06, 0.04, 0, -0.02] },
+  'winter': { s: 0.78, b: 0.08, c: 0.98, cb: [-0.04, 0.01, 0.10, -0.03, 0.01, 0.07, -0.01, 0, 0.04] },
+  'candy': { s: 1.34, b: 0.07, c: 1.02, h: 8, cb: [0.07, -0.03, 0.07, 0.05, -0.02, 0.05, 0.02, 0, 0.03] },
+  'retro-game': { s: 1.38, b: 0.02, c: 1.2, g: 0.96, h: -4, cb: [0.03, 0.04, -0.03, 0.02, 0.03, -0.02, 0, 0.01, 0] },
+};
+function cleanRoomFilter(value) {
+  return typeof value === 'string' && Object.hasOwn(ROOM_FILTERS, value) ? value : 'original';
+}
+function cleanFilterIntensity(value) {
+  if (value === null || value === undefined || value === '') return 1;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? Math.min(1, Math.max(0, parsed)) : 1;
+}
+function roomFilterChain(filterId, intensityValue) {
+  const look = ROOM_FILTERS[cleanRoomFilter(filterId)];
+  if (!look) return null;
+  const i = cleanFilterIntensity(intensityValue);
+  const num = value => String(Math.round(value * 10000) / 10000);
+  const toward = (neutral, target) => neutral + ((target ?? neutral) - neutral) * i;
+  const parts = [`eq=saturation=${num(toward(1, look.s))}:brightness=${num(toward(0, look.b))}:contrast=${num(toward(1, look.c))}:gamma=${num(toward(1, look.g))}`];
+  if (look.h) parts.push(`hue=h=${num(look.h * i)}`);
+  if (look.cb) {
+    const names = ['rs', 'gs', 'bs', 'rm', 'gm', 'bm', 'rh', 'gh', 'bh'];
+    parts.push(`colorbalance=${look.cb.map((value, index) => `${names[index]}=${num(value * i)}`).join(':')}`);
+  }
+  return parts.join(',');
+}
 function roomMediaPath(messageId, mimeType) {
   const ext = ROOM_IMAGE_TYPES[mimeType] || ROOM_VIDEO_TYPES[mimeType] || ROOM_VOICE_TYPES[mimeType] || 'bin';
   return path.join(CHAT_MEDIA_DIR, `${messageId}.${ext}`);
@@ -845,7 +919,7 @@ function roomMember(roomId, userId) {
   return db.prepare('SELECT * FROM room_members WHERE room_id = ? AND user_id = ?').get(roomId, userId) || null;
 }
 function roomMembers(roomId) {
-  return db.prepare('SELECT user_id, display_name, avatar_id, joined_at, last_read_at, last_seen_at FROM room_members WHERE room_id = ? ORDER BY joined_at ASC').all(roomId);
+  return db.prepare('SELECT user_id, display_name, avatar_id, joined_at, last_read_at, last_seen_at, pinned FROM room_members WHERE room_id = ? ORDER BY joined_at ASC').all(roomId);
 }
 function serializeMember(row, onlineIds) {
   return { userId: row.user_id, displayName: row.display_name, avatarId: row.avatar_id || undefined, joinedAt: row.joined_at, online: onlineIds.has(row.user_id) };
@@ -872,6 +946,52 @@ function serializeRoomMessage(row, members) {
     reactions: messageReactions(row.id), delivered, read, mediaStatus: row.media_status || 'ready',
   };
 }
+function serializeWallpaper(room) {
+  if (!room?.wallpaper_kind) return null;
+  const wallpaper = { kind: room.wallpaper_kind };
+  if (room.wallpaper_kind === 'preset' && room.wallpaper_id) wallpaper.id = room.wallpaper_id;
+  if (room.wallpaper_updated_by) wallpaper.updatedBy = room.wallpaper_updated_by;
+  if (room.wallpaper_updated_at) wallpaper.updatedAt = room.wallpaper_updated_at;
+  return wallpaper;
+}
+function serializeRoomIcon(room) {
+  if (!room?.icon_kind) return null;
+  const icon = { kind: room.icon_kind };
+  if (room.icon_value) icon.value = room.icon_value;
+  if (room.icon_updated_by) icon.updatedBy = room.icon_updated_by;
+  if (room.icon_updated_at) icon.updatedAt = room.icon_updated_at;
+  return icon;
+}
+function pinnedMessageIds(roomId) {
+  return db.prepare('SELECT message_id FROM room_pins WHERE room_id = ? ORDER BY created_at ASC, rowid ASC').all(roomId)
+    .map(row => row.message_id);
+}
+function roomWallpaperPath(roomId, mimeType) {
+  return path.join(CHAT_MEDIA_DIR, `wallpaper-${roomId}.${ROOM_IMAGE_TYPES[mimeType] || 'bin'}`);
+}
+function roomIconPath(roomId, mimeType) {
+  return path.join(CHAT_MEDIA_DIR, `icon-${roomId}.${ROOM_IMAGE_TYPES[mimeType] || 'bin'}`);
+}
+function removeRoomImageVariants(prefix, roomId, keepPath = null) {
+  for (const ext of Object.values(ROOM_IMAGE_TYPES)) {
+    const candidate = path.join(CHAT_MEDIA_DIR, `${prefix}-${roomId}.${ext}`);
+    if (candidate !== keepPath) { try { fs.unlinkSync(candidate); } catch {} }
+  }
+}
+// System rows are real messages so every member sees the change in history
+// and in the room list. The caller broadcasts them to all members.
+function insertSystemMessage(roomId, member, text) {
+  const row = {
+    id: crypto.randomUUID(), room_id: roomId, user_id: member.user_id,
+    sender_name: member.display_name, sender_avatar: member.avatar_id,
+    kind: 'system', text, reply_to: null, mime_type: null,
+    bytes: 0, duration_ms: 0, created_at: now(), edited_at: null, deleted: 0,
+    media_status: 'ready',
+  };
+  db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status);
+  return serializeRoomMessage(row, roomMembers(roomId));
+}
 function roomSummary(room, userId, onlineIds) {
   const members = roomMembers(room.id);
   const me = members.find(member => member.user_id === userId);
@@ -883,6 +1003,10 @@ function roomSummary(room, userId, onlineIds) {
     createdAt: room.created_at, memberCount: members.length,
     members: members.map(member => serializeMember(member, onlineIds)),
     unread, lastMessage: last ? serializeRoomMessage(last, members) : null,
+    wallpaper: serializeWallpaper(room),
+    icon: serializeRoomIcon(room),
+    pinned: me?.pinned === 1,
+    pinnedMessageIds: pinnedMessageIds(room.id),
   };
 }
 // Minimal WebSocket server. React Native ships a WebSocket client so the
@@ -937,20 +1061,41 @@ async function makeVideoThumbnail(messageId, sourcePath) {
 // to 1080p, H.264 CRF 21 with a duration based bitrate cap, AAC 128k.
 // Downscale to 720p only when the bitrate needed for 20 MB is too low
 // for 1080p to look good.
-async function compressRoomVideo(messageId, sourcePath, durationMs) {
+// Bake a filter into a stored photo in place. Any ffmpeg trouble keeps the
+// original file so the message itself never breaks.
+async function bakeRoomPhotoFilter(filePath, mimeType, filterId, intensity) {
+  const chain = roomFilterChain(filterId, intensity);
+  if (!chain) return null;
+  const ext = ROOM_IMAGE_TYPES[mimeType] || 'bin';
+  const tempPath = `${filePath}.filter-${process.pid}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
+  const quality = mimeType === 'image/jpeg' ? ['-q:v', '2']
+    : mimeType === 'image/webp' ? ['-c:v', 'libwebp', '-quality', '92']
+    : ['-compression_level', '6'];
+  try {
+    await runFfmpeg(['-y', '-i', filePath, '-vf', chain, '-frames:v', '1', ...quality, tempPath], 60000);
+    const bytes = fs.statSync(tempPath).size;
+    if (!bytes) throw new Error('empty filtered photo');
+    fs.renameSync(tempPath, filePath);
+    return bytes;
+  } catch {
+    try { fs.unlinkSync(tempPath); } catch {}
+    return null;
+  }
+}
+async function compressRoomVideo(messageId, sourcePath, durationMs, filterChain = null) {
   const targetBytes = Math.floor(ROOM_VIDEO_MAX_BYTES * 0.97);
   const seconds = Math.max(1, durationMs / 1000);
   const totalKbps = Math.floor(targetBytes * 8 / seconds / 1000);
   const audioKbps = 128;
   const videoKbps = Math.max(300, totalKbps - audioKbps);
   const scale = videoKbps < 1500
-    ? 'scale=w=1280:h=720:force_original_aspect_ratio=decrease:force_divisible_by=2'
-    : 'scale=w=1920:h=1080:force_original_aspect_ratio=decrease:force_divisible_by=2';
+    ? "scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
+    : "scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
   const outputPath = path.join(CHAT_MEDIA_DIR, `${messageId}.mp4`);
   const tempPath = `${outputPath}.tmp-${process.pid}.mp4`;
   await runFfmpeg([
     '-y', '-i', sourcePath,
-    '-vf', scale,
+    '-vf', filterChain ? `${scale},${filterChain}` : scale,
     '-c:v', 'libx264', '-preset', 'medium', '-crf', '21',
     '-maxrate', `${videoKbps}k`, '-bufsize', `${videoKbps * 2}k`,
     '-pix_fmt', 'yuv420p',
@@ -960,7 +1105,7 @@ async function compressRoomVideo(messageId, sourcePath, durationMs) {
   fs.renameSync(tempPath, outputPath);
   return { outputPath, bytes: fs.statSync(outputPath).size, videoKbps, scaledTo720: videoKbps < 1500 };
 }
-async function finishRoomVideo(row, sourcePath) {
+async function finishRoomVideo(row, sourcePath, filterOptions = null) {
   try {
     const probed = await probeDurationMs(sourcePath);
     const durationMs = probed || row.duration_ms;
@@ -969,13 +1114,22 @@ async function finishRoomVideo(row, sourcePath) {
     let finalPath = sourcePath;
     let finalBytes = sourceBytes;
     let finalMime = row.mime_type;
-    if (sourceBytes > ROOM_VIDEO_MAX_BYTES || row.mime_type !== 'video/mp4') {
-      const compressed = await compressRoomVideo(row.id, sourcePath, durationMs);
-      finalPath = compressed.outputPath;
-      finalBytes = compressed.bytes;
-      finalMime = 'video/mp4';
-      if (sourcePath !== finalPath) { try { fs.unlinkSync(sourcePath); } catch {} }
-      console.log(`room video compressed id=${row.id} from=${sourceBytes} to=${finalBytes} kbps=${compressed.videoKbps} scaled720=${compressed.scaledTo720}`);
+    const filterChain = filterOptions ? roomFilterChain(filterOptions.filter, filterOptions.filterIntensity) : null;
+    // A chosen filter always reencodes, even a small MP4 that would
+    // otherwise be kept as it is, with the same quality first settings.
+    if (sourceBytes > ROOM_VIDEO_MAX_BYTES || row.mime_type !== 'video/mp4' || filterChain) {
+      try {
+        const compressed = await compressRoomVideo(row.id, sourcePath, durationMs, filterChain);
+        finalPath = compressed.outputPath;
+        finalBytes = compressed.bytes;
+        finalMime = 'video/mp4';
+        if (sourcePath !== finalPath) { try { fs.unlinkSync(sourcePath); } catch {} }
+        console.log(`room video compressed id=${row.id} from=${sourceBytes} to=${finalBytes} kbps=${compressed.videoKbps} scaled720=${compressed.scaledTo720}`);
+      } catch (error) {
+        // Filter trouble must not lose a video that was already playable.
+        if (!filterChain || sourceBytes > ROOM_VIDEO_MAX_BYTES || row.mime_type !== 'video/mp4') throw error;
+        console.log(`room video filter kept original id=${row.id} reason=${error?.message || 'unknown'}`);
+      }
     }
     await makeVideoThumbnail(row.id, finalPath);
     db.prepare('UPDATE room_messages SET mime_type = ?, bytes = ?, duration_ms = ?, media_status = ? WHERE id = ?')
@@ -1172,7 +1326,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET' && url.pathname === '/rooms') {
         db.prepare('UPDATE room_members SET last_seen_at = ? WHERE user_id = ?').run(now(), user.id);
         const rooms = db.prepare(`SELECT rooms.* FROM rooms JOIN room_members ON room_members.room_id = rooms.id
-          WHERE room_members.user_id = ? ORDER BY COALESCE((SELECT MAX(created_at) FROM room_messages WHERE room_id = rooms.id), rooms.created_at) DESC`).all(user.id);
+          WHERE room_members.user_id = ? ORDER BY room_members.pinned DESC, COALESCE((SELECT MAX(created_at) FROM room_messages WHERE room_id = rooms.id), rooms.created_at) DESC`).all(user.id);
         return json(res, 200, { rooms: rooms.map(room => roomSummary(room, user.id, online)), me: { userId: user.id } });
       }
       if (req.method === 'POST' && url.pathname === '/rooms') {
@@ -1233,6 +1387,8 @@ const server = http.createServer(async (req, res) => {
         if (declared > ROOM_VIDEO_SOURCE_MAX_BYTES) return json(res, 413, { error: 'Video 200 MB se bada hai. Chhota video bhejo.' });
         const caption = String(url.searchParams.get('caption') || '').replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS);
         const durationMs = Math.min(ROOM_VIDEO_MAX_DURATION_MS, Math.max(0, Number(url.searchParams.get('durationMs') || 0)));
+        const videoFilter = cleanRoomFilter(url.searchParams.get('filter') || 'original');
+        const videoFilterIntensity = cleanFilterIntensity(url.searchParams.get('filterIntensity'));
         let replyTo = null;
         const replyParam = url.searchParams.get('replyTo') || '';
         if (/^[0-9a-f-]{36}$/i.test(replyParam)) {
@@ -1275,15 +1431,104 @@ const server = http.createServer(async (req, res) => {
         const message = serializeRoomMessage(row, roomMembers(roomId));
         broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
         void sendRoomPush(room, message);
-        void finishRoomVideo(row, sourcePath);
+        void finishRoomVideo(row, sourcePath, { filter: videoFilter, filterIntensity: videoFilterIntensity });
         return json(res, 201, { message });
       }
-      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read))?(?:\/([0-9a-f-]{36}))?(?:\/(media|react|thumb))?$/i);
+      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read|wallpaper|icon|pin-room))?(?:\/([0-9a-f-]{36}))?(?:\/(media|react|thumb|pin))?$/i);
       if (!roomMatch) return json(res, 404, { error: 'Room not found.' });
       const [, roomId, section, messageId, action] = roomMatch;
       const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
       const member = room ? roomMember(roomId, user.id) : null;
       if (!room || !member) return json(res, 404, { error: 'Room not found.' });
+      if (section === 'wallpaper' && !messageId && req.method === 'PUT' && !action) {
+        if (!rateLimit(`room-wallpaper:${user.id}`, 60, 3600000)) return json(res, 429, { error: 'Bahut background badal liye. Thodi der ruko.' });
+        const body = await readBody(req, Math.ceil(ROOM_IMAGE_MAX_BYTES * 1.4) + 65536);
+        const updatedAt = now();
+        if (body.kind === 'preset') {
+          if (!ROOM_WALLPAPER_PRESETS.has(body.id)) return json(res, 400, { error: 'Background preset sahi nahi hai.' });
+          db.prepare('UPDATE rooms SET wallpaper_kind = ?, wallpaper_id = ?, wallpaper_mime = NULL, wallpaper_updated_by = ?, wallpaper_updated_at = ? WHERE id = ?')
+            .run('preset', body.id, member.display_name, updatedAt, roomId);
+          removeRoomImageVariants('wallpaper', roomId);
+        } else if (body.kind === 'photo') {
+          const mimeType = ROOM_IMAGE_TYPES[body.mimeType] ? body.mimeType : null;
+          const buffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_IMAGE_MAX_BYTES) : null;
+          if (!buffer || !roomImageMagicOk(buffer, mimeType)) return json(res, 400, { error: 'Background photo 5 MB se chhoti JPEG PNG ya WebP honi chahiye.' });
+          const finalPath = roomWallpaperPath(roomId, mimeType);
+          const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+          fs.writeFileSync(tempPath, buffer, { mode: 0o600 });
+          fs.renameSync(tempPath, finalPath);
+          removeRoomImageVariants('wallpaper', roomId, finalPath);
+          db.prepare('UPDATE rooms SET wallpaper_kind = ?, wallpaper_id = NULL, wallpaper_mime = ?, wallpaper_updated_by = ?, wallpaper_updated_at = ? WHERE id = ?')
+            .run('photo', mimeType, member.display_name, updatedAt, roomId);
+        } else {
+          return json(res, 400, { error: 'Background type sahi nahi hai.' });
+        }
+        const updatedRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
+        const wallpaper = serializeWallpaper(updatedRoom);
+        const message = insertSystemMessage(roomId, member, `${member.display_name} ne background badla`);
+        broadcastToRoom(roomId, { type: 'wallpaper', roomId, wallpaper });
+        broadcastToRoom(roomId, { type: 'message', roomId, message });
+        return json(res, 200, { ok: true, wallpaper, message, room: roomSummary(updatedRoom, user.id, onlineUserIds()) });
+      }
+      if (section === 'wallpaper' && !messageId && req.method === 'GET' && action === 'media') {
+        if (room.wallpaper_kind !== 'photo' || !room.wallpaper_mime) return json(res, 404, { error: 'Background photo nahi mili.' });
+        let buffer;
+        try { buffer = fs.readFileSync(roomWallpaperPath(roomId, room.wallpaper_mime)); }
+        catch { return json(res, 404, { error: 'Background photo nahi mili.' }); }
+        res.writeHead(200, { 'Content-Type': room.wallpaper_mime, 'Content-Length': buffer.length, 'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff' });
+        return res.end(buffer);
+      }
+      if (section === 'icon' && !messageId && req.method === 'PUT' && !action) {
+        if (!rateLimit(`room-icon:${user.id}`, 60, 3600000)) return json(res, 429, { error: 'Bahut icon badal liye. Thodi der ruko.' });
+        const body = await readBody(req, Math.ceil(ROOM_IMAGE_MAX_BYTES * 1.4) + 65536);
+        const updatedAt = now();
+        if (body.kind === 'emoji') {
+          const value = typeof body.value === 'string' ? body.value.trim() : '';
+          if (!value || value.length > 8 || /\s/.test(value)) return json(res, 400, { error: 'Ek emoji chuno.' });
+          db.prepare('UPDATE rooms SET icon_kind = ?, icon_value = ?, icon_mime = NULL, icon_updated_by = ?, icon_updated_at = ? WHERE id = ?')
+            .run('emoji', value, member.display_name, updatedAt, roomId);
+          removeRoomImageVariants('icon', roomId);
+        } else if (body.kind === 'preset') {
+          const value = typeof body.value === 'string' ? body.value : '';
+          if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(value)) return json(res, 400, { error: 'Icon preset sahi nahi hai.' });
+          db.prepare('UPDATE rooms SET icon_kind = ?, icon_value = ?, icon_mime = NULL, icon_updated_by = ?, icon_updated_at = ? WHERE id = ?')
+            .run('preset', value, member.display_name, updatedAt, roomId);
+          removeRoomImageVariants('icon', roomId);
+        } else if (body.kind === 'photo') {
+          const mimeType = ROOM_IMAGE_TYPES[body.mimeType] ? body.mimeType : null;
+          const buffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_IMAGE_MAX_BYTES) : null;
+          if (!buffer || !roomImageMagicOk(buffer, mimeType)) return json(res, 400, { error: 'Icon photo 5 MB se chhoti JPEG PNG ya WebP honi chahiye.' });
+          const finalPath = roomIconPath(roomId, mimeType);
+          const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+          fs.writeFileSync(tempPath, buffer, { mode: 0o600 });
+          fs.renameSync(tempPath, finalPath);
+          removeRoomImageVariants('icon', roomId, finalPath);
+          db.prepare('UPDATE rooms SET icon_kind = ?, icon_value = NULL, icon_mime = ?, icon_updated_by = ?, icon_updated_at = ? WHERE id = ?')
+            .run('photo', mimeType, member.display_name, updatedAt, roomId);
+        } else {
+          return json(res, 400, { error: 'Icon type sahi nahi hai.' });
+        }
+        const updatedRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
+        const icon = serializeRoomIcon(updatedRoom);
+        const message = insertSystemMessage(roomId, member, `${member.display_name} ne group icon badla`);
+        broadcastToRoom(roomId, { type: 'room_icon', roomId, icon });
+        broadcastToRoom(roomId, { type: 'message', roomId, message });
+        return json(res, 200, { ok: true, icon, message, room: roomSummary(updatedRoom, user.id, onlineUserIds()) });
+      }
+      if (section === 'icon' && !messageId && req.method === 'GET' && action === 'media') {
+        if (room.icon_kind !== 'photo' || !room.icon_mime) return json(res, 404, { error: 'Group icon photo nahi mili.' });
+        let buffer;
+        try { buffer = fs.readFileSync(roomIconPath(roomId, room.icon_mime)); }
+        catch { return json(res, 404, { error: 'Group icon photo nahi mili.' }); }
+        res.writeHead(200, { 'Content-Type': room.icon_mime, 'Content-Length': buffer.length, 'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff' });
+        return res.end(buffer);
+      }
+      if (section === 'pin-room' && !messageId && !action && req.method === 'POST') {
+        const body = await readBody(req);
+        if (typeof body.pinned !== 'boolean') return json(res, 400, { error: 'Pin value sahi nahi hai.' });
+        db.prepare('UPDATE room_members SET pinned = ? WHERE room_id = ? AND user_id = ?').run(body.pinned ? 1 : 0, roomId, user.id);
+        return json(res, 200, { ok: true, pinned: body.pinned, room: roomSummary(room, user.id, onlineUserIds()) });
+      }
       if (req.method === 'POST' && section === 'leave' && !messageId) {
         db.prepare('DELETE FROM room_members WHERE room_id = ? AND user_id = ?').run(roomId, user.id);
         const left = db.prepare('SELECT COUNT(*) AS count FROM room_members WHERE room_id = ?').get(roomId).count;
@@ -1292,6 +1537,9 @@ const server = http.createServer(async (req, res) => {
             try { fs.unlinkSync(roomMediaPath(row.id, row.mime_type)); } catch {}
             try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
           }
+          removeRoomImageVariants('wallpaper', roomId);
+          removeRoomImageVariants('icon', roomId);
+          db.prepare('DELETE FROM room_pins WHERE room_id = ?').run(roomId);
           db.prepare('DELETE FROM room_reactions WHERE message_id IN (SELECT id FROM room_messages WHERE room_id = ?)').run(roomId);
           db.prepare('DELETE FROM room_messages WHERE room_id = ?').run(roomId);
           db.prepare('DELETE FROM rooms WHERE id = ?').run(roomId);
@@ -1313,7 +1561,7 @@ const server = http.createServer(async (req, res) => {
           ? db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?').all(roomId, before, limit)
           : db.prepare('SELECT * FROM room_messages WHERE room_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?').all(roomId, limit);
         const members = roomMembers(roomId);
-        return json(res, 200, { messages: rows.reverse().map(row => serializeRoomMessage(row, members)), hasMore: rows.length === limit });
+        return json(res, 200, { messages: rows.reverse().map(row => serializeRoomMessage(row, members)), hasMore: rows.length === limit, pinnedMessageIds: pinnedMessageIds(roomId) });
       }
       if (section === 'messages' && !messageId && req.method === 'POST') {
         if (!rateLimit(`room-message:${user.id}`, 120, 60000)) return json(res, 429, { error: 'Bahut tez messages ho gaye. Ek minute ruko.' });
@@ -1353,6 +1601,10 @@ const server = http.createServer(async (req, res) => {
           const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
           fs.writeFileSync(tempPath, buffer, { mode: 0o600 });
           fs.renameSync(tempPath, finalPath);
+          if (kind === 'image') {
+            const bakedBytes = await bakeRoomPhotoFilter(finalPath, mimeType, cleanRoomFilter(body.filter), cleanFilterIntensity(body.filterIntensity));
+            if (bakedBytes) row.bytes = bakedBytes;
+          }
         }
         try {
           db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -1405,6 +1657,23 @@ const server = http.createServer(async (req, res) => {
           });
           return fs.createReadStream(filePath).pipe(res);
         }
+        if (req.method === 'POST' && action === 'pin') {
+          const body = await readBody(req);
+          if (typeof body.pinned !== 'boolean') return json(res, 400, { error: 'Pin value sahi nahi hai.' });
+          if (body.pinned) {
+            db.prepare('INSERT OR IGNORE INTO room_pins (room_id, message_id, pinned_by, created_at) VALUES (?, ?, ?, ?)')
+              .run(roomId, messageId, user.id, now());
+          } else {
+            db.prepare('DELETE FROM room_pins WHERE room_id = ? AND message_id = ?').run(roomId, messageId);
+          }
+          const pins = pinnedMessageIds(roomId);
+          const message = insertSystemMessage(roomId, member, body.pinned
+            ? `${member.display_name} ne message pin kiya`
+            : `${member.display_name} ne message pin hataya`);
+          broadcastToRoom(roomId, { type: 'pins', roomId, pinnedMessageIds: pins });
+          broadcastToRoom(roomId, { type: 'message', roomId, message });
+          return json(res, 200, { ok: true, pinned: body.pinned, pinnedMessageIds: pins, message });
+        }
         if (req.method === 'POST' && action === 'react') {
           const body = await readBody(req);
           const emoji = typeof body.emoji === 'string' ? body.emoji : '';
@@ -1417,10 +1686,13 @@ const server = http.createServer(async (req, res) => {
         }
         if (row.user_id !== user.id) return json(res, 403, { error: 'Sirf apna message badal sakte ho.' });
         if (req.method === 'DELETE' && !action) {
+          const wasPinned = db.prepare('SELECT message_id FROM room_pins WHERE room_id = ? AND message_id = ?').get(roomId, messageId);
+          if (wasPinned) db.prepare('DELETE FROM room_pins WHERE room_id = ? AND message_id = ?').run(roomId, messageId);
           db.prepare('UPDATE room_messages SET deleted = 1, text = ? WHERE id = ?').run('', messageId);
           if (row.mime_type) { try { fs.unlinkSync(roomMediaPath(row.id, row.mime_type)); } catch {} }
           try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
           const message = serializeRoomMessage({ ...row, deleted: 1, text: '' }, roomMembers(roomId));
+          if (wasPinned) broadcastToRoom(roomId, { type: 'pins', roomId, pinnedMessageIds: pinnedMessageIds(roomId) });
           broadcastToRoom(roomId, { type: 'message_update', roomId, message });
           return json(res, 200, { message });
         }
@@ -1740,6 +2012,7 @@ const server = http.createServer(async (req, res) => {
         db.prepare('DELETE FROM chat_usage WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM chat_provider_usage WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM room_reactions WHERE user_id = ?').run(user.id);
+        db.prepare('DELETE FROM room_pins WHERE pinned_by = ? OR message_id IN (SELECT id FROM room_messages WHERE user_id = ?)').run(user.id, user.id);
         db.prepare('DELETE FROM room_messages WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM room_members WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM push_tokens WHERE user_id = ?').run(user.id);

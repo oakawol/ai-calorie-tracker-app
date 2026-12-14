@@ -10,13 +10,36 @@ export interface RoomMember {
 
 export interface RoomReaction { userId: string; emoji: string }
 
+export type RoomWallpaperPresetId = 'farm-night' | 'parchment' | 'matcha' | 'midnight' | 'sunset';
+
+export interface RoomWallpaper {
+  kind: 'preset' | 'photo';
+  id?: RoomWallpaperPresetId;
+  updatedBy?: string;
+  updatedAt?: number;
+}
+
+export interface RoomIcon {
+  kind: 'photo' | 'preset' | 'emoji';
+  value?: string;
+  updatedBy?: string;
+  updatedAt?: number;
+}
+
+export type RoomMediaFilter =
+  | 'original' | 'golden-hour' | 'farm-morning' | 'matcha' | 'rose' | 'peach'
+  | 'vintage' | 'film' | 'mono' | 'noir' | 'sepia' | 'cool-blue' | 'ocean'
+  | 'sunset' | 'lavender' | 'mint' | 'honey' | 'cocoa' | 'berry' | 'neon-night'
+  | 'dreamy' | 'soft-glow' | 'vivid' | 'faded' | 'autumn' | 'winter' | 'candy'
+  | 'retro-game';
+
 export interface RoomMessage {
   id: string;
   roomId: string;
   userId: string;
   senderName: string;
   senderAvatar?: string;
-  kind: 'text' | 'image' | 'voice' | 'video' | 'deleted';
+  kind: 'text' | 'image' | 'voice' | 'video' | 'deleted' | 'system';
   text: string;
   replyTo: { id: string; senderName: string; kind: string; text: string; deleted: boolean } | null;
   mimeType?: string;
@@ -41,6 +64,10 @@ export interface ChatRoom {
   members: RoomMember[];
   unread: number;
   lastMessage: RoomMessage | null;
+  wallpaper: RoomWallpaper | null;
+  icon: RoomIcon | null;
+  pinned: boolean;
+  pinnedMessageIds: string[];
 }
 
 export type RoomSocketEvent =
@@ -50,6 +77,9 @@ export type RoomSocketEvent =
   | { type: 'typing'; roomId: string; userId: string; displayName: string; typing: boolean }
   | { type: 'presence'; roomId: string; members: RoomMember[] }
   | { type: 'read'; roomId: string; userId: string; at: number }
+  | { type: 'wallpaper'; roomId: string; wallpaper: RoomWallpaper | null }
+  | { type: 'room_icon'; roomId: string; icon: RoomIcon | null }
+  | { type: 'pins'; roomId: string; pinnedMessageIds: string[] }
   | { type: 'pong' }
   | { type: 'auth_error' };
 
@@ -96,15 +126,19 @@ export async function updateRoomProfile(displayName: string, avatarId?: string):
   await call('/rooms/profile', { method: 'PUT', body: JSON.stringify({ displayName, avatarId }) });
 }
 
-export async function roomMessages(roomId: string, before?: number): Promise<{ messages: RoomMessage[]; hasMore: boolean }> {
+export async function roomMessages(roomId: string, before?: number): Promise<{ messages: RoomMessage[]; hasMore: boolean; pinnedMessageIds: string[] }> {
   const query = before ? `?before=${before}&limit=50` : '?limit=50';
   const body = await call(`/rooms/${roomId}/messages${query}`);
-  return { messages: (body.messages as RoomMessage[]) ?? [], hasMore: body.hasMore === true };
+  return {
+    messages: (body.messages as RoomMessage[]) ?? [],
+    hasMore: body.hasMore === true,
+    pinnedMessageIds: (body.pinnedMessageIds as string[]) ?? [],
+  };
 }
 
 export async function sendRoomMessage(
   roomId: string,
-  payload: { kind: 'text' | 'image' | 'voice'; text?: string; replyTo?: string; mimeType?: string; dataBase64?: string; durationMs?: number },
+  payload: { kind: 'text' | 'image' | 'voice'; text?: string; replyTo?: string; mimeType?: string; dataBase64?: string; durationMs?: number; filter?: RoomMediaFilter; filterIntensity?: number },
 ): Promise<RoomMessage> {
   const body = await post(`/rooms/${roomId}/messages`, payload);
   return body.message as RoomMessage;
@@ -127,6 +161,53 @@ export async function editRoomMessage(roomId: string, messageId: string, text: s
 export async function deleteRoomMessage(roomId: string, messageId: string): Promise<RoomMessage> {
   const body = await call(`/rooms/${roomId}/messages/${messageId}`, { method: 'DELETE' });
   return body.message as RoomMessage;
+}
+
+export interface RoomWallpaperResult { wallpaper: RoomWallpaper; message: RoomMessage; room: ChatRoom }
+
+export async function setRoomWallpaperPreset(roomId: string, id: RoomWallpaperPresetId): Promise<RoomWallpaperResult> {
+  const body = await call(`/rooms/${roomId}/wallpaper`, { method: 'PUT', body: JSON.stringify({ kind: 'preset', id }) });
+  return { wallpaper: body.wallpaper as RoomWallpaper, message: body.message as RoomMessage, room: body.room as ChatRoom };
+}
+
+export async function setRoomWallpaperPhoto(roomId: string, mimeType: string, dataBase64: string): Promise<RoomWallpaperResult> {
+  const body = await call(`/rooms/${roomId}/wallpaper`, { method: 'PUT', body: JSON.stringify({ kind: 'photo', mimeType, dataBase64 }) });
+  return { wallpaper: body.wallpaper as RoomWallpaper, message: body.message as RoomMessage, room: body.room as ChatRoom };
+}
+
+export interface RoomIconResult { icon: RoomIcon; message: RoomMessage; room: ChatRoom }
+
+export async function setRoomIconEmoji(roomId: string, value: string): Promise<RoomIconResult> {
+  const body = await call(`/rooms/${roomId}/icon`, { method: 'PUT', body: JSON.stringify({ kind: 'emoji', value }) });
+  return { icon: body.icon as RoomIcon, message: body.message as RoomMessage, room: body.room as ChatRoom };
+}
+
+export async function setRoomIconPreset(roomId: string, value: string): Promise<RoomIconResult> {
+  const body = await call(`/rooms/${roomId}/icon`, { method: 'PUT', body: JSON.stringify({ kind: 'preset', value }) });
+  return { icon: body.icon as RoomIcon, message: body.message as RoomMessage, room: body.room as ChatRoom };
+}
+
+export async function setRoomIconPhoto(roomId: string, mimeType: string, dataBase64: string): Promise<RoomIconResult> {
+  const body = await call(`/rooms/${roomId}/icon`, { method: 'PUT', body: JSON.stringify({ kind: 'photo', mimeType, dataBase64 }) });
+  return { icon: body.icon as RoomIcon, message: body.message as RoomMessage, room: body.room as ChatRoom };
+}
+
+export async function pinRoomMessage(
+  roomId: string,
+  messageId: string,
+  pinned: boolean,
+): Promise<{ pinned: boolean; pinnedMessageIds: string[]; message: RoomMessage }> {
+  const body = await post(`/rooms/${roomId}/messages/${messageId}/pin`, { pinned });
+  return {
+    pinned: body.pinned === true,
+    pinnedMessageIds: (body.pinnedMessageIds as string[]) ?? [],
+    message: body.message as RoomMessage,
+  };
+}
+
+export async function pinChatRoom(roomId: string, pinned: boolean): Promise<{ pinned: boolean; room: ChatRoom }> {
+  const body = await post(`/rooms/${roomId}/pin-room`, { pinned });
+  return { pinned: body.pinned === true, room: body.room as ChatRoom };
 }
 
 const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -156,6 +237,26 @@ export async function roomMediaBytes(roomId: string, messageId: string): Promise
 export async function roomImageDataUri(roomId: string, messageId: string): Promise<string> {
   const { bytes, mimeType } = await roomMediaBytes(roomId, messageId);
   return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
+}
+
+async function roomPhotoDataUri(path: string, errorText: string): Promise<string> {
+  const token = await oracleSessionToken();
+  if (!token) throw new Error('Sign in again.');
+  const response = await fetch(`${CALORIE_API_URL}${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw new Error(errorText);
+  const mimeType = response.headers.get('content-type')?.split(';')[0] || 'image/jpeg';
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
+}
+
+export async function roomWallpaperDataUri(roomId: string): Promise<string> {
+  return roomPhotoDataUri(`/rooms/${roomId}/wallpaper/media`, 'Background photo nahi mili.');
+}
+
+export async function roomIconDataUri(roomId: string): Promise<string> {
+  return roomPhotoDataUri(`/rooms/${roomId}/icon/media`, 'Group icon photo nahi mili.');
 }
 
 export async function roomVoiceFileUri(roomId: string, message: RoomMessage): Promise<string> {
@@ -254,6 +355,7 @@ export async function uploadRoomVideo(
   durationMs: number,
   replyTo: string | undefined,
   onProgress: (fraction: number) => void,
+  options?: { filter?: RoomMediaFilter; filterIntensity?: number },
 ): Promise<RoomMessage> {
   const token = await oracleSessionToken();
   if (!token) throw new Error('Sign in again.');
@@ -261,6 +363,8 @@ export async function uploadRoomVideo(
   const bytes = await new File(fileUri).arrayBuffer();
   const params = new URLSearchParams({ caption, durationMs: String(Math.round(durationMs)) });
   if (replyTo) params.set('replyTo', replyTo);
+  if (options?.filter) params.set('filter', options.filter);
+  if (options?.filterIntensity !== undefined) params.set('filterIntensity', String(options.filterIntensity));
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${CALORIE_API_URL}/rooms/${roomId}/messages/video?${params.toString()}`);

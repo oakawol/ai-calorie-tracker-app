@@ -6,11 +6,12 @@ import { Apple, ArrowUpRight, ChartNoAxesCombined, CircleUserRound, LayoutDashbo
 import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { hapticRingTick, hapticTabSelect } from '../../src/utils/haptics';
+import { subscribeChatImmersive } from '../../shared/chatImmersive';
 const TABS = [
   { path: '/', label: 'Home', icon: LayoutDashboard },
   { path: '/log', label: 'Nutrition', icon: Apple },
   { path: '/ai-chat', label: 'AI Chat', icon: MessageCircle },
-  { path: '/chat', label: 'Chat', icon: MessagesSquare },
+  { path: '/chat', label: 'Social', icon: MessagesSquare },
   { path: '/progress', label: 'Progress', icon: ChartNoAxesCombined },
 ] as const;
 export default function TabLayout() {
@@ -20,6 +21,12 @@ export default function TabLayout() {
   const [barWidth, setBarWidth] = useState(0);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const pillX = useRef(new Animated.Value(0)).current;
+  const immersiveAnim = useRef(new Animated.Value(0)).current;
+  const [immersive, setImmersive] = useState(false);
+  useEffect(() => subscribeChatImmersive(next => {
+    setImmersive(next);
+    Animated.spring(immersiveAnim, { toValue: next ? 1 : 0, damping: 20, stiffness: 180, mass: 0.9, useNativeDriver: false }).start();
+  }), [immersiveAnim]);
   const draggingRef = useRef(false);
   const previewRef = useRef(activeIndex);
   const tabWidth = barWidth > 12 ? (barWidth - 12) / TABS.length : 0;
@@ -77,17 +84,17 @@ export default function TabLayout() {
       <Pressable accessibilityLabel="Open profile" onPress={() => router.navigate('/profile')} style={[styles.profile, { borderTopColor: colors.line }]}><View style={[styles.avatar, { backgroundColor: colors.cardInner }]}><Text style={{ color: colors.coral, fontWeight: '600', fontSize: 12 }}>{n.profile.displayName.slice(0, 2).toUpperCase()}</Text></View><View style={{ flex: 1, gap: 4 }}><Text style={{ color: colors.text, fontSize: 12, fontWeight: '600' }}>{n.user ? n.profile.displayName : 'Your personal space'}</Text><Text style={{ color: colors.muted, fontSize: 10 }}>{n.user ? 'Your account' : 'Local sample diary'}</Text></View><CircleUserRound size={16} color={colors.muted} /></Pressable>
     </View>}
     <View style={{ flex: 1, minWidth: 0, paddingTop: desktop ? 0 : insets.top }}>
-      <View style={[styles.topbar, { borderBottomColor: colors.line }, !desktop && { paddingHorizontal: 20, height: 58, justifyContent: 'center' }]}>
+      <Animated.View pointerEvents={immersive ? 'none' : 'auto'} style={[styles.topbar, { borderBottomColor: colors.line, overflow: 'hidden' }, !desktop && { paddingHorizontal: 20, justifyContent: 'center', height: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [58, 0] }), opacity: immersiveAnim.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 0.25, 0] }), transform: [{ translateY: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [0, -58] }) }] }]}>
         {desktop ? <Text style={{ color: colors.muted, fontSize: 12 }}>My workspace <Text style={{ color: colors.muted }}>  /  </Text><Text style={{ color: colors.text }}>{current.label}</Text></Text> : <Text accessibilityRole="header" style={{ color: colors.text, fontWeight: '700', letterSpacing: -.5, fontSize: 18, textAlign: 'center' }}>Oakawol<Text style={{ color: colors.coral }}> Calorie Tracker</Text></Text>}
-      </View>
+      </Animated.View>
       {n.error && <View style={{ backgroundColor: colors.cardInner, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}><Text style={{ flex: 1, color: colors.danger, fontSize: 12 }}>{n.error}</Text><Pressable accessibilityLabel="Dismiss error" onPress={n.dismissError}><X size={17} color={colors.danger} /></Pressable></View>}
       <View style={{ flex: 1, width: '100%', maxWidth: 1320, alignSelf: 'center', minHeight: 0 }}>
         {n.ready ? <Slot key={mode} /> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 15 }}><ActivityIndicator color={colors.coral} /><Text style={{ color: colors.muted, fontSize: 13 }}>Getting your diary ready…</Text></View>}
       </View>
-      {!desktop && <View {...pillPan.panHandlers} accessibilityLabel="Tab bar. Hold and slide to change tabs." onLayout={event => setBarWidth(event.nativeEvent.layout.width)} style={[styles.mobileBar, { bottom: Math.max(12, insets.bottom), backgroundColor: colors.card, borderColor: colors.line }]}>
+      {!desktop && <Animated.View pointerEvents={immersive ? 'none' : 'auto'} {...pillPan.panHandlers} accessibilityLabel="Tab bar. Hold and slide to change tabs." onLayout={event => setBarWidth(event.nativeEvent.layout.width)} style={[styles.mobileBar, { bottom: Math.max(12, insets.bottom), backgroundColor: colors.card, borderColor: colors.line, opacity: immersiveAnim.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 0.25, 0] }), transform: [{ translateY: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 150] }) }] }]}>
         {tabWidth > 0 && <Animated.View pointerEvents="none" style={[styles.mobilePill, { backgroundColor: `${colors.coral}24`, borderColor: `${colors.coral}55`, width: tabWidth, transform: [{ translateX: pillX }] }]} />}
         {navigation}
-      </View>}
+      </Animated.View>}
     </View>
   </View>;
 }

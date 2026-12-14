@@ -461,3 +461,177 @@ test('chat rooms realtime socket delivers message and typing', async t => {
   await new Promise(resolve => setTimeout(resolve, 300));
   assert.ok(events.some(event => event.type === 'message' && event.message.text === 'Live hello'));
 });
+
+test('chat rooms wallpaper icon pins and pin room ordering', async t => {
+  const { base } = await startServer(t);
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const h2 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN2}` };
+  const h3 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN3}` };
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(300, 3)]);
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 4)]);
+  const created = await (await fetch(`${base}/rooms`, { method: 'POST', headers: h1, body: JSON.stringify({ name: 'Wallpaper room', displayName: 'Aviral' }) })).json();
+  const room = created.room;
+  assert.equal(room.wallpaper, null);
+  assert.equal(room.icon, null);
+  assert.equal(room.pinned, false);
+  assert.deepEqual(room.pinnedMessageIds, []);
+  await fetch(`${base}/rooms/join`, { method: 'POST', headers: h2, body: JSON.stringify({ code: room.inviteCode, displayName: 'Dost' }) });
+  const text = await (await fetch(`${base}/rooms/${room.id}/messages`, { method: 'POST', headers: h1, body: JSON.stringify({ kind: 'text', text: 'Pin karo isko' }) })).json();
+
+  // Wallpaper preset by a member, with a system message for everyone.
+  const preset = await fetch(`${base}/rooms/${room.id}/wallpaper`, { method: 'PUT', headers: h2, body: JSON.stringify({ kind: 'preset', id: 'matcha' }) });
+  assert.equal(preset.status, 200);
+  const presetBody = await preset.json();
+  assert.equal(presetBody.wallpaper.kind, 'preset');
+  assert.equal(presetBody.wallpaper.id, 'matcha');
+  assert.equal(presetBody.wallpaper.updatedBy, 'Dost');
+  assert.equal(typeof presetBody.wallpaper.updatedAt, 'number');
+  assert.equal(presetBody.message.kind, 'system');
+  assert.equal(presetBody.message.text, 'Dost ne background badla');
+  assert.equal(presetBody.room.wallpaper.id, 'matcha');
+  assert.equal((await fetch(`${base}/rooms/${room.id}/wallpaper`, { method: 'PUT', headers: h1, body: JSON.stringify({ kind: 'preset', id: 'neon' }) })).status, 400);
+  assert.equal((await fetch(`${base}/rooms/${room.id}/wallpaper`, { method: 'PUT', headers: h3, body: JSON.stringify({ kind: 'preset', id: 'sunset' }) })).status, 404);
+  assert.equal((await fetch(`${base}/rooms/${room.id}/wallpaper/media`, { headers: h1 })).status, 404);
+  const roomsForOne = await (await fetch(`${base}/rooms`, { headers: h1 })).json();
+  assert.equal(roomsForOne.rooms[0].wallpaper.id, 'matcha');
+
+  // Wallpaper photo is stored, served to members only and replaced cleanly.
+  const photo = await (await fetch(`${base}/rooms/${room.id}/wallpaper`, { method: 'PUT', headers: h1, body: JSON.stringify({ kind: 'photo', mimeType: 'image/png', dataBase64: png.toString('base64') }) })).json();
+  assert.equal(photo.wallpaper.kind, 'photo');
+  assert.equal(photo.wallpaper.id, undefined);
+  assert.equal(photo.wallpaper.updatedBy, 'Aviral');
+  assert.equal(photo.message.text, 'Aviral ne background badla');
+  const wallpaperMedia = await fetch(`${base}/rooms/${room.id}/wallpaper/media`, { headers: h2 });
+  assert.equal(wallpaperMedia.status, 200);
+  assert.equal(wallpaperMedia.headers.get('content-type'), 'image/png');
+  assert.equal((await wallpaperMedia.arrayBuffer()).byteLength, png.length);
+  assert.equal((await fetch(`${base}/rooms/${room.id}/wallpaper/media`, { headers: h3 })).status, 404);
+  assert.equal((await fetch(`${base}/rooms/${room.id}/wallpaper`, { method: 'PUT', headers: h1, body: JSON.stringify({ kind: 'photo', mimeType: 'image/png', dataBase64: jpeg.toString('base64') }) })).status, 400);
+  await fetch(`${base}/rooms/${room.id}/wallpaper`, { method: 'PUT', headers: h1, body: JSON.stringify({ kind: 'photo', mimeType: 'image/jpeg', dataBase64: jpeg.toString('base64') }) });
+  const replaced = await fetch(`${base}/rooms/${room.id}/wallpaper/media`, { headers: h2 });
+  assert.equal(replaced.headers.get('content-type'), 'image/jpeg');
+  assert.equal((await replaced.arrayBuffer()).byteLength, jpeg.length);
+
+  // Room icon emoji, preset and photo, members only.
+  const emoji = await (await fetch(`${base}/rooms/${room.id}/icon`, { method: 'PUT', headers: h2, body: JSON.stringify({ kind: 'emoji', value: '🌿' }) })).json();
+  assert.deepEqual(
+    { kind: emoji.icon.kind, value: emoji.icon.value, updatedBy: emoji.icon.updatedBy },
+    { kind: 'emoji', value: '🌿', updatedBy: 'Dost' },
+  );
+  assert.equal(emoji.message.kind, 'system');
+  assert.equal(emoji.message.text, 'Dost ne group icon badla');
+  assert.equal((await fetch(`${base}/rooms/${room.id}/icon`, { method: 'PUT', headers: h1, body: JSON.stringify({ kind: 'emoji', value: '🌿 🌿' }) })).status, 400);
+  assert.equal((await fetch(`${base}/rooms/${room.id}/icon`, { method: 'PUT', headers: h1, body: JSON.stringify({ kind: 'preset', value: '../secret' }) })).status, 400);
+  assert.equal((await fetch(`${base}/rooms/${room.id}/icon`, { method: 'PUT', headers: h3, body: JSON.stringify({ kind: 'emoji', value: '🔥' }) })).status, 404);
+  const iconPreset = await (await fetch(`${base}/rooms/${room.id}/icon`, { method: 'PUT', headers: h1, body: JSON.stringify({ kind: 'preset', value: 'male-01' }) })).json();
+  assert.equal(iconPreset.icon.kind, 'preset');
+  assert.equal(iconPreset.icon.value, 'male-01');
+  const iconPhoto = await (await fetch(`${base}/rooms/${room.id}/icon`, { method: 'PUT', headers: h1, body: JSON.stringify({ kind: 'photo', mimeType: 'image/png', dataBase64: png.toString('base64') }) })).json();
+  assert.equal(iconPhoto.icon.kind, 'photo');
+  assert.equal(iconPhoto.icon.value, undefined);
+  const iconMedia = await fetch(`${base}/rooms/${room.id}/icon/media`, { headers: h2 });
+  assert.equal(iconMedia.status, 200);
+  assert.equal(iconMedia.headers.get('content-type'), 'image/png');
+  assert.equal((await iconMedia.arrayBuffer()).byteLength, png.length);
+  assert.equal((await fetch(`${base}/rooms/${room.id}/icon/media`, { headers: h3 })).status, 404);
+  const summary = await (await fetch(`${base}/rooms`, { headers: h2 })).json();
+  assert.equal(summary.rooms[0].icon.kind, 'photo');
+  assert.equal(summary.rooms[0].wallpaper.kind, 'photo');
+
+  // Pin and unpin a message, with system messages in history.
+  assert.equal((await fetch(`${base}/rooms/${room.id}/messages/${text.message.id}/pin`, { method: 'POST', headers: h3, body: JSON.stringify({ pinned: true }) })).status, 404);
+  const pinned = await (await fetch(`${base}/rooms/${room.id}/messages/${text.message.id}/pin`, { method: 'POST', headers: h2, body: JSON.stringify({ pinned: true }) })).json();
+  assert.equal(pinned.pinned, true);
+  assert.deepEqual(pinned.pinnedMessageIds, [text.message.id]);
+  assert.equal(pinned.message.kind, 'system');
+  assert.equal(pinned.message.text, 'Dost ne message pin kiya');
+  const history = await (await fetch(`${base}/rooms/${room.id}/messages`, { headers: h1 })).json();
+  assert.deepEqual(history.pinnedMessageIds, [text.message.id]);
+  const systemTexts = history.messages.filter(message => message.kind === 'system').map(message => message.text);
+  assert.ok(systemTexts.includes('Dost ne background badla'));
+  assert.ok(systemTexts.includes('Dost ne group icon badla'));
+  assert.ok(systemTexts.includes('Dost ne message pin kiya'));
+  const unpinned = await (await fetch(`${base}/rooms/${room.id}/messages/${text.message.id}/pin`, { method: 'POST', headers: h1, body: JSON.stringify({ pinned: false }) })).json();
+  assert.deepEqual(unpinned.pinnedMessageIds, []);
+  assert.equal(unpinned.message.text, 'Aviral ne message pin hataya');
+  await fetch(`${base}/rooms/${room.id}/messages/${text.message.id}/pin`, { method: 'POST', headers: h1, body: JSON.stringify({ pinned: true }) });
+  const pinnedSummary = await (await fetch(`${base}/rooms`, { headers: h1 })).json();
+  assert.deepEqual(pinnedSummary.rooms[0].pinnedMessageIds, [text.message.id]);
+
+  // Pin room is per user and pinned rooms sort before recent rooms.
+  const second = await (await fetch(`${base}/rooms`, { method: 'POST', headers: h1, body: JSON.stringify({ name: 'Newer room', displayName: 'Aviral' }) })).json();
+  const beforePin = await (await fetch(`${base}/rooms`, { headers: h1 })).json();
+  assert.equal(beforePin.rooms[0].id, second.room.id);
+  assert.equal((await fetch(`${base}/rooms/${room.id}/pin-room`, { method: 'POST', headers: h3, body: JSON.stringify({ pinned: true }) })).status, 404);
+  const pinRoom = await (await fetch(`${base}/rooms/${room.id}/pin-room`, { method: 'POST', headers: h1, body: JSON.stringify({ pinned: true }) })).json();
+  assert.equal(pinRoom.pinned, true);
+  assert.equal(pinRoom.room.pinned, true);
+  const afterPin = await (await fetch(`${base}/rooms`, { headers: h1 })).json();
+  assert.equal(afterPin.rooms[0].id, room.id);
+  assert.equal(afterPin.rooms[0].pinned, true);
+  assert.equal(afterPin.rooms[1].pinned, false);
+  const forTwo = await (await fetch(`${base}/rooms`, { headers: h2 })).json();
+  assert.equal(forTwo.rooms[0].pinned, false);
+  await fetch(`${base}/rooms/${room.id}/pin-room`, { method: 'POST', headers: h1, body: JSON.stringify({ pinned: false }) });
+  const afterUnpin = await (await fetch(`${base}/rooms`, { headers: h1 })).json();
+  assert.equal(afterUnpin.rooms[0].id, second.room.id);
+});
+
+test('chat rooms wallpaper pins and icon broadcast to all members including changer', async t => {
+  const { base } = await startServer(t);
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const h2 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN2}` };
+  const created = await (await fetch(`${base}/rooms`, { method: 'POST', headers: h1, body: JSON.stringify({ name: 'Broadcast room', displayName: 'Aviral' }) })).json();
+  await fetch(`${base}/rooms/join`, { method: 'POST', headers: h2, body: JSON.stringify({ code: created.room.inviteCode, displayName: 'Dost' }) });
+  const text = await (await fetch(`${base}/rooms/${created.room.id}/messages`, { method: 'POST', headers: h1, body: JSON.stringify({ kind: 'text', text: 'Broadcast pin' }) })).json();
+  const connect = async token => {
+    const events = [];
+    const ws = new WebSocket(`${base.replace('http', 'ws')}/rooms/socket`);
+    t.after(() => { try { ws.close(); } catch {} });
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+    ws.onmessage = event => events.push(JSON.parse(event.data));
+    ws.send(JSON.stringify({ type: 'auth', token }));
+    await new Promise(resolve => setTimeout(resolve, 300));
+    return events;
+  };
+  const changerEvents = await connect(TOKEN);
+  const memberEvents = await connect(TOKEN2);
+  await fetch(`${base}/rooms/${created.room.id}/wallpaper`, { method: 'PUT', headers: h1, body: JSON.stringify({ kind: 'preset', id: 'farm-night' }) });
+  await fetch(`${base}/rooms/${created.room.id}/messages/${text.message.id}/pin`, { method: 'POST', headers: h1, body: JSON.stringify({ pinned: true }) });
+  await fetch(`${base}/rooms/${created.room.id}/icon`, { method: 'PUT', headers: h1, body: JSON.stringify({ kind: 'emoji', value: '🌙' }) });
+  await new Promise(resolve => setTimeout(resolve, 400));
+  for (const events of [changerEvents, memberEvents]) {
+    assert.ok(events.some(event => event.type === 'wallpaper' && event.wallpaper.id === 'farm-night'));
+    assert.ok(events.some(event => event.type === 'pins' && event.pinnedMessageIds.includes(text.message.id)));
+    assert.ok(events.some(event => event.type === 'room_icon' && event.icon.value === '🌙'));
+    assert.ok(events.some(event => event.type === 'message' && event.message.kind === 'system' && event.message.text === 'Aviral ne background badla'));
+    assert.ok(events.some(event => event.type === 'message' && event.message.kind === 'system' && event.message.text === 'Aviral ne message pin kiya'));
+    assert.ok(events.some(event => event.type === 'message' && event.message.kind === 'system' && event.message.text === 'Aviral ne group icon badla'));
+  }
+});
+
+test('chat room photo filter bakes and bad photo keeps original', async t => {
+  const { base } = await startServer(t);
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const created = await (await fetch(`${base}/rooms`, { method: 'POST', headers: h1, body: JSON.stringify({ name: 'Filter room', displayName: 'Aviral' }) })).json();
+  const gradientPng = 'iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAACXBIWXMAAAABAAAAAQBPJcTWAAADEElEQVR4nO2di04CMRBFu7r//8UKWrCkDrPvebW9JzEYLq50hp62mMh0S9N9SvcEfJi/0pw+03f6SDfv5zIk8/dv+TP3ND0aAWx5NKAUv9xCSXa8FFTPgKwjKMmGfwoqt7QhQA9WQZnSkDwToCQ9WAXRhkBJeuxSUD0bgCybCqIZ1gVZdimIy7AuyHBIQdzaAK5xWEFcBs5zWkE4PctwSUF1hq3qOUQURN/GAPsRU1Cd4fS8HzEFcecFNGEbcQXRDEpa56WgzFJhr+oJW9Vl3v4ipjkboKR31BWE0/M6Jgrirg2emCqInhegJAcF1RlOz44Kwun5iZuCuPPCiEpyVRBOz0EUNPLpOYyCuEaOQCgFcVnvSgqpILpD6llJYRW0lPVGeAXR2dCbksIriNsh9aSk5hRUsl6aYKagtezsDOtBSaYK0phhrW9Vm1UQNxtapGkFcVlr7FLQWuatIC5rSUm7FRRdT/VjWtqqdqWgpd8bmS4VVGfRt6pdKojeF1lJQyiong3R6F5BNIu2LgyhIC6Lsi4MpSBubfBmOAVxmSfDKojeeilpaAXVmddWFQoimXUToCAmszw9Q0ELmdW6AAVtZNpK6kZBa9nVF0nJNQihIM3iST4nDSVdVlArxZMai7SSRBTUSvEkxyLaAO8CWRdPIpPaqkJBF8YicXqGggTGcqUJUJBQdlZJUJDgWPLX0SZAQQpjOaIkKEgpK99vNgAK0h3LlpKgIOWxbG1VoSDj7K0BUJDdWLitKhRkPBaqJCjIKStNgIIcx5mbAAU5jxMKcs6gIOdxzjngZgGKZ6Sg9EfeHEUsUOTiSWSvBpQ7W/rvKd7FE1PQWhNQPCMFUbKSIhQocvEkssUGlCbUP4DiGSiIkh9EP+YExTNQEKWsCyieoYIo9VYVxTNSEKVW0ujFM1UQJcJ7SN7Fk8hONyBTb1VHLJ6Lgrgm5AuNWDxXBdXkC2l9IFzk4klkIg0olHVhlOKFUBCFnp57Ll4YBVHyhZc+JLSn4klkKg0o0NNzb8WTeJGoNiAjeXq2zixeJD8356lspeZZowAAAABJRU5ErkJggg==';
+  const originalBytes = Buffer.from(gradientPng, 'base64').length;
+  const filtered = await (await fetch(`${base}/rooms/${created.room.id}/messages`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({ kind: 'image', mimeType: 'image/png', dataBase64: gradientPng, filter: 'mono', filterIntensity: 1 }),
+  })).json();
+  assert.equal(filtered.message.kind, 'image');
+  assert.notEqual(filtered.message.bytes, originalBytes);
+  const media = await fetch(`${base}/rooms/${created.room.id}/messages/${filtered.message.id}/media`, { headers: h1 });
+  assert.equal(media.status, 200);
+  assert.equal((await media.arrayBuffer()).byteLength, filtered.message.bytes);
+  // A file with only a PNG header cannot be filtered. The message still
+  // sends with the original bytes.
+  const fakePng = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(300, 3)]);
+  const kept = await (await fetch(`${base}/rooms/${created.room.id}/messages`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({ kind: 'image', mimeType: 'image/png', dataBase64: fakePng.toString('base64'), filter: 'vivid', filterIntensity: 0.5 }),
+  })).json();
+  assert.equal(kept.message.kind, 'image');
+  assert.equal(kept.message.bytes, fakePng.length);
+});

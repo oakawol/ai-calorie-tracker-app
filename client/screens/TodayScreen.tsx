@@ -20,6 +20,7 @@ import { getHealthStatus, readHealthSummary, type HealthSummary, HEALTH_PROVIDER
 import { useNutrition } from '../../src/store';
 import { hapticGoalCelebration, hapticTabSelect } from '../../src/utils/haptics';
 import { localDate } from '../../shared/dates';
+import { homeGreeting, nightLine } from '../../shared/greeting';
 import { balanceScores, stepsDistanceKm } from '../../shared/insights';
 import { firstNameFrom } from '../../shared/name';
 import { calculateMinBurnToday, fiberGoalG, sumMacros, waterGoalMl } from '../../shared/nutrition';
@@ -119,8 +120,9 @@ export default function TodayScreen() {
   const left = Math.round(goal.calories - total.calories);
   const zoneMax = Math.max(goal.calories * 1.25, total.calories * 1.05, 1);
   const hour = new Date().getHours();
-  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
   const firstName = firstNameFrom(n.profile.displayName);
+  const greeting = homeGreeting(hour, firstName);
+  const cuteNightLine = nightLine(hour, new Date().getDate());
 
   const act = async (fn: () => Promise<void>) => {
     setBusy(true); setError('');
@@ -133,7 +135,8 @@ export default function TodayScreen() {
       <View style={[s.row, { alignItems: 'flex-start' }]}>
         <ThemeLogo size={52} />
         <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-          <Text style={{ color: C.text, fontSize: 24, fontWeight: '900', letterSpacing: -0.5 }}>{greeting}{firstName ? ', ' + firstName : ''}</Text>
+          <Text style={{ color: C.text, fontSize: 24, fontWeight: '900', letterSpacing: -0.5 }}>{greeting}</Text>
+          {!!cuteNightLine && <Text style={[s.sub, { fontSize: 13 }]}>{cuteNightLine}</Text>}
           <Text style={[s.sub, { fontSize: 13 }]}>“{dailyQuote(today)}”</Text>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
