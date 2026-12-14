@@ -1290,6 +1290,7 @@ const server = http.createServer(async (req, res) => {
         if (!left) {
           for (const row of db.prepare('SELECT id, mime_type FROM room_messages WHERE room_id = ? AND mime_type IS NOT NULL').all(roomId)) {
             try { fs.unlinkSync(roomMediaPath(row.id, row.mime_type)); } catch {}
+            try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
           }
           db.prepare('DELETE FROM room_reactions WHERE message_id IN (SELECT id FROM room_messages WHERE room_id = ?)').run(roomId);
           db.prepare('DELETE FROM room_messages WHERE room_id = ?').run(roomId);
@@ -1752,6 +1753,7 @@ const server = http.createServer(async (req, res) => {
       }
       for (const row of roomMediaRows) {
         try { fs.unlinkSync(roomMediaPath(row.id, row.mime_type)); } catch {}
+        try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
       }
       for (const row of photoRows) {
         try { fs.unlinkSync(photoPathFor(user.id, row.id)); } catch {}
