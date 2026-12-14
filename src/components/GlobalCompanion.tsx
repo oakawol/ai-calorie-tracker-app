@@ -7,7 +7,7 @@ import { useUserPixelSprite } from '../../client/PixelAvatarPicker';
 import { useNutrition } from '../store';
 import { firstNameFrom } from '../../shared/name';
 import { pickCompanionLine, type CompanionCategory } from '../../shared/companionLines';
-import { COMPANION_SPEAK_MS, companionPeekOffset, companionPeekSide } from '../../shared/companionVisibility';
+import { COMPANION_LANE_BOTTOM_PX, COMPANION_SPEAK_MS, companionPeekOffset, companionSpeechMaxWidth } from '../../shared/companionVisibility';
 import { shouldCompanionSpeak, type CompanionSpeechReason } from '../../shared/companionSpeech';
 import { hapticTabSelect } from '../utils/haptics';
 
@@ -118,13 +118,9 @@ export function GlobalCompanion() {
 
   useEffect(() => {
     if (!displayRoute) return;
-    const side = companionPeekSide(displayRoute.x);
     const target = peeking
-      ? { x: side === 'left' ? -196 : width + 12, y: Math.max(76, Math.min(height - 210, displayRoute.y * height)) }
-      : {
-          x: Math.max(4, Math.min(width - 196, displayRoute.x * width)),
-          y: Math.max(76, Math.min(height - 210, displayRoute.y * height)),
-        };
+      ? { x: -220, y: height - COMPANION_LANE_BOTTOM_PX - 76 }
+      : { x: 8, y: height - COMPANION_LANE_BOTTOM_PX - 76 };
     Animated.timing(bubbleOpacity, { toValue: peeking ? 0 : 1, duration: reducedMotion ? 0 : 260, useNativeDriver: true }).start();
     if (reducedMotion) {
       position.setValue(target);
@@ -183,9 +179,7 @@ export function GlobalCompanion() {
   }, [bob, reducedMotion, running]);
 
   if (!route || !displayRoute || !n.ready) return null;
-  const bubbleOnLeft = displayRoute.x > 0.5;
-  const peekSide = companionPeekSide(displayRoute.x);
-  const peekTop = Math.max(76, height - 196);
+  const peekBottom = COMPANION_LANE_BOTTOM_PX;
   const rotate = tilt.interpolate({ inputRange: [-0.1, 0.1], outputRange: ['-6deg', '6deg'] });
 
   return <>
@@ -193,10 +187,10 @@ export function GlobalCompanion() {
     accessibilityRole="button"
     accessibilityLabel="Bring your companion back"
     onPress={() => { void hapticTabSelect(); speak(route.category, 'explicit', `tap:${Date.now()}`); }}
-    style={{ position: 'absolute', top: peekTop, zIndex: 61, elevation: 61, width: 58, height: 70, borderRadius: 29, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 7, ...(peekSide === 'left' ? { left: companionPeekOffset(52) } : { right: companionPeekOffset(52) }) }}
+    style={{ position: 'absolute', bottom: peekBottom, left: companionPeekOffset(52), zIndex: 40, elevation: 8, width: 58, height: 70, borderRadius: 29, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 7 }}
   >
     <PixelAvatar spriteId={spriteId} seed={firstName || 'reshape buddy'} size={52} />
-    <View style={{ position: 'absolute', top: 2, ...(peekSide === 'left' ? { right: 0 } : { left: 0 }), backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1.5, borderRadius: 999, paddingHorizontal: 5, paddingVertical: 1 }}>
+    <View style={{ position: 'absolute', top: 2, right: 0, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1.5, borderRadius: 999, paddingHorizontal: 5, paddingVertical: 1 }}>
       <Text style={{ color: '#4A2E18', fontSize: 10, fontWeight: '900' }}>…</Text>
     </View>
   </Pressable>}
@@ -205,9 +199,9 @@ export function GlobalCompanion() {
     accessibilityRole="alert"
     accessibilityLabel={line}
     style={{
-      position: 'absolute', left: 0, top: 0, zIndex: 60, elevation: 60,
-      width: 184, flexDirection: bubbleOnLeft ? 'row-reverse' : 'row', alignItems: 'flex-end', gap: 7,
-      transform: [...position.getTranslateTransform(), { translateY: bob }],
+      position: 'absolute', left: 0, bottom: COMPANION_LANE_BOTTOM_PX, zIndex: 40, elevation: 8,
+      width: companionSpeechMaxWidth(width), flexDirection: 'row', alignItems: 'flex-end', gap: 7,
+      transform: [{ translateX: position.x }, { translateY: bob }],
     }}
   >
     <Animated.View pointerEvents="none" style={{ transform: [{ rotate }] }}>
