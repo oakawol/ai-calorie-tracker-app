@@ -712,6 +712,50 @@ test('chat room photo filter bakes and bad photo keeps original', async t => {
   assert.equal(kept.message.bytes, fakePng.length);
 });
 
+test('chat room face lens bakes into photo and lens stash validates', async t => {
+  const { base } = await startServer(t);
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const created = await (await fetch(`${base}/rooms`, { method: 'POST', headers: h1, body: JSON.stringify({ name: 'Lens room', displayName: 'Aviral' }) })).json();
+  const overlayPng = 'iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAACXBIWXMAAAABAAAAAQBPJcTWAAADEElEQVR4nO2di04CMRBFu7r//8UKWrCkDrPvebW9JzEYLq50hp62mMh0S9N9SvcEfJi/0pw+03f6SDfv5zIk8/dv+TP3ND0aAWx5NKAUv9xCSXa8FFTPgKwjKMmGfwoqt7QhQA9WQZnSkDwToCQ9WAXRhkBJeuxSUD0bgCybCqIZ1gVZdimIy7AuyHBIQdzaAK5xWEFcBs5zWkE4PctwSUF1hq3qOUQURN/GAPsRU1Cd4fS8HzEFcecFNGEbcQXRDEpa56WgzFJhr+oJW9Vl3v4ipjkboKR31BWE0/M6Jgrirg2emCqInhegJAcF1RlOz44Kwun5iZuCuPPCiEpyVRBOz0EUNPLpOYyCuEaOQCgFcVnvSgqpILpD6llJYRW0lPVGeAXR2dCbksIriNsh9aSk5hRUsl6aYKagtezsDOtBSaYK0phhrW9Vm1UQNxtapGkFcVlr7FLQWuatIC5rSUm7FRRdT/VjWtqqdqWgpd8bmS4VVGfRt6pdKojeF1lJQyiong3R6F5BNIu2LgyhIC6Lsi4MpSBubfBmOAVxmSfDKojeeilpaAXVmddWFQoimXUToCAmszw9Q0ELmdW6AAVtZNpK6kZBa9nVF0nJNQihIM3iST4nDSVdVlArxZMai7SSRBTUSvEkxyLaAO8CWRdPIpPaqkJBF8YicXqGggTGcqUJUJBQdlZJUJDgWPLX0SZAQQpjOaIkKEgpK99vNgAK0h3LlpKgIOWxbG1VoSDj7K0BUJDdWLitKhRkPBaqJCjIKStNgIIcx5mbAAU5jxMKcs6gIOdxzjngZgGKZ6Sg9EfeHEUsUOTiSWSvBpQ7W/rvKd7FE1PQWhNQPCMFUbKSIhQocvEkssUGlCbUP4DiGSiIkh9EP+YExTNQEKWsCyieoYIo9VYVxTNSEKVW0ujFM1UQJcJ7SN7Fk8hONyBTb1VHLJ6Lgrgm5AuNWDxXBdXkC2l9IFzk4klkIg0olHVhlOKFUBCFnp57Ll4YBVHyhZc+JLSn4klkKg0o0NNzb8WTeJGoNiAjeXq2zixeJD8356lspeZZowAAAABJRU5ErkJggg==';
+  const originalBytes = Buffer.from(overlayPng, 'base64').length;
+  const face = { bounds: { x: 0.25, y: 0.2, width: 0.5, height: 0.5 }, landmarks: {}, rollAngle: 0 };
+  const redOverlayPng = 'iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAACXBIWXMAAAABAAAAAQBPJcTWAAAA60lEQVR4nO3RwQkAIBDAsBPc/++0OkYeNhMUuu7MmTBbB/yuAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AGsA1gCsAVgDsAZgDcAagDUAawDWAKwBWAOwBmANwBqANQBrANYArAFYA7AGYA3AGoA1AHtxawMWp/zdDgAAAABJRU5ErkJggg==';
+  const lensed = await (await fetch(`${base}/rooms/${created.room.id}/messages`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({
+      kind: 'image', mimeType: 'image/png', dataBase64: overlayPng,
+      lensSpec: { lensId: 'cat-ears', mirrored: true, faces: [face] },
+      lensOverlayBase64: redOverlayPng,
+    }),
+  })).json();
+  assert.equal(lensed.message.kind, 'image');
+  assert.notEqual(lensed.message.bytes, originalBytes);
+  // Junk lens data is ignored. The photo still sends untouched.
+  const junk = await (await fetch(`${base}/rooms/${created.room.id}/messages`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({
+      kind: 'image', mimeType: 'image/png', dataBase64: overlayPng,
+      lensSpec: { lensId: 'cat-ears', faces: [{ bounds: { x: 9, y: 9, width: 9, height: 9 } }] },
+      lensOverlayBase64: 'not-a-png',
+    }),
+  })).json();
+  assert.equal(junk.message.bytes, originalBytes);
+  const stash = await fetch(`${base}/rooms/${created.room.id}/lens-stash`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({
+      track: { lensId: 'cap', mirrored: true, samples: [{ tMs: 0, faces: [face] }, { tMs: 500, faces: [face] }] },
+      overlayBase64: redOverlayPng,
+    }),
+  });
+  assert.equal(stash.status, 201);
+  assert.match((await stash.json()).stashId, /^[0-9a-f-]{36}$/i);
+  const badStash = await fetch(`${base}/rooms/${created.room.id}/lens-stash`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({ track: { lensId: 'nope', samples: [] }, overlayBase64: overlayPng }),
+  });
+  assert.equal(badStash.status, 400);
+});
+
 test('AI chat conversations create list rename delete owner isolation auto title and modes', async t => {
   const seenBodies = [];
   const upstream = http.createServer((req, res) => {

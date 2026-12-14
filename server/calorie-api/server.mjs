@@ -1073,6 +1073,9 @@ async function handleGeminiInstall(req, res, url) {
 
 // ---- Chat rooms (Oracle hosted, realtime over WebSocket) ------------------
 fs.mkdirSync(CHAT_MEDIA_DIR, { recursive: true, mode: 0o700 });
+// Short lived lens payloads for video uploads. The overlay PNG plus track
+// are too big for headers, so the app stashes them and uploads by id.
+const lensStash = new Map();
 try { fs.chmodSync(CHAT_MEDIA_DIR, 0o700); } catch {}
 const ROOM_IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 const ROOM_VIDEO_TYPES = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/x-m4v': 'mp4' };
@@ -1136,6 +1139,99 @@ function roomFilterChain(filterId, intensityValue) {
     parts.push(`colorbalance=${look.cb.map((value, index) => `${names[index]}=${num(value * i)}`).join(':')}`);
   }
   return parts.join(',');
+}
+// ---- Face lens bake -------------------------------------------------------
+// The app renders the lens art to a full frame transparent PNG and sends it
+// with normalized face geometry. Photo bake composites it at 0,0. Video
+// bake scales and offsets that same PNG per frame from the recorded face
+// track, so the lens follows the face. Head roll is baked into the PNG at
+// capture or record start and is not re-applied per video frame.
+const ROOM_LENS_IDS = new Set([
+  'bald-takla', 'black-hair', 'blonde-wig', 'beard', 'moustache', 'glasses',
+  'sunglasses', 'cat-ears', 'dog-ears', 'flower-crown', 'cap', 'clown-nose',
+  'star-eyes', 'dark-cinematic', 'golden-glow',
+]);
+const ROOM_LENS_LOOKS = new Set(['dark-cinematic', 'golden-glow']);
+const ROOM_LENS_OVERLAY_MAX_BYTES = 2 * 1024 * 1024;
+function cleanLensFace(value) {
+  if (!value || typeof value !== 'object') return null;
+  const b = value.bounds;
+  if (!b || ![b.x, b.y, b.width, b.height].every(n => typeof n === 'number' && Number.isFinite(n))) return null;
+  if (b.width < 0.03 || b.width > 1.4 || b.height < 0.03 || b.height > 1.4) return null;
+  if (b.x > 1 || b.y > 1 || b.x + b.width < 0 || b.y + b.height < 0) return null;
+  return { bounds: { x: b.x, y: b.y, width: b.width, height: b.height } };
+}
+function cleanLensSpec(value) {
+  if (!value || typeof value !== 'object' || !ROOM_LENS_IDS.has(value.lensId)) return null;
+  const faces = Array.isArray(value.faces)
+    ? value.faces.map(cleanLensFace).filter(Boolean).slice(0, 6) : [];
+  if (!ROOM_LENS_LOOKS.has(value.lensId) && faces.length === 0) return null;
+  return { lensId: value.lensId, mirrored: value.mirrored === true, faces };
+}
+function cleanLensTrack(value) {
+  if (!value || typeof value !== 'object' || !ROOM_LENS_IDS.has(value.lensId)) return null;
+  const samples = [];
+  if (Array.isArray(value.samples)) {
+    for (const entry of value.samples.slice(0, 900)) {
+      if (!entry || typeof entry.tMs !== 'number' || !Number.isFinite(entry.tMs)) continue;
+      const faces = Array.isArray(entry.faces)
+        ? entry.faces.map(cleanLensFace).filter(Boolean).slice(0, 6) : [];
+      samples.push({ tMs: Math.min(ROOM_VIDEO_MAX_DURATION_MS, Math.max(0, Math.round(entry.tMs))), faces });
+    }
+  }
+  samples.sort((a, b) => a.tMs - b.tMs);
+  if (!ROOM_LENS_LOOKS.has(value.lensId) && !samples.some(s => s.faces.length > 0)) return null;
+  return { lensId: value.lensId, mirrored: value.mirrored === true, samples };
+}
+function decodeLensOverlay(base64) {
+  const buffer = decodeRoomMedia(base64, ROOM_LENS_OVERLAY_MAX_BYTES);
+  return buffer && roomImageMagicOk(buffer, 'image/png') ? buffer : null;
+}
+// Piecewise linear ffmpeg expression over time t (seconds). Points are
+// [seconds, value] sorted ascending. Numbers only, built server side.
+function lensTrackExpression(points) {
+  const num = v => String(Math.round(v * 10000) / 10000);
+  if (points.length === 0) return '0';
+  if (points.length === 1) return num(points[0][1]);
+  let expr = num(points[points.length - 1][1]);
+  for (let i = points.length - 2; i >= 0; i -= 1) {
+    const [t0, v0] = points[i];
+    const [t1, v1] = points[i + 1];
+    const span = Math.max(0.001, t1 - t0);
+    const lerp = `${num(v0)}+(${num(v1)}-${num(v0)})*(t-${num(t0)})/${num(span)}`;
+    expr = `if(lt(t,${num(t1)}),${lerp},${expr})`;
+  }
+  return expr;
+}
+// Centre and zoom keyframes for the largest face, holding the last known
+// position through brief detection dropouts. Thinned to keep the ffmpeg
+// expression a sane length.
+function lensTrackKeyframes(track) {
+  const frames = [];
+  let last = null;
+  for (const sample of track.samples) {
+    const face = sample.faces.reduce(
+      (best, f) => (!best || f.bounds.width > best.bounds.width ? f : best), null);
+    if (face) last = face;
+    if (!last) continue;
+    frames.push({
+      t: sample.tMs / 1000,
+      cx: last.bounds.x + last.bounds.width / 2,
+      cy: last.bounds.y + last.bounds.height / 2,
+      width: last.bounds.width,
+    });
+  }
+  if (frames.length === 0) return null;
+  const baseWidth = Math.max(0.03, frames[0].width);
+  const thinned = frames.length <= 60 ? frames
+    : frames.filter((_, i) => i % Math.ceil(frames.length / 60) === 0 || i === frames.length - 1);
+  return {
+    cx0: frames[0].cx,
+    cy0: frames[0].cy,
+    cx: lensTrackExpression(thinned.map(f => [f.t, f.cx])),
+    cy: lensTrackExpression(thinned.map(f => [f.t, f.cy])),
+    zoom: lensTrackExpression(thinned.map(f => [f.t, Math.min(2, Math.max(0.5, f.width / baseWidth))])),
+  };
 }
 function roomMediaPath(messageId, mimeType) {
   const ext = ROOM_IMAGE_TYPES[mimeType] || ROOM_VIDEO_TYPES[mimeType] || ROOM_VOICE_TYPES[mimeType] || 'bin';
@@ -1299,16 +1395,23 @@ async function makeVideoThumbnail(messageId, sourcePath) {
 // for 1080p to look good.
 // Bake a filter into a stored photo in place. Any ffmpeg trouble keeps the
 // original file so the message itself never breaks.
-async function bakeRoomPhotoFilter(filePath, mimeType, filterId, intensity) {
+async function bakeRoomPhotoFilter(filePath, mimeType, filterId, intensity, lensOverlayPath = null) {
   const chain = roomFilterChain(filterId, intensity);
-  if (!chain) return null;
+  if (!chain && !lensOverlayPath) return null;
   const ext = ROOM_IMAGE_TYPES[mimeType] || 'bin';
   const tempPath = `${filePath}.filter-${process.pid}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
   const quality = mimeType === 'image/jpeg' ? ['-q:v', '2']
     : mimeType === 'image/webp' ? ['-c:v', 'libwebp', '-quality', '92']
     : ['-compression_level', '6'];
   try {
-    await runFfmpeg(['-y', '-i', filePath, '-vf', chain, '-frames:v', '1', ...quality, tempPath], 60000);
+    if (lensOverlayPath) {
+      const base = chain ? `[0:v]${chain}[base]` : '[0:v]null[base]';
+      const graph = `${base};[1:v][base]scale2ref=w=iw:h=ih[ov][bg];[bg][ov]overlay=0:0:format=auto`;
+      await runFfmpeg(['-y', '-i', filePath, '-i', lensOverlayPath,
+        '-filter_complex', graph, '-frames:v', '1', ...quality, tempPath], 60000);
+    } else {
+      await runFfmpeg(['-y', '-i', filePath, '-vf', chain, '-frames:v', '1', ...quality, tempPath], 60000);
+    }
     const bytes = fs.statSync(tempPath).size;
     if (!bytes) throw new Error('empty filtered photo');
     fs.renameSync(tempPath, filePath);
@@ -1318,7 +1421,7 @@ async function bakeRoomPhotoFilter(filePath, mimeType, filterId, intensity) {
     return null;
   }
 }
-async function compressRoomVideo(messageId, sourcePath, durationMs, filterChain = null) {
+async function compressRoomVideo(messageId, sourcePath, durationMs, filterChain = null, lens = null) {
   const targetBytes = Math.floor(ROOM_VIDEO_MAX_BYTES * 0.97);
   const seconds = Math.max(1, durationMs / 1000);
   const totalKbps = Math.floor(targetBytes * 8 / seconds / 1000);
@@ -1329,9 +1432,23 @@ async function compressRoomVideo(messageId, sourcePath, durationMs, filterChain 
     : "scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
   const outputPath = path.join(CHAT_MEDIA_DIR, `${messageId}.mp4`);
   const tempPath = `${outputPath}.tmp-${process.pid}.mp4`;
+  const bgChain = filterChain ? `${scale},${filterChain}` : scale;
+  let inputArgs = ['-y', '-i', sourcePath];
+  let filterArgs = ['-vf', bgChain];
+  if (lens?.overlayPath) {
+    const keys = lens.track ? lensTrackKeyframes(lens.track) : null;
+    const graph = keys
+      ? `[0:v]${bgChain}[bg];[1:v][bg]scale2ref=w=iw:h=ih[ov0][bg2];`
+        + `[ov0]scale=w='iw*(${keys.zoom})':h='ih*(${keys.zoom})':eval=frame[ov];`
+        + `[bg2][ov]overlay=x='((${keys.cx})-${keys.cx0})*main_w-(overlay_w-main_w)/2'`
+        + `:y='((${keys.cy})-${keys.cy0})*main_h-(overlay_h-main_h)/2':format=auto`
+      : `[0:v]${bgChain}[bg];[1:v][bg]scale2ref=w=iw:h=ih[ov][bg2];[bg2][ov]overlay=0:0:format=auto`;
+    inputArgs = ['-y', '-i', sourcePath, '-loop', '1', '-i', lens.overlayPath];
+    filterArgs = ['-filter_complex', graph, '-shortest'];
+  }
   await runFfmpeg([
-    '-y', '-i', sourcePath,
-    '-vf', filterChain ? `${scale},${filterChain}` : scale,
+    ...inputArgs,
+    ...filterArgs,
     '-c:v', 'libx264', '-preset', 'medium', '-crf', '21',
     '-maxrate', `${videoKbps}k`, '-bufsize', `${videoKbps * 2}k`,
     '-pix_fmt', 'yuv420p',
@@ -1351,22 +1468,24 @@ async function finishRoomVideo(row, sourcePath, filterOptions = null) {
     let finalBytes = sourceBytes;
     let finalMime = row.mime_type;
     const filterChain = filterOptions ? roomFilterChain(filterOptions.filter, filterOptions.filterIntensity) : null;
-    // A chosen filter always reencodes, even a small MP4 that would
+    const lens = filterOptions?.lens?.overlayPath ? filterOptions.lens : null;
+    // A chosen filter or lens always reencodes, even a small MP4 that would
     // otherwise be kept as it is, with the same quality first settings.
-    if (sourceBytes > ROOM_VIDEO_MAX_BYTES || row.mime_type !== 'video/mp4' || filterChain) {
+    if (sourceBytes > ROOM_VIDEO_MAX_BYTES || row.mime_type !== 'video/mp4' || filterChain || lens) {
       try {
-        const compressed = await compressRoomVideo(row.id, sourcePath, durationMs, filterChain);
+        const compressed = await compressRoomVideo(row.id, sourcePath, durationMs, filterChain, lens);
         finalPath = compressed.outputPath;
         finalBytes = compressed.bytes;
         finalMime = 'video/mp4';
         if (sourcePath !== finalPath) { try { fs.unlinkSync(sourcePath); } catch {} }
         console.log(`room video compressed id=${row.id} from=${sourceBytes} to=${finalBytes} kbps=${compressed.videoKbps} scaled720=${compressed.scaledTo720}`);
       } catch (error) {
-        // Filter trouble must not lose a video that was already playable.
-        if (!filterChain || sourceBytes > ROOM_VIDEO_MAX_BYTES || row.mime_type !== 'video/mp4') throw error;
+        // Filter or lens trouble must not lose a video that was playable.
+        if ((!filterChain && !lens) || sourceBytes > ROOM_VIDEO_MAX_BYTES || row.mime_type !== 'video/mp4') throw error;
         console.log(`room video filter kept original id=${row.id} reason=${error?.message || 'unknown'}`);
       }
     }
+    if (lens?.overlayPath) { try { fs.unlinkSync(lens.overlayPath); } catch {} }
     await makeVideoThumbnail(row.id, finalPath);
     db.prepare('UPDATE room_messages SET mime_type = ?, bytes = ?, duration_ms = ?, media_status = ? WHERE id = ?')
       .run(finalMime, finalBytes, durationMs, 'ready', row.id);
@@ -1610,6 +1729,29 @@ const server = http.createServer(async (req, res) => {
           .run(token, user.id, typeof body.platform === 'string' ? body.platform.slice(0, 20) : null, now());
         return json(res, 200, { ok: true });
       }
+      const lensStashMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})\/lens-stash$/i);
+      if (req.method === 'POST' && lensStashMatch) {
+        const roomId = lensStashMatch[1];
+        const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
+        if (!room || !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+        if (!rateLimit(`room-lens:${user.id}`, 30, 3600000)) return json(res, 429, { error: 'Bahut lens ho gaye. Thodi der ruko.' });
+        const body = await readBody(req, Math.ceil(ROOM_LENS_OVERLAY_MAX_BYTES * 1.4) + 262144);
+        const track = cleanLensTrack(body.track);
+        const overlay = decodeLensOverlay(body.overlayBase64);
+        if (!track || !overlay) return json(res, 400, { error: 'Lens data sahi nahi hai.' });
+        const nowMs = Date.now();
+        for (const [id, entry] of lensStash) {
+          if (entry.expiresAt < nowMs) {
+            try { fs.unlinkSync(entry.overlayPath); } catch {}
+            lensStash.delete(id);
+          }
+        }
+        const stashId = crypto.randomUUID();
+        const overlayPath = path.join(CHAT_MEDIA_DIR, `lens-${stashId}.png`);
+        fs.writeFileSync(overlayPath, overlay, { mode: 0o600 });
+        lensStash.set(stashId, { track, overlayPath, userId: user.id, roomId, expiresAt: nowMs + 15 * 60 * 1000 });
+        return json(res, 201, { stashId });
+      }
       const videoUploadMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})\/messages\/video$/i);
       if (req.method === 'POST' && videoUploadMatch) {
         const roomId = videoUploadMatch[1];
@@ -1625,6 +1767,15 @@ const server = http.createServer(async (req, res) => {
         const durationMs = Math.min(ROOM_VIDEO_MAX_DURATION_MS, Math.max(0, Number(url.searchParams.get('durationMs') || 0)));
         const videoFilter = cleanRoomFilter(url.searchParams.get('filter') || 'original');
         const videoFilterIntensity = cleanFilterIntensity(url.searchParams.get('filterIntensity'));
+        let videoLens = null;
+        const lensStashId = url.searchParams.get('lensStash') || '';
+        if (/^[0-9a-f-]{36}$/i.test(lensStashId)) {
+          const entry = lensStash.get(lensStashId);
+          if (entry && entry.userId === user.id && entry.roomId === roomId && entry.expiresAt > Date.now()) {
+            lensStash.delete(lensStashId);
+            videoLens = { track: entry.track, overlayPath: entry.overlayPath };
+          }
+        }
         let replyTo = null;
         const replyParam = url.searchParams.get('replyTo') || '';
         if (/^[0-9a-f-]{36}$/i.test(replyParam)) {
@@ -1667,7 +1818,7 @@ const server = http.createServer(async (req, res) => {
         const message = serializeRoomMessage(row, roomMembers(roomId));
         broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
         void sendRoomPush(room, message);
-        void finishRoomVideo(row, sourcePath, { filter: videoFilter, filterIntensity: videoFilterIntensity });
+        void finishRoomVideo(row, sourcePath, { filter: videoFilter, filterIntensity: videoFilterIntensity, lens: videoLens });
         return json(res, 201, { message });
       }
       const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read|wallpaper|icon|pin-room))?(?:\/([0-9a-f-]{36}))?(?:\/(media|react|thumb|pin))?$/i);
@@ -1801,7 +1952,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (section === 'messages' && !messageId && req.method === 'POST') {
         if (!rateLimit(`room-message:${user.id}`, 120, 60000)) return json(res, 429, { error: 'Bahut tez messages ho gaye. Ek minute ruko.' });
-        const body = await readBody(req, Math.ceil(ROOM_IMAGE_MAX_BYTES * 1.4) + 65536);
+        const body = await readBody(req, Math.ceil((ROOM_IMAGE_MAX_BYTES + ROOM_LENS_OVERLAY_MAX_BYTES) * 1.4) + 65536);
         const kind = ['text', 'image', 'voice'].includes(body.kind) ? body.kind : null;
         if (!kind) return json(res, 400, { error: 'Message type sahi nahi hai.' });
         const text = typeof body.text === 'string' ? body.text.replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS) : '';
@@ -1838,8 +1989,19 @@ const server = http.createServer(async (req, res) => {
           fs.writeFileSync(tempPath, buffer, { mode: 0o600 });
           fs.renameSync(tempPath, finalPath);
           if (kind === 'image') {
-            const bakedBytes = await bakeRoomPhotoFilter(finalPath, mimeType, cleanRoomFilter(body.filter), cleanFilterIntensity(body.filterIntensity));
-            if (bakedBytes) row.bytes = bakedBytes;
+            const lensSpec = cleanLensSpec(body.lensSpec);
+            const lensOverlay = lensSpec ? decodeLensOverlay(body.lensOverlayBase64) : null;
+            let lensOverlayPath = null;
+            if (lensOverlay) {
+              lensOverlayPath = `${finalPath}.lens-${process.pid}-${crypto.randomBytes(6).toString('hex')}.png`;
+              fs.writeFileSync(lensOverlayPath, lensOverlay, { mode: 0o600 });
+            }
+            try {
+              const bakedBytes = await bakeRoomPhotoFilter(finalPath, mimeType, cleanRoomFilter(body.filter), cleanFilterIntensity(body.filterIntensity), lensOverlayPath);
+              if (bakedBytes) row.bytes = bakedBytes;
+            } finally {
+              if (lensOverlayPath) { try { fs.unlinkSync(lensOverlayPath); } catch {} }
+            }
           }
         }
         try {

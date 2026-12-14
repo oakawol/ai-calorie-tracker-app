@@ -664,7 +664,7 @@ export default function RoomChatScreen() {
     setTimeout(() => setHighlightId(null), 2200);
   }, [messages]);
 
-  const sendCameraPhoto = (result: { base64: string; mimeType: string; filterId: string; intensity: number }) => {
+  const sendCameraPhoto = (result: { base64: string; mimeType: string; filterId: string; intensity: number; lensSpec?: import('../../shared/faceLenses').FaceLensSpec; lensOverlayBase64?: string }) => {
     setShowCamera(false);
     if (!activeRoom) return;
     void act(async () => {
@@ -672,6 +672,7 @@ export default function RoomChatScreen() {
         kind: 'image', mimeType: result.mimeType, dataBase64: result.base64,
         text: draft.trim() || undefined, replyTo: replyTo?.id,
         filter: result.filterId as RoomMediaFilter, filterIntensity: result.intensity,
+        lensSpec: result.lensSpec, lensOverlayBase64: result.lensOverlayBase64,
       });
       setMessages(current => [...current, message]);
       setDraft(''); setReplyTo(null);
@@ -679,14 +680,14 @@ export default function RoomChatScreen() {
     });
   };
 
-  const sendCameraVideo = (result: { uri: string; mimeType: string; durationMs: number; filterId: string; intensity: number }) => {
+  const sendCameraVideo = (result: { uri: string; mimeType: string; durationMs: number; filterId: string; intensity: number; lensTrack?: import('../../shared/faceLenses').FaceLensTrack; lensOverlayBase64?: string }) => {
     setShowCamera(false);
     if (!activeRoom) return;
     void act(async () => {
       setUploadProgress(0);
       try {
         const message = await uploadRoomVideo(activeRoom.id, result.uri, result.mimeType, draft.trim(), result.durationMs, replyTo?.id, setUploadProgress,
-          { filter: result.filterId as RoomMediaFilter, filterIntensity: result.intensity });
+          { filter: result.filterId as RoomMediaFilter, filterIntensity: result.intensity, lensTrack: result.lensTrack, lensOverlayBase64: result.lensOverlayBase64 });
         setMessages(current => [...current, message]);
         setDraft(''); setReplyTo(null);
         void refreshRooms().catch(() => undefined);

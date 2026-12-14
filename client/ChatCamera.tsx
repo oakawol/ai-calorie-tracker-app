@@ -14,6 +14,12 @@ import { CameraView, useCameraPermissions, useMicrophonePermissions, type Camera
 import { Camera, Grid3x3, Sparkles, SwitchCamera, Timer, Video, X, Zap, ZapOff } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CAMERA_FILTERS, filterById } from '../shared/cameraFilters';
+import {
+  FACE_LENSES, faceLensById, normalizeFace, smoothFaces,
+  type FaceGeometry, type FaceLensSpec, type FaceLensTrack, type FaceTrackSample,
+} from '../shared/faceLenses';
+import { FaceLensOverlay, type FaceLensOverlayHandle } from './FaceLensOverlay';
+import { loadFaceLensCamera, type FaceLensCameraHandle } from './FaceLensCamera';
 
 export type ChatCameraPhotoResult = {
   uri: string;
@@ -22,6 +28,12 @@ export type ChatCameraPhotoResult = {
   filterId: string;
   /** 0 to 1. How strongly the filter should be baked in. */
   intensity: number;
+  /** Face lens id, 'none' when no lens was chosen. */
+  lensId: string;
+  /** Normalized face geometry at capture time, for the server bake. */
+  lensSpec?: FaceLensSpec;
+  /** Full frame transparent PNG of the lens art, base64. Server bakes it. */
+  lensOverlayBase64?: string;
 };
 
 export type ChatCameraVideoResult = {
@@ -31,6 +43,11 @@ export type ChatCameraVideoResult = {
   filterId: string;
   /** 0 to 1. How strongly the filter should be baked in on the server. */
   intensity: number;
+  lensId: string;
+  /** Timestamped normalized face geometry. Server moves the overlay. */
+  lensTrack?: FaceLensTrack;
+  /** Full frame transparent PNG of the lens art at record start, base64. */
+  lensOverlayBase64?: string;
 };
 
 export type ChatCameraColors = {
@@ -169,10 +186,15 @@ function IntensitySlider({
 }
 
 /**
- * Full screen chat camera. The live preview shows the filter as a tint wash.
- * The captured file itself is untouched here: the result carries filterId and
- * intensity, and the caller bakes the filter into the photo while the server
- * bakes it into the video, both from shared/cameraFilters.ts.
+ * Full screen chat camera. The live preview shows the filter as a tint wash
+ * and any chosen face lens as an overlay anchored to ML Kit face landmarks.
+ * The captured file itself is untouched here: the result carries filterId,
+ * intensity, the lens overlay PNG and normalized face geometry, and the
+ * server bakes filter plus lens into photo and video.
+ *
+ * Face lenses need VisionCamera native code. On binaries without it (an
+ * older install receiving this over the air) face lens chips stay disabled
+ * and the plain expo camera keeps working exactly as before.
  */
 export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatCameraProps) {
   const insets = useSafeAreaInsets();
@@ -198,6 +220,9 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
   const [timerSeconds, setTimerSeconds] = useState<TimerSeconds>(0);
   const [mode, setMode] = useState<Mode>('photo');
   const [filterIndex, setFilterIndex] = useState(0);
+  const [lensIndex, setLensIndex] = useState(0);
+  const [faces, setFaces] = useState<FaceGeometry[]>([]);
+  const [previewSize, setPreviewSize] = useState<{ width: number; height: number } | null>(null);
   const [intensity, setIntensity] = useState(0.8);
   const [cameraReady, setCameraReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -207,12 +232,82 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
   const [message, setMessage] = useState<string | null>(null);
 
   const filter = CAMERA_FILTERS[filterIndex] ?? filterById('original');
+  const lens = FACE_LENSES[lensIndex] ?? faceLensById('none');
+  // Loaded lazily and cached. Null means this binary has no face tracking.
+  const LensCamera = useMemo(() => (visible ? loadFaceLensCamera() : null), [visible]);
+  const lensTracking = lens.kind === 'face' && lens.id !== 'none';
+  const useLensCamera = lensTracking && LensCamera !== null && previewSize !== null;
+
   const filterRef = useRef(filter);
   const intensityRef = useRef(intensity);
+  const lensRef = useRef(lens);
+  const facesRef = useRef<FaceGeometry[]>([]);
+  const facesAtRef = useRef(0);
+  const previewSizeRef = useRef(previewSize);
+  const overlayRef = useRef<FaceLensOverlayHandle | null>(null);
+  const lensCameraHandleRef = useRef<FaceLensCameraHandle | null>(null);
+  const trackSamplesRef = useRef<FaceTrackSample[]>([]);
+  const trackTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const videoFinishRef = useRef<((filePath: string) => void) | null>(null);
+  const useLensCameraRef = useRef(false);
   useEffect(() => {
     filterRef.current = filter;
     intensityRef.current = intensity;
-  }, [filter, intensity]);
+    lensRef.current = lens;
+    previewSizeRef.current = previewSize;
+    useLensCameraRef.current = useLensCamera;
+  }, [filter, intensity, lens, previewSize, useLensCamera]);
+
+  const handleFaces = useCallback((next: FaceGeometry[]) => {
+    facesAtRef.current = Date.now();
+    const smoothed = smoothFaces(facesRef.current, next);
+    facesRef.current = smoothed;
+    setFaces(smoothed);
+    setCameraReady(true);
+  }, []);
+
+  const pickLens = useCallback((index: number) => {
+    const next = FACE_LENSES[index] ?? faceLensById('none');
+    setLensIndex(index);
+    setFaces([]);
+    facesRef.current = [];
+    if (next.kind === 'face' && next.id !== 'none') {
+      // Selfie lenses make sense on the front camera.
+      setFacing((current) => (current === 'back' ? 'front' : current));
+      setCameraReady(false);
+    }
+  }, []);
+
+  /** Normalized spec for the current faces, or undefined without a face. */
+  const currentLensSpec = useCallback((): FaceLensSpec | undefined => {
+    const size = previewSizeRef.current;
+    const chosen = lensRef.current;
+    if (chosen.id === 'none' || !size) return undefined;
+    const fresh = Date.now() - facesAtRef.current < 1500 ? facesRef.current : [];
+    if (chosen.kind === 'face' && fresh.length === 0) return undefined;
+    return {
+      lensId: chosen.id,
+      mirrored: facing === 'front',
+      faces: fresh.map((face) => normalizeFace(face, size.width, size.height)),
+    };
+  }, [facing]);
+
+  /** Render the on-screen lens art to a PNG the server can composite. */
+  const captureOverlayPng = useCallback((): Promise<string | undefined> => {
+    if (lensRef.current.id === 'none' || !overlayRef.current) return Promise.resolve(undefined);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(undefined), 900);
+      try {
+        overlayRef.current?.toDataURL((base64) => {
+          clearTimeout(timer);
+          resolve(base64 && base64.length > 100 ? base64 : undefined);
+        });
+      } catch {
+        clearTimeout(timer);
+        resolve(undefined);
+      }
+    });
+  }, []);
 
   const stepFilter = useCallback((step: number) => {
     setFilterIndex((current) => (current + step + CAMERA_FILTERS.length) % CAMERA_FILTERS.length);
@@ -257,7 +352,8 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
     if (recordingRef.current) {
       suppressVideoRef.current = true;
       try {
-        cameraRef.current?.stopRecording();
+        if (useLensCameraRef.current) void lensCameraHandleRef.current?.stopVideo();
+        else cameraRef.current?.stopRecording();
       } catch {
         // Already stopping or unmounted. Nothing to recover.
       }
@@ -278,7 +374,8 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
     if (recordingRef.current) {
       pendingCloseRef.current = true;
       try {
-        cameraRef.current?.stopRecording();
+        if (useLensCameraRef.current) void lensCameraHandleRef.current?.stopVideo();
+        else cameraRef.current?.stopRecording();
       } catch {
         pendingCloseRef.current = false;
         safeClose();
@@ -321,22 +418,45 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
         setCountdown(null);
         if (countdownCancelRef.current) return;
       }
-      if (!cameraRef.current) {
-        setMessage('Camera abhi taiyaar nahi hai. Ek pal ruko, phir try karo.');
-        return;
-      }
-      const photo = await cameraRef.current.takePictureAsync({ quality: 0.7, base64: true });
-      if (!photo?.uri || !photo.base64) {
-        setMessage('Arre, photo nahi bana. Ek baar phir shutter dabao.');
-        return;
+      const lensSpec = currentLensSpec();
+      const lensOverlayBase64 = lensSpec ? await captureOverlayPng() : undefined;
+      let uri: string;
+      let base64: string;
+      let mimeType = 'image/jpeg';
+      if (useLensCameraRef.current && lensCameraHandleRef.current) {
+        const file = await lensCameraHandleRef.current.takePhoto(flash === 'screen' ? 'off' : flash);
+        uri = file.filePath.startsWith('file://') ? file.filePath : `file://${file.filePath}`;
+        const { File } = await import('expo-file-system');
+        const bytes = new Uint8Array(await new File(uri).arrayBuffer());
+        let binary = '';
+        for (let i = 0; i < bytes.length; i += 32768) {
+          binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
+        }
+        base64 = btoa(binary);
+      } else {
+        if (!cameraRef.current) {
+          setMessage('Camera abhi taiyaar nahi hai. Ek pal ruko, phir try karo.');
+          return;
+        }
+        const photo = await cameraRef.current.takePictureAsync({ quality: 0.7, base64: true });
+        if (!photo?.uri || !photo.base64) {
+          setMessage('Arre, photo nahi bana. Ek baar phir shutter dabao.');
+          return;
+        }
+        uri = photo.uri;
+        base64 = photo.base64;
+        mimeType = photo.format === 'png' ? 'image/png' : 'image/jpeg';
       }
       try {
         onPhoto({
-          uri: photo.uri,
-          base64: photo.base64,
-          mimeType: photo.format === 'png' ? 'image/png' : 'image/jpeg',
+          uri,
+          base64,
+          mimeType,
           filterId: filterRef.current.id,
           intensity: intensityRef.current,
+          lensId: lensRef.current.id,
+          lensSpec,
+          lensOverlayBase64,
         });
       } catch {
         setMessage('Photo ban gaya, par bhejne me atak gaya. Phir try karo.');
@@ -347,11 +467,15 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
       setCountdown(null);
       setBusy(false);
     }
-  }, [busy, countdown, onPhoto, timerSeconds]);
+  }, [busy, captureOverlayPng, countdown, currentLensSpec, flash, onPhoto, timerSeconds]);
 
   const stopVideo = useCallback(() => {
     try {
-      cameraRef.current?.stopRecording();
+      if (useLensCameraRef.current && lensCameraHandleRef.current) {
+        void lensCameraHandleRef.current.stopVideo();
+      } else {
+        cameraRef.current?.stopRecording();
+      }
     } catch {
       setMessage('Video rukne me atak gaya. Ek baar phir dabao.');
     }
@@ -375,31 +499,84 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
           setMessage('Mic off hai, video bina awaaz banega.');
         }
       }
-      if (!cameraRef.current) {
-        setMessage('Camera abhi taiyaar nahi hai. Ek pal ruko, phir try karo.');
-        return;
-      }
       const startedFilter = filterRef.current;
       const startedIntensity = intensityRef.current;
+      const startedLens = lensRef.current;
+      const startSpec = currentLensSpec();
+      let lensOverlayBase64 = startSpec ? await captureOverlayPng() : undefined;
       suppressVideoRef.current = false;
       recordingRef.current = true;
       recordStartRef.current = Date.now();
       setRecordSeconds(0);
       setRecording(true);
-      const video = await cameraRef.current.recordAsync({ maxDuration: MAX_VIDEO_SECONDS });
+      // Sample face geometry while recording so the server can move the
+      // lens overlay with the face instead of freezing it in place.
+      trackSamplesRef.current = [];
+      if (startedLens.kind === 'face' && startedLens.id !== 'none') {
+        const sample = () => {
+          const size = previewSizeRef.current;
+          if (!size || trackSamplesRef.current.length >= 600) return;
+          const fresh = Date.now() - facesAtRef.current < 700 ? facesRef.current : [];
+          // Face arrived after record start. Grab the overlay art now so
+          // the bake still has something to composite.
+          if (!lensOverlayBase64 && fresh.length > 0) {
+            void captureOverlayPng().then((png) => { lensOverlayBase64 = png; });
+          }
+          trackSamplesRef.current.push({
+            tMs: Date.now() - recordStartRef.current,
+            faces: fresh.map((face) => normalizeFace(face, size.width, size.height)),
+          });
+        };
+        sample();
+        trackTimerRef.current = setInterval(sample, 200);
+      }
+      let videoUri: string | undefined;
+      try {
+        if (useLensCameraRef.current && lensCameraHandleRef.current) {
+          videoUri = await new Promise<string>((resolve, reject) => {
+            videoFinishRef.current = resolve;
+            lensCameraHandleRef.current
+              ?.startVideo(MAX_VIDEO_SECONDS, !!micPermission?.granted)
+              .catch(reject);
+          });
+          if (!videoUri.startsWith('file://')) videoUri = `file://${videoUri}`;
+        } else {
+          if (!cameraRef.current) {
+            setMessage('Camera abhi taiyaar nahi hai. Ek pal ruko, phir try karo.');
+            return;
+          }
+          const video = await cameraRef.current.recordAsync({ maxDuration: MAX_VIDEO_SECONDS });
+          videoUri = video?.uri;
+        }
+      } finally {
+        if (trackTimerRef.current) {
+          clearInterval(trackTimerRef.current);
+          trackTimerRef.current = null;
+        }
+        videoFinishRef.current = null;
+      }
       const durationMs = Math.max(0, Date.now() - recordStartRef.current);
       if (suppressVideoRef.current) return;
-      if (!video?.uri) {
+      if (!videoUri) {
         setMessage('Arre, video nahi bana. Ek baar phir record karo.');
         return;
       }
+      const lensTrack: FaceLensTrack | undefined =
+        startedLens.id !== 'none' && trackSamplesRef.current.length > 0
+          ? { lensId: startedLens.id, mirrored: facing === 'front', samples: trackSamplesRef.current }
+          : startSpec
+            ? { lensId: startedLens.id, mirrored: startSpec.mirrored, samples: [{ tMs: 0, faces: startSpec.faces }] }
+            : undefined;
       try {
         onVideo({
-          uri: video.uri,
-          mimeType: videoMimeType(video.uri),
+          uri: videoUri,
+          mimeType: videoMimeType(videoUri),
           durationMs,
           filterId: startedFilter.id,
           intensity: startedIntensity,
+          lensId: startedLens.id,
+          lensTrack,
+          lensOverlayBase64,
         });
       } catch {
         setMessage('Video ban gaya, par bhejne me atak gaya. Phir try karo.');
@@ -417,7 +594,7 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
         safeClose();
       }
     }
-  }, [busy, micPermission?.granted, onVideo, requestMicPermission, safeClose]);
+  }, [busy, captureOverlayPng, currentLensSpec, facing, micPermission?.granted, onVideo, requestMicPermission, safeClose]);
 
   const onShutter = useCallback(() => {
     if (mode === 'photo') {
@@ -500,18 +677,53 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
           </View>
         ) : (
           <>
-            <View style={styles.preview} {...swipeResponder.panHandlers}>
-              <CameraView
-                ref={cameraRef}
-                style={StyleSheet.absoluteFill}
-                facing={facing}
-                flash={flash}
-                mode={mode === 'video' ? 'video' : 'picture'}
-                mute={!micPermission?.granted}
-                enableTorch={mode === 'video' && flash === 'on'}
-                onCameraReady={() => setCameraReady(true)}
-                onMountError={() => setMessage('Camera khulne me atak gaya. Band karke phir kholo.')}
-              />
+            <View
+              style={styles.preview}
+              onLayout={(event) => {
+                const { width, height } = event.nativeEvent.layout;
+                setPreviewSize((current) =>
+                  current && Math.abs(current.width - width) < 1 && Math.abs(current.height - height) < 1
+                    ? current
+                    : { width, height },
+                );
+              }}
+              {...swipeResponder.panHandlers}
+            >
+              {useLensCamera && LensCamera && previewSize ? (
+                <LensCamera
+                  facing={facing}
+                  isActive={visible}
+                  previewWidth={previewSize.width}
+                  previewHeight={previewSize.height}
+                  torch={mode === 'video' && flash === 'on'}
+                  onFaces={handleFaces}
+                  onReady={() => setCameraReady(true)}
+                  onError={() => setMessage('Lens camera atak gaya. Lens band karke phir try karo.')}
+                  onVideoFinished={(filePath) => videoFinishRef.current?.(filePath)}
+                  handleRef={lensCameraHandleRef}
+                />
+              ) : (
+                <CameraView
+                  ref={cameraRef}
+                  style={StyleSheet.absoluteFill}
+                  facing={facing}
+                  flash={flash}
+                  mode={mode === 'video' ? 'video' : 'picture'}
+                  mute={!micPermission?.granted}
+                  enableTorch={mode === 'video' && flash === 'on'}
+                  onCameraReady={() => setCameraReady(true)}
+                  onMountError={() => setMessage('Camera khulne me atak gaya. Band karke phir kholo.')}
+                />
+              )}
+              {previewSize && lens.id !== 'none' ? (
+                <FaceLensOverlay
+                  ref={overlayRef}
+                  lensId={lens.id}
+                  faces={lens.kind === 'face' ? faces : []}
+                  width={previewSize.width}
+                  height={previewSize.height}
+                />
+              ) : null}
               <View
                 pointerEvents="none"
                 style={[
@@ -571,11 +783,13 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
               <View pointerEvents="none" style={styles.filterBadge}>
                 <Sparkles size={14} color={accent} />
                 <Text style={styles.filterBadgeText}>
-                  {filter.label} · {Math.round(intensity * 100)}%
+                  {lens.id !== 'none' ? `${lens.label} · ` : ''}{filter.label} · {Math.round(intensity * 100)}%
                 </Text>
               </View>
               <Text pointerEvents="none" style={styles.swipeHint}>
-                Swipe karke filter badlo
+                {lensTracking && faces.length === 0
+                  ? 'Face camera me lao, lens khud chipak jayega'
+                  : 'Swipe karke filter badlo'}
               </Text>
             </View>
 
@@ -622,6 +836,54 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
                   );
                 })}
               </View>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.stripContent}
+              >
+                {FACE_LENSES.map((item, index) => {
+                  const selected = index === lensIndex;
+                  const needsNative = item.kind === 'face' && item.id !== 'none' && LensCamera === null;
+                  return (
+                    <Pressable
+                      key={item.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={needsNative ? `Lens ${item.label}, naye app update me milega` : `Lens ${item.label}`}
+                      accessibilityState={{ selected, disabled: needsNative || recording }}
+                      disabled={needsNative || recording}
+                      onPress={() => pickLens(index)}
+                      style={({ pressed }) => [
+                        styles.filterChip,
+                        (needsNative || recording) && styles.dimmed,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.swatch,
+                          {
+                            backgroundColor: item.swatch,
+                            borderColor: selected ? accent : 'rgba(127,127,127,0.35)',
+                            borderWidth: selected ? 3 : 1,
+                          },
+                        ]}
+                      >
+                        {selected ? <Sparkles size={15} color="#FFFFFF" /> : null}
+                      </View>
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.filterChipLabel,
+                          { color: textColor, opacity: selected ? 1 : 0.62, fontWeight: selected ? '800' : '600' },
+                        ]}
+                      >
+                        {item.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
 
               <ScrollView
                 ref={stripRef}
@@ -717,7 +979,11 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
               </View>
 
               <Text style={[styles.noteText, { color: textColor }]}>
-                Photo filter pakka lagega. Video filter server par lagega.
+                {lens.id === 'none'
+                  ? 'Photo filter pakka lagega. Video filter server par lagega.'
+                  : mode === 'photo'
+                    ? 'Lens photo me pakka chipkega. Face saaf dikhna chahiye.'
+                    : 'Video me lens face ke saath chalega. Server par chipkega, thoda time lagega.'}
               </Text>
             </View>
           </>

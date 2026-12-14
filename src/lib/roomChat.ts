@@ -1,4 +1,7 @@
 import { CALORIE_API_URL, oracleSessionToken } from './oracleAuth';
+import type { FaceLensSpec, FaceLensTrack } from '../../shared/faceLenses';
+
+export type { FaceLensSpec, FaceLensTrack };
 
 export interface RoomMember {
   userId: string;
@@ -138,7 +141,7 @@ export async function roomMessages(roomId: string, before?: number): Promise<{ m
 
 export async function sendRoomMessage(
   roomId: string,
-  payload: { kind: 'text' | 'image' | 'voice'; text?: string; replyTo?: string; mimeType?: string; dataBase64?: string; durationMs?: number; filter?: RoomMediaFilter; filterIntensity?: number },
+  payload: { kind: 'text' | 'image' | 'voice'; text?: string; replyTo?: string; mimeType?: string; dataBase64?: string; durationMs?: number; filter?: RoomMediaFilter; filterIntensity?: number; lensSpec?: FaceLensSpec; lensOverlayBase64?: string },
 ): Promise<RoomMessage> {
   const body = await post(`/rooms/${roomId}/messages`, payload);
   return body.message as RoomMessage;
@@ -355,7 +358,7 @@ export async function uploadRoomVideo(
   durationMs: number,
   replyTo: string | undefined,
   onProgress: (fraction: number) => void,
-  options?: { filter?: RoomMediaFilter; filterIntensity?: number },
+  options?: { filter?: RoomMediaFilter; filterIntensity?: number; lensTrack?: FaceLensTrack; lensOverlayBase64?: string },
 ): Promise<RoomMessage> {
   const token = await oracleSessionToken();
   if (!token) throw new Error('Sign in again.');
@@ -365,6 +368,19 @@ export async function uploadRoomVideo(
   if (replyTo) params.set('replyTo', replyTo);
   if (options?.filter) params.set('filter', options.filter);
   if (options?.filterIntensity !== undefined) params.set('filterIntensity', String(options.filterIntensity));
+  // Lens track plus overlay PNG are far too big for headers or a query
+  // string, so they are stashed first and referenced by id on upload.
+  if (options?.lensTrack && options?.lensOverlayBase64) {
+    try {
+      const stash = await post(`/rooms/${roomId}/lens-stash`, {
+        track: options.lensTrack,
+        overlayBase64: options.lensOverlayBase64,
+      });
+      if (typeof stash.stashId === 'string') params.set('lensStash', stash.stashId);
+    } catch {
+      // Lens bake is best effort. The video itself must still send.
+    }
+  }
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${CALORIE_API_URL}/rooms/${roomId}/messages/video?${params.toString()}`);
