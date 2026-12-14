@@ -25,7 +25,6 @@ export const PIXEL_SPRITES: PixelSpriteMeta[] = [
 
 type HairStyle = 'crop' | 'spiky' | 'curly' | 'long' | 'bun' | 'bob' | 'pony' | 'bald' | 'cap' | 'turban' | 'braid' | 'wave';
 interface AvatarSpec {
-  label: string;
   skin: string;
   hair: string;
   top: string;
@@ -38,33 +37,33 @@ interface AvatarSpec {
 }
 
 const MALE_SPECS: AvatarSpec[] = [
-  { label: 'Arjun', skin: '#C68642', hair: '#1F130E', top: '#2F7D4F', bottom: '#334155', shoes: '#5B3A24', width: 3, hairStyle: 'crop' },
-  { label: 'Kabir', skin: '#8D5524', hair: '#120B08', top: '#E76F51', bottom: '#1E3A5F', shoes: '#F8FAFC', width: 4, hairStyle: 'curly', beard: true },
-  { label: 'Rohan', skin: '#F1C27D', hair: '#3B2416', top: '#3A86FF', bottom: '#263238', shoes: '#111827', width: 2, hairStyle: 'spiky' },
-  { label: 'Dev', skin: '#E0AC69', hair: '#0F0F0F', top: '#F4C542', bottom: '#6B4226', shoes: '#7C2D12', width: 5, hairStyle: 'crop', glasses: true },
-  { label: 'Aman', skin: '#A0662C', hair: '#241611', top: '#7C3AED', bottom: '#111827', shoes: '#F8FAFC', width: 3, hairStyle: 'wave' },
-  { label: 'Vikram', skin: '#6B4423', hair: '#0B0B0B', top: '#0E7490', bottom: '#78350F', shoes: '#292524', width: 4, hairStyle: 'bald', beard: true },
-  { label: 'Nikhil', skin: '#FFDBAC', hair: '#5B3A1E', top: '#DC2626', bottom: '#1F2937', shoes: '#F8FAFC', width: 2, hairStyle: 'cap' },
-  { label: 'Harpreet', skin: '#C68642', hair: '#7C2D12', top: '#F97316', bottom: '#365314', shoes: '#44403C', width: 4, hairStyle: 'turban', beard: true },
-  { label: 'Imran', skin: '#8D5524', hair: '#111111', top: '#F8FAFC', bottom: '#0F766E', shoes: '#78350F', width: 3, hairStyle: 'crop', beard: true },
-  { label: 'Surya', skin: '#5C3836', hair: '#090909', top: '#16A34A', bottom: '#7C2D12', shoes: '#FDE68A', width: 5, hairStyle: 'curly' },
-  { label: 'Yash', skin: '#E8B88A', hair: '#2D1B0E', top: '#EC4899', bottom: '#312E81', shoes: '#111827', width: 3, hairStyle: 'long', glasses: true },
-  { label: 'Mohan', skin: '#B07A45', hair: '#4A2E18', top: '#65A30D', bottom: '#57534E', shoes: '#292524', width: 6, hairStyle: 'wave' },
+  { skin: '#C68642', hair: '#1F130E', top: '#2F7D4F', bottom: '#334155', shoes: '#5B3A24', width: 3, hairStyle: 'crop' },
+  { skin: '#8D5524', hair: '#120B08', top: '#E76F51', bottom: '#1E3A5F', shoes: '#F8FAFC', width: 4, hairStyle: 'curly', beard: true },
+  { skin: '#F1C27D', hair: '#3B2416', top: '#3A86FF', bottom: '#263238', shoes: '#111827', width: 2, hairStyle: 'spiky' },
+  { skin: '#E0AC69', hair: '#0F0F0F', top: '#F4C542', bottom: '#6B4226', shoes: '#7C2D12', width: 5, hairStyle: 'crop', glasses: true },
+  { skin: '#A0662C', hair: '#241611', top: '#7C3AED', bottom: '#111827', shoes: '#F8FAFC', width: 3, hairStyle: 'wave' },
+  { skin: '#6B4423', hair: '#0B0B0B', top: '#0E7490', bottom: '#78350F', shoes: '#292524', width: 4, hairStyle: 'bald', beard: true },
+  { skin: '#FFDBAC', hair: '#5B3A1E', top: '#DC2626', bottom: '#1F2937', shoes: '#F8FAFC', width: 2, hairStyle: 'cap' },
+  { skin: '#C68642', hair: '#7C2D12', top: '#F97316', bottom: '#365314', shoes: '#44403C', width: 4, hairStyle: 'turban', beard: true },
+  { skin: '#8D5524', hair: '#111111', top: '#F8FAFC', bottom: '#0F766E', shoes: '#78350F', width: 3, hairStyle: 'crop', beard: true },
+  { skin: '#5C3836', hair: '#090909', top: '#16A34A', bottom: '#7C2D12', shoes: '#FDE68A', width: 5, hairStyle: 'curly' },
+  { skin: '#E8B88A', hair: '#2D1B0E', top: '#EC4899', bottom: '#312E81', shoes: '#111827', width: 3, hairStyle: 'long', glasses: true },
+  { skin: '#B07A45', hair: '#4A2E18', top: '#65A30D', bottom: '#57534E', shoes: '#292524', width: 6, hairStyle: 'wave' },
 ];
 
 const FEMALE_SPECS: AvatarSpec[] = [
-  { label: 'Ananya', skin: '#C68642', hair: '#1F130E', top: '#E76F51', bottom: '#7C3AED', shoes: '#5B3A24', width: 3, hairStyle: 'long' },
-  { label: 'Priya', skin: '#8D5524', hair: '#120B08', top: '#F4C542', bottom: '#166534', shoes: '#F8FAFC', width: 4, hairStyle: 'bun' },
-  { label: 'Meera', skin: '#F1C27D', hair: '#3B2416', top: '#3A86FF', bottom: '#831843', shoes: '#111827', width: 2, hairStyle: 'bob' },
-  { label: 'Kavya', skin: '#E0AC69', hair: '#0F0F0F', top: '#EC4899', bottom: '#1E3A5F', shoes: '#7C2D12', width: 5, hairStyle: 'pony', glasses: true },
-  { label: 'Isha', skin: '#A0662C', hair: '#241611', top: '#0E7490', bottom: '#F97316', shoes: '#F8FAFC', width: 3, hairStyle: 'curly' },
-  { label: 'Divya', skin: '#6B4423', hair: '#0B0B0B', top: '#7C3AED', bottom: '#111827', shoes: '#FDE68A', width: 4, hairStyle: 'braid' },
-  { label: 'Sana', skin: '#FFDBAC', hair: '#5B3A1E', top: '#16A34A', bottom: '#78350F', shoes: '#44403C', width: 2, hairStyle: 'wave' },
-  { label: 'Harleen', skin: '#C68642', hair: '#7C2D12', top: '#DC2626', bottom: '#365314', shoes: '#292524', width: 4, hairStyle: 'long' },
-  { label: 'Fatima', skin: '#8D5524', hair: '#111111', top: '#F8FAFC', bottom: '#0F766E', shoes: '#78350F', width: 3, hairStyle: 'bun', glasses: true },
-  { label: 'Lakshmi', skin: '#5C3836', hair: '#090909', top: '#F59E0B', bottom: '#9D174D', shoes: '#F8FAFC', width: 5, hairStyle: 'braid' },
-  { label: 'Riya', skin: '#E8B88A', hair: '#2D1B0E', top: '#06B6D4', bottom: '#312E81', shoes: '#111827', width: 3, hairStyle: 'pony' },
-  { label: 'Kamla', skin: '#B07A45', hair: '#4A2E18', top: '#65A30D', bottom: '#57534E', shoes: '#292524', width: 6, hairStyle: 'bun' },
+  { skin: '#C68642', hair: '#1F130E', top: '#E76F51', bottom: '#7C3AED', shoes: '#5B3A24', width: 3, hairStyle: 'long' },
+  { skin: '#8D5524', hair: '#120B08', top: '#F4C542', bottom: '#166534', shoes: '#F8FAFC', width: 4, hairStyle: 'bun' },
+  { skin: '#F1C27D', hair: '#3B2416', top: '#3A86FF', bottom: '#831843', shoes: '#111827', width: 2, hairStyle: 'bob' },
+  { skin: '#E0AC69', hair: '#0F0F0F', top: '#EC4899', bottom: '#1E3A5F', shoes: '#7C2D12', width: 5, hairStyle: 'pony', glasses: true },
+  { skin: '#A0662C', hair: '#241611', top: '#0E7490', bottom: '#F97316', shoes: '#F8FAFC', width: 3, hairStyle: 'curly' },
+  { skin: '#6B4423', hair: '#0B0B0B', top: '#7C3AED', bottom: '#111827', shoes: '#FDE68A', width: 4, hairStyle: 'braid' },
+  { skin: '#FFDBAC', hair: '#5B3A1E', top: '#16A34A', bottom: '#78350F', shoes: '#44403C', width: 2, hairStyle: 'wave' },
+  { skin: '#C68642', hair: '#7C2D12', top: '#DC2626', bottom: '#365314', shoes: '#292524', width: 4, hairStyle: 'long' },
+  { skin: '#8D5524', hair: '#111111', top: '#F8FAFC', bottom: '#0F766E', shoes: '#78350F', width: 3, hairStyle: 'bun', glasses: true },
+  { skin: '#5C3836', hair: '#090909', top: '#F59E0B', bottom: '#9D174D', shoes: '#F8FAFC', width: 5, hairStyle: 'braid' },
+  { skin: '#E8B88A', hair: '#2D1B0E', top: '#06B6D4', bottom: '#312E81', shoes: '#111827', width: 3, hairStyle: 'pony' },
+  { skin: '#B07A45', hair: '#4A2E18', top: '#65A30D', bottom: '#57534E', shoes: '#292524', width: 6, hairStyle: 'bun' },
 ];
 
 function avatarGrid(spec: AvatarSpec, sex: AvatarSex): { palette: Record<string, string>; rows: string[] } {
@@ -131,10 +130,10 @@ const avatarId = (sex: AvatarSex, index: number): AvatarSpriteId =>
   `${sex}-${String(index + 1).padStart(2, '0')}` as AvatarSpriteId;
 
 export const MALE_AVATAR_SPRITES: PixelSpriteMeta[] = MALE_SPECS.map((spec, index) => ({
-  id: avatarId('male', index), label: spec.label, accent: spec.top, sex: 'male',
+  id: avatarId('male', index), label: `Sprite ${index + 1}`, accent: spec.top, sex: 'male',
 }));
 export const FEMALE_AVATAR_SPRITES: PixelSpriteMeta[] = FEMALE_SPECS.map((spec, index) => ({
-  id: avatarId('female', index), label: spec.label, accent: spec.top, sex: 'female',
+  id: avatarId('female', index), label: `Sprite ${index + 1}`, accent: spec.top, sex: 'female',
 }));
 export const AVATAR_SPRITES: PixelSpriteMeta[] = [...MALE_AVATAR_SPRITES, ...FEMALE_AVATAR_SPRITES];
 export const ALL_PIXEL_SPRITES: PixelSpriteMeta[] = [...PIXEL_SPRITES, ...AVATAR_SPRITES];

@@ -110,7 +110,7 @@ export function AvatarCarousel({ sex, value, onChange }: {
             <Pressable
               key={sprite.id}
               accessibilityRole="radio"
-              accessibilityLabel={`Choose avatar ${sprite.label}`}
+              accessibilityLabel={`Choose sprite ${index + 1}`}
               accessibilityState={{ checked: active }}
               onPress={() => chooseIndex(index)}
               style={{ width: ITEM_WIDTH, alignItems: 'center', justifyContent: 'center', gap: 5, paddingVertical: 6 }}
@@ -139,7 +139,6 @@ export function AvatarCarousel({ sex, value, onChange }: {
                   </View>
                 )}
               </View>
-              <Text style={{ color: active ? C.text : C.muted, fontSize: active ? 13 : 11, fontWeight: '800' }}>{sprite.label}</Text>
             </Pressable>
           );
         })}
