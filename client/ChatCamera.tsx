@@ -23,7 +23,6 @@ import { loadFaceLensCamera, type FaceLensCameraHandle } from './FaceLensCamera'
 
 export type ChatCameraPhotoResult = {
   uri: string;
-  base64: string;
   mimeType: string;
   filterId: string;
   /** 0 to 1. How strongly the filter should be baked in. */
@@ -421,36 +420,26 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
       const lensSpec = currentLensSpec();
       const lensOverlayBase64 = lensSpec ? await captureOverlayPng() : undefined;
       let uri: string;
-      let base64: string;
       let mimeType = 'image/jpeg';
       if (useLensCameraRef.current && lensCameraHandleRef.current) {
         const file = await lensCameraHandleRef.current.takePhoto(flash === 'screen' ? 'off' : flash);
         uri = file.filePath.startsWith('file://') ? file.filePath : `file://${file.filePath}`;
-        const { File } = await import('expo-file-system');
-        const bytes = new Uint8Array(await new File(uri).arrayBuffer());
-        let binary = '';
-        for (let i = 0; i < bytes.length; i += 32768) {
-          binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
-        }
-        base64 = btoa(binary);
       } else {
         if (!cameraRef.current) {
           setMessage('Camera abhi taiyaar nahi hai. Ek pal ruko, phir try karo.');
           return;
         }
-        const photo = await cameraRef.current.takePictureAsync({ quality: 0.7, base64: true });
-        if (!photo?.uri || !photo.base64) {
+        const photo = await cameraRef.current.takePictureAsync({ quality: 1 });
+        if (!photo?.uri) {
           setMessage('Arre, photo nahi bana. Ek baar phir shutter dabao.');
           return;
         }
         uri = photo.uri;
-        base64 = photo.base64;
         mimeType = photo.format === 'png' ? 'image/png' : 'image/jpeg';
       }
       try {
         onPhoto({
           uri,
-          base64,
           mimeType,
           filterId: filterRef.current.id,
           intensity: intensityRef.current,

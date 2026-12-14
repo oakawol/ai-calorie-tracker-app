@@ -92,7 +92,7 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow Oakawol Calorie Tracker to choose meal and progress photos from your gallery. Photos stay private to your account."
+          "photosPermission": "Allow Oakawol Calorie Tracker to choose photos and save chat photos to your gallery."
         }
       ],
       "expo-updates",
@@ -108,7 +108,17 @@
           }
         }
       ],
-      "expo-video"
+      "expo-video",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow Oakawol Calorie Tracker to choose photos and save chat photos to your gallery.",
+          "savePhotosPermission": "Allow Oakawol Calorie Tracker to save chat photos to your gallery.",
+          "granularPermissions": [
+            "photo"
+          ]
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

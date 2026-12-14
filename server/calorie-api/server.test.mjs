@@ -419,7 +419,7 @@ test('AI chat retries Cloudflare quota then falls back to Gemini without eating 
       if (String(req.url).includes('gemini-3.5-flash-lite')) {
         geminiCalls += 1;
         const prompt = JSON.parse(body).contents[0].parts[0].text;
-        const reply = prompt.includes('weight') ? 'Tumhara weight context me 68 kg hai.' : 'Hello bhai. Aaj kya khaya?';
+        const reply = prompt.includes('mera weight kitna hai') ? 'Tumhara weight context me 68 kg hai.' : 'Hello bhai. Aaj kya khaya?';
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ reply }) }] } }] }));
         return;
@@ -992,4 +992,119 @@ test('AI chat photo question uses Gemini and transcribe returns transcript', asy
   });
   assert.equal(transcribed.status, 200);
   assert.deepEqual(await transcribed.json(), { transcript: 'do roti aur dal khaya' });
+});
+
+test('room image upload keeps original bytes with a separate thumbnail', async t => {
+  const { base } = await startServer(t);
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const h2 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN2}` };
+  const h3 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN3}` };
+  const created = await (await fetch(`${base}/rooms`, { method: 'POST', headers: h1, body: JSON.stringify({ name: 'HD room', displayName: 'Aviral' }) })).json();
+  const room = created.room;
+  await fetch(`${base}/rooms/join`, { method: 'POST', headers: h2, body: JSON.stringify({ code: room.inviteCode, displayName: 'Dost' }) });
+
+  // A real noisy PNG above the old 5 MB limit proves the raised limit.
+  const { deflateSync } = await import('node:zlib');
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc32 = buffer => {
+    let c = 0xffffffff;
+    for (const byte of buffer) c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length, 0);
+    head.write(type, 4, 'ascii');
+    const tail = Buffer.alloc(4);
+    tail.writeUInt32BE(crc32(Buffer.concat([Buffer.from(type, 'ascii'), data])), 0);
+    return Buffer.concat([head, data, tail]);
+  };
+  const width = 1400;
+  const height = 1300;
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const rows = [];
+  for (let y = 0; y < height; y += 1) rows.push(Buffer.concat([Buffer.from([0]), crypto.randomBytes(width * 3)]));
+  const png = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(Buffer.concat(rows), { level: 0 })),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+  assert.ok(png.length > 5 * 1024 * 1024);
+  assert.ok(png.length < 25 * 1024 * 1024);
+  const originalHash = crypto.createHash('sha256').update(png).digest('hex');
+
+  const upload = await fetch(`${base}/rooms/${room.id}/messages/image?caption=${encodeURIComponent('Full HD')}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'image/png', Authorization: `Bearer ${TOKEN}` },
+    body: png,
+  });
+  assert.equal(upload.status, 201);
+  const uploaded = await upload.json();
+  assert.equal(uploaded.message.kind, 'image');
+  assert.equal(uploaded.message.bytes, png.length);
+  assert.equal(uploaded.message.mimeType, 'image/png');
+
+  const media = await fetch(`${base}/rooms/${room.id}/messages/${uploaded.message.id}/media`, { headers: h2 });
+  assert.equal(media.status, 200);
+  const downloaded = Buffer.from(await media.arrayBuffer());
+  assert.equal(crypto.createHash('sha256').update(downloaded).digest('hex'), originalHash);
+  assert.ok(downloaded.equals(png));
+  assert.equal((await fetch(`${base}/rooms/${room.id}/messages/${uploaded.message.id}/media`, { headers: h3 })).status, 404);
+
+  const thumb = await fetch(`${base}/rooms/${room.id}/messages/${uploaded.message.id}/thumb`, { headers: h2 });
+  assert.equal(thumb.status, 200);
+  assert.equal(thumb.headers.get('content-type'), 'image/jpeg');
+  const thumbBytes = Buffer.from(await thumb.arrayBuffer());
+  assert.ok(thumbBytes.length < png.length);
+  assert.notEqual(crypto.createHash('sha256').update(thumbBytes).digest('hex'), originalHash);
+
+  // HEIC originals also land byte for byte even when no thumbnail can be made.
+  const heic = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypheic', 'ascii'), crypto.randomBytes(2048)]);
+  const heicUpload = await fetch(`${base}/rooms/${room.id}/messages/image`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'image/heic', Authorization: `Bearer ${TOKEN2}` },
+    body: heic,
+  });
+  assert.equal(heicUpload.status, 201);
+  const heicMessage = (await heicUpload.json()).message;
+  const heicMedia = await fetch(`${base}/rooms/${room.id}/messages/${heicMessage.id}/media`, { headers: h1 });
+  const heicDownloaded = Buffer.from(await heicMedia.arrayBuffer());
+  assert.equal(
+    crypto.createHash('sha256').update(heicDownloaded).digest('hex'),
+    crypto.createHash('sha256').update(heic).digest('hex'),
+  );
+
+  const wrongType = await fetch(`${base}/rooms/${room.id}/messages/image`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'image/png', Authorization: `Bearer ${TOKEN}` },
+    body: heic,
+  });
+  assert.equal(wrongType.status, 400);
+});
+
+test('room image upload rejects files above the configured limit', async t => {
+  const { base } = await startServer(t, { ROOM_IMAGE_MAX_BYTES: String(1024 * 1024) });
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const created = await (await fetch(`${base}/rooms`, { method: 'POST', headers: h1, body: JSON.stringify({ name: 'Limit room', displayName: 'Aviral' }) })).json();
+  const png = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    crypto.randomBytes(1024 * 1024),
+  ]);
+  const upload = await fetch(`${base}/rooms/${created.room.id}/messages/image`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'image/png', Authorization: `Bearer ${TOKEN}` },
+    body: png,
+  });
+  assert.equal(upload.status, 413);
+  const history = await (await fetch(`${base}/rooms/${created.room.id}/messages`, { headers: h1 })).json();
+  assert.equal(history.messages.length, 0);
 });

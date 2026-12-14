@@ -64,7 +64,10 @@ const GEMINI_INSTALL_TOKEN_FILE = process.env.GEMINI_INSTALL_TOKEN_FILE || './da
 // Chat rooms live entirely on this Oracle server. Rooms, messages and
 // media files stay on Oracle disk and media is served to members only.
 const CHAT_MEDIA_DIR = process.env.CHAT_MEDIA_DIR || './data/chat-media';
-const ROOM_IMAGE_MAX_BYTES = Number(process.env.ROOM_IMAGE_MAX_BYTES || 5 * 1024 * 1024);
+// Room message photos keep original bytes up to this limit.
+// Wallpaper and group icon photos keep the smaller asset limit below.
+const ROOM_IMAGE_MAX_BYTES = Number(process.env.ROOM_IMAGE_MAX_BYTES || 25 * 1024 * 1024);
+const ROOM_ASSET_IMAGE_MAX_BYTES = Number(process.env.ROOM_ASSET_IMAGE_MAX_BYTES || 5 * 1024 * 1024);
 const ROOM_VOICE_MAX_BYTES = 8 * 1024 * 1024;
 const ROOM_TEXT_MAX_CHARS = 2000;
 const ROOM_VIDEO_MAX_BYTES = Number(process.env.ROOM_VIDEO_MAX_BYTES || 20 * 1024 * 1024);
@@ -1078,7 +1081,8 @@ fs.mkdirSync(CHAT_MEDIA_DIR, { recursive: true, mode: 0o700 });
 // are too big for headers, so the app stashes them and uploads by id.
 const lensStash = new Map();
 try { fs.chmodSync(CHAT_MEDIA_DIR, 0o700); } catch {}
-const ROOM_IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+const ROOM_IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/heic': 'heic', 'image/heif': 'heif', 'image/avif': 'avif' };
+const ROOM_ASSET_IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 const ROOM_VIDEO_TYPES = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/x-m4v': 'mp4' };
 const ROOM_VOICE_TYPES = { 'audio/m4a': 'm4a', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/ogg': 'ogg', 'audio/webm': 'webm', 'audio/wav': 'wav', 'audio/x-wav': 'wav' };
 const ROOM_REACTIONS = new Set(['❤️', '😂', '👍', '😮', '😢', '🙏']);
@@ -1300,13 +1304,13 @@ function pinnedMessageIds(roomId) {
     .map(row => row.message_id);
 }
 function roomWallpaperPath(roomId, mimeType) {
-  return path.join(CHAT_MEDIA_DIR, `wallpaper-${roomId}.${ROOM_IMAGE_TYPES[mimeType] || 'bin'}`);
+  return path.join(CHAT_MEDIA_DIR, `wallpaper-${roomId}.${ROOM_ASSET_IMAGE_TYPES[mimeType] || 'bin'}`);
 }
 function roomIconPath(roomId, mimeType) {
-  return path.join(CHAT_MEDIA_DIR, `icon-${roomId}.${ROOM_IMAGE_TYPES[mimeType] || 'bin'}`);
+  return path.join(CHAT_MEDIA_DIR, `icon-${roomId}.${ROOM_ASSET_IMAGE_TYPES[mimeType] || 'bin'}`);
 }
 function removeRoomImageVariants(prefix, roomId, keepPath = null) {
-  for (const ext of Object.values(ROOM_IMAGE_TYPES)) {
+  for (const ext of Object.values(ROOM_ASSET_IMAGE_TYPES)) {
     const candidate = path.join(CHAT_MEDIA_DIR, `${prefix}-${roomId}.${ext}`);
     if (candidate !== keepPath) { try { fs.unlinkSync(candidate); } catch {} }
   }
@@ -1390,6 +1394,30 @@ async function makeVideoThumbnail(messageId, sourcePath) {
   }
   return thumbPath;
 }
+// A separate small thumbnail serves the chat bubble only.
+// The original photo file is never resized or recompressed.
+const roomThumbJobs = new Map();
+async function makeRoomImageThumbnail(messageId, sourcePath) {
+  const thumbPath = path.join(CHAT_MEDIA_DIR, `${messageId}.thumb.jpg`);
+  if (fs.existsSync(thumbPath)) return thumbPath;
+  if (roomThumbJobs.has(messageId)) return roomThumbJobs.get(messageId);
+  const job = (async () => {
+    const tempPath = `${thumbPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}.jpg`;
+    try {
+      await runFfmpeg(['-y', '-i', sourcePath, '-frames:v', '1', '-vf', 'scale=w=min(720\\,iw):h=-2', '-q:v', '4', tempPath], 60000);
+      if (!fs.statSync(tempPath).size) throw new Error('empty thumbnail');
+      fs.renameSync(tempPath, thumbPath);
+      return thumbPath;
+    } catch {
+      try { fs.unlinkSync(tempPath); } catch {}
+      return null;
+    } finally {
+      roomThumbJobs.delete(messageId);
+    }
+  })();
+  roomThumbJobs.set(messageId, job);
+  return job;
+}
 // Quality first compression. Target just under 20 MB, keep resolution up
 // to 1080p, H.264 CRF 21 with a duration based bitrate cap, AAC 128k.
 // Downscale to 720p only when the bitrate needed for 20 MB is too low
@@ -1401,9 +1429,10 @@ async function bakeRoomPhotoFilter(filePath, mimeType, filterId, intensity, lens
   if (!chain && !lensOverlayPath) return null;
   const ext = ROOM_IMAGE_TYPES[mimeType] || 'bin';
   const tempPath = `${filePath}.filter-${process.pid}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
-  const quality = mimeType === 'image/jpeg' ? ['-q:v', '2']
+  const quality = mimeType === 'image/jpeg' || mimeType === 'image/heic' || mimeType === 'image/heif' ? ['-q:v', '2']
     : mimeType === 'image/webp' ? ['-c:v', 'libwebp', '-quality', '92']
-    : ['-compression_level', '6'];
+    : mimeType === 'image/png' ? ['-compression_level', '6']
+    : [];
   try {
     if (lensOverlayPath) {
       const base = chain ? `[0:v]${chain}[base]` : '[0:v]null[base]';
@@ -1597,6 +1626,13 @@ function roomImageMagicOk(buffer, mimeType) {
   if (mimeType === 'image/jpeg') return buffer.length > 4 && buffer[0] === 0xff && buffer[1] === 0xd8;
   if (mimeType === 'image/png') return buffer.length > 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
   if (mimeType === 'image/webp') return buffer.length > 12 && buffer.subarray(0, 4).toString() === 'RIFF' && buffer.subarray(8, 12).toString() === 'WEBP';
+  if (mimeType === 'image/gif') return buffer.length > 6 && ['GIF87a', 'GIF89a'].includes(buffer.subarray(0, 6).toString());
+  if (mimeType === 'image/heic' || mimeType === 'image/heif' || mimeType === 'image/avif') {
+    if (buffer.length <= 12 || buffer.subarray(4, 8).toString() !== 'ftyp') return false;
+    const brand = buffer.subarray(8, 12).toString();
+    if (mimeType === 'image/avif') return ['avif', 'avis'].includes(brand);
+    return ['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs', 'mif1', 'mif2', 'msf1'].includes(brand);
+  }
   return false;
 }
 function decodeRoomMedia(base64, maxBytes) {
@@ -1620,7 +1656,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/secure/gemini-key') return handleGeminiInstall(req, res, url);
     if (url.pathname === '/secure/cohere-key') return handleCohereInstall(req, res, url);
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY), scannerModel: GEMINI_MODEL, scannerProvider: 'google-gemini', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), roomsConfigured: true, roomsRealtime: 'websocket' });
+      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY), scannerModel: GEMINI_MODEL, scannerProvider: 'google-gemini', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), roomsConfigured: true, roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES });
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/updates/assets/')) return serveUpdateAsset(req, res, url);
@@ -1754,6 +1790,82 @@ const server = http.createServer(async (req, res) => {
         lensStash.set(stashId, { track, overlayPath, userId: user.id, roomId, expiresAt: nowMs + 15 * 60 * 1000 });
         return json(res, 201, { stashId });
       }
+      const imageUploadMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})\/messages\/image$/i);
+      if (req.method === 'POST' && imageUploadMatch) {
+        const roomId = imageUploadMatch[1];
+        const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
+        const member = room ? roomMember(roomId, user.id) : null;
+        if (!room || !member) return json(res, 404, { error: 'Room not found.' });
+        if (!rateLimit(`room-image:${user.id}`, 120, 3600000)) return json(res, 429, { error: 'Bahut photos ho gayi. Thodi der ruko.' });
+        const mimeType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+        if (!ROOM_IMAGE_TYPES[mimeType]) return json(res, 400, { error: 'Photo JPEG PNG WebP GIF HEIC ya AVIF honi chahiye.' });
+        const declared = Number(req.headers['content-length'] || 0);
+        if (declared > ROOM_IMAGE_MAX_BYTES) return json(res, 413, { error: 'Photo 25 MB se badi hai. Chhoti photo bhejo.' });
+        const caption = String(url.searchParams.get('caption') || '').replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS);
+        let replyTo = null;
+        const replyParam = url.searchParams.get('replyTo') || '';
+        if (/^[0-9a-f-]{36}$/i.test(replyParam)) {
+          const target = db.prepare('SELECT id FROM room_messages WHERE id = ? AND room_id = ?').get(replyParam, roomId);
+          if (target) replyTo = target.id;
+        }
+        const row = {
+          id: crypto.randomUUID(), room_id: roomId, user_id: user.id,
+          sender_name: member.display_name, sender_avatar: member.avatar_id,
+          kind: 'image', text: caption, reply_to: replyTo, mime_type: mimeType,
+          bytes: 0, duration_ms: 0, created_at: now(), edited_at: null, deleted: 0,
+          media_status: 'ready',
+        };
+        const finalPath = roomMediaPath(row.id, mimeType);
+        const tempPath = `${finalPath}.upload-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+        let received = 0;
+        try {
+          await new Promise((resolve, reject) => {
+            const out = fs.createWriteStream(tempPath, { mode: 0o600 });
+            req.on('data', chunk => {
+              received += chunk.length;
+              if (received > ROOM_IMAGE_MAX_BYTES) { req.destroy(); out.destroy(); reject(new Error('too large')); }
+            });
+            req.pipe(out);
+            out.on('finish', resolve);
+            out.on('error', reject);
+            req.on('error', reject);
+          });
+        } catch (error) {
+          try { fs.unlinkSync(tempPath); } catch {}
+          if (error?.message === 'too large') return json(res, 413, { error: 'Photo 25 MB se badi hai. Chhoti photo bhejo.' });
+          return json(res, 400, { error: 'Photo upload pura nahi hua. Dobara try karo.' });
+        }
+        const head = Buffer.alloc(16);
+        let headBytes = 0;
+        try {
+          const handle = fs.openSync(tempPath, 'r');
+          headBytes = fs.readSync(handle, head, 0, 16, 0);
+          fs.closeSync(handle);
+        } catch {}
+        if (received < 100 || !roomImageMagicOk(head.subarray(0, headBytes), mimeType)) {
+          try { fs.unlinkSync(tempPath); } catch {}
+          return json(res, 400, { error: 'Photo file sahi nahi lagi. Dobara bhejo.' });
+        }
+        // Bytes land on disk exactly as sent. Only a chosen filter bakes a new file.
+        fs.renameSync(tempPath, finalPath);
+        row.bytes = received;
+        const bakedBytes = await bakeRoomPhotoFilter(finalPath, mimeType, cleanRoomFilter(url.searchParams.get('filter') || 'original'), cleanFilterIntensity(url.searchParams.get('filterIntensity')));
+        if (bakedBytes) row.bytes = bakedBytes;
+        await makeRoomImageThumbnail(row.id, finalPath);
+        try {
+          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status);
+        } catch (error) {
+          try { fs.unlinkSync(finalPath); } catch {}
+          try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
+          throw error;
+        }
+        db.prepare('UPDATE room_members SET last_read_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, roomId, user.id);
+        const message = serializeRoomMessage(row, roomMembers(roomId));
+        broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
+        void sendRoomPush(room, message);
+        return json(res, 201, { message });
+      }
       const videoUploadMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})\/messages\/video$/i);
       if (req.method === 'POST' && videoUploadMatch) {
         const roomId = videoUploadMatch[1];
@@ -1831,7 +1943,7 @@ const server = http.createServer(async (req, res) => {
       if (!room || !member) return json(res, 404, { error: 'Room not found.' });
       if (section === 'wallpaper' && !messageId && req.method === 'PUT' && !action) {
         if (!rateLimit(`room-wallpaper:${user.id}`, 60, 3600000)) return json(res, 429, { error: 'Bahut background badal liye. Thodi der ruko.' });
-        const body = await readBody(req, Math.ceil(ROOM_IMAGE_MAX_BYTES * 1.4) + 65536);
+        const body = await readBody(req, Math.ceil(ROOM_ASSET_IMAGE_MAX_BYTES * 1.4) + 65536);
         const updatedAt = now();
         if (body.kind === 'preset') {
           if (!ROOM_WALLPAPER_PRESETS.has(body.id)) return json(res, 400, { error: 'Background preset sahi nahi hai.' });
@@ -1839,8 +1951,8 @@ const server = http.createServer(async (req, res) => {
             .run('preset', body.id, member.display_name, updatedAt, roomId);
           removeRoomImageVariants('wallpaper', roomId);
         } else if (body.kind === 'photo') {
-          const mimeType = ROOM_IMAGE_TYPES[body.mimeType] ? body.mimeType : null;
-          const buffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_IMAGE_MAX_BYTES) : null;
+          const mimeType = ROOM_ASSET_IMAGE_TYPES[body.mimeType] ? body.mimeType : null;
+          const buffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_ASSET_IMAGE_MAX_BYTES) : null;
           if (!buffer || !roomImageMagicOk(buffer, mimeType)) return json(res, 400, { error: 'Background photo 5 MB se chhoti JPEG PNG ya WebP honi chahiye.' });
           const finalPath = roomWallpaperPath(roomId, mimeType);
           const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
@@ -1869,7 +1981,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (section === 'icon' && !messageId && req.method === 'PUT' && !action) {
         if (!rateLimit(`room-icon:${user.id}`, 60, 3600000)) return json(res, 429, { error: 'Bahut icon badal liye. Thodi der ruko.' });
-        const body = await readBody(req, Math.ceil(ROOM_IMAGE_MAX_BYTES * 1.4) + 65536);
+        const body = await readBody(req, Math.ceil(ROOM_ASSET_IMAGE_MAX_BYTES * 1.4) + 65536);
         const updatedAt = now();
         if (body.kind === 'emoji') {
           const value = typeof body.value === 'string' ? body.value.trim() : '';
@@ -1884,8 +1996,8 @@ const server = http.createServer(async (req, res) => {
             .run('preset', value, member.display_name, updatedAt, roomId);
           removeRoomImageVariants('icon', roomId);
         } else if (body.kind === 'photo') {
-          const mimeType = ROOM_IMAGE_TYPES[body.mimeType] ? body.mimeType : null;
-          const buffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_IMAGE_MAX_BYTES) : null;
+          const mimeType = ROOM_ASSET_IMAGE_TYPES[body.mimeType] ? body.mimeType : null;
+          const buffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_ASSET_IMAGE_MAX_BYTES) : null;
           if (!buffer || !roomImageMagicOk(buffer, mimeType)) return json(res, 400, { error: 'Icon photo 5 MB se chhoti JPEG PNG ya WebP honi chahiye.' });
           const finalPath = roomIconPath(roomId, mimeType);
           const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
@@ -1961,7 +2073,7 @@ const server = http.createServer(async (req, res) => {
         if (kind === 'image') {
           mimeType = ROOM_IMAGE_TYPES[body.mimeType] ? body.mimeType : null;
           buffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_IMAGE_MAX_BYTES) : null;
-          if (!buffer || !roomImageMagicOk(buffer, mimeType)) return json(res, 400, { error: 'Photo 5 MB se chhoti JPEG PNG ya WebP honi chahiye.' });
+          if (!buffer || !roomImageMagicOk(buffer, mimeType)) return json(res, 400, { error: 'Photo 25 MB se chhoti JPEG PNG WebP GIF HEIC ya AVIF honi chahiye.' });
         }
         if (kind === 'voice') {
           mimeType = ROOM_VOICE_TYPES[String(body.mimeType || '').split(';')[0].trim().toLowerCase()] ? String(body.mimeType).split(';')[0].trim().toLowerCase() : null;
@@ -1995,6 +2107,7 @@ const server = http.createServer(async (req, res) => {
             } finally {
               if (lensOverlayPath) { try { fs.unlinkSync(lensOverlayPath); } catch {} }
             }
+            await makeRoomImageThumbnail(row.id, finalPath);
           }
         }
         try {
@@ -2017,7 +2130,15 @@ const server = http.createServer(async (req, res) => {
           if (row.deleted) return json(res, 404, { error: 'Thumbnail not found.' });
           let buffer;
           try { buffer = fs.readFileSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); }
-          catch { return json(res, 404, { error: 'Thumbnail not found.' }); }
+          catch {
+            // Older photos gain a thumbnail on first view. The original stays as sent.
+            const made = row.kind === 'image' && row.mime_type
+              ? await makeRoomImageThumbnail(row.id, roomMediaPath(row.id, row.mime_type))
+              : null;
+            if (!made) return json(res, 404, { error: 'Thumbnail not found.' });
+            try { buffer = fs.readFileSync(made); }
+            catch { return json(res, 404, { error: 'Thumbnail not found.' }); }
+          }
           res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': buffer.length, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
           return res.end(buffer);
         }

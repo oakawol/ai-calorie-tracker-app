@@ -2,6 +2,9 @@ import { CALORIE_API_URL, oracleSessionToken } from './oracleAuth';
 import type { FaceLensSpec, FaceLensTrack } from '../../shared/faceLenses';
 
 export type { FaceLensSpec, FaceLensTrack };
+import { roomImageExtension } from '../../shared/roomImage';
+
+export { ROOM_IMAGE_MAX_BYTES } from '../../shared/roomImage';
 
 export interface RoomMember {
   userId: string;
@@ -242,6 +245,37 @@ export async function roomImageDataUri(roomId: string, messageId: string): Promi
   return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
 }
 
+// The bubble reads this small server thumbnail only.
+// The original file stays untouched on the server.
+export async function roomImageThumbDataUri(roomId: string, messageId: string): Promise<string> {
+  const token = await oracleSessionToken();
+  if (!token) throw new Error('Sign in again.');
+  const response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/thumb`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw new Error('Thumbnail nahi mila.');
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return `data:image/jpeg;base64,${bytesToBase64(bytes)}`;
+}
+
+// Full view and gallery save read the original bytes as a file.
+// No base64 copy and no recompression happens here.
+export async function roomImageFileUri(roomId: string, message: RoomMessage): Promise<string> {
+  const { File, Paths } = await import('expo-file-system');
+  const file = new File(Paths.cache, `room-image-${message.id}.${roomImageExtension(message.mimeType)}`);
+  if (file.exists && message.bytes > 0 && file.size === message.bytes) return file.uri;
+  const { bytes } = await roomMediaBytes(roomId, message.id);
+  if (file.exists) file.delete();
+  file.create();
+  file.write(bytes);
+  return file.uri;
+}
+
+export async function roomImageBase64(roomId: string, messageId: string): Promise<string> {
+  const { bytes } = await roomMediaBytes(roomId, messageId);
+  return bytesToBase64(bytes);
+}
+
 async function roomPhotoDataUri(path: string, errorText: string): Promise<string> {
   const token = await oracleSessionToken();
   if (!token) throw new Error('Sign in again.');
@@ -343,6 +377,55 @@ export async function roomVideoSource(roomId: string, messageId: string): Promis
     uri: `${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/media`,
     headers: { Authorization: `Bearer ${token}` },
   };
+}
+
+// Raw binary upload keeps every original photo byte intact.
+// Progress comes from the same request that carries the file.
+export async function uploadRoomImage(
+  roomId: string,
+  fileUri: string,
+  mimeType: string,
+  caption: string,
+  replyTo: string | undefined,
+  onProgress: (fraction: number) => void,
+  options?: { filter?: RoomMediaFilter; filterIntensity?: number; lensSpec?: FaceLensSpec; lensOverlayBase64?: string },
+): Promise<RoomMessage> {
+  if (options?.lensSpec && options.lensOverlayBase64) {
+    const { File } = await import('expo-file-system');
+    const bytes = new Uint8Array(await new File(fileUri).arrayBuffer());
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
+    onProgress(0.5);
+    const message = await sendRoomMessage(roomId, { kind: 'image', mimeType, dataBase64: btoa(binary), text: caption || undefined, replyTo, filter: options.filter, filterIntensity: options.filterIntensity, lensSpec: options.lensSpec, lensOverlayBase64: options.lensOverlayBase64 });
+    onProgress(1);
+    return message;
+  }
+  const token = await oracleSessionToken();
+  if (!token) throw new Error('Sign in again.');
+  const { File } = await import('expo-file-system');
+  const bytes = await new File(fileUri).arrayBuffer();
+  const params = new URLSearchParams({ caption });
+  if (replyTo) params.set('replyTo', replyTo);
+  if (options?.filter) params.set('filter', options.filter);
+  if (options?.filterIntensity !== undefined) params.set('filterIntensity', String(options.filterIntensity));
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${CALORIE_API_URL}/rooms/${roomId}/messages/image?${params.toString()}`);
+    xhr.setRequestHeader('Content-Type', mimeType);
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.upload.onprogress = event => {
+      if (event.lengthComputable) onProgress(event.loaded / event.total);
+    };
+    xhr.onload = () => {
+      try {
+        const body = JSON.parse(xhr.responseText) as { message?: RoomMessage; error?: string };
+        if (xhr.status >= 200 && xhr.status < 300 && body.message) resolve(body.message);
+        else reject(new Error(body.error || 'Photo upload nahi hui.'));
+      } catch { reject(new Error('Photo upload nahi hui.')); }
+    };
+    xhr.onerror = () => reject(new Error('Oakawol server tak photo nahi pahunchi. Internet check karo.'));
+    xhr.send(bytes);
+  });
 }
 
 /**
