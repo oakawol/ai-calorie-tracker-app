@@ -17,6 +17,7 @@ import { registerChatNotifications, setActiveChatRoom } from '../../src/services
 import { chatComposerBottomMargin, chatKeyboardBehavior } from '../../shared/chatKeyboard';
 import { setChatImmersive } from '../../shared/chatImmersive';
 import { CHAT_TOKENS } from '../../shared/chatContrast';
+import { applyVoicePlaybackRate, loadVoicePlaybackRate, nextVoicePlaybackRate, saveVoicePlaybackRate, voicePlaybackProgress, type VoicePlaybackRate } from '../../shared/voicePlaybackRate';
 import { hapticButtonPress, hapticTabSelect } from '../../src/utils/haptics';
 import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
 import ChatTransition from '../ChatTransition';
@@ -124,34 +125,64 @@ type VoicePlayerHandle = {
   pause: () => void;
   remove?: () => void;
   playbackRate?: number;
-  addListener?: (event: string, cb: (status: { playing?: boolean; currentTime?: number; duration?: number; didJustFinish?: boolean }) => void) => { remove: () => void };
+  shouldCorrectPitch?: boolean;
+  setPlaybackRate?: (rate: number, pitchCorrectionQuality?: 'low' | 'medium' | 'high') => void;
+  addListener?: (event: string, cb: (status: { playing?: boolean; currentTime?: number; duration?: number; playbackRate?: number; didJustFinish?: boolean }) => void) => { remove: () => void };
 };
+
+const voiceRateListeners = new Set<(rate: VoicePlaybackRate) => void>();
+function broadcastVoiceRate(rate: VoicePlaybackRate) {
+  voiceRateListeners.forEach(listener => listener(rate));
+}
 
 function VoiceBubble({ roomId, message, own, colors }: { roomId: string; message: RoomMessage; own: boolean; colors: ReturnType<typeof useAppTheme>['colors'] }) {
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [speed, setSpeed] = useState(1);
+  const [speed, setSpeed] = useState<VoicePlaybackRate>(1);
   const [error, setError] = useState('');
   const playerRef = useRef<VoicePlayerHandle | null>(null);
   const subRef = useRef<{ remove: () => void } | null>(null);
+  const speedRef = useRef<VoicePlaybackRate>(1);
+  const rateFixesRef = useRef(0);
+  const rateTouchedRef = useRef(false);
   const bars = useMemo(() => Array.from({ length: 24 }, (_, i) => 6 + ((message.id.charCodeAt(i % message.id.length) * (i + 3)) % 16)), [message.id]);
 
   const cleanup = useCallback(() => {
-    try { subRef.current?.remove(); } catch { /* ignore */ }
+    try { subRef.current?.remove(); } catch { void 0; }
     subRef.current = null;
-    try { playerRef.current?.pause(); } catch { /* ignore */ }
-    try { playerRef.current?.remove?.(); } catch { /* ignore */ }
+    try { playerRef.current?.pause(); } catch { void 0; }
+    try { playerRef.current?.remove?.(); } catch { void 0; }
     playerRef.current = null;
     setPlaying(false);
   }, []);
   useEffect(() => cleanup, [cleanup]);
+
+  useEffect(() => {
+    let alive = true;
+    const adopt = (rate: VoicePlaybackRate) => {
+      rateTouchedRef.current = true;
+      if (rate === speedRef.current) return;
+      speedRef.current = rate;
+      rateFixesRef.current = 0;
+      setSpeed(rate);
+      applyVoicePlaybackRate(playerRef.current, rate);
+    };
+    voiceRateListeners.add(adopt);
+    void loadVoicePlaybackRate(AsyncStorage).then(rate => { if (alive && !rateTouchedRef.current) adopt(rate); });
+    return () => { alive = false; voiceRateListeners.delete(adopt); };
+  }, []);
 
   const toggle = async () => {
     try {
       setError('');
       if (playerRef.current) {
         if (playing) { playerRef.current.pause(); setPlaying(false); }
-        else { playerRef.current.play(); setPlaying(true); }
+        else {
+          rateFixesRef.current = 0;
+          playerRef.current.play();
+          applyVoicePlaybackRate(playerRef.current, speedRef.current);
+          setPlaying(true);
+        }
         return;
       }
       const audio = await import('expo-audio').catch(() => null);
@@ -159,19 +190,25 @@ function VoiceBubble({ roomId, message, own, colors }: { roomId: string; message
         setError('Voice sunne ke liye naya app update chahiye 🐣');
         return;
       }
-      try { await audio.setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }); } catch { /* keep going */ }
+      try { await audio.setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }); } catch { void 0; }
       const uri = await roomVoiceFileUri(roomId, message);
-      const player = audio.createAudioPlayer({ uri }, { updateInterval: 200 });
+      const player = audio.createAudioPlayer({ uri }, { updateInterval: 100 });
       playerRef.current = player as unknown as VoicePlayerHandle;
-      try { if (playerRef.current) playerRef.current.playbackRate = speed; } catch { /* speed optional */ }
       try {
         subRef.current = playerRef.current?.addListener?.('playbackStatusUpdate', status => {
-          if (status.duration && status.duration > 0) setProgress(Math.min(1, (status.currentTime ?? 0) / status.duration));
-          if (status.didJustFinish) { setProgress(0); cleanup(); }
-          else if (typeof status.playing === 'boolean') setPlaying(status.playing);
+          setProgress(voicePlaybackProgress(status.currentTime, status.duration, message.durationMs));
+          if (status.didJustFinish) { setProgress(0); cleanup(); return; }
+          if (typeof status.playing === 'boolean') setPlaying(status.playing);
+          if (status.playing && (status.duration ?? 0) > 0 && typeof status.playbackRate === 'number' && status.playbackRate > 0
+            && Math.abs(status.playbackRate - speedRef.current) > 0.01 && rateFixesRef.current < 3) {
+            rateFixesRef.current += 1;
+            applyVoicePlaybackRate(playerRef.current, speedRef.current);
+          }
         }) ?? null;
-      } catch { /* progress optional */ }
+      } catch { void 0; }
+      rateFixesRef.current = 0;
       player.play();
+      applyVoicePlaybackRate(playerRef.current, speedRef.current);
       setPlaying(true);
     } catch {
       cleanup();
@@ -187,13 +224,18 @@ function VoiceBubble({ roomId, message, own, colors }: { roomId: string; message
         </Pressable>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, flex: 1, minWidth: 0, overflow: 'hidden' }}>
           {bars.map((height, i) => (
-            <View key={i} style={{ width: 3, height, borderRadius: 2, backgroundColor: i / bars.length <= progress ? colors.coral : `${colors.muted}88` }} />
+            <View key={i} style={{ width: 3, height, borderRadius: 2, backgroundColor: i < progress * bars.length ? colors.coral : `${colors.muted}88` }} />
           ))}
         </View>
         <Pressable accessibilityLabel="Voice speed" onPress={() => {
-          const next = speed === 1 ? 1.5 : speed === 1.5 ? 2 : 1;
+          const next = nextVoicePlaybackRate(speedRef.current);
+          rateTouchedRef.current = true;
+          speedRef.current = next;
+          rateFixesRef.current = 0;
           setSpeed(next);
-          try { if (playerRef.current) playerRef.current.playbackRate = next; } catch { /* speed optional */ }
+          applyVoicePlaybackRate(playerRef.current, next);
+          void saveVoicePlaybackRate(AsyncStorage, next);
+          broadcastVoiceRate(next);
         }}
           style={[styles.speedChip, { borderColor: own ? '#D8EAD9' : '#C98A4B', backgroundColor: own ? 'rgba(255,255,255,0.14)' : '#FFF1CF' }]}>
           <Text style={{ color: own ? CHAT_TOKENS.own.text : CHAT_TOKENS.other.text, fontSize: 11, fontWeight: '800' }}>{speed}x</Text>
