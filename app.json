@@ -50,7 +50,7 @@
     "web": {
       "bundler": "metro",
       "output": "single",
-      "name": "Oakawol Calorie Tracker — Nutrition, in balance.",
+      "name": "Oakawol Calorie Tracker \u2014 Nutrition, in balance.",
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
@@ -62,7 +62,7 @@
         {
           "cameraPermission": "Allow Oakawol Calorie Tracker to scan food barcodes and meal photos.",
           "microphonePermission": "Allow Oakawol Calorie Tracker to record spoken meal descriptions when you tap Record.",
-          "recordAudioAndroid": false
+          "recordAudioAndroid": true
         }
       ],
       "expo-web-browser",
@@ -105,6 +105,9 @@
             "compileSdkVersion": 36,
             "targetSdkVersion": 36,
             "minSdkVersion": 26
+          },
+          "ios": {
+            "deploymentTarget": "15.5"
           }
         }
       ],
