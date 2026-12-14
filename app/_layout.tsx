@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -8,6 +8,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NutritionProvider } from '../src/store';
 import { ThemeProvider, useAppTheme } from '../src/theme/ThemeContext';
 import { GlobalCompanion } from '../src/components/GlobalCompanion';
+import { CompanionIntro } from '../src/components/CompanionIntro';
 import ThemeLogo from '../client/ThemeLogo';
 import ReminderPrompt from '../client/ReminderPrompt';
 import UpdatePill from '../client/UpdatePill';
@@ -39,7 +40,7 @@ const FIREFLIES = [
   { left: '88%', top: '78%' },
 ] as const;
 
-function SplashOverlay() {
+function SplashOverlay({ onFinished }: { onFinished: () => void }) {
   const { colors } = useAppTheme();
   const [visible, setVisible] = useState(true);
   const fade = useRef(new Animated.Value(1)).current;
@@ -81,7 +82,10 @@ function SplashOverlay() {
 
       timers.push(setTimeout(() => {
         Animated.timing(fade, { toValue: 0, duration: 320, easing: Easing.inOut(Easing.quad), useNativeDriver: true }).start(() => {
-          if (!cancelled) setVisible(false);
+          if (!cancelled) {
+            setVisible(false);
+            onFinished();
+          }
         });
       }, Math.max(0, duration - 320)));
       timers.push(setTimeout(() => {
@@ -95,7 +99,7 @@ function SplashOverlay() {
       timers.forEach(clearTimeout);
       loops.forEach(loop => loop.stop());
     };
-  }, [drift, fade, logo, stars, subtitle, title]);
+  }, [drift, fade, logo, onFinished, stars, subtitle, title]);
 
   if (!visible) return null;
 
@@ -160,6 +164,8 @@ function SplashOverlay() {
 
 function RootNavigator() {
   const { isDark, colors } = useAppTheme();
+  const [splashDone, setSplashDone] = useState(false);
+  const finishSplash = useCallback(() => setSplashDone(true), []);
   return (
     <>
       <StatusBar style={isDark ? 'light' : 'dark'} />
@@ -169,7 +175,8 @@ function RootNavigator() {
       <ChatNotificationBridge />
       <WidgetSync />
       <UpdatePill />
-      <SplashOverlay />
+      <SplashOverlay onFinished={finishSplash} />
+      <CompanionIntro splashDone={splashDone} />
     </>
   );
 }

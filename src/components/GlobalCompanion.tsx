@@ -1,96 +1,181 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { AccessibilityInfo, Animated, Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, Text, useWindowDimensions } from 'react-native';
 import { usePathname } from 'expo-router';
 import PixelAvatar from '../../client/PixelAvatar';
 import { useUserPixelSprite } from '../../client/PixelAvatarPicker';
 import { useNutrition } from '../store';
 import { firstNameFrom } from '../../shared/name';
 import { pickCompanionLine, type CompanionCategory } from '../../shared/companionLines';
-import { COMPANION_LANE_BOTTOM_PX, COMPANION_SPEAK_MS, companionPeekOffset, companionSpeechMaxWidth } from '../../shared/companionVisibility';
+import {
+  COMPANION_ENTER_MS,
+  COMPANION_EXIT_MS,
+  COMPANION_LANE_BOTTOM_PX,
+  COMPANION_SPEAK_MS,
+  companionHiddenOffset,
+  companionSpeechMaxWidth,
+  isCompanionEligibleRoute,
+  nextCompanionVisibility,
+  type CompanionVisibility,
+} from '../../shared/companionVisibility';
 import { shouldCompanionSpeak, type CompanionSpeechReason } from '../../shared/companionSpeech';
-import { hapticTabSelect } from '../utils/haptics';
 
-const ROUTES: Record<string, { x: number; y: number; category: CompanionCategory }> = {
-  '/': { x: 0.58, y: 0.72, category: 'home' },
-  '/log': { x: 0.03, y: 0.72, category: 'scan' },
-  '/progress': { x: 0.58, y: 0.72, category: 'history' },
-  '/profile': { x: 0.03, y: 0.72, category: 'profile' },
-  '/settings': { x: 0.03, y: 0.72, category: 'profile' },
-  '/weekly-report': { x: 0.58, y: 0.72, category: 'history' },
-};
 const SEEN_KEY = 'reshape.companion.seen.v1';
+const VISIBLE_X = 8;
 
+// Bottom companion. It appears only for a meaningful event. After speaking
+// it fades and slides fully off screen. Nothing peeks from the side and
+// nothing is rendered at all while hidden so content stays untouched.
 export function GlobalCompanion() {
   const pathname = usePathname();
   const n = useNutrition();
   const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
-  const { width, height } = useWindowDimensions();
-  const [reducedMotion, setReducedMotion] = useState(false);
-  const [running, setRunning] = useState(false);
-  const [peeking, setPeeking] = useState(false);
-  const [showPeek, setShowPeek] = useState(false);
-  useEffect(() => { if (!peeking) { setShowPeek(false); return; } const t = setTimeout(() => setShowPeek(true), 550); return () => clearTimeout(t); }, [peeking]);
-  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const bubbleOpacity = useRef(new Animated.Value(1)).current;
-  const position = useRef(new Animated.ValueXY({ x: -210, y: 130 })).current;
-  const bob = useRef(new Animated.Value(0)).current;
-  const tilt = useRef(new Animated.Value(0)).current;
-  const previousX = useRef(-210);
-  const route = ROUTES[pathname];
+  const { width } = useWindowDimensions();
+  const speechWidth = companionSpeechMaxWidth(width);
   const firstName = firstNameFrom(n.profile.displayName);
+  const eligible = isCompanionEligibleRoute(pathname);
+
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [visibility, setVisibility] = useState<CompanionVisibility>('hidden');
   const [line, setLine] = useState('Coming with you!');
+
+  const slide = useRef(new Animated.Value(companionHiddenOffset(speechWidth))).current;
+  const fade = useRef(new Animated.Value(0)).current;
+  const moveRef = useRef<Animated.CompositeAnimation | null>(null);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seenRef = useRef<Record<string, string[]>>({});
   const seenLoadedRef = useRef<Promise<void> | null>(null);
   const countsRef = useRef<{ logs: number; water: number; weights: number } | null>(null);
-  const [displayPathname, setDisplayPathname] = useState(pathname);
-  const displayRoute = ROUTES[displayPathname] ?? route;
   const lastSpokeAtRef = useRef<number | null>(null);
   const lastEventKeyRef = useRef<string | null>(null);
   const speechTokenRef = useRef(0);
-  const routeVisitRef = useRef(0);
-  const previousPathnameRef = useRef<string | null>(null);
+  const reducedMotionRef = useRef(false);
+  const speechWidthRef = useRef(speechWidth);
+  speechWidthRef.current = speechWidth;
 
-  const scheduleHide = useCallback(() => {
-    if (hideTimer.current) clearTimeout(hideTimer.current);
-    hideTimer.current = setTimeout(() => setPeeking(true), COMPANION_SPEAK_MS);
+  useEffect(() => {
+    let mounted = true;
+    void AccessibilityInfo.isReduceMotionEnabled().then(value => {
+      if (mounted) {
+        reducedMotionRef.current = value;
+        setReducedMotion(value);
+      }
+    });
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', value => {
+      reducedMotionRef.current = value;
+      setReducedMotion(value);
+    });
+    return () => {
+      mounted = false;
+      subscription.remove();
+    };
   }, []);
-  const speak = useCallback((category: CompanionCategory, reason: CompanionSpeechReason, eventKey: string, prefix?: string) => {
+
+  const beginLeave = useCallback(() => {
+    setVisibility(current => nextCompanionVisibility(current, 'speechFinished'));
+    moveRef.current?.stop();
+    const hiddenX = companionHiddenOffset(speechWidthRef.current);
+    if (reducedMotionRef.current) {
+      slide.setValue(hiddenX);
+      fade.setValue(0);
+      setVisibility(current => nextCompanionVisibility(current, 'exitFinished'));
+      return;
+    }
+    const exit = Animated.parallel([
+      Animated.timing(slide, {
+        toValue: hiddenX,
+        duration: COMPANION_EXIT_MS,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(fade, {
+        toValue: 0,
+        duration: COMPANION_EXIT_MS,
+        easing: Easing.in(Easing.quad),
+        useNativeDriver: true,
+      }),
+    ]);
+    moveRef.current = exit;
+    exit.start(({ finished }) => {
+      if (finished) {
+        setVisibility(current => nextCompanionVisibility(current, 'exitFinished'));
+      }
+    });
+  }, [fade, slide]);
+
+  const speak = useCallback((
+    category: CompanionCategory,
+    reason: CompanionSpeechReason,
+    eventKey: string,
+    prefix?: string,
+  ) => {
+    if (!eligible) return false;
     const now = Date.now();
-    if (!shouldCompanionSpeak({ now, lastSpokeAt: lastSpokeAtRef.current, reason, eventKey, lastEventKey: lastEventKeyRef.current })) return false;
+    if (!shouldCompanionSpeak({
+      now,
+      lastSpokeAt: lastSpokeAtRef.current,
+      reason,
+      eventKey,
+      lastEventKey: lastEventKeyRef.current,
+    })) return false;
     lastSpokeAtRef.current = now;
     lastEventKeyRef.current = eventKey;
     const token = ++speechTokenRef.current;
-    setDisplayPathname(pathname);
-    setPeeking(false);
-    scheduleHide();
+
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    hideTimer.current = setTimeout(beginLeave, COMPANION_SPEAK_MS);
+    setVisibility(current => nextCompanionVisibility(current, 'speak'));
+    moveRef.current?.stop();
+    if (reducedMotionRef.current) {
+      slide.setValue(VISIBLE_X);
+      fade.setValue(1);
+    } else {
+      const enter = Animated.parallel([
+        Animated.timing(slide, {
+          toValue: VISIBLE_X,
+          duration: COMPANION_ENTER_MS,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(fade, {
+          toValue: 1,
+          duration: COMPANION_ENTER_MS,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+      ]);
+      moveRef.current = enter;
+      enter.start();
+    }
+
     if (!seenLoadedRef.current) {
       seenLoadedRef.current = AsyncStorage.getItem(SEEN_KEY).then(saved => {
         if (saved) {
-          try { seenRef.current = JSON.parse(saved) as Record<string, string[]>; } catch { seenRef.current = {}; }
+          try {
+            seenRef.current = JSON.parse(saved) as Record<string, string[]>;
+          } catch {
+            seenRef.current = {};
+          }
         }
       }).catch(() => undefined);
     }
     void seenLoadedRef.current.then(() => {
       if (token !== speechTokenRef.current) return;
+      if (Date.now() - now >= COMPANION_SPEAK_MS) return;
       const result = pickCompanionLine(category, seenRef.current[category] ?? []);
       seenRef.current = { ...seenRef.current, [category]: result.seen };
       void AsyncStorage.setItem(SEEN_KEY, JSON.stringify(seenRef.current)).catch(() => undefined);
       setLine(prefix ? `${prefix} ${result.line}` : result.line);
     });
     return true;
-  }, [pathname, scheduleHide]);
+  }, [beginLeave, eligible, fade, slide]);
 
-  useEffect(() => () => { if (hideTimer.current) clearTimeout(hideTimer.current); }, []);
+  useEffect(() => () => {
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    moveRef.current?.stop();
+  }, []);
 
-  useEffect(() => {
-    if (!route || !n.ready || previousPathnameRef.current === pathname) return;
-    const firstVisit = previousPathnameRef.current === null;
-    previousPathnameRef.current = pathname;
-    routeVisitRef.current += 1;
-    speak(route.category, 'route', `route:${pathname}:${routeVisitRef.current}`, firstVisit && pathname === '/' && firstName.length >= 2 ? `Hi ${firstName}!` : undefined);
-  }, [firstName, n.ready, pathname, route, speak]);
-
+  // Meaningful events only. Plain navigation never brings the companion back.
   useEffect(() => {
     if (!n.ready) return;
     const counts = { logs: n.logs.length, water: n.waterLogs.length, weights: n.weights.length };
@@ -107,106 +192,54 @@ export function GlobalCompanion() {
     }
   }, [n.logs, n.ready, n.waterLogs.length, n.weights.length, speak]);
 
-  useEffect(() => {
-    let mounted = true;
-    void AccessibilityInfo.isReduceMotionEnabled().then(value => { if (mounted) setReducedMotion(value); });
-    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', setReducedMotion);
-    return () => { mounted = false; subscription.remove(); };
-  }, []);
+  if (!eligible || !n.ready || visibility === 'hidden') return null;
 
-  useEffect(() => {
-    if (!displayRoute) return;
-    const target = peeking
-      ? { x: -220, y: height - COMPANION_LANE_BOTTOM_PX - 76 }
-      : { x: 8, y: height - COMPANION_LANE_BOTTOM_PX - 76 };
-    Animated.timing(bubbleOpacity, { toValue: peeking ? 0 : 1, duration: reducedMotion ? 0 : 260, useNativeDriver: true }).start();
-    if (reducedMotion) {
-      position.setValue(target);
-      bob.setValue(0);
-      tilt.setValue(0);
-      setRunning(false);
-      previousX.current = target.x;
-      return;
-    }
-    setRunning(true);
-    const direction = target.x >= previousX.current ? 1 : -1;
-    previousX.current = target.x;
-    const runBob = Animated.loop(Animated.sequence([
-      Animated.timing(bob, { toValue: -9, duration: 130, useNativeDriver: true }),
-      Animated.timing(bob, { toValue: 0, duration: 130, useNativeDriver: true }),
-    ]));
-    const runTilt = Animated.loop(Animated.sequence([
-      Animated.timing(tilt, { toValue: direction * 0.08, duration: 130, useNativeDriver: true }),
-      Animated.timing(tilt, { toValue: direction * -0.05, duration: 130, useNativeDriver: true }),
-    ]));
-    runBob.start();
-    runTilt.start();
-    const move = Animated.spring(position, {
-      toValue: target,
-      damping: 15,
-      stiffness: 92,
-      mass: 0.85,
-      useNativeDriver: true,
-    });
-    move.start(({ finished }) => {
-      runBob.stop();
-      runTilt.stop();
-      if (!finished) return;
-      setRunning(false);
-      Animated.parallel([
-        Animated.spring(bob, { toValue: 0, damping: 10, stiffness: 160, useNativeDriver: true }),
-        Animated.spring(tilt, { toValue: 0, damping: 10, stiffness: 160, useNativeDriver: true }),
-      ]).start();
-    });
-    return () => {
-      move.stop();
-      runBob.stop();
-      runTilt.stop();
-    };
-  }, [bob, bubbleOpacity, displayRoute, height, peeking, position, reducedMotion, tilt, width]);
-
-  useEffect(() => {
-    if (!reducedMotion) {
-      const idle = Animated.loop(Animated.sequence([
-        Animated.timing(bob, { toValue: -4, duration: 700, useNativeDriver: true }),
-        Animated.timing(bob, { toValue: 0, duration: 700, useNativeDriver: true }),
-      ]));
-      if (!running) idle.start();
-      return () => idle.stop();
-    }
-  }, [bob, reducedMotion, running]);
-
-  if (!route || !displayRoute || !n.ready) return null;
-  const peekBottom = COMPANION_LANE_BOTTOM_PX;
-  const rotate = tilt.interpolate({ inputRange: [-0.1, 0.1], outputRange: ['-6deg', '6deg'] });
-
-  return <>
-  {showPeek && <Pressable
-    accessibilityRole="button"
-    accessibilityLabel="Bring your companion back"
-    onPress={() => { void hapticTabSelect(); speak(route.category, 'explicit', `tap:${Date.now()}`); }}
-    style={{ position: 'absolute', bottom: peekBottom, left: companionPeekOffset(52), zIndex: 40, elevation: 8, width: 58, height: 70, borderRadius: 29, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 7 }}
-  >
-    <PixelAvatar spriteId={spriteId} seed={firstName || 'reshape buddy'} size={52} />
-    <View style={{ position: 'absolute', top: 2, right: 0, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1.5, borderRadius: 999, paddingHorizontal: 5, paddingVertical: 1 }}>
-      <Text style={{ color: '#4A2E18', fontSize: 10, fontWeight: '900' }}>…</Text>
-    </View>
-  </Pressable>}
-  <Animated.View
-    pointerEvents="none"
-    accessibilityRole="alert"
-    accessibilityLabel={line}
-    style={{
-      position: 'absolute', left: 0, bottom: COMPANION_LANE_BOTTOM_PX, zIndex: 40, elevation: 8,
-      width: companionSpeechMaxWidth(width), flexDirection: 'row', alignItems: 'flex-end', gap: 7,
-      transform: [{ translateX: position.x }, { translateY: bob }],
-    }}
-  >
-    <Animated.View pointerEvents="none" style={{ transform: [{ rotate }] }}>
-      <PixelAvatar spriteId={spriteId} seed={firstName || 'reshape buddy'} size={52} />
+  return (
+    <Animated.View
+      pointerEvents="none"
+      accessibilityRole="alert"
+      accessibilityLabel={line}
+      style={{
+        position: 'absolute',
+        left: 0,
+        bottom: COMPANION_LANE_BOTTOM_PX,
+        zIndex: 40,
+        elevation: 8,
+        width: speechWidth,
+        flexDirection: 'row',
+        alignItems: 'flex-end',
+        gap: 7,
+        opacity: fade,
+        transform: [{ translateX: slide }],
+      }}
+    >
+      <PixelAvatar
+        spriteId={spriteId}
+        seed={firstName || 'reshape buddy'}
+        size={52}
+        pose="standing"
+        breathing={!reducedMotion}
+        interactive={false}
+      />
+      <Animated.View
+        pointerEvents="none"
+        style={{
+          flex: 1,
+          backgroundColor: '#FFF1CF',
+          borderColor: '#8A5A2B',
+          borderWidth: 2,
+          borderRadius: 14,
+          paddingHorizontal: 11,
+          paddingVertical: 9,
+          shadowColor: '#000',
+          shadowOffset: { width: 0, height: 4 },
+          shadowOpacity: 0.28,
+          shadowRadius: 7,
+          elevation: 7,
+        }}
+      >
+        <Text style={{ color: '#4A2E18', fontSize: 12, lineHeight: 16, fontWeight: '800' }}>{line}</Text>
+      </Animated.View>
     </Animated.View>
-    <Animated.View pointerEvents="none" style={{ opacity: bubbleOpacity, flex: 1, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2, borderRadius: 14, paddingHorizontal: 11, paddingVertical: 9, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.28, shadowRadius: 7, elevation: 7 }}>
-      <Text style={{ color: '#4A2E18', fontSize: 12, lineHeight: 16, fontWeight: '800' }}>{line}</Text>
-    </Animated.View>
-  </Animated.View></>;
+  );
 }
