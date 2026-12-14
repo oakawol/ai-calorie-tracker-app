@@ -12,6 +12,7 @@ export interface RoomMember {
   avatarId?: string;
   joinedAt: number;
   online: boolean;
+  lastSeenAt?: number;
 }
 
 export interface RoomReaction { userId: string; emoji: string }
@@ -39,13 +40,21 @@ export type RoomMediaFilter =
   | 'dreamy' | 'soft-glow' | 'vivid' | 'faded' | 'autumn' | 'winter' | 'candy'
   | 'retro-game';
 
+export interface RoomLinkPreview {
+  url: string;
+  title: string;
+  description?: string;
+  imageUrl?: string;
+  host: string;
+}
+
 export interface RoomMessage {
   id: string;
   roomId: string;
   userId: string;
   senderName: string;
   senderAvatar?: string;
-  kind: 'text' | 'image' | 'voice' | 'video' | 'deleted' | 'system';
+  kind: 'text' | 'image' | 'voice' | 'video' | 'document' | 'deleted' | 'system';
   text: string;
   replyTo: { id: string; senderName: string; kind: string; text: string; deleted: boolean } | null;
   mimeType?: string;
@@ -58,6 +67,17 @@ export interface RoomMessage {
   delivered: boolean;
   read: boolean;
   mediaStatus?: 'ready' | 'processing' | 'failed';
+  fileName?: string;
+  width?: number;
+  height?: number;
+  original?: boolean;
+  forwarded?: boolean;
+  clientMessageId?: string;
+  mentions?: string[];
+  linkPreview?: RoomLinkPreview;
+  waveform?: number[];
+  queued?: boolean;
+  localUri?: string;
 }
 
 export interface ChatRoom {
@@ -69,11 +89,13 @@ export interface ChatRoom {
   memberCount: number;
   members: RoomMember[];
   unread: number;
+  mentionUnread?: number;
   lastMessage: RoomMessage | null;
   wallpaper: RoomWallpaper | null;
   icon: RoomIcon | null;
   pinned: boolean;
   pinnedMessageIds: string[];
+  pinnedMessages?: RoomMessage[];
 }
 
 export type RoomSocketEvent =
@@ -132,8 +154,10 @@ export async function updateRoomProfile(displayName: string, avatarId?: string):
   await call('/rooms/profile', { method: 'PUT', body: JSON.stringify({ displayName, avatarId }) });
 }
 
-export async function roomMessages(roomId: string, before?: number): Promise<{ messages: RoomMessage[]; hasMore: boolean; pinnedMessageIds: string[] }> {
-  const query = before ? `?before=${before}&limit=50` : '?limit=50';
+export async function roomMessages(roomId: string, before?: number, search?: string): Promise<{ messages: RoomMessage[]; hasMore: boolean; pinnedMessageIds: string[] }> {
+  const query = search?.trim()
+    ? `?q=${encodeURIComponent(search.trim())}&limit=50`
+    : before ? `?before=${before}&limit=50` : '?limit=50';
   const body = await call(`/rooms/${roomId}/messages${query}`);
   return {
     messages: (body.messages as RoomMessage[]) ?? [],
@@ -144,10 +168,72 @@ export async function roomMessages(roomId: string, before?: number): Promise<{ m
 
 export async function sendRoomMessage(
   roomId: string,
-  payload: { kind: 'text' | 'image' | 'voice'; text?: string; replyTo?: string; mimeType?: string; dataBase64?: string; durationMs?: number; filter?: RoomMediaFilter; filterIntensity?: number; lensSpec?: FaceLensSpec; lensOverlayBase64?: string },
+  payload: { kind: 'text' | 'image' | 'voice'; text?: string; replyTo?: string; mimeType?: string; dataBase64?: string; durationMs?: number; filter?: RoomMediaFilter; filterIntensity?: number; lensSpec?: FaceLensSpec; lensOverlayBase64?: string; clientMessageId?: string; waveform?: number[]; width?: number; height?: number; original?: boolean },
 ): Promise<RoomMessage> {
   const body = await post(`/rooms/${roomId}/messages`, payload);
   return body.message as RoomMessage;
+}
+
+
+export async function forwardRoomMessage(
+  roomId: string,
+  messageId: string,
+  targetRoomId: string,
+  clientMessageId?: string,
+): Promise<RoomMessage> {
+  const body = await post(`/rooms/${roomId}/messages/${messageId}/forward`, { targetRoomId, clientMessageId });
+  return body.message as RoomMessage;
+}
+
+export async function uploadRoomDocument(
+  roomId: string,
+  fileUri: string,
+  mimeType: string,
+  fileName: string,
+  caption: string,
+  replyTo: string | undefined,
+  clientMessageId: string | undefined,
+  onProgress: (fraction: number) => void,
+): Promise<RoomMessage> {
+  const token = await oracleSessionToken();
+  if (!token) throw new Error('Sign in again.');
+  const { File } = await import('expo-file-system');
+  const bytes = await new File(fileUri).arrayBuffer();
+  const params = new URLSearchParams({ name: fileName, caption });
+  if (replyTo) params.set('replyTo', replyTo);
+  if (clientMessageId) params.set('clientMessageId', clientMessageId);
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${CALORIE_API_URL}/rooms/${roomId}/messages/document?${params.toString()}`);
+    xhr.setRequestHeader('Content-Type', mimeType || 'application/octet-stream');
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.upload.onprogress = event => {
+      if (event.lengthComputable) onProgress(event.loaded / event.total);
+    };
+    xhr.onload = () => {
+      try {
+        const body = JSON.parse(xhr.responseText) as { message?: RoomMessage; error?: string };
+        if (xhr.status >= 200 && xhr.status < 300 && body.message) resolve(body.message);
+        else reject(new Error(body.error || 'Document upload nahi hua.'));
+      } catch { reject(new Error('Document upload nahi hua.')); }
+    };
+    xhr.onerror = () => reject(new Error('Oakawol server tak document nahi pahuncha. Internet check karo.'));
+    xhr.send(bytes);
+  });
+}
+
+export async function downloadRoomDocument(roomId: string, message: RoomMessage): Promise<string> {
+  const { Directory, File, Paths } = await import('expo-file-system');
+  const dir = new Directory(Paths.document, 'room-documents');
+  if (!dir.exists) dir.create({ intermediates: true });
+  const safeName = (message.fileName || 'document.bin').replace(/[^\w. -]/g, '_').slice(-100);
+  const file = new File(dir, `${message.id}-${safeName}`);
+  if (!file.exists) {
+    const { bytes } = await roomMediaBytes(roomId, message.id);
+    file.create();
+    file.write(bytes);
+  }
+  return file.uri;
 }
 
 export async function markRoomRead(roomId: string): Promise<void> {
@@ -388,7 +474,7 @@ export async function uploadRoomImage(
   caption: string,
   replyTo: string | undefined,
   onProgress: (fraction: number) => void,
-  options?: { filter?: RoomMediaFilter; filterIntensity?: number; lensSpec?: FaceLensSpec; lensOverlayBase64?: string },
+  options?: { filter?: RoomMediaFilter; filterIntensity?: number; lensSpec?: FaceLensSpec; lensOverlayBase64?: string; clientMessageId?: string; width?: number; height?: number; original?: boolean },
 ): Promise<RoomMessage> {
   if (options?.lensSpec && options.lensOverlayBase64) {
     const { File } = await import('expo-file-system');
@@ -396,7 +482,7 @@ export async function uploadRoomImage(
     let binary = '';
     for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
     onProgress(0.5);
-    const message = await sendRoomMessage(roomId, { kind: 'image', mimeType, dataBase64: btoa(binary), text: caption || undefined, replyTo, filter: options.filter, filterIntensity: options.filterIntensity, lensSpec: options.lensSpec, lensOverlayBase64: options.lensOverlayBase64 });
+    const message = await sendRoomMessage(roomId, { kind: 'image', mimeType, dataBase64: btoa(binary), text: caption || undefined, replyTo, filter: options.filter, filterIntensity: options.filterIntensity, lensSpec: options.lensSpec, lensOverlayBase64: options.lensOverlayBase64, clientMessageId: options.clientMessageId, width: options.width, height: options.height, original: options.original });
     onProgress(1);
     return message;
   }
@@ -408,6 +494,10 @@ export async function uploadRoomImage(
   if (replyTo) params.set('replyTo', replyTo);
   if (options?.filter) params.set('filter', options.filter);
   if (options?.filterIntensity !== undefined) params.set('filterIntensity', String(options.filterIntensity));
+  if (options?.clientMessageId) params.set('clientMessageId', options.clientMessageId);
+  if (options?.width) params.set('width', String(Math.round(options.width)));
+  if (options?.height) params.set('height', String(Math.round(options.height)));
+  if (options?.original) params.set('original', '1');
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${CALORIE_API_URL}/rooms/${roomId}/messages/image?${params.toString()}`);
@@ -482,4 +572,13 @@ export async function uploadRoomVideo(
     xhr.onerror = () => reject(new Error('Oakawol server tak video nahi pahuncha. Internet check karo.'));
     xhr.send(bytes);
   });
+}
+
+export async function roomMessagesAround(roomId: string, messageId: string): Promise<{ messages: RoomMessage[]; hasMore: boolean; pinnedMessageIds: string[] }> {
+  const body = await call(`/rooms/${roomId}/messages?around=${encodeURIComponent(messageId)}`);
+  return {
+    messages: (body.messages as RoomMessage[]) ?? [],
+    hasMore: body.hasMore === true,
+    pinnedMessageIds: (body.pinnedMessageIds as string[]) ?? [],
+  };
 }

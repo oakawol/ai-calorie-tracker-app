@@ -616,22 +616,21 @@ test('chat rooms wallpaper icon pins and pin room ordering', async t => {
   assert.equal(summary.rooms[0].icon.kind, 'photo');
   assert.equal(summary.rooms[0].wallpaper.kind, 'photo');
 
-  // Pin and unpin a message, with system messages in history.
+  // Pin and unpin a message without system pill clutter in history.
   assert.equal((await fetch(`${base}/rooms/${room.id}/messages/${text.message.id}/pin`, { method: 'POST', headers: h3, body: JSON.stringify({ pinned: true }) })).status, 404);
   const pinned = await (await fetch(`${base}/rooms/${room.id}/messages/${text.message.id}/pin`, { method: 'POST', headers: h2, body: JSON.stringify({ pinned: true }) })).json();
   assert.equal(pinned.pinned, true);
   assert.deepEqual(pinned.pinnedMessageIds, [text.message.id]);
-  assert.equal(pinned.message.kind, 'system');
-  assert.equal(pinned.message.text, 'Dost ne message pin kiya');
+  assert.equal(pinned.message.id, text.message.id);
   const history = await (await fetch(`${base}/rooms/${room.id}/messages`, { headers: h1 })).json();
   assert.deepEqual(history.pinnedMessageIds, [text.message.id]);
   const systemTexts = history.messages.filter(message => message.kind === 'system').map(message => message.text);
   assert.ok(systemTexts.includes('Dost ne background badla'));
   assert.ok(systemTexts.includes('Dost ne group icon badla'));
-  assert.ok(systemTexts.includes('Dost ne message pin kiya'));
+  assert.ok(!systemTexts.some(value => value.includes('message pin')));
   const unpinned = await (await fetch(`${base}/rooms/${room.id}/messages/${text.message.id}/pin`, { method: 'POST', headers: h1, body: JSON.stringify({ pinned: false }) })).json();
   assert.deepEqual(unpinned.pinnedMessageIds, []);
-  assert.equal(unpinned.message.text, 'Aviral ne message pin hataya');
+  assert.equal(unpinned.message.id, text.message.id);
   await fetch(`${base}/rooms/${room.id}/messages/${text.message.id}/pin`, { method: 'POST', headers: h1, body: JSON.stringify({ pinned: true }) });
   const pinnedSummary = await (await fetch(`${base}/rooms`, { headers: h1 })).json();
   assert.deepEqual(pinnedSummary.rooms[0].pinnedMessageIds, [text.message.id]);
@@ -683,7 +682,7 @@ test('chat rooms wallpaper pins and icon broadcast to all members including chan
     assert.ok(events.some(event => event.type === 'pins' && event.pinnedMessageIds.includes(text.message.id)));
     assert.ok(events.some(event => event.type === 'room_icon' && event.icon.value === '🌙'));
     assert.ok(events.some(event => event.type === 'message' && event.message.kind === 'system' && event.message.text === 'Aviral ne background badla'));
-    assert.ok(events.some(event => event.type === 'message' && event.message.kind === 'system' && event.message.text === 'Aviral ne message pin kiya'));
+    assert.ok(!events.some(event => event.type === 'message' && event.message.kind === 'system' && event.message.text.includes('message pin')));
     assert.ok(events.some(event => event.type === 'message' && event.message.kind === 'system' && event.message.text === 'Aviral ne group icon badla'));
   }
 });
@@ -1107,4 +1106,103 @@ test('room image upload rejects files above the configured limit', async t => {
   assert.equal(upload.status, 413);
   const history = await (await fetch(`${base}/rooms/${created.room.id}/messages`, { headers: h1 })).json();
   assert.equal(history.messages.length, 0);
+});
+
+test('chat rooms whatsapp parity document forward mention ticks pin search and ssrf guard', async t => {
+  const { base } = await startServer(t);
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const h2 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN2}` };
+  const h3 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN3}` };
+  const created = await (await fetch(`${base}/rooms`, { method: 'POST', headers: h1, body: JSON.stringify({ name: 'Parity room', displayName: 'Aviral', avatarId: 'male-01' }) })).json();
+  const room = created.room;
+  await fetch(`${base}/rooms/join`, { method: 'POST', headers: h2, body: JSON.stringify({ code: room.inviteCode, displayName: 'Dost', avatarId: 'female-01' }) });
+
+  const mention = await (await fetch(`${base}/rooms/${room.id}/messages`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({ kind: 'text', text: '@Dost protein plan dekho', clientMessageId: 'local-mention-1' }),
+  })).json();
+  assert.equal(mention.message.delivered, true);
+  assert.equal(mention.message.read, false);
+  assert.deepEqual(mention.message.mentions, ['user-2']);
+  const deduped = await (await fetch(`${base}/rooms/${room.id}/messages`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({ kind: 'text', text: '@Dost protein plan dekho', clientMessageId: 'local-mention-1' }),
+  })).json();
+  assert.equal(deduped.message.id, mention.message.id);
+  assert.equal(deduped.deduped, true);
+
+  const roomsForTwo = await (await fetch(`${base}/rooms`, { headers: h2 })).json();
+  const summary = roomsForTwo.rooms.find(item => item.id === room.id);
+  assert.ok(summary.mentionUnread >= 1);
+  assert.ok(summary.members.some(member => member.userId === 'user-1' && member.lastSeenAt > 0));
+
+  const pdf = Buffer.from('%PDF-1.4 fake diet plan bytes for member download test');
+  const doc = await (await fetch(`${base}/rooms/${room.id}/messages/document?name=${encodeURIComponent('diet plan.pdf')}&caption=${encodeURIComponent('@Dost ye raha')}&clientMessageId=local-doc-1`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/pdf', Authorization: `Bearer ${TOKEN}` },
+    body: pdf,
+  })).json();
+  assert.equal(doc.message.kind, 'document');
+  assert.equal(doc.message.fileName, 'diet plan.pdf');
+  assert.equal(doc.message.bytes, pdf.length);
+  assert.equal(doc.message.mimeType, 'application/pdf');
+  assert.deepEqual(doc.message.mentions, ['user-2']);
+  const download = await fetch(`${base}/rooms/${room.id}/messages/${doc.message.id}/media`, { headers: h2 });
+  assert.equal(download.status, 200);
+  assert.match(download.headers.get('content-disposition') || '', /attachment/);
+  assert.equal(Buffer.from(await download.arrayBuffer()).equals(pdf), true);
+  assert.equal((await fetch(`${base}/rooms/${room.id}/messages/${doc.message.id}/media`, { headers: h3 })).status, 404);
+  const dangerous = await fetch(`${base}/rooms/${room.id}/messages/document?name=run.exe`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream', Authorization: `Bearer ${TOKEN}` },
+    body: Buffer.from('MZ fake'),
+  });
+  assert.equal(dangerous.status, 400);
+
+  const voice = await (await fetch(`${base}/rooms/${room.id}/messages`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({ kind: 'voice', mimeType: 'audio/m4a', dataBase64: Buffer.alloc(400, 5).toString('base64'), durationMs: 3000, waveform: [0.2, 0.8, 0.4, 1] }),
+  })).json();
+  assert.deepEqual(voice.message.waveform, [0.2, 0.8, 0.4, 1]);
+
+  const second = await (await fetch(`${base}/rooms`, { method: 'POST', headers: h1, body: JSON.stringify({ name: 'Forward room', displayName: 'Aviral' }) })).json();
+  await fetch(`${base}/rooms/join`, { method: 'POST', headers: h2, body: JSON.stringify({ code: second.room.inviteCode, displayName: 'Dost' }) });
+  assert.equal((await fetch(`${base}/rooms/${room.id}/messages/${doc.message.id}/forward`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ targetRoomId: room.id }),
+  })).status, 400);
+  const forwarded = await (await fetch(`${base}/rooms/${room.id}/messages/${doc.message.id}/forward`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ targetRoomId: second.room.id, clientMessageId: 'local-forward-1' }),
+  })).json();
+  assert.equal(forwarded.message.forwarded, true);
+  assert.equal(forwarded.message.fileName, 'diet plan.pdf');
+  assert.equal((await fetch(`${base}/rooms/${second.room.id}/messages/${forwarded.message.id}/media`, { headers: h2 })).status, 200);
+  assert.equal((await fetch(`${base}/rooms/${second.room.id}/messages/${forwarded.message.id}/media`, { headers: h3 })).status, 404);
+
+  const beforePin = await (await fetch(`${base}/rooms/${room.id}/messages`, { headers: h1 })).json();
+  const pinned = await (await fetch(`${base}/rooms/${room.id}/messages/${mention.message.id}/pin`, {
+    method: 'POST', headers: h2, body: JSON.stringify({ pinned: true }),
+  })).json();
+  assert.deepEqual(pinned.pinnedMessageIds, [mention.message.id]);
+  const afterPin = await (await fetch(`${base}/rooms/${room.id}/messages`, { headers: h1 })).json();
+  assert.equal(afterPin.messages.length, beforePin.messages.length);
+  const pinnedSummary = await (await fetch(`${base}/rooms`, { headers: h1 })).json();
+  const pinnedRoom = pinnedSummary.rooms.find(item => item.id === room.id);
+  assert.equal(pinnedRoom.pinnedMessages[0].id, mention.message.id);
+  const around = await (await fetch(`${base}/rooms/${room.id}/messages?around=${mention.message.id}`, { headers: h1 })).json();
+  assert.ok(around.messages.some(item => item.id === mention.message.id));
+
+  const search = await (await fetch(`${base}/rooms/${room.id}/messages?q=${encodeURIComponent('diet plan')}`, { headers: h2 })).json();
+  assert.ok(search.messages.some(item => item.id === doc.message.id));
+
+  const ssrf = await (await fetch(`${base}/rooms/${room.id}/messages`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({ kind: 'text', text: 'dekho http://127.0.0.1:9/secret aur http://localhost/admin' }),
+  })).json();
+  assert.equal(ssrf.message.linkPreview, undefined);
+
+  await fetch(`${base}/rooms/${room.id}/read`, { method: 'POST', headers: h2, body: '{}' });
+  const history = await (await fetch(`${base}/rooms/${room.id}/messages`, { headers: h1 })).json();
+  const readMention = history.messages.find(item => item.id === mention.message.id);
+  assert.equal(readMention.delivered, true);
+  assert.equal(readMention.read, true);
 });

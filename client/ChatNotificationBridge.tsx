@@ -38,9 +38,9 @@ export default function ChatNotificationBridge() {
       if (event.type !== 'message') return;
       if (pathnameRef.current === '/chat' && getActiveChatRoom() === event.roomId) return;
       void listRooms()
-        .then(({ rooms }) => {
+        .then(({ rooms, me }) => {
           const room = rooms.find(item => item.id === event.roomId);
-          return notifyChatMessage(room?.name ?? 'Chat', event.message);
+          return notifyChatMessage(room?.name ?? 'Chat', event.message, me);
         })
         .catch(() => notifyChatMessage('Chat', event.message));
     }, () => undefined);

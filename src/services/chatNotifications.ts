@@ -143,17 +143,20 @@ export async function registerChatNotifications(): Promise<{ permission: boolean
   }
 }
 
-export async function notifyChatMessage(roomName: string, message: RoomMessage): Promise<void> {
+export async function notifyChatMessage(roomName: string, message: RoomMessage, me?: string): Promise<void> {
   if (Platform.OS === 'web' || activeRoomId === message.roomId) return;
   try {
     const module = await notifications();
     if (!await permissionGranted(module, false)) return;
     const preview = message.kind === 'image' ? '📷 Photo bheji hai'
       : message.kind === 'voice' ? '🎤 Voice note aaya hai'
+      : message.kind === 'document' ? `📄 ${message.fileName || 'Document'} bheja hai`
+      : message.kind === 'video' ? '🎬 Video bheja hai'
       : message.text.slice(0, 120);
+    const mentioned = !!me && (message.mentions ?? []).includes(me);
     await module.scheduleNotificationAsync({
       content: {
-        title: `💬 ${roomName}`,
+        title: mentioned ? `💬 ${roomName} me tumhe mention kiya` : `💬 ${roomName}`,
         body: `${message.senderName}: ${preview}`,
         sound: 'default',
         data: { url: '/chat', roomId: message.roomId },
