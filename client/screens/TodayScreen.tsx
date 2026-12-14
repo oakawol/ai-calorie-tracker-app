@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { Modal, Pressable, Text, TextInput, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
-import Svg, { Circle, G, Rect } from 'react-native-svg';
+import Svg, { Circle, G } from 'react-native-svg';
 import {
   Activity, BedDouble, Bike, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp, Dumbbell,
   Flame, Footprints, Gift, HeartPulse, ListChecks, MoonStar, Plus, Sparkles, Waves, Zap,
@@ -13,6 +13,8 @@ import { LowChips, microSummary } from '../MicronutrientsCard';
 import PixelAvatar from '../PixelAvatar';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 import PixelGardenCard from '../PixelGardenCard';
+import DetailedMuscleMap from '../exercises/MuscleMap';
+import type { MuscleZone } from '../exercises/types';
 import ThemeLogo from '../ThemeLogo';
 import WeeklyCoachCard from '../WeeklyCoachCard';
 import CalorieRing from '../../src/components/CalorieRing';
@@ -60,18 +62,25 @@ function TargetRing({ label, value, fraction, done, color }: { label: string; va
 }
 
 function MuscleMap({ muscles }: { muscles: string[] }) {
-  const has = (words: string[]) => muscles.some(m => words.some(w => m.includes(w)));
-  const on = C.coral;
-  const off = C.cardInner;
-  return <Svg width={74} height={104} viewBox="0 0 74 104">
-    <Circle cx={37} cy={11} r={9} fill={off} stroke={C.line} strokeWidth={1.5} />
-    <Rect x={25} y={23} width={24} height={20} rx={7} fill={has(['chest', 'pec', 'shoulder']) ? on : off} stroke={C.line} strokeWidth={1.5} />
-    <Rect x={27} y={45} width={20} height={18} rx={6} fill={has(['core', 'abs', 'back', 'lat']) ? on : off} stroke={C.line} strokeWidth={1.5} />
-    <Rect x={10} y={25} width={11} height={34} rx={5.5} fill={has(['arm', 'bicep', 'tricep', 'shoulder']) ? on : off} stroke={C.line} strokeWidth={1.5} />
-    <Rect x={53} y={25} width={11} height={34} rx={5.5} fill={has(['arm', 'bicep', 'tricep', 'shoulder']) ? on : off} stroke={C.line} strokeWidth={1.5} />
-    <Rect x={24} y={65} width={12} height={36} rx={6} fill={has(['leg', 'quad', 'hamstring', 'glute', 'calf']) ? on : off} stroke={C.line} strokeWidth={1.5} />
-    <Rect x={38} y={65} width={12} height={36} rx={6} fill={has(['leg', 'quad', 'hamstring', 'glute', 'calf']) ? on : off} stroke={C.line} strokeWidth={1.5} />
-  </Svg>;
+  const text = muscles.join(' ').toLowerCase();
+  const zones: MuscleZone[] = [];
+  const add = (zone: MuscleZone, words: string[]) => {
+    if (words.some((word) => text.includes(word)) && !zones.includes(zone)) zones.push(zone);
+  };
+  add('chest', ['chest', 'pec']);
+  add('back', ['back', 'lat']);
+  add('shoulders', ['shoulder', 'delt']);
+  add('biceps', ['bicep']);
+  add('triceps', ['tricep']);
+  add('forearms', ['forearm']);
+  add('abs', ['core', 'abs']);
+  add('glutes', ['glute']);
+  add('quads', ['quad', 'leg']);
+  add('hamstrings', ['hamstring', 'leg']);
+  add('calves', ['calf', 'calves', 'leg']);
+  return <View style={{ width: 104 }}>
+    <DetailedMuscleMap zones={zones} height={112} />
+  </View>;
 }
 
 export default function TodayScreen() {

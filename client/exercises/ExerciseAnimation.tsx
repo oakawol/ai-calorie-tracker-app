@@ -85,7 +85,7 @@ function Shoe({ ankle, knee, front }: { ankle: Pt; knee: Pt; front: boolean }) {
 function highlightShapes(pose: Pose, exercise: ExerciseEntry, pulse: number, front: boolean) {
   const shapes: React.ReactNode[] = [];
   exercise.zones.forEach((zone, index) => {
-    const color = index === 0 ? '#FF453A' : '#FF9F0A';
+    const color = index === 0 ? '#C8102E' : '#F3A6B5';
     const opacity = (index === 0 ? 0.88 : 0.55) * pulse;
     const key = `hl-${zone}`;
     const torsoAt = (t: number, side: number, rx: number, ry: number) => {
@@ -561,7 +561,7 @@ export default function ExerciseAnimation({
           <View style={{ flex: 1 }}>
             <Text style={{ color: C.text, fontWeight: '800', fontSize: 13 }}>{phaseLabel}</Text>
             <Text style={s.sub}>
-              <Text style={{ color: '#FF453A', fontWeight: '800' }}>{ZONE_LABELS[exercise.zones[0]!]}</Text>
+              <Text style={{ color: '#C8102E', fontWeight: '800' }}>{ZONE_LABELS[exercise.zones[0]!]}</Text>
               {exercise.zones.length > 1 ? ` working · ${exercise.zones.slice(1).map((zone: MuscleZone) => ZONE_LABELS[zone]).join(' and ')} assisting` : ' working'}
             </Text>
           </View>

@@ -11,7 +11,7 @@ import { ZONE_GROUP, type MuscleZone } from './types';
  * heads, two biceps heads, three triceps heads, lat fans, trap
  * diamond, glute medius and maximus, four quad heads with sartorius,
  * split hamstrings and two headed calves. Primary zone is red,
- * assisting zones orange. Also drives the analytics coverage map.
+ * assisting zones light pink on a pale grey pink body. Also drives the analytics coverage map.
  */
 export default function DetailedMuscleMap({
   zones = [],
@@ -25,16 +25,16 @@ export default function DetailedMuscleMap({
   height?: number;
 }) {
   const fillFor = (zone: MuscleZone): { fill: string; opacity: number } => {
-    if (zones.includes(zone)) return { fill: '#FF453A', opacity: 0.96 };
-    if (secondaryZones.includes(zone)) return { fill: '#FF9F0A', opacity: 0.82 };
+    if (zones.includes(zone)) return { fill: '#C8102E', opacity: 1 };
+    if (secondaryZones.includes(zone)) return { fill: '#F3A6B5', opacity: 1 };
     if (coverage) {
       const value = coverage[ZONE_GROUP[zone]];
-      if (value >= 70) return { fill: C.green, opacity: 0.35 + (value / 100) * 0.6 };
-      if (value >= 40) return { fill: C.yellow, opacity: 0.3 + (value / 100) * 0.55 };
-      if (value > 0) return { fill: C.coral, opacity: 0.3 + (value / 100) * 0.5 };
-      return { fill: C.muted, opacity: 0.13 };
+      if (value >= 70) return { fill: '#C8102E', opacity: 1 };
+      if (value >= 40) return { fill: '#E85D75', opacity: 1 };
+      if (value > 0) return { fill: '#F3A6B5', opacity: 1 };
+      return { fill: '#E3D2D2', opacity: 1 };
     }
-    return { fill: C.muted, opacity: 0.24 };
+    return { fill: '#E3D2D2', opacity: 1 };
   };
 
   const muscle = (zone: MuscleZone, d: string, fibres: string[], key: string) => {
@@ -42,9 +42,9 @@ export default function DetailedMuscleMap({
     const lit = zones.includes(zone) || secondaryZones.includes(zone);
     return (
       <React.Fragment key={key}>
-        <Path d={d} fill={fill} opacity={opacity} stroke={lit ? '#7A1F16' : C.line} strokeWidth={lit ? 0.9 : 0.6} strokeLinejoin="round" />
+        <Path d={d} fill={fill} opacity={opacity} stroke={lit ? '#8F0B22' : '#C4B2B2'} strokeWidth={lit ? 0.9 : 0.6} strokeLinejoin="round" />
         {fibres.map((f, i) => (
-          <Path key={i} d={f} fill="none" stroke="#000" opacity={lit ? 0.3 : 0.2} strokeWidth={0.7} strokeLinecap="round" />
+          <Path key={i} d={f} fill="none" stroke={lit ? '#6E0718' : '#9B8585'} opacity={lit ? 0.32 : 0.34} strokeWidth={0.7} strokeLinecap="round" />
         ))}
       </React.Fragment>
     );
@@ -66,14 +66,16 @@ export default function DetailedMuscleMap({
     const x = (n: number) => ox + n;
     return (
       <React.Fragment key={side}>
-        <Circle cx={x(50)} cy={15} r={10.5} fill={C.cardInner} stroke={C.line} strokeWidth={1.3} />
+        <Path d={`M${x(45)} 23 L${x(55)} 23 L${x(57)} 34 L${x(43)} 34 Z`} fill="#D8CCCC" stroke="#B9A8A8" strokeWidth={1} />
+        <Circle cx={x(50)} cy={14} r={10.5} fill="#B8B2B2" stroke="#9B9494" strokeWidth={1.2} />
         <Path
           d={`M${x(43)} 24 L${x(57)} 24 L${x(70)} 34 Q${x(78)} 40 ${x(75)} 54 L${x(69)} 86 Q${x(67)} 104 ${x(63)} 112 L${x(64)} 150 Q${x(64)} 160 ${x(61)} 168 L${x(60)} 202 Q${x(60)} 210 ${x(66)} 211 L${x(68)} 214 L${x(52)} 214 L${x(51)} 206 L${x(50)} 158 L${x(49)} 206 L${x(48)} 214 L${x(32)} 214 L${x(34)} 211 Q${x(40)} 210 ${x(40)} 202 L${x(39)} 168 Q${x(36)} 160 ${x(36)} 150 L${x(37)} 112 Q${x(33)} 104 ${x(31)} 86 L${x(25)} 54 Q${x(22)} 40 ${x(30)} 34 Z`}
-          fill={C.cardInner} stroke={C.line} strokeWidth={1.3} strokeLinejoin="round"
+          fill="#E9DDDD" stroke="#B9A8A8" strokeWidth={1.3} strokeLinejoin="round"
         />
-        <Path d={`M${x(29)} 38 Q${x(17)} 46 ${x(17)} 68 L${x(19)} 104 Q${x(20)} 116 ${x(24)} 120 Q${x(29)} 118 ${x(29)} 108 L${x(30)} 62 Z`} fill={C.cardInner} stroke={C.line} strokeWidth={1.1} />
-        <Path d={`M${x(71)} 38 Q${x(83)} 46 ${x(83)} 68 L${x(81)} 104 Q${x(80)} 116 ${x(76)} 120 Q${x(71)} 118 ${x(71)} 108 L${x(70)} 62 Z`} fill={C.cardInner} stroke={C.line} strokeWidth={1.1} />
-        <Path d={`M${x(35)} 110 L${x(65)} 110 L${x(64)} 132 L${x(52)} 132 L${x(50)} 122 L${x(48)} 132 L${x(36)} 132 Z`} fill={C.line} opacity={0.5} />
+        <Path d={`M${x(29)} 38 Q${x(17)} 46 ${x(17)} 68 L${x(19)} 104 Q${x(20)} 116 ${x(24)} 120 Q${x(29)} 118 ${x(29)} 108 L${x(30)} 62 Z`} fill="#E9DDDD" stroke="#B9A8A8" strokeWidth={1.1} />
+        <Path d={`M${x(71)} 38 Q${x(83)} 46 ${x(83)} 68 L${x(81)} 104 Q${x(80)} 116 ${x(76)} 120 Q${x(71)} 118 ${x(71)} 108 L${x(70)} 62 Z`} fill="#E9DDDD" stroke="#B9A8A8" strokeWidth={1.1} />
+        <Path d={`M${x(19)} 116 Q${x(14)} 124 ${x(18)} 132 Q${x(24)} 134 ${x(27)} 126 L${x(27)} 116 Z M${x(81)} 116 Q${x(86)} 124 ${x(82)} 132 Q${x(76)} 134 ${x(73)} 126 L${x(73)} 116 Z`} fill="#D8CCCC" stroke="#B9A8A8" strokeWidth={1} />
+        <Path d={`M${x(35)} 110 L${x(65)} 110 L${x(64)} 132 L${x(52)} 132 L${x(50)} 122 L${x(48)} 132 L${x(36)} 132 Z`} fill="#D8CCCC" opacity={0.72} />
 
         {pair('shoulders',
           `M${x(35)} 36 Q${x(24)} 38 ${x(22)} 50 Q${x(23)} 61 ${x(31)} 63 Q${x(37)} 58 ${x(37)} 46 Z`,
