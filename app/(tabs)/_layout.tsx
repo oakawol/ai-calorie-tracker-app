@@ -29,11 +29,11 @@ export default function TabLayout() {
   useEffect(() => subscribeChatImmersive(next => {
     setImmersive(next);
     AccessibilityInfo.isReduceMotionEnabled().then(reduced => {
-      const duration = reduced ? 220 : 1500;
+      const duration = reduced ? 220 : 3000;
       Animated.timing(immersiveAnim, { toValue: next ? 1 : 0, duration, easing: Easing.inOut(Easing.cubic), useNativeDriver: false }).start();
-      if (!reduced) [0, 420, 860, 1280].forEach((delay, index) => setTimeout(() => void hapticScrollEdge(index), delay));
+      if (!reduced) [0, 850, 1750, 2600].forEach((delay, index) => setTimeout(() => void hapticScrollEdge(index), delay));
       else void hapticTabSelect();
-    }).catch(() => Animated.timing(immersiveAnim, { toValue: next ? 1 : 0, duration: 1500, easing: Easing.inOut(Easing.cubic), useNativeDriver: false }).start());
+    }).catch(() => Animated.timing(immersiveAnim, { toValue: next ? 1 : 0, duration: 3000, easing: Easing.inOut(Easing.cubic), useNativeDriver: false }).start());
   }), [immersiveAnim]);
   const draggingRef = useRef(false);
   const previewRef = useRef(activeIndex);
