@@ -196,9 +196,16 @@ export async function createRoom(name: string, displayName: string, avatarId?: s
   return body.room as ChatRoom;
 }
 
-export async function joinRoom(code: string, displayName: string, avatarId?: string): Promise<ChatRoom> {
-  const body = await post('/rooms/join', { code, displayName, avatarId });
-  return body.room as ChatRoom;
+export async function joinRoom(code: string, displayName: string, avatarId?: string): Promise<{ room: ChatRoom; alreadyMember: boolean }> {
+  const clean = code.replace(/[^a-z0-9]/gi, '').toUpperCase();
+  const body = await post('/rooms/join', { code: clean, displayName, avatarId });
+  return { room: body.room as ChatRoom, alreadyMember: Boolean(body.alreadyMember) };
+}
+export async function pasteClipboardText(): Promise<string> {
+  const specifier: string = 'expo-clipboard';
+  const clipboard = await import(specifier).catch(() => null);
+  if (!clipboard?.getStringAsync) return '';
+  return String(await clipboard.getStringAsync().catch(() => ''));
 }
 
 export async function leaveRoom(roomId: string): Promise<void> {
