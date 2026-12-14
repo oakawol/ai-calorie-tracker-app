@@ -226,31 +226,45 @@ function EquipmentBack({ pose, exercise }: { pose: Pose; exercise: ExerciseEntry
   if (kind === 'floor' || kind === 'ab-wheel') {
     parts.push(<Rect key="mat" x={44} y={FLOOR_Y - 5} width={262} height={7} rx={3.5} fill={C.green} opacity={0.4} />);
   }
-  if (kind === 'bench' || kind === 'barbell-rack' || kind === 'smith') {
-    if (pattern === 'hip-thrust' || pattern === 'split-squat' || pattern === 'one-arm-row' || pattern === 'preacher-curl') {
+  const benchPattern = pattern === 'bench-press' || pattern === 'incline-press' || pattern === 'decline-press'
+    || pattern === 'skull-crusher' || pattern === 'chest-supported-row' || pattern === 'incline-curl';
+  if (benchPattern || kind === 'bench' || kind === 'incline-bench' || kind === 'decline-bench') {
+    if (pattern === 'incline-press' || pattern === 'chest-supported-row' || pattern === 'incline-curl' || kind === 'incline-bench') {
+      // Head end high on the left, seat low on the right, matching the torso.
+      parts.push(<G key="incline"><Polygon points="56,124 196,168 192,180 52,136" fill={METAL_DARK} /><Rect x={176} y={166} width={58} height={11} rx={5} fill={METAL_DARK} /><Rect x={82} y={150} width={9} height={85} fill={METAL} /><Rect x={204} y={177} width={9} height={58} fill={METAL} /></G>);
+    } else if (pattern === 'decline-press' || kind === 'decline-bench') {
+      parts.push(<G key="decline"><Polygon points="56,180 200,142 204,154 60,192" fill={METAL_DARK} /><Rect x={78} y={188} width={9} height={47} fill={METAL} /><Rect x={182} y={152} width={9} height={83} fill={METAL} /><Rect x={222} y={104} width={34} height={10} rx={5} fill={METAL} transform="rotate(-18 239 109)" /></G>);
+    } else if (pattern === 'hip-thrust' || pattern === 'split-squat' || pattern === 'one-arm-row' || pattern === 'preacher-curl') {
       parts.push(<G key="bench-side"><Rect x={52} y={158} width={92} height={11} rx={5} fill={METAL_DARK} /><Rect x={64} y={169} width={9} height={66} fill={METAL} /><Rect x={122} y={169} width={9} height={66} fill={METAL} /></G>);
     } else {
       parts.push(<G key="bench"><Rect x={58} y={160} width={158} height={11} rx={5} fill={METAL_DARK} /><Rect x={72} y={171} width={9} height={64} fill={METAL} /><Rect x={192} y={171} width={9} height={64} fill={METAL} /></G>);
     }
   }
-  if (kind === 'incline-bench') {
-    parts.push(<G key="incline"><Polygon points="62,138 208,182 204,194 58,150" fill={METAL_DARK} /><Rect x={86} y={168} width={9} height={67} fill={METAL} /><Rect x={182} y={190} width={9} height={45} fill={METAL} /></G>);
-  }
-  if (kind === 'decline-bench') {
-    parts.push(<G key="decline"><Polygon points="58,176 212,140 216,152 62,188" fill={METAL_DARK} /><Rect x={80} y={182} width={9} height={53} fill={METAL} /><Rect x={188} y={154} width={9} height={81} fill={METAL} /></G>);
-  }
   if (kind === 'barbell-rack' || kind === 'smith') {
-    const rackY = pattern === 'squat' ? 58 : 66;
-    parts.push(
-      <G key="rack">
-        <Rect x={92} y={rackY} width={9} height={FLOOR_Y - rackY} fill={METAL_DARK} />
-        <Rect x={238} y={rackY} width={9} height={FLOOR_Y - rackY} fill={METAL_DARK} />
-        <Rect x={82} y={FLOOR_Y - 7} width={30} height={7} rx={3} fill={METAL_DARK} />
-        <Rect x={228} y={FLOOR_Y - 7} width={30} height={7} rx={3} fill={METAL_DARK} />
-        {[0, 1, 2, 3].map((i) => <Circle key={i} cx={96.5} cy={rackY + 22 + i * 26} r={2.4} fill={METAL} />)}
-        {kind === 'smith' && <Line x1={96} y1={rackY + 8} x2={242} y2={rackY + 8} stroke={METAL} strokeWidth={4} />}
-      </G>,
-    );
+    if (benchPattern) {
+      // One pair of uprights behind the head end only. A second post at the
+      // feet end reads as a goalpost and is not how a bench rack looks.
+      parts.push(
+        <G key="rack">
+          <Rect x={60} y={54} width={9} height={FLOOR_Y - 54} fill={METAL_DARK} />
+          <Rect x={48} y={FLOOR_Y - 7} width={44} height={7} rx={3} fill={METAL_DARK} />
+          <Rect x={60} y={96} width={26} height={7} rx={3} fill={METAL} />
+          {[0, 1, 2, 3].map((i) => <Circle key={i} cx={64.5} cy={72 + i * 26} r={2.4} fill={METAL} />)}
+          {kind === 'smith' && <Line x1={118} y1={44} x2={118} y2={150} stroke={METAL} strokeWidth={4} strokeLinecap="round" />}
+        </G>,
+      );
+    } else {
+      const rackX = pattern === 'squat' || pattern === 'hack-squat' ? 128 : 96;
+      parts.push(
+        <G key="rack">
+          <Rect x={rackX} y={48} width={9} height={FLOOR_Y - 48} fill={METAL_DARK} />
+          <Rect x={rackX - 14} y={FLOOR_Y - 7} width={52} height={7} rx={3} fill={METAL_DARK} />
+          <Rect x={rackX} y={76} width={28} height={7} rx={3} fill={METAL} />
+          {[0, 1, 2, 3].map((i) => <Circle key={i} cx={rackX + 4.5} cy={64 + i * 26} r={2.4} fill={METAL} />)}
+          {kind === 'smith' && <Line x1={rackX + 34} y1={44} x2={rackX + 34} y2={190} stroke={METAL} strokeWidth={4} strokeLinecap="round" />}
+        </G>,
+      );
+    }
   }
   if (kind === 'pullup-bar') {
     parts.push(
@@ -310,6 +324,12 @@ function EquipmentBack({ pose, exercise }: { pose: Pose; exercise: ExerciseEntry
       </G>,
     );
   }
+  if (exercise.id === 'captains-chair-raise') {
+    parts.push(<G key="captain"><Rect x={118} y={104} width={104} height={12} rx={6} fill={METAL_DARK} /><Rect x={150} y={70} width={40} height={44} rx={8} fill={METAL_DARK} opacity={0.85} /><Rect x={126} y={116} width={9} height={119} fill={METAL} /><Rect x={206} y={116} width={9} height={119} fill={METAL} /></G>);
+  }
+  if (exercise.id === 'dragon-flag') {
+    parts.push(<G key="dragonbench"><Rect x={52} y={224} width={220} height={11} rx={5} fill={METAL_DARK} /><Rect x={66} y={235} width={9} height={3} fill={METAL} /></G>);
+  }
   if (kind === 'leg-press') {
     parts.push(
       <G key="legpress">
@@ -322,7 +342,7 @@ function EquipmentBack({ pose, exercise }: { pose: Pose; exercise: ExerciseEntry
     );
   }
   if (kind === 'wall') {
-    const wallX = pattern === 'wall-sit' ? 104 : pattern === 'pike-push-up' || pattern === 'inchworm' ? 296 : 84;
+    const wallX = pattern === 'wall-sit' ? 104 : pattern === 'handstand-push-up' || pattern === 'inchworm' ? 214 : pattern === 'pike-push-up' ? 296 : 84;
     parts.push(
       <G key="wall">
         <Rect x={wallX} y={18} width={14} height={FLOOR_Y - 18} fill={METAL_DARK} opacity={0.75} />
@@ -364,11 +384,11 @@ function EquipmentFront({ pose, exercise }: { pose: Pose; exercise: ExerciseEntr
   const parts: React.ReactNode[] = [];
 
   if (kind === 'barbell' || kind === 'barbell-rack' || kind === 'smith') {
-    const at = pattern === 'squat' || pattern === 'hack-squat' ? add(pose.neck, 0, 2) : wristMid;
+    const at = pattern === 'squat' || pattern === 'hack-squat' || (pattern === 'hinge' && kind === 'barbell-rack') ? add(pose.neck, -4, 0) : wristMid;
     if (exercise.variant === 'ez-bar') {
       parts.push(<Path key="ez" d={`M${pose.wF[0] - 26} ${pose.wF[1]} L${pose.wF[0]} ${pose.wF[1] - 7} L${wristMid[0]} ${wristMid[1] + 5} L${pose.wN[0]} ${pose.wN[1] - 7} L${pose.wN[0] + 26} ${pose.wN[1]}`} fill="none" stroke={METAL} strokeWidth={5} strokeLinecap="round" />);
     }
-    parts.push(<BarbellPlates key="plates" at={at} r={pattern === 'deadlift' ? 28 : 24} />);
+    parts.push(<BarbellPlates key="plates" at={at} r={pattern === 'deadlift' ? 28 : pattern.includes('press') ? 20 : 24} />);
   }
   if (kind === 'dumbbells') {
     parts.push(<Dumbbell key="db-f" at={pose.wF} angle={-8} />);
@@ -413,8 +433,12 @@ function EquipmentFront({ pose, exercise }: { pose: Pose; exercise: ExerciseEntr
       }
     }
   }
+  if (exercise.id === 'cable-lateral-raise') {
+    parts.push(<Line key="cable-lat" x1={306} y1={208} x2={pose.wN[0]} y2={pose.wN[1]} stroke={METAL} strokeWidth={2.6} />);
+    parts.push(<Circle key="grip-lat" cx={pose.wN[0]} cy={pose.wN[1]} r={5} fill={METAL_DARK} />);
+  }
   if (kind === 'band') {
-    const anchor: Pt = pattern === 'face-pull' ? [306, 62] : pattern === 'triceps-pushdown' ? [306, 52] : [170, FLOOR_Y - 2];
+    const anchor: Pt = pattern === 'face-pull' ? [306, 62] : pattern === 'triceps-pushdown' ? [306, 52] : exercise.id === 'towel-row' ? [300, 112] : [170, FLOOR_Y - 2];
     parts.push(<Line key="band-n" x1={anchor[0]} y1={anchor[1]} x2={pose.wN[0]} y2={pose.wN[1]} stroke={C.green} strokeWidth={6} strokeLinecap="round" opacity={0.85} />);
     parts.push(<Line key="band-f" x1={anchor[0]} y1={anchor[1]} x2={pose.wF[0]} y2={pose.wF[1]} stroke={C.green} strokeWidth={6} strokeLinecap="round" opacity={0.6} />);
   }
@@ -429,7 +453,7 @@ function EquipmentFront({ pose, exercise }: { pose: Pose; exercise: ExerciseEntr
     );
   }
   if (kind === 'leg-machine') {
-    const padAt = pattern === 'leg-extension' ? mid(pose.aN, pose.aF) : add(mid(pose.aN, pose.aF), 8, -6);
+    const padAt = pattern === 'leg-extension' || pattern === 'seated-leg-curl' ? add(mid(pose.aN, pose.aF), 10, 2) : add(mid(pose.aN, pose.aF), 8, -6);
     parts.push(<G key="legpad"><Line x1={301} y1={120} x2={padAt[0]} y2={padAt[1]} stroke={METAL} strokeWidth={6} strokeLinecap="round" /><Ellipse cx={padAt[0]} cy={padAt[1]} rx={13} ry={9} fill={METAL_DARK} /></G>);
   }
   if (kind === 'pec-deck') {

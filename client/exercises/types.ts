@@ -38,7 +38,8 @@ export type MovementPattern =
   | 'sit-up' | 'bicycle' | 'reverse-crunch' | 'lying-leg-raise' | 'hanging-raise'
   | 'russian-twist' | 'mountain-climber' | 'burpee' | 'hollow-hold' | 'flutter-kick'
   | 'ab-wheel' | 'woodchopper' | 'pallof' | 'jumping-jack' | 'high-knees'
-  | 'inchworm' | 'bear-crawl';
+  | 'inchworm' | 'bear-crawl' | 'floor-press' | 'chest-supported-row' | 'incline-curl'
+  | 'seated-leg-curl' | 'handstand-push-up' | 'hip-adduction';
 
 /** Equipment drawn around the figure for a movement. */
 export type EquipmentKind =

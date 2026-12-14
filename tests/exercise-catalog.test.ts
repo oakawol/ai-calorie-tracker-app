@@ -115,3 +115,44 @@ describe('parametric figure poses', () => {
     expect(patternDuration('pull-up', 'negative')).toBeGreaterThan(patternDuration('pull-up'));
   });
 });
+
+describe('exercise form audit', () => {
+  it('press elbows travel toward the feet and the bar stays off the face', () => {
+    for (const pattern of ['bench-press', 'incline-press', 'decline-press'] as const) {
+      const bottom = poseAt(pattern, 0);
+      const top = poseAt(pattern, 0.5);
+      // Head is on the left and feet on the right in side view. Elbows
+      // tuck toward the feet, never back toward the head.
+      expect(bottom.eN[0], pattern).toBeGreaterThan(bottom.sN[0] + 18);
+      expect(bottom.wN[0], pattern).toBeGreaterThan(bottom.head[0] + 34);
+      expect(Math.abs(top.wN[0] - top.sN[0]), pattern).toBeLessThan(16);
+      expect(top.wN[1], pattern).toBeLessThan(bottom.wN[1] - 30);
+    }
+  });
+
+  it('push up elbows point toward the feet at the bottom', () => {
+    for (const pattern of ['push-up', 'push-up-diamond', 'push-up-decline', 'push-up-knee', 'pike-push-up'] as const) {
+      const bottom = poseAt(pattern, 0.5);
+      expect(bottom.eN[0], pattern).toBeGreaterThan(bottom.sN[0] + 14);
+    }
+  });
+
+  it('keeps upper arm and forearm lengths believable in press and arm work', () => {
+    const length = (a: number[], b: number[]) => Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!);
+    for (const pattern of ['overhead-press', 'triceps-pushdown', 'preacher-curl', 'face-pull'] as const) {
+      for (const phase of [0, 0.5]) {
+        const pose = poseAt(pattern, phase);
+        expect(length(pose.sN, pose.eN), pattern).toBeGreaterThan(18);
+        expect(length(pose.eN, pose.wN), pattern).toBeGreaterThan(18);
+      }
+    }
+  });
+
+  it('maps floor press and machine variants to their own movements', () => {
+    expect(libraryExerciseById('floor-press')?.pattern).toBe('floor-press');
+    expect(libraryExerciseById('chest-supported-row')?.pattern).toBe('chest-supported-row');
+    expect(libraryExerciseById('seated-leg-curl')?.pattern).toBe('seated-leg-curl');
+    expect(libraryExerciseById('hip-adduction-machine')?.pattern).toBe('hip-adduction');
+    expect(libraryExerciseById('handstand-push-up')?.pattern).toBe('handstand-push-up');
+  });
+});
