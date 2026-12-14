@@ -729,9 +729,9 @@ export default function RoomMusicParty({
           <Pressable
             accessibilityLabel="Close music party"
             onPress={() => onExpandedChange(false)}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'center', paddingVertical: 6 }}>
-            <X size={16} color={colors.muted} />
-            <Text style={{ color: colors.muted, fontWeight: '800' }}>Band karo</Text>
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'center', paddingVertical: 10, paddingHorizontal: 22, borderRadius: 999, borderWidth: 1.5, borderColor: '#C98A4B', backgroundColor: colors.cardInner }}>
+            <X size={16} color={colors.text} />
+            <Text style={{ color: colors.text, fontWeight: '900' }}>Band karo</Text>
           </Pressable>
         </ScrollView>
       ) : null}

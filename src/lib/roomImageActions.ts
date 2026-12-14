@@ -25,7 +25,6 @@ export async function saveRoomImageToGallery(fileUri: string, mimeType: string):
     await shareRoomImage(fileUri, mimeType);
     return 'shared';
   }
-  // eslint-disable-next-line import/no-unresolved
   const mediaLibrary = await import('expo-media-library').catch(() => null);
   if (!mediaLibrary?.saveToLibraryAsync) {
     await shareRoomImage(fileUri, mimeType);
@@ -51,8 +50,7 @@ export async function saveRoomImageToGallery(fileUri: string, mimeType: string):
 
 export async function shareRoomImage(fileUri: string, mimeType: string): Promise<void> {
   if (hasNativeModule('ExpoSharing')) {
-    // eslint-disable-next-line import/no-unresolved
-    const sharing = await import('expo-sharing').catch(() => null);
+      const sharing = await import('expo-sharing').catch(() => null);
     if (sharing?.shareAsync && await sharing.isAvailableAsync().catch(() => false)) {
       await sharing.shareAsync(fileUri, { mimeType, dialogTitle: 'Photo share karo' });
       return;
@@ -65,7 +63,6 @@ export async function shareRoomImage(fileUri: string, mimeType: string): Promise
 
 export async function copyRoomImage(base64: string): Promise<boolean> {
   if (!hasNativeModule('ExpoClipboard')) return false;
-  // eslint-disable-next-line import/no-unresolved
   const clipboard = await import('expo-clipboard').catch(() => null);
   if (!clipboard?.setImageAsync) return false;
   await clipboard.setImageAsync(base64);
@@ -74,7 +71,6 @@ export async function copyRoomImage(base64: string): Promise<boolean> {
 
 export async function copyRoomText(text: string): Promise<boolean> {
   if (!hasNativeModule('ExpoClipboard')) return false;
-  // eslint-disable-next-line import/no-unresolved
   const clipboard = await import('expo-clipboard').catch(() => null);
   if (!clipboard?.setStringAsync) return false;
   await clipboard.setStringAsync(text);

@@ -844,6 +844,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
 
       <Modal visible={!!menuFor} transparent animationType="slide" onRequestClose={() => setMenuFor(null)}>
         <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' }} behavior={chatKeyboardBehavior(Platform.OS)}>
+          <Pressable accessibilityLabel="Close chat options" onPress={() => setMenuFor(null)} style={{ flex: 1 }} />
           <View style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 22, gap: 13, paddingBottom: 34 }}>
             <Text style={{ color: C.text, fontSize: 19, fontWeight: '900' }}>Chat ka naam badlo</Text>
             <TextInput accessibilityLabel="Chat title" value={renameText} onChangeText={setRenameText} maxLength={80}
@@ -877,8 +878,8 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
             }} style={{ backgroundColor: C.cardInner, borderRadius: 999, paddingVertical: 14, alignItems: 'center' }}>
               <Text style={{ color: C.danger, fontWeight: '800' }}>Chat delete karo</Text>
             </Pressable>
-            <Pressable accessibilityLabel="Close chat options" onPress={() => setMenuFor(null)} style={{ alignItems: 'center', paddingVertical: 8 }}>
-              <Text style={{ color: C.muted }}>Band karo</Text>
+            <Pressable accessibilityLabel="Close chat options" onPress={() => setMenuFor(null)} style={{ alignItems: 'center', paddingVertical: 14, borderRadius: 999, borderWidth: 1.5, borderColor: '#C98A4B', backgroundColor: C.cardInner }}>
+              <Text style={{ color: C.text, fontWeight: '900' }}>Band karo</Text>
             </Pressable>
           </View>
         </KeyboardAvoidingView>
