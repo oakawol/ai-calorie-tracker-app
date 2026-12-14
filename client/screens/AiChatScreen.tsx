@@ -392,9 +392,13 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   async function send(text: string, retry?: PendingSend) {
     const message = (retry?.content ?? text).trim().slice(0, 1000);
     if ((!message && !photo) || sendingRef.current || !signedIn) return;
-    if (!retry && !photo) {
+    if (!retry) {
+      // A clear diary command must run in the app even if a photo is still
+      // attached. Sending it to the model lets the model claim it logged
+      // water or food when nothing was actually saved.
       const action = parseChatAction(message, { glassSizeMl: n.appSettings.glassSizeMl });
       if (action) {
+        setPhoto(null);
         await sendLocalAction(message, action);
         return;
       }

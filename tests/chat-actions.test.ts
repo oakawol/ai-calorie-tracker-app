@@ -5,6 +5,7 @@ import type { Food, FoodLog, WaterLog } from '../shared/types';
 describe('AI chat action parser', () => {
   it('parses water in English and Hindi units', () => {
     expect(parseChatAction('add 250 ml water')).toEqual({ kind: 'add_water', amountMl: 250 });
+    expect(parseChatAction('pani add kardo 250 ml')).toEqual({ kind: 'add_water', amountMl: 250 });
     expect(parseChatAction('250 ml paani add karo')).toEqual({ kind: 'add_water', amountMl: 250 });
     expect(parseChatAction('maine ek glass paani piya', { glassSizeMl: 300 })).toEqual({ kind: 'add_water', amountMl: 300 });
     expect(parseChatAction('2 glass water add karo')).toEqual({ kind: 'add_water', amountMl: 500 });
@@ -42,6 +43,19 @@ describe('AI chat action parser', () => {
     expect(before).toBe(1300);
     expect(after).toBe(1550);
     expect(after - before).toBe(250);
+  });
+
+  it('adds 250 ml twice from zero to reach the 500 ml Home total', () => {
+    const date = '2026-12-15';
+    const logs: WaterLog[] = [];
+    for (const [index, phrase] of ['add 250 ml water', 'pani add kardo 250 ml'].entries()) {
+      const action = parseChatAction(phrase);
+      expect(action).toEqual({ kind: 'add_water', amountMl: 250 });
+      if (action?.kind === 'add_water') {
+        logs.push({ id: `w${index}`, date, amountMl: action.amountMl, createdAt: '2026-12-15T09:00:00.000Z' });
+      }
+    }
+    expect(waterTotalMlForDay(logs, [], date)).toBe(500);
   });
 
   it('parses food quantity meal and grams for confirmation', () => {
