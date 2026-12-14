@@ -485,8 +485,9 @@ async function cloudflareChatAttempt(user, sessionId, context, history, message,
           ...history,
           { role: 'user', content: message },
         ],
-        max_tokens: attempt ? 700 : CHAT_MAX_OUTPUT_TOKENS,
+        max_tokens: attempt ? 900 : CHAT_MAX_OUTPUT_TOKENS,
         temperature: attempt ? 0.35 : 0.6,
+        chat_template_kwargs: { enable_thinking: false },
       }),
     });
   } catch (error) {
