@@ -19,6 +19,10 @@ if (!SECRET || SECRET.length < 32) { console.error('AUTH_SECRET missing'); proce
 if (!RESEND_API_KEY) { console.log('Weekly reports skipped. Email provider is not configured yet.'); process.exit(0); }
 const db = new DatabaseSync(DB_PATH);
 db.exec('CREATE TABLE IF NOT EXISTS report_prefs (user_id TEXT PRIMARY KEY, weekly_enabled INTEGER NOT NULL DEFAULT 1, last_sent_week TEXT, updated_at INTEGER NOT NULL)');
+// Keep the provider message id so a missing email can be traced in the
+// Resend dashboard. Older databases do not have the column yet.
+const prefColumns = db.prepare('PRAGMA table_info(report_prefs)').all().map(row => row.name);
+if (!prefColumns.includes('last_message_id')) db.exec('ALTER TABLE report_prefs ADD COLUMN last_message_id TEXT');
 const range = weekRange();
 const users = db.prepare(`SELECT users.id, users.email, diary.json, report_prefs.last_sent_week
   FROM users JOIN diary ON diary.user_id = users.id
@@ -45,12 +49,22 @@ for (const user of users) {
       from: FROM, to: [user.email], subject: 'Your Oakawol weekly report',
       text: `Your weekly report for ${range.start} to ${range.end} is attached. Turn off these emails: ${unsubscribe}`,
       html,
+      // One click unsubscribe headers help Gmail treat this as a proper
+      // subscription email instead of possible spam.
+      headers: {
+        'List-Unsubscribe': `<${unsubscribe}>`,
+        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+      },
+      tags: [{ name: 'kind', value: 'weekly_report' }],
       attachments: [{ filename: 'oakawol-weekly-report.pdf', content: pdf.toString('base64') }],
     }),
   });
-  if (!res.ok) { console.error('weekly report failed for one user', res.status); continue; }
-  db.prepare('INSERT INTO report_prefs (user_id, weekly_enabled, last_sent_week, updated_at) VALUES (?, 1, ?, ?) ON CONFLICT(user_id) DO UPDATE SET last_sent_week = excluded.last_sent_week, updated_at = excluded.updated_at')
-    .run(user.id, range.key, Date.now());
+  const result = await res.json().catch(() => ({}));
+  if (!res.ok) { console.error('weekly report failed for one user', res.status, String(result.message || result.name || '').slice(0, 200)); continue; }
+  const messageId = typeof result.id === 'string' ? result.id : null;
+  console.log('weekly report accepted by provider, message id:', messageId || 'unknown');
+  db.prepare('INSERT INTO report_prefs (user_id, weekly_enabled, last_sent_week, last_message_id, updated_at) VALUES (?, 1, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET last_sent_week = excluded.last_sent_week, last_message_id = excluded.last_message_id, updated_at = excluded.updated_at')
+    .run(user.id, range.key, messageId, Date.now());
   sent += 1;
 }
 console.log(`Weekly reports sent: ${sent}`);

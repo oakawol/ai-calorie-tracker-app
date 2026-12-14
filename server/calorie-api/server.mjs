@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, s
 CREATE INDEX IF NOT EXISTS photos_user_created ON photos(user_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS report_prefs (user_id TEXT PRIMARY KEY, weekly_enabled INTEGER NOT NULL DEFAULT 1, last_sent_week TEXT, updated_at INTEGER NOT NULL);
 `);
+const prefColumns = db.prepare('PRAGMA table_info(report_prefs)').all().map(row => row.name);
+if (!prefColumns.includes('last_message_id')) db.exec('ALTER TABLE report_prefs ADD COLUMN last_message_id TEXT');
 const hmac = value => crypto.createHmac('sha256', SECRET).update(value).digest('hex');
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 const now = () => Date.now();
@@ -402,7 +404,8 @@ const server = http.createServer(async (req, res) => {
       db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').run(sha(token), user.id, now() + 30 * 86400000, now());
       return json(res, 200, { token, user });
     }
-    if (req.method === 'GET' && url.pathname === '/reports/unsubscribe') {
+    // GET is the footer link. POST is the mail app one click unsubscribe.
+    if ((req.method === 'GET' || req.method === 'POST') && url.pathname === '/reports/unsubscribe') {
       const uid = url.searchParams.get('u') || '';
       const token = url.searchParams.get('t') || '';
       const expected = hmac(`unsubscribe:${uid}`);
