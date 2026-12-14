@@ -59,11 +59,32 @@ export async function requestHealthConnectAccess(accountId?: string): Promise<He
   await AsyncStorage.setItem(settingsKey(accountId), 'true');
   return getHealthConnectStatus(accountId);
 }
+export interface HealthConnectBackgroundStatus {
+  /** False on Health Connect versions without background reads (pre Android 15 era). Null when unknown. */
+  featureAvailable: boolean | null;
+  granted: boolean;
+}
+
+/** Background-read feature and permission status. Never prompts. */
+export async function getHealthConnectBackgroundStatus(): Promise<HealthConnectBackgroundStatus> {
+  const module = await load();
+  if (!module) return { featureAvailable: null, granted: false };
+  const [feature, granted] = await Promise.all([
+    module.getFeatureStatus(module.HealthConnectFeature.READ_HEALTH_DATA_IN_BACKGROUND).catch(() => null),
+    module.getGrantedPermissions().catch(() => []),
+  ]);
+  return {
+    featureAvailable: feature === null ? null : feature === module.FeatureStatus.AVAILABLE,
+    granted: hasPermission(granted, 'read', 'BackgroundAccessPermission'),
+  };
+}
+
 export async function requestHealthConnectBackgroundAccess(): Promise<boolean> {
   const module = await load();
   if (!module) return false;
-  const granted = await module.getGrantedPermissions().catch(() => []);
-  if (hasPermission(granted, 'read', 'BackgroundAccessPermission')) return true;
+  const status = await getHealthConnectBackgroundStatus();
+  if (status.granted) return true;
+  if (status.featureAvailable === false) return false;
   const result = await module.requestPermission([{ accessType: 'read', recordType: 'BackgroundAccessPermission' }]).catch(() => []);
   return hasPermission(result, 'read', 'BackgroundAccessPermission');
 }

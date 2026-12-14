@@ -32,8 +32,11 @@ function inOrder<T>(operation: () => Promise<T>): Promise<T> {
 async function notifications(): Promise<Notifications> {
   if (Platform.OS === 'web') throw new Error('Local reminders are available in the iOS or Android app.');
   loaded ??= import('expo-notifications').then(module => {
+    // Same handler as chatNotifications: whichever module loads last
+    // wins globally, so they must not fight. Reminder content itself
+    // carries sound: false, so reminders stay quiet.
     module.setNotificationHandler({ handleNotification: async () => ({
-      shouldPlaySound: false, shouldSetBadge: false, shouldShowBanner: true, shouldShowList: true,
+      shouldPlaySound: true, shouldSetBadge: true, shouldShowBanner: true, shouldShowList: true,
     }) });
     return module;
   });

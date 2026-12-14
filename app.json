@@ -41,7 +41,8 @@
         "android.permission.health.READ_SLEEP",
         "android.permission.health.WRITE_NUTRITION",
         "android.permission.health.WRITE_WEIGHT",
-        "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND"
+        "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND",
+        "android.permission.POST_NOTIFICATIONS"
       ]
     },
     "web": {
@@ -71,13 +72,18 @@
           "enableBackgroundRecording": false
         }
       ],
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "enableBackgroundRemoteNotifications": true
+        }
+      ],
       [
         "@kingstinct/react-native-healthkit",
         {
           "NSHealthShareUsageDescription": "Allow Oakawol Calorie Tracker to read steps, active energy, weight, sleep, and workouts from Apple Health.",
           "NSHealthUpdateUsageDescription": "Allow Oakawol Calorie Tracker to save logged nutrition and weight to Apple Health.",
-          "background": false
+          "background": true
         }
       ],
       "expo-asset",

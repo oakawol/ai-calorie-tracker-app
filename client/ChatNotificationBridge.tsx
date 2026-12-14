@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import { useNutrition } from '../src/store';
 import { connectRoomSocket, listRooms } from '../src/lib/roomChat';
+import { syncBackgroundSteps } from '../src/services/backgroundSteps';
 import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage } from '../src/services/chatNotifications';
 import { getHealthStatus, readHealthSummary } from '../src/services/healthKit';
 import { localDate } from '../shared/dates';
@@ -11,7 +12,10 @@ import { localDate } from '../shared/dates';
  * Keeps cute chat notifications and step milestones alive while the app
  * runs. Steps are counted by the phone OS in the background through
  * Apple Health or Health Connect. This bridge reads them on open and
- * foreground. Android also checks in the background through its task.
+ * foreground, and re-registers closed-app background step checks
+ * (Android WorkManager task, iOS HealthKit observer) on launch and on
+ * account/goal change. The background mechanisms themselves are
+ * defined at module load in backgroundSteps.
  */
 export default function ChatNotificationBridge() {
   const n = useNutrition();
@@ -43,7 +47,15 @@ export default function ChatNotificationBridge() {
     return () => socket.close();
   }, [signedIn]);
 
+  // Re-register closed-app step checks once the real account and goal
+  // are known. No prompts here; enabling stays an explicit Settings tap.
   useEffect(() => {
+    if (!n.ready) return;
+    void syncBackgroundSteps(stepsGoal, owner);
+  }, [n.ready, owner, stepsGoal]);
+
+  useEffect(() => {
+    if (!n.ready) return;
     let alive = true;
     const checkSteps = async () => {
       try {
@@ -58,7 +70,7 @@ export default function ChatNotificationBridge() {
       if (state === 'active') void checkSteps();
     });
     return () => { alive = false; subscription.remove(); };
-  }, [owner, stepsGoal]);
+  }, [n.ready, owner, stepsGoal]);
 
   return null;
 }

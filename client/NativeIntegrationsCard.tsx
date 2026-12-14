@@ -7,7 +7,8 @@ import { getHealthStatus, HEALTH_PROVIDER_NAME, openHealthConnectSettings, reque
 import { HEALTH_PROVIDERS } from '../shared/healthProviders';
 import { hapticTabSelect } from '../src/utils/haptics';
 import { Card, Button, C, s } from './ui';
-import { androidBackgroundStepsRegistered, enableAndroidBackgroundSteps } from '../src/services/androidStepTask';
+import { disableBackgroundSteps, enableBackgroundSteps, getBackgroundStepsStatus, type BackgroundStepsStatus } from '../src/services/backgroundSteps';
+import { getChatPushConfigStatus, sendTestStepNotification } from '../src/services/chatNotifications';
 
 const DEFAULT_PRIORITY = Platform.OS === 'android' ? ['Health Connect', 'Phone'] : ['Apple Health', 'Phone'];
 
@@ -18,12 +19,17 @@ export default function NativeIntegrationsCard() {
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [backgroundSteps, setBackgroundSteps] = useState(false);
+  const [backgroundSteps, setBackgroundSteps] = useState<BackgroundStepsStatus | null>(null);
+  const chatPushConfigured = getChatPushConfigStatus().projectIdConfigured;
+  async function refreshBackgroundSteps() {
+    setBackgroundSteps(await getBackgroundStepsStatus(account).catch(() => null));
+  }
   useEffect(() => {
     let active = true;
     setReminders(null);
     setHealth(null);
-    void androidBackgroundStepsRegistered().then(value => { if (active) setBackgroundSteps(value); }).catch(() => undefined);
+    setBackgroundSteps(null);
+    void getBackgroundStepsStatus(account).then(value => { if (active) setBackgroundSteps(value); }).catch(() => undefined);
     void Promise.all([getReminderSettings(account), getHealthStatus(account)])
       .then(([r, h]) => { if (active) { setReminders(r); setHealth(h); } })
       .catch((e) => { if (active) setMessage(e instanceof Error ? e.message : 'Please try again.'); });
@@ -67,14 +73,49 @@ export default function NativeIntegrationsCard() {
               <Button title={health?.enabled ? `Disconnect ${HEALTH_PROVIDER_NAME}` : `Connect ${HEALTH_PROVIDER_NAME}`} secondary disabled={busy || !health?.available} onPress={() => void act(async () => setHealth(health?.enabled ? await setHealthEnabled(false, account) : await requestHealthAccess(account)))} />
               {health?.enabled && <Button title={`Sync ${HEALTH_PROVIDER_NAME} now`} disabled={busy} onPress={() => void act(n.syncHealth)} />}
               {Platform.OS === 'android' && health?.available && <Button title="Manage Health Connect permissions" secondary disabled={busy} onPress={() => void act(openHealthConnectSettings)} />}
-              {Platform.OS === 'android' && health?.enabled && (
+              {(Platform.OS === 'android' || Platform.OS === 'ios') && (
                 <>
-                  <Text style={s.sub}>Background steps: app band ho tab bhi har 1 ghante ke aas paas steps check honge aur milestone par cute notification aayega. Iske liye Health Connect background read permission lagegi. Battery par halka asar padega.</Text>
-                  <Button title={backgroundSteps ? 'Background steps on hai' : 'Background steps on karo'} secondary={backgroundSteps} disabled={busy} onPress={() => void act(async () => {
-                    const result = await enableAndroidBackgroundSteps(n.profile.dailyStepsGoal ?? 10000, account);
-                    setBackgroundSteps(true);
-                    setMessage(result);
+                  <Text style={[s.label, { marginTop: 8 }]}>Background steps (app band ho tab bhi)</Text>
+                  <Text style={s.sub}>
+                    {Platform.OS === 'android'
+                      ? 'App band ho tab bhi Android lagbhag har 1 ghante steps check karega aur milestone (goal ka 25/50/75/100% ya har 2000 steps) par cute notification aayega. Iske liye Health Connect background read permission lagegi. Exact time Android decide karta hai, battery saver use aur delay kar sakta hai, aur app force-stop kar diya to dobara kholne tak check nahi hoga.'
+                      : 'App band ho tab bhi Apple Health naye steps par app ko background me jagayega (lagbhag har 1 ghante) aur milestone (goal ka 25/50/75/100% ya har 2000 steps) par cute notification aayega. Exact time iOS decide karta hai. App ko swipe karke force-quit kar diya to iOS dobara kholne tak nahi jagayega. Apple read permission chhupata hai, isliye steps na dikhe to Apple Health me Oakawol ki permission check karo.'}
+                  </Text>
+                  <Text style={s.sub}>
+                    Status: {backgroundSteps === null ? 'checking…' : [
+                      backgroundSteps.enabled ? 'on' : 'off',
+                      backgroundSteps.registered
+                        ? (Platform.OS === 'android' ? 'background task registered' : 'Apple Health observer active')
+                        : 'background check registered nahi hai',
+                      `notification permission ${backgroundSteps.notificationPermission}`,
+                      Platform.OS === 'android'
+                        ? `Health Connect background permission ${backgroundSteps.healthBackgroundPermission ? 'granted' : 'nahi mili'}${backgroundSteps.healthBackgroundFeatureAvailable === false ? ' (is phone par feature available nahi hai)' : ''}`
+                        : `Apple Health ${backgroundSteps.healthConnected ? 'connected' : 'connected nahi hai'}`,
+                      backgroundSteps.lastCheckAt
+                        ? `last background check ${new Date(backgroundSteps.lastCheckAt).toLocaleString()}${backgroundSteps.lastSteps !== null ? `, ${backgroundSteps.lastSteps.toLocaleString()} steps` : ''}`
+                        : 'abhi tak koi background check nahi hua',
+                    ].join(' · ')}
+                  </Text>
+                  {backgroundSteps?.enabled
+                    ? <Button title="Background steps band karo" secondary disabled={busy} onPress={() => void act(async () => {
+                        setMessage(await disableBackgroundSteps());
+                        await refreshBackgroundSteps();
+                      })} />
+                    : <Button title="Background steps on karo" disabled={busy || !health?.enabled} onPress={() => void act(async () => {
+                        setMessage(await enableBackgroundSteps(n.profile.dailyStepsGoal ?? 10000, account));
+                        await refreshBackgroundSteps();
+                      })} />}
+                  {!health?.enabled && <Text style={s.sub}>Pehle upar se {HEALTH_PROVIDER_NAME} connect karo, fir background steps on hoga.</Text>}
+                  <Button title="Test notification bhejo" secondary disabled={busy} onPress={() => void act(async () => {
+                    await sendTestStepNotification();
+                    setMessage('Test notification bhej diya. Upar banner dikhna chahiye.');
+                    await refreshBackgroundSteps();
                   })} />
+                  <Text style={s.sub}>
+                    Chat push (app band ho tab dost ke message ka notification): {chatPushConfigured
+                      ? 'push project configured hai. Notification permission ke baad token register hoga.'
+                      : 'abhi configured nahi hai, isliye band app me chat message ka push nahi aayega. Iske liye EAS project id aur Apple/Google push credentials ke saath naya signed build lagega. Step milestone notifications iske bina bhi kaam karte hain.'}
+                  </Text>
                 </>
               )}
             </>

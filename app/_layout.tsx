@@ -15,7 +15,10 @@ import WidgetSync from '../client/WidgetSync';
 import ChatNotificationBridge from '../client/ChatNotificationBridge';
 import { hapticGoalCelebration, hapticWheelTick } from '../src/utils/haptics';
 import './global.css';
-import '../src/services/androidStepTask';
+// Side effect only: defines the Android background step task and the
+// iOS HealthKit observer subscription at module load, including
+// headless/background starts where no screen mounts.
+import '../src/services/backgroundSteps';
 
 const SPLASH_SEEN_KEY = '@oakawol/splash-seen/v1';
 const STARS = [
