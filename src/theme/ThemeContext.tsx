@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import { View } from 'react-native';
 
 export type ThemeId = 'stardew_dark' | 'pure_dark' | 'light' | 'matcha_forest';
 
@@ -141,13 +142,14 @@ const ThemeContext = createContext<ThemeContextValue>({
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [mode, setModeState] = useState<ThemeId>('stardew_dark');
+  const [themeReady, setThemeReady] = useState(false);
 
   useEffect(() => {
     void AsyncStorage.getItem(STORAGE_KEY).then((saved) => {
       if (saved && THEME_OPTIONS.some((t) => t.id === saved)) {
         setModeState(saved as ThemeId);
       }
-    });
+    }).catch(() => undefined).finally(() => setThemeReady(true));
   }, []);
 
   const setMode = async (next: ThemeId) => {
@@ -164,6 +166,10 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const current = THEME_OPTIONS.find((t) => t.id === mode) ?? THEME_OPTIONS[0]!;
   setCurrentPalette(current.colors);
 
+  // Hold the native splash colour until the saved theme is known. Without
+  // this gate the default dark logo flashed first and the saved theme logo
+  // replaced it a moment later, which looked uneven on app open.
+  if (!themeReady) return <View style={{ flex: 1, backgroundColor: '#181226' }} />;
   return (
     <ThemeContext.Provider
       value={{ mode, isDark: current.isDark, colors: current.colors, setMode, toggleMode }}

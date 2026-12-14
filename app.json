@@ -16,14 +16,16 @@
     },
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#0A0A0F",
+    "backgroundColor": "#1B1220",
     "icon": "./assets/icon.png",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "app.reshape.nutrition",
       "icon": "./assets/icon.png",
       "entitlements": {
-        "com.apple.security.application-groups": ["group.app.reshape.nutrition.widget"]
+        "com.apple.security.application-groups": [
+          "group.app.reshape.nutrition.widget"
+        ]
       }
     },
     "android": {
@@ -83,9 +85,9 @@
       "typedRoutes": true
     },
     "splash": {
-      "image": "./assets/icon.png",
+      "image": "./assets/logos/logo-stardew.png",
       "resizeMode": "contain",
-      "backgroundColor": "#181226"
+      "backgroundColor": "#1B1220"
     }
   }
 }

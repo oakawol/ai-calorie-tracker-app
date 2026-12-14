@@ -105,8 +105,8 @@ function SplashOverlay() {
   if (!visible) return null;
 
   const glowScale = glow.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1.25] });
-  const sproutScale = sprout.interpolate({ inputRange: [0, 1], outputRange: [0.2, 1] });
-  const sproutLift = sprout.interpolate({ inputRange: [0, 1], outputRange: [34, 0] });
+  const sproutScale = sprout.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] });
+  const sproutLift = sprout.interpolate({ inputRange: [0, 1], outputRange: [8, 0] });
   const titleLift = title.interpolate({ inputRange: [0, 1], outputRange: [26, 0] });
   const subtitleLift = subtitle.interpolate({ inputRange: [0, 1], outputRange: [20, 0] });
   const companionShift = companion.interpolate({ inputRange: [0, 1], outputRange: [76, 18] });
@@ -149,7 +149,7 @@ function SplashOverlay() {
         />
       ))}
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, gap: 14 }}>
-        <Animated.View style={{ opacity: sprout, transform: [{ translateY: sproutLift }, { scale: sproutScale }] }}>
+        <Animated.View style={{ opacity: 1, transform: [{ translateY: sproutLift }, { scale: sproutScale }] }}>
           <ThemeLogo size={132} />
         </Animated.View>
         <Animated.Text
