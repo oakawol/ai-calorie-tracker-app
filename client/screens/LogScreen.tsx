@@ -546,7 +546,7 @@ export default function LogScreen() {
             </Pressable>)}
           </ScrollView></>}
         <FoodLibrary meal={meal} onPreview={openPreview} basket={basket} setBasket={setBasket} onTabChange={setLibraryTab} />
-        {libraryTab === 'Discover' && <Text style={s.sub}>Search above for Indian dishes, recent meals and saved meals. Open Recent, Frequent or Saved for your library.</Text>}
+        {libraryTab === 'Discover' && <Text style={s.sub}>Search above for Indian dishes, recent meals and saved meals. Open Recent or Saved for your library.</Text>}
       </>}
     </>}
 
