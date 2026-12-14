@@ -9,6 +9,7 @@ import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { hapticRingTick, hapticScrollEdge, hapticTabSelect } from '../../src/utils/haptics';
 import { subscribeChatImmersive } from '../../shared/chatImmersive';
+import { navbarShardMotion, nextNavbarAnimation, type NavbarAnimation } from '../../shared/navbarAnimations';
 const TABS = [
   { path: '/', label: 'Home', icon: LayoutDashboard },
   { path: '/log', label: 'Nutrition', icon: Apple },
@@ -26,7 +27,14 @@ export default function TabLayout() {
   const pillX = useRef(new Animated.Value(0)).current;
   const immersiveAnim = useRef(new Animated.Value(0)).current;
   const [immersive, setImmersive] = useState(false);
+  const [navbarAnimation, setNavbarAnimation] = useState<NavbarAnimation>('shatter');
+  const navbarAnimationRef = useRef<NavbarAnimation | null>(null);
   useEffect(() => subscribeChatImmersive(next => {
+    if (next) {
+      const picked = nextNavbarAnimation(navbarAnimationRef.current);
+      navbarAnimationRef.current = picked;
+      setNavbarAnimation(picked);
+    }
     setImmersive(next);
     AccessibilityInfo.isReduceMotionEnabled().then(reduced => {
       const duration = reduced ? 220 : 3000;
@@ -102,18 +110,20 @@ export default function TabLayout() {
       </View>
       {!desktop && <View pointerEvents="none" style={{ position: 'absolute', left: 16, right: 16, bottom: Math.max(12, insets.bottom), height: 72, zIndex: 30 }}>
         {Array.from({ length: 30 }, (_, i) => {
-          const start = 0.3 + (i % 10) * 0.025;
+          const motion = navbarShardMotion(navbarAnimation, i);
+          const start = motion.start;
           const left = ((i * 37) % 94) + '%';
           const shardWidth = 12 + ((i * 13) % 28);
           const shardHeight = 7 + ((i * 11) % 17);
           return <Animated.View key={i} style={{ position: 'absolute', left: left as `${number}%`, bottom: 8 + ((i * 17) % 42), width: shardWidth, height: shardHeight,
-            borderRadius: 4, borderWidth: 1, borderColor: i % 3 ? '#C98A4B' : colors.coral,
+            borderRadius: motion.radius, borderWidth: 1, borderColor: i % 3 ? '#C98A4B' : colors.coral,
             backgroundColor: i % 4 === 0 ? '#8A5A2B' : i % 4 === 1 ? colors.card : i % 4 === 2 ? '#F3E2BC' : colors.cardInner,
             opacity: immersiveAnim.interpolate({ inputRange: [0, start, start + 0.12, 0.92, 1], outputRange: [0, 0, 0.96, 0.72, 0] }),
             transform: [
-              { translateY: immersiveAnim.interpolate({ inputRange: [start, 1], outputRange: [0, 72 + ((i * 23) % 90)], extrapolate: 'clamp' }) },
-              { translateX: immersiveAnim.interpolate({ inputRange: [start, 1], outputRange: [0, ((i % 7) - 3) * 13], extrapolate: 'clamp' }) },
-              { rotate: immersiveAnim.interpolate({ inputRange: [start, 1], outputRange: ['0deg', `${((i % 9) - 4) * 24}deg`], extrapolate: 'clamp' }) },
+              { translateY: immersiveAnim.interpolate({ inputRange: [start, 1], outputRange: [0, motion.dy], extrapolate: 'clamp' }) },
+              { translateX: immersiveAnim.interpolate({ inputRange: [start, 1], outputRange: [0, motion.dx], extrapolate: 'clamp' }) },
+              { rotate: immersiveAnim.interpolate({ inputRange: [start, 1], outputRange: ['0deg', `${motion.rotate}deg`], extrapolate: 'clamp' }) },
+              { scale: immersiveAnim.interpolate({ inputRange: [start, 1], outputRange: [1, motion.scale], extrapolate: 'clamp' }) },
             ] }} />;
         })}
       </View>}
