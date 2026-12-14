@@ -4,6 +4,9 @@ import { Platform } from 'react-native';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { sha256 } from '../../shared/sha256';
 import type { FoodLog, WeightLog } from '../../shared/types';
+import { flushHealthConnectDeletes, getHealthConnectStatus, openHealthConnectSettings, readHealthConnectSummary, readHealthConnectWeights, removeMealFromHealthConnect, requestHealthConnectAccess, setHealthConnectEnabled, writeMealToHealthConnect, writeWeightToHealthConnect } from './healthConnect';
+export const HEALTH_PROVIDER_NAME = Platform.OS === 'android' ? 'Health Connect' : 'Apple Health';
+export { openHealthConnectSettings };
 
 type HealthKit = typeof import('@kingstinct/react-native-healthkit');
 export interface HealthStatus { available: boolean; enabled: boolean; requiresDevelopmentBuild: boolean; message: string }
@@ -42,6 +45,7 @@ function unavailableStatus(): HealthStatus {
 }
 /** Availability and app opt-in only. Apple deliberately hides read denials. */
 export async function getHealthStatus(accountId?: string): Promise<HealthStatus> {
+  if (Platform.OS === 'android') return getHealthConnectStatus(accountId);
   const module = await loadHealthKit();
   if (!module) return unavailableStatus();
   const enabled = await optedIn(accountId);
@@ -57,6 +61,7 @@ export async function requireHealthConnection(accountId?: string): Promise<Healt
 }
 /** Explicit user action: asks HealthKit to show its type-by-type permission sheet. */
 export async function requestHealthAccess(accountId?: string): Promise<HealthStatus> {
+  if (Platform.OS === 'android') return requestHealthConnectAccess(accountId);
   const module = await loadHealthKit();
   if (!module) throw new Error(unavailableStatus().message);
   const completed = await module.requestAuthorization({ toRead: [...READ_TYPES, ...EXTRA_READ_TYPES], toShare: WRITE_TYPES });
@@ -67,6 +72,7 @@ export async function requestHealthAccess(accountId?: string): Promise<HealthSta
 }
 /** Disconnects Oakawol Calorie Tracker; OS permissions are managed separately in Apple Health. */
 export async function setHealthEnabled(enabled: boolean, accountId?: string): Promise<HealthStatus> {
+  if (Platform.OS === 'android') return setHealthConnectEnabled(enabled, accountId);
   if (enabled) return requestHealthAccess(accountId);
   await AsyncStorage.setItem(settingsKey(accountId), 'false');
   return getHealthStatus(accountId);
@@ -79,6 +85,7 @@ function dateRange(date: string): { startDate: Date; endDate: Date; strictStartD
 function nonnegative(value: number | undefined): number | null { return value !== undefined && Number.isFinite(value) && value >= 0 ? value : null; }
 /** Uses HealthKit statistics, which reconcile overlapping device step/energy data. */
 export async function readHealthSummary(date: string, accountId?: string): Promise<HealthSummary> {
+  if (Platform.OS === 'android') return readHealthConnectSummary(date, accountId);
   const range = dateRange(date); const module = await connected(accountId);
   if (!module) return { date, steps: null, activeCalories: null, weightKg: null, sleepMinutes: null };
   const sleepStart = new Date(range.startDate); sleepStart.setHours(-6, 0, 0, 0);
@@ -97,6 +104,7 @@ export async function readHealthSummary(date: string, accountId?: string): Promi
 }
 /** Latest external sample per local day; own exports are excluded to prevent loops. */
 export async function readHealthWeights(days = 90, accountId?: string): Promise<WeightLog[]> {
+  if (Platform.OS === 'android') return readHealthConnectWeights(days, accountId);
   if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error('Choose between 1 and 365 days of Apple Health weights.');
   const module = await connected(accountId); if (!module) return [];
   const end = dateRange(localDate()).endDate; const start = dateRange(shiftDate(localDate(), 1 - days)).startDate;
@@ -142,6 +150,7 @@ async function clearPendingDelete(id: string, accountId?: string): Promise<void>
 }
 /** Immutable diary IDs + stable sync versions make retries idempotent in HealthKit. */
 export function writeMealToHealth(log: FoodLog, accountId?: string): Promise<void> {
+  if (Platform.OS === 'android') return writeMealToHealthConnect(log, accountId);
   return ordered(async () => {
     const module = await connected(accountId); if (!module) return;
     if (!log.id || !Object.values(log.macros).every(value => Number.isFinite(value) && value >= 0)) throw new Error('This meal has invalid nutrition values.');
@@ -165,6 +174,7 @@ export function writeMealToHealth(log: FoodLog, accountId?: string): Promise<voi
 }
 /** Deletes only samples exported for this account and diary ID. */
 export function removeMealFromHealth(id: string, accountId?: string): Promise<void> {
+  if (Platform.OS === 'android') return removeMealFromHealthConnect(id, accountId);
   return ordered(async () => {
     if (!await optedIn(accountId)) return;
     if (!id || id.length > 500) throw new Error('This meal has an invalid sync identifier.');
@@ -178,6 +188,7 @@ export function removeMealFromHealth(id: string, accountId?: string): Promise<vo
 }
 /** Retry durable deletions before exporting the current diary. No nested queue calls. */
 export function flushHealthDeletes(accountId?: string): Promise<void> {
+  if (Platform.OS === 'android') return flushHealthConnectDeletes(accountId);
   return ordered(async () => {
     const module = await connected(accountId); if (!module) return;
     for (const id of await readPendingDeletes(accountId)) {
@@ -189,6 +200,7 @@ export function flushHealthDeletes(accountId?: string): Promise<void> {
 }
 /** Imported Health samples never get exported back into HealthKit. */
 export function writeWeightToHealth(log: WeightLog, accountId?: string): Promise<void> {
+  if (Platform.OS === 'android') return writeWeightToHealthConnect(log, accountId);
   return ordered(async () => {
     if (log.note?.startsWith('Imported from Apple Health (')) return;
     const module = await connected(accountId); if (!module) return;

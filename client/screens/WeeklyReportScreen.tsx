@@ -7,7 +7,7 @@ import { useNutrition } from '../../src/store';
 import { localDate, shiftDate, weekDates } from '../../shared/dates';
 import { calculateTdee, sumMacros } from '../../shared/nutrition';
 import { getBundledIndianFoods } from '../../src/services/indianFoods';
-import { getHealthStatus, readHealthSummary } from '../../src/services/healthKit';
+import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { hapticGoalCelebration, hapticTabSelect } from '../../src/utils/haptics';
 import PixelAvatar from '../PixelAvatar';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
@@ -35,7 +35,7 @@ export default function WeeklyReportScreen() {
   const days = useMemo(() => weekDates(today), [today]);
   const [tab, setTab] = useState<ReportTab>('Summary');
   const [stepsByDay, setStepsByDay] = useState<Record<string, number | null>>({});
-  const [stepsNote, setStepsNote] = useState('Checking Apple Health for weekly steps.');
+  const [stepsNote, setStepsNote] = useState(`Checking ${HEALTH_PROVIDER_NAME} for weekly steps.`);
   const [rating, setRating] = useState(0);
   const [feedback, setFeedback] = useState('');
   const [feedbackSaved, setFeedbackSaved] = useState(false);
@@ -104,7 +104,7 @@ export default function WeeklyReportScreen() {
         const status = await getHealthStatus(n.user?.id);
         if (!active) return;
         if (!status.enabled) {
-          setStepsNote('Connect Apple Health in Settings to see real weekly steps. No steps are invented here.');
+          setStepsNote(`Connect ${HEALTH_PROVIDER_NAME} in Settings to see real weekly steps. No steps are invented here.`);
           return;
         }
         const summaries = await Promise.all(days.map((date) => readHealthSummary(date, n.user?.id).catch(() => null)));
@@ -112,9 +112,9 @@ export default function WeeklyReportScreen() {
         const map: Record<string, number | null> = {};
         days.forEach((date, index) => { map[date] = summaries[index]?.steps ?? null; });
         setStepsByDay(map);
-        setStepsNote('Steps from Apple Health.');
+        setStepsNote(`Steps from ${HEALTH_PROVIDER_NAME}.`);
       } catch {
-        if (active) setStepsNote('Apple Health steps could not load right now.');
+        if (active) setStepsNote(`${HEALTH_PROVIDER_NAME} steps could not load right now.`);
       }
     })();
     return () => { active = false; };
@@ -162,7 +162,7 @@ export default function WeeklyReportScreen() {
     avgProtein
       ? `Protein averaged ${avgProtein} g on logged days against a ${proteinGoal} g goal. ${avgProtein >= proteinGoal ? 'That protects muscle while weight moves.' : 'A protein first breakfast is the easiest lift.'}`
       : 'Protein data is missing because meals are missing.',
-    averageSteps ? `Average steps were ${averageSteps.toLocaleString()} on measured days. Real movement kept the week alive.` : 'Steps were not measured this week. Connect Apple Health to see real movement.',
+    averageSteps ? `Average steps were ${averageSteps.toLocaleString()} on measured days. Real movement kept the week alive.` : `Steps were not measured this week. Connect ${HEALTH_PROVIDER_NAME} to see real movement.`,
   ];
   const nextActions = [
     loggedDays.length < 5 ? 'Log every meal on at least 5 days, even roughly.' : 'Keep the logging streak and add one photo meal for accuracy.',
@@ -180,7 +180,7 @@ export default function WeeklyReportScreen() {
     `Average calories ${avgCalories} kcal vs goal ${n.goals.calories} kcal`,
     `Average protein ${avgProtein} g vs goal ${proteinGoal} g`,
     `Water ${(weekWater / 1000).toFixed(1)} L this week`,
-    averageSteps ? `Average steps ${averageSteps} · weekly steps ${weeklySteps}` : 'Steps unavailable without Apple Health',
+    averageSteps ? `Average steps ${averageSteps} · weekly steps ${weeklySteps}` : `Steps unavailable without ${HEALTH_PROVIDER_NAME}`,
     `Weight start ${startWeight.toFixed(1)} kg · latest ${latestWeight.toFixed(1)} kg · goal ${goalWeight.toFixed(1)} kg`,
     `Next week: ${nextActions.join(' ')}`,
   ].join('\n');

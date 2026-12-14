@@ -17,7 +17,7 @@ import { AvatarCarousel, useUserPixelSprite } from '../client/PixelAvatarPicker'
 import PixelAvatar, { avatarSpritesForSex, isAvatarSpriteId, type PixelAvatarPose, type PixelSpriteId } from '../client/PixelAvatar';
 import type { CompanionFocus } from '../shared/companion';
 import { paceNeedsAcknowledgement } from '../shared/pace';
-import { getHealthStatus, requestHealthAccess } from '../src/services/healthKit';
+import { getHealthStatus, HEALTH_PROVIDER_NAME, requestHealthAccess } from '../src/services/healthKit';
 import { Button, Card, Field, Page, s } from '../client/ui';
 
 const TITLES = ['What brings you here?', 'Set your cozy pace.', 'Tell me about you.', 'Steps & daily rhythm.', 'Your cozy starting plan!'];
@@ -142,8 +142,8 @@ export default function OnboardingScreen() {
     if (step !== 3) return;
     let live = true;
     void getHealthStatus(n.user?.id)
-      .then(status => { if (live) { setHealthConnected(status.enabled); setHealthMessage(status.enabled ? 'Apple Health is connected. Your real steps can fill your day.' : status.message); } })
-      .catch(() => { if (live) setHealthMessage('Apple Health status could not be read here.'); });
+      .then(status => { if (live) { setHealthConnected(status.enabled); setHealthMessage(status.enabled ? `${HEALTH_PROVIDER_NAME} is connected. Your real steps can fill your day.` : status.message); } })
+      .catch(() => { if (live) setHealthMessage(`${HEALTH_PROVIDER_NAME} status could not be read here.`); });
     return () => { live = false; };
   }, [n.user?.id, step]);
 
@@ -234,10 +234,10 @@ export default function OnboardingScreen() {
     try {
       const status = await requestHealthAccess(n.user?.id);
       setHealthConnected(status.enabled);
-      setHealthMessage(status.enabled ? 'Apple Health is connected. Your real steps can fill your day.' : status.message);
+      setHealthMessage(status.enabled ? `${HEALTH_PROVIDER_NAME} is connected. Your real steps can fill your day.` : status.message);
       void hapticGoalCelebration();
     } catch (reason) {
-      setHealthMessage(reason instanceof Error ? reason.message : 'Apple Health could not be connected here.');
+      setHealthMessage(reason instanceof Error ? reason.message : `${HEALTH_PROVIDER_NAME} could not be connected here.`);
     } finally {
       setHealthBusy(false);
     }
@@ -531,11 +531,11 @@ export default function OnboardingScreen() {
                     <StepsSlider value={dailySteps} onChange={setDailySteps} colors={colors} />
                   </View>
                   <View style={{ gap: 9, padding: 14, borderRadius: 16, borderWidth: 1.5, borderColor: colors.line, backgroundColor: colors.cardInner }}>
-                    <Text style={[s.label, { fontSize: 14, color: colors.text }]}>Apple Health steps</Text>
+                    <Text style={[s.label, { fontSize: 14, color: colors.text }]}>{HEALTH_PROVIDER_NAME} steps</Text>
                     <Text style={[s.sub, { fontSize: 12, color: colors.muted }]}>
-                      {healthMessage || 'Connect Apple Health so your real steps can fill your day.'}
+                      {healthMessage || `Connect ${HEALTH_PROVIDER_NAME} so your real steps can fill your day.`}
                     </Text>
-                    {healthConnected ? <View accessibilityRole="text" accessibilityLabel="Apple Health connected" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#EAF6EC', borderColor: '#2E7D32', borderWidth: 1.5, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12 }}><Text style={{ color: '#2E7D32', fontSize: 15, fontWeight: '900' }}>✓ Connected</Text><Text style={{ color: '#2E7D32', fontSize: 12, fontWeight: '700' }}>Apple Health</Text></View> : <Button title={healthBusy ? 'Opening Apple Health…' : 'Connect Apple Health'} secondary disabled={healthBusy} onPress={() => { void connectHealth(); }} />}
+                    {healthConnected ? <View accessibilityRole="text" accessibilityLabel={`${HEALTH_PROVIDER_NAME} connected`} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#EAF6EC', borderColor: '#2E7D32', borderWidth: 1.5, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12 }}><Text style={{ color: '#2E7D32', fontSize: 15, fontWeight: '900' }}>✓ Connected</Text><Text style={{ color: '#2E7D32', fontSize: 12, fontWeight: '700' }}>{HEALTH_PROVIDER_NAME}</Text></View> : <Button title={healthBusy ? `Opening ${HEALTH_PROVIDER_NAME}…` : `Connect ${HEALTH_PROVIDER_NAME}`} secondary disabled={healthBusy} onPress={() => { void connectHealth(); }} />}
                   </View>
                 </>
               )}

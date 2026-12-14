@@ -285,7 +285,7 @@ export default function SettingsScreen() {
               <Text style={s.sub}>Reminder times follow the built in meal and water schedule. Waking and sleeping times guide quiet hours as scheduling support lands.</Text>
 
               <Text style={[s.label, { color: C.coral, marginTop: 8 }]}>Integrations</Text>
-              <Text style={s.sub}>Apple Health, Garmin, WHOOP, Google Health and phone tracking live in the card below with honest connection states.</Text>
+              <Text style={s.sub}>Apple Health on iPhone, Health Connect on Android and phone tracking live in the card below with honest connection states.</Text>
             </>
           )}
         </Card>
@@ -453,7 +453,7 @@ export default function SettingsScreen() {
               <Text style={{ color: C.text, fontWeight: '800' }}>License</Text>
               <Text style={s.sub}>Personal use build shared with friends. App code and artwork stay with their owners unless a file says otherwise.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Privacy</Text>
-              <Text style={s.sub}>Guest data stays on this device. Signed in meal photos are private to your account on the Oakawol server. Your Gemini key stays in secure device storage and is never built into the app.</Text>
+              <Text style={s.sub}>Guest data stays on this device. Signed in meal photos are private to your account on the Oakawol server. Your Gemini key stays in secure device storage and is never built into the app. Health data from Apple Health or Health Connect is used only to show your steps, active calories, weight and sleep and to save meals and weight you log. It is not sold.</Text>
             </>
           )}
         </Card>

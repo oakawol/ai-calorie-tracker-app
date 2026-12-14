@@ -9,7 +9,7 @@ import { calculateDailyTargets, calculateStreak } from '../shared/algorithms';
 import { sumMacros } from '../shared/nutrition';
 import { hapticDelete, hapticFoodUploaded, hapticGoalCelebration, hapticRingTick } from './utils/haptics';
 import { activateReminderAccount } from './services/notifications';
-import { getHealthStatus, flushHealthDeletes, readHealthWeights, writeMealToHealth, removeMealFromHealth, writeWeightToHealth } from './services/healthKit';
+import { getHealthStatus, flushHealthDeletes, HEALTH_PROVIDER_NAME, readHealthWeights, writeMealToHealth, removeMealFromHealth, writeWeightToHealth } from './services/healthKit';
 import { createDemoLogs, createDemoWeights, DEFAULT_GOALS, DEFAULT_PROFILE } from '../shared/seed';
 import { localDate, parseLocalDate } from '../shared/dates';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
@@ -255,7 +255,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     void hapticFoodUploaded().then(() => { if (extended || reached) return hapticGoalCelebration(); }).catch(() => {});
   }
   async function healthWrite(action: () => Promise<void>, owner = userRef.current?.id) {
-    try { await action(); } catch { if (owner === userRef.current?.id) setHealthSyncMessage('Your diary is saved. Apple Health needs another sync; try Sync now in Profile.'); }
+    try { await action(); } catch { if (owner === userRef.current?.id) setHealthSyncMessage(`Your diary is saved. ${HEALTH_PROVIDER_NAME} needs another sync; try Sync now in Settings.`); }
   }
   async function runWeeklyCoach(): Promise<CoachCheckin> {
     const date = localDate();
@@ -295,11 +295,11 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     const owner = userRef.current?.id; const turn = revision.current;
     const status = await getHealthStatus(owner).catch(() => null);
     if (!status?.available || !status.enabled) {
-      if (manual) throw new Error(status?.message ?? 'Apple Health is unavailable.');
+      if (manual) throw new Error(status?.message ?? `${HEALTH_PROVIDER_NAME} is unavailable.`);
       return;
     }
     healthSyncing.current = true;
-    setHealthSyncMessage('Syncing Apple Health…');
+    setHealthSyncMessage(`Syncing ${HEALTH_PROVIDER_NAME}…`);
     try {
       await flushHealthDeletes(owner);
       const imported = await readHealthWeights(90, owner);
@@ -309,9 +309,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - 90); const first = localDate(cutoff);
       for (const log of dataRef.current.logs.filter(entry => entry.date >= first)) { if (turn !== revision.current) return; await writeMealToHealth(log, owner); }
       for (const weight of dataRef.current.weights.filter(entry => entry.date >= first)) { if (turn !== revision.current) return; await writeWeightToHealth(weight, owner); }
-      if (turn === revision.current) setHealthSyncMessage('Health sync finished automatically. Apple controls which health data is shared; missing readings can mean no data or restricted access.');
+      if (turn === revision.current) setHealthSyncMessage(`Health sync finished automatically. ${HEALTH_PROVIDER_NAME} controls which health data is shared; missing readings can mean no data or restricted access.`);
     } catch (err) {
-      if (turn === revision.current) setHealthSyncMessage(err instanceof Error ? err.message : 'Apple Health sync could not finish. Try again.');
+      if (turn === revision.current) setHealthSyncMessage(err instanceof Error ? err.message : `${HEALTH_PROVIDER_NAME} sync could not finish. Try again.`);
       if (manual) throw err;
     } finally { healthSyncing.current = false; }
   }

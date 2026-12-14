@@ -8,7 +8,7 @@ import { useNutrition } from '../../src/store';
 import { smoothWeightTrend } from '../../shared/algorithms';
 import { calculateWeeklySummary, sumMacros } from '../../shared/nutrition';
 import { localDate, shiftDate } from '../../shared/dates';
-import { getHealthStatus, readHealthSummary } from '../../src/services/healthKit';
+import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { hapticGoalCelebration, hapticTabSelect } from '../../src/utils/haptics';
 import WeeklyWrappedModal from '../WeeklyWrappedModal';
 import PixelGardenCard from '../PixelGardenCard';
@@ -30,7 +30,7 @@ export default function ProgressScreen() {
   const [biomarkerName, setBiomarkerName] = useState('');
   const [biomarkerValue, setBiomarkerValue] = useState('');
   const [steps, setSteps] = useState<number | null>(null);
-  const [stepsNote, setStepsNote] = useState('Checking Apple Health for today steps.');
+  const [stepsNote, setStepsNote] = useState(`Checking ${HEALTH_PROVIDER_NAME} for today steps.`);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
   const camera = useRef<CameraView>(null);
@@ -71,15 +71,15 @@ export default function ProgressScreen() {
       const status = await getHealthStatus(n.user?.id);
       if (!status.enabled) {
         setSteps(null);
-        setStepsNote('Connect Apple Health in Settings to see real steps here. No step count is invented.');
+        setStepsNote(`Connect ${HEALTH_PROVIDER_NAME} in Settings to see real steps here. No step count is invented.`);
         return;
       }
       const summary = await readHealthSummary(today, n.user?.id);
       setSteps(summary.steps);
-      setStepsNote(summary.steps === null ? 'Apple Health shared no step reading for today.' : 'From Apple Health today.');
+      setStepsNote(summary.steps === null ? `${HEALTH_PROVIDER_NAME} shared no step reading for today.` : `From ${HEALTH_PROVIDER_NAME} today.`);
     } catch {
       setSteps(null);
-      setStepsNote('Apple Health steps could not load right now.');
+      setStepsNote(`${HEALTH_PROVIDER_NAME} steps could not load right now.`);
     }
   }, [n.user?.id, today]);
 

@@ -1,19 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import { ArrowDown, ArrowUp, RotateCcw } from 'lucide-react-native';
 import { useNutrition } from '../src/store';
 import { getReminderSettings, setRemindersEnabled, type ReminderSettings } from '../src/services/notifications';
-import { getHealthStatus, requestHealthAccess, setHealthEnabled, type HealthStatus } from '../src/services/healthKit';
+import { getHealthStatus, HEALTH_PROVIDER_NAME, openHealthConnectSettings, requestHealthAccess, setHealthEnabled, type HealthStatus } from '../src/services/healthKit';
 import { HEALTH_PROVIDERS } from '../shared/healthProviders';
 import { hapticTabSelect } from '../src/utils/haptics';
 import { Card, Button, C, s } from './ui';
 
-const EXTRA_PROVIDERS = [
-  { id: 'whoop', name: 'WHOOP', method: 'WHOOP developer API', data: ['Recovery', 'Sleep', 'Strain'], statusLabel: 'Credentials needed', detail: 'WHOOP needs a registered developer app and secure server callback. No WHOOP credentials are configured yet, so this cannot honestly connect.' },
-  { id: 'google-health', name: 'Google Health', method: 'Health Connect on Android', data: ['Steps', 'Weight', 'Sleep'], statusLabel: 'Android build needed', detail: 'Google Health data arrives through Health Connect on Android. It needs the native module and permissions in the Android build before it can connect.' },
-  { id: 'phone', name: 'Track with phone', method: 'On device motion', data: ['Steps'], statusLabel: 'Not enabled', detail: 'Phone step tracking is not switched on in this build. Apple Health steps still show in Progress when connected.' },
-];
-const DEFAULT_PRIORITY = ['Apple Health', 'Garmin', 'WHOOP', 'Google Health', 'Phone'];
+const DEFAULT_PRIORITY = Platform.OS === 'android' ? ['Health Connect', 'Phone'] : ['Apple Health', 'Phone'];
 
 export default function NativeIntegrationsCard() {
   const n = useNutrition();
@@ -36,7 +31,8 @@ export default function NativeIntegrationsCard() {
     setMessage('');
     try { await fn(); } catch (e) { setMessage(e instanceof Error ? e.message : 'Please try again.'); } finally { setBusy(false); }
   }
-  const priority = n.appSettings.healthSourcePriority?.length ? n.appSettings.healthSourcePriority : DEFAULT_PRIORITY;
+  const savedPriority = (n.appSettings.healthSourcePriority ?? []).filter(source => DEFAULT_PRIORITY.includes(source));
+  const priority = [...savedPriority, ...DEFAULT_PRIORITY.filter(source => !savedPriority.includes(source))];
   const move = (index: number, direction: -1 | 1) => {
     const next = [...priority];
     const target = index + direction;
@@ -54,7 +50,7 @@ export default function NativeIntegrationsCard() {
       {reminders && !reminders.supported && <Text style={s.sub}>Reminders are available in the iOS or Android app.</Text>}
       <Text style={[s.label, { marginTop: 8 }]}>Integrations</Text>
       <Text style={s.sub}>Connected health data syncs automatically when the app opens or returns to the foreground. Real steps raise your minimum burn for the day.</Text>
-      {HEALTH_PROVIDERS.map((provider) => (
+      {HEALTH_PROVIDERS.filter(provider => provider.id === 'phone' || provider.id === (Platform.OS === 'android' ? 'health-connect' : 'apple-health')).map((provider) => (
         <View key={provider.id} style={{ borderWidth: 1, borderColor: C.line, borderRadius: 14, padding: 13, gap: 6 }}>
           <View style={[s.row, { alignItems: 'flex-start' }]}>
             <Text style={{ color: C.text, fontSize: 16, fontWeight: '700', flex: 1 }}>{provider.name}</Text>
@@ -62,23 +58,14 @@ export default function NativeIntegrationsCard() {
           </View>
           <Text style={s.sub}>{provider.method} · {provider.data.join(' · ')}</Text>
           <Text style={s.sub}>{provider.detail}</Text>
-          {provider.id === 'apple-health' && (
+          {provider.id !== 'phone' && (
             <>
-              <Text style={s.sub}>{health?.message ?? 'Checking Apple Health availability.'}</Text>
-              <Button title={health?.enabled ? 'Disconnect Apple Health' : 'Connect Apple Health'} secondary disabled={busy || !health?.available} onPress={() => void act(async () => setHealth(health?.enabled ? await setHealthEnabled(false, account) : await requestHealthAccess(account)))} />
-              {health?.enabled && <Button title="Sync Apple Health now" disabled={busy} onPress={() => void act(n.syncHealth)} />}
+              <Text style={s.sub}>{health?.message ?? `Checking ${HEALTH_PROVIDER_NAME} availability.`}</Text>
+              <Button title={health?.enabled ? `Disconnect ${HEALTH_PROVIDER_NAME}` : `Connect ${HEALTH_PROVIDER_NAME}`} secondary disabled={busy || !health?.available} onPress={() => void act(async () => setHealth(health?.enabled ? await setHealthEnabled(false, account) : await requestHealthAccess(account)))} />
+              {health?.enabled && <Button title={`Sync ${HEALTH_PROVIDER_NAME} now`} disabled={busy} onPress={() => void act(n.syncHealth)} />}
+              {Platform.OS === 'android' && health?.available && <Button title="Manage Health Connect permissions" secondary disabled={busy} onPress={() => void act(openHealthConnectSettings)} />}
             </>
           )}
-        </View>
-      ))}
-      {EXTRA_PROVIDERS.map((provider) => (
-        <View key={provider.id} style={{ borderWidth: 1, borderColor: C.line, borderRadius: 14, padding: 13, gap: 6 }}>
-          <View style={[s.row, { alignItems: 'flex-start' }]}>
-            <Text style={{ color: C.text, fontSize: 16, fontWeight: '700', flex: 1 }}>{provider.name}</Text>
-            <Text style={{ color: C.yellow, fontSize: 11, fontWeight: '700' }}>{provider.statusLabel}</Text>
-          </View>
-          <Text style={s.sub}>{provider.method} · {provider.data.join(' · ')}</Text>
-          <Text style={s.sub}>{provider.detail}</Text>
         </View>
       ))}
       <Text style={[s.label, { marginTop: 8 }]}>Health data source priority</Text>

@@ -16,7 +16,7 @@ import PixelGardenCard from '../PixelGardenCard';
 import ThemeLogo from '../ThemeLogo';
 import WeeklyCoachCard from '../WeeklyCoachCard';
 import CalorieRing from '../../src/components/CalorieRing';
-import { getHealthStatus, readHealthSummary, type HealthSummary } from '../../src/services/healthKit';
+import { getHealthStatus, readHealthSummary, type HealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { useNutrition } from '../../src/store';
 import { hapticGoalCelebration, hapticTabSelect } from '../../src/utils/haptics';
 import { localDate } from '../../shared/dates';
@@ -264,7 +264,7 @@ export default function TodayScreen() {
         <View style={s.row}>
           <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
             <Text style={s.label}>Sleep</Text>
-            <Text style={s.sub}>{sleepLog ? 'Logged by you today.' : health?.sleepMinutes != null ? 'From Apple Health.' : 'Log last night sleep hours.'} Goal {sleepGoal} hours.</Text>
+            <Text style={s.sub}>{sleepLog ? 'Logged by you today.' : health?.sleepMinutes != null ? `From ${HEALTH_PROVIDER_NAME}.` : 'Log last night sleep hours.'} Goal {sleepGoal} hours.</Text>
           </View>
           <BedDouble color={C.blue} size={22} />
         </View>
