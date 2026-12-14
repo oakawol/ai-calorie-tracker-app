@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COMPANION_PEEK_VISIBLE_PX, COMPANION_SPEAK_MS, companionPeekOffset, companionPeekSide } from '../shared/companionVisibility';
+import { COMPANION_PEEK_EDGE_GAP_PX, COMPANION_SPEAK_MS, companionPeekOffset, companionPeekSide } from '../shared/companionVisibility';
 
 describe('companion peek behaviour', () => {
   it('speaks briefly then hides', () => {
@@ -10,8 +10,8 @@ describe('companion peek behaviour', () => {
     expect(companionPeekSide(0.03)).toBe('left');
     expect(companionPeekSide(0.58)).toBe('right');
   });
-  it('peeks only from the screen edge without covering card text', () => {
-    expect(COMPANION_PEEK_VISIBLE_PX).toBe(20);
-    expect(companionPeekOffset(52)).toBe(-38);
+  it('stays fully visible inside the screen edge', () => {
+    expect(COMPANION_PEEK_EDGE_GAP_PX).toBe(8);
+    expect(companionPeekOffset(52)).toBe(8);
   });
 });

@@ -66,6 +66,16 @@ const FEMALE_SPECS: AvatarSpec[] = [
   { skin: '#B07A45', hair: '#4A2E18', top: '#65A30D', bottom: '#57534E', shoes: '#292524', width: 6, hairStyle: 'bun' },
 ];
 
+function shadeColor(hex: string, amount: number): string {
+  const value = hex.replace('#', '');
+  const channel = (start: number) => {
+    const base = parseInt(value.slice(start, start + 2), 16);
+    const mixed = amount >= 0 ? base + (255 - base) * amount : base * (1 + amount);
+    return Math.max(0, Math.min(255, Math.round(mixed))).toString(16).padStart(2, '0');
+  };
+  return `#${channel(0)}${channel(2)}${channel(4)}`.toUpperCase();
+}
+
 function avatarGrid(spec: AvatarSpec, sex: AvatarSex, index = 0): { palette: Record<string, string>; rows: string[] } {
   const size = 16;
   const cells: string[][] = Array.from({ length: size }, () => Array.from({ length: size }, () => '.'));
@@ -152,8 +162,51 @@ function avatarGrid(spec: AvatarSpec, sex: AvatarSex, index = 0): { palette: Rec
   span(15, 4, 6, 'o');
   span(15, 9, 11, 'o');
   put(4, 15, 'w'); put(9, 15, 'w');
+  // Design A cozy farm detail. Original detailed shading, farm clothes,
+  // straps, buttons, pockets, plaid, leaf patches and boot cuffs.
+  for (let y = 8; y <= 11; y++) {
+    put(left, y, 'T');
+    put(right, y, 'T');
+    if (y % 2 === 0) span(y, left + 1, right - 1, cells[y]![left + 1] === 't' ? 'T' : cells[y]![left + 1]!);
+  }
+  put(left + 1, 8, 'b'); put(right - 1, 8, 'b');
+  put(left + 1, 9, 'b'); put(right - 1, 9, 'b');
+  put(left + 1, 10, 'a'); put(right - 1, 10, 'a');
+  span(11, left, right, 'o');
+  put(7, 11, 'a'); put(8, 11, 'a');
+  if (index % 3 === 0) { put(left + 1, 10, 'l'); put(right - 1, 10, 'l'); }
+  if (index % 3 === 1) { span(10, 7, 8, 'w'); put(7, 9, 'a'); put(8, 9, 'a'); }
+  if (index % 3 === 2) { put(6, 9, 'T'); put(9, 9, 'T'); put(6, 10, 'T'); put(9, 10, 'T'); }
+  for (let y = 12; y <= 14; y++) {
+    put(8 - Math.max(2, half - 1), y, 'B');
+    put(7 + Math.max(2, half - 1), y, 'B');
+  }
+  span(14, 4, 6, 'O'); span(14, 9, 11, 'O');
+  span(15, 4, 6, 'O'); span(15, 9, 11, 'O');
+  put(4, 14, 'w'); put(9, 14, 'w');
+  // Hair strands, face shade and freckles.
+  put(5, 1, 'H'); put(6, 2, 'H'); put(10, 1, 'H'); put(11, 2, 'H');
+  for (let y = 3; y <= 6; y++) if (cells[y]![11] === 's') put(11, y, 'S');
+  put(6, 6, 'S'); put(9, 6, 'S');
+  // Dark warm outline around the silhouette.
+  const filled = cells.map(row => [...row]);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (filled[y]![x] !== '.') continue;
+      const near = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => filled[y + dy!]?.[x + dx!] && filled[y + dy!]![x + dx!] !== '.');
+      if (near) cells[y]![x] = 'k';
+    }
+  }
   return {
-    palette: { s: spec.skin, h: spec.hair, t: spec.top, b: spec.bottom, o: spec.shoes, e: '#14100D', c: '#F7A8B8', m: '#9C4A2F', g: '#1F2937', w: '#FFF7E6', a: '#F5B841', l: '#4ADE80' },
+    palette: {
+      s: spec.skin, S: shadeColor(spec.skin, -0.18),
+      h: spec.hair, H: shadeColor(spec.hair, 0.28),
+      t: spec.top, T: shadeColor(spec.top, -0.22),
+      b: spec.bottom, B: shadeColor(spec.bottom, -0.25),
+      o: spec.shoes, O: shadeColor(spec.shoes, -0.28),
+      e: '#14100D', c: '#F7A8B8', m: '#9C4A2F', g: '#1F2937',
+      w: '#FFF7E6', a: '#F5B841', l: '#4ADE80', k: '#2B1A12',
+    },
     rows: cells.map(row => row.join('')),
   };
 }
