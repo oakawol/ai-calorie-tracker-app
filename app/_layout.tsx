@@ -12,8 +12,10 @@ import ThemeLogo from '../client/ThemeLogo';
 import ReminderPrompt from '../client/ReminderPrompt';
 import UpdatePill from '../client/UpdatePill';
 import WidgetSync from '../client/WidgetSync';
+import ChatNotificationBridge from '../client/ChatNotificationBridge';
 import { hapticGoalCelebration, hapticWheelTick } from '../src/utils/haptics';
 import './global.css';
+import '../src/services/androidStepTask';
 
 const SPLASH_SEEN_KEY = '@oakawol/splash-seen/v1';
 const STARS = [
@@ -161,6 +163,7 @@ function RootNavigator() {
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg }, animation: 'fade' }} />
       <GlobalCompanion />
       <ReminderPrompt />
+      <ChatNotificationBridge />
       <WidgetSync />
       <UpdatePill />
       <SplashOverlay />

@@ -59,6 +59,14 @@ export async function requestHealthConnectAccess(accountId?: string): Promise<He
   await AsyncStorage.setItem(settingsKey(accountId), 'true');
   return getHealthConnectStatus(accountId);
 }
+export async function requestHealthConnectBackgroundAccess(): Promise<boolean> {
+  const module = await load();
+  if (!module) return false;
+  const granted = await module.getGrantedPermissions().catch(() => []);
+  if (hasPermission(granted, 'read', 'BackgroundAccessPermission')) return true;
+  const result = await module.requestPermission([{ accessType: 'read', recordType: 'BackgroundAccessPermission' }]).catch(() => []);
+  return hasPermission(result, 'read', 'BackgroundAccessPermission');
+}
 export async function setHealthConnectEnabled(enabled: boolean, accountId?: string): Promise<HealthConnectStatus> {
   if (enabled) return requestHealthConnectAccess(accountId);
   await AsyncStorage.setItem(settingsKey(accountId), 'false');

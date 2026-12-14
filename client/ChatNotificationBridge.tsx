@@ -1,0 +1,64 @@
+import { useEffect, useRef } from 'react';
+import { AppState } from 'react-native';
+import { router, usePathname } from 'expo-router';
+import { useNutrition } from '../src/store';
+import { connectRoomSocket, listRooms } from '../src/lib/roomChat';
+import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage } from '../src/services/chatNotifications';
+import { getHealthStatus, readHealthSummary } from '../src/services/healthKit';
+import { localDate } from '../shared/dates';
+
+/**
+ * Keeps cute chat notifications and step milestones alive while the app
+ * runs. Steps are counted by the phone OS in the background through
+ * Apple Health or Health Connect. This bridge reads them on open and
+ * foreground. Android also checks in the background through its task.
+ */
+export default function ChatNotificationBridge() {
+  const n = useNutrition();
+  const pathname = usePathname();
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
+  const signedIn = n.authKind === 'oracle' && !!n.user;
+  const owner = n.user?.id;
+  const stepsGoal = n.profile.dailyStepsGoal ?? 10000;
+
+  useEffect(() => {
+    let remove: () => void = () => undefined;
+    void addNotificationTapListener(url => router.navigate(url as never)).then(fn => { remove = fn; });
+    return () => remove();
+  }, []);
+
+  useEffect(() => {
+    if (!signedIn) return;
+    const socket = connectRoomSocket(event => {
+      if (event.type !== 'message') return;
+      if (pathnameRef.current === '/chat' && getActiveChatRoom() === event.roomId) return;
+      void listRooms()
+        .then(({ rooms }) => {
+          const room = rooms.find(item => item.id === event.roomId);
+          return notifyChatMessage(room?.name ?? 'Chat', event.message);
+        })
+        .catch(() => notifyChatMessage('Chat', event.message));
+    }, () => undefined);
+    return () => socket.close();
+  }, [signedIn]);
+
+  useEffect(() => {
+    let alive = true;
+    const checkSteps = async () => {
+      try {
+        const status = await getHealthStatus(owner);
+        if (!alive || !status.enabled) return;
+        const summary = await readHealthSummary(localDate(), owner).catch(() => null);
+        if (alive && summary) await checkStepMilestones(summary.steps, stepsGoal, owner);
+      } catch { /* health not connected */ }
+    };
+    void checkSteps();
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') void checkSteps();
+    });
+    return () => { alive = false; subscription.remove(); };
+  }, [owner, stepsGoal]);
+
+  return null;
+}

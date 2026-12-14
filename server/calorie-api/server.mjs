@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, name TEXT NOT NULL, invit
 CREATE TABLE IF NOT EXISTS room_members (room_id TEXT NOT NULL, user_id TEXT NOT NULL, display_name TEXT NOT NULL, avatar_id TEXT, joined_at INTEGER NOT NULL, last_read_at INTEGER NOT NULL DEFAULT 0, last_seen_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (room_id, user_id));
 CREATE TABLE IF NOT EXISTS room_messages (id TEXT PRIMARY KEY, room_id TEXT NOT NULL, user_id TEXT NOT NULL, sender_name TEXT NOT NULL, sender_avatar TEXT, kind TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', reply_to TEXT, mime_type TEXT, bytes INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, edited_at INTEGER, deleted INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS room_messages_room_created ON room_messages(room_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS push_tokens (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, platform TEXT, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS room_reactions (message_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, PRIMARY KEY (message_id, user_id));
 `);
 const chatColumns = db.prepare('PRAGMA table_info(chat_history)').all().map(row => row.name);
@@ -965,6 +966,38 @@ function handleRoomSocket(req, socket) {
     }
   });
 }
+async function sendRoomPush(room, message) {
+  const members = roomMembers(room.id).filter(member => member.user_id !== message.user_id);
+  if (!members.length) return;
+  const tokens = [];
+  for (const member of members) {
+    for (const row of db.prepare('SELECT token FROM push_tokens WHERE user_id = ?').all(member.user_id)) tokens.push(row.token);
+  }
+  if (!tokens.length) return;
+  const preview = message.kind === 'image' ? '📷 Photo bheji hai' : message.kind === 'voice' ? '🎤 Voice note aaya hai' : message.text.slice(0, 120);
+  try {
+    const response = await fetch('https://exp.host/--/api/v2/push/send', {
+      method: 'POST',
+      signal: AbortSignal.timeout(10000),
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(tokens.map(token => ({
+        to: token,
+        title: `💬 ${room.name}`,
+        body: `${message.sender_name}: ${preview}`,
+        sound: 'default',
+        channelId: 'oakawol-chat',
+        data: { url: '/chat', roomId: room.id },
+      }))),
+    });
+    const payload = await response.json().catch(() => null);
+    const tickets = Array.isArray(payload?.data) ? payload.data : [];
+    tickets.forEach((ticket, index) => {
+      if (ticket?.details?.error === 'DeviceNotRegistered') {
+        db.prepare('DELETE FROM push_tokens WHERE token = ?').run(tokens[index]);
+      }
+    });
+  } catch { /* push is best effort, realtime and unread still work */ }
+}
 function roomImageMagicOk(buffer, mimeType) {
   if (mimeType === 'image/jpeg') return buffer.length > 4 && buffer[0] === 0xff && buffer[1] === 0xd8;
   if (mimeType === 'image/png') return buffer.length > 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
@@ -1092,6 +1125,16 @@ const server = http.createServer(async (req, res) => {
           .run(cleanDisplayName(body.displayName, user.email), cleanAvatarId(body.avatarId), user.id);
         return json(res, 200, { ok: true });
       }
+      if (req.method === 'POST' && url.pathname === '/rooms/push-token') {
+        const body = await readBody(req);
+        const token = typeof body.token === 'string' ? body.token.trim() : '';
+        if (!/^ExponentPushToken\[[A-Za-z0-9_-]+\]$/.test(token) && !/^ExpoPushToken\[[A-Za-z0-9_-]+\]$/.test(token)) {
+          return json(res, 400, { error: 'Push token sahi nahi hai.' });
+        }
+        db.prepare('INSERT INTO push_tokens (token, user_id, platform, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(token) DO UPDATE SET user_id = excluded.user_id, platform = excluded.platform, updated_at = excluded.updated_at')
+          .run(token, user.id, typeof body.platform === 'string' ? body.platform.slice(0, 20) : null, now());
+        return json(res, 200, { ok: true });
+      }
       const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read))?(?:\/([0-9a-f-]{36}))?(?:\/(media|react))?$/i);
       if (!roomMatch) return json(res, 404, { error: 'Room not found.' });
       const [, roomId, section, messageId, action] = roomMatch;
@@ -1177,6 +1220,7 @@ const server = http.createServer(async (req, res) => {
         db.prepare('UPDATE room_members SET last_read_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, roomId, user.id);
         const message = serializeRoomMessage(row, roomMembers(roomId));
         broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
+        void sendRoomPush(room, message);
         return json(res, 201, { message });
       }
       if (section === 'messages' && messageId) {
@@ -1530,6 +1574,7 @@ const server = http.createServer(async (req, res) => {
         db.prepare('DELETE FROM room_reactions WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM room_messages WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM room_members WHERE user_id = ?').run(user.id);
+        db.prepare('DELETE FROM push_tokens WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM otp WHERE email = ?').run(user.email);
         db.prepare('DELETE FROM users WHERE id = ?').run(user.id);

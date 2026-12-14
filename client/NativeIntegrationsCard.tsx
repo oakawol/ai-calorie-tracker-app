@@ -7,6 +7,7 @@ import { getHealthStatus, HEALTH_PROVIDER_NAME, openHealthConnectSettings, reque
 import { HEALTH_PROVIDERS } from '../shared/healthProviders';
 import { hapticTabSelect } from '../src/utils/haptics';
 import { Card, Button, C, s } from './ui';
+import { androidBackgroundStepsRegistered, enableAndroidBackgroundSteps } from '../src/services/androidStepTask';
 
 const DEFAULT_PRIORITY = Platform.OS === 'android' ? ['Health Connect', 'Phone'] : ['Apple Health', 'Phone'];
 
@@ -17,10 +18,12 @@ export default function NativeIntegrationsCard() {
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [backgroundSteps, setBackgroundSteps] = useState(false);
   useEffect(() => {
     let active = true;
     setReminders(null);
     setHealth(null);
+    void androidBackgroundStepsRegistered().then(value => { if (active) setBackgroundSteps(value); }).catch(() => undefined);
     void Promise.all([getReminderSettings(account), getHealthStatus(account)])
       .then(([r, h]) => { if (active) { setReminders(r); setHealth(h); } })
       .catch((e) => { if (active) setMessage(e instanceof Error ? e.message : 'Please try again.'); });
@@ -64,6 +67,16 @@ export default function NativeIntegrationsCard() {
               <Button title={health?.enabled ? `Disconnect ${HEALTH_PROVIDER_NAME}` : `Connect ${HEALTH_PROVIDER_NAME}`} secondary disabled={busy || !health?.available} onPress={() => void act(async () => setHealth(health?.enabled ? await setHealthEnabled(false, account) : await requestHealthAccess(account)))} />
               {health?.enabled && <Button title={`Sync ${HEALTH_PROVIDER_NAME} now`} disabled={busy} onPress={() => void act(n.syncHealth)} />}
               {Platform.OS === 'android' && health?.available && <Button title="Manage Health Connect permissions" secondary disabled={busy} onPress={() => void act(openHealthConnectSettings)} />}
+              {Platform.OS === 'android' && health?.enabled && (
+                <>
+                  <Text style={s.sub}>Background steps: app band ho tab bhi har 1 ghante ke aas paas steps check honge aur milestone par cute notification aayega. Iske liye Health Connect background read permission lagegi. Battery par halka asar padega.</Text>
+                  <Button title={backgroundSteps ? 'Background steps on hai' : 'Background steps on karo'} secondary={backgroundSteps} disabled={busy} onPress={() => void act(async () => {
+                    const result = await enableAndroidBackgroundSteps(n.profile.dailyStepsGoal ?? 10000, account);
+                    setBackgroundSteps(true);
+                    setMessage(result);
+                  })} />
+                </>
+              )}
             </>
           )}
         </View>

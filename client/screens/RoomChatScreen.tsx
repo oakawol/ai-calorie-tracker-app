@@ -13,6 +13,7 @@ import {
   updateRoomProfile, type ChatRoom, type RoomMessage, type RoomSocket,
 } from '../../src/lib/roomChat';
 import { audioUriToPayload } from '../../src/services/voiceMealLogger';
+import { registerChatNotifications, setActiveChatRoom } from '../../src/services/chatNotifications';
 import PixelAvatar from '../PixelAvatar';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 
@@ -159,7 +160,7 @@ export default function RoomChatScreen() {
   const activeRoom = rooms.find(room => room.id === activeRoomId) ?? null;
   const wallpaperKey = `reshape.chatWallpaper.${n.user?.id ?? 'guest'}`;
 
-  useEffect(() => { activeRoomRef.current = activeRoomId; }, [activeRoomId]);
+  useEffect(() => { activeRoomRef.current = activeRoomId; setActiveChatRoom(activeRoomId); }, [activeRoomId]);
 
   useEffect(() => {
     void AsyncStorage.getItem(wallpaperKey).then(saved => {
@@ -203,6 +204,7 @@ export default function RoomChatScreen() {
     if (!signedIn) return;
     setLoading(true);
     void updateRoomProfile(n.profile.displayName, spriteId).catch(() => undefined);
+    void registerChatNotifications().catch(() => undefined);
     refreshRooms().catch(e => setError(e instanceof Error ? e.message : 'Rooms load nahi hue.')).finally(() => setLoading(false));
     const socket = connectRoomSocket(event => {
       if (event.type === 'message') {
