@@ -8,7 +8,7 @@ import { ArrowLeft, Camera, Check, CheckCheck, Download, FileText, Forward, Imag
 import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
-  connectRoomSocket, createRoom, deleteRoomMessage, downloadRoomDocument, editRoomMessage, forwardRoomMessage, joinRoom, leaveRoom, listRooms,
+  connectRoomSocket, createRoom, deleteRoomMessage, downloadRoomDocument, editRoomMessage, forwardRoomMessage, joinRoom, leaveRoom, pasteClipboardText, listRooms,
   markRoomRead, pinChatRoom, pinRoomMessage, reactToMessage, roomIconDataUri, roomImageBase64, roomImageDataUri, roomImageFileUri, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomIconPreset, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
   updateRoomProfile, type ChatRoom, type RoomMediaFilter, type RoomMessage, type RoomMusicState, type RoomSocket, type RoomWallpaperPresetId,
 } from '../../src/lib/roomChat';
@@ -694,6 +694,8 @@ export default function RoomChatScreen() {
   const [aiPreview, setAiPreview] = useState<{ text: string; time: number } | null>(null);
   const [newRoomName, setNewRoomName] = useState('');
   const [joinCode, setJoinCode] = useState('');
+  const [joinError, setJoinError] = useState('');
+  const joinShake = useRef(new Animated.Value(0)).current;
   const [fullImage, setFullImage] = useState<{ message: RoomMessage; uri: string | null } | null>(null);
   const [fullImageFailed, setFullImageFailed] = useState(false);
   const [wallpaper, setWallpaper] = useState<Wallpaper>({ kind: 'preset', id: 'farm-night' });
@@ -1603,8 +1605,12 @@ export default function RoomChatScreen() {
         }}>
             <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
               <Text style={[styles.sheetTitle, { color: colors.text }]}>Naya room banao</Text>
-              <TextInput accessibilityLabel="Room name" value={newRoomName} onChangeText={setNewRoomName} placeholder="Room ka naam, jaise Gym Dost"
-                placeholderTextColor={colors.muted} maxLength={60} style={[styles.input, { color: colors.text, backgroundColor: colors.cardInner, borderColor: colors.line }]} />
+              <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                <TextInput accessibilityLabel="Room name" value={newRoomName} onChangeText={setNewRoomName} placeholder="Room ka naam, jaise Gym Dost"
+                  placeholderTextColor={colors.muted} maxLength={60} style={[styles.input, { flex: 1, color: colors.text, backgroundColor: colors.cardInner, borderColor: colors.line }]} />
+                <Pressable accessibilityLabel="Paste room name" onPress={() => void pasteClipboardText().then(text => { if (text.trim()) { setNewRoomName(text.trim().slice(0, 60)); void hapticButtonPress(); } else showToast('Clipboard khaali hai 🐣'); })}
+                  style={{ padding: 12, borderRadius: 14, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1 }}><Copy size={18} color={colors.text} /></Pressable>
+              </View>
               <Pressable disabled={busy || !newRoomName.trim()} onPress={() => void act(async () => {
                 const room = await createRoom(newRoomName.trim(), n.profile.displayName, spriteId);
                 setNewRoomName(''); setShowCreate(false);
@@ -1631,14 +1637,29 @@ export default function RoomChatScreen() {
         }}>
             <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
               <Text style={[styles.sheetTitle, { color: colors.text }]}>Invite code se join karo</Text>
-              <TextInput accessibilityLabel="Invite code" value={joinCode} onChangeText={value => setJoinCode(value.toUpperCase())} placeholder="ABC123"
-                autoCapitalize="characters" placeholderTextColor={colors.muted} maxLength={8} style={[styles.input, { color: colors.text, backgroundColor: colors.cardInner, borderColor: colors.line, letterSpacing: 3, fontWeight: '800' }]} />
-              <Pressable disabled={busy || joinCode.trim().length < 6} onPress={() => void act(async () => {
-                const room = await joinRoom(joinCode.trim(), n.profile.displayName, spriteId);
-                setJoinCode(''); setShowJoin(false);
-                await refreshRooms();
-                await openRoom(room);
-              })} style={[styles.primaryButton, { backgroundColor: colors.coral, opacity: busy || joinCode.trim().length < 6 ? 0.5 : 1 }]}>
+              <Animated.View style={{ transform: [{ translateX: joinShake }] }}>
+              <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                <TextInput accessibilityLabel="Invite code" value={joinCode} onChangeText={value => { setJoinCode(value.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 6)); setJoinError(''); }} placeholder="ABC123"
+                  autoCapitalize="characters" placeholderTextColor={colors.muted} maxLength={12} style={[styles.input, { flex: 1, color: colors.text, backgroundColor: colors.cardInner, borderColor: joinError ? colors.danger : colors.line, letterSpacing: 3, fontWeight: '800' }]} />
+                <Pressable accessibilityLabel="Paste invite code" onPress={() => void pasteClipboardText().then(text => { const clean = text.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 6); if (clean) { setJoinCode(clean); setJoinError(''); void hapticButtonPress(); } else setJoinError('Clipboard khaali hai. Code copy karke paste karo.'); })}
+                  style={{ padding: 12, borderRadius: 14, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1 }}><Copy size={18} color={colors.text} /></Pressable>
+              </View>
+              </Animated.View>
+              {!!joinError && <Text accessibilityRole="alert" style={{ color: colors.danger, fontSize: 13, fontWeight: '700' }}>{joinError}</Text>}
+              <Pressable disabled={busy || joinCode.length < 6} onPress={() => void (async () => {
+                setJoinError('');
+                try {
+                  const joined = await joinRoom(joinCode, n.profile.displayName, spriteId);
+                  setJoinCode(''); setShowJoin(false);
+                  await refreshRooms();
+                  await openRoom(joined.room);
+                  if (joined.alreadyMember) showToast('Tum pehle se is room ke member ho 🐣');
+                } catch (e) {
+                  setJoinError(e instanceof Error ? e.message : 'Join nahi hua. Code check karo.');
+                  void hapticTabSelect();
+                  Animated.sequence([10, -10, 7, -7, 0].map(toValue => Animated.timing(joinShake, { toValue, duration: 55, useNativeDriver: true }))).start();
+                }
+              })()} style={[styles.primaryButton, { backgroundColor: colors.coral, opacity: busy || joinCode.length < 6 ? 0.5 : 1 }]}>
                 <Text style={{ color: colors.onAccent, fontWeight: '800' }}>Join karo</Text>
               </Pressable>
               <CloseSheetButton onPress={() => {
@@ -2068,6 +2089,9 @@ export default function RoomChatScreen() {
               typingTimer.current = setTimeout(() => socketRef.current?.sendTyping(activeRoom.id, false), 2500);
             }}
           />
+          <Pressable accessibilityLabel="Paste message" onPress={() => void pasteClipboardText().then(text => { if (text) { setDraft(current => (current ? current + ' ' + text : text).slice(0, 2000)); void hapticButtonPress(); } else showToast('Clipboard khaali hai 🐣'); })} style={[styles.iconButton, { height: 44 }]}>
+            <Copy size={20} color={CHAT_TOKENS.input.icon} />
+          </Pressable>
           <Pressable accessibilityLabel="Attach photo video or document" onPress={() => setShowAttach(true)} style={[styles.iconButton, { height: 44 }]}>
             <Paperclip size={22} color={CHAT_TOKENS.input.icon} />
           </Pressable>
@@ -2207,7 +2231,7 @@ export default function RoomChatScreen() {
               ))}
             </ScrollView>
             <Pressable onPress={() => {
-              Alert.alert('Room chhodna hai?', 'Tum is room se bahar ho jaoge. Invite code se wapas aa sakte ho.', [
+              Alert.alert('Room chhodna hai?', activeRoom.members.length <= 1 ? 'Tum akelay member ho. Room band nahi hoga aur history bhi rahegi. Invite code se kabhi bhi wapas aa sakte ho.' : 'Tum is room se bahar ho jaoge. Invite code se wapas aa sakte ho.', [
                 { text: 'Nahi', style: 'cancel' },
                 { text: 'Chhodo', style: 'destructive', onPress: () => void act(async () => {
                   await leaveRoom(activeRoom.id);

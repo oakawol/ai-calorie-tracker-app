@@ -4,7 +4,7 @@ import { ActivityIndicator, Alert, Animated, Image, Keyboard, KeyboardAvoidingVi
 import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
-import { ArrowLeft, Check, Menu, Mic, MoreVertical, Paperclip, Plus, Search, Send, Sparkles, Square, Undo2, Volume2, X, Zap } from 'lucide-react-native';
+import { ArrowLeft, Check, Menu, Mic, MoreVertical, Copy, Paperclip, Plus, Search, Send, Sparkles, Square, Undo2, Volume2, X, Zap } from 'lucide-react-native';
 import { parseChatAction, scaleChatFood, waterTotalMlForDay, type ChatAction } from '../../shared/chatActions';
 import { buildChatContext } from '../../shared/chatContext';
 import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
@@ -20,6 +20,7 @@ import {
   oracleDeleteChatConversation, oracleRenameChatConversation, oracleSendChat, oracleTranscribeChatAudio,
   type ChatConversation, type ChatMessage,
 } from '../../src/lib/oracleAuth';
+import { pasteClipboardText } from '../../src/lib/roomChat';
 import { getHealthStatus, readHealthSummary } from '../../src/services/healthKit';
 import { getBundledIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
 import { audioUriToPayload } from '../../src/services/voiceMealLogger';
@@ -777,6 +778,10 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
               selectionColor={C.coral}
               style={{ flex: 1, color: C.text, ...CHAT_INPUT_STYLE }}
             />
+            <Pressable accessibilityLabel="Paste message" onPress={() => void pasteClipboardText().then(text => { if (text) { setDraft(current => (current ? current + ' ' + text : text).slice(0, 1000)); } else setVoiceNote('Clipboard khaali hai 🐣'); })}
+              style={{ width: 36, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+              <Copy size={19} color={C.muted} />
+            </Pressable>
             <Pressable accessibilityLabel={recording ? 'Stop dictation' : 'Dictate message'} onPress={() => void toggleDictation()}
               style={{ width: 40, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: recording ? C.danger : 'transparent' }}>
               {recording ? <Square size={17} color="#fff" /> : <Mic size={21} color={C.muted} />}
