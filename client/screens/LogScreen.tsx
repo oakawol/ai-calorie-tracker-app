@@ -25,7 +25,7 @@ import { oracleGenerateFoodSprite } from '../../src/lib/oracleAuth';
 import { useNutrition } from '../../src/store';
 import { applyCookingStyle, COOKING_STYLE_OPTIONS, type CookingStyle } from '../../src/utils/cookingModifiers';
 import { normalizeFoodName } from '../../src/utils/foodSearch';
-import { hapticGoalCelebration, hapticRingTick, hapticTabSelect } from '../../src/utils/haptics';
+import { hapticButtonPress, hapticGoalCelebration, hapticRingTick, hapticTabSelect } from '../../src/utils/haptics';
 import { Button, C, Card, Field, Heading, Page, Progress, s } from '../ui';
 
 const MEALS: { id: MealType; label: string }[] = [
@@ -424,7 +424,23 @@ export default function LogScreen() {
     </View>
   </View>;
 
-  const foodRow = (item: Food, note?: string) => <Pressable key={item.id + item.name} accessibilityRole="button" accessibilityLabel={'Preview ' + item.name} onPress={() => openPreview(item)}>
+  const isLiked = (item: Food) => n.savedFoods.some(routine => routine.name === item.name && routine.foods.length === 1);
+  const toggleLike = async (item: Food) => {
+    void hapticButtonPress();
+    const existing = n.savedFoods.find(routine => routine.name === item.name && routine.foods.length === 1);
+    try {
+      if (existing) { await n.removeSavedFood(existing.id); setMessage(`${item.name} Saved se hat gaya.`); }
+      else { await n.saveRoutine(item.name, [item], meal); setMessage(`${item.name} Saved me chala gaya ❤️`); }
+    } catch { setMessage('Save nahi hua. Dobara try karo.'); }
+  };
+  const heartButton = (item: Food) => (
+    <Pressable accessibilityRole="button" accessibilityLabel={isLiked(item) ? `Unlike ${item.name}` : `Like and save ${item.name}`}
+      onPress={() => void toggleLike(item)} style={{ padding: 8 }}>
+      <Heart size={22} color={isLiked(item) ? '#FF4D6D' : C.muted} fill={isLiked(item) ? '#FF4D6D' : 'transparent'} />
+    </Pressable>
+  );
+
+  const foodRow = (item: Food, note?: string) => <Pressable key={item.id + item.name} accessibilityRole="button" accessibilityLabel={'Preview ' + item.name} onPress={() => openPreview(item)} onLongPress={() => void toggleLike(item)}>
     <Card style={{ padding: 16 }}>
       <View style={s.row}>
         <PrivateMealPhoto food={item} size={52} />
@@ -439,7 +455,7 @@ export default function LogScreen() {
             <Text style={{ color: C.yellow, fontWeight: '800' }}>F {item.macros.fat}g</Text>
           </Text>
         </View>
-        <View style={{ backgroundColor: C.cardInner, padding: 10, borderRadius: 12 }}><Plus size={19} color={C.coral} /></View>
+        {heartButton(item)}<View style={{ backgroundColor: C.cardInner, padding: 10, borderRadius: 12 }}><Plus size={19} color={C.coral} /></View>
       </View>
     </Card>
   </Pressable>;
@@ -529,6 +545,7 @@ export default function LogScreen() {
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingRight: 8 }}>
             {n.savedFoods.slice(0, 10).map(routine => <Pressable key={routine.id} accessibilityRole="button" accessibilityLabel={'Preview saved ' + routine.name}
               onPress={() => openPreview(combineFoods(routine.name, routine.foods))}
+              onLongPress={() => Alert.alert('Saved se hataye?', routine.name, [{ text: 'Rehne do', style: 'cancel' }, { text: 'Hata do', style: 'destructive', onPress: () => void n.removeSavedFood(routine.id) }])}
               style={{ width: 150, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 18, padding: 14, gap: 8 }}>
               {routine.foods[0] && <PrivateMealPhoto food={routine.foods[0]} size={54} />}
               <Text numberOfLines={2} style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{routine.name}</Text>
@@ -538,7 +555,7 @@ export default function LogScreen() {
         {!!n.recentFoods.length && <><Text style={s.label}>Recent meals</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingRight: 8 }}>
             {n.recentFoods.slice(0, 10).map(item => <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={'Preview recent ' + item.name}
-              onPress={() => openPreview(item)}
+              onPress={() => openPreview(item)} onLongPress={() => void toggleLike(item)}
               style={{ width: 150, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 18, padding: 14, gap: 8 }}>
               <PrivateMealPhoto food={item} size={54} />
               <Text numberOfLines={2} style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{item.name}</Text>
@@ -546,7 +563,7 @@ export default function LogScreen() {
             </Pressable>)}
           </ScrollView></>}
         <FoodLibrary meal={meal} onPreview={openPreview} basket={basket} setBasket={setBasket} onTabChange={setLibraryTab} />
-        {libraryTab === 'Discover' && <Text style={s.sub}>Search above for Indian dishes, recent meals and saved meals. Open Recent or Saved for your library.</Text>}
+        {libraryTab === 'Discover' && <Text style={s.sub}>Khana hold karo ya dil dabao, Saved me chala jayega ❤️</Text>}
       </>}
     </>}
 
@@ -766,18 +783,19 @@ export default function LogScreen() {
             <Plus color={C.coral} size={19} />
           </Pressable>
         </View>
-        {foods.map(entry => <View key={entry.id} style={s.row}>
+        {foods.map(entry => <Pressable key={entry.id} onLongPress={() => void toggleLike(entry)} style={s.row}>
           <PrivateMealPhoto food={entry} size={48} />
           <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
             <Text style={s.label}>{entry.name}</Text>
             <Text style={s.sub}>{entry.serving} · P {entry.macros.protein} · C {entry.macros.carbs} · F {entry.macros.fat}</Text>
           </View>
           <Text style={{ color: C.text, fontWeight: '800' }}>{Math.round(entry.macros.calories)} kcal</Text>
+          {heartButton(entry)}
           <Pressable accessibilityRole="button" accessibilityLabel={'Delete ' + entry.name}
-            onPress={() => void run(() => n.deleteFood(entry.id))} style={{ padding: 6 }}>
+            onPress={() => Alert.alert(`${entry.name} hata dun? 🐣`, 'Ye khana diary se chala jayega.', [{ text: 'Nahi rakho', style: 'cancel' }, { text: 'Haan hata do', style: 'destructive', onPress: () => void run(() => n.deleteFood(entry.id)) }])} style={{ padding: 6 }}>
             <Trash2 size={17} color={C.muted} />
           </Pressable>
-        </View>)}
+        </Pressable>)}
         {!foods.length && <Text style={s.sub}>Nothing logged for {m.label.toLowerCase()} yet. Tap plus to add.</Text>}
       </Card>;
     })}

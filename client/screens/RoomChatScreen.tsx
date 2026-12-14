@@ -1222,12 +1222,15 @@ export default function RoomChatScreen() {
               </Pressable>
             )}
             {actionFor?.userId === me && !actionFor.deleted && (
-              <Pressable onPress={() => void act(async () => {
-                if (!actionFor) return;
-                const updated = await deleteRoomMessage(activeRoom.id, actionFor.id);
-                setMessages(current => current.map(item => item.id === updated.id ? updated : item));
-                setActionFor(null);
-              })} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
+              <Pressable onPress={() => Alert.alert('Message hata dun? 🐣', 'Ye message sabke liye delete ho jayega.', [
+                { text: 'Nahi rakho', style: 'cancel' },
+                { text: 'Haan hata do', style: 'destructive', onPress: () => void act(async () => {
+                  if (!actionFor) return;
+                  const updated = await deleteRoomMessage(activeRoom.id, actionFor.id);
+                  setMessages(current => current.map(item => item.id === updated.id ? updated : item));
+                  setActionFor(null);
+                }) },
+              ])} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
                 <Trash2 size={18} color={colors.danger} /><Text style={{ color: colors.danger, fontWeight: '700' }}>Delete karo</Text>
               </Pressable>
             )}
