@@ -160,7 +160,7 @@ test('weekly report PDF is a valid binary PDF and attachment declares its type',
   const diary = {
     profile: { displayName: 'Aviral' },
     goals: { calories: 1873, protein: 110 },
-    logs: [{ date: '2026-12-14', name: 'Paneer (spicy)', macros: { calories: 1452, protein: 76, carbs: 104, fat: 81 } }],
+    logs: [{ date: '2026-12-14', name: 'Paneer', foodId: 'indian-paneer', serving: '4 x 100g', macros: { calories: 1452, protein: 76, carbs: 104, fat: 81 } }],
     waterLogs: [],
     weights: [],
   };
@@ -176,10 +176,13 @@ test('weekly report PDF is a valid binary PDF and attachment declares its type',
   offsets.forEach((offset, i) => {
     assert.ok(text.startsWith(`${i + 1} 0 obj`, offset), `object ${i + 1} offset`);
   });
-  // Declared stream length must match the real stream bytes.
-  const streamMatch = text.match(/\/Length (\d+) >>\nstream\n([\s\S]*?)\nendstream/);
-  assert.ok(streamMatch);
-  assert.equal(Number(streamMatch[1]), Buffer.byteLength(streamMatch[2], 'latin1'));
+  // Declared stream lengths must match the real stream bytes on all pages.
+  const streamMatches = [...text.matchAll(/\/Length (\d+) >>\nstream\n([\s\S]*?)\nendstream/g)];
+  assert.equal(streamMatches.length, 6, 'six designed pages');
+  for (const streamMatch of streamMatches) {
+    assert.equal(Number(streamMatch[1]), Buffer.byteLength(streamMatch[2], 'latin1'));
+  }
+  assert.equal((text.match(/\/Type \/Page \/Parent \d+ 0 R /g) || []).length, 6);
   // Every page Parent must be an indirect reference. A bare "/Parent 5"
   // opens on desktop but iOS PDFKit rejects the file outright.
   assert.ok(/\/Type \/Page \/Parent \d+ 0 R /.test(text), 'page parent is an indirect reference');
