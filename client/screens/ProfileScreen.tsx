@@ -17,10 +17,15 @@ import { TdeeBreakdown } from '../../src/components/TdeeBreakdown';
 import type { Profile } from '../../shared/types';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
 
+const GOAL_FIELDS = ['displayName', 'age', 'height', 'weight', 'targetWeight', 'bodyFatPct', 'weeklyRateKg', 'dailyStepsGoal', 'sex', 'activity', 'goal'] as const;
+const sameGoalProfile = (a: Profile, b: Profile) => GOAL_FIELDS.every((field) => (a[field] ?? null) === (b[field] ?? null));
+
 export default function ProfileScreen() {
   const n = useNutrition();
   const { mode, colors, setMode } = useAppTheme();
   const [p, setP] = useState<Profile>(n.profile);
+  const [savedGoalProfile, setSavedGoalProfile] = useState<Profile>(n.profile);
+  const goalDirty = !sameGoalProfile(p, savedGoalProfile);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [message, setMessage] = useState('');
@@ -44,6 +49,13 @@ export default function ProfileScreen() {
   useEffect(() => {
     if (n.authKind === 'oracle') void n.weeklyReportEmail().then(setWeeklyReport).catch(() => setWeeklyReport(null));
   }, [n.authKind]);
+
+  useEffect(() => {
+    if (!goalDirty && !sameGoalProfile(n.profile, savedGoalProfile)) {
+      setP(n.profile);
+      setSavedGoalProfile(n.profile);
+    }
+  }, [goalDirty, n.profile, savedGoalProfile]);
 
   let finalTargets: ReturnType<typeof calculateDailyTargets> | null = null;
   let minBurn: ReturnType<typeof calculateMinBurnToday> | null = null;
@@ -117,11 +129,7 @@ export default function ProfileScreen() {
   }, 'Journey targets saved.');
 
   return (
-    <Page footer={(
-      <View style={{ position: 'absolute', left: 18, right: 18, bottom: 104, zIndex: 40, elevation: 40, backgroundColor: C.card, borderColor: '#8A5A2B', borderWidth: 1.5, borderRadius: 18, padding: 8, shadowColor: '#000', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.28, shadowRadius: 12 }}>
-        <Button title="Save my daily target" disabled={busy} onPress={() => void act(async () => n.updateGoals(calculateGoals(p), p), 'Your goals are updated.')} />
-      </View>
-    )}>
+    <Page>
       <Heading eyebrow="BUILT AROUND YOU" title="Profile" subtitle="Your journey, your targets and your cozy companion." />
       <Card>
         <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -280,7 +288,15 @@ export default function ProfileScreen() {
         </View>
         <Button title={showCalculation ? 'Hide calculation detail' : 'See calculation detail'} secondary onPress={() => setShowCalculation(value => !value)} />
         {showCalculation && minBurn && <TdeeBreakdown value={minBurn} />}
-        <Text style={s.sub}>Use the save bar above the bottom menu when your daily target looks right.</Text>
+        {goalDirty && (
+          <View style={{ backgroundColor: C.cardInner, borderColor: '#8A5A2B', borderWidth: 1.5, borderRadius: 16, padding: 10, gap: 8 }}>
+            <Text style={s.sub}>You changed your goal settings. Save to use the new daily target.</Text>
+            <Button title="Save my daily target" disabled={busy} onPress={() => void act(async () => {
+              await n.updateGoals(calculateGoals(p), p);
+              setSavedGoalProfile(p);
+            }, 'Your goals are updated.')} />
+          </View>
+        )}
       </Card>
 
       <PixelAvatarPicker seed={n.user?.id ?? n.profile.displayName} />

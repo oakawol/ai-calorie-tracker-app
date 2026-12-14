@@ -15,12 +15,12 @@ export interface PixelSpriteMeta {
 }
 
 export const PIXEL_SPRITES: PixelSpriteMeta[] = [
-  { id: 'sprout', label: 'Junimo Sprout', accent: '#4ADE80' },
-  { id: 'chick', label: 'Golden Chick', accent: '#FBBF24' },
-  { id: 'cat', label: 'Starry Cat', accent: '#A78BFA' },
-  { id: 'panda', label: 'Cozy Panda', accent: '#E2E8F0' },
-  { id: 'slime', label: 'Berry Slime', accent: '#F472B6' },
-  { id: 'chef', label: 'Pixel Chef', accent: '#FF6B4A' },
+  { id: 'sprout', label: '', accent: '#4ADE80' },
+  { id: 'chick', label: '', accent: '#FBBF24' },
+  { id: 'cat', label: '', accent: '#A78BFA' },
+  { id: 'panda', label: '', accent: '#E2E8F0' },
+  { id: 'slime', label: '', accent: '#F472B6' },
+  { id: 'chef', label: '', accent: '#FF6B4A' },
 ];
 
 type HairStyle = 'crop' | 'spiky' | 'curly' | 'long' | 'bun' | 'bob' | 'pony' | 'bald' | 'cap' | 'turban' | 'braid' | 'wave';
@@ -66,7 +66,7 @@ const FEMALE_SPECS: AvatarSpec[] = [
   { skin: '#B07A45', hair: '#4A2E18', top: '#65A30D', bottom: '#57534E', shoes: '#292524', width: 6, hairStyle: 'bun' },
 ];
 
-function avatarGrid(spec: AvatarSpec, sex: AvatarSex): { palette: Record<string, string>; rows: string[] } {
+function avatarGrid(spec: AvatarSpec, sex: AvatarSex, index = 0): { palette: Record<string, string>; rows: string[] } {
   const size = 16;
   const cells: string[][] = Array.from({ length: size }, () => Array.from({ length: size }, () => '.'));
   const put = (x: number, y: number, ch: string) => {
@@ -76,52 +76,84 @@ function avatarGrid(spec: AvatarSpec, sex: AvatarSex): { palette: Record<string,
     for (let x = from; x <= to; x++) put(x, y, ch);
   };
   const half = spec.width;
-  const left = 8 - half;
-  const right = 7 + half;
-  span(1, 5, 10, 'h');
-  span(2, 4, 11, 'h');
+  const left = 9 - half;
+  const right = 6 + half;
+  span(0, 6, 9, 'h');
+  span(1, 4, 11, 'h');
+  span(2, 3, 12, 'h');
+  put(6, 1, 'w'); put(7, 1, 'w');
   if (spec.hairStyle === 'spiky') { put(5, 0, 'h'); put(8, 0, 'h'); put(10, 0, 'h'); }
   if (spec.hairStyle === 'curly') { span(0, 5, 10, 'h'); put(4, 1, 'h'); put(11, 1, 'h'); }
   if (spec.hairStyle === 'bun') { span(0, 7, 8, 'h'); }
-  if (spec.hairStyle === 'cap') { span(1, 4, 11, 't'); span(2, 3, 12, 't'); }
-  if (spec.hairStyle === 'turban') { span(0, 5, 10, 't'); span(1, 4, 11, 't'); span(2, 4, 11, 't'); }
-  if (spec.hairStyle === 'bald') { span(1, 5, 10, 's'); span(2, 5, 10, 's'); }
-  for (let y = 3; y <= 6; y++) span(y, 5, 10, 's');
+  if (spec.hairStyle === 'cap') { span(0, 6, 9, 't'); span(1, 4, 11, 't'); span(2, 2, 13, 't'); put(7, 1, 'a'); put(8, 1, 'a'); }
+  if (spec.hairStyle === 'turban') { span(0, 5, 10, 't'); span(1, 4, 11, 't'); span(2, 3, 12, 't'); put(10, 1, 'a'); }
+  if (spec.hairStyle === 'bald') { span(0, 6, 9, 's'); span(1, 4, 11, 's'); span(2, 3, 12, 's'); }
+  span(3, 3, 12, 's');
+  for (let y = 4; y <= 6; y++) span(y, 4, 11, 's');
+  span(7, 5, 10, 's');
+  const accessory = index % 4;
+  if (spec.hairStyle !== 'cap' && spec.hairStyle !== 'turban' && spec.hairStyle !== 'bald') {
+    if (accessory === 0) { put(11, 1, 'c'); put(12, 1, 'c'); put(11, 2, 'a'); put(12, 2, 'c'); }
+    if (accessory === 1) { span(1, 10, 12, 'a'); put(11, 0, 'a'); }
+    if (accessory === 2) { put(3, 1, 'c'); put(4, 1, 'a'); put(3, 2, 'a'); put(4, 2, 'c'); }
+    if (accessory === 3) { put(11, 0, 'l'); put(12, 1, 'l'); put(11, 1, 'a'); }
+  }
   if (sex === 'female' && (spec.hairStyle === 'long' || spec.hairStyle === 'wave')) {
-    for (let y = 2; y <= 8; y++) { put(4, y, 'h'); put(11, y, 'h'); }
+    for (let y = 2; y <= 8; y++) { put(3, y, 'h'); put(12, y, 'h'); }
   }
   if (spec.hairStyle === 'bob') {
-    for (let y = 2; y <= 6; y++) { put(4, y, 'h'); put(11, y, 'h'); }
+    for (let y = 2; y <= 6; y++) { put(3, y, 'h'); put(12, y, 'h'); }
   }
   if (spec.hairStyle === 'pony') {
-    for (let y = 2; y <= 8; y++) put(11, y, 'h');
-    put(12, 3, 'h'); put(12, 4, 'h');
+    for (let y = 2; y <= 8; y++) put(12, y, 'h');
+    put(13, 3, 'h'); put(13, 4, 'h');
   }
   if (spec.hairStyle === 'braid') {
-    for (let y = 3; y <= 9; y++) put(11, y, y % 2 ? 'h' : 't');
+    for (let y = 3; y <= 9; y++) put(12, y, y % 2 ? 'h' : 't');
   }
   if (sex === 'male' && spec.hairStyle === 'long') {
-    for (let y = 2; y <= 7; y++) { put(4, y, 'h'); put(11, y, 'h'); }
+    for (let y = 2; y <= 7; y++) { put(3, y, 'h'); put(12, y, 'h'); }
   }
-  put(6, 4, 'e'); put(9, 4, 'e');
-  put(5, 5, 'c'); put(10, 5, 'c');
-  span(6, 7, 8, 'm');
-  if (spec.glasses) { span(4, 5, 7, 'g'); span(4, 8, 10, 'g'); put(6, 4, 'e'); put(9, 4, 'e'); }
-  if (spec.beard) { span(6, 5, 10, 'h'); span(7, 6, 9, 'h'); put(7, 6, 'm'); put(8, 6, 'm'); }
+  span(4, 5, 6, 'e'); span(5, 5, 6, 'e');
+  span(4, 9, 10, 'e'); span(5, 9, 10, 'e');
+  put(5, 4, 'w'); put(9, 4, 'w');
+  put(6, 5, 'w'); put(10, 5, 'w');
+  span(6, 4, 5, 'c'); span(6, 10, 11, 'c');
+  put(7, 6, 'm'); put(8, 6, 'm');
+  if (spec.glasses) { span(3, 5, 7, 'g'); span(3, 8, 10, 'g'); put(5, 4, 'w'); put(9, 4, 'w'); }
+  if (spec.beard) { span(7, 5, 10, 'h'); span(8, 6, 9, 'h'); put(7, 6, 'm'); put(8, 6, 'm'); span(6, 4, 5, 'c'); span(6, 10, 11, 'c'); }
   span(7, 7, 8, 's');
   for (let y = 8; y <= 11; y++) span(y, left, right, 't');
   span(8, left, right, 't');
   put(left - 1, 9, 's'); put(right + 1, 9, 's');
   put(left - 1, 10, 's'); put(right + 1, 10, 's');
-  if (sex === 'female') span(11, left - 1, right + 1, 't');
+  const clothing = index % 4;
+  if (clothing === 0) {
+    span(9, left, right, 'a');
+    span(11, left, right, 'w');
+  } else if (clothing === 1) {
+    put(6, 8, 'w'); put(9, 8, 'w');
+    put(6, 9, 'w'); put(9, 9, 'w');
+    span(11, 6, 9, 'a');
+  } else if (clothing === 2) {
+    span(8, 7, 8, 'w');
+    put(7, 9, 'a'); put(8, 10, 'a'); put(7, 11, 'a');
+    span(12, left, right, 't');
+  } else {
+    span(8, 7, 8, 'c');
+    put(left + 1, 10, 'a'); put(right - 1, 10, 'a');
+    if (sex === 'female') { span(10, left - 1, right + 1, 't'); span(11, left - 2, right + 2, 't'); span(11, left - 2, right + 2, 'a'); }
+  }
+  if (sex === 'female' && clothing !== 3) span(11, left - 1, right + 1, 't');
   for (let y = 12; y <= 14; y++) {
     span(y, 8 - Math.max(2, half - 1), 6, 'b');
     span(y, 9, 7 + Math.max(2, half - 1), 'b');
   }
   span(15, 4, 6, 'o');
   span(15, 9, 11, 'o');
+  put(4, 15, 'w'); put(9, 15, 'w');
   return {
-    palette: { s: spec.skin, h: spec.hair, t: spec.top, b: spec.bottom, o: spec.shoes, e: '#14100D', c: '#F2A65A', m: '#9C4A2F', g: '#1F2937' },
+    palette: { s: spec.skin, h: spec.hair, t: spec.top, b: spec.bottom, o: spec.shoes, e: '#14100D', c: '#F7A8B8', m: '#9C4A2F', g: '#1F2937', w: '#FFF7E6', a: '#F5B841', l: '#4ADE80' },
     rows: cells.map(row => row.join('')),
   };
 }
@@ -152,35 +184,35 @@ export function isPixelSpriteId(value: string | undefined): value is PixelSprite
 
 const LEGACY_GRIDS: Record<LegacyPixelSpriteId, { palette: Record<string, string>; rows: string[] }> = {
   sprout: {
-    palette: { g: '#4ADE80', d: '#166534', e: '#0F172A', l: '#86EFAC', c: '#FF6B4A' },
-    rows: ['.....dg.....', '....dggd....', '.....dd.....', '...gggggg...', '..gggggggg..', '.gglgggglgg.', '.ggeggggegg.', '.ggcggggcgg.', '..gggggggg..', '...gg..gg...', '...dd..dd...', '............'],
+    palette: { g: '#4ADE80', d: '#166534', e: '#0F172A', l: '#86EFAC', c: '#F7A8B8', w: '#FFF7E6' },
+    rows: ['.....dg.....', '....dggd....', '.....dd.....', '...gggggg...', '..gggggggg..', '.gglgggglgg.', '.gwgeggwgeg.', '.gccggggccg.', '..gggggggg..', '...gg..gg...', '...dd..dd...', '............'],
   },
   chick: {
-    palette: { y: '#FBBF24', o: '#F97316', e: '#0F172A', l: '#FEF08A' },
-    rows: ['....yyyy....', '...yyyyyy...', '..yylyyyly..', '..yyeyyyey..', '..yyyyooyy..', '..yyyyyyyy..', '...yyyyyy...', '...yyyyyy...', '....o..o....', '...oo..oo...', '............', '............'],
+    palette: { y: '#FBBF24', o: '#F97316', e: '#0F172A', l: '#FEF08A', c: '#F7A8B8', w: '#FFF7E6' },
+    rows: ['....yyyy....', '...yyyyyy...', '..yylyyyly..', '..yweyyywey.', '..ccyyooycc.', '..yyyyyyyy..', '...yyyyyy...', '...yyyyyy...', '....o..o....', '...oo..oo...', '............', '............'],
   },
   cat: {
-    palette: { p: '#A78BFA', d: '#6D28D9', e: '#0F172A', w: '#F8FAFC', n: '#F472B6' },
-    rows: ['..pp....pp..', '..pdp..pdp..', '..pppppppp..', '.pppppppppp.', '.ppepppppep.', '.pppnwwnppp.', '..ppwwwwpp..', '..pppppppp..', '...pp..pp...', '...ww..ww...', '............', '............'],
+    palette: { p: '#A78BFA', d: '#6D28D9', e: '#0F172A', w: '#F8FAFC', n: '#F472B6', c: '#F7A8B8' },
+    rows: ['..pp....pp..', '..pdp..pdp..', '..pppppppp..', '.pppppppppp.', '.ppwepppwep.', '.ccpnwwnpcc.', '..ppwwwwpp..', '..pppppppp..', '...pp..pp...', '...ww..ww...', '............', '............'],
   },
   panda: {
-    palette: { w: '#F8FAFC', b: '#1E293B', e: '#0F172A', g: '#4ADE80' },
-    rows: ['..bb....bb..', '..bbwwwwbb..', '..wwwwwwww..', '.wwbbwwbbww.', '.wwbewwebww.', '.wwwwbbwwww.', '..wwwwwwww..', '..bbwwwwbb..', '...bb..bb...', '...bb..bb...', '............', '............'],
+    palette: { w: '#F8FAFC', b: '#1E293B', e: '#0F172A', g: '#4ADE80', c: '#F7A8B8' },
+    rows: ['..bb....bb..', '..bbwwwwbb..', '..wwwwwwww..', '.wwbbwwbbww.', '.wwbewwebww.', '.ccwwbbwwcc.', '..wwwwwwww..', '..bbwwwwbb..', '...bb..bb...', '...bb..bb...', '............', '............'],
   },
   slime: {
-    palette: { s: '#F472B6', l: '#FBCFE8', d: '#BE185D', e: '#0F172A' },
-    rows: ['.....ss.....', '....ssss....', '...ssllss...', '..ssssssss..', '.ssessssess.', '.ssssssssss.', '.ssddddddss.', '..dddddddd..', '............', '............', '............', '............'],
+    palette: { s: '#F472B6', l: '#FBCFE8', d: '#BE185D', e: '#0F172A', c: '#F7A8B8', w: '#FFF7E6' },
+    rows: ['.....ss.....', '....ssss....', '...ssllss...', '..ssssssss..', '.swesssswes.', '.ccsssssscc.', '.ssddddddss.', '..dddddddd..', '............', '............', '............', '............'],
   },
   chef: {
-    palette: { w: '#F8FAFC', s: '#FDBA74', e: '#0F172A', c: '#FF6B4A', b: '#334155' },
-    rows: ['...wwwwww...', '..wwwwwwww..', '..wwwwwwww..', '...ssssss...', '..sseessse..', '..ssssssss..', '...cccccc...', '..cccccccc..', '...bb..bb...', '...bb..bb...', '............', '............'],
+    palette: { w: '#F8FAFC', s: '#FDBA74', e: '#0F172A', c: '#F7A8B8', b: '#334155', r: '#FF6B4A' },
+    rows: ['...wwwwww...', '..wwwwwwww..', '..wwwwwwww..', '...ssssss...', '..sweesswes.', '..ccsssscc..', '...rrrrrr...', '..rrrrrrrr..', '...bb..bb...', '...bb..bb...', '............', '............'],
   },
 };
 
 export const PIXEL_GRIDS: Record<PixelSpriteId, { palette: Record<string, string>; rows: string[] }> = {
   ...LEGACY_GRIDS,
-  ...Object.fromEntries(MALE_SPECS.map((spec, index) => [avatarId('male', index), avatarGrid(spec, 'male')])),
-  ...Object.fromEntries(FEMALE_SPECS.map((spec, index) => [avatarId('female', index), avatarGrid(spec, 'female')])),
+  ...Object.fromEntries(MALE_SPECS.map((spec, index) => [avatarId('male', index), avatarGrid(spec, 'male', index)])),
+  ...Object.fromEntries(FEMALE_SPECS.map((spec, index) => [avatarId('female', index), avatarGrid(spec, 'female', index + 2)])),
 } as Record<PixelSpriteId, { palette: Record<string, string>; rows: string[] }>;
 
 export function pickDefaultSprite(seed: string): PixelSpriteId {

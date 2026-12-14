@@ -280,8 +280,8 @@ export default function PixelAvatar({
               }),
             )}
           </Svg>
-          <Animated.View style={[blinkStyle, { position: 'absolute', left: cell * 5.8, top: cell * 4, width: cell * 1.4, height: cell * 1.05, backgroundColor: skin }]} />
-          <Animated.View style={[blinkStyle, { position: 'absolute', left: cell * 8.8, top: cell * 4, width: cell * 1.4, height: cell * 1.05, backgroundColor: skin }]} />
+          <Animated.View style={[blinkStyle, { position: 'absolute', left: cell * 5, top: cell * 4, width: cell * 2, height: cell * 2, backgroundColor: skin }]} />
+          <Animated.View style={[blinkStyle, { position: 'absolute', left: cell * 9, top: cell * 4, width: cell * 2, height: cell * 2, backgroundColor: skin }]} />
         </Animated.View>
       )}
 
