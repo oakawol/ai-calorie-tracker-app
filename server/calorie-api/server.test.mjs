@@ -319,6 +319,8 @@ test('AI chat requires login and uses Cloudflare with session affinity and histo
   assert.match(monsterBody.reply, /Caffeine/);
   assert.equal(monsterCalls, 2);
   assert.match(seenSystem, /use friendly tum consistently/);
+  assert.match(seenSystem, /Never claim that you added water or food/);
+  assert.match(seenSystem, /app itself handles supported actions locally/);
 
   const history = await (await fetch(`${base}/chat/history`, { headers })).json();
   assert.equal(history.conversationId, sentBody.conversationId);

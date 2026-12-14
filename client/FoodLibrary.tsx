@@ -9,7 +9,7 @@ import {C,s,Card,Button,Field} from './ui';
 import PrivateMealPhoto from './PrivateMealPhoto';
 export function FoodLibrary({meal,onPreview,basket,setBasket,onTabChange}:{meal:MealType,onPreview:(food:Food)=>void,basket:Food[],setBasket:(foods:Food[])=>void,onTabChange?:(tab:string)=>void}){
  const n=useNutrition();const [tab,setTab]=useState('Discover'),[name,setName]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
- const act=async(fn:()=>Promise<void>,text:string)=>{setBusy(true);try{await fn();setMessage(text)}catch(e){setMessage(e instanceof Error?e.message:'Please try again.')}finally{setBusy(false)}};
+ const act=async(fn:()=>Promise<unknown>,text:string)=>{setBusy(true);try{await fn();setMessage(text)}catch(e){setMessage(e instanceof Error?e.message:'Please try again.')}finally{setBusy(false)}};
  const isLiked=(food:Food)=>n.savedFoods.some(r=>r.name===food.name&&r.foods.length===1);
  const toggleLike=async(food:Food)=>{void hapticButtonPress();const existing=n.savedFoods.find(r=>r.name===food.name&&r.foods.length===1);if(existing){await act(()=>n.removeSavedFood(existing.id),food.name+' Saved se hat gaya.')}else{await act(()=>n.saveRoutine(food.name,[food],meal),food.name+' Saved me chala gaya ❤️')}};
  const history=n.recentFoods;const totals=sumMacros(basket);

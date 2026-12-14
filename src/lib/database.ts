@@ -94,6 +94,11 @@ export async function saveWeight(userId: string, weight: WeightLog): Promise<voi
   const { error } = await supabase.from('weight_logs').upsert({ id: weight.id, user_id: userId, logged_date: weight.date, weight_kg: weight.weight, note: weight.note ?? null }, { onConflict: 'user_id,logged_date' });
   if (error) throw new Error(error.message);
 }
+export async function removeWeight(userId: string, date: string): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase.from('weight_logs').delete().eq('user_id', userId).eq('logged_date', date);
+  if (error) throw new Error(error.message);
+}
 export async function saveGoals(userId: string, goals: Goals, profile: Profile): Promise<void> {
   if (!supabase) return;
   const { error } = await supabase.from('profiles').upsert({ id: userId, display_name: profile.displayName,

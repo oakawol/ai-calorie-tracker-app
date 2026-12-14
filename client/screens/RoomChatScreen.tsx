@@ -14,7 +14,8 @@ import {
 } from '../../src/lib/roomChat';
 import { audioUriToPayload } from '../../src/services/voiceMealLogger';
 import { registerChatNotifications, setActiveChatRoom } from '../../src/services/chatNotifications';
-import { chatComposerBottomMargin, chatKeyboardBehavior } from '../../shared/chatKeyboard';
+import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
+import { chatComposerBottomMargin } from '../../shared/chatKeyboard';
 import { setChatImmersive } from '../../shared/chatImmersive';
 import { CHAT_TOKENS } from '../../shared/chatContrast';
 import { applyVoicePlaybackRate, loadVoicePlaybackRate, nextVoicePlaybackRate, saveVoicePlaybackRate, voicePlaybackProgress, type VoicePlaybackRate } from '../../shared/voicePlaybackRate';
@@ -1169,7 +1170,7 @@ export default function RoomChatScreen() {
         </View>
       )}
       {recording ? (
-        <View style={[styles.composer, { backgroundColor: CHAT_TOKENS.input.bg, borderColor: '#C98A4B', marginBottom: keyboardOpen ? keyboardHeight + 10 : chatComposerBottomMargin(false, true) }]}>
+        <View style={[styles.composer, { backgroundColor: CHAT_TOKENS.input.bg, borderColor: '#C98A4B', marginBottom: keyboardOpen ? keyboardHeight + chatComposerBottomMargin(true, true) : chatComposerBottomMargin(false, true) }]}>
           <Pressable accessibilityLabel="Cancel voice note" onPress={() => void finishRecording(false)} style={[styles.roundButton, { backgroundColor: colors.danger }]}>
             <Trash2 size={19} color="#fff" />
           </Pressable>
@@ -1183,8 +1184,8 @@ export default function RoomChatScreen() {
           </Pressable>
         </View>
       ) : (
-        <View style={[styles.composer, { backgroundColor: CHAT_TOKENS.input.bg, borderColor: '#C98A4B', marginBottom: keyboardOpen ? keyboardHeight + 10 : chatComposerBottomMargin(false, true) }]}>
-          <Pressable accessibilityLabel="Emoji" onPress={() => setShowEmoji(current => !current)} style={styles.iconButton}>
+        <View style={[styles.composer, { backgroundColor: CHAT_TOKENS.input.bg, borderColor: '#C98A4B', marginBottom: keyboardOpen ? keyboardHeight + chatComposerBottomMargin(true, true) : chatComposerBottomMargin(false, true) }]}>
+          <Pressable accessibilityLabel="Emoji" onPress={() => setShowEmoji(current => !current)} style={[styles.iconButton, { height: 44 }]}>
             <Smile size={23} color={CHAT_TOKENS.input.icon} />
           </Pressable>
           <TextInput
@@ -1194,7 +1195,8 @@ export default function RoomChatScreen() {
             maxLength={2000}
             placeholder="Message likho"
             placeholderTextColor={CHAT_TOKENS.input.placeholder}
-            style={{ flex: 1, color: CHAT_TOKENS.input.text, fontSize: 16, maxHeight: 110, paddingVertical: 8 }}
+            selectionColor={colors.coral}
+            style={{ flex: 1, color: CHAT_TOKENS.input.text, ...CHAT_INPUT_STYLE }}
             onChangeText={value => {
               setDraft(value);
               socketRef.current?.sendTyping(activeRoom.id, value.trim().length > 0);
@@ -1202,11 +1204,11 @@ export default function RoomChatScreen() {
               typingTimer.current = setTimeout(() => socketRef.current?.sendTyping(activeRoom.id, false), 2500);
             }}
           />
-          <Pressable accessibilityLabel="Attach photo" onPress={() => setShowAttach(true)} style={styles.iconButton}>
+          <Pressable accessibilityLabel="Attach photo" onPress={() => setShowAttach(true)} style={[styles.iconButton, { height: 44 }]}>
             <Paperclip size={22} color={CHAT_TOKENS.input.icon} />
           </Pressable>
           {!draft.trim() && (
-            <Pressable accessibilityLabel="Camera with filters" onPress={() => setShowCamera(true)} style={styles.iconButton}>
+            <Pressable accessibilityLabel="Camera with filters" onPress={() => setShowCamera(true)} style={[styles.iconButton, { height: 44 }]}>
               <Camera size={22} color={CHAT_TOKENS.input.icon} />
             </Pressable>
           )}

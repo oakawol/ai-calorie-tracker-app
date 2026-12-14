@@ -15,14 +15,14 @@ import { localDate, parseLocalDate } from '../shared/dates';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { oracleCurrentUser, oracleDeleteAccount, oracleDeletePhoto, oracleLoadDiary, oracleLogout, oracleSaveDiary, oracleSetWeeklyReportPreference, oracleUploadPhoto, oracleWeeklyReportPreference, requestEmailOtp, verifyEmailOtp } from './lib/oracleAuth';
 import { hasInlineMealPhoto, inlinePhotoBase64, orphanedPhotoIds } from '../shared/mealPhoto';
-import { DEFAULT_APP_SETTINGS, emptyExtras, loadAccount, removeFood, saveFood, saveGoals, saveWeight, saveDayComplete, saveRoutine as saveCloudRoutine, removeRoutine, foodSnapshot, saveWater, removeWater, saveCoachCheckin, type AccountData } from './lib/database';
+import { DEFAULT_APP_SETTINGS, emptyExtras, loadAccount, removeFood, saveFood, saveGoals, saveWeight, removeWeight, saveDayComplete, saveRoutine as saveCloudRoutine, removeRoutine, foodSnapshot, saveWater, removeWater, saveCoachCheckin, type AccountData } from './lib/database';
 
 export interface AppUser { id: string; email?: string }
 interface NutritionContext extends AccountData {
   ready: boolean; selectedDate: string; setSelectedDate(date: string): void; user: AppUser | null; configured: boolean;
   syncStatus: 'local' | 'syncing' | 'synced' | 'error'; error: string | null; dismissError(): void;
-  addFood(food: Food, meal: MealType, date?: string): Promise<void>; deleteFood(id: string): Promise<void>;
-  addWeight(weight: number, date?: string): Promise<void>; updateGoals(goals: Goals, profile?: Profile): Promise<void>;
+  addFood(food: Food, meal: MealType, date?: string): Promise<FoodLog>; deleteFood(id: string): Promise<void>;
+  addWeight(weight: number, date?: string): Promise<WeightLog>; deleteWeight(date?: string): Promise<void>; updateGoals(goals: Goals, profile?: Profile): Promise<void>;
   resetDemo(): Promise<void>; signIn(email: string, password: string): Promise<void>;
   setDayComplete(date: string, complete: boolean): Promise<void>;
   signUp(email: string, password: string): Promise<string | undefined>; signOut(): Promise<void>;
@@ -31,7 +31,7 @@ interface NutritionContext extends AccountData {
   saveRoutine(name: string, foods: Food[], meal: MealType): Promise<void>;
   removeSavedFood(id: string): Promise<void>; addSavedFood(id: string, date?: string): Promise<void>;
   completeOnboarding(profile: Profile): Promise<void>;
-  addWater(amountMl: number, date?: string): Promise<void>; deleteWater(id: string): Promise<void>;
+  addWater(amountMl: number, date?: string): Promise<WaterLog>; deleteWater(id: string): Promise<void>;
   runWeeklyCoach(): Promise<CoachCheckin>;
   healthSyncMessage: string | null; syncHealth(): Promise<void>;
   authKind: 'guest' | 'supabase' | 'oracle';
@@ -344,7 +344,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (!Number.isInteger(amountMl) || amountMl < 1 || amountMl > 5000) throw new Error('Enter between 1 and 5,000 ml.');
       const entry: WaterLog = { id: id(), date, amountMl, createdAt: new Date().toISOString() };
       const result = await mutate(current => ({ ...current, waterLogs: [...current.waterLogs, entry] }), owner => saveWater(owner, entry));
-      if (result) void hapticRingTick();
+      if (!result) throw new Error('Water save nahi ho paya. Phir se try karo.');
+      void hapticRingTick();
+      return entry;
     },
     async deleteWater(entryId) {
       const result = await mutate(current => ({ ...current, waterLogs: current.waterLogs.filter(entry => entry.id !== entryId) }), owner => removeWater(owner, entryId));
@@ -359,8 +361,10 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           !['breakfast','lunch','dinner','snack'].includes(meal)) throw new Error('Enter a food name and valid nutrition values.');
       const log: FoodLog = { ...foodSnapshot(food), id: id(), date, meal, createdAt: new Date().toISOString() };
       const result = await mutate(current => ({ ...current, logs: [...current.logs, log], foodHistory: recordFoodHistory(current.foodHistory, log, log.createdAt), completedDays: current.completedDays.filter(day => day !== date) }), owner => saveFood(owner, log));
-      if (result) uploadFeedback(result.before, result.next, date);
-      if (result) { const owner = userRef.current?.id; void healthWrite(() => writeMealToHealth(log, owner), owner); }
+      if (!result) throw new Error('Khana save nahi ho paya. Phir se try karo.');
+      uploadFeedback(result.before, result.next, date);
+      { const owner = userRef.current?.id; void healthWrite(() => writeMealToHealth(log, owner), owner); }
+      return log;
     },
     async deleteFood(logId) { const result = await mutate(current => { const logs = current.logs.filter(log => log.id !== logId); const used = new Set<string>(); logs.forEach(log => { if (log.photoId) used.add(log.photoId); }); current.savedFoods.forEach(r => r.foods.forEach(f => { if (f.photoId) used.add(f.photoId); })); return { ...current, logs, foodHistory: current.foodHistory.map(entry => entry.photoId && !used.has(entry.photoId) ? { ...entry, photoId: undefined } : entry), completedDays: current.completedDays.filter(day => day !== current.logs.find(log => log.id === logId)?.date) }; }, owner => removeFood(owner, logId)); if (result) { cleanupOrphanPhotos(result.before, result.next); void hapticDelete(); const owner = userRef.current?.id; void healthWrite(() => removeMealFromHealth(logId, owner), owner); } },
     async saveRoutine(name, foods, meal) {
@@ -399,7 +403,13 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (!Number.isFinite(weight) || weight < 30 || weight > 400) throw new Error('Enter a weight between 30 and 400 kg.');
       const log: WeightLog = { id: dataRef.current.weights.find(w => w.date === date)?.id ?? id(), date, weight };
       const result = await mutate(current => ({ ...current, weights: [...current.weights.filter(w => w.date !== date), log].sort((a,b) => a.date.localeCompare(b.date)) }), owner => saveWeight(owner, log));
-      if (result) { const owner = userRef.current?.id; void healthWrite(() => writeWeightToHealth(log, owner), owner); }
+      if (!result) throw new Error('Weight save nahi ho paya. Phir se try karo.');
+      { const owner = userRef.current?.id; void healthWrite(() => writeWeightToHealth(log, owner), owner); }
+      return log;
+    },
+    async deleteWeight(date = localDate()) {
+      parseLocalDate(date);
+      await mutate(current => ({ ...current, weights: current.weights.filter(w => w.date !== date) }), owner => removeWeight(owner, date));
     },
     async updateGoals(goals, profile = dataRef.current.profile) {
       if (!Object.values(goals).every(v => Number.isFinite(v) && v > 0)) throw new Error('Daily goals must be positive numbers.');
