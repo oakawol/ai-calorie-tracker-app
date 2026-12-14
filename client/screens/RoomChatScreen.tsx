@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator, Alert, Animated, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
-import { ArrowLeft, Camera, Check, CheckCheck, Image as ImageIcon, Mic, MoreVertical, Paperclip, Pause, Play, Video, Plus, Search, Send, Smile, Trash2, Users, X } from 'lucide-react-native';
+import { ArrowLeft, Camera, Check, CheckCheck, Image as ImageIcon, Mic, MoreVertical, Paperclip, Copy, Pause, Play, Video, Plus, Search, Send, Smile, Trash2, Users, X } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
@@ -326,6 +326,7 @@ export default function RoomChatScreen() {
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [showRoomSearch, setShowRoomSearch] = useState(false);
   const [reactionFor, setReactionFor] = useState<RoomMessage | null>(null);
+  const [copiedToast, setCopiedToast] = useState(false);
   const [newRoomName, setNewRoomName] = useState('');
   const [joinCode, setJoinCode] = useState('');
   const [fullImage, setFullImage] = useState<string | null>(null);
@@ -677,6 +678,23 @@ export default function RoomChatScreen() {
     });
   };
 
+  const copyInviteCode = async () => {
+    if (!activeRoom) return;
+    void hapticButtonPress();
+    try {
+      // Optional native module. Present only in a future build.
+      // @ts-expect-error expo-clipboard is not installed in this build
+      const clipboard = await import('expo-clipboard').catch(() => null);
+      if (clipboard?.setStringAsync) {
+        await clipboard.setStringAsync(activeRoom.inviteCode);
+      } else {
+        await Share.share({ message: activeRoom.inviteCode });
+      }
+      setCopiedToast(true);
+      setTimeout(() => setCopiedToast(false), 1800);
+    } catch { /* user cancelled share */ }
+  };
+
   const visibleRooms = rooms.filter(room => room.name.toLowerCase().includes(search.trim().toLowerCase()));
   const visibleMessages = roomSearch.trim()
     ? messages.filter(message => message.text.toLowerCase().includes(roomSearch.trim().toLowerCase()) || message.senderName.toLowerCase().includes(roomSearch.trim().toLowerCase()))
@@ -862,6 +880,9 @@ export default function RoomChatScreen() {
         </Pressable>
         <Pressable accessibilityLabel="Chat background" onPress={() => setShowWallpaper(true)} style={styles.iconButton}>
           <ImageIcon size={21} color={colors.text} />
+        </Pressable>
+        <Pressable accessibilityLabel="Copy room invite code" onPress={() => void copyInviteCode()} style={styles.iconButton}>
+          <Copy size={20} color={colors.text} />
         </Pressable>
         <Pressable accessibilityLabel="Room options" onPress={() => setShowMembers(true)} style={styles.iconButton}>
           <MoreVertical size={21} color={colors.text} />
@@ -1119,6 +1140,11 @@ export default function RoomChatScreen() {
           )}
         </View>
       )}
+      {copiedToast && (
+        <View pointerEvents="none" style={{ position: 'absolute', alignSelf: 'center', bottom: 130, backgroundColor: CHAT_TOKENS.system.bg, borderColor: '#C98A4B', borderWidth: 1, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9 }}>
+          <Text style={{ color: CHAT_TOKENS.system.text, fontWeight: '800', fontSize: 13 }}>Code copy ho gaya 🐣</Text>
+        </View>
+      )}
       <SheetModal visible={showAttach} onClose={() => setShowAttach(false)}>
           <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
             <Text style={[styles.sheetTitle, { color: colors.text }]}>Photo ya video bhejo</Text>
@@ -1189,7 +1215,12 @@ export default function RoomChatScreen() {
               <Text style={{ color: colors.text, fontWeight: '700' }}>🖼️ Group icon badlo</Text>
             </Pressable>
             <Text style={{ color: colors.muted, fontSize: 13 }}>Invite code doston ko bhejo:</Text>
-            <Text selectable style={{ color: colors.coral, fontSize: 26, fontWeight: '900', letterSpacing: 4 }}>{activeRoom.inviteCode}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <Text selectable style={{ color: colors.coral, fontSize: 26, fontWeight: '900', letterSpacing: 4 }}>{activeRoom.inviteCode}</Text>
+              <Pressable accessibilityLabel="Copy invite code" onPress={() => void copyInviteCode()} style={[styles.iconButton, { backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1 }]}>
+                <Copy size={19} color={colors.text} />
+              </Pressable>
+            </View>
             <ScrollView style={{ maxHeight: 260 }}>
               {activeRoom.members.map(member => (
                 <View key={member.userId} style={styles.memberRow}>
