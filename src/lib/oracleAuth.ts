@@ -44,6 +44,9 @@ async function call(path: string, init: RequestInit = {}, auth = false, timeoutM
   if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : 'Request failed. Please try again.');
   return body;
 }
+export async function oracleSessionToken(): Promise<string | null> {
+  return getToken();
+}
 export async function requestEmailOtp(email: string): Promise<void> {
   await call('/auth/otp/request', { method: 'POST', body: JSON.stringify({ email: email.trim().toLowerCase() }) });
 }
