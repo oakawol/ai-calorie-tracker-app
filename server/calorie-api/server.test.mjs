@@ -213,3 +213,65 @@ test('weekly report PDF is a valid binary PDF and attachment declares its type',
   assert.equal(attachment.content_type, 'application/pdf');
   assert.ok(Buffer.from(attachment.content, 'base64').equals(pdf));
 });
+
+test('AI chat requires login and uses Cloudflare with session affinity and history', async t => {
+  const { createServer } = await import('node:http');
+  let seenAffinity = '';
+  let seenModelPath = '';
+  let seenSystem = '';
+  const upstream = createServer((req, res) => {
+    seenAffinity = req.headers['x-session-affinity'] || '';
+    seenModelPath = req.url || '';
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString());
+      seenSystem = body.messages[0].content;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: true, result: { response: 'Protein 82 g bacha hai bhai.' } }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamPort = upstream.address().port;
+  const { base } = await startServer(t, {
+    CLOUDFLARE_API_TOKEN: 'test-cloudflare-token',
+    CLOUDFLARE_ACCOUNT_ID: 'test-account',
+    CLOUDFLARE_AI_BASE_URL: `http://127.0.0.1:${upstreamPort}`,
+  });
+
+  const health = await (await fetch(`${base}/health`)).json();
+  assert.equal(health.chatConfigured, true);
+  assert.equal(health.chatModel, '@cf/google/gemma-4-26b-a4b-it');
+
+  const anonymous = await fetch(`${base}/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: 'hi', context: 'ctx', sessionId: 's1' }),
+  });
+  assert.equal(anonymous.status, 401);
+
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const sent = await fetch(`${base}/chat`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ message: 'Protein kitna bacha?', context: 'Today protein 28 g of 110 g.', sessionId: 'phone-session' }),
+  });
+  assert.equal(sent.status, 200);
+  const sentBody = await sent.json();
+  assert.equal(sentBody.reply, 'Protein 82 g bacha hai bhai.');
+  assert.match(seenModelPath, /@cf\/google\/gemma-4-26b-a4b-it$/);
+  assert.ok(seenAffinity.length >= 16);
+  assert.ok(!seenAffinity.includes('user-1'));
+  assert.match(seenSystem, /Today protein 28 g/);
+
+  const history = await (await fetch(`${base}/chat/history`, { headers })).json();
+  assert.equal(history.messages.length, 2);
+  assert.equal(history.messages[0].role, 'user');
+  assert.equal(history.messages[1].role, 'assistant');
+
+  const cleared = await fetch(`${base}/chat/history`, { method: 'DELETE', headers });
+  assert.equal(cleared.status, 200);
+  const afterClear = await (await fetch(`${base}/chat/history`, { headers })).json();
+  assert.equal(afterClear.messages.length, 0);
+});
