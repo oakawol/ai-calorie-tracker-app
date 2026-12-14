@@ -10,7 +10,6 @@ import { subscribeChatImmersive } from '../../shared/chatImmersive';
 const TABS = [
   { path: '/', label: 'Home', icon: LayoutDashboard },
   { path: '/log', label: 'Nutrition', icon: Apple },
-  { path: '/ai-chat', label: 'AI Chat', icon: MessageCircle },
   { path: '/chat', label: 'Social', icon: MessagesSquare },
   { path: '/progress', label: 'Progress', icon: ChartNoAxesCombined },
 ] as const;

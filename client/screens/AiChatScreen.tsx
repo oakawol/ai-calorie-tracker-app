@@ -56,7 +56,7 @@ function listTimeLabel(at: number): string {
 interface PendingSend { clientMessageId: string; content: string }
 interface AttachedPhoto { uri: string; base64: string; mimeType: string }
 
-export default function AiChatScreen() {
+export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   const n = useNutrition();
   const today = localDate();
   const owner = n.user?.id;
@@ -283,7 +283,7 @@ export default function AiChatScreen() {
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: C.bg }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: C.card, borderBottomColor: C.line, borderBottomWidth: 1 }}>
-        <Pressable accessibilityLabel="Back to Home" onPress={() => router.navigate('/' as never)} style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+        <Pressable accessibilityLabel="Back to Social" onPress={() => onBack ? onBack() : router.navigate('/chat' as never)} style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
           <ArrowLeft size={22} color={C.text} />
         </Pressable>
         <Pressable accessibilityLabel="Open chat list" onPress={() => setDrawer(true)} style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>

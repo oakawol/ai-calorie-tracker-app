@@ -132,22 +132,21 @@ export default function TodayScreen() {
 
   return <>
     <Page>
-      <View style={[s.row, { alignItems: 'flex-start' }]}>
-        <ThemeLogo size={52} />
-        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-          <Text style={{ color: C.text, fontSize: 24, fontWeight: '900', letterSpacing: -0.5 }}>{greeting}</Text>
-          {!!cuteNightLine && <Text style={[s.sub, { fontSize: 13 }]}>{cuteNightLine}</Text>}
-          <Text style={[s.sub, { fontSize: 13 }]}>“{dailyQuote(today)}”</Text>
+      <View style={[s.row, { alignItems: 'center', gap: 10 }]}>
+        <ThemeLogo size={40} />
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text numberOfLines={2} style={{ color: C.text, fontSize: 20, lineHeight: 24, fontWeight: '900', letterSpacing: -0.5 }}>{greeting}</Text>
+          {!!cuteNightLine && <Text numberOfLines={2} style={[s.sub, { fontSize: 12, lineHeight: 16 }]}>{cuteNightLine}</Text>}
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6 }}>
             <Flame color={C.coral} size={16} />
             <Text style={{ color: C.text, fontSize: 14, fontWeight: '900' }}>{n.streak.current}</Text>
             <Text style={{ color: C.muted, fontSize: 11, fontWeight: '700' }}>{n.streak.current === 1 ? 'day' : 'days'}</Text>
           </View>
           <Pressable accessibilityRole="button" accessibilityLabel="Open your profile" onPress={() => go('/profile')}
-            style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 3, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.25, shadowRadius: 5, elevation: 5 }}>
-            <PixelAvatar spriteId={avatarId} size={56} bare interactive={false} />
+            style={{ width: 50, height: 50, borderRadius: 25, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 3, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.25, shadowRadius: 5, elevation: 5 }}>
+            <PixelAvatar spriteId={avatarId} size={44} bare interactive={false} />
           </Pressable>
         </View>
       </View>
@@ -161,6 +160,8 @@ export default function TodayScreen() {
           <Text style={s.sub}>{left >= 0 ? 'Left ' : 'Over '}<Text style={{ color: left >= 0 ? C.green : C.danger, fontWeight: '900' }}>{Math.abs(left).toLocaleString()} kcal</Text></Text>
         </View>
       </Card>
+
+      <Text numberOfLines={2} style={[s.sub, { fontSize: 11.5, lineHeight: 16, textAlign: 'center', paddingHorizontal: 18 }]}>“{dailyQuote(today)}”</Text>
 
       <Card>
         <View style={s.row}>

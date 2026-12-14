@@ -20,6 +20,8 @@ import { CHAT_TOKENS } from '../../shared/chatContrast';
 import { hapticButtonPress, hapticTabSelect } from '../../src/utils/haptics';
 import PixelAvatar from '../PixelAvatar';
 import { ChatCamera } from '../ChatCamera';
+import AiChatScreen from './AiChatScreen';
+import { oracleChatConversations } from '../../src/lib/oracleAuth';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 
 function isEmojiOnly(text: string): boolean {
@@ -327,6 +329,8 @@ export default function RoomChatScreen() {
   const [showRoomSearch, setShowRoomSearch] = useState(false);
   const [reactionFor, setReactionFor] = useState<RoomMessage | null>(null);
   const [copiedToast, setCopiedToast] = useState(false);
+  const [showAiChat, setShowAiChat] = useState(false);
+  const [aiPreview, setAiPreview] = useState<{ text: string; time: number } | null>(null);
   const [newRoomName, setNewRoomName] = useState('');
   const [joinCode, setJoinCode] = useState('');
   const [fullImage, setFullImage] = useState<string | null>(null);
@@ -376,6 +380,13 @@ export default function RoomChatScreen() {
   const activeRoom = rooms.find(room => room.id === activeRoomId) ?? null;
   const wallpaperKey = `reshape.chatWallpaper.${n.user?.id ?? 'guest'}`;
 
+  useEffect(() => {
+    if (!signedIn || activeRoomId || showAiChat) return;
+    oracleChatConversations().then(result => {
+      const latest = result.conversations[0];
+      if (latest) setAiPreview({ text: latest.lastMessage ?? latest.title, time: latest.updatedAt });
+    }).catch(() => undefined);
+  }, [signedIn, activeRoomId, showAiChat]);
   useEffect(() => { activeRoomRef.current = activeRoomId; setActiveChatRoom(activeRoomId); setChatImmersive(!!activeRoomId); }, [activeRoomId]);
   useEffect(() => () => setChatImmersive(false), []);
 
@@ -727,6 +738,8 @@ export default function RoomChatScreen() {
     );
   }
 
+  if (showAiChat) return <AiChatScreen onBack={() => setShowAiChat(false)} />;
+
   if (!activeRoom) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -753,6 +766,19 @@ export default function RoomChatScreen() {
           <TextInput accessibilityLabel="Search rooms" value={search} onChangeText={setSearch} placeholder="Room search karo"
             placeholderTextColor={colors.muted} style={{ flex: 1, color: colors.text, fontSize: 15 }} />
         </View>
+        <Pressable accessibilityLabel="Open AI Chat" onPress={() => setShowAiChat(true)}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.card, borderColor: '#E8B45A', borderWidth: 1.5, borderRadius: 22, padding: 12, marginHorizontal: 16, marginBottom: 10 }}>
+          <View style={[styles.roomAvatar, { backgroundColor: '#F3E2BC', borderColor: '#E8B45A' }]}>
+            <PixelAvatar spriteId={spriteId} size={44} />
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={{ color: colors.text, fontSize: 16, fontWeight: '800' }}>📌 AI Chat</Text>
+            <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 13, marginTop: 2 }}>
+              {aiPreview?.text ?? 'Khane aur health par kuch bhi poochho 🐣'}
+            </Text>
+          </View>
+          {!!aiPreview && <Text style={{ color: colors.muted, fontSize: 11 }}>{timeLabel(aiPreview.time)}</Text>}
+        </Pressable>
         {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger }]}>{error}</Text>}
         {loading && !rooms.length ? <ActivityIndicator color={colors.coral} style={{ marginTop: 30 }} /> : null}
         <FlatList
