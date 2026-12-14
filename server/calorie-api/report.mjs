@@ -92,7 +92,10 @@ export function makePdf(lines) {
   const offsets = [0];
   objects.forEach((body, index) => {
     offsets.push(Buffer.byteLength(pdf, 'latin1'));
-    pdf += `${index + 1} 0 obj\n${body.replace('PAGES_ID', String(pagesId))}\nendobj\n`;
+    // Parent must be an indirect reference ("5 0 R"), not a bare number.
+    // Desktop readers forgive a bare "/Parent 5", but iOS PDFKit rejects
+    // the whole file with "something went wrong".
+    pdf += `${index + 1} 0 obj\n${body.replace('PAGES_ID', `${pagesId} 0 R`)}\nendobj\n`;
   });
   const xref = Buffer.byteLength(pdf, 'latin1');
   pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;

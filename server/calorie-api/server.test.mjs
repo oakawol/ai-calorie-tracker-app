@@ -180,6 +180,10 @@ test('weekly report PDF is a valid binary PDF and attachment declares its type',
   const streamMatch = text.match(/\/Length (\d+) >>\nstream\n([\s\S]*?)\nendstream/);
   assert.ok(streamMatch);
   assert.equal(Number(streamMatch[1]), Buffer.byteLength(streamMatch[2], 'latin1'));
+  // Every page Parent must be an indirect reference. A bare "/Parent 5"
+  // opens on desktop but iOS PDFKit rejects the file outright.
+  assert.ok(/\/Type \/Page \/Parent \d+ 0 R /.test(text), 'page parent is an indirect reference');
+  assert.ok(!/\/Parent \d+ \//.test(text), 'no bare page parent number');
   // The email attachment must say it is a PDF so phone mail apps open it.
   const attachment = weeklyReportAttachment(pdf);
   assert.equal(attachment.filename, 'oakawol-weekly-report.pdf');
