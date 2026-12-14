@@ -9,8 +9,8 @@ import { hapticTabSelect } from '../src/utils/haptics';
 import { Card, Button, C, s } from './ui';
 
 const EXTRA_PROVIDERS = [
-  { id: 'whoop', name: 'WHOOP', method: 'WHOOP developer API', data: ['Recovery', 'Sleep', 'Strain', 'Workouts'], statusLabel: 'Credentials needed', detail: 'WHOOP needs a registered developer app and secure server callback. No WHOOP credentials are configured yet, so this cannot honestly connect.' },
-  { id: 'google-health', name: 'Google Health', method: 'Health Connect on Android', data: ['Steps', 'Weight', 'Sleep', 'Workouts'], statusLabel: 'Android build needed', detail: 'Google Health data arrives through Health Connect on Android. It needs the native module and permissions in the Android build before it can connect.' },
+  { id: 'whoop', name: 'WHOOP', method: 'WHOOP developer API', data: ['Recovery', 'Sleep', 'Strain'], statusLabel: 'Credentials needed', detail: 'WHOOP needs a registered developer app and secure server callback. No WHOOP credentials are configured yet, so this cannot honestly connect.' },
+  { id: 'google-health', name: 'Google Health', method: 'Health Connect on Android', data: ['Steps', 'Weight', 'Sleep'], statusLabel: 'Android build needed', detail: 'Google Health data arrives through Health Connect on Android. It needs the native module and permissions in the Android build before it can connect.' },
   { id: 'phone', name: 'Track with phone', method: 'On device motion', data: ['Steps'], statusLabel: 'Not enabled', detail: 'Phone step tracking is not switched on in this build. Apple Health steps still show in Progress when connected.' },
 ];
 const DEFAULT_PRIORITY = ['Apple Health', 'Garmin', 'WHOOP', 'Google Health', 'Phone'];
@@ -53,7 +53,7 @@ export default function NativeIntegrationsCard() {
       <Button title={reminders?.enabled ? 'Disable reminders' : 'Enable reminders'} secondary disabled={busy || !reminders?.supported} onPress={() => void act(async () => setReminders(await setRemindersEnabled(!reminders?.enabled, account)))} />
       {reminders && !reminders.supported && <Text style={s.sub}>Reminders are available in the iOS or Android app.</Text>}
       <Text style={[s.label, { marginTop: 8 }]}>Integrations</Text>
-      <Text style={s.sub}>Connected health data syncs automatically when the app opens or returns to the foreground. Workout calories can raise your food budget when Dynamic Calories is on.</Text>
+      <Text style={s.sub}>Connected health data syncs automatically when the app opens or returns to the foreground. Real steps raise your minimum burn for the day.</Text>
       {HEALTH_PROVIDERS.map((provider) => (
         <View key={provider.id} style={{ borderWidth: 1, borderColor: C.line, borderRadius: 14, padding: 13, gap: 6 }}>
           <View style={[s.row, { alignItems: 'flex-start' }]}>

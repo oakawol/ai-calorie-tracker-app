@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useRef, useState } from 'r
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, Platform } from 'react-native';
 
-import type { AppSettingsState, BiomarkerLog, BodyLog, Food, FoodHistoryEntry, FoodLog, Goals, MealType, Milestone, Profile, ProgressPhoto, SavedFood, SavedSession, SleepLog, Streak, WeightLog, CoachCheckin, WaterLog, WorkoutLog, WorkoutPlan } from '../shared/types';
+import type { AppSettingsState, BiomarkerLog, BodyLog, Food, FoodHistoryEntry, FoodLog, Goals, MealType, Milestone, Profile, ProgressPhoto, SavedFood, SleepLog, Streak, WeightLog, CoachCheckin, WaterLog } from '../shared/types';
 import { evaluateWeeklyCoach, sundayWeekStart } from '../shared/adaptiveCoach';
 import { buildFoodHistory, combineFoods, frequentFoods, recordFoodHistory } from '../shared/foodHistory';
 import { calculateDailyTargets, calculateStreak } from '../shared/algorithms';
@@ -37,9 +37,6 @@ interface NutritionContext extends AccountData {
   authKind: 'guest' | 'supabase' | 'oracle';
   uploadMealPhoto(imageBase64: string): Promise<string | null>;
   deleteAccount(): Promise<void>;
-  addWorkout(workout: Omit<WorkoutLog, 'id' | 'createdAt'>): Promise<void>; deleteWorkout(id: string): Promise<void>;
-  saveSession(session: Omit<SavedSession, 'id'>): Promise<void>; deleteSession(id: string): Promise<void>;
-  setWorkoutPlan(plan: WorkoutPlan | null): Promise<void>;
   addSleep(log: Omit<SleepLog, 'id'>): Promise<void>;
   addRoutine(name: string, time?: string): Promise<void>; toggleRoutine(id: string, date: string): Promise<void>; deleteRoutine(id: string): Promise<void>;
   addMilestone(milestone: Omit<Milestone, 'id' | 'likes' | 'comments'>): Promise<void>;
@@ -67,8 +64,8 @@ function readData(raw: string | null): AccountData | null {
       value.waterLogs = Array.isArray(value.waterLogs) ? value.waterLogs : [];
       value.coachCheckins = Array.isArray(value.coachCheckins) ? value.coachCheckins : [];
       const extras = emptyExtras();
-      for (const key of ['workouts','savedSessions','sleepLogs','routines','milestones','bodyLogs','biomarkers','progressPhotos'] as const) value[key] = Array.isArray(value[key]) ? value[key] : extras[key];
-      value.workoutPlan = value.workoutPlan ?? null;
+      for (const key of ['sleepLogs','routines','milestones','bodyLogs','biomarkers','progressPhotos'] as const) value[key] = Array.isArray(value[key]) ? value[key] : extras[key];
+      delete value.workouts; delete value.savedSessions; delete value.workoutPlan;
       value.appSettings = { ...DEFAULT_APP_SETTINGS, ...(value.appSettings ?? {}) };
       // Existing installations keep their diary; new installs start with guided setup.
       value.profile.onboardingCompleted ??= true;
@@ -325,11 +322,6 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, foregroundTick, user?.id]);
   const value: NutritionContext = { ...data, ready, user, configured: isSupabaseConfigured, selectedDate, authKind: authKindState,
-    async addWorkout(workout) { await mutate(current => ({ ...current, workouts: [...current.workouts, { ...workout, id: id(), createdAt: new Date().toISOString() }] })); void hapticGoalCelebration(); },
-    async deleteWorkout(workoutId) { await mutate(current => ({ ...current, workouts: current.workouts.filter(w => w.id !== workoutId) })); },
-    async saveSession(session) { await mutate(current => ({ ...current, savedSessions: [...current.savedSessions, { ...session, id: id() }] })); },
-    async deleteSession(sessionId) { await mutate(current => ({ ...current, savedSessions: current.savedSessions.filter(x => x.id !== sessionId) })); },
-    async setWorkoutPlan(plan) { await mutate(current => ({ ...current, workoutPlan: plan })); },
     async addSleep(log) { await mutate(current => ({ ...current, sleepLogs: [...current.sleepLogs.filter(x => x.date !== log.date), { ...log, id: id() }] })); },
     async addRoutine(name, time) { await mutate(current => ({ ...current, routines: [...current.routines, { id: id(), name, time, doneDates: [] }] })); },
     async toggleRoutine(routineId, date) { await mutate(current => ({ ...current, routines: current.routines.map(r => r.id === routineId ? { ...r, doneDates: r.doneDates.includes(date) ? r.doneDates.filter(d => d !== date) : [...r.doneDates, date] } : r) })); },

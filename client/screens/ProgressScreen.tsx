@@ -65,7 +65,6 @@ export default function ProgressScreen() {
   const latestBody = [...n.bodyLogs].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
   const latestPhoto = [...n.progressPhotos].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
   const topFood = Object.entries(weekLogs.reduce<Record<string, number>>((acc, log) => { acc[log.name] = (acc[log.name] ?? 0) + 1; return acc; }, {})).sort((a, b) => b[1] - a[1])[0]?.[0];
-  const weekWorkouts = n.workouts.filter((workout) => workout.date >= shiftDate(today, -6) && workout.date <= today);
 
   const loadSteps = useCallback(async () => {
     try {
@@ -256,7 +255,7 @@ export default function ProgressScreen() {
 
       <Card>
         <Text style={s.label}>This week, in balance</Text>
-        <Text style={s.sub}>Based on {week.loggedDays} logged days. Missing days are not counted. {weekWorkouts.length} workouts logged this week.</Text>
+        <Text style={s.sub}>Based on {week.loggedDays} logged days. Missing days are not counted.</Text>
         {([['Protein', week.proteinAdherence, C.green], ['Carbs', week.carbsAdherence, C.blue], ['Fat', week.fatAdherence, C.yellow]] as const).map(([label, value, color]) => (
           <View key={label} style={{ gap: 10 }}>
             <View style={s.row}><Text style={s.sub}>{label}</Text><Text style={{ color, fontSize: 13 }}>{value}% adherence</Text></View>
@@ -283,7 +282,6 @@ export default function ProgressScreen() {
         loggedDays={week.loggedDays}
         avgCalories={week.average.calories}
         topFood={topFood}
-        workoutsDone={weekWorkouts.length}
         waterLitres={n.waterLogs.filter((log) => log.date >= shiftDate(today, -6)).reduce((sum, log) => sum + log.amountMl, 0) / 1000}
       />
 

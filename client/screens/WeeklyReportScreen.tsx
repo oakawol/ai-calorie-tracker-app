@@ -51,7 +51,6 @@ export default function WeeklyReportScreen() {
   const fiberGoal = n.profile.fiberGoalG ?? n.goals.fiber ?? 30;
   const waterGoal = n.profile.waterGoalMl ?? n.goals.waterMl ?? 2500;
   const weekWater = n.waterLogs.filter((log) => days.includes(log.date)).reduce((sum, log) => sum + log.amountMl, 0);
-  const weekWorkouts = n.workouts.filter((workout) => days.includes(workout.date));
   const weekSleep = n.sleepLogs.filter((log) => days.includes(log.date));
   const avgSleep = weekSleep.length ? weekSleep.reduce((sum, log) => sum + log.hours, 0) / weekSleep.length : null;
   const sortedWeights = [...n.weights].sort((a, b) => a.date.localeCompare(b.date));
@@ -148,7 +147,6 @@ export default function WeeklyReportScreen() {
     { label: 'Protein', ratio: (date) => { const day = dayMacros.find((item) => item.date === date); return day?.logged ? day.macros.protein / proteinGoal : null; } },
     { label: 'Steps', ratio: (date) => typeof stepsByDay[date] === 'number' ? stepsByDay[date]! / (n.profile.dailyStepsGoal ?? 8000) : null },
     { label: 'Water', ratio: (date) => { const water = n.waterLogs.filter((log) => log.date === date).reduce((sum, log) => sum + log.amountMl, 0); return water > 0 ? water / waterGoal : null; } },
-    { label: 'Workouts', ratio: (date) => weekWorkouts.some((workout) => workout.date === date) ? 1 : null },
   ];
   const heatColor = (ratio: number | null) => {
     if (ratio === null) return C.cardInner;
@@ -164,14 +162,12 @@ export default function WeeklyReportScreen() {
     avgProtein
       ? `Protein averaged ${avgProtein} g on logged days against a ${proteinGoal} g goal. ${avgProtein >= proteinGoal ? 'That protects muscle while weight moves.' : 'A protein first breakfast is the easiest lift.'}`
       : 'Protein data is missing because meals are missing.',
-    weekWorkouts.length
-      ? `${weekWorkouts.length} workouts added ${weekWorkouts.reduce((sum, workout) => sum + workout.calories, 0)} kcal of burn and kept training rhythm alive.`
-      : 'No workouts were logged. A short walk still counts as a seed.',
+    averageSteps ? `Average steps were ${averageSteps.toLocaleString()} on measured days. Real movement kept the week alive.` : 'Steps were not measured this week. Connect Apple Health to see real movement.',
   ];
   const nextActions = [
     loggedDays.length < 5 ? 'Log every meal on at least 5 days, even roughly.' : 'Keep the logging streak and add one photo meal for accuracy.',
     avgProtein < proteinGoal ? `Add about ${Math.max(10, proteinGoal - avgProtein)} g protein a day with curd, paneer, eggs, dal or whey.` : 'Hold protein steady and push fiber toward goal with fruit, salad or beans.',
-    weekWorkouts.length < 3 ? 'Plan 3 short sessions in the Workouts tab before the week starts.' : 'Add one exercise for your lowest coverage muscle from Workout Analytics.',
+    averageSteps && averageSteps >= (n.profile.dailyStepsGoal ?? 8000) ? 'Keep steps steady and protect sleep on busy days.' : 'Add a short walk after one meal each day to lift real steps.',
   ];
   const confidence = loggedDays.length >= 6 ? 'High' : loggedDays.length >= 4 ? 'Medium' : loggedDays.length >= 1 ? 'Low' : 'No data yet';
   const mealMoments = weekLogs.filter((log) => log.image || log.photoId).slice(-6).reverse();
@@ -184,7 +180,6 @@ export default function WeeklyReportScreen() {
     `Average calories ${avgCalories} kcal vs goal ${n.goals.calories} kcal`,
     `Average protein ${avgProtein} g vs goal ${proteinGoal} g`,
     `Water ${(weekWater / 1000).toFixed(1)} L this week`,
-    `Workouts ${weekWorkouts.length} · burn ${weekWorkouts.reduce((sum, workout) => sum + workout.calories, 0)} kcal`,
     averageSteps ? `Average steps ${averageSteps} · weekly steps ${weeklySteps}` : 'Steps unavailable without Apple Health',
     `Weight start ${startWeight.toFixed(1)} kg · latest ${latestWeight.toFixed(1)} kg · goal ${goalWeight.toFixed(1)} kg`,
     `Next week: ${nextActions.join(' ')}`,
@@ -198,7 +193,7 @@ export default function WeeklyReportScreen() {
           <PixelAvatar spriteId={spriteId} seed={n.user?.id ?? n.profile.displayName} size={72} />
           <View style={{ flex: 1, gap: 3 }}>
             <Text style={s.label}>Harvest check</Text>
-            <Text style={s.sub}>{loggedDays.length} nourished days · {weekWorkouts.length} workouts · streak {n.streak.current} days. Your companion kept watch all week.</Text>
+            <Text style={s.sub}>{loggedDays.length} nourished days · streak {n.streak.current} days. Your companion kept watch all week.</Text>
           </View>
           <Sprout color={C.green} size={28} />
         </View>
@@ -309,17 +304,6 @@ export default function WeeklyReportScreen() {
               <Text style={s.sub}>Best day {bestSteps?.toLocaleString()} steps · weekly total {weeklySteps.toLocaleString()} steps across {knownSteps.length} measured days.</Text>
             </>
           ) : <Text style={s.sub}>{stepsNote}</Text>}
-          <Text style={s.label}>Workouts completed</Text>
-          <Text style={{ color: C.text, fontSize: 28, fontWeight: '800' }}>{weekWorkouts.length} sessions</Text>
-          <Text style={s.sub}>{weekWorkouts.reduce((sum, workout) => sum + workout.minutes, 0)} minutes · {weekWorkouts.reduce((sum, workout) => sum + workout.calories, 0)} kcal burned.</Text>
-          {weekWorkouts.map((workout) => (
-            <View key={workout.id} style={s.row}>
-              <Text style={{ color: C.text, fontWeight: '700', flex: 1 }}>{workout.title}</Text>
-              <Text style={s.sub}>{workout.date} · {workout.minutes} min</Text>
-            </View>
-          ))}
-          {weekWorkouts.length === 0 && <Text style={s.sub}>No workouts logged this week. The Workouts tab can plan your next session.</Text>}
-          <Button title="Open Workouts" secondary onPress={() => router.push('/workouts' as never)} />
         </Card>
       )}
 

@@ -65,21 +65,19 @@ export function tefKcal(eaten: Macros): number {
   return Math.round(protein + carbs + fat);
 }
 export interface MinBurnToday {
-  baseBmr: number; neatBuffer: number; steps: number; cardio: number; strength: number;
+  baseBmr: number; neatBuffer: number; steps: number;
   activity: number; tef: number; total: number;
 }
 /** Minimum burn today grows through the day from real logged activity and food. */
-export function calculateMinBurnToday(profile: Profile, input: { steps?: number; cardioKcal?: number; strengthKcal?: number; eaten?: Macros }): MinBurnToday {
+export function calculateMinBurnToday(profile: Profile, input: { steps?: number; eaten?: Macros }): MinBurnToday {
   assertProfile(profile);
   const baseBmr = Math.floor(profile.bodyFatPct === undefined ? calculateBmrRaw(profile) : calculateHybridBMR(profile));
   const neatBuffer = Math.floor(baseBmr * 0.05);
   const steps = stepsKcal(input.steps ?? 0, profile.weight);
-  const cardio = Math.max(0, Math.round(input.cardioKcal ?? 0));
-  const strength = Math.max(0, Math.round(input.strengthKcal ?? 0));
-  const activity = steps + cardio + strength;
+  const activity = steps;
   const tef = input.eaten ? tefKcal(input.eaten) : 0;
   const rawBmr = profile.bodyFatPct === undefined ? calculateBmrRaw(profile) : calculateHybridBMR(profile);
-  return { baseBmr, neatBuffer, steps, cardio, strength, activity, tef, total: Math.round(rawBmr * 1.05) + activity + tef };
+  return { baseBmr, neatBuffer, steps, activity, tef, total: Math.round(rawBmr * 1.05) + activity + tef };
 }
 /** Rough water inside food when the food record has no measured water value. */
 export function foodWaterEstimateMl(name: string, calories: number): number {
@@ -100,8 +98,7 @@ export interface TdeeBreakdown {
   tef: number;
   steps: number;
   neatBuffer: number;
-  exercise: number;
-  neatAndExercise: number;
+  neatBufferOnly: number;
   maintenance: number;
   dailySteps: number;
   baselineSteps: number;
@@ -128,7 +125,7 @@ export function calculateTdeeBreakdown(profile: Profile): TdeeBreakdown {
   const dailySteps = Math.round(profile.dailyStepsGoal ?? baselineSteps);
   const neatBuffer = Math.floor(bmr * 0.05);
   const maintenance = Math.round(bmr * factor);
-  return { bmr, tef: 0, steps: 0, neatBuffer, exercise: 0, neatAndExercise: neatBuffer, maintenance, dailySteps, baselineSteps };
+  return { bmr, tef: 0, steps: 0, neatBuffer, neatBufferOnly: neatBuffer, maintenance, dailySteps, baselineSteps };
 }
 
 export function calculateTdee(profile: Profile): number {

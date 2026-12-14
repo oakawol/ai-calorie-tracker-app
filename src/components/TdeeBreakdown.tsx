@@ -24,7 +24,7 @@ export function TdeeBreakdown({ value }: { value: MinBurnToday }) {
       </View>
       <Row label="Base BMR" note="Resting body energy" kcal={value.baseBmr} color={C.coral} />
       <Row label="NEAT buffer" note="5% of BMR for everyday movement" kcal={value.neatBuffer} color={C.blue} />
-      <Row label="Activity" note="Real steps plus cardio plus strength today" kcal={value.activity} color={C.green} />
+      <Row label="Activity" note="Real steps today" kcal={value.activity} color={C.green} />
       <Row label="TEF" note="Digestion energy from food eaten" kcal={value.tef} color={C.yellow} />
       <Text style={[s.sub, { fontSize: 11 }]}>
         Activity and TEF start at 0. Both grow during your day as you move and eat.

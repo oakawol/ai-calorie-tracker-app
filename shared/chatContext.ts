@@ -1,7 +1,7 @@
 import { shiftDate } from './dates';
 import { balanceScores } from './insights';
 import { fiberGoalG, foodWaterEstimateMl, sumMacros, waterGoalMl } from './nutrition';
-import type { FoodLog, Goals, Profile, SleepLog, Streak, WaterLog, WeightLog, WorkoutLog } from './types';
+import type { FoodLog, Goals, Profile, SleepLog, Streak, WaterLog, WeightLog } from './types';
 
 export interface ChatContextInput {
   today: string;
@@ -10,7 +10,6 @@ export interface ChatContextInput {
   logs: readonly FoodLog[];
   waterLogs: readonly WaterLog[];
   weights: readonly WeightLog[];
-  workouts: readonly WorkoutLog[];
   sleepLogs: readonly SleepLog[];
   streak: Streak;
   steps: number | null;
@@ -51,7 +50,6 @@ export function buildChatContext(input: ChatContextInput): string {
   const water = waterForDay(input, today);
   const stepsGoal = profile.dailyStepsGoal ?? 10000;
   const sleepGoal = profile.sleepGoalHours ?? 8;
-  const todayWorkouts = input.workouts.filter(workout => workout.date === today);
   const scores = balanceScores({
     entries: [...entries],
     goals,
@@ -61,23 +59,18 @@ export function buildChatContext(input: ChatContextInput): string {
     steps: input.steps,
     stepsGoal,
     sleepMinutes: input.sleepHours === null ? null : round(input.sleepHours * 60),
-    workouts: todayWorkouts.length ? todayWorkouts.length : null,
   });
   const latestWeight = [...input.weights].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
   const meals = entries.slice(0, 8).map(log => `${log.meal} ${clean(log.name, 48)} ${round(log.macros.calories)} kcal P${round(log.macros.protein)}g`);
-  const workoutText = todayWorkouts.length
-    ? todayWorkouts.slice(0, 4).map(workout => `${clean(workout.title, 40)} ${round(workout.minutes)} min ${round(workout.calories)} kcal`).join('; ')
-    : 'none logged today';
   const recent: string[] = [];
   for (let back = 1; back <= 6; back += 1) {
     const date = shiftDate(today, -back);
     const dayEntries = input.logs.filter(log => log.date === date);
     if (!dayEntries.length) continue;
     const dayTotal = sumMacros(dayEntries);
-    const dayWorkouts = input.workouts.filter(workout => workout.date === date);
     const daySleep = input.sleepLogs.find(log => log.date === date);
     recent.push(
-      `${date}: ${round(dayTotal.calories)} kcal P${round(dayTotal.protein)}g water ${waterForDay(input, date)} ml workouts ${dayWorkouts.length}${daySleep ? ` sleep ${oneDecimal(daySleep.hours)}h` : ''}`,
+      `${date}: ${round(dayTotal.calories)} kcal P${round(dayTotal.protein)}g water ${waterForDay(input, date)} ml${daySleep ? ` sleep ${oneDecimal(daySleep.hours)}h` : ''}`,
     );
   }
   const lines = [
@@ -88,7 +81,6 @@ export function buildChatContext(input: ChatContextInput): string {
     `Today meals: ${meals.length ? meals.join('; ') : 'nothing logged yet'}.`,
     `Today water: ${water} ml of ${round(waterGoal)} ml including food water.`,
     `Today steps: ${input.steps === null ? 'not connected or not available' : `${input.steps} of ${stepsGoal}`}.`,
-    `Today workout: ${workoutText}.`,
     `Sleep last night: ${input.sleepHours === null ? 'not logged' : `${oneDecimal(input.sleepHours)} hours`}. Recovery score ${scores.recovery} of 100. Nutrition score ${scores.nutrition} of 100. Activity score ${scores.activity} of 100.`,
     `Streak: ${input.streak.current} days current, ${input.streak.longest} days longest.`,
     `Recent days: ${recent.length ? recent.join(' | ') : 'no earlier logged days in the last week'}.`,

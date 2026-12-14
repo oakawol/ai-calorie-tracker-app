@@ -12,7 +12,6 @@ import { hapticGoalCelebration, hapticTabSelect } from '../../src/utils/haptics'
 import { useNutrition } from '../../src/store';
 import { bmi, calculateBmr, calculateDailyTargets, calculateGoals, calculateMinBurnToday } from '../../shared/nutrition';
 import { localDate, shiftDate } from '../../shared/dates';
-import { workoutReps, workoutVolume } from '../../shared/workouts';
 import { TdeeBreakdown } from '../../src/components/TdeeBreakdown';
 import type { Profile } from '../../shared/types';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
@@ -61,7 +60,7 @@ export default function ProfileScreen() {
   let minBurn: ReturnType<typeof calculateMinBurnToday> | null = null;
   try {
     finalTargets = calculateDailyTargets(p);
-    minBurn = calculateMinBurnToday(p, { steps: 0, cardioKcal: 0, strengthKcal: 0 });
+    minBurn = calculateMinBurnToday(p, { steps: 0 });
   } catch {
     finalTargets = null;
     minBurn = null;
@@ -105,9 +104,6 @@ export default function ProfileScreen() {
     ['Meals logged', String(n.logs.length), firstMealDate ? `First meal ${firstMealDate}` : 'No meals yet'],
     ['Calories consumed', `${Math.round(n.logs.reduce((sum, log) => sum + log.macros.calories, 0)).toLocaleString()} kcal`, 'All time from your diary'],
     ['Protein consumed', `${Math.round(n.logs.reduce((sum, log) => sum + log.macros.protein, 0)).toLocaleString()} g`, 'All time from your diary'],
-    ['Workout days', String(new Set(n.workouts.map((workout) => workout.date)).size), `${n.workouts.length} sessions total`],
-    ['Volume lifted', `${Math.round(n.workouts.reduce((sum, workout) => sum + workoutVolume(workout), 0)).toLocaleString()} kg`, 'Reps times weight'],
-    ['Reps completed', String(n.workouts.reduce((sum, workout) => sum + workoutReps(workout), 0)), 'Across strength sessions'],
   ];
   const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
   const weekStart = shiftDate(localDate(), -6);
@@ -204,7 +200,7 @@ export default function ProfileScreen() {
         <View style={s.row}>
           <View style={{ flex: 1 }}>
             <Text style={{ color: C.text, fontWeight: '700' }}>Dynamic Calories</Text>
-            <Text style={s.sub}>Workout and activity burn raises your eating target for the day.</Text>
+            <Text style={s.sub}>Real steps raise your minimum burn for the day.</Text>
           </View>
           <Switch
             accessibilityLabel="Dynamic Calories toggle"

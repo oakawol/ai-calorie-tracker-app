@@ -67,7 +67,6 @@ export function buildWeeklyReport(diary, range = weekRange()) {
   });
   const waterLogs = Array.isArray(diary?.waterLogs) ? diary.waterLogs.filter(w => inRange(w.date, range)) : [];
   const sleepLogs = Array.isArray(diary?.sleepLogs) ? diary.sleepLogs.filter(w => inRange(w.date, range)) : [];
-  const workouts = Array.isArray(diary?.workouts) ? diary.workouts.filter(w => inRange(w.date, range)) : [];
   const allWeights = Array.isArray(diary?.weights)
     ? diary.weights.filter(w => w.date && num(w.weight) > 0).sort((a, b) => a.date.localeCompare(b.date)) : [];
   const weekWeights = allWeights.filter(w => inRange(w.date, range));
@@ -80,7 +79,6 @@ export function buildWeeklyReport(diary, range = weekRange()) {
     waterMl: waterLogs.filter(w => w.date === date).reduce((s, w) => s + num(w.amountMl), 0),
     foodWaterMl: 0,
     sleepHours: sleepLogs.filter(w => w.date === date).reduce((s, w) => s + num(w.hours), 0) || null,
-    workouts: workouts.filter(w => w.date === date).length,
   }));
   const byDate = new Map(days.map(d => [d.date, d]));
   for (const log of logs) {
@@ -155,11 +153,7 @@ export function buildWeeklyReport(diary, range = weekRange()) {
       blood: category(['iron_mg', 'zinc_mg', 'vitamin_k_mcg', 'vitamin_b12_mcg', 'folate_mcg']),
       cognitive: category(['magnesium_mg', 'vitamin_a_mcg', 'vitamin_b6_mg', 'vitamin_b1_mg', 'vitamin_b12_mcg']),
     },
-    workouts, sleepLogs,
-    workoutMinutes: workouts.reduce((s, w) => s + num(w.minutes), 0),
-    workoutBurn: workouts.reduce((s, w) => s + num(w.calories), 0),
-    strengthSessions: workouts.filter(w => w.kind === 'strength').length,
-    cardioSessions: workouts.filter(w => w.kind === 'cardio').length,
+    sleepLogs,
     sleepTotal: Math.round(sleepTotal * 10) / 10,
     sleepAverage: sleepLogs.length ? Math.round(sleepTotal / sleepLogs.length * 10) / 10 : null,
     routines: Array.isArray(diary?.routines) ? diary.routines : [],
@@ -440,7 +434,7 @@ function summaryPage(report, pageNo, total) {
   p.text('Also this week', 54, 190, 12.5, true);
   const also = [
     ['Water logged', `${fmt(report.totals.waterMl / 1000, 1)} L`],
-    ['Workouts', `${report.workouts.length}`],
+    ['Meals', `${report.meals}`],
     ['Sleep nights', `${report.sleepLogs.length}`],
     ['Days completed', `${report.completedDays}`],
   ];
@@ -540,31 +534,11 @@ function microPage(report, pageNo, total) {
 
 function activityPage(report, pageNo, total) {
   const p = pageShell(report, 'Activity and Sleep', pageNo, total);
-  sectionTitle(p, 'ACTIVITY / CARDIO', 728);
-  card(p, 34, 596, 257, 104);
-  p.text('Workouts', 54, 670, 13, true);
-  p.text(`${report.workouts.length} sessions`, 54, 638, 24, true, C.coral);
-  p.text(`${report.strengthSessions} strength  |  ${report.cardioSessions} cardio`, 54, 614, 11, false, C.muted);
-  card(p, 304, 596, 257, 104);
-  p.text('Training load', 324, 670, 13, true);
-  p.text(`${fmt(report.workoutMinutes)} min`, 324, 638, 24, true, C.green);
-  p.text(`${fmt(report.workoutBurn)} kcal burned in logged workouts`, 324, 614, 11, false, C.muted);
+  sectionTitle(p, 'ACTIVITY', 728);
   card(p, 34, 470, 527, 110);
-  p.text('Sessions this week', 54, 550, 13, true);
-  if (!report.workouts.length) {
-    p.wrap('No workouts were logged this week. Strength training helps build and retain muscle, protect joints and keep metabolism healthy. Plan a session in the Workouts tab and it will appear here with minutes and burn.',
-      54, 526, 487, 11.5, false, C.ink, 17);
-  } else {
-    report.workouts.slice(0, 4).forEach((w, i) => {
-      const y = 524 - i * 18;
-      p.text(String(w.title || 'Workout').slice(0, 42), 54, y, 11, true);
-      p.text(`${prettyDate(w.date)}  |  ${fmt(w.minutes)} min  |  ${fmt(w.calories)} kcal`, 541, y, 10.5, false, C.muted, 'right');
-    });
-  }
-  card(p, 34, 392, 527, 62);
-  p.text('Steps', 54, 424, 13, true);
-  p.wrap(`Daily steps goal: ${fmt(report.profile.dailyStepsGoal || 8000)}. Steps live in Apple Health on your phone and are not synced to this email report yet, so no step total is invented here.`,
-    110, 424, 431, 11, false, C.muted, 16);
+  p.text('Steps', 54, 550, 13, true);
+  p.wrap(`Daily steps goal: ${fmt(report.profile.dailyStepsGoal || 8000)}. Steps live in Apple Health on your phone and are not synced to this email report yet, so no step total is invented here. A short walk after meals is the easiest real movement win.`,
+    54, 526, 487, 11.5, false, C.ink, 17);
   sectionTitle(p, 'SLEEP', 348);
   chartCard(p, 34, 150, 320, 168, 'Sleep', `Total: ${fmt(report.sleepTotal, 1)} hrs`,
     report.days.map(d => d.sleepHours || 0), report.profile.sleepGoalHours || 8, C.blue, 'h');
@@ -576,7 +550,7 @@ function activityPage(report, pageNo, total) {
     ? `Across ${report.sleepLogs.length} logged nights against a ${report.profile.sleepGoalHours || 8} hour goal.`
     : 'No sleep was recorded this week. Add sleep from Home recovery, or connect a tracker, and this section will fill honestly.',
   386, 228, 157, 11, false, C.muted, 16);
-  p.wrap('Sleep, protein and training work as one team. Short sleep makes hunger louder and recovery slower, so protect the night like a workout.',
+  p.wrap('Sleep and protein work as one team. Short sleep makes hunger louder and recovery slower, so protect the night.',
     54, 116, 487, 11.5, false, C.ink, 17, 'center');
   return p;
 }
@@ -626,7 +600,6 @@ function progressPage(report, pageNo, total) {
     ['Calories', d => d.meals ? d.calories / (report.goals.calories || 1) : null],
     ['Protein', d => d.meals ? d.protein / (report.goals.protein || 1) : null],
     ['Water', d => d.waterMl ? d.waterMl / (report.profile.waterGoalMl || report.goals.waterMl || 2500) : null],
-    ['Workout', d => d.workouts ? 1 : null],
     ['Sleep', d => d.sleepHours ? d.sleepHours / (report.profile.sleepGoalHours || 8) : null],
   ];
   report.days.forEach((day, i) => p.text(dayLabel(day.date).slice(0, 2), 150 + i * 56, 428, 9, true, C.muted, 'center'));
@@ -667,10 +640,8 @@ function nextWeekPage(report, pageNo, total) {
     ['NUTRITION', C.green, report.loggedDays < 5
       ? `Log every meal on at least 5 days, even roughly. ${proteinGap ? `Add about ${Math.max(10, proteinGap)} g protein a day with paneer, soya, dal, curd or eggs, and keep fiber near ${report.goals.fiber || 30} g.` : 'Keep protein where it is and push fiber with fruit, salad and beans.'}`
       : `Keep the logging streak. ${proteinGap ? `Close the ${proteinGap} g protein gap with one protein-first meal a day.` : 'Protein is on goal, so focus on fiber, colour and water.'}`],
-    ['ACTIVITY / CARDIO', C.blue, `Aim for ${fmt(report.profile.dailyStepsGoal || 8000)} steps a day. Short post-meal walks are the easiest win, and they help digestion too.`],
-    ['WORKOUT', C.coral, report.workouts.length < 3
-      ? 'Plan 3 short sessions before the week starts. Cover chest, back, legs and core across the week, even with bodyweight moves at home.'
-      : 'Training rhythm is alive. Add one exercise for your least trained muscle and keep progressive overload gentle.'],
+    ['ACTIVITY', C.blue, `Aim for ${fmt(report.profile.dailyStepsGoal || 8000)} steps a day. Short post-meal walks are the easiest win, and they help digestion too.`],
+    ['WATER', C.coral, `Keep water near ${fmt((report.profile.waterGoalMl || report.goals.waterMl || 2500) / 1000, 1)} litres a day, counting water in food too.`],
     ['SLEEP', C.wood, report.sleepLogs.length
       ? `Protect your ${report.profile.sleepGoalHours || 8} hour sleep goal. Average this week was ${fmt(report.sleepAverage, 1)} hours across logged nights.`
       : `Record sleep this week against your ${report.profile.sleepGoalHours || 8} hour goal so recovery stops being a guess.`],

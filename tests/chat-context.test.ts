@@ -14,7 +14,6 @@ describe('AI chat context', () => {
       ],
       waterLogs: [{ id: 'w1', date: '2026-12-14', amountMl: 1000, createdAt: '2026-12-14T06:00:00Z' }],
       weights: [{ id: 'wt1', date: '2026-12-14', weight: 67.8 }],
-      workouts: [{ id: 'wo1', date: '2026-12-14', kind: 'strength', title: 'Upper body', minutes: 45, calories: 180, createdAt: '2026-12-14T05:00:00Z' }],
       sleepLogs: [{ id: 's1', date: '2026-12-14', hours: 7.5 }],
       streak: { current: 5, longest: 9, freezes: 1, freezesUsed: 0, nextFreezeIn: 2, protectedDates: [] },
       steps: 6120,
@@ -27,7 +26,7 @@ describe('AI chat context', () => {
     expect(context).toContain('fiber 12 g');
     expect(context).toContain('1300 ml of 3500 ml');
     expect(context).toContain('6120 of');
-    expect(context).toContain('Upper body 45 min');
+    expect(context).not.toContain('workout');
     expect(context).toContain('Recovery score');
     expect(context).toContain('5 days current');
     expect(context).toContain('2026-12-13: 500 kcal');
@@ -42,7 +41,6 @@ describe('AI chat context', () => {
       logs: [],
       waterLogs: [],
       weights: [],
-      workouts: [],
       sleepLogs: [],
       streak: { current: 0, longest: 0, freezes: 0, freezesUsed: 0, nextFreezeIn: 7, protectedDates: [] },
       steps: null,

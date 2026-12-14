@@ -3,8 +3,8 @@ import { Modal, Pressable, Text, TextInput, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import Svg, { Circle, G } from 'react-native-svg';
 import {
-  Activity, BedDouble, Bike, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp, Dumbbell,
-  Flame, Footprints, Gift, HeartPulse, ListChecks, MoonStar, Plus, Sparkles, Waves, Zap,
+  Activity, BedDouble, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp,
+  Flame, Footprints, Gift, ListChecks, MoonStar, Plus, Sparkles,
 } from 'lucide-react-native';
 import BalanceBoard, { ScoreRing } from '../BalanceBoard';
 import FloatingAdd from '../FloatingAdd';
@@ -13,8 +13,6 @@ import { LowChips, microSummary } from '../MicronutrientsCard';
 import PixelAvatar from '../PixelAvatar';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 import PixelGardenCard from '../PixelGardenCard';
-import DetailedMuscleMap from '../exercises/MuscleMap';
-import type { MuscleZone } from '../exercises/types';
 import ThemeLogo from '../ThemeLogo';
 import WeeklyCoachCard from '../WeeklyCoachCard';
 import CalorieRing from '../../src/components/CalorieRing';
@@ -61,28 +59,6 @@ function TargetRing({ label, value, fraction, done, color }: { label: string; va
   </View>;
 }
 
-function MuscleMap({ muscles }: { muscles: string[] }) {
-  const text = muscles.join(' ').toLowerCase();
-  const zones: MuscleZone[] = [];
-  const add = (zone: MuscleZone, words: string[]) => {
-    if (words.some((word) => text.includes(word)) && !zones.includes(zone)) zones.push(zone);
-  };
-  add('chest', ['chest', 'pec']);
-  add('back', ['back', 'lat']);
-  add('shoulders', ['shoulder', 'delt']);
-  add('biceps', ['bicep']);
-  add('triceps', ['tricep']);
-  add('forearms', ['forearm']);
-  add('abs', ['core', 'abs']);
-  add('glutes', ['glute']);
-  add('quads', ['quad', 'leg']);
-  add('hamstrings', ['hamstring', 'leg']);
-  add('calves', ['calf', 'calves', 'leg']);
-  return <View style={{ width: 104 }}>
-    <DetailedMuscleMap zones={zones} height={112} />
-  </View>;
-}
-
 export default function TodayScreen() {
   const n = useNutrition();
   const today = localDate();
@@ -119,11 +95,6 @@ export default function TodayScreen() {
   const micros = useMemo(() => microSummary(entries), [entries]);
   const stepsGoal = n.profile.dailyStepsGoal ?? 10000;
   const steps = health?.steps ?? null;
-  const workouts = n.workouts.filter(w => w.date === today);
-  const strengthWorkouts = workouts.filter(w => w.kind === 'strength');
-  const cardioWorkouts = workouts.filter(w => w.kind === 'cardio');
-  const strengthMinutes = strengthWorkouts.reduce((sum, w) => sum + w.minutes, 0);
-  const cardioMinutes = cardioWorkouts.reduce((sum, w) => sum + w.minutes, 0);
   const sleepLog = n.sleepLogs.find(l => l.date === today);
   const sleepHours = sleepLog?.hours ?? (health?.sleepMinutes != null ? Math.round(health.sleepMinutes / 6) / 10 : null);
   const sleepGoal = n.profile.sleepGoalHours ?? 8;
@@ -131,25 +102,18 @@ export default function TodayScreen() {
     entries, goals: goal, waterMl: waterTotal, waterTargetMl: waterGoal, fiberG: micros.fiberG,
     steps, stepsGoal,
     sleepMinutes: sleepHours === null ? null : Math.round(sleepHours * 60),
-    workouts: workouts.length ? workouts.length : health?.workouts ?? null,
   });
   const burn = useMemo(() => {
     try {
-      return calculateMinBurnToday(n.profile, {
-        steps: steps ?? 0,
-        cardioKcal: cardioWorkouts.reduce((sum, w) => sum + w.calories, 0),
-        strengthKcal: strengthWorkouts.reduce((sum, w) => sum + w.calories, 0),
-        eaten: { calories: total.calories, protein: total.protein, carbs: total.carbs, fat: total.fat },
-      });
+      return calculateMinBurnToday(n.profile, { steps: steps ?? 0, eaten: { calories: total.calories, protein: total.protein, carbs: total.carbs, fat: total.fat } });
     } catch { return null; }
-  }, [n.profile, steps, cardioWorkouts, strengthWorkouts, total.calories, total.protein, total.carbs, total.fat]);
+  }, [n.profile, steps, total.calories, total.protein, total.carbs, total.fat]);
 
   const targets = [
     { label: 'Calories', value: Math.round(total.calories).toLocaleString() + ' / ' + goal.calories.toLocaleString(), fraction: goal.calories ? total.calories / goal.calories : 0, done: goal.calories > 0 && total.calories >= goal.calories * 0.9 && total.calories <= goal.calories * 1.1, color: C.coral },
     { label: 'Protein', value: Math.round(total.protein) + ' / ' + goal.protein + ' g', fraction: goal.protein ? total.protein / goal.protein : 0, done: total.protein >= goal.protein, color: C.green },
     { label: 'Steps', value: steps === null ? 'goal ' + stepsGoal.toLocaleString() : steps.toLocaleString() + ' / ' + stepsGoal.toLocaleString(), fraction: steps === null ? 0 : steps / Math.max(1, stepsGoal), done: steps !== null && steps >= stepsGoal, color: C.blue },
     { label: 'Water', value: (waterTotal / 1000).toFixed(1) + ' / ' + (waterGoal / 1000).toFixed(1) + ' L', fraction: waterGoal ? waterTotal / waterGoal : 0, done: waterTotal >= waterGoal, color: C.blue },
-    { label: 'Strength', value: strengthMinutes ? strengthMinutes + ' min' : 'not yet', fraction: strengthMinutes / 45, done: strengthWorkouts.length > 0, color: C.yellow },
   ];
   const doneCount = targets.filter(t => t.done).length;
   const left = Math.round(goal.calories - total.calories);
@@ -157,13 +121,12 @@ export default function TodayScreen() {
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
   const firstName = firstNameFrom(n.profile.displayName);
-  const muscles = workouts.flatMap(w => (w.exercises ?? []).map(e => e.muscle.toLowerCase()));
 
   const act = async (fn: () => Promise<void>) => {
     setBusy(true); setError('');
     try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Please try again.'); } finally { setBusy(false); }
   };
-  const go = (path: '/log' | '/workouts' | '/profile') => { void hapticTabSelect(); router.push(path as never); };
+  const go = (path: '/log' | '/profile') => { void hapticTabSelect(); router.push(path as never); };
 
   return <>
     <Page>
@@ -203,7 +166,7 @@ export default function TodayScreen() {
         </View>
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <ScoreRing label="Nutrition" score={scores.nutrition} color={C.green} note={entries.length ? 'Food quality and targets' : 'Log food to start'} />
-          <ScoreRing label="Activity" score={scores.activity} color={C.blue} note={steps === null && !workouts.length ? 'Connect health or log a workout' : 'Steps and workouts'} />
+          <ScoreRing label="Activity" score={scores.activity} color={C.blue} note={steps === null ? 'Connect health for steps' : 'Real steps today'} />
           <ScoreRing label="Recovery" score={scores.recovery} color={C.yellow} note={sleepHours === null ? 'Water so far. Sleep not logged' : 'Sleep and water'} />
         </View>
       </Card>
@@ -212,7 +175,7 @@ export default function TodayScreen() {
         <View style={s.row}>
           <Text style={s.label}>Today’s Targets</Text>
           <View style={{ backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1.5, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5, transform: [{ rotate: '-2deg' }] }}>
-            <Text style={{ color: '#4A2E18', fontSize: 12, fontWeight: '900' }}>{doneCount} / 5 done</Text>
+            <Text style={{ color: '#4A2E18', fontSize: 12, fontWeight: '900' }}>{doneCount} / 4 done</Text>
           </View>
         </View>
         <View style={{ flexDirection: 'row', gap: 4 }}>
@@ -272,7 +235,7 @@ export default function TodayScreen() {
           onPress={() => { void hapticTabSelect(); setBurnOpen(v => !v); }} style={s.row}>
           <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
             <Text style={s.label}>Min burn today</Text>
-            <Text style={s.sub}>Grows with real steps, workouts and food eaten.</Text>
+            <Text style={s.sub}>Grows with real steps and food eaten.</Text>
           </View>
           <Text style={{ color: C.coral, fontSize: 24, fontWeight: '900' }}>{burn ? burn.total.toLocaleString() : '—'}<Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}> kcal</Text></Text>
           {burnOpen ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
@@ -281,9 +244,7 @@ export default function TodayScreen() {
           {([
             ['Base BMR', burn.baseBmr, 'Resting body energy'],
             ['NEAT buffer', burn.neatBuffer, '5% of BMR for everyday movement'],
-            ['Cardio', burn.cardio, cardioMinutes ? cardioMinutes + ' min logged' : 'No cardio logged yet'],
             ['Steps', burn.steps, steps === null ? 'Steps not connected yet' : steps.toLocaleString() + ' steps'],
-            ['Strength', burn.strength, strengthMinutes ? strengthMinutes + ' min logged' : 'No strength logged yet'],
             ['TEF', burn.tef, 'Digestion energy from food eaten'],
           ] as const).map(([label, value, note]) => <View key={label} style={s.row}>
             <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
@@ -297,63 +258,6 @@ export default function TodayScreen() {
             <Text style={{ color: C.blue, fontWeight: '900' }}>{burn.activity.toLocaleString()} kcal</Text>
           </View>
         </View> : <Text style={s.sub}>Complete your profile to see your burn breakdown.</Text>)}
-      </Card>
-
-      <Card>
-        <View style={s.row}>
-          <Text style={s.label}>Today’s Workouts</Text>
-          <Dumbbell color={C.yellow} size={20} />
-        </View>
-        <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center' }}>
-          <MuscleMap muscles={muscles} />
-          <View style={{ flex: 1, minWidth: 0, gap: 8 }}>
-            {workouts.length ? workouts.map(workout => <View key={workout.id} style={{ gap: 2 }}>
-              <Text style={{ color: C.text, fontSize: 15, fontWeight: '800' }}>{workout.title}</Text>
-              <Text style={s.sub}>{workout.kind === 'strength' ? 'Strength' : 'Cardio'} · {workout.minutes} min · {workout.calories} kcal{workout.exercises?.length ? ' · ' + workout.exercises.length + ' exercises' : ''}</Text>
-              {!!workout.exercises?.length && <Text style={[s.sub, { fontSize: 11 }]}>{[...new Set(workout.exercises.map(e => e.muscle))].join(' · ')}</Text>}
-            </View>) : <>
-              <Text style={{ color: C.text, fontSize: 15, fontWeight: '800' }}>Rest day so far</Text>
-              <Text style={s.sub}>No workout logged today. A walk counts too.</Text>
-            </>}
-            <Button title={workouts.length ? 'Open Workouts' : 'Add a workout'} secondary onPress={() => go('/workouts')} />
-          </View>
-        </View>
-      </Card>
-
-      <Card>
-        <View style={s.row}>
-          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-            <Text style={s.label}>Steps</Text>
-            <Text style={s.sub}>{steps === null ? 'Live steps appear after Apple Health connects. No fake numbers here.' : stepsDistanceKm(steps, n.profile.height).toFixed(2) + ' km today'}</Text>
-          </View>
-          <Footprints color={C.green} size={22} />
-        </View>
-        <Text style={{ color: C.green, fontSize: 32, fontWeight: '900' }}>
-          {steps === null ? '—' : steps.toLocaleString()}
-          <Text style={{ color: C.muted, fontSize: 14, fontWeight: '700' }}> / {stepsGoal.toLocaleString()} goal</Text>
-        </Text>
-        <Progress value={steps === null ? 0 : steps / Math.max(1, stepsGoal)} color={C.green} />
-      </Card>
-
-      <Card>
-        <View style={s.row}>
-          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-            <Text style={s.label}>Cardio</Text>
-            <Text style={s.sub}>{cardioWorkouts.length ? cardioMinutes + ' min · ' + cardioWorkouts.reduce((sum, w) => sum + w.calories, 0) + ' kcal today' : 'Walk, cycle, swim or run. Log it in Workouts.'}</Text>
-          </View>
-          <HeartPulse color={C.coral} size={22} />
-        </View>
-        <View style={{ flexDirection: 'row', gap: 10 }}>
-          {[Footprints, Bike, Waves, Zap].map((Icon, i) => <View key={i} style={{ width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
-            <Icon color={C.coral} size={20} />
-          </View>)}
-          <View style={{ flex: 1 }} />
-          <Pressable accessibilityRole="button" accessibilityLabel="Add cardio in Workouts" onPress={() => go('/workouts')}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.coral, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 11 }}>
-            <Plus color={C.onAccent} size={16} strokeWidth={3} />
-            <Text style={{ color: C.onAccent, fontWeight: '900', fontSize: 13 }}>Add</Text>
-          </Pressable>
-        </View>
       </Card>
 
       <Card>

@@ -252,7 +252,7 @@ export default function SettingsScreen() {
               </View>
               <ToggleRow
                 label="Dynamic Calories"
-                detail="Adjusts your eating target with daily activity and workout burn."
+                detail="Adjusts your eating target with daily steps and activity."
                 value={settings.dynamicCalories}
                 onChange={(dynamicCalories) => { void n.updateAppSettings({ dynamicCalories }); void n.updateProfile({ dynamicCalories }); }}
               />
@@ -372,7 +372,7 @@ export default function SettingsScreen() {
             <>
               <Text style={s.sub}>Stuck on a number or a sync. Check Sources below for how targets are calculated, then check Integrations for health connection state.</Text>
               <Text style={s.sub}>For account or photo help, sign in with your Oakawol email and mention the date and screen where the problem happened.</Text>
-              <Button title="Share a support summary" secondary onPress={() => void Share.share({ message: `Oakawol Calorie Tracker support. Account ${n.user?.email ?? 'guest'}. Meals ${n.logs.length}. Workouts ${n.workouts.length}. Theme ${mode}.` })} />
+              <Button title="Share a support summary" secondary onPress={() => void Share.share({ message: `Oakawol Calorie Tracker support. Account ${n.user?.email ?? 'guest'}. Meals ${n.logs.length}. Theme ${mode}.` })} />
             </>
           )}
         </Card>
@@ -384,7 +384,7 @@ export default function SettingsScreen() {
           {openSection === 'Refer a Friend' && (
             <>
               <Text style={s.sub}>Invite a friend to grow their own cozy garden of habits with you.</Text>
-              <Button title="Share Oakawol with a friend" onPress={() => void Share.share({ message: 'Try Oakawol Calorie Tracker with me. Cozy pixel garden, honest nutrition targets, workouts, weekly reports and milestones we can cheer on together.' })} />
+              <Button title="Share Oakawol with a friend" onPress={() => void Share.share({ message: 'Try Oakawol Calorie Tracker with me. Cozy pixel garden, honest nutrition targets, weekly reports and milestones we can cheer on together.' })} />
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Share2 color={C.muted} size={16} />
                 <Text style={s.sub}>Sharing opens your device share sheet. Nothing is sent without your tap.</Text>

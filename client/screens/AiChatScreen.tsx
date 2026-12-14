@@ -85,13 +85,12 @@ export default function AiChatScreen() {
     logs: n.logs,
     waterLogs: n.waterLogs,
     weights: n.weights,
-    workouts: n.workouts,
     sleepLogs: n.sleepLogs,
     streak: n.streak,
     steps,
     sleepHours,
     fiberG: microSummary(n.logs.filter(log => log.date === today)).fiberG,
-  }), [n.goals, n.logs, n.profile, n.sleepLogs, n.streak, n.waterLogs, n.weights, n.workouts, sleepHours, steps, today]);
+  }), [n.goals, n.logs, n.profile, n.sleepLogs, n.streak, n.waterLogs, n.weights, sleepHours, steps, today]);
 
   const scrollToEnd = useCallback(() => {
     setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
@@ -211,7 +210,7 @@ export default function AiChatScreen() {
                   </View>
                   <View style={{ flex: 1, gap: 4 }}>
                     <Text style={s.label}>Namaste{firstName ? ` ${firstName}` : ''}!</Text>
-                    <Text style={s.sub}>Main tumhara aaj ka khana, protein, fiber, water, weight, workout, steps, sleep, recovery aur streak dekh sakta hun. Kuch bhi poochho.</Text>
+                    <Text style={s.sub}>Main tumhara aaj ka khana, protein, fiber, water, weight, steps, sleep, recovery aur streak dekh sakta hun. Kuch bhi poochho.</Text>
                   </View>
                   <Sparkles color={C.coral} size={24} />
                 </View>

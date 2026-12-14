@@ -7,9 +7,9 @@ import type { FoodLog, WeightLog } from '../../shared/types';
 
 type HealthKit = typeof import('@kingstinct/react-native-healthkit');
 export interface HealthStatus { available: boolean; enabled: boolean; requiresDevelopmentBuild: boolean; message: string }
-export interface HealthSummary { date: string; steps: number | null; activeCalories: number | null; weightKg: number | null; sleepMinutes: number | null; workouts: number | null }
+export interface HealthSummary { date: string; steps: number | null; activeCalories: number | null; weightKg: number | null; sleepMinutes: number | null }
 const READ_TYPES = ['HKQuantityTypeIdentifierStepCount', 'HKQuantityTypeIdentifierActiveEnergyBurned', 'HKQuantityTypeIdentifierBodyMass'] as const;
-const EXTRA_READ_TYPES = ['HKCategoryTypeIdentifierSleepAnalysis', 'HKWorkoutTypeIdentifier'] as const;
+const EXTRA_READ_TYPES = ['HKCategoryTypeIdentifierSleepAnalysis'] as const;
 const NUTRITION_TYPES = ['HKQuantityTypeIdentifierDietaryEnergyConsumed', 'HKQuantityTypeIdentifierDietaryProtein', 'HKQuantityTypeIdentifierDietaryCarbohydrates', 'HKQuantityTypeIdentifierDietaryFatTotal'] as const;
 const WRITE_TYPES = [...NUTRITION_TYPES, 'HKQuantityTypeIdentifierBodyMass'] as const;
 const scope = (accountId?: string) => sha256(accountId || 'guest').slice(0, 24);
@@ -47,7 +47,7 @@ export async function getHealthStatus(accountId?: string): Promise<HealthStatus>
   const enabled = await optedIn(accountId);
   return { available: true, enabled, requiresDevelopmentBuild: false, message: enabled
     ? 'Apple Health sync is enabled. Only data you allow in Apple Health is available; no data can also mean read access was declined.'
-    : 'Connect Apple Health to read steps, active energy, weight, sleep and workouts, and save logged meals and weight. Sync runs automatically on app open and foreground.' };
+    : 'Connect Apple Health to read steps, active energy, weight and sleep, and save logged meals and weight. Sync runs automatically on app open and foreground.' };
 }
 /** Manual sync must not report success while disconnected or in Expo Go. */
 export async function requireHealthConnection(accountId?: string): Promise<HealthStatus> {
@@ -80,22 +80,20 @@ function nonnegative(value: number | undefined): number | null { return value !=
 /** Uses HealthKit statistics, which reconcile overlapping device step/energy data. */
 export async function readHealthSummary(date: string, accountId?: string): Promise<HealthSummary> {
   const range = dateRange(date); const module = await connected(accountId);
-  if (!module) return { date, steps: null, activeCalories: null, weightKg: null, sleepMinutes: null, workouts: null };
+  if (!module) return { date, steps: null, activeCalories: null, weightKg: null, sleepMinutes: null };
   const sleepStart = new Date(range.startDate); sleepStart.setHours(-6, 0, 0, 0);
   const sleepEnd = new Date(range.startDate); sleepEnd.setHours(12, 0, 0, 0);
-  const [steps, energy, weight, sleep, workouts] = await Promise.all([
+  const [steps, energy, weight, sleep] = await Promise.all([
     module.queryStatisticsForQuantity(READ_TYPES[0], ['cumulativeSum'], { unit: 'count', filter: { date: range } }),
     module.queryStatisticsForQuantity(READ_TYPES[1], ['cumulativeSum'], { unit: 'kcal', filter: { date: range } }),
     module.queryQuantitySamples(READ_TYPES[2], { unit: 'kg', limit: 1, ascending: false, filter: { date: range } }),
-    module.queryCategorySamples(EXTRA_READ_TYPES[0], { limit: 0, ascending: true, filter: { date: { startDate: sleepStart, endDate: sleepEnd, strictStartDate: true, strictEndDate: true } } }).catch(() => []),
-    module.queryWorkoutSamples({ limit: 0, ascending: true, filter: { date: range } }).catch(() => []),
-  ]);
+    module.queryCategorySamples(EXTRA_READ_TYPES[0], { limit: 0, ascending: true, filter: { date: { startDate: sleepStart, endDate: sleepEnd, strictStartDate: true, strictEndDate: true } } }).catch(() => []),  ]);
   const asleep = sleep.filter(sample => [1, 3, 4, 5].includes(Number(sample.value)));
   const staged = asleep.filter(sample => Number(sample.value) >= 3);
   const intervals = (staged.length ? staged : asleep).map(sample => [Math.max(sleepStart.getTime(), sample.startDate.getTime()), Math.min(sleepEnd.getTime(), sample.endDate.getTime())] as const).filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0]);
   let sleepMs = 0; let cursor = 0;
   for (const [start, end] of intervals) { const from = Math.max(start, cursor); if (end > from) sleepMs += end - from; cursor = Math.max(cursor, end); }
-  return { date, steps: nonnegative(steps.sumQuantity?.quantity), activeCalories: nonnegative(energy.sumQuantity?.quantity), weightKg: nonnegative(weight[0]?.quantity), sleepMinutes: intervals.length ? Math.round(sleepMs / 60000) : null, workouts: workouts.length };
+  return { date, steps: nonnegative(steps.sumQuantity?.quantity), activeCalories: nonnegative(energy.sumQuantity?.quantity), weightKg: nonnegative(weight[0]?.quantity), sleepMinutes: intervals.length ? Math.round(sleepMs / 60000) : null };
 }
 /** Latest external sample per local day; own exports are excluded to prevent loops. */
 export async function readHealthWeights(days = 90, accountId?: string): Promise<WeightLog[]> {

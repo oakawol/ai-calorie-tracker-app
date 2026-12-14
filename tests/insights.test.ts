@@ -35,7 +35,7 @@ describe('nutrient overview and scores', () => {
     expect(rows.find(r => r.key === 'water')!.rangeLabel).toContain('2,380');
   });
   it('scores stay within 0 and 100 and recovery can be partial', () => {
-    const scores = balanceScores({ entries, goals: { calories: 1800, protein: 130, carbs: 180, fat: 60 }, waterMl: 2000, waterTargetMl: 2380, fiberG: 8, steps: 8000, stepsGoal: 8000, sleepMinutes: null, workouts: null });
+    const scores = balanceScores({ entries, goals: { calories: 1800, protein: 130, carbs: 180, fat: 60 }, waterMl: 2000, waterTargetMl: 2380, fiberG: 8, steps: 8000, stepsGoal: 8000, sleepMinutes: null });
     expect(scores.activity).toBe(100);
     expect(scores.recoveryPartial).toBe(true);
     expect(scores.nutrition).toBeGreaterThan(0);

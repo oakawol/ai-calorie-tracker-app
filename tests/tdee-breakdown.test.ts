@@ -8,7 +8,7 @@ describe('reference calculation model', () => {
     expect(result.maintenance).toBe(Math.round(result.bmr * 1.45));
     expect(result.neatBuffer).toBe(Math.floor(result.bmr * 0.05));
     expect(result.steps).toBe(0);
-    expect(result.exercise).toBe(0);
+    expect(result.neatBufferOnly).toBe(result.neatBuffer);
     expect(result.tef).toBe(0);
     expect(result.maintenance).toBe(calculateTdee({ ...DEFAULT_PROFILE, dailyStepsGoal: 8000 }));
   });
@@ -19,7 +19,7 @@ describe('reference calculation model', () => {
 
   it('matches the checked profile at zero steps and no food', () => {
     const profile = { ...DEFAULT_PROFILE, age: 21, height: 178, weight: 68, targetWeight: 62, sex: 'male' as const, activity: 1.375 as const, goal: 'lose' as const };
-    const burn = calculateMinBurnToday(profile, { steps: 0, cardioKcal: 0, strengthKcal: 0 });
+    const burn = calculateMinBurnToday(profile, { steps: 0 });
     expect(burn.baseBmr).toBe(1692);
     expect(burn.neatBuffer).toBe(84);
     expect(burn.activity).toBe(0);

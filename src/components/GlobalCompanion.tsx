@@ -16,7 +16,6 @@ const ROUTES: Record<string, { x: number; y: number; category: CompanionCategory
   '/log': { x: 0.03, y: 0.72, category: 'scan' },
   '/progress': { x: 0.58, y: 0.72, category: 'history' },
   '/profile': { x: 0.03, y: 0.72, category: 'profile' },
-  '/workouts': { x: 0.58, y: 0.72, category: 'history' },
   '/settings': { x: 0.03, y: 0.72, category: 'profile' },
   '/weekly-report': { x: 0.58, y: 0.72, category: 'history' },
 };

@@ -167,7 +167,7 @@ export default function OnboardingScreen() {
   let minBurn: ReturnType<typeof calculateMinBurnToday> | null = null;
   try {
     targets = calculateDailyTargets(profile);
-    minBurn = calculateMinBurnToday(profile, { steps: 0, cardioKcal: 0, strengthKcal: 0 });
+    minBurn = calculateMinBurnToday(profile, { steps: 0 });
   } catch {
     targets = null;
     minBurn = null;

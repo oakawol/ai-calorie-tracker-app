@@ -5,11 +5,11 @@ export interface BurnSlice { key: string; label: string; note: string; kcal: num
 export interface ActivityBurn { total: number; slices: BurnSlice[]; dailySteps: number }
 
 export function activityBurnBreakdown(profile: Profile): ActivityBurn {
-  const base = calculateMinBurnToday(profile, { steps: 0, cardioKcal: 0, strengthKcal: 0 });
+  const base = calculateMinBurnToday(profile, { steps: 0 });
   const raw: [string, string, string, number][] = [
     ['bmr', 'Base BMR', 'Resting body energy', base.baseBmr],
     ['neat', 'NEAT buffer', '5 percent of BMR for everyday movement', base.neatBuffer],
-    ['activity', 'Activity', 'Real steps plus cardio plus strength today', base.activity],
+    ['activity', 'Activity', 'Real steps today', base.activity],
     ['tef', 'TEF', 'Digestion energy from food eaten', base.tef],
   ];
   const total = base.total;
@@ -114,7 +114,7 @@ const clamp100 = (value: number) => Math.max(0, Math.min(100, Math.round(value))
 export function balanceScores(input: {
   entries: readonly FoodLog[]; goals: Goals; waterMl: number; waterTargetMl: number;
   fiberG: number; steps: number | null; stepsGoal: number;
-  sleepMinutes: number | null; workouts: number | null;
+  sleepMinutes: number | null;
 }): BalanceScores {
   const macros = sumMacros(input.entries);
   const calorieFit = input.goals.calories > 0 ? 100 - Math.min(100, Math.abs(macros.calories - input.goals.calories) / input.goals.calories * 160) : 0;
@@ -123,8 +123,7 @@ export function balanceScores(input: {
   const variety = Math.min(100, new Set(input.entries.map(e => e.name.toLowerCase())).size * 20);
   const nutrition = input.entries.length ? clamp100(calorieFit * 0.4 + proteinFit * 0.3 + fiberFit * 0.2 + variety * 0.1) : 0;
   const stepsFit = input.steps === null ? 0 : Math.min(100, input.steps / Math.max(1, input.stepsGoal) * 100);
-  const workoutFit = input.workouts === null ? stepsFit : Math.min(100, input.workouts * 60 + stepsFit * 0.4);
-  const activity = clamp100(stepsFit * 0.7 + workoutFit * 0.3);
+  const activity = clamp100(stepsFit);
   const waterFit = Math.min(100, input.waterMl / Math.max(1, input.waterTargetMl) * 100);
   const sleepFit = input.sleepMinutes === null ? null
     : input.sleepMinutes >= 420 && input.sleepMinutes <= 540 ? 100

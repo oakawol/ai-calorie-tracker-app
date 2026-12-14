@@ -69,14 +69,6 @@ export interface WeeklySummary {
   proteinAdherence: number; carbsAdherence: number; fatAdherence: number;
 }
 
-export interface ExerciseSet { reps: number; weightKg?: number; done?: boolean }
-export interface WorkoutExercise { exerciseId: string; name: string; muscle: string; sets: ExerciseSet[] }
-export interface WorkoutLog {
-  id: string; date: string; kind: 'strength' | 'cardio'; title: string; minutes: number; calories: number;
-  exercises?: WorkoutExercise[]; source?: 'manual' | 'appleHealth'; createdAt: string;
-}
-export interface SavedSession { id: string; name: string; muscles: string; exercises: WorkoutExercise[]; lastTrainedAt?: string }
-export interface WorkoutPlan { id: string; name: string; gymAccess: boolean; daysPerWeek: number; goal: string; sessions: { weekday: number; name: string; muscles: string; exercises: WorkoutExercise[] }[]; createdAt: string }
 export interface SleepLog { id: string; date: string; hours: number; start?: string; end?: string }
 export interface Routine { id: string; name: string; time?: string; doneDates: string[] }
 export interface Milestone { id: string; date: string; title: string; value: string; detail: string; likes: number; liked?: boolean; comments: string[] }

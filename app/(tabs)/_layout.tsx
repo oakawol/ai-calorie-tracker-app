@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Redirect, Slot, router, usePathname } from 'expo-router';
 import { ActivityIndicator, Animated, PanResponder, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Apple, ArrowUpRight, ChartNoAxesCombined, CircleUserRound, Dumbbell, LayoutDashboard, MessageCircle, Sparkles, X } from 'lucide-react-native';
+import { Apple, ArrowUpRight, ChartNoAxesCombined, CircleUserRound, LayoutDashboard, MessageCircle, Sparkles, X } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { hapticRingTick, hapticTabSelect } from '../../src/utils/haptics';
@@ -10,7 +10,6 @@ const TABS = [
   { path: '/', label: 'Home', icon: LayoutDashboard },
   { path: '/log', label: 'Nutrition', icon: Apple },
   { path: '/ai-chat', label: 'AI Chat', icon: MessageCircle },
-  { path: '/workouts', label: 'Workouts', icon: Dumbbell },
   { path: '/progress', label: 'Progress', icon: ChartNoAxesCombined },
 ] as const;
 export default function TabLayout() {
