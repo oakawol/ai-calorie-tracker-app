@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { Pressable, View, type ViewStyle } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Image, Pressable, View, type ImageSourcePropType, type ViewStyle } from 'react-native';
 import Animated, {
   type AnimatedStyle,
   cancelAnimation,
@@ -62,7 +62,145 @@ interface PixelAvatarProps {
   breathing?: boolean;
 }
 
-export default function PixelAvatar({
+
+const SPRITE_SHEETS: Record<AvatarSpriteId, ImageSourcePropType> = {
+  'male-01': require('../assets/sprites/male-01.webp'),
+  'male-02': require('../assets/sprites/male-02.webp'),
+  'male-03': require('../assets/sprites/male-03.webp'),
+  'male-04': require('../assets/sprites/male-04.webp'),
+  'male-05': require('../assets/sprites/male-05.webp'),
+  'male-06': require('../assets/sprites/male-06.webp'),
+  'male-07': require('../assets/sprites/male-07.webp'),
+  'male-08': require('../assets/sprites/male-08.webp'),
+  'male-09': require('../assets/sprites/male-09.webp'),
+  'male-10': require('../assets/sprites/male-10.webp'),
+  'male-11': require('../assets/sprites/male-11.webp'),
+  'male-12': require('../assets/sprites/male-12.webp'),
+  'female-01': require('../assets/sprites/female-01.webp'),
+  'female-02': require('../assets/sprites/female-02.webp'),
+  'female-03': require('../assets/sprites/female-03.webp'),
+  'female-04': require('../assets/sprites/female-04.webp'),
+  'female-05': require('../assets/sprites/female-05.webp'),
+  'female-06': require('../assets/sprites/female-06.webp'),
+  'female-07': require('../assets/sprites/female-07.webp'),
+  'female-08': require('../assets/sprites/female-08.webp'),
+  'female-09': require('../assets/sprites/female-09.webp'),
+  'female-10': require('../assets/sprites/female-10.webp'),
+  'female-11': require('../assets/sprites/female-11.webp'),
+  'female-12': require('../assets/sprites/female-12.webp'),
+};
+
+// Each sheet is a 4 by 4 grid. Cell order is profile, sitting, standing,
+// walking, running, four walking frames, four running frames, sitting
+// alternate, standing blink and happy wave. Three generated sheets put
+// standing in the last top cell, so those ids use the shifted map.
+const STANDARD_FRAMES: Record<PixelAvatarPose, number[]> = {
+  idle: [2, 2, 14, 2, 15],
+  standing: [2, 14],
+  sitting: [1, 13],
+  walking: [5, 6, 7, 8],
+  running: [9, 10, 11, 12],
+};
+const SHIFTED_FRAMES: Record<PixelAvatarPose, number[]> = {
+  idle: [3, 3, 14, 3, 15],
+  standing: [3, 14],
+  sitting: [2, 13],
+  walking: [5, 6, 7, 8],
+  running: [9, 10, 11, 12],
+};
+const SHIFTED_SHEETS = new Set<AvatarSpriteId>(['male-04', 'female-05', 'female-10']);
+
+function PhotoPixelAvatar({ spriteId, size = 52, onPress, pose = 'idle', selected = false, bare = false, interactive = true, breathing = true }: PixelAvatarProps & { spriteId: AvatarSpriteId }) {
+  const frames = (SHIFTED_SHEETS.has(spriteId) ? SHIFTED_FRAMES : STANDARD_FRAMES)[pose];
+  const [frameIndex, setFrameIndex] = useState(0);
+  const scale = useSharedValue(1);
+  const breath = useSharedValue(1);
+
+  useEffect(() => {
+    setFrameIndex(0);
+    const intervalMs = pose === 'running' ? (selected ? 130 : 170)
+      : pose === 'walking' ? (selected ? 240 : 320)
+        : pose === 'sitting' ? 520
+          : pose === 'standing' ? 1500
+            : 1700;
+    const timer = setInterval(() => setFrameIndex(value => (value + 1) % frames.length), intervalMs);
+    return () => clearInterval(timer);
+  }, [frames.length, pose, selected, spriteId]);
+
+  useEffect(() => {
+    if (!breathing || pose === 'walking' || pose === 'running') {
+      breath.value = 1;
+      return;
+    }
+    breath.value = withRepeat(withSequence(withTiming(1.025, { duration: 1100 }), withTiming(1, { duration: 1100 })), -1, false);
+    return () => cancelAnimation(breath);
+  }, [breath, breathing, pose]);
+
+  useEffect(() => {
+    if (!selected) return;
+    scale.value = withSequence(
+      withSpring(1.12, { damping: 7, stiffness: 280 }),
+      withSpring(1, { damping: 11, stiffness: 210 }),
+    );
+  }, [scale, selected, spriteId]);
+
+  const animStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value * breath.value }] }));
+  const cell = frames[frameIndex % frames.length] ?? frames[0] ?? 2;
+  const column = cell % 4;
+  const row = Math.floor(cell / 4);
+  const sprite = (
+    <Animated.View
+      style={[
+        animStyle,
+        {
+          width: size,
+          height: size,
+          borderRadius: bare ? Math.max(10, size * 0.22) : 14,
+          backgroundColor: '#FFF3D6',
+          borderWidth: bare ? 0 : 1,
+          borderColor: C.line,
+          overflow: 'hidden',
+          shadowColor: '#F5B841',
+          shadowOffset: { width: 0, height: 3 },
+          shadowOpacity: selected ? 0.45 : 0,
+          shadowRadius: 8,
+        },
+      ]}
+    >
+      <Image
+        source={SPRITE_SHEETS[spriteId]}
+        resizeMode="cover"
+        style={{
+          width: size * 4,
+          height: size * 4,
+          transform: [{ translateX: -column * size }, { translateY: -row * size }],
+        }}
+      />
+    </Animated.View>
+  );
+  if (!interactive) return sprite;
+  return (
+    <Pressable
+      accessibilityLabel="Pixel avatar"
+      onPress={() => {
+        void hapticGoalCelebration();
+        scale.value = withSequence(withSpring(1.16, { damping: 8, stiffness: 260 }), withSpring(1, { damping: 12, stiffness: 200 }));
+        onPress?.();
+      }}
+    >
+      {sprite}
+    </Pressable>
+  );
+}
+
+export default function PixelAvatar(props: PixelAvatarProps) {
+  if (isAvatarSpriteId(props.spriteId)) {
+    return <PhotoPixelAvatar {...props} spriteId={props.spriteId} />;
+  }
+  return <LegacyPixelAvatar {...props} />;
+}
+
+function LegacyPixelAvatar({
   spriteId,
   seed = 'oakawol',
   size = 52,
