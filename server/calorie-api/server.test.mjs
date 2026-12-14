@@ -57,6 +57,7 @@ async function startServer(t, extraEnv = {}) {
       PORT: String(port),
       DB_PATH: dbPath,
       PHOTO_DIR: path.join(dir, 'photos'),
+      FOOD_SPRITE_DIR: path.join(dir, 'food-sprites'),
       UPDATES_DIR: updatesDir,
       AUTH_SECRET: 'test-auth-secret-at-least-32-characters-long',
       GEMINI_API_KEY: '',
@@ -83,6 +84,8 @@ test('health reports scanner not configured and published update', async t => {
   const health = await (await fetch(`${base}/health`)).json();
   assert.equal(health.scannerConfigured, false);
   assert.equal(health.scannerModel, 'gemini-3.5-flash-lite');
+  assert.equal(health.foodSpriteConfigured, false);
+  assert.equal(health.foodSpriteModel, 'gemini-2.5-flash-image');
   assert.equal(health.updatesPublished.ios.id, UPDATE_ID);
   assert.equal(health.updatesPublished.android, null);
 });
@@ -101,6 +104,23 @@ test('scanner requires login, then reports missing GEMINI_API_KEY clearly', asyn
   assert.equal(signedIn.status, 503);
   const body = await signedIn.json();
   assert.equal(body.code, 'scanner_not_configured');
+  assert.match(body.error, /GEMINI_API_KEY is missing/);
+});
+
+test('food sprite requires login, then reports missing GEMINI_API_KEY clearly', async t => {
+  const { base } = await startServer(t);
+  const anonymous = await fetch(`${base}/food-sprite`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Dal Tadka' }),
+  });
+  assert.equal(anonymous.status, 401);
+  const signedIn = await fetch(`${base}/food-sprite`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({ name: 'Dal Tadka' }),
+  });
+  assert.equal(signedIn.status, 503);
+  const body = await signedIn.json();
+  assert.equal(body.code, 'food_sprite_not_configured');
   assert.match(body.error, /GEMINI_API_KEY is missing/);
 });
 

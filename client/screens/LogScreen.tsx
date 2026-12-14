@@ -21,6 +21,7 @@ import { preparePhotoBase64 } from '../../src/services/preparePhoto';
 import { getBundledIndianFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
 import { BarcodeNotFoundError, cacheBarcodeFood, getFoodByBarcode, searchFoods } from '../../src/services/openFoodFacts';
 import { estimateVoiceMeal } from '../../src/services/voiceMealLogger';
+import { oracleGenerateFoodSprite } from '../../src/lib/oracleAuth';
 import { useNutrition } from '../../src/store';
 import { applyCookingStyle, COOKING_STYLE_OPTIONS, type CookingStyle } from '../../src/utils/cookingModifiers';
 import { normalizeFoodName } from '../../src/utils/foodSearch';
@@ -199,6 +200,13 @@ export default function LogScreen() {
     setFavorite(Boolean(item.favorite));
     setCorrection('');
     syncInputs(item.macros, 1, 'normal');
+    if (item.source === 'ai_scan' && !item.image && !item.photoId && !item.generatedSpriteKey) {
+      void oracleGenerateFoodSprite(item.name).then(key => {
+        setFood(current => current && current.id === item.id && !current.photoId && !current.image
+          ? { ...current, generatedSpriteKey: key }
+          : current);
+      }).catch(() => undefined);
+    }
   };
   const changeQty = (next: number) => {
     setQty(next);

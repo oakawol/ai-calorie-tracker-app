@@ -126,6 +126,24 @@ export async function oracleSetWeeklyReportPreference(enabled: boolean): Promise
   return body.weeklyReportEmail !== false;
 }
 
+export async function oracleGenerateFoodSprite(name: string): Promise<string> {
+  const body = await call('/food-sprite', { method: 'POST', body: JSON.stringify({ name }) }, true);
+  if (typeof body.key !== 'string' || !/^[a-f0-9]{64}$/.test(body.key)) throw new Error('Cute food image is not available.');
+  return body.key;
+}
+export async function oracleDownloadFoodSpriteDataUri(key: string): Promise<string> {
+  const token = await getToken();
+  if (!token) throw new Error('Sign in again.');
+  let response: Response;
+  try {
+    response = await fetch(`${CALORIE_API_URL}/food-sprite/${encodeURIComponent(key)}`, { headers: { Authorization: `Bearer ${token}` } });
+  } catch { throw new Error('Could not reach the Oakawol server.'); }
+  if (!response.ok) throw new Error('This cute food image is not available.');
+  const mime = response.headers.get('content-type')?.split(';')[0] || 'image/png';
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return `data:${mime};base64,${bytesToBase64(bytes)}`;
+}
+
 /**
  * Server scanner transport. The Gemini key stays on Oracle; the app only
  * sends the meal photo, recording, or text with its Oakawol session token.
