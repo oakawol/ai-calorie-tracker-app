@@ -179,3 +179,21 @@ export async function oracleScannerRequest(
   }
   return payload;
 }
+
+export interface ChatMessage { id: string; role: 'user' | 'assistant'; content: string; createdAt: number }
+
+export async function oracleChatHistory(): Promise<ChatMessage[]> {
+  const body = await call('/chat/history', {}, true);
+  return Array.isArray(body.messages) ? body.messages as ChatMessage[] : [];
+}
+export async function oracleClearChatHistory(): Promise<void> {
+  await call('/chat/history', { method: 'DELETE' }, true);
+}
+export async function oracleSendChat(message: string, context: string, sessionId: string): Promise<{ reply: string; messages: ChatMessage[] }> {
+  const body = await call('/chat', {
+    method: 'POST',
+    body: JSON.stringify({ message, context, sessionId }),
+  }, true);
+  if (typeof body.reply !== 'string' || !body.reply) throw new Error('AI Chat returned an empty reply. Please try again.');
+  return { reply: body.reply, messages: Array.isArray(body.messages) ? body.messages as ChatMessage[] : [] };
+}
