@@ -4,7 +4,7 @@ vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
 vi.mock('../src/lib/scannerSettings', () => ({ getScannerCredentials: state.credentials }));
 vi.mock('../src/lib/oracleAuth', () => ({ oracleScannerRequest: state.oracle }));
 import { audioUriToPayload, estimateVoiceMeal } from '../src/services/voiceMealLogger';
-const estimate = { food_name: 'Roti aur dal', serving_description: '2 roti, 1 katori dal', estimated_calories: 420, protein_g: 16, carbs_g: 65, fat_g: 11, confidence: 'medium' };
+const estimate = { food_name: 'Roti aur dal', serving_description: '2 roti, 1 katori dal', estimated_calories: 420, protein_g: 16, carbs_g: 65, fat_g: 11, confidence: 'medium', transcript: '2 roti aur ek katori dal' };
 const audio = 'AAAA'.repeat(30);
 const key = 'test-secret';
 let request: ReturnType<typeof vi.fn>;
@@ -20,10 +20,14 @@ describe('voice meal service with mocked transports', () => {
     expect(await estimateVoiceMeal({ text: '  2 roti aur ek katori dal  ' })).toEqual(estimate);
     const [url, options] = request.mock.calls[0]!;
     expect(url).not.toContain(key); expect(options.headers['x-goog-api-key']).toBe(key);
-    expect(JSON.parse(options.body).contents[0].parts[1]).toEqual({ text: 'Meal description: 2 roti aur ek katori dal' });
-    request.mockResolvedValue(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(estimate) }] } }] })));
-    await estimateVoiceMeal({ audioBase64: audio, mimeType: 'audio/mp4' });
+    expect(JSON.parse(options.body).contents[0].parts[0].text).toContain('Transcript as JSON data: "2 roti aur ek katori dal"');
+    request.mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ transcript: 'char roti aur thoda sa chawal' }) }] } }] })));
+    request.mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ food_name: '4 rotis and rice', serving_description: '4 roti, thoda sa chawal', estimated_calories: 470, protein_g: 14, carbs_g: 80, fat_g: 10, confidence: 'high' }) }] } }] })));
+    const heard = await estimateVoiceMeal({ audioBase64: audio, mimeType: 'audio/mp4' });
+    expect(heard.transcript).toBe('char roti aur thoda sa chawal');
+    expect(heard.food_name).toContain('4 rotis');
     expect(JSON.parse(request.mock.calls[1]![1].body).contents[0].parts[1]).toEqual({ inlineData: { data: audio, mimeType: 'audio/m4a' } });
+    expect(JSON.parse(request.mock.calls[2]![1].body).contents[0].parts[0].text).toContain('char roti aur thoda sa chawal');
     expect(state.oracle).not.toHaveBeenCalled();
   });
   it('rejects malformed, ambiguous, unsupported and oversized descriptions before any network call', async () => {
@@ -38,9 +42,10 @@ describe('voice meal service with mocked transports', () => {
     await expect(estimateVoiceMeal({ text: 'dal' })).rejects.toThrow('Profile');
     state.credentials.mockResolvedValue({ mode: 'proxy', apiKey: '' });
     await expect(estimateVoiceMeal({ text: 'dal' })).rejects.toThrow('Sign in');
-    state.oracle.mockResolvedValue(estimate);
-    expect(await estimateVoiceMeal({ text: ' dal ' })).toEqual(estimate);
-    expect(state.oracle).toHaveBeenCalledWith('/scanner/voice', { text: 'dal' }, expect.any(AbortSignal));
+    const dalEstimate = { ...estimate, food_name: 'Dal', serving_description: '1 katori dal', transcript: 'dal' };
+    state.oracle.mockResolvedValue(dalEstimate);
+    expect(await estimateVoiceMeal({ text: ' dal ' })).toEqual(dalEstimate);
+    expect(state.oracle).toHaveBeenCalledWith('/scanner/voice', { text: 'dal', correction: false }, expect.any(AbortSignal));
     state.oracle.mockResolvedValue(null);
     await expect(estimateVoiceMeal({ text: 'dal' })).rejects.toThrow('No meal');
     expect(request).not.toHaveBeenCalled();
@@ -59,6 +64,6 @@ describe('voice meal service with mocked transports', () => {
     vi.useFakeTimers();
     request.mockImplementation((_url: string, options: RequestInit) => new Promise((_resolve, reject) => { options.signal!.addEventListener('abort', () => reject(new Error(key))); }));
     const pending = expect(estimateVoiceMeal({ text: 'dal' })).rejects.toThrow('timed out');
-    await vi.advanceTimersByTimeAsync(45000); await pending;
+    await vi.advanceTimersByTimeAsync(90000); await pending;
   });
 });

@@ -57,8 +57,11 @@ Use it only as context about the food, portion, ingredients, cooking oil or ghee
 export function validateEstimate(value: unknown): ScannerEstimate {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('The scan returned an invalid estimate. Please try again.');
   const data = value as Record<string, unknown>;
-  if (typeof data.food_name !== 'string' || !data.food_name.trim() || data.food_name.length > 300 ||
-      typeof data.serving_description !== 'string' || !data.serving_description.trim() || data.serving_description.length > 500 ||
+  const badWord = (value: unknown) => typeof value === 'string' && ['null', 'undefined', 'unknown', 'none', 'nan'].includes(value.trim().toLowerCase());
+  if (typeof data.food_name !== 'string' || !data.food_name.trim() || badWord(data.food_name) || data.food_name.length > 300 ||
+      typeof data.serving_description !== 'string' || !data.serving_description.trim() || badWord(data.serving_description) || data.serving_description.length > 500 ||
+      typeof data.estimated_calories !== 'number' || !(data.estimated_calories > 0) ||
+      (data.protein_g === 0 && data.carbs_g === 0 && data.fat_g === 0) ||
       !['high', 'medium', 'low'].includes(String(data.confidence)) ||
       !['estimated_calories', 'protein_g', 'carbs_g', 'fat_g'].every(field =>
         typeof data[field] === 'number' && Number.isFinite(data[field]) && Number(data[field]) >= 0 &&
@@ -70,15 +73,15 @@ export function validateEstimate(value: unknown): ScannerEstimate {
     return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max
       ? { [field]: round(value) } : {};
   };
-  const optionalText = (field: 'brand' | 'quantity') => {
+  const optionalText = (field: 'brand' | 'quantity' | 'transcript') => {
     const value = data[field];
-    return typeof value === 'string' && value.trim() && value.length <= 200 ? { [field]: value.trim() } : {};
+    return typeof value === 'string' && value.trim() && value.length <= (field === 'transcript' ? 2000 : 200) ? { [field]: value.trim() } : {};
   };
   const round1 = (n: number) => Math.round(n * 10) / 10;
   return { food_name: data.food_name.trim(), serving_description: data.serving_description.trim(),
     estimated_calories: Math.round(data.estimated_calories as number), protein_g: round1(data.protein_g as number),
     carbs_g: round1(data.carbs_g as number), fat_g: round1(data.fat_g as number), confidence: data.confidence as ScannerEstimate['confidence'],
-    ...optionalText('brand'), ...optionalText('quantity'),
+    ...optionalText('brand'), ...optionalText('quantity'), ...optionalText('transcript'),
     ...optionalNumber('serving_grams', 5000, round1), ...optionalNumber('fiber_g', 1000, round1),
     ...optionalNumber('sugar_g', 1000, round1), ...optionalNumber('sodium_mg', 100000, Math.round),
     ...optionalNumber('saturated_fat_g', 1000, round1) };

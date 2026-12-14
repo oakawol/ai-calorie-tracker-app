@@ -125,6 +125,7 @@ export default function LogScreen() {
   const [cookingStyle, setCookingStyle] = useState<CookingStyle>('normal');
   const [favorite, setFavorite] = useState(false);
   const [correction, setCorrection] = useState('');
+  const [editTranscript, setEditTranscript] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [focused, setFocused] = useState(true);
@@ -199,6 +200,7 @@ export default function LogScreen() {
     setCookingStyle('normal');
     setFavorite(Boolean(item.favorite));
     setCorrection('');
+    setEditTranscript(item.transcript ?? '');
     syncInputs(item.macros, 1, 'normal');
     if (item.source === 'ai_scan' && !item.image && !item.photoId && !item.generatedSpriteKey) {
       void oracleGenerateFoodSprite(item.name).then(key => {
@@ -495,7 +497,7 @@ export default function LogScreen() {
         <Pressable accessibilityRole="button" accessibilityLabel={'AI log ' + query} disabled={busy}
           onPress={() => void run(async () => {
             const estimate = await estimateVoiceMeal({ text: query });
-            openPreview({ id: 'ai-text-' + Date.now(), name: estimate.food_name, serving: estimate.serving_description, source: 'ai_scan', macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } });
+            openPreview({ id: 'ai-text-' + Date.now(), name: estimate.food_name, serving: estimate.serving_description, transcript: estimate.transcript, source: 'ai_scan', macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } });
           })}>
           <Card style={{ backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2 }}>
             <View style={s.row}>
@@ -816,6 +818,20 @@ export default function LogScreen() {
               </Pressable>
             </View>}
             <Field label="Food name" value={editName} onChange={setEditName} />
+            {!!editTranscript && <View style={{ gap: 8 }}>
+              <Text style={s.sub}>What AI heard. Fix it if wrong, then check again.</Text>
+              <TextInput accessibilityLabel="Voice transcript" multiline maxLength={2000} value={editTranscript} onChangeText={setEditTranscript}
+                style={[s.input, { minHeight: 64, backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
+              <Button title="Check transcript again" secondary disabled={busy || !editTranscript.trim()} onPress={() => void run(async () => {
+                if (!food) return;
+                const estimate = await estimateVoiceMeal({ text: editTranscript.trim() });
+                const corrected: Food = { ...food, name: estimate.food_name, serving: estimate.serving_description, transcript: estimate.transcript, macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } };
+                setFood(corrected); setEditName(corrected.name); setEditTranscript(estimate.transcript ?? editTranscript);
+                setBaseMacros(corrected.macros); setUnit('serving'); setQty(1); setCookingStyle('normal');
+                syncInputs(corrected.macros, 1, 'normal');
+                setMessage('Checked from your transcript. Confirm the numbers before saving.');
+              })} />
+            </View>}
             {!!food && (food.nutritionPer100g || food.fiber !== undefined || food.sugar !== undefined || food.sodiumMg !== undefined || food.saturatedFat !== undefined || food.sourceName) && <View style={{ gap: 5, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 16, padding: 14 }}>
               {!!food.nutritionPer100g && <Text style={[s.sub, { color: C.text, fontWeight: '700' }]}>Per 100 g: {food.nutritionPer100g.calories} kcal · Protein {food.nutritionPer100g.protein} g · Carbs {food.nutritionPer100g.carbs} g · Fat {food.nutritionPer100g.fat} g{food.nutritionPer100g.fiber !== undefined ? ' · Fiber ' + food.nutritionPer100g.fiber + ' g' : ''}{food.nutritionPer100g.sugar !== undefined ? ' · Sugar ' + food.nutritionPer100g.sugar + ' g' : ''}{food.nutritionPer100g.sodiumMg !== undefined ? ' · Sodium ' + food.nutritionPer100g.sodiumMg + ' mg' : ''}{food.nutritionPer100g.saturatedFat !== undefined ? ' · Saturated fat ' + food.nutritionPer100g.saturatedFat + ' g' : ''}</Text>}
               <Text style={s.sub}>This serving:{food.fiber !== undefined ? ' Fiber ' + Math.round(food.fiber * multiplier * 10) / 10 + ' g ·' : ''}{food.sugar !== undefined ? ' Sugar ' + Math.round(food.sugar * multiplier * 10) / 10 + ' g ·' : ''}{food.sodiumMg !== undefined ? ' Sodium ' + Math.round(food.sodiumMg * multiplier) + ' mg ·' : ''}{food.saturatedFat !== undefined ? ' Saturated fat ' + Math.round(food.saturatedFat * multiplier * 10) / 10 + ' g' : ''}</Text>
@@ -872,7 +888,7 @@ export default function LogScreen() {
                   if (!food) return;
                   const estimate = pendingPhoto
                     ? await scanMealPhoto(pendingPhoto.base64, 'image/jpeg', correction)
-                    : await estimateVoiceMeal({ text: 'Correct this food estimate. Current food: ' + editName + ', serving: ' + food.serving + '. Correction: ' + correction + '. Return the corrected total for one serving.' });
+                    : await estimateVoiceMeal({ correction: true, text: 'Correct this food estimate. Current food: ' + editName + ', serving: ' + food.serving + '. Correction: ' + correction + '. Return the corrected total for one serving.' });
                   const corrected: Food = { ...food, name: estimate.food_name, serving: estimate.serving_description, macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } };
                   setFood(corrected);
                   setEditName(corrected.name);
