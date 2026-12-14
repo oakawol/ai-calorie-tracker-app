@@ -12,6 +12,8 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const UPDATE_ID = '11111111-2222-4333-8444-555555555555';
 const TOKEN = 'test-session-token';
+const TOKEN2 = 'test-session-token-two';
+const TOKEN3 = 'test-session-token-three';
 
 async function startServer(t, extraEnv = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'calorie-api-test-'));
@@ -48,6 +50,11 @@ async function startServer(t, extraEnv = {}) {
   const tokenHash = crypto.createHash('sha256').update(TOKEN).digest('hex');
   db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
     .run(tokenHash, 'user-1', Date.now() + 86400000, Date.now());
+  for (const [id, email, token] of [['user-2', 'two@example.com', TOKEN2], ['user-3', 'three@example.com', TOKEN3]]) {
+    db.prepare('INSERT INTO users (id, email, created_at) VALUES (?, ?, ?)').run(id, email, Date.now());
+    db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+      .run(crypto.createHash('sha256').update(token).digest('hex'), id, Date.now() + 86400000, Date.now());
+  }
   db.close();
 
   const port = 20000 + Math.floor(Math.random() * 20000);
@@ -58,6 +65,7 @@ async function startServer(t, extraEnv = {}) {
       PORT: String(port),
       DB_PATH: dbPath,
       PHOTO_DIR: path.join(dir, 'photos'),
+      CHAT_MEDIA_DIR: path.join(dir, 'chat-media'),
       FOOD_SPRITE_DIR: path.join(dir, 'food-sprites'),
       UPDATES_DIR: updatesDir,
       AUTH_SECRET: 'test-auth-secret-at-least-32-characters-long',
@@ -391,4 +399,65 @@ test('food photo and label go straight to Gemini', async t => {
   const second = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/png', imageBase64, kind: 'label' }) })).json();
   assert.equal(second.food_name, 'Gemini Apple');
   assert.equal(geminiCalls, 2);
+});
+
+
+test('chat rooms create join message media react and member only access', async t => {
+  const { base } = await startServer(t);
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const h2 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN2}` };
+  const h3 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN3}` };
+  assert.equal((await fetch(`${base}/rooms`)).status, 401);
+  const created = await (await fetch(`${base}/rooms`, { method: 'POST', headers: h1, body: JSON.stringify({ name: 'Gym dost', displayName: 'Aviral', avatarId: 'male-01' }) })).json();
+  const room = created.room;
+  assert.equal(room.name, 'Gym dost');
+  assert.match(room.inviteCode, /^[A-Z0-9]{6}$/);
+  const joined = await (await fetch(`${base}/rooms/join`, { method: 'POST', headers: h2, body: JSON.stringify({ code: room.inviteCode, displayName: 'Dost', avatarId: 'female-01' }) })).json();
+  assert.equal(joined.room.memberCount, 2);
+  const text = await (await fetch(`${base}/rooms/${room.id}/messages`, { method: 'POST', headers: h1, body: JSON.stringify({ kind: 'text', text: 'Protein ho gaya?' }) })).json();
+  assert.equal(text.message.senderName, 'Aviral');
+  const reply = await (await fetch(`${base}/rooms/${room.id}/messages`, { method: 'POST', headers: h2, body: JSON.stringify({ kind: 'text', text: 'Haan bhai', replyTo: text.message.id }) })).json();
+  assert.equal(reply.message.replyTo.text, 'Protein ho gaya?');
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(300, 3)]);
+  const image = await (await fetch(`${base}/rooms/${room.id}/messages`, { method: 'POST', headers: h2, body: JSON.stringify({ kind: 'image', mimeType: 'image/png', dataBase64: png.toString('base64'), text: 'Thali' }) })).json();
+  assert.equal(image.message.kind, 'image');
+  const media = await fetch(`${base}/rooms/${room.id}/messages/${image.message.id}/media`, { headers: h1 });
+  assert.equal(media.status, 200);
+  assert.equal((await media.arrayBuffer()).byteLength, png.length);
+  assert.equal((await fetch(`${base}/rooms/${room.id}/messages/${image.message.id}/media`, { headers: h3 })).status, 404);
+  const voice = await (await fetch(`${base}/rooms/${room.id}/messages`, { method: 'POST', headers: h1, body: JSON.stringify({ kind: 'voice', mimeType: 'audio/m4a', dataBase64: Buffer.alloc(400, 5).toString('base64'), durationMs: 4200 }) })).json();
+  assert.equal(voice.message.durationMs, 4200);
+  const reacted = await (await fetch(`${base}/rooms/${room.id}/messages/${text.message.id}/react`, { method: 'POST', headers: h2, body: JSON.stringify({ emoji: '❤️' }) })).json();
+  assert.equal(reacted.message.reactions.length, 1);
+  const roomsForTwo = await (await fetch(`${base}/rooms`, { headers: h2 })).json();
+  assert.ok(roomsForTwo.rooms[0].unread >= 1);
+  await fetch(`${base}/rooms/${room.id}/read`, { method: 'POST', headers: h2, body: '{}' });
+  const afterRead = await (await fetch(`${base}/rooms`, { headers: h2 })).json();
+  assert.equal(afterRead.rooms[0].unread, 0);
+  const edited = await (await fetch(`${base}/rooms/${room.id}/messages/${text.message.id}`, { method: 'PUT', headers: h1, body: JSON.stringify({ text: 'Protein pura?' }) })).json();
+  assert.equal(edited.message.text, 'Protein pura?');
+  assert.equal((await fetch(`${base}/rooms/${room.id}/messages/${text.message.id}`, { method: 'DELETE', headers: h2 })).status, 403);
+  const deleted = await (await fetch(`${base}/rooms/${room.id}/messages/${voice.message.id}`, { method: 'DELETE', headers: h1 })).json();
+  assert.equal(deleted.message.deleted, true);
+  const history = await (await fetch(`${base}/rooms/${room.id}/messages`, { headers: h2 })).json();
+  assert.equal(history.messages.length, 4);
+});
+
+test('chat rooms realtime socket delivers message and typing', async t => {
+  const { base } = await startServer(t);
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const h2 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN2}` };
+  const created = await (await fetch(`${base}/rooms`, { method: 'POST', headers: h1, body: JSON.stringify({ name: 'Live room', displayName: 'Aviral' }) })).json();
+  await fetch(`${base}/rooms/join`, { method: 'POST', headers: h2, body: JSON.stringify({ code: created.room.inviteCode, displayName: 'Dost' }) });
+  const events = [];
+  const ws = new WebSocket(`${base.replace('http', 'ws')}/rooms/socket`);
+  t.after(() => { try { ws.close(); } catch {} });
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  ws.onmessage = event => events.push(JSON.parse(event.data));
+  ws.send(JSON.stringify({ type: 'auth', token: TOKEN2 }));
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.ok(events.some(event => event.type === 'ready'));
+  await fetch(`${base}/rooms/${created.room.id}/messages`, { method: 'POST', headers: h1, body: JSON.stringify({ kind: 'text', text: 'Live hello' }) });
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.ok(events.some(event => event.type === 'message' && event.message.text === 'Live hello'));
 });

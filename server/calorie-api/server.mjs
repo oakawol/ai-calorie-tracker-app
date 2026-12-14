@@ -56,6 +56,12 @@ const GEMINI_INSTALL_TOKEN_FILE = process.env.GEMINI_INSTALL_TOKEN_FILE || './da
 // Self hosted Expo Updates. Layout under UPDATES_DIR:
 //   production/<runtimeVersion>/<ios|android>/manifest.json
 //   assets/<updateId>/<file>   (immutable, content addressed by update id)
+// Chat rooms live entirely on this Oracle server. Rooms, messages and
+// media files stay on Oracle disk and media is served to members only.
+const CHAT_MEDIA_DIR = process.env.CHAT_MEDIA_DIR || './data/chat-media';
+const ROOM_IMAGE_MAX_BYTES = Number(process.env.ROOM_IMAGE_MAX_BYTES || 5 * 1024 * 1024);
+const ROOM_VOICE_MAX_BYTES = Number(process.env.ROOM_VOICE_MAX_BYTES || 2 * 1024 * 1024);
+const ROOM_TEXT_MAX_CHARS = 2000;
 const UPDATES_DIR = process.env.UPDATES_DIR || './data/updates';
 const UPDATES_CHANNEL = process.env.UPDATES_CHANNEL || 'production';
 if (!SECRET || SECRET.length < 32) { console.error('AUTH_SECRET missing or too short'); process.exit(1); }
@@ -75,6 +81,11 @@ CREATE TABLE IF NOT EXISTS chat_history (id TEXT PRIMARY KEY, user_id TEXT NOT N
 CREATE INDEX IF NOT EXISTS chat_history_user_created ON chat_history(user_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS chat_usage (day TEXT NOT NULL, user_id TEXT NOT NULL, neurons INTEGER NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, user_id));
 CREATE TABLE IF NOT EXISTS chat_provider_usage (month TEXT NOT NULL, provider TEXT NOT NULL, user_id TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (month, provider, user_id));
+CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, name TEXT NOT NULL, invite_code TEXT UNIQUE NOT NULL, owner_id TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS room_members (room_id TEXT NOT NULL, user_id TEXT NOT NULL, display_name TEXT NOT NULL, avatar_id TEXT, joined_at INTEGER NOT NULL, last_read_at INTEGER NOT NULL DEFAULT 0, last_seen_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (room_id, user_id));
+CREATE TABLE IF NOT EXISTS room_messages (id TEXT PRIMARY KEY, room_id TEXT NOT NULL, user_id TEXT NOT NULL, sender_name TEXT NOT NULL, sender_avatar TEXT, kind TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', reply_to TEXT, mime_type TEXT, bytes INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, edited_at INTEGER, deleted INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS room_messages_room_created ON room_messages(room_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS room_reactions (message_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, PRIMARY KEY (message_id, user_id));
 `);
 const chatColumns = db.prepare('PRAGMA table_info(chat_history)').all().map(row => row.name);
 if (!chatColumns.includes('client_message_id')) db.exec('ALTER TABLE chat_history ADD COLUMN client_message_id TEXT');
@@ -801,6 +812,171 @@ async function handleGeminiInstall(req, res, url) {
   setTimeout(() => process.exit(0), 500);
 }
 
+// ---- Chat rooms (Oracle hosted, realtime over WebSocket) ------------------
+fs.mkdirSync(CHAT_MEDIA_DIR, { recursive: true, mode: 0o700 });
+try { fs.chmodSync(CHAT_MEDIA_DIR, 0o700); } catch {}
+const ROOM_IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+const ROOM_VOICE_TYPES = { 'audio/m4a': 'm4a', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/ogg': 'ogg', 'audio/webm': 'webm', 'audio/wav': 'wav', 'audio/x-wav': 'wav' };
+const ROOM_REACTIONS = new Set(['❤️', '😂', '👍', '😮', '😢', '🙏']);
+function roomMediaPath(messageId, mimeType) {
+  const ext = ROOM_IMAGE_TYPES[mimeType] || ROOM_VOICE_TYPES[mimeType] || 'bin';
+  return path.join(CHAT_MEDIA_DIR, `${messageId}.${ext}`);
+}
+function cleanRoomName(value) {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+}
+function cleanDisplayName(value, email) {
+  const name = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
+  return name || String(email || 'Friend').split('@')[0].slice(0, 40) || 'Friend';
+}
+function cleanAvatarId(value) {
+  return typeof value === 'string' && /^[a-z0-9-]{1,40}$/i.test(value) ? value : null;
+}
+function roomMember(roomId, userId) {
+  return db.prepare('SELECT * FROM room_members WHERE room_id = ? AND user_id = ?').get(roomId, userId) || null;
+}
+function roomMembers(roomId) {
+  return db.prepare('SELECT user_id, display_name, avatar_id, joined_at, last_read_at, last_seen_at FROM room_members WHERE room_id = ? ORDER BY joined_at ASC').all(roomId);
+}
+function serializeMember(row, onlineIds) {
+  return { userId: row.user_id, displayName: row.display_name, avatarId: row.avatar_id || undefined, joinedAt: row.joined_at, online: onlineIds.has(row.user_id) };
+}
+function messageReactions(messageId) {
+  return db.prepare('SELECT user_id, emoji FROM room_reactions WHERE message_id = ?').all(messageId)
+    .map(row => ({ userId: row.user_id, emoji: row.emoji }));
+}
+function serializeRoomMessage(row, members) {
+  const others = members.filter(member => member.user_id !== row.user_id);
+  const delivered = others.length === 0 || others.some(member => member.last_seen_at >= row.created_at);
+  const read = others.length > 0 && others.every(member => member.last_read_at >= row.created_at);
+  let reply = null;
+  if (row.reply_to) {
+    const target = db.prepare('SELECT id, sender_name, kind, text, deleted FROM room_messages WHERE id = ? AND room_id = ?').get(row.reply_to, row.room_id);
+    if (target) reply = { id: target.id, senderName: target.sender_name, kind: target.kind, text: target.deleted ? '' : target.text.slice(0, 200), deleted: target.deleted === 1 };
+  }
+  return {
+    id: row.id, roomId: row.room_id, userId: row.user_id, senderName: row.sender_name,
+    senderAvatar: row.sender_avatar || undefined, kind: row.deleted ? 'deleted' : row.kind,
+    text: row.deleted ? '' : row.text, replyTo: reply,
+    mimeType: row.mime_type || undefined, bytes: row.bytes, durationMs: row.duration_ms,
+    createdAt: row.created_at, editedAt: row.edited_at || undefined, deleted: row.deleted === 1,
+    reactions: messageReactions(row.id), delivered, read,
+  };
+}
+function roomSummary(room, userId, onlineIds) {
+  const members = roomMembers(room.id);
+  const me = members.find(member => member.user_id === userId);
+  const last = db.prepare('SELECT * FROM room_messages WHERE room_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1').get(room.id);
+  const unread = db.prepare('SELECT COUNT(*) AS count FROM room_messages WHERE room_id = ? AND user_id != ? AND created_at > ? AND deleted = 0')
+    .get(room.id, userId, me?.last_read_at ?? 0).count;
+  return {
+    id: room.id, name: room.name, inviteCode: room.invite_code, ownerId: room.owner_id,
+    createdAt: room.created_at, memberCount: members.length,
+    members: members.map(member => serializeMember(member, onlineIds)),
+    unread, lastMessage: last ? serializeRoomMessage(last, members) : null,
+  };
+}
+// Minimal WebSocket server. React Native ships a WebSocket client so the
+// app needs no new native module and rooms arrive by OTA. Auth happens in
+// the first message so the session token never sits in a URL.
+const roomSockets = new Map();
+function onlineUserIds() {
+  return new Set([...roomSockets.entries()].filter(([, sockets]) => sockets.size > 0).map(([userId]) => userId));
+}
+function wsSend(socket, payload) {
+  if (socket.destroyed) return;
+  const data = Buffer.from(JSON.stringify(payload));
+  let header;
+  if (data.length < 126) { header = Buffer.from([0x81, data.length]); }
+  else if (data.length < 65536) { header = Buffer.alloc(4); header[0] = 0x81; header[1] = 126; header.writeUInt16BE(data.length, 2); }
+  else { header = Buffer.alloc(10); header[0] = 0x81; header[1] = 127; header.writeBigUInt64BE(BigInt(data.length), 2); }
+  try { socket.write(Buffer.concat([header, data])); } catch { /* closed */ }
+}
+function broadcastToRoom(roomId, payload, exceptUserId = null) {
+  for (const member of roomMembers(roomId)) {
+    if (member.user_id === exceptUserId) continue;
+    for (const socket of roomSockets.get(member.user_id) || []) wsSend(socket, payload);
+  }
+}
+function broadcastPresence(roomId) {
+  const online = onlineUserIds();
+  broadcastToRoom(roomId, { type: 'presence', roomId, members: roomMembers(roomId).map(member => serializeMember(member, online)) });
+}
+function handleRoomSocket(req, socket) {
+  const key = req.headers['sec-websocket-key'];
+  if (!key) { socket.destroy(); return; }
+  const accept = crypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+  socket.write(['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n'));
+  socket.setNoDelay(true);
+  let user = null;
+  let buffer = Buffer.alloc(0);
+  const pingTimer = setInterval(() => { if (!socket.destroyed) { try { socket.write(Buffer.from([0x89, 0])); } catch {} } }, 30000);
+  const cleanup = () => {
+    clearInterval(pingTimer);
+    if (!user) return;
+    const sockets = roomSockets.get(user.id);
+    if (sockets) { sockets.delete(socket); if (!sockets.size) roomSockets.delete(user.id); }
+    const rooms = db.prepare('SELECT room_id FROM room_members WHERE user_id = ?').all(user.id);
+    user = null;
+    for (const row of rooms) broadcastPresence(row.room_id);
+  };
+  socket.on('close', cleanup);
+  socket.on('error', cleanup);
+  socket.on('data', chunk => {
+    buffer = Buffer.concat([buffer, chunk]);
+    if (buffer.length > 262144) { socket.destroy(); return; }
+    for (;;) {
+      if (buffer.length < 2) return;
+      const opcode = buffer[0] & 0x0f;
+      const masked = (buffer[1] & 0x80) !== 0;
+      let length = buffer[1] & 0x7f;
+      let offset = 2;
+      if (length === 126) { if (buffer.length < 4) return; length = buffer.readUInt16BE(2); offset = 4; }
+      else if (length === 127) { if (buffer.length < 10) return; length = Number(buffer.readBigUInt64BE(2)); offset = 10; }
+      if (length > 65536) { socket.destroy(); return; }
+      const maskLength = masked ? 4 : 0;
+      if (buffer.length < offset + maskLength + length) return;
+      const mask = masked ? buffer.subarray(offset, offset + 4) : null;
+      const payload = Buffer.from(buffer.subarray(offset + maskLength, offset + maskLength + length));
+      buffer = buffer.subarray(offset + maskLength + length);
+      if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
+      if (opcode === 0x8) { try { socket.write(Buffer.from([0x88, 0])); } catch {} socket.end(); return; }
+      if (opcode === 0x9) { try { socket.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); } catch {} continue; }
+      if (opcode !== 0x1) continue;
+      let event;
+      try { event = JSON.parse(payload.toString()); } catch { continue; }
+      if (!user) {
+        if (event?.type !== 'auth' || typeof event.token !== 'string') { socket.destroy(); return; }
+        const row = db.prepare('SELECT users.id, users.email, sessions.expires_at FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.token_hash = ?').get(sha(event.token));
+        if (!row || row.expires_at < now()) { wsSend(socket, { type: 'auth_error' }); socket.end(); return; }
+        user = { id: row.id, email: row.email };
+        if (!roomSockets.has(user.id)) roomSockets.set(user.id, new Set());
+        roomSockets.get(user.id).add(socket);
+        db.prepare('UPDATE room_members SET last_seen_at = ? WHERE user_id = ?').run(now(), user.id);
+        wsSend(socket, { type: 'ready', userId: user.id });
+        for (const room of db.prepare('SELECT room_id FROM room_members WHERE user_id = ?').all(user.id)) broadcastPresence(room.room_id);
+        continue;
+      }
+      if (event?.type === 'typing' && typeof event.roomId === 'string' && roomMember(event.roomId, user.id)) {
+        const member = roomMember(event.roomId, user.id);
+        broadcastToRoom(event.roomId, { type: 'typing', roomId: event.roomId, userId: user.id, displayName: member.display_name, typing: event.typing === true }, user.id);
+      }
+      if (event?.type === 'ping') wsSend(socket, { type: 'pong' });
+    }
+  });
+}
+function roomImageMagicOk(buffer, mimeType) {
+  if (mimeType === 'image/jpeg') return buffer.length > 4 && buffer[0] === 0xff && buffer[1] === 0xd8;
+  if (mimeType === 'image/png') return buffer.length > 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  if (mimeType === 'image/webp') return buffer.length > 12 && buffer.subarray(0, 4).toString() === 'RIFF' && buffer.subarray(8, 12).toString() === 'WEBP';
+  return false;
+}
+function decodeRoomMedia(base64, maxBytes) {
+  if (typeof base64 !== 'string' || base64.length < 100 || base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return null;
+  const buffer = Buffer.from(base64, 'base64');
+  return buffer.length >= 100 && buffer.length <= maxBytes ? buffer : null;
+}
+
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin || '';
   if (['https://oakawol.online', 'https://www.oakawol.online'].includes(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
@@ -816,7 +992,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/secure/gemini-key') return handleGeminiInstall(req, res, url);
     if (url.pathname === '/secure/cohere-key') return handleCohereInstall(req, res, url);
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY), scannerModel: GEMINI_MODEL, scannerProvider: 'google-gemini', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished() });
+      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY), scannerModel: GEMINI_MODEL, scannerProvider: 'google-gemini', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), roomsConfigured: true, roomsRealtime: 'websocket' });
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/updates/assets/')) return serveUpdateAsset(req, res, url);
@@ -872,6 +1048,184 @@ const server = http.createServer(async (req, res) => {
       return res.end('<h1>Weekly report emails off</h1><p>You will not get the weekly PDF report. You can turn it back on in Profile.</p>');
     }
     const user = sessionUser(req);
+    if (url.pathname === '/rooms' || url.pathname.startsWith('/rooms/')) {
+      if (!user) return json(res, 401, { error: 'Sign in with your Oakawol email account to use chat rooms.', code: 'rooms_sign_in_required' });
+      const online = onlineUserIds();
+      if (req.method === 'GET' && url.pathname === '/rooms') {
+        db.prepare('UPDATE room_members SET last_seen_at = ? WHERE user_id = ?').run(now(), user.id);
+        const rooms = db.prepare(`SELECT rooms.* FROM rooms JOIN room_members ON room_members.room_id = rooms.id
+          WHERE room_members.user_id = ? ORDER BY COALESCE((SELECT MAX(created_at) FROM room_messages WHERE room_id = rooms.id), rooms.created_at) DESC`).all(user.id);
+        return json(res, 200, { rooms: rooms.map(room => roomSummary(room, user.id, online)), me: { userId: user.id } });
+      }
+      if (req.method === 'POST' && url.pathname === '/rooms') {
+        if (!rateLimit(`room-create:${user.id}`, 20, 86400000)) return json(res, 429, { error: 'Too many rooms created today.' });
+        const body = await readBody(req);
+        const name = cleanRoomName(body.name);
+        if (!name) return json(res, 400, { error: 'Room ka naam likho.' });
+        let inviteCode = '';
+        for (let attempt = 0; attempt < 10 && !inviteCode; attempt += 1) {
+          const candidate = crypto.randomBytes(5).toString('base64url').replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 6).padEnd(6, '7');
+          if (!db.prepare('SELECT id FROM rooms WHERE invite_code = ?').get(candidate)) inviteCode = candidate;
+        }
+        const room = { id: crypto.randomUUID(), name, invite_code: inviteCode, owner_id: user.id, created_at: now() };
+        db.prepare('INSERT INTO rooms (id, name, invite_code, owner_id, created_at) VALUES (?, ?, ?, ?, ?)').run(room.id, room.name, room.invite_code, room.owner_id, room.created_at);
+        db.prepare('INSERT INTO room_members (room_id, user_id, display_name, avatar_id, joined_at, last_read_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(room.id, user.id, cleanDisplayName(body.displayName, user.email), cleanAvatarId(body.avatarId), now(), now(), now());
+        return json(res, 201, { room: roomSummary(room, user.id, online) });
+      }
+      if (req.method === 'POST' && url.pathname === '/rooms/join') {
+        if (!rateLimit(`room-join:${user.id}`, 30, 3600000) || !rateLimit(`room-join-ip:${ip}`, 60, 3600000)) return json(res, 429, { error: 'Too many join tries. Wait a while.' });
+        const body = await readBody(req);
+        const code = String(body.code || '').trim().toUpperCase();
+        const room = db.prepare('SELECT * FROM rooms WHERE invite_code = ?').get(code);
+        if (!room) return json(res, 404, { error: 'Ye invite code wala room nahi mila.' });
+        if (!roomMember(room.id, user.id)) {
+          db.prepare('INSERT INTO room_members (room_id, user_id, display_name, avatar_id, joined_at, last_read_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .run(room.id, user.id, cleanDisplayName(body.displayName, user.email), cleanAvatarId(body.avatarId), now(), now(), now());
+          broadcastPresence(room.id);
+        }
+        return json(res, 200, { room: roomSummary(room, user.id, onlineUserIds()) });
+      }
+      if (req.method === 'PUT' && url.pathname === '/rooms/profile') {
+        const body = await readBody(req);
+        db.prepare('UPDATE room_members SET display_name = ?, avatar_id = ? WHERE user_id = ?')
+          .run(cleanDisplayName(body.displayName, user.email), cleanAvatarId(body.avatarId), user.id);
+        return json(res, 200, { ok: true });
+      }
+      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read))?(?:\/([0-9a-f-]{36}))?(?:\/(media|react))?$/i);
+      if (!roomMatch) return json(res, 404, { error: 'Room not found.' });
+      const [, roomId, section, messageId, action] = roomMatch;
+      const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
+      const member = room ? roomMember(roomId, user.id) : null;
+      if (!room || !member) return json(res, 404, { error: 'Room not found.' });
+      if (req.method === 'POST' && section === 'leave' && !messageId) {
+        db.prepare('DELETE FROM room_members WHERE room_id = ? AND user_id = ?').run(roomId, user.id);
+        const left = db.prepare('SELECT COUNT(*) AS count FROM room_members WHERE room_id = ?').get(roomId).count;
+        if (!left) {
+          for (const row of db.prepare('SELECT id, mime_type FROM room_messages WHERE room_id = ? AND mime_type IS NOT NULL').all(roomId)) {
+            try { fs.unlinkSync(roomMediaPath(row.id, row.mime_type)); } catch {}
+          }
+          db.prepare('DELETE FROM room_reactions WHERE message_id IN (SELECT id FROM room_messages WHERE room_id = ?)').run(roomId);
+          db.prepare('DELETE FROM room_messages WHERE room_id = ?').run(roomId);
+          db.prepare('DELETE FROM rooms WHERE id = ?').run(roomId);
+        } else broadcastPresence(roomId);
+        return json(res, 200, { ok: true });
+      }
+      if (req.method === 'GET' && section === 'members' && !messageId) {
+        return json(res, 200, { members: roomMembers(roomId).map(row => serializeMember(row, online)), inviteCode: room.invite_code, name: room.name });
+      }
+      if (req.method === 'POST' && section === 'read' && !messageId) {
+        db.prepare('UPDATE room_members SET last_read_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(now(), now(), roomId, user.id);
+        broadcastToRoom(roomId, { type: 'read', roomId, userId: user.id, at: now() }, user.id);
+        return json(res, 200, { ok: true });
+      }
+      if (section === 'messages' && !messageId && req.method === 'GET') {
+        const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 50)));
+        const before = Number(url.searchParams.get('before') || 0);
+        const rows = before > 0
+          ? db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?').all(roomId, before, limit)
+          : db.prepare('SELECT * FROM room_messages WHERE room_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?').all(roomId, limit);
+        const members = roomMembers(roomId);
+        return json(res, 200, { messages: rows.reverse().map(row => serializeRoomMessage(row, members)), hasMore: rows.length === limit });
+      }
+      if (section === 'messages' && !messageId && req.method === 'POST') {
+        if (!rateLimit(`room-message:${user.id}`, 120, 60000)) return json(res, 429, { error: 'Bahut tez messages ho gaye. Ek minute ruko.' });
+        const body = await readBody(req, Math.ceil(ROOM_IMAGE_MAX_BYTES * 1.4) + 65536);
+        const kind = ['text', 'image', 'voice'].includes(body.kind) ? body.kind : null;
+        if (!kind) return json(res, 400, { error: 'Message type sahi nahi hai.' });
+        const text = typeof body.text === 'string' ? body.text.replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS) : '';
+        if (kind === 'text' && !text) return json(res, 400, { error: 'Pehle message likho.' });
+        let replyTo = null;
+        if (typeof body.replyTo === 'string' && /^[0-9a-f-]{36}$/i.test(body.replyTo)) {
+          const target = db.prepare('SELECT id FROM room_messages WHERE id = ? AND room_id = ?').get(body.replyTo, roomId);
+          if (target) replyTo = target.id;
+        }
+        let mimeType = null;
+        let buffer = null;
+        let durationMs = 0;
+        if (kind === 'image') {
+          mimeType = ROOM_IMAGE_TYPES[body.mimeType] ? body.mimeType : null;
+          buffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_IMAGE_MAX_BYTES) : null;
+          if (!buffer || !roomImageMagicOk(buffer, mimeType)) return json(res, 400, { error: 'Photo 5 MB se chhoti JPEG PNG ya WebP honi chahiye.' });
+        }
+        if (kind === 'voice') {
+          mimeType = ROOM_VOICE_TYPES[String(body.mimeType || '').split(';')[0].trim().toLowerCase()] ? String(body.mimeType).split(';')[0].trim().toLowerCase() : null;
+          buffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_VOICE_MAX_BYTES) : null;
+          durationMs = Math.min(180000, Math.max(0, Number(body.durationMs || 0)));
+          if (!buffer) return json(res, 400, { error: 'Voice note 2 MB se chhota hona chahiye.' });
+        }
+        const row = {
+          id: crypto.randomUUID(), room_id: roomId, user_id: user.id,
+          sender_name: member.display_name, sender_avatar: member.avatar_id,
+          kind, text, reply_to: replyTo, mime_type: mimeType,
+          bytes: buffer ? buffer.length : 0, duration_ms: durationMs,
+          created_at: now(), edited_at: null, deleted: 0,
+        };
+        if (buffer) {
+          const finalPath = roomMediaPath(row.id, mimeType);
+          const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+          fs.writeFileSync(tempPath, buffer, { mode: 0o600 });
+          fs.renameSync(tempPath, finalPath);
+        }
+        try {
+          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted);
+        } catch (error) {
+          if (buffer) { try { fs.unlinkSync(roomMediaPath(row.id, mimeType)); } catch {} }
+          throw error;
+        }
+        db.prepare('UPDATE room_members SET last_read_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, roomId, user.id);
+        const message = serializeRoomMessage(row, roomMembers(roomId));
+        broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
+        return json(res, 201, { message });
+      }
+      if (section === 'messages' && messageId) {
+        const row = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(messageId, roomId);
+        if (!row) return json(res, 404, { error: 'Message not found.' });
+        if (req.method === 'GET' && action === 'media') {
+          if (!row.mime_type || row.deleted) return json(res, 404, { error: 'Media not found.' });
+          if (!rateLimit(`room-media:${user.id}`, 600, 3600000)) return json(res, 429, { error: 'Too many media downloads.' });
+          let buffer;
+          try { buffer = fs.readFileSync(roomMediaPath(row.id, row.mime_type)); }
+          catch { return json(res, 404, { error: 'Media not found.' }); }
+          res.writeHead(200, {
+            'Content-Type': row.mime_type, 'Content-Length': buffer.length,
+            'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff',
+          });
+          return res.end(buffer);
+        }
+        if (req.method === 'POST' && action === 'react') {
+          const body = await readBody(req);
+          const emoji = typeof body.emoji === 'string' ? body.emoji : '';
+          if (emoji && !ROOM_REACTIONS.has(emoji)) return json(res, 400, { error: 'Reaction sahi nahi hai.' });
+          if (!emoji) db.prepare('DELETE FROM room_reactions WHERE message_id = ? AND user_id = ?').run(messageId, user.id);
+          else db.prepare('INSERT INTO room_reactions (message_id, user_id, emoji) VALUES (?, ?, ?) ON CONFLICT(message_id, user_id) DO UPDATE SET emoji = excluded.emoji').run(messageId, user.id, emoji);
+          const message = serializeRoomMessage(row, roomMembers(roomId));
+          broadcastToRoom(roomId, { type: 'message_update', roomId, message });
+          return json(res, 200, { message });
+        }
+        if (row.user_id !== user.id) return json(res, 403, { error: 'Sirf apna message badal sakte ho.' });
+        if (req.method === 'DELETE' && !action) {
+          db.prepare('UPDATE room_messages SET deleted = 1, text = ? WHERE id = ?').run('', messageId);
+          if (row.mime_type) { try { fs.unlinkSync(roomMediaPath(row.id, row.mime_type)); } catch {} }
+          const message = serializeRoomMessage({ ...row, deleted: 1, text: '' }, roomMembers(roomId));
+          broadcastToRoom(roomId, { type: 'message_update', roomId, message });
+          return json(res, 200, { message });
+        }
+        if (req.method === 'PUT' && !action) {
+          if (row.kind !== 'text' || row.deleted) return json(res, 400, { error: 'Sirf text message edit hota hai.' });
+          const body = await readBody(req);
+          const text = typeof body.text === 'string' ? body.text.replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS) : '';
+          if (!text) return json(res, 400, { error: 'Pehle message likho.' });
+          const editedAt = now();
+          db.prepare('UPDATE room_messages SET text = ?, edited_at = ? WHERE id = ?').run(text, editedAt, messageId);
+          const message = serializeRoomMessage({ ...row, text, edited_at: editedAt }, roomMembers(roomId));
+          broadcastToRoom(roomId, { type: 'message_update', roomId, message });
+          return json(res, 200, { message });
+        }
+      }
+      return json(res, 404, { error: 'Room not found.' });
+    }
     if (url.pathname === '/chat/history' && (req.method === 'GET' || req.method === 'DELETE')) {
       if (!user) return json(res, 401, { error: 'Sign in with your Oakawol email account to use AI Chat.', code: 'chat_sign_in_required' });
       if (req.method === 'DELETE') {
@@ -1164,6 +1518,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'DELETE' && url.pathname === '/account') {
       if (!user) return json(res, 401, { error: 'Sign in again.' });
       const photoRows = db.prepare('SELECT id FROM photos WHERE user_id = ?').all(user.id);
+      const roomMediaRows = db.prepare('SELECT id, mime_type FROM room_messages WHERE user_id = ? AND mime_type IS NOT NULL').all(user.id);
       db.exec('BEGIN IMMEDIATE');
       try {
         db.prepare('DELETE FROM photos WHERE user_id = ?').run(user.id);
@@ -1172,6 +1527,9 @@ const server = http.createServer(async (req, res) => {
         db.prepare('DELETE FROM chat_history WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM chat_usage WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM chat_provider_usage WHERE user_id = ?').run(user.id);
+        db.prepare('DELETE FROM room_reactions WHERE user_id = ?').run(user.id);
+        db.prepare('DELETE FROM room_messages WHERE user_id = ?').run(user.id);
+        db.prepare('DELETE FROM room_members WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM otp WHERE email = ?').run(user.email);
         db.prepare('DELETE FROM users WHERE id = ?').run(user.id);
@@ -1179,6 +1537,9 @@ const server = http.createServer(async (req, res) => {
       } catch (error) {
         try { db.exec('ROLLBACK'); } catch {}
         throw error;
+      }
+      for (const row of roomMediaRows) {
+        try { fs.unlinkSync(roomMediaPath(row.id, row.mime_type)); } catch {}
       }
       for (const row of photoRows) {
         try { fs.unlinkSync(photoPathFor(user.id, row.id)); } catch {}
@@ -1191,5 +1552,10 @@ const server = http.createServer(async (req, res) => {
     if (error?.message === 'too large') return json(res, 413, { error: 'Request too large.' });
     return json(res, 400, { error: 'Request could not be processed.' });
   }
+});
+server.on('upgrade', (req, socket) => {
+  const url = new URL(req.url, 'http://localhost');
+  if (url.pathname === '/rooms/socket') return handleRoomSocket(req, socket);
+  socket.destroy();
 });
 server.listen(PORT, '127.0.0.1', () => console.log(`calorie api on ${PORT} emailConfigured=${emailConfigured}`));
