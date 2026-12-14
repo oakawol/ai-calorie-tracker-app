@@ -6,8 +6,8 @@ import { hapticGoalCelebration } from '../src/utils/haptics';
 import { useNutrition } from '../src/store';
 import PixelAvatar, {
   avatarSpritesForSex,
-  isAvatarSpriteId,
   isPixelSpriteId,
+  normalizeAvatarSpriteId,
   type AvatarSex,
   type PixelSpriteId,
 } from './PixelAvatar';
@@ -18,24 +18,26 @@ const listeners = new Set<(id: PixelSpriteId) => void>();
 
 export function useUserPixelSprite(_seed: string, preferredId?: string) {
   const [spriteId, setSpriteId] = useState<PixelSpriteId>(() =>
-    isPixelSpriteId(preferredId) ? preferredId : 'male-01',
+    normalizeAvatarSpriteId(preferredId) ?? (isPixelSpriteId(preferredId) ? preferredId : 'male-01'),
   );
 
   useEffect(() => {
     const listener = (id: PixelSpriteId) => setSpriteId(id);
     listeners.add(listener);
-    if (isPixelSpriteId(preferredId)) {
-      setSpriteId(preferredId);
-      listeners.forEach(item => item(preferredId));
-      void AsyncStorage.setItem(STORAGE_KEY, preferredId).catch(() => undefined);
+    const normalizedPreferred = normalizeAvatarSpriteId(preferredId) ?? (isPixelSpriteId(preferredId) ? preferredId : undefined);
+    if (normalizedPreferred) {
+      setSpriteId(normalizedPreferred);
+      listeners.forEach(item => item(normalizedPreferred));
+      void AsyncStorage.setItem(STORAGE_KEY, normalizedPreferred).catch(() => undefined);
     } else {
       void AsyncStorage.getItem(STORAGE_KEY).then(saved => {
         // Older builds auto saved a random creature here. Only an avatar
         // sprite counts as a user choice unless the profile itself chose a
         // legacy sprite through preferredId above.
-        if (isAvatarSpriteId(saved ?? undefined)) {
-          setSpriteId(saved as PixelSpriteId);
-          listeners.forEach(item => item(saved as PixelSpriteId));
+        const normalizedSaved = normalizeAvatarSpriteId(saved ?? undefined);
+        if (normalizedSaved) {
+          setSpriteId(normalizedSaved);
+          listeners.forEach(item => item(normalizedSaved));
         }
       }).catch(() => undefined);
     }

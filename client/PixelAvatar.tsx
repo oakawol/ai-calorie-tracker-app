@@ -24,6 +24,7 @@ import {
   avatarSpritesForSex,
   isAvatarSpriteId,
   isPixelSpriteId,
+  normalizeAvatarSpriteId,
   pickDefaultSprite,
   type AvatarSex,
   type AvatarSpriteId,
@@ -32,7 +33,6 @@ import {
 } from '../src/data/pixelSprites';
 import { hapticGoalCelebration } from '../src/utils/haptics';
 import { spriteSheetCrop } from '../shared/spriteCrop';
-import { SPRITE_ANCHORS } from '../shared/spriteAnchors';
 
 export {
   ALL_PIXEL_SPRITES,
@@ -43,6 +43,7 @@ export {
   avatarSpritesForSex,
   isAvatarSpriteId,
   isPixelSpriteId,
+  normalizeAvatarSpriteId,
   pickDefaultSprite,
   type AvatarSex,
   type AvatarSpriteId,
@@ -69,27 +70,9 @@ const SPRITE_SHEETS: Record<AvatarSpriteId, ImageSourcePropType> = {
   'male-01': require('../assets/sprites/male-01.webp'),
   'male-02': require('../assets/sprites/male-02.webp'),
   'male-03': require('../assets/sprites/male-03.webp'),
-  'male-04': require('../assets/sprites/male-04.webp'),
-  'male-05': require('../assets/sprites/male-05.webp'),
-  'male-06': require('../assets/sprites/male-06.webp'),
-  'male-07': require('../assets/sprites/male-07.webp'),
-  'male-08': require('../assets/sprites/male-08.webp'),
-  'male-09': require('../assets/sprites/male-09.webp'),
-  'male-10': require('../assets/sprites/male-10.webp'),
-  'male-11': require('../assets/sprites/male-11.webp'),
-  'male-12': require('../assets/sprites/male-12.webp'),
   'female-01': require('../assets/sprites/female-01.webp'),
   'female-02': require('../assets/sprites/female-02.webp'),
   'female-03': require('../assets/sprites/female-03.webp'),
-  'female-04': require('../assets/sprites/female-04.webp'),
-  'female-05': require('../assets/sprites/female-05.webp'),
-  'female-06': require('../assets/sprites/female-06.webp'),
-  'female-07': require('../assets/sprites/female-07.webp'),
-  'female-08': require('../assets/sprites/female-08.webp'),
-  'female-09': require('../assets/sprites/female-09.webp'),
-  'female-10': require('../assets/sprites/female-10.webp'),
-  'female-11': require('../assets/sprites/female-11.webp'),
-  'female-12': require('../assets/sprites/female-12.webp'),
 };
 
 // Each sheet is a 4 by 4 grid. Cell order is profile, sitting, standing,
@@ -110,7 +93,7 @@ const SHIFTED_FRAMES: Record<PixelAvatarPose, number[]> = {
   walking: [5, 6, 7, 8],
   running: [9, 10, 11, 12],
 };
-const SHIFTED_SHEETS = new Set<AvatarSpriteId>(['male-04', 'female-05', 'female-10']);
+const SHIFTED_SHEETS = new Set<AvatarSpriteId>();
 
 function PhotoPixelAvatar({ spriteId, size = 52, onPress, pose = 'idle', selected = false, bare = false, interactive = true, breathing = true }: PixelAvatarProps & { spriteId: AvatarSpriteId }) {
   const frames = (SHIFTED_SHEETS.has(spriteId) ? SHIFTED_FRAMES : STANDARD_FRAMES)[pose];
@@ -148,7 +131,7 @@ function PhotoPixelAvatar({ spriteId, size = 52, onPress, pose = 'idle', selecte
 
   const animStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value * breath.value }] }));
   const cell = frames[frameIndex % frames.length] ?? frames[0] ?? 2;
-  const anchor = pose === 'idle' ? undefined : SPRITE_ANCHORS[spriteId]?.[pose]?.[frameIndex % frames.length];
+  const anchor = undefined;
   const crop = spriteSheetCrop(cell, size, anchor);
   const sprite = (
     <Animated.View
@@ -196,8 +179,9 @@ function PhotoPixelAvatar({ spriteId, size = 52, onPress, pose = 'idle', selecte
 }
 
 export default function PixelAvatar(props: PixelAvatarProps) {
-  if (isAvatarSpriteId(props.spriteId)) {
-    return <PhotoPixelAvatar {...props} spriteId={props.spriteId} />;
+  const normalized = normalizeAvatarSpriteId(props.spriteId);
+  if (normalized) {
+    return <PhotoPixelAvatar {...props} spriteId={normalized} />;
   }
   return <LegacyPixelAvatar {...props} />;
 }

@@ -1,9 +1,7 @@
 export type LegacyPixelSpriteId = 'sprout' | 'chick' | 'cat' | 'panda' | 'slime' | 'chef';
 export type AvatarSpriteId =
-  | 'male-01' | 'male-02' | 'male-03' | 'male-04' | 'male-05' | 'male-06'
-  | 'male-07' | 'male-08' | 'male-09' | 'male-10' | 'male-11' | 'male-12'
-  | 'female-01' | 'female-02' | 'female-03' | 'female-04' | 'female-05' | 'female-06'
-  | 'female-07' | 'female-08' | 'female-09' | 'female-10' | 'female-11' | 'female-12';
+  | 'male-01' | 'male-02' | 'male-03'
+  | 'female-01' | 'female-02' | 'female-03';
 export type PixelSpriteId = LegacyPixelSpriteId | AvatarSpriteId;
 export type AvatarSex = 'male' | 'female';
 
@@ -214,10 +212,10 @@ function avatarGrid(spec: AvatarSpec, sex: AvatarSex, index = 0): { palette: Rec
 const avatarId = (sex: AvatarSex, index: number): AvatarSpriteId =>
   `${sex}-${String(index + 1).padStart(2, '0')}` as AvatarSpriteId;
 
-export const MALE_AVATAR_SPRITES: PixelSpriteMeta[] = MALE_SPECS.map((spec, index) => ({
+export const MALE_AVATAR_SPRITES: PixelSpriteMeta[] = MALE_SPECS.slice(0, 3).map((spec, index) => ({
   id: avatarId('male', index), label: `Sprite ${index + 1}`, accent: spec.top, sex: 'male',
 }));
-export const FEMALE_AVATAR_SPRITES: PixelSpriteMeta[] = FEMALE_SPECS.map((spec, index) => ({
+export const FEMALE_AVATAR_SPRITES: PixelSpriteMeta[] = FEMALE_SPECS.slice(0, 3).map((spec, index) => ({
   id: avatarId('female', index), label: `Sprite ${index + 1}`, accent: spec.top, sex: 'female',
 }));
 export const AVATAR_SPRITES: PixelSpriteMeta[] = [...MALE_AVATAR_SPRITES, ...FEMALE_AVATAR_SPRITES];
@@ -227,8 +225,15 @@ export function avatarSpritesForSex(sex: AvatarSex): PixelSpriteMeta[] {
   return sex === 'female' ? FEMALE_AVATAR_SPRITES : MALE_AVATAR_SPRITES;
 }
 
+export function normalizeAvatarSpriteId(value: string | undefined): AvatarSpriteId | undefined {
+  const match = value?.match(/^(male|female)-(\d{2})$/);
+  if (!match) return undefined;
+  const index = (Number(match[2]) - 1) % 3;
+  return avatarId(match[1] as AvatarSex, index);
+}
+
 export function isAvatarSpriteId(value: string | undefined): value is AvatarSpriteId {
-  return !!value && AVATAR_SPRITES.some(sprite => sprite.id === value);
+  return !!normalizeAvatarSpriteId(value);
 }
 
 export function isPixelSpriteId(value: string | undefined): value is PixelSpriteId {
@@ -264,8 +269,8 @@ const LEGACY_GRIDS: Record<LegacyPixelSpriteId, { palette: Record<string, string
 
 export const PIXEL_GRIDS: Record<PixelSpriteId, { palette: Record<string, string>; rows: string[] }> = {
   ...LEGACY_GRIDS,
-  ...Object.fromEntries(MALE_SPECS.map((spec, index) => [avatarId('male', index), avatarGrid(spec, 'male', index)])),
-  ...Object.fromEntries(FEMALE_SPECS.map((spec, index) => [avatarId('female', index), avatarGrid(spec, 'female', index + 2)])),
+  ...Object.fromEntries(MALE_SPECS.slice(0, 3).map((spec, index) => [avatarId('male', index), avatarGrid(spec, 'male', index)])),
+  ...Object.fromEntries(FEMALE_SPECS.slice(0, 3).map((spec, index) => [avatarId('female', index), avatarGrid(spec, 'female', index + 2)])),
 } as Record<PixelSpriteId, { palette: Record<string, string>; rows: string[] }>;
 
 export function pickDefaultSprite(seed: string): PixelSpriteId {
