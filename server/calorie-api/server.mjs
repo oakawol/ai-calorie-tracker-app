@@ -44,6 +44,12 @@ const CHAT_USER_DAILY_NEURON_BUDGET = Number(process.env.CHAT_USER_DAILY_NEURON_
 const CHAT_USER_MINUTE_LIMIT = Number(process.env.CHAT_USER_MINUTE_LIMIT || 6);
 const CHAT_USER_HOURLY_LIMIT = Number(process.env.CHAT_USER_HOURLY_LIMIT || 40);
 const CHAT_MAX_OUTPUT_TOKENS = 450;
+const COHERE_API_KEY = process.env.COHERE_API_KEY || '';
+const COHERE_MODEL = 'command-a-plus-05-2026';
+const COHERE_API_BASE = (process.env.COHERE_API_BASE || 'https://api.cohere.com/v2').replace(/\/+$/, '');
+const COHERE_MONTHLY_CALL_LIMIT = Number(process.env.COHERE_MONTHLY_CALL_LIMIT || 950);
+const COHERE_USER_MONTHLY_CALL_LIMIT = Number(process.env.COHERE_USER_MONTHLY_CALL_LIMIT || 200);
+const COHERE_INSTALL_TOKEN_FILE = process.env.COHERE_INSTALL_TOKEN_FILE || './data/.cohere-install-token.json';
 const GEMINI_INSTALL_TOKEN_FILE = process.env.GEMINI_INSTALL_TOKEN_FILE || './data/.gemini-install-token.json';
 // Self hosted Expo Updates. Layout under UPDATES_DIR:
 //   production/<runtimeVersion>/<ios|android>/manifest.json
@@ -66,6 +72,7 @@ CREATE TABLE IF NOT EXISTS food_sprites (key TEXT PRIMARY KEY, normalized_name T
 CREATE TABLE IF NOT EXISTS chat_history (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS chat_history_user_created ON chat_history(user_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS chat_usage (day TEXT NOT NULL, user_id TEXT NOT NULL, neurons INTEGER NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, user_id));
+CREATE TABLE IF NOT EXISTS chat_provider_usage (month TEXT NOT NULL, provider TEXT NOT NULL, user_id TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (month, provider, user_id));
 `);
 const chatColumns = db.prepare('PRAGMA table_info(chat_history)').all().map(row => row.name);
 if (!chatColumns.includes('client_message_id')) db.exec('ALTER TABLE chat_history ADD COLUMN client_message_id TEXT');
@@ -434,6 +441,7 @@ function chatTextFromValue(value) {
   if (typeof value === 'string') return value;
   if (Array.isArray(value)) return value.map(chatTextFromValue).filter(Boolean).join('');
   if (value && typeof value === 'object') {
+    if (value.type === 'thinking' || value.type === 'reasoning') return '';
     return chatTextFromValue(value.text ?? value.content ?? value.value ?? value.output_text ?? value.response ?? '');
   }
   return '';
@@ -445,6 +453,7 @@ function extractChatReply(payload) {
     result?.choices?.[0]?.message?.content,
     payload?.choices?.[0]?.message?.content,
     result?.message?.content,
+    payload?.message?.content,
     result?.output_text,
     result?.text,
     result?.choices?.[0]?.text,
@@ -508,6 +517,56 @@ async function cloudflareChat(user, sessionId, context, history, message) {
   const error = new ScannerError(502, 'AI se khaali jawab aaya. Phir se bhejo dabao. Tumhara message dobara nahi banega.', 'chat_empty');
   error.attempts = 2;
   throw error;
+}
+function cohereMonth() { return new Date().toISOString().slice(0, 7); }
+function cohereCalls(month, userId) {
+  const row = db.prepare('SELECT calls FROM chat_provider_usage WHERE month = ? AND provider = ? AND user_id = ?').get(month, 'cohere', userId);
+  return row?.calls ?? 0;
+}
+function recordCohereCall(month, userId) {
+  db.prepare('INSERT INTO chat_provider_usage (month, provider, user_id, calls) VALUES (?, ?, ?, 1) ON CONFLICT(month, provider, user_id) DO UPDATE SET calls = calls + 1')
+    .run(month, 'cohere', userId);
+}
+async function cohereChat(user, context, history, message) {
+  const month = cohereMonth();
+  if (cohereCalls(month, '') >= COHERE_MONTHLY_CALL_LIMIT || cohereCalls(month, user.id) >= COHERE_USER_MONTHLY_CALL_LIMIT) return null;
+  if (!rateLimit('cohere-shared-minute', 18, 60000)) return null;
+  recordCohereCall(month, '');
+  recordCohereCall(month, user.id);
+  const response = await fetch(`${COHERE_API_BASE}/chat`, {
+    method: 'POST',
+    signal: AbortSignal.timeout(35000),
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${COHERE_API_KEY}` },
+    body: JSON.stringify({
+      model: COHERE_MODEL,
+      messages: [
+        { role: 'system', content: `${CHAT_SYSTEM_PROMPT}\n\nUser context summary:\n${context}` },
+        ...history,
+        { role: 'user', content: message },
+      ],
+      max_tokens: CHAT_MAX_OUTPUT_TOKENS,
+      temperature: 0.5,
+    }),
+  });
+  if (!response.ok) throw new Error('cohere upstream');
+  const text = await response.text();
+  if (text.length > 262144) throw new Error('cohere too large');
+  const reply = extractChatReply(JSON.parse(text));
+  if (!reply) throw new Error('cohere empty');
+  return reply;
+}
+async function chatWithFallback(user, sessionId, context, history, message, cloudflareAllowed) {
+  if (COHERE_API_KEY) {
+    try {
+      const reply = await cohereChat(user, context, history, message);
+      if (reply) return { reply, attempts: 0, provider: 'cohere' };
+    } catch { /* fall through to Cloudflare */ }
+  }
+  if (!cloudflareAllowed) {
+    throw new ScannerError(429, 'Aaj ka AI Chat budget khatam ho gaya hai. Kal phir baat karte hain.', 'chat_budget');
+  }
+  const result = await cloudflareChat(user, sessionId, context, history, message);
+  return { ...result, provider: 'cloudflare' };
 }
 const chatInFlight = new Map();
 function existingChatTurn(userId, clientMessageId) {
@@ -678,6 +737,36 @@ function geminiInstallValid(token) {
     return given.length === expected.length && crypto.timingSafeEqual(given, expected);
   } catch { return false; }
 }
+function secureInstallValid(token, tokenFile) {
+  try {
+    const saved = JSON.parse(fs.readFileSync(tokenFile, 'utf8'));
+    if (!token || saved.expiresAt < now()) return false;
+    const given = Buffer.from(sha(token));
+    const expected = Buffer.from(String(saved.hash || ''));
+    return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+  } catch { return false; }
+}
+async function handleCohereInstall(req, res, url) {
+  const token = url.searchParams.get('token') || '';
+  if (!secureInstallValid(token, COHERE_INSTALL_TOKEN_FILE)) return htmlPage(res, 410, 'Link expired', '<h1>Link expired</h1><p>This one time link is no longer valid. Ask for a fresh secure link.</p>');
+  if (req.method === 'GET') {
+    return htmlPage(res, 200, 'Install Cohere key', `<h1>Oakawol server key</h1><p>Paste your Cohere trial API key. It goes straight to the Oakawol server and is never shown in chat. Trial use is noncommercial only.</p><form method="post" action="/calorie-api/secure/cohere-key?token=${encodeURIComponent(token)}"><input type="password" name="key" autocomplete="off" required placeholder="Cohere API key"><button type="submit">Install on server</button></form>`);
+  }
+  if (req.method !== 'POST') return htmlPage(res, 405, 'Not allowed', '<h1>Not allowed</h1>');
+  const chunks = []; let size = 0;
+  for await (const chunk of req) { size += chunk.length; if (size > 8192) return htmlPage(res, 413, 'Too large', '<h1>Too large</h1>'); chunks.push(chunk); }
+  const key = String(new URLSearchParams(Buffer.concat(chunks).toString()).get('key') || '').trim();
+  if (!/^[A-Za-z0-9_-]{20,200}$/.test(key)) return htmlPage(res, 400, 'Key not accepted', '<h1>Key not accepted</h1><p>That does not look like a Cohere API key. Go back and try again.</p>');
+  let env = '';
+  try { env = fs.readFileSync(ENV_FILE, 'utf8'); } catch { env = ''; }
+  const line = `COHERE_API_KEY=${key}`;
+  env = /^COHERE_API_KEY=.*$/m.test(env) ? env.replace(/^COHERE_API_KEY=.*$/m, line) : `${env.replace(/\n?$/, '\n')}${line}\n`;
+  fs.writeFileSync(ENV_FILE, env, { mode: 0o600 });
+  fs.chmodSync(ENV_FILE, 0o600);
+  fs.rmSync(COHERE_INSTALL_TOKEN_FILE, { force: true });
+  htmlPage(res, 200, 'Key installed', '<h1>Done</h1><p>Cohere key installed on the Oakawol server. AI Chat is switching on now.</p>');
+  setTimeout(() => process.exit(0), 500);
+}
 function htmlPage(res, status, title, body) {
   res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
   res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>body{font-family:system-ui;background:#171310;color:#f5ead9;display:grid;place-items:center;min-height:100vh;margin:0}main{background:#2a2118;border:3px solid #8a5a2b;border-radius:18px;padding:28px;max-width:420px;width:calc(100% - 48px)}input,button{width:100%;box-sizing:border-box;padding:14px;border-radius:10px;font-size:16px}button{background:#c8502e;color:white;border:0;margin-top:12px;font-weight:700}</style></head><body><main>${body}</main></body></html>`);
@@ -717,8 +806,9 @@ const server = http.createServer(async (req, res) => {
   const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
   try {
     if (url.pathname === '/secure/gemini-key') return handleGeminiInstall(req, res, url);
+    if (url.pathname === '/secure/cohere-key') return handleCohereInstall(req, res, url);
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY), scannerModel: GEMINI_MODEL, foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), chatModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished() });
+      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY), scannerModel: GEMINI_MODEL, foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished() });
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/updates/assets/')) return serveUpdateAsset(req, res, url);
@@ -784,7 +874,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && url.pathname === '/chat') {
       if (!user) return json(res, 401, { error: 'Sign in with your Oakawol email account to use AI Chat.', code: 'chat_sign_in_required' });
-      if (!CLOUDFLARE_API_TOKEN || !CLOUDFLARE_ACCOUNT_ID) {
+      if (!COHERE_API_KEY && (!CLOUDFLARE_API_TOKEN || !CLOUDFLARE_ACCOUNT_ID)) {
         return json(res, 503, { error: 'AI Chat abhi server par on nahi hai. Thodi der baad try karo.', code: 'chat_not_configured' });
       }
       try {
@@ -816,16 +906,17 @@ const server = http.createServer(async (req, res) => {
           const day = chatDay();
           const globalUsed = chatUsage(day, '').neurons;
           const userUsed = chatUsage(day, user.id).neurons;
-          if (globalUsed + estimate * 2 > CHAT_DAILY_NEURON_BUDGET || userUsed + estimate * 2 > CHAT_USER_DAILY_NEURON_BUDGET) {
+          const cloudflareAllowed = globalUsed + estimate * 2 <= CHAT_DAILY_NEURON_BUDGET && userUsed + estimate * 2 <= CHAT_USER_DAILY_NEURON_BUDGET;
+          if (!cloudflareAllowed && !COHERE_API_KEY) {
             return { status: 429, body: { error: 'Aaj ka AI Chat budget khatam ho gaya hai. Kal phir baat karte hain.', code: 'chat_budget' } };
           }
           try {
-            const { reply, attempts } = await cloudflareChat(user, sessionId, context, history, message);
+            const { reply, attempts, provider } = await chatWithFallback(user, sessionId, context, history, message, cloudflareAllowed);
             recordChatUsage(day, '', estimate * attempts);
             recordChatUsage(day, user.id, estimate * attempts);
             const userTurn = saveChatTurn(user.id, 'user', message, clientMessageId || null);
             const assistantTurn = saveChatTurn(user.id, 'assistant', reply, clientMessageId ? `${clientMessageId}:reply` : null);
-            return { status: 200, body: { reply, messages: [userTurn, assistantTurn], model: CHAT_MODEL } };
+            return { status: 200, body: { reply, messages: [userTurn, assistantTurn], model: provider === 'cohere' ? COHERE_MODEL : CHAT_MODEL, provider } };
           } catch (error) {
             if (error?.attempts) {
               recordChatUsage(day, '', estimate * error.attempts);
@@ -1072,6 +1163,7 @@ const server = http.createServer(async (req, res) => {
         db.prepare('DELETE FROM report_prefs WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM chat_history WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM chat_usage WHERE user_id = ?').run(user.id);
+        db.prepare('DELETE FROM chat_provider_usage WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM otp WHERE email = ?').run(user.email);
         db.prepare('DELETE FROM users WHERE id = ?').run(user.id);

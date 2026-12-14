@@ -311,3 +311,55 @@ test('AI chat requires login and uses Cloudflare with session affinity and histo
   const afterClear = await (await fetch(`${base}/chat/history`, { headers })).json();
   assert.equal(afterClear.messages.length, 0);
 });
+
+test('AI chat tries Cohere first and falls back to Cloudflare', async t => {
+  const { createServer } = await import('node:http');
+  let cohereCalls = 0;
+  let cloudflareCalls = 0;
+  const upstream = createServer((req, res) => {
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString());
+      const last = body.messages.at(-1).content;
+      res.writeHead(req.url === '/chat' && last === 'fallback please' ? 429 : 200, { 'Content-Type': 'application/json' });
+      if (req.url === '/chat') {
+        cohereCalls += 1;
+        assert.equal(body.model, 'command-a-plus-05-2026');
+        if (last === 'fallback please') { res.end(JSON.stringify({ message: 'busy' })); return; }
+        res.end(JSON.stringify({ message: { role: 'assistant', content: [
+          { type: 'thinking', thinking: 'hidden' },
+          { type: 'text', text: 'Tum Monster kabhi kabhi pee sakte ho. Caffeine aur sugar check karo.' },
+        ] } }));
+        return;
+      }
+      cloudflareCalls += 1;
+      res.end(JSON.stringify({ success: true, result: { response: 'Fallback jawab mil gaya.' } }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamPort = upstream.address().port;
+  const { base } = await startServer(t, {
+    CLOUDFLARE_API_TOKEN: 'test-token',
+    CLOUDFLARE_ACCOUNT_ID: 'test-account',
+    CLOUDFLARE_AI_BASE_URL: `http://127.0.0.1:${upstreamPort}`,
+    COHERE_API_KEY: 'test-cohere-key-1234567890',
+    COHERE_API_BASE: `http://127.0.0.1:${upstreamPort}`,
+  });
+  const health = await (await fetch(`${base}/health`)).json();
+  assert.equal(health.cohereConfigured, true);
+  assert.equal(health.chatModel, 'command-a-plus-05-2026');
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const monster = await fetch(`${base}/chat`, { method: 'POST', headers, body: JSON.stringify({ message: 'Monster peelu kya', context: 'Protein 15 g of 110 g.', sessionId: 's1', clientMessageId: 'cohere-monster-1' }) });
+  assert.equal(monster.status, 200);
+  const monsterBody = await monster.json();
+  assert.equal(monsterBody.provider, 'cohere');
+  assert.match(monsterBody.reply, /Caffeine/);
+  assert.doesNotMatch(monsterBody.reply, /hidden/);
+  const fallback = await fetch(`${base}/chat`, { method: 'POST', headers, body: JSON.stringify({ message: 'fallback please', context: 'ctx', sessionId: 's1', clientMessageId: 'cohere-fallback-1' }) });
+  assert.equal(fallback.status, 200);
+  assert.equal((await fallback.json()).provider, 'cloudflare');
+  assert.equal(cohereCalls, 2);
+  assert.equal(cloudflareCalls, 1);
+});
