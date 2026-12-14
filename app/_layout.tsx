@@ -10,6 +10,7 @@ import { ThemeProvider, useAppTheme } from '../src/theme/ThemeContext';
 import { GlobalCompanion } from '../src/components/GlobalCompanion';
 import PixelAvatar from '../client/PixelAvatar';
 import ThemeLogo from '../client/ThemeLogo';
+import ReminderPrompt from '../client/ReminderPrompt';
 import UpdatePill from '../client/UpdatePill';
 import WidgetSync from '../client/WidgetSync';
 import { hapticFoodUploaded, hapticGoalCelebration, hapticWheelTick } from '../src/utils/haptics';
@@ -197,6 +198,7 @@ function RootNavigator() {
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg }, animation: 'fade' }} />
       <GlobalCompanion />
+      <ReminderPrompt />
       <WidgetSync />
       <UpdatePill />
       <SplashOverlay />

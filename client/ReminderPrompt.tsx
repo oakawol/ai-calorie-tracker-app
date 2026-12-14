@@ -1,0 +1,270 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, Modal, Pressable, Text, View } from 'react-native';
+import { usePathname } from 'expo-router';
+import { BellRing, X } from 'lucide-react-native';
+import PixelAvatar from './PixelAvatar';
+import { useNutrition } from '../src/store';
+import { useAppTheme } from '../src/theme/ThemeContext';
+import {
+  getReminderPromptState,
+  getReminderSettings,
+  saveReminderPromptState,
+  setRemindersEnabled,
+} from '../src/services/notifications';
+import {
+  acceptReminderPrompt,
+  declineReminderPrompt,
+  shouldShowReminderPrompt,
+  type ReminderPromptState,
+} from '../shared/reminderPrompt';
+import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
+
+const APP_LAUNCHED_AT = Date.now();
+
+export default function ReminderPrompt() {
+  const n = useNutrition();
+  const pathname = usePathname();
+  const { colors } = useAppTheme();
+  const [visible, setVisible] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [promptState, setPromptState] = useState<ReminderPromptState | null>(null);
+  const checkedFor = useRef('');
+  const scale = useRef(new Animated.Value(0.86)).current;
+  const bellSwing = useRef(new Animated.Value(0)).current;
+  const accountId = n.user?.id;
+  const checkKey = `${accountId ?? 'guest'}:${n.profile.onboardingCompleted ? 'ready' : 'onboarding'}`;
+
+  useEffect(() => {
+    if (!n.ready || !n.profile.onboardingCompleted || checkedFor.current === checkKey) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const check = async () => {
+      try {
+        const [settings, state] = await Promise.all([
+          getReminderSettings(accountId),
+          getReminderPromptState(accountId),
+        ]);
+        if (cancelled) return;
+        checkedFor.current = checkKey;
+        setPromptState(state);
+        if (!settings.supported) return;
+        if (settings.enabled) {
+          if (state?.status !== 'accepted') {
+            const accepted = acceptReminderPrompt(state);
+            setPromptState(accepted);
+            await saveReminderPromptState(accepted, accountId).catch(() => undefined);
+          }
+          return;
+        }
+        if (!shouldShowReminderPrompt(state, settings.enabled)) return;
+        const delay = pathname === '/onboarding'
+          ? 180
+          : Math.max(220, 1750 - (Date.now() - APP_LAUNCHED_AT));
+        timer = setTimeout(() => {
+          if (!cancelled) setVisible(true);
+        }, delay);
+      } catch {
+        // A storage or notification read failure must never block Home.
+        if (!cancelled) checkedFor.current = checkKey;
+      }
+    };
+
+    void check();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [accountId, checkKey, n.profile.onboardingCompleted, n.ready, pathname]);
+
+  useEffect(() => {
+    if (!visible) return;
+    scale.setValue(0.86);
+    Animated.spring(scale, { toValue: 1, damping: 9, stiffness: 180, mass: 0.8, useNativeDriver: true }).start();
+    const swing = Animated.loop(Animated.sequence([
+      Animated.timing(bellSwing, { toValue: 1, duration: 260, useNativeDriver: true }),
+      Animated.timing(bellSwing, { toValue: -1, duration: 420, useNativeDriver: true }),
+      Animated.timing(bellSwing, { toValue: 0, duration: 260, useNativeDriver: true }),
+      Animated.delay(900),
+    ]));
+    swing.start();
+    return () => swing.stop();
+  }, [bellSwing, scale, visible]);
+
+  if (!visible) return null;
+
+  const close = async () => {
+    if (busy) return;
+    void hapticTabSelect();
+    const next = declineReminderPrompt(promptState);
+    setPromptState(next);
+    setVisible(false);
+    await saveReminderPromptState(next, accountId).catch(() => undefined);
+  };
+
+  const accept = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const settings = await setRemindersEnabled(true, accountId);
+      if (!settings.enabled) throw new Error('Reminders could not turn on. Settings se fir try kar sakte ho.');
+      const next = acceptReminderPrompt(promptState);
+      setPromptState(next);
+      await saveReminderPromptState(next, accountId).catch(() => undefined);
+      void hapticGoalCelebration();
+      setVisible(false);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Reminders could not turn on. Settings se fir try kar sakte ho.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const bellRotate = bellSwing.interpolate({ inputRange: [-1, 0, 1], outputRange: ['-14deg', '0deg', '14deg'] });
+
+  return (
+    <Modal transparent visible animationType="fade" onRequestClose={() => { void close(); }}>
+      <View
+        accessibilityViewIsModal
+        style={{
+          flex: 1,
+          backgroundColor: 'rgba(20, 12, 8, 0.58)',
+          alignItems: 'center',
+          justifyContent: 'center',
+          paddingHorizontal: 22,
+          paddingVertical: 32,
+        }}
+      >
+        <Animated.View
+          style={{
+            width: '100%',
+            maxWidth: 390,
+            borderRadius: 28,
+            borderWidth: 3,
+            borderColor: '#8A5A2B',
+            backgroundColor: colors.card,
+            paddingHorizontal: 24,
+            paddingTop: 22,
+            paddingBottom: 24,
+            alignItems: 'center',
+            gap: 14,
+            shadowColor: '#000',
+            shadowOffset: { width: 0, height: 14 },
+            shadowOpacity: 0.34,
+            shadowRadius: 24,
+            elevation: 14,
+            transform: [{ scale }],
+          }}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Abhi nahi"
+            disabled={busy}
+            onPress={() => { void close(); }}
+            style={{
+              position: 'absolute',
+              right: 12,
+              top: 12,
+              width: 34,
+              height: 34,
+              borderRadius: 17,
+              backgroundColor: colors.cardInner,
+              borderWidth: 1.5,
+              borderColor: colors.line,
+              alignItems: 'center',
+              justifyContent: 'center',
+              opacity: busy ? 0.45 : 1,
+            }}
+          >
+            <X color={colors.muted} size={18} strokeWidth={3} />
+          </Pressable>
+
+          <View style={{ width: 154, height: 154, alignItems: 'center', justifyContent: 'center' }}>
+            <PixelAvatar spriteId={n.profile.avatarId} size={140} pose="idle" selected bare interactive={false} />
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                bottom: 1,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center' }}>
+                <View style={{ width: 34, height: 17, borderRadius: 999, backgroundColor: '#F2C49B', borderWidth: 2, borderColor: '#8A5A2B', transform: [{ rotate: '24deg' }, { translateX: 7 }] }} />
+                <View style={{ width: 34, height: 17, borderRadius: 999, backgroundColor: '#F2C49B', borderWidth: 2, borderColor: '#8A5A2B', transform: [{ rotate: '-24deg' }, { translateX: -7 }] }} />
+              </View>
+              <Animated.View
+                style={{
+                  position: 'absolute',
+                  bottom: 8,
+                  width: 48,
+                  height: 48,
+                  borderRadius: 24,
+                  backgroundColor: '#FFF1CF',
+                  borderWidth: 3,
+                  borderColor: '#8A5A2B',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  shadowColor: '#000',
+                  shadowOffset: { width: 0, height: 4 },
+                  shadowOpacity: 0.28,
+                  shadowRadius: 7,
+                  elevation: 7,
+                  transform: [{ rotate: bellRotate }],
+                }}
+              >
+                <BellRing color="#8A5A2B" size={27} strokeWidth={2.7} />
+              </Animated.View>
+            </View>
+          </View>
+
+          <Text style={{ color: colors.text, fontSize: 29, lineHeight: 34, fontWeight: '900', textAlign: 'center', letterSpacing: -0.7 }}>
+            Reminders on karun?
+          </Text>
+          <Text style={{ color: colors.muted, fontSize: 15, lineHeight: 22, textAlign: 'center', maxWidth: 310 }}>
+            Roz 6 pyare reminder. Khana 8, 1 aur 8. Paani 10, 3 aur 6.
+          </Text>
+
+          {!!error && (
+            <Text accessibilityRole="alert" style={{ color: colors.danger, fontSize: 13, lineHeight: 19, textAlign: 'center' }}>
+              {error}
+            </Text>
+          )}
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Haan reminders on karo"
+            disabled={busy}
+            onPress={() => { void accept(); }}
+            style={{
+              width: '100%',
+              minHeight: 62,
+              borderRadius: 18,
+              borderWidth: 2.5,
+              borderColor: '#5B3A1E',
+              backgroundColor: colors.coral,
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexDirection: 'row',
+              gap: 10,
+              shadowColor: '#000',
+              shadowOffset: { width: 0, height: 5 },
+              shadowOpacity: 0.3,
+              shadowRadius: 8,
+              elevation: 7,
+              opacity: busy ? 0.65 : 1,
+            }}
+          >
+            {busy ? <ActivityIndicator color={colors.onAccent} /> : <BellRing color={colors.onAccent} size={23} strokeWidth={2.8} />}
+            <Text style={{ color: colors.onAccent, fontSize: 19, fontWeight: '900' }}>
+              {busy ? 'On kar raha hu…' : 'Haan, yaad dilao'}
+            </Text>
+          </Pressable>
+        </Animated.View>
+      </View>
+    </Modal>
+  );
+}

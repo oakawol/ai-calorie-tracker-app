@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { sha256 } from '../../shared/sha256';
+import { parseReminderPromptState, type ReminderPromptState } from '../../shared/reminderPrompt';
 
 export interface ReminderSettings {
   enabled: boolean; supported: boolean;
@@ -20,6 +21,7 @@ const REMINDERS = [
 ] as const;
 const scope = (accountId?: string) => sha256(accountId || 'guest').slice(0, 24);
 const settingsKey = (accountId?: string) => `@reshape/reminders/${scope(accountId)}/v1`;
+const promptKey = (accountId?: string) => `@oakawol/reminder-prompt/${scope(accountId)}/v1`;
 const accountPrefix = (accountId?: string) => `${PREFIX}${scope(accountId)}.`;
 let queue: Promise<unknown> = Promise.resolve();
 let loaded: Promise<Notifications> | undefined;
@@ -56,6 +58,12 @@ async function readSettings(accountId?: string): Promise<ReminderSettings> {
 /** Reads existing permission; never opens the system permission prompt. */
 export async function getReminderSettings(accountId?: string): Promise<ReminderSettings> {
   await queue.catch(() => undefined); return readSettings(accountId);
+}
+export async function getReminderPromptState(accountId?: string): Promise<ReminderPromptState | null> {
+  return parseReminderPromptState(await AsyncStorage.getItem(promptKey(accountId)));
+}
+export async function saveReminderPromptState(state: ReminderPromptState, accountId?: string): Promise<void> {
+  await AsyncStorage.setItem(promptKey(accountId), JSON.stringify(state));
 }
 async function cancelOwned(module: Notifications, accountId?: string, allAccounts = false): Promise<void> {
   const pending = await module.getAllScheduledNotificationsAsync();
