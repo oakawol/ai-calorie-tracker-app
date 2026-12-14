@@ -8,7 +8,8 @@ import { THEME_OPTIONS, useAppTheme } from '../../src/theme/ThemeContext';
 import { hapticGoalCelebration, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
 import { setRemindersEnabled } from '../../src/services/notifications';
 import { supabase } from '../../src/lib/supabase';
-import PixelAvatar, { PIXEL_SPRITES, type PixelSpriteId } from '../PixelAvatar';
+import PixelAvatar from '../PixelAvatar';
+import { useUserPixelSprite } from '../PixelAvatarPicker';
 import ThemeLogo from '../ThemeLogo';
 import NativeIntegrationsCard from '../NativeIntegrationsCard';
 import { IntelligenceSettings } from '../IntelligenceSettings';
@@ -96,7 +97,7 @@ export default function SettingsScreen() {
   const [heightInput, setHeightInput] = useState(String(n.profile.height));
   const [bodyFat, setBodyFat] = useState(Math.round(n.profile.bodyFatPct ?? 20));
   const [resetEmail, setResetEmail] = useState(n.user?.email ?? '');
-  const spriteId = PIXEL_SPRITES.some((item) => item.id === n.profile.avatarId) ? (n.profile.avatarId as PixelSpriteId) : undefined;
+  const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
 
   useEffect(() => {
     void AsyncStorage.getItem(LOCAL_KEY).then((raw) => {

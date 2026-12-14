@@ -5,7 +5,7 @@ import { CalendarRange, ChevronRight, Settings as SettingsIcon, TriangleAlert } 
 import NativeIntegrationsCard from '../NativeIntegrationsCard';
 import AppIconPicker from '../AppIconPicker';
 import PixelAvatar from '../PixelAvatar';
-import PixelAvatarPicker from '../PixelAvatarPicker';
+import PixelAvatarPicker, { useUserPixelSprite } from '../PixelAvatarPicker';
 import { IntelligenceSettings } from '../IntelligenceSettings';
 import { THEME_OPTIONS, useAppTheme } from '../../src/theme/ThemeContext';
 import { hapticGoalCelebration, hapticTabSelect } from '../../src/utils/haptics';
@@ -15,7 +15,6 @@ import { localDate, shiftDate } from '../../shared/dates';
 import { workoutReps, workoutVolume } from '../../shared/workouts';
 import { TdeeBreakdown } from '../../src/components/TdeeBreakdown';
 import type { Profile } from '../../shared/types';
-import { PIXEL_SPRITES, type PixelSpriteId } from '../PixelAvatar';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
 
 export default function ProfileScreen() {
@@ -98,7 +97,7 @@ export default function ProfileScreen() {
     ['Volume lifted', `${Math.round(n.workouts.reduce((sum, workout) => sum + workoutVolume(workout), 0)).toLocaleString()} kg`, 'Reps times weight'],
     ['Reps completed', String(n.workouts.reduce((sum, workout) => sum + workoutReps(workout), 0)), 'Across strength sessions'],
   ];
-  const spriteId = PIXEL_SPRITES.some((item) => item.id === n.profile.avatarId) ? (n.profile.avatarId as PixelSpriteId) : undefined;
+  const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
   const weekStart = shiftDate(localDate(), -6);
 
   const saveJourney = () => void act(async () => {
@@ -118,7 +117,11 @@ export default function ProfileScreen() {
   }, 'Journey targets saved.');
 
   return (
-    <Page>
+    <Page footer={(
+      <View style={{ position: 'absolute', left: 18, right: 18, bottom: 104, zIndex: 40, elevation: 40, backgroundColor: C.card, borderColor: '#8A5A2B', borderWidth: 1.5, borderRadius: 18, padding: 8, shadowColor: '#000', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.28, shadowRadius: 12 }}>
+        <Button title="Save my daily target" disabled={busy} onPress={() => void act(async () => n.updateGoals(calculateGoals(p), p), 'Your goals are updated.')} />
+      </View>
+    )}>
       <Heading eyebrow="BUILT AROUND YOU" title="Profile" subtitle="Your journey, your targets and your cozy companion." />
       <Card>
         <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -252,12 +255,18 @@ export default function ProfileScreen() {
           {([[1.2, 'Mostly sitting', 'Desk job or study all day', 'sitting'], [1.375, 'Lightly active', 'College, home work, some walking', 'standing'], [1.45, 'Moderately active', 'Walking daily or gym 3 to 5 days', 'walking'], [1.625, 'Very active', 'Field work or hard training most days', 'running']] as const).map(([activity, label, note, pose]) => (
             <Pressable key={activity} accessibilityRole="radio" accessibilityState={{ checked: p.activity === activity }} accessibilityLabel={label} onPress={() => { void hapticTabSelect(); setP({ ...p, activity }); }}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 16, borderWidth: p.activity === activity ? 2.5 : 1.5, borderColor: p.activity === activity ? '#8A5A2B' : C.line, backgroundColor: p.activity === activity ? '#FFF1CF' : C.cardInner }}>
-              <PixelAvatar spriteId={spriteId} seed={n.profile.displayName} size={54} pose={pose} bare interactive={false} />
+              <View style={{ width: 72, height: 72, borderRadius: 16, backgroundColor: p.activity === activity ? '#FFF8EC' : C.card, borderWidth: 1, borderColor: p.activity === activity ? '#D9A441' : C.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+                <PixelAvatar spriteId={spriteId} size={64} pose={pose} selected={p.activity === activity} bare interactive={false} />
+              </View>
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                 <Text style={{ color: p.activity === activity ? '#4A2E18' : C.text, fontSize: 15, fontWeight: '900' }}>{label}</Text>
                 <Text style={{ color: p.activity === activity ? '#7C5846' : C.muted, fontSize: 12 }}>{note}</Text>
               </View>
-              {p.activity === activity && <Text style={{ color: '#8A5A2B', fontSize: 18, fontWeight: '900' }}>✓</Text>}
+              {p.activity === activity && (
+                <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: '#8A5A2B', borderWidth: 2.5, borderColor: '#FFF1CF', alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-8deg' }], shadowColor: '#5B3A1E', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.35, shadowRadius: 4, elevation: 4 }}>
+                  <Text style={{ color: '#FFF8EC', fontSize: 19, fontWeight: '900' }}>✓</Text>
+                </View>
+              )}
             </Pressable>
           ))}
         </View>
@@ -271,7 +280,7 @@ export default function ProfileScreen() {
         </View>
         <Button title={showCalculation ? 'Hide calculation detail' : 'See calculation detail'} secondary onPress={() => setShowCalculation(value => !value)} />
         {showCalculation && minBurn && <TdeeBreakdown value={minBurn} />}
-        <Button title="Save my daily target" disabled={busy} onPress={() => void act(async () => n.updateGoals(calculateGoals(p), p), 'Your goals are updated.')} />
+        <Text style={s.sub}>Use the save bar above the bottom menu when your daily target looks right.</Text>
       </Card>
 
       <PixelAvatarPicker seed={n.user?.id ?? n.profile.displayName} />

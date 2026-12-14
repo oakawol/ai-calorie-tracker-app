@@ -6,8 +6,8 @@ import { hapticGoalCelebration } from '../src/utils/haptics';
 import { useNutrition } from '../src/store';
 import PixelAvatar, {
   avatarSpritesForSex,
+  isAvatarSpriteId,
   isPixelSpriteId,
-  pickDefaultSprite,
   type AvatarSex,
   type PixelSpriteId,
 } from './PixelAvatar';
@@ -16,9 +16,9 @@ import { C, Card, s } from './ui';
 const STORAGE_KEY = 'reshape.pixel_sprite';
 const listeners = new Set<(id: PixelSpriteId) => void>();
 
-export function useUserPixelSprite(seed: string, preferredId?: string) {
+export function useUserPixelSprite(_seed: string, preferredId?: string) {
   const [spriteId, setSpriteId] = useState<PixelSpriteId>(() =>
-    isPixelSpriteId(preferredId) ? preferredId : pickDefaultSprite(seed),
+    isPixelSpriteId(preferredId) ? preferredId : 'male-01',
   );
 
   useEffect(() => {
@@ -30,18 +30,17 @@ export function useUserPixelSprite(seed: string, preferredId?: string) {
       void AsyncStorage.setItem(STORAGE_KEY, preferredId).catch(() => undefined);
     } else {
       void AsyncStorage.getItem(STORAGE_KEY).then(saved => {
-        if (isPixelSpriteId(saved ?? undefined)) {
+        // Older builds auto saved a random creature here. Only an avatar
+        // sprite counts as a user choice unless the profile itself chose a
+        // legacy sprite through preferredId above.
+        if (isAvatarSpriteId(saved ?? undefined)) {
           setSpriteId(saved as PixelSpriteId);
-        } else {
-          const chosen = pickDefaultSprite(seed);
-          setSpriteId(chosen);
-          listeners.forEach(item => item(chosen));
-          void AsyncStorage.setItem(STORAGE_KEY, chosen).catch(() => undefined);
+          listeners.forEach(item => item(saved as PixelSpriteId));
         }
       }).catch(() => undefined);
     }
     return () => { listeners.delete(listener); };
-  }, [preferredId, seed]);
+  }, [preferredId]);
 
   const chooseSprite = async (id: PixelSpriteId) => {
     setSpriteId(id);

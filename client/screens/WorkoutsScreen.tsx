@@ -14,7 +14,8 @@ import {
 } from '../../shared/workouts';
 import { getScannerCredentials } from '../../src/lib/scannerSettings';
 import { hapticGoalCelebration, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
-import PixelAvatar, { PIXEL_SPRITES, type PixelSpriteId } from '../PixelAvatar';
+import PixelAvatar from '../PixelAvatar';
+import { useUserPixelSprite } from '../PixelAvatarPicker';
 import { EXERCISE_LIBRARY, filterExercises, libraryExerciseById } from '../exercises/catalog';
 import ExerciseAnimation from '../exercises/ExerciseAnimation';
 import DetailedMuscleMap from '../exercises/MuscleMap';
@@ -61,11 +62,11 @@ function AvatarWorkout({ avatarId, seed, label }: { avatarId?: string; seed: str
     loop.start();
     return () => loop.stop();
   }, [bounce]);
-  const spriteId = PIXEL_SPRITES.some((item) => item.id === avatarId) ? (avatarId as PixelSpriteId) : undefined;
+  const { spriteId } = useUserPixelSprite(seed, avatarId);
   return (
     <View style={{ alignItems: 'center', gap: 8 }}>
       <Animated.View style={{ transform: [{ translateY: bounce.interpolate({ inputRange: [0, 1], outputRange: [0, -10] }) }] }}>
-        <PixelAvatar spriteId={spriteId} seed={seed} size={84} />
+        <PixelAvatar spriteId={spriteId} size={84} pose="running" selected />
       </Animated.View>
       <Animated.View style={{ transform: [{ rotate: bounce.interpolate({ inputRange: [0, 1], outputRange: ['-14deg', '14deg'] }) }] }}>
         <Dumbbell color={C.coral} size={30} />

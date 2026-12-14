@@ -9,7 +9,8 @@ import { calculateTdee, sumMacros } from '../../shared/nutrition';
 import { getBundledIndianFoods } from '../../src/services/indianFoods';
 import { getHealthStatus, readHealthSummary } from '../../src/services/healthKit';
 import { hapticGoalCelebration, hapticTabSelect } from '../../src/utils/haptics';
-import PixelAvatar, { PIXEL_SPRITES, type PixelSpriteId } from '../PixelAvatar';
+import PixelAvatar from '../PixelAvatar';
+import { useUserPixelSprite } from '../PixelAvatarPicker';
 import PrivateMealPhoto from '../PrivateMealPhoto';
 import { C, s, Page, Card, Heading, Button, Progress } from '../ui';
 
@@ -39,7 +40,7 @@ export default function WeeklyReportScreen() {
   const [feedback, setFeedback] = useState('');
   const [feedbackSaved, setFeedbackSaved] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
-  const spriteId = PIXEL_SPRITES.some((item) => item.id === n.profile.avatarId) ? (n.profile.avatarId as PixelSpriteId) : undefined;
+  const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
 
   const weekLogs = n.logs.filter((log) => days.includes(log.date));
   const loggedDays = days.filter((date) => weekLogs.some((log) => log.date === date));

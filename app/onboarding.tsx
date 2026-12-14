@@ -516,7 +516,7 @@ export default function OnboardingScreen() {
                       >
                         <Stamp active={active} />
                         <View style={{ width: 72, height: 72, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-                          <PixelAvatar spriteId={avatarId} size={64} pose={item.pose} bare interactive={false} />
+                          <PixelAvatar spriteId={avatarId} size={64} pose={item.pose} selected={active} bare interactive={false} />
                         </View>
                         <View style={{ flex: 1, gap: 4, paddingRight: 30 }}>
                           <Text style={[s.label, { fontSize: 15, color: colors.text }]}>{item.title}</Text>

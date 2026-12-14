@@ -26,7 +26,7 @@ const SEEN_KEY = 'reshape.companion.seen.v1';
 export function GlobalCompanion() {
   const pathname = usePathname();
   const n = useNutrition();
-  const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName);
+  const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
   const { width, height } = useWindowDimensions();
   const [reducedMotion, setReducedMotion] = useState(false);
   const [running, setRunning] = useState(false);
@@ -185,7 +185,7 @@ export function GlobalCompanion() {
   if (!route || !displayRoute || !n.ready) return null;
   const bubbleOnLeft = displayRoute.x > 0.5;
   const peekSide = companionPeekSide(displayRoute.x);
-  const peekTop = Math.max(76, Math.min(height - 210, displayRoute.y * height)) + 8;
+  const peekTop = Math.max(76, height - 196);
   const rotate = tilt.interpolate({ inputRange: [-0.1, 0.1], outputRange: ['-6deg', '6deg'] });
 
   return <>
@@ -193,7 +193,7 @@ export function GlobalCompanion() {
     accessibilityRole="button"
     accessibilityLabel="Bring your companion back"
     onPress={() => { void hapticTabSelect(); speak(route.category, 'explicit', `tap:${Date.now()}`); }}
-    style={{ position: 'absolute', top: peekTop, zIndex: 61, elevation: 61, width: 52, height: 64, alignItems: 'center', justifyContent: 'center', ...(peekSide === 'left' ? { left: companionPeekOffset(52) } : { right: companionPeekOffset(52) }) }}
+    style={{ position: 'absolute', top: peekTop, zIndex: 61, elevation: 61, width: 58, height: 70, borderRadius: 29, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 7, ...(peekSide === 'left' ? { left: companionPeekOffset(52) } : { right: companionPeekOffset(52) }) }}
   >
     <PixelAvatar spriteId={spriteId} seed={firstName || 'reshape buddy'} size={52} />
     <View style={{ position: 'absolute', top: 2, ...(peekSide === 'left' ? { right: 0 } : { left: 0 }), backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1.5, borderRadius: 999, paddingHorizontal: 5, paddingVertical: 1 }}>

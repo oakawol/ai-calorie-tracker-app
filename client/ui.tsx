@@ -35,7 +35,7 @@ function sharedStyles(): SharedStyles {
   if (cachedPalette === colors && cachedStyles) return cachedStyles;
   cachedPalette = colors;
   cachedStyles = {
-    page: { padding: 32, paddingTop: 34, gap: 24, paddingBottom: 190, width: '100%', maxWidth: '100%' },
+    page: { padding: 32, paddingTop: 34, gap: 24, paddingBottom: 240, width: '100%', maxWidth: '100%' },
     eyebrow: { fontSize: 10, fontWeight: '700', letterSpacing: 2, color: colors.muted },
     title: { fontSize: 34, fontWeight: '700', letterSpacing: -1.3, color: colors.text },
     sub: { color: colors.muted, fontSize: 13, lineHeight: 21, flexShrink: 1 },
@@ -74,18 +74,21 @@ export const s: SharedStyles = new Proxy({} as SharedStyles, {
   }),
 });
 
-export function Page({ children, onScrollActivity }: { children: React.ReactNode; onScrollActivity?: () => void }) {
+export function Page({ children, onScrollActivity, footer }: { children: React.ReactNode; onScrollActivity?: () => void; footer?: React.ReactNode }) {
   const { width } = useWindowDimensions();
   const { colors } = useAppTheme();
   return (
-    <ScrollView
-      style={{ backgroundColor: colors.bg }}
-      contentContainerStyle={[s.page, width < 700 && { padding: 18, paddingTop: 25, paddingBottom: 190 }]}
-      onScroll={onScrollActivity}
-      scrollEventThrottle={250}
-    >
-      {children}
-    </ScrollView>
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <ScrollView
+        style={{ backgroundColor: colors.bg }}
+        contentContainerStyle={[s.page, width < 700 && { padding: 18, paddingTop: 25, paddingBottom: footer ? 310 : 240 }]}
+        onScroll={onScrollActivity}
+        scrollEventThrottle={250}
+      >
+        {children}
+      </ScrollView>
+      {footer}
+    </View>
   );
 }
 

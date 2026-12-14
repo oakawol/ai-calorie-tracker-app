@@ -1,5 +1,5 @@
 import React from 'react';
-import { Image } from 'react-native';
+import { Image, View } from 'react-native';
 import { useAppTheme, type ThemeId } from '../src/theme/ThemeContext';
 
 const LOGOS: Record<ThemeId, number> = {
@@ -15,12 +15,25 @@ export function themeLogoSource(mode: ThemeId): number {
 
 export default function ThemeLogo({ size = 56, mode }: { size?: number; mode?: ThemeId }) {
   const theme = useAppTheme();
+  const radius = Math.max(6, size * 0.18);
   return (
-    <Image
-      source={themeLogoSource(mode ?? theme.mode)}
-      accessibilityLabel="Oakawol wooden board apple logo"
-      style={{ width: size, height: size, borderRadius: Math.max(6, size * 0.16) }}
-      resizeMode="cover"
-    />
+    <View
+      style={{
+        width: size,
+        height: size,
+        borderRadius: radius,
+        overflow: 'hidden',
+        backgroundColor: '#6C4424',
+        borderWidth: Math.max(1, size * 0.025),
+        borderColor: '#3A2412',
+      }}
+    >
+      <Image
+        source={themeLogoSource(mode ?? theme.mode)}
+        accessibilityLabel="Oakawol wooden board apple logo"
+        style={{ width: '100%', height: '100%' }}
+        resizeMode="cover"
+      />
+    </View>
   );
 }

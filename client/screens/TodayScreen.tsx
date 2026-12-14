@@ -10,7 +10,7 @@ import BalanceBoard, { ScoreRing } from '../BalanceBoard';
 import FloatingAdd from '../FloatingAdd';
 import HydrationCard, { waterTotalMl } from '../HydrationCard';
 import { LowChips, microSummary } from '../MicronutrientsCard';
-import PixelAvatar, { PIXEL_SPRITES, type PixelSpriteId } from '../PixelAvatar';
+import PixelAvatar from '../PixelAvatar';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 import PixelGardenCard from '../PixelGardenCard';
 import ThemeLogo from '../ThemeLogo';
@@ -85,8 +85,7 @@ export default function TodayScreen() {
   const [routineInput, setRoutineInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const { spriteId } = useUserPixelSprite(owner ?? n.profile.displayName);
-  const avatarId = (PIXEL_SPRITES.some(p => p.id === n.profile.avatarId) ? n.profile.avatarId : spriteId) as PixelSpriteId;
+  const { spriteId: avatarId } = useUserPixelSprite(owner ?? n.profile.displayName, n.profile.avatarId);
 
   useFocusEffect(useCallback(() => {
     void n.healthSyncMessage;

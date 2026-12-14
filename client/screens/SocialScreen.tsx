@@ -5,7 +5,8 @@ import { useNutrition } from '../../src/store';
 import { localDate } from '../../shared/dates';
 import { sumMacros } from '../../shared/nutrition';
 import { hapticGoalCelebration, hapticTabSelect } from '../../src/utils/haptics';
-import PixelAvatar, { PIXEL_SPRITES, type PixelSpriteId } from '../PixelAvatar';
+import PixelAvatar from '../PixelAvatar';
+import { useUserPixelSprite } from '../PixelAvatarPicker';
 import { C, Card, Heading, Page, Button, s } from '../ui';
 
 export default function SocialScreen() {
@@ -19,7 +20,7 @@ export default function SocialScreen() {
   const todayWater = n.waterLogs.filter((log) => log.date === today).reduce((sum, log) => sum + log.amountMl, 0);
   const proteinGoal = n.profile.proteinGoalG ?? n.goals.protein;
   const waterGoal = n.profile.waterGoalMl ?? n.goals.waterMl ?? 2500;
-  const spriteId = PIXEL_SPRITES.some((item) => item.id === n.profile.avatarId) ? (n.profile.avatarId as PixelSpriteId) : undefined;
+  const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
 
   const shareable = useMemo(() => {
     const items: { title: string; value: string; detail: string }[] = [];
