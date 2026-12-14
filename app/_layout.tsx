@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { Animated, Easing, View, useWindowDimensions } from 'react-native';
+import { Animated, Easing, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NutritionProvider } from '../src/store';
@@ -188,6 +188,81 @@ function SplashOverlay() {
   );
 }
 
+/**
+ * Trial remote update proof. Shows a big HELLO board on launch so oakawol
+ * can see the OTA landed. Tap anywhere to dismiss. Remove by next OTA
+ * after he confirms.
+ */
+function TrialHelloOverlay() {
+  const { colors } = useAppTheme();
+  const [visible, setVisible] = useState(false);
+  const pop = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setVisible(true);
+      void hapticGoalCelebration();
+      Animated.spring(pop, { toValue: 1, damping: 10, stiffness: 110, mass: 0.9, useNativeDriver: true }).start();
+    }, 1800);
+    return () => clearTimeout(timer);
+  }, [pop]);
+
+  if (!visible) return null;
+
+  return (
+    <Pressable
+      accessibilityLabel="HELLO. Tap to dismiss."
+      onPress={() => setVisible(false)}
+      style={{
+        position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 1000, elevation: 1000,
+        alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24,
+        backgroundColor: 'rgba(12, 8, 24, 0.55)',
+      }}
+    >
+      <Animated.View
+        style={{
+          width: '100%', maxWidth: 430, alignItems: 'center', paddingVertical: 42, paddingHorizontal: 22,
+          borderRadius: 22, borderWidth: 5, borderColor: '#5B3A1E', backgroundColor: '#8A5A2B',
+          shadowColor: '#000000', shadowOffset: { width: 0, height: 12 }, shadowOpacity: 0.4, shadowRadius: 22, elevation: 14,
+          opacity: pop,
+          transform: [
+            { scale: pop.interpolate({ inputRange: [0, 1], outputRange: [0.72, 1] }) },
+            { translateY: pop.interpolate({ inputRange: [0, 1], outputRange: [42, 0] }) },
+          ],
+        }}
+      >
+        {[0, 1, 2].map(row => (
+          <View
+            key={row}
+            pointerEvents="none"
+            style={{ position: 'absolute', left: 14, right: 14, top: 58 + row * 72, height: 3, borderRadius: 2, backgroundColor: 'rgba(60, 36, 16, 0.45)' }}
+          />
+        ))}
+        <ThemeLogo size={92} />
+        <Text
+          style={{
+            marginTop: 16, color: '#FFF3D6', fontSize: 82, lineHeight: 90, fontWeight: '900', letterSpacing: 2, textAlign: 'center',
+            textShadowColor: 'rgba(60, 36, 16, 0.9)', textShadowOffset: { width: 0, height: 4 }, textShadowRadius: 0,
+          }}
+        >
+          HELLO
+        </Text>
+        <Text style={{ marginTop: 8, color: colors.yellow, fontSize: 17, lineHeight: 23, fontWeight: '800', textAlign: 'center' }}>
+          Remote update pahunch gaya bhai
+        </Text>
+        <View
+          style={{
+            marginTop: 24, paddingVertical: 10, paddingHorizontal: 22, borderRadius: 999,
+            borderWidth: 3, borderColor: '#5B3A1E', backgroundColor: '#FFF3D6',
+          }}
+        >
+          <Text style={{ color: '#5B3A1E', fontSize: 15, fontWeight: '900' }}>Tap karke band karo</Text>
+        </View>
+      </Animated.View>
+    </Pressable>
+  );
+}
+
 function RootNavigator() {
   const { isDark, colors } = useAppTheme();
   return (
@@ -196,6 +271,7 @@ function RootNavigator() {
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg }, animation: 'fade' }} />
       <GlobalCompanion />
       <SplashOverlay />
+      <TrialHelloOverlay />
     </>
   );
 }
