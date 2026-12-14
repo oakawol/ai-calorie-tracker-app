@@ -3,7 +3,6 @@ import { Pressable, Switch, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
 import { CalendarRange, ChevronRight, Settings as SettingsIcon, TriangleAlert } from 'lucide-react-native';
 import NativeIntegrationsCard from '../NativeIntegrationsCard';
-import AppIconPicker from '../AppIconPicker';
 import PixelAvatar from '../PixelAvatar';
 import PixelAvatarPicker, { useUserPixelSprite } from '../PixelAvatarPicker';
 import { IntelligenceSettings } from '../IntelligenceSettings';
@@ -298,7 +297,6 @@ export default function ProfileScreen() {
       <PixelAvatarPicker seed={n.user?.id ?? n.profile.displayName} />
       <IntelligenceSettings />
       <NativeIntegrationsCard />
-      <AppIconPicker />
 
       <Card>
         <Text style={[s.label, { color: colors.text }]}>Appearance</Text>
