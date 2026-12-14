@@ -1,7 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { View } from 'react-native';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, Animated, Easing, View, useWindowDimensions } from 'react-native';
+import { nextThemeWaveAnimation, themeWaveDelay, themeWaveLineIsVertical, type ThemeWaveAnimation } from '../../shared/themeWave';
 
 export type ThemeId = 'stardew_dark' | 'pure_dark' | 'light' | 'matcha_forest';
 
@@ -165,6 +166,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [syncTheme] = useState<ThemeId | null>(() => readSyncTheme());
   const [mode, setModeState] = useState<ThemeId>(syncTheme ?? 'stardew_dark');
   const [themeReady, setThemeReady] = useState(syncTheme !== null);
+  const [wave, setWave] = useState<{ id: number; from: AppPalette; accent: string; animation: ThemeWaveAnimation } | null>(null);
+  const waveProgress = useRef(new Animated.Value(0)).current;
+  const lastWave = useRef<ThemeWaveAnimation | null>(null);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
 
   useEffect(() => {
     void AsyncStorage.getItem(STORAGE_KEY).then((saved) => {
@@ -177,6 +183,21 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const setMode = async (next: ThemeId) => {
     const option = THEME_OPTIONS.find((t) => t.id === next) ?? THEME_OPTIONS[0]!;
+    if (next !== modeRef.current) {
+      const from = (THEME_OPTIONS.find((t) => t.id === modeRef.current) ?? THEME_OPTIONS[0]!).colors;
+      const animation = nextThemeWaveAnimation(lastWave.current);
+      lastWave.current = animation;
+      waveProgress.stopAnimation();
+      waveProgress.setValue(0);
+      setWave({ id: Date.now(), from, accent: option.colors.coral, animation });
+      const reduced = await AccessibilityInfo.isReduceMotionEnabled().catch(() => false);
+      Animated.timing(waveProgress, {
+        toValue: 1,
+        duration: reduced ? 220 : 980,
+        easing: Easing.inOut(Easing.cubic),
+        useNativeDriver: true,
+      }).start(({ finished }) => { if (finished) setWave(null); });
+    }
     setCurrentPalette(option.colors);
     setModeState(next);
     writeSyncTheme(next);
@@ -199,7 +220,60 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       value={{ mode, isDark: current.isDark, colors: current.colors, setMode, toggleMode }}
     >
       {children}
+      {wave ? <ThemeWaveOverlay key={wave.id} wave={wave} progress={waveProgress} /> : null}
     </ThemeContext.Provider>
+  );
+}
+
+const WAVE_ROWS = 8;
+const WAVE_COLS = 5;
+
+function ThemeWaveOverlay({ wave, progress }: {
+  wave: { from: AppPalette; accent: string; animation: ThemeWaveAnimation };
+  progress: Animated.Value;
+}) {
+  const { width, height } = useWindowDimensions();
+  const vertical = themeWaveLineIsVertical(wave.animation);
+  const cells = [];
+  for (let row = 0; row < WAVE_ROWS; row += 1) {
+    for (let col = 0; col < WAVE_COLS; col += 1) {
+      const delay = themeWaveDelay(wave.animation, row, col, WAVE_ROWS, WAVE_COLS);
+      cells.push(
+        <Animated.View
+          key={`${row}-${col}`}
+          style={{
+            position: 'absolute',
+            left: (col * width) / WAVE_COLS,
+            top: (row * height) / WAVE_ROWS,
+            width: width / WAVE_COLS + 1,
+            height: height / WAVE_ROWS + 1,
+            backgroundColor: wave.from.bg,
+            opacity: progress.interpolate({ inputRange: [delay, delay + 0.24], outputRange: [1, 0], extrapolate: 'clamp' }),
+            transform: [
+              { scale: progress.interpolate({ inputRange: [delay, delay + 0.24], outputRange: [1, 0.96], extrapolate: 'clamp' }) },
+            ],
+          }}
+        />,
+      );
+    }
+  }
+  return (
+    <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 999, elevation: 999 }}>
+      {cells}
+      <Animated.View
+        style={{
+          position: 'absolute',
+          backgroundColor: wave.accent,
+          shadowColor: wave.accent,
+          shadowOpacity: 0.9,
+          shadowRadius: 14,
+          opacity: progress.interpolate({ inputRange: [0, 0.08, 0.82, 1], outputRange: [0, 1, 1, 0] }),
+          ...(vertical
+            ? { top: 0, bottom: 0, width: 3, transform: [{ translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [wave.animation === 'left-right' ? 0 : width, wave.animation === 'left-right' ? width : 0] }) }] }
+            : { left: 0, right: 0, height: 3, transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [wave.animation === 'bottom-up' || wave.animation === 'edges-in' ? height : 0, wave.animation === 'bottom-up' || wave.animation === 'edges-in' ? 0 : height] }) }] }),
+        }}
+      />
+    </View>
   );
 }
 

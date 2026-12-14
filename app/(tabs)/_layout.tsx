@@ -18,7 +18,7 @@ const TABS = [
 ] as const;
 export default function TabLayout() {
   const { width } = useWindowDimensions(); const desktop = width >= 900;
-  const insets = useSafeAreaInsets(); const pathname = usePathname(); const n = useNutrition(); const { colors, mode } = useAppTheme();
+  const insets = useSafeAreaInsets(); const pathname = usePathname(); const n = useNutrition(); const { colors } = useAppTheme();
   const cleanPath = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
   const activeIndex = Math.max(0, TABS.findIndex(tab => tab.path === cleanPath));
   const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
@@ -106,7 +106,7 @@ export default function TabLayout() {
       </Animated.View>
       {n.error && <View style={{ backgroundColor: colors.cardInner, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}><Text style={{ flex: 1, color: colors.danger, fontSize: 12 }}>{n.error}</Text><Pressable accessibilityLabel="Dismiss error" onPress={n.dismissError}><X size={17} color={colors.danger} /></Pressable></View>}
       <View style={{ flex: 1, width: '100%', maxWidth: 1320, alignSelf: 'center', minHeight: 0 }}>
-        {n.ready ? <Slot key={mode} /> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 15 }}><ActivityIndicator color={colors.coral} /><Text style={{ color: colors.muted, fontSize: 13 }}>Getting your diary ready…</Text></View>}
+        {n.ready ? <Slot /> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 15 }}><ActivityIndicator color={colors.coral} /><Text style={{ color: colors.muted, fontSize: 13 }}>Getting your diary ready…</Text></View>}
       </View>
       {!desktop && <View pointerEvents="none" style={{ position: 'absolute', left: 16, right: 16, bottom: Math.max(12, insets.bottom), height: 72, zIndex: 30 }}>
         {Array.from({ length: 30 }, (_, i) => {

@@ -1,3 +1,4 @@
+import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, Modal, Pressable, Text, View } from 'react-native';
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
@@ -15,6 +16,7 @@ import PixelGardenCard from '../PixelGardenCard';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
 
 export default function ProgressScreen() {
+  useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutrition();
   const today = localDate();
   const [range, setRange] = useState(30);

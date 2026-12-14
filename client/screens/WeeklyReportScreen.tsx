@@ -1,3 +1,4 @@
+import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, Share, Text, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -30,6 +31,7 @@ const MICRO_TARGETS = [
 ] as const;
 
 export default function WeeklyReportScreen() {
+  useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutrition();
   const today = localDate();
   const days = useMemo(() => weekDates(today), [today]);

@@ -1,3 +1,4 @@
+import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
@@ -74,6 +75,7 @@ function trimNumber(value: number): string {
 }
 
 export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
+  useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutrition();
   const today = localDate();
   const owner = n.user?.id;

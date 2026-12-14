@@ -1,3 +1,4 @@
+import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Modal, PanResponder, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
@@ -106,6 +107,7 @@ type AddMode = 'Photo' | 'Voice' | 'Search' | 'Barcode' | 'QuickAdd';
 type Unit = 'serving' | 'gram' | 'piece' | 'katori';
 
 export default function LogScreen() {
+  useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutrition();
   const params = useLocalSearchParams<{ meal?: string; mode?: string; t?: string }>();
   const today = localDate();

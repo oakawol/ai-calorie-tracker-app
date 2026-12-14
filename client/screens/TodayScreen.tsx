@@ -1,3 +1,4 @@
+import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useMemo, useState } from 'react';
 import { Modal, Pressable, Text, TextInput, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
@@ -117,6 +118,7 @@ function StepsPremiumCard({ steps, goal, burnKcal, distanceKm, spriteId, onPress
 }
 
 export default function TodayScreen() {
+  useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutrition();
   const today = localDate();
   const owner = n.user?.id;
