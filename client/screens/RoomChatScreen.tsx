@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator, Alert, FlatList, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
-import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
+import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import { ArrowLeft, Camera, Check, CheckCheck, Image as ImageIcon, Mic, MoreVertical, Paperclip, Pause, Play, Video, Plus, Search, Send, Smile, Trash2, Users, X } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
@@ -14,6 +14,8 @@ import {
 } from '../../src/lib/roomChat';
 import { audioUriToPayload } from '../../src/services/voiceMealLogger';
 import { registerChatNotifications, setActiveChatRoom } from '../../src/services/chatNotifications';
+import { chatComposerBottomMargin, chatKeyboardBehavior } from '../../shared/chatKeyboard';
+import { hapticButtonPress, hapticTabSelect } from '../../src/utils/haptics';
 import PixelAvatar from '../PixelAvatar';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 
@@ -60,38 +62,82 @@ function durationLabel(ms: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
+type VoicePlayerHandle = {
+  play: () => void;
+  pause: () => void;
+  remove?: () => void;
+  playbackRate?: number;
+  addListener?: (event: string, cb: (status: { playing?: boolean; currentTime?: number; duration?: number; didJustFinish?: boolean }) => void) => { remove: () => void };
+};
+
 function VoiceBubble({ roomId, message, own, colors }: { roomId: string; message: RoomMessage; own: boolean; colors: ReturnType<typeof useAppTheme>['colors'] }) {
-  const [uri, setUri] = useState<string | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [progress, setProgress] = useState(0);
   const [speed, setSpeed] = useState(1);
   const [error, setError] = useState('');
-  const player = useAudioPlayer(uri ? { uri } : null, { updateInterval: 200 });
-  const status = useAudioPlayerStatus(player);
+  const playerRef = useRef<VoicePlayerHandle | null>(null);
+  const subRef = useRef<{ remove: () => void } | null>(null);
   const bars = useMemo(() => Array.from({ length: 24 }, (_, i) => 6 + ((message.id.charCodeAt(i % message.id.length) * (i + 3)) % 16)), [message.id]);
+
+  const cleanup = useCallback(() => {
+    try { subRef.current?.remove(); } catch { /* ignore */ }
+    subRef.current = null;
+    try { playerRef.current?.pause(); } catch { /* ignore */ }
+    try { playerRef.current?.remove?.(); } catch { /* ignore */ }
+    playerRef.current = null;
+    setPlaying(false);
+  }, []);
+  useEffect(() => cleanup, [cleanup]);
+
   const toggle = async () => {
     try {
-      if (!uri) { setUri(await roomVoiceFileUri(roomId, message)); return; }
-      if (status.playing) player.pause();
-      else { player.playbackRate = speed; player.play(); }
-    } catch { setError('Voice note play nahi hua.'); }
+      setError('');
+      if (playerRef.current) {
+        if (playing) { playerRef.current.pause(); setPlaying(false); }
+        else { playerRef.current.play(); setPlaying(true); }
+        return;
+      }
+      const audio = await import('expo-audio').catch(() => null);
+      if (!audio || typeof audio.createAudioPlayer !== 'function') {
+        setError('Voice sunne ke liye naya app update chahiye 🐣');
+        return;
+      }
+      try { await audio.setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }); } catch { /* keep going */ }
+      const uri = await roomVoiceFileUri(roomId, message);
+      const player = audio.createAudioPlayer({ uri }, { updateInterval: 200 });
+      playerRef.current = player as unknown as VoicePlayerHandle;
+      try { if (playerRef.current) playerRef.current.playbackRate = speed; } catch { /* speed optional */ }
+      try {
+        subRef.current = playerRef.current?.addListener?.('playbackStatusUpdate', status => {
+          if (status.duration && status.duration > 0) setProgress(Math.min(1, (status.currentTime ?? 0) / status.duration));
+          if (status.didJustFinish) { setProgress(0); cleanup(); }
+          else if (typeof status.playing === 'boolean') setPlaying(status.playing);
+        }) ?? null;
+      } catch { /* progress optional */ }
+      player.play();
+      setPlaying(true);
+    } catch {
+      cleanup();
+      setError('Voice note play nahi hua 🐣 Dobara tap karo.');
+    }
   };
-  useEffect(() => {
-    if (uri && !status.playing && status.currentTime === 0) { player.playbackRate = speed; player.play(); }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [uri]);
-  const progress = status.duration > 0 ? status.currentTime / status.duration : 0;
   return (
     <View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <Pressable accessibilityLabel={status.playing ? 'Pause voice note' : 'Play voice note'} onPress={() => void toggle()}
+        <Pressable accessibilityLabel={playing ? 'Pause voice note' : 'Play voice note'} onPress={() => void toggle()}
           style={[styles.voicePlay, { backgroundColor: own ? colors.green : colors.coral }]}>
-          {status.playing ? <Pause size={16} color="#15100F" /> : <Play size={16} color="#15100F" />}
+          {playing ? <Pause size={16} color="#15100F" /> : <Play size={16} color="#15100F" />}
         </Pressable>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, flex: 1 }}>
           {bars.map((height, i) => (
             <View key={i} style={{ width: 3, height, borderRadius: 2, backgroundColor: i / bars.length <= progress ? colors.coral : `${colors.muted}88` }} />
           ))}
         </View>
-        <Pressable accessibilityLabel="Voice speed" onPress={() => { const next = speed === 1 ? 1.5 : speed === 1.5 ? 2 : 1; setSpeed(next); player.playbackRate = next; }}
+        <Pressable accessibilityLabel="Voice speed" onPress={() => {
+          const next = speed === 1 ? 1.5 : speed === 1.5 ? 2 : 1;
+          setSpeed(next);
+          try { if (playerRef.current) playerRef.current.playbackRate = next; } catch { /* speed optional */ }
+        }}
           style={[styles.speedChip, { borderColor: colors.line }]}>
           <Text style={{ color: colors.text, fontSize: 11, fontWeight: '700' }}>{speed}x</Text>
         </Pressable>
@@ -174,6 +220,17 @@ function VideoBubble({ roomId, message, colors }: { roomId: string; message: Roo
   );
 }
 
+
+function SheetModal({ visible, onClose, children }: { visible: boolean; onClose: () => void; children: React.ReactNode }) {
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <KeyboardAvoidingView style={styles.modalWrap} behavior={chatKeyboardBehavior(Platform.OS)}>
+        {children}
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
 export default function RoomChatScreen() {
   const n = useNutrition();
   const { colors } = useAppTheme();
@@ -213,6 +270,13 @@ export default function RoomChatScreen() {
   const recorderState = useAudioRecorderState(recorder, 200);
   const [recording, setRecording] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+
+  useEffect(() => {
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setKeyboardOpen(true));
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardOpen(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
   const recordStartRef = useRef(0);
 
   const activeRoom = rooms.find(room => room.id === activeRoomId) ?? null;
@@ -368,25 +432,38 @@ export default function RoomChatScreen() {
   const startRecording = () => act(async () => {
     const permission = await AudioModule.requestRecordingPermissionsAsync();
     if (!permission.granted) throw new Error('Microphone permission nahi mili.');
-    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-    await recorder.prepareToRecordAsync();
-    recorder.recordForDuration(120);
+    try {
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await recorder.prepareToRecordAsync();
+      recorder.recordForDuration(120);
+    } catch {
+      await setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
+      throw new Error('Recording shuru nahi hui 🐣 Dobara try karo.');
+    }
     recordStartRef.current = Date.now();
     setRecording(true);
   });
 
   const finishRecording = (send: boolean) => act(async () => {
     const durationMs = Date.now() - recordStartRef.current;
-    if (recorder.isRecording) await recorder.stop();
-    await setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
-    setRecording(false);
-    if (!send || !activeRoom || !recorder.uri) return;
-    if (durationMs < 700) throw new Error('Voice note bahut chhota hai.');
-    const payload = await audioUriToPayload(recorder.uri);
+    let uri: string | null = null;
+    try {
+      try { if (recorder.isRecording) await recorder.stop(); } catch { /* stop errors must not crash */ }
+      uri = recorder.uri;
+    } finally {
+      setRecording(false);
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+    }
+    if (!send) return;
+    if (!activeRoom) throw new Error('Room band ho gaya 🐣');
+    if (!uri) throw new Error('Voice note record nahi hua 🐣 Dobara try karo.');
+    if (durationMs < 700) throw new Error('Voice note bahut chhota hai 🐣');
+    const payload = await audioUriToPayload(uri).catch(() => { throw new Error('Voice note padh nahi paya 🐣 Dobara record karo.'); });
+    if (!payload.audioBase64 || payload.audioBase64.length > 2.8 * 1024 * 1024) throw new Error('Voice note bahut bada hai 🐣 Chhota record karo.');
     const message = await sendRoomMessage(activeRoom.id, {
       kind: 'voice', mimeType: payload.mimeType, dataBase64: payload.audioBase64,
       durationMs, replyTo: replyTo?.id,
-    });
+    }).catch(() => { throw new Error('Voice note gaya nahi 🐣 Net check karke dobara bhejo.'); });
     setMessages(current => [...current, message]);
     setReplyTo(null);
     void refreshRooms().catch(() => undefined);
@@ -431,12 +508,15 @@ export default function RoomChatScreen() {
   if (!activeRoom) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          {Array.from({ length: 26 }, (_, i) => (
+            <View key={i} style={{ position: 'absolute', left: `${(i * 41) % 100}%`, top: `${(i * 59) % 100}%`, width: i % 5 === 0 ? 4 : 2.5, height: i % 5 === 0 ? 4 : 2.5, borderRadius: 2, backgroundColor: '#E8B45A', opacity: 0.35 }} />
+          ))}
+        </View>
         <View style={styles.listHeader}>
           <View style={{ flex: 1 }}>
             <Text style={[styles.bigTitle, { color: colors.text }]}>Chat</Text>
-            <Text style={{ color: live ? colors.green : colors.muted, fontSize: 12 }}>
-              {live ? '● Live connected' : '○ Connecting…'}
-            </Text>
+            {!live && <Text style={{ color: colors.muted, fontSize: 12 }}>Connecting… 🐣</Text>}
           </View>
           <Pressable accessibilityLabel="Join room with invite code" onPress={() => setShowJoin(true)} style={[styles.headerButton, { backgroundColor: colors.cardInner, borderColor: colors.line }]}>
             <Text style={{ color: colors.text, fontWeight: '700', fontSize: 13 }}>Join</Text>
@@ -458,8 +538,10 @@ export default function RoomChatScreen() {
           keyExtractor={room => room.id}
           contentContainerStyle={{ paddingBottom: 110 }}
           ListEmptyComponent={!loading ? (
-            <View style={styles.center}>
-              <Users size={40} color={colors.coral} />
+            <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: '#C98A4B66' }]}>
+              <View style={[styles.emptyIcon, { backgroundColor: '#F3E2BC', borderColor: '#C98A4B' }]}>
+                <Users size={34} color={colors.coral} />
+              </View>
               <Text style={{ color: colors.text, fontWeight: '700', fontSize: 17 }}>Abhi koi room nahi hai</Text>
               <Text style={{ color: colors.muted, textAlign: 'center', lineHeight: 21 }}>
                 Upar Room dabakar pehla room banao, invite code doston ko bhejo, ya Join se code daal kar dost ke room me aao.
@@ -470,8 +552,8 @@ export default function RoomChatScreen() {
             const other = room.members.find(member => member.userId !== me);
             return (
               <Pressable accessibilityLabel={`Open room ${room.name}`} onPress={() => void openRoom(room)}
-                style={[styles.roomRow, { borderBottomColor: colors.line }]}>
-                <View style={[styles.roomAvatar, { backgroundColor: colors.cardInner, borderColor: colors.line }]}>
+                style={[styles.roomRow, { backgroundColor: colors.card, borderColor: colors.line }]}>
+                <View style={[styles.roomAvatar, { backgroundColor: '#F3E2BC', borderColor: '#C98A4B' }]}>
                   <PixelAvatar spriteId={other?.avatarId ?? spriteId} size={44} />
                   {room.members.some(member => member.online && member.userId !== me) && <View style={[styles.onlineDot, { backgroundColor: colors.green, borderColor: colors.bg }]} />}
                 </View>
@@ -495,8 +577,7 @@ export default function RoomChatScreen() {
             );
           }}
         />
-        <Modal visible={showCreate} transparent animationType="slide" onRequestClose={() => setShowCreate(false)}>
-          <View style={styles.modalWrap}>
+        <SheetModal visible={showCreate} onClose={() => setShowCreate(false)}>
             <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
               <Text style={[styles.sheetTitle, { color: colors.text }]}>Naya room banao</Text>
               <TextInput accessibilityLabel="Room name" value={newRoomName} onChangeText={setNewRoomName} placeholder="Room ka naam, jaise Gym Dost"
@@ -511,10 +592,8 @@ export default function RoomChatScreen() {
               </Pressable>
               <Pressable onPress={() => setShowCreate(false)} style={styles.ghostButton}><Text style={{ color: colors.muted }}>Band karo</Text></Pressable>
             </View>
-          </View>
-        </Modal>
-        <Modal visible={showJoin} transparent animationType="slide" onRequestClose={() => setShowJoin(false)}>
-          <View style={styles.modalWrap}>
+        </SheetModal>
+        <SheetModal visible={showJoin} onClose={() => setShowJoin(false)}>
             <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
               <Text style={[styles.sheetTitle, { color: colors.text }]}>Invite code se join karo</Text>
               <TextInput accessibilityLabel="Invite code" value={joinCode} onChangeText={value => setJoinCode(value.toUpperCase())} placeholder="ABC123"
@@ -529,15 +608,14 @@ export default function RoomChatScreen() {
               </Pressable>
               <Pressable onPress={() => setShowJoin(false)} style={styles.ghostButton}><Text style={{ color: colors.muted }}>Band karo</Text></Pressable>
             </View>
-          </View>
-        </Modal>
+        </SheetModal>
       </View>
     );
   }
 
   let lastDay = '';
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: preset.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: preset.bg }} behavior={chatKeyboardBehavior(Platform.OS)}>
       {wallpaper.kind === 'photo' && <Image source={{ uri: wallpaper.uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
       {wallpaper.kind === 'photo' && <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(10,6,14,0.45)' }]} />}
       {wallpaper.kind === 'preset' && (
@@ -606,7 +684,7 @@ export default function RoomChatScreen() {
                   accessibilityLabel="Message options"
                   onLongPress={() => setActionFor(message)}
                   style={[styles.bubble, own
-                    ? { backgroundColor: '#1F4D3A', borderBottomRightRadius: 4 }
+                    ? { backgroundColor: '#245C43', borderBottomRightRadius: 5, borderColor: '#C98A4B55', borderWidth: 1 }
                     : { backgroundColor: colors.card, borderBottomLeftRadius: 4, borderColor: colors.line, borderWidth: 1 }]}>
                   {!own && <Text style={{ color: colors.coral, fontSize: 12, fontWeight: '800', marginBottom: 2 }}>{message.senderName}</Text>}
                   {message.replyTo && (
@@ -685,7 +763,7 @@ export default function RoomChatScreen() {
         </View>
       )}
       {recording ? (
-        <View style={[styles.composer, { backgroundColor: colors.card, borderColor: colors.line }]}>
+        <View style={[styles.composer, { backgroundColor: colors.card, borderColor: colors.line, marginBottom: chatComposerBottomMargin(keyboardOpen) }]}>
           <Pressable accessibilityLabel="Cancel voice note" onPress={() => void finishRecording(false)} style={[styles.roundButton, { backgroundColor: colors.danger }]}>
             <Trash2 size={19} color="#fff" />
           </Pressable>
@@ -694,12 +772,12 @@ export default function RoomChatScreen() {
             <Text style={{ color: colors.text, fontWeight: '700' }}>{durationLabel(recorderState.durationMillis)}</Text>
             <Text style={{ color: colors.muted, fontSize: 12 }}>Recording…</Text>
           </View>
-          <Pressable accessibilityLabel="Send voice note" disabled={busy} onPress={() => void finishRecording(true)} style={[styles.roundButton, { backgroundColor: colors.green }]}>
+          <Pressable accessibilityLabel="Send voice note" disabled={busy} onPress={() => { void hapticButtonPress(); void finishRecording(true); }} style={[styles.roundButton, { backgroundColor: colors.green }]}>
             <Send size={19} color="#10231A" />
           </Pressable>
         </View>
       ) : (
-        <View style={[styles.composer, { backgroundColor: colors.card, borderColor: colors.line }]}>
+        <View style={[styles.composer, { backgroundColor: colors.card, borderColor: colors.line, marginBottom: chatComposerBottomMargin(keyboardOpen) }]}>
           <Pressable accessibilityLabel="Emoji" onPress={() => setShowEmoji(current => !current)} style={styles.iconButton}>
             <Smile size={23} color={colors.muted} />
           </Pressable>
@@ -727,7 +805,7 @@ export default function RoomChatScreen() {
             </Pressable>
           )}
           {draft.trim() ? (
-            <Pressable accessibilityLabel="Send message" disabled={busy} onPress={() => void sendText()} style={[styles.roundButton, { backgroundColor: colors.green }]}>
+            <Pressable accessibilityLabel="Send message" disabled={busy} onPress={() => { void hapticButtonPress(); void sendText(); }} style={[styles.roundButton, { backgroundColor: colors.green }]}>
               <Send size={19} color="#10231A" />
             </Pressable>
           ) : (
@@ -737,8 +815,7 @@ export default function RoomChatScreen() {
           )}
         </View>
       )}
-      <Modal visible={showAttach} transparent animationType="slide" onRequestClose={() => setShowAttach(false)}>
-        <View style={styles.modalWrap}>
+      <SheetModal visible={showAttach} onClose={() => setShowAttach(false)}>
           <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
             <Text style={[styles.sheetTitle, { color: colors.text }]}>Photo ya video bhejo</Text>
             <Text style={{ color: colors.muted, fontSize: 13 }}>Caption chahiye to pehle message box me likh lo, photo ke saath jayega.</Text>
@@ -756,20 +833,18 @@ export default function RoomChatScreen() {
             </Pressable>
             <Pressable onPress={() => setShowAttach(false)} style={styles.ghostButton}><Text style={{ color: colors.muted }}>Band karo</Text></Pressable>
           </View>
-        </View>
-      </Modal>
-      <Modal visible={!!actionFor} transparent animationType="slide" onRequestClose={() => setActionFor(null)}>
-        <View style={styles.modalWrap}>
+      </SheetModal>
+      <SheetModal visible={!!actionFor} onClose={() => setActionFor(null)}>
           <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-around' }}>
               {REACTIONS.map(emoji => (
-                <Pressable key={emoji} accessibilityLabel={`React ${emoji}`} onPress={() => void act(async () => {
+                <Pressable key={emoji} accessibilityLabel={`React ${emoji}`} onPress={() => { void hapticTabSelect(); void act(async () => {
                   if (!actionFor) return;
                   const mine = actionFor.reactions.find(r => r.userId === me)?.emoji === emoji;
                   const updated = await reactToMessage(activeRoom.id, actionFor.id, mine ? '' : emoji);
                   setMessages(current => current.map(item => item.id === updated.id ? updated : item));
                   setActionFor(null);
-                })} style={styles.emojiButton}><Text style={{ fontSize: 26 }}>{emoji}</Text></Pressable>
+                }); }} style={styles.emojiButton}><Text style={{ fontSize: 26 }}>{emoji}</Text></Pressable>
               ))}
             </View>
             <Pressable onPress={() => { setReplyTo(actionFor); setEditing(null); setActionFor(null); }} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
@@ -792,10 +867,8 @@ export default function RoomChatScreen() {
             )}
             <Pressable onPress={() => setActionFor(null)} style={styles.ghostButton}><Text style={{ color: colors.muted }}>Band karo</Text></Pressable>
           </View>
-        </View>
-      </Modal>
-      <Modal visible={showMembers} transparent animationType="slide" onRequestClose={() => setShowMembers(false)}>
-        <View style={styles.modalWrap}>
+      </SheetModal>
+      <SheetModal visible={showMembers} onClose={() => setShowMembers(false)}>
           <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
             <Text style={[styles.sheetTitle, { color: colors.text }]}>{activeRoom.name}</Text>
             <Text style={{ color: colors.muted, fontSize: 13 }}>Invite code doston ko bhejo:</Text>
@@ -826,10 +899,8 @@ export default function RoomChatScreen() {
             </Pressable>
             <Pressable onPress={() => setShowMembers(false)} style={styles.ghostButton}><Text style={{ color: colors.muted }}>Band karo</Text></Pressable>
           </View>
-        </View>
-      </Modal>
-      <Modal visible={showWallpaper} transparent animationType="slide" onRequestClose={() => setShowWallpaper(false)}>
-        <View style={styles.modalWrap}>
+      </SheetModal>
+      <SheetModal visible={showWallpaper} onClose={() => setShowWallpaper(false)}>
           <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
             <Text style={[styles.sheetTitle, { color: colors.text }]}>Chat background</Text>
             <Text style={{ color: colors.muted, fontSize: 13 }}>Background sirf tumhare phone par save hoga.</Text>
@@ -848,8 +919,7 @@ export default function RoomChatScreen() {
             </View>
             <Pressable onPress={() => setShowWallpaper(false)} style={styles.ghostButton}><Text style={{ color: colors.muted }}>Band karo</Text></Pressable>
           </View>
-        </View>
-      </Modal>
+      </SheetModal>
       <Modal visible={!!fullImage} transparent animationType="fade" onRequestClose={() => setFullImage(null)}>
         <Pressable accessibilityLabel="Close full screen photo" onPress={() => setFullImage(null)} style={styles.fullImageWrap}>
           {fullImage && <Image source={{ uri: fullImage }} style={{ width: '100%', height: '85%' }} resizeMode="contain" />}
@@ -862,29 +932,31 @@ export default function RoomChatScreen() {
 
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 28 },
-  bigTitle: { fontSize: 28, fontWeight: '900', letterSpacing: -0.5 },
+  emptyCard: { marginHorizontal: 22, marginTop: 54, alignItems: 'center', gap: 12, padding: 28, borderRadius: 28, borderWidth: 1.5, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.2, shadowRadius: 16, elevation: 6 },
+  emptyIcon: { width: 76, height: 76, borderRadius: 38, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  bigTitle: { fontSize: 30, fontWeight: '900', letterSpacing: -0.6 },
   listHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18, paddingTop: 14, paddingBottom: 8 },
-  headerButton: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 999, borderWidth: 1, borderColor: 'transparent' },
-  searchBox: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 6, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 999, borderWidth: 1 },
+  headerButton: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 16, paddingVertical: 11, borderRadius: 999, borderWidth: 1, borderColor: 'transparent', shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.18, shadowRadius: 8, elevation: 4 },
+  searchBox: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 10, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 999, borderWidth: 1, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.12, shadowRadius: 7, elevation: 3 },
   error: { marginHorizontal: 18, marginVertical: 6, fontSize: 13 },
-  roomRow: { flexDirection: 'row', alignItems: 'center', gap: 13, paddingHorizontal: 18, paddingVertical: 13, borderBottomWidth: StyleSheet.hairlineWidth },
-  roomAvatar: { width: 54, height: 54, borderRadius: 27, borderWidth: 1, alignItems: 'center', justifyContent: 'center', overflow: 'visible' },
+  roomRow: { flexDirection: 'row', alignItems: 'center', gap: 13, marginHorizontal: 14, marginVertical: 5, paddingHorizontal: 15, paddingVertical: 14, borderRadius: 22, borderWidth: 1, shadowColor: '#000', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.16, shadowRadius: 10, elevation: 4 },
+  roomAvatar: { width: 56, height: 56, borderRadius: 28, borderWidth: 2, alignItems: 'center', justifyContent: 'center', overflow: 'visible', shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.2, shadowRadius: 6, elevation: 3 },
   onlineDot: { position: 'absolute', right: 1, bottom: 2, width: 13, height: 13, borderRadius: 7, borderWidth: 2 },
   unreadBadge: { minWidth: 21, height: 21, borderRadius: 11, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
   modalWrap: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' },
-  sheet: { borderTopLeftRadius: 26, borderTopRightRadius: 26, borderWidth: 1, padding: 22, gap: 14, paddingBottom: 34 },
-  sheetTitle: { fontSize: 20, fontWeight: '900' },
-  input: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 15, paddingVertical: 13, fontSize: 16 },
-  primaryButton: { borderRadius: 999, paddingVertical: 14, alignItems: 'center' },
+  sheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, borderWidth: 1, borderBottomWidth: 0, padding: 24, gap: 15, paddingBottom: 36, shadowColor: '#000', shadowOffset: { width: 0, height: -6 }, shadowOpacity: 0.28, shadowRadius: 18, elevation: 14 },
+  sheetTitle: { fontSize: 21, fontWeight: '900', letterSpacing: -0.3 },
+  input: { borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 14, fontSize: 16 },
+  primaryButton: { borderRadius: 999, paddingVertical: 15, alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.22, shadowRadius: 9, elevation: 5 },
   ghostButton: { alignItems: 'center', paddingVertical: 8 },
-  roomHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, paddingVertical: 8, borderBottomWidth: 1 },
+  roomHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 10, borderBottomWidth: 1, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.18, shadowRadius: 9, elevation: 6 },
   iconButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
-  dayChip: { alignSelf: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 4, marginVertical: 10 },
+  dayChip: { alignSelf: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 5, marginVertical: 11, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.16, shadowRadius: 5, elevation: 2 },
   loadOlder: { alignSelf: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7, marginBottom: 10 },
   bubbleRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 7, marginVertical: 3 },
   bubbleRowOwn: { justifyContent: 'flex-end' },
   bubbleRowOther: { justifyContent: 'flex-start' },
-  bubble: { maxWidth: '78%', borderRadius: 16, paddingHorizontal: 11, paddingVertical: 8 },
+  bubble: { maxWidth: '78%', borderRadius: 19, paddingHorizontal: 13, paddingVertical: 9, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.2, shadowRadius: 6, elevation: 3 },
   quote: { borderLeftWidth: 4, borderRadius: 8, paddingHorizontal: 9, paddingVertical: 6, marginBottom: 6 },
   reactionChip: { alignSelf: 'flex-start', borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, marginTop: 5 },
   imageBox: { width: 230, height: 230, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.25)' },
@@ -893,7 +965,7 @@ const styles = StyleSheet.create({
   replyBar: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 10, marginBottom: 6, borderWidth: 1, borderRadius: 14, paddingHorizontal: 13, paddingVertical: 9 },
   emojiRow: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: 10, marginBottom: 6, borderWidth: 1, borderRadius: 16, padding: 8 },
   emojiButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 4, marginHorizontal: 10, marginBottom: 92, borderWidth: 1, borderRadius: 26, paddingHorizontal: 6, paddingVertical: 6 },
+  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 4, marginHorizontal: 12, marginBottom: 118, borderWidth: 1.5, borderRadius: 28, paddingHorizontal: 7, paddingVertical: 7, shadowColor: '#000', shadowOffset: { width: 0, height: 7 }, shadowOpacity: 0.3, shadowRadius: 14, elevation: 10 },
   roundButton: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   attachRow: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 14, paddingHorizontal: 15, paddingVertical: 14 },
   memberRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
