@@ -1206,3 +1206,118 @@ test('chat rooms whatsapp parity document forward mention ticks pin search and s
   assert.equal(readMention.delivered, true);
   assert.equal(readMention.read, true);
 });
+
+test('room music party request accept decline queue sync and host controls', async t => {
+  const { base } = await startServer(t, { YOUTUBE_API_KEY: '', YOUTUBE_DATA_API_KEY: '' });
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const h2 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN2}` };
+  const h3 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN3}` };
+  const created = await (await fetch(`${base}/rooms`, { method: 'POST', headers: h1, body: JSON.stringify({ name: 'Music room', displayName: 'Aviral' }) })).json();
+  const room = created.room;
+  await fetch(`${base}/rooms/join`, { method: 'POST', headers: h2, body: JSON.stringify({ code: room.inviteCode, displayName: 'Dost' }) });
+  await fetch(`${base}/rooms/join`, { method: 'POST', headers: h3, body: JSON.stringify({ code: room.inviteCode, displayName: 'Teesra' }) });
+
+  const events = [];
+  const ws = new WebSocket(`${base.replace('http', 'ws')}/rooms/socket`);
+  t.after(() => { try { ws.close(); } catch {} });
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  ws.onmessage = event => events.push(JSON.parse(event.data));
+  ws.send(JSON.stringify({ type: 'auth', token: TOKEN2 }));
+  await new Promise(resolve => setTimeout(resolve, 300));
+
+  const bad = await fetch(`${base}/rooms/${room.id}/music/queue`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({ input: 'https://evil.example/watch?v=dQw4w9WgXcQ' }),
+  });
+  assert.equal(bad.status, 400);
+
+  const search = await (await fetch(`${base}/rooms/${room.id}/music/search?q=test`, { headers: h1 })).json();
+  assert.equal(search.searchConfigured, false);
+  assert.deepEqual(search.results, []);
+
+  const requested = await fetch(`${base}/rooms/${room.id}/music/request`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({ input: 'https://youtu.be/dQw4w9WgXcQ' }),
+  });
+  assert.equal(requested.status, 201);
+  const requestBody = await requested.json();
+  assert.equal(requestBody.pushAttempted, false);
+  const music = requestBody.music;
+  assert.equal(music.status, 'playing');
+  assert.equal(music.hostUserId, 'user-1');
+  assert.equal(music.queue.length, 1);
+  assert.equal(music.queue[0].videoId, 'dQw4w9WgXcQ');
+  assert.equal(music.queue[0].addedByName, 'Aviral');
+  assert.ok(music.queue[0].title.length > 0);
+  assert.ok(music.queue[0].thumbnailUrl.includes('i.ytimg.com'));
+  assert.equal(music.invite.hostName, 'Aviral');
+  assert.equal(music.invite.title, music.queue[0].title);
+  assert.deepEqual(music.invite.waiting.map(person => person.displayName).sort(), ['Dost', 'Teesra']);
+  assert.deepEqual(music.invite.accepted, []);
+  assert.deepEqual(music.invite.declined, []);
+
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const musicEvent = events.find(event => event.type === 'music' && event.music.invite);
+  assert.ok(musicEvent, 'invite arrives over the room socket for the in room card');
+  assert.equal(musicEvent.music.invite.hostName, 'Aviral');
+
+  const accepted = await (await fetch(`${base}/rooms/${room.id}/music/respond`, {
+    method: 'POST', headers: h2,
+    body: JSON.stringify({ inviteId: music.invite.id, status: 'accepted' }),
+  })).json();
+  assert.deepEqual(accepted.music.invite.accepted.map(person => person.displayName), ['Dost']);
+  const declined = await (await fetch(`${base}/rooms/${room.id}/music/respond`, {
+    method: 'POST', headers: h3,
+    body: JSON.stringify({ inviteId: music.invite.id, status: 'declined' }),
+  })).json();
+  assert.deepEqual(declined.music.invite.declined.map(person => person.displayName), ['Teesra']);
+  assert.deepEqual(declined.music.invite.waiting, []);
+
+  const guestControl = await fetch(`${base}/rooms/${room.id}/music/control`, {
+    method: 'POST', headers: h2, body: JSON.stringify({ type: 'pause' }),
+  });
+  assert.equal(guestControl.status, 403);
+
+  const seeked = await (await fetch(`${base}/rooms/${room.id}/music/control`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ type: 'seek', positionMs: 45000 }),
+  })).json();
+  assert.equal(seeked.music.positionMs, 45000);
+  assert.ok(seeked.music.serverNow >= seeked.music.updatedAt);
+  const paused = await (await fetch(`${base}/rooms/${room.id}/music/control`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ type: 'pause' }),
+  })).json();
+  assert.equal(paused.music.status, 'paused');
+  assert.ok(paused.music.effectivePositionMs >= 45000);
+
+  const lateJoin = await (await fetch(`${base}/rooms/${room.id}/music`, { headers: h2 })).json();
+  assert.equal(lateJoin.music.currentQueueId, music.currentQueueId);
+  assert.equal(lateJoin.music.effectivePositionMs, paused.music.effectivePositionMs);
+
+  const queued = await (await fetch(`${base}/rooms/${room.id}/music/queue`, {
+    method: 'POST', headers: h2, body: JSON.stringify({ input: 'aqz-KE-bpKQ' }),
+  })).json();
+  assert.equal(queued.music.queue.length, 2);
+  assert.equal(queued.music.queue[1].addedByName, 'Dost');
+
+  const reacted = await (await fetch(`${base}/rooms/${room.id}/music/react`, {
+    method: 'POST', headers: h2, body: JSON.stringify({ emoji: '🔥' }),
+  })).json();
+  assert.deepEqual(reacted.music.queue[0].reactions, [{ userId: 'user-2', emoji: '🔥' }]);
+
+  const next = await (await fetch(`${base}/rooms/${room.id}/music/control`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ type: 'next' }),
+  })).json();
+  assert.equal(next.music.currentQueueId, queued.music.queue[1].id);
+  assert.equal(next.music.invite, null);
+
+  const removed = await (await fetch(`${base}/rooms/${room.id}/music/queue/${queued.music.queue[1].id}`, {
+    method: 'DELETE', headers: h2,
+  })).json();
+  assert.equal(removed.music.queue.length, 1);
+  assert.equal(removed.music.currentQueueId, null);
+  assert.equal(removed.music.status, 'idle');
+
+  const other = await (await fetch(`${base}/rooms`, { method: 'POST', headers: h2, body: JSON.stringify({ name: 'Private room', displayName: 'Dost' }) })).json();
+  const outsider = await fetch(`${base}/rooms/${other.room.id}/music`, { headers: h1 });
+  assert.equal(outsider.status, 404);
+});

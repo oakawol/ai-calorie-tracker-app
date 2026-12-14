@@ -3,7 +3,7 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { crossedStepMilestones, highestFreshStepMilestone } from '../../shared/stepMilestones';
 import { CALORIE_API_URL, oracleSessionToken } from '../lib/oracleAuth';
-import type { RoomMessage } from '../lib/roomChat';
+import type { RoomMessage, RoomMusicInvite } from '../lib/roomChat';
 
 type Notifications = typeof import('expo-notifications');
 let loaded: Promise<Notifications> | undefined;
@@ -160,6 +160,34 @@ export async function notifyChatMessage(roomName: string, message: RoomMessage, 
         body: `${message.senderName}: ${preview}`,
         sound: 'default',
         data: { url: '/chat', roomId: message.roomId },
+        ...(Platform.OS === 'android' ? { channelId: 'oakawol-chat' } : {}),
+      },
+      trigger: null,
+    });
+  } catch { /* notification is best effort */ }
+}
+
+const seenMusicInvites = new Set<string>();
+
+// Local heads up while the app is alive but the room is not open.
+// Closed app delivery uses the server push path when a token exists.
+// The in room card works either way once the room is opened.
+export async function notifyMusicInvite(roomId: string, invite: RoomMusicInvite, myUserId?: string): Promise<void> {
+  if (Platform.OS === 'web' || activeRoomId === roomId) return;
+  if (myUserId && invite.hostUserId === myUserId) return;
+  if (myUserId && [...invite.accepted, ...invite.declined].some(person => person.userId === myUserId)) return;
+  if (seenMusicInvites.has(invite.id)) return;
+  seenMusicInvites.add(invite.id);
+  try {
+    const module = await notifications();
+    if (!await permissionGranted(module, false)) return;
+    await module.scheduleNotificationAsync({
+      identifier: `oakawol-music-${invite.id}`,
+      content: {
+        title: `🎵 ${invite.title}`.slice(0, 120),
+        body: `${invite.hostName} is requesting that you listen to this song together`,
+        sound: 'default',
+        data: { url: '/chat', roomId, musicInviteId: invite.id, thumbnailUrl: invite.thumbnailUrl ?? '' },
         ...(Platform.OS === 'android' ? { channelId: 'oakawol-chat' } : {}),
       },
       trigger: null,

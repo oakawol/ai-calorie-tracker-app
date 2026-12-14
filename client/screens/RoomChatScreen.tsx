@@ -4,13 +4,13 @@ import { ActivityIndicator, Alert, Animated, AppState, FlatList, Image, Keyboard
 import { useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
-import { ArrowLeft, Camera, Check, CheckCheck, Download, FileText, Forward, Image as ImageIcon, Mic, MoreVertical, Paperclip, Copy, Pause, Play, Share2, Square, Video, Plus, Search, Send, Smile, Trash2, Users, X } from 'lucide-react-native';
+import { ArrowLeft, Camera, Check, CheckCheck, Download, FileText, Forward, Image as ImageIcon, Mic, MoreVertical, Music, Paperclip, Copy, Pause, Play, Share2, Square, Video, Plus, Search, Send, Smile, Trash2, Users, X } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
   connectRoomSocket, createRoom, deleteRoomMessage, downloadRoomDocument, editRoomMessage, forwardRoomMessage, joinRoom, leaveRoom, listRooms,
-  markRoomRead, pinChatRoom, pinRoomMessage, reactToMessage, roomIconDataUri, roomImageBase64, roomImageDataUri, roomImageFileUri, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomVideoSource, roomVideoThumbDataUri, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomIconPreset, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
-  updateRoomProfile, type ChatRoom, type RoomMediaFilter, type RoomMessage, type RoomSocket, type RoomWallpaperPresetId,
+  markRoomRead, pinChatRoom, pinRoomMessage, reactToMessage, roomIconDataUri, roomImageBase64, roomImageDataUri, roomImageFileUri, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomIconPreset, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
+  updateRoomProfile, type ChatRoom, type RoomMediaFilter, type RoomMessage, type RoomMusicState, type RoomSocket, type RoomWallpaperPresetId,
 } from '../../src/lib/roomChat';
 import { registerChatNotifications, setActiveChatRoom } from '../../src/services/chatNotifications';
 import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
@@ -24,6 +24,7 @@ import ChatTransition from '../ChatTransition';
 import PixelAvatar from '../PixelAvatar';
 import { ChatCamera } from '../ChatCamera';
 import AiChatScreen from './AiChatScreen';
+import RoomMusicParty from '../RoomMusicParty';
 import { oracleChatConversations } from '../../src/lib/oracleAuth';
 import { copyRoomImage, copyRoomText, saveRoomImageToGallery, shareRoomImage } from '../../src/lib/roomImageActions';
 import { roomImageMimeType, roomImageSizeLabel } from '../../shared/roomImage';
@@ -685,6 +686,8 @@ export default function RoomChatScreen() {
   const [searchResults, setSearchResults] = useState<RoomMessage[] | null>(null);
   const [queue, setQueue] = useState<QueuedRoomEntry[]>([]);
   const [showAiChat, setShowAiChat] = useState(false);
+  const [music, setMusic] = useState<RoomMusicState | null>(null);
+  const [musicExpanded, setMusicExpanded] = useState(false);
   const [leavingChat, setLeavingChat] = useState(false);
   const roomListScroll = useScrollEdgeHaptics();
   const messageScroll = useScrollEdgeHaptics();
@@ -800,6 +803,9 @@ export default function RoomChatScreen() {
     setRoomSearch('');
     setLoading(true);
     setError('');
+    setMusic(null);
+    setMusicExpanded(false);
+    roomMusicState(room.id).then(setMusic).catch(() => setMusic(null));
     try {
       const result = await roomMessages(room.id);
       const queuedHere = queueRef.current
@@ -855,6 +861,7 @@ export default function RoomChatScreen() {
       if (event.type === 'presence' || event.type === 'read') void refreshRooms().catch(() => undefined);
       if (event.type === 'wallpaper' || event.type === 'room_icon') void refreshRooms().catch(() => undefined);
       if (event.type === 'pins' && activeRoomRef.current === event.roomId) setPinnedIds(event.pinnedMessageIds);
+      if (event.type === 'music' && activeRoomRef.current === event.roomId) setMusic(event.music);
     }, liveNow => { setLive(liveNow); if (liveNow) void flushQueueRef.current(); });
     socketRef.current = socket;
     return () => { socket.close(); socketRef.current = null; };
@@ -1696,6 +1703,9 @@ export default function RoomChatScreen() {
             </Pressable>
           </>
         )}
+        <Pressable accessibilityLabel="Music party" onPress={() => setMusicExpanded(current => !current)} style={styles.iconButton}>
+          <Music size={21} color={music?.currentQueueId ? colors.green : colors.text} />
+        </Pressable>
         <Pressable accessibilityLabel="Search in room" onPress={() => setShowRoomSearch(current => !current)} style={styles.iconButton}>
           <Search size={21} color={colors.text} />
         </Pressable>
@@ -1944,6 +1954,14 @@ export default function RoomChatScreen() {
           </Pressable>
         </View>
       )}
+      <RoomMusicParty
+        roomId={activeRoom.id}
+        me={me}
+        music={music}
+        onMusic={setMusic}
+        expanded={musicExpanded}
+        onExpandedChange={setMusicExpanded}
+      />
       {showEmoji && (
         <View style={[styles.emojiRow, { backgroundColor: colors.card, borderColor: colors.line }]}>
           {EMOJIS.map(emoji => (

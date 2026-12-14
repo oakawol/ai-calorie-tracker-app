@@ -9,6 +9,11 @@ import { execFile } from 'node:child_process';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import { weeklyReportPdf } from './report.mjs';
+import {
+  MUSIC_QUEUE_MAX, MUSIC_REACTIONS, applyMusicControl, fetchYouTubeOEmbed,
+  fetchYouTubeSearch, musicPositionAt, parseYouTubeVideoId,
+  repairMusicStateAfterRemoval, youtubeThumbnailUrl,
+} from './room-music.mjs';
 
 const PORT = Number(process.env.PORT || 8793);
 const DB_PATH = process.env.DB_PATH || './calorie.db';
@@ -78,6 +83,9 @@ const ROOM_VIDEO_MAX_BYTES = Number(process.env.ROOM_VIDEO_MAX_BYTES || 20 * 102
 const ROOM_VIDEO_SOURCE_MAX_BYTES = Number(process.env.ROOM_VIDEO_SOURCE_MAX_BYTES || 200 * 1024 * 1024);
 const ROOM_VIDEO_MAX_DURATION_MS = Number(process.env.ROOM_VIDEO_MAX_DURATION_MS || 10 * 60 * 1000);
 const ROOM_DOCUMENT_MAX_BYTES = Number(process.env.ROOM_DOCUMENT_MAX_BYTES || 25 * 1024 * 1024);
+// Optional lawful YouTube Data API key for song search. Server only.
+// Without it the app offers paste link only and says so in the UI.
+const YOUTUBE_API_KEY = process.env.YOUTUBE_API_KEY || process.env.YOUTUBE_DATA_API_KEY || '';
 const UPDATES_DIR = process.env.UPDATES_DIR || './data/updates';
 const UPDATES_CHANNEL = process.env.UPDATES_CHANNEL || 'production';
 if (!SECRET || SECRET.length < 32) { console.error('AUTH_SECRET missing or too short'); process.exit(1); }
@@ -107,6 +115,13 @@ CREATE INDEX IF NOT EXISTS room_messages_room_created ON room_messages(room_id, 
 CREATE TABLE IF NOT EXISTS push_tokens (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, platform TEXT, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS room_reactions (message_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, PRIMARY KEY (message_id, user_id));
 CREATE TABLE IF NOT EXISTS room_pins (room_id TEXT NOT NULL, message_id TEXT NOT NULL, pinned_by TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (room_id, message_id));
+CREATE TABLE IF NOT EXISTS room_music_queue (id TEXT PRIMARY KEY, room_id TEXT NOT NULL, video_id TEXT NOT NULL, title TEXT NOT NULL, thumbnail_url TEXT, author_name TEXT NOT NULL DEFAULT '', added_by TEXT NOT NULL, added_by_name TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS room_music_queue_room_created ON room_music_queue(room_id, created_at ASC);
+CREATE TABLE IF NOT EXISTS room_music_state (room_id TEXT PRIMARY KEY, current_queue_id TEXT, status TEXT NOT NULL DEFAULT 'idle', position_ms INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0, host_user_id TEXT, version INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS room_music_reactions (room_id TEXT NOT NULL, queue_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (room_id, queue_id, user_id));
+CREATE TABLE IF NOT EXISTS room_music_invites (id TEXT PRIMARY KEY, room_id TEXT NOT NULL, queue_id TEXT NOT NULL, host_user_id TEXT NOT NULL, host_name TEXT NOT NULL, created_at INTEGER NOT NULL, superseded INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS room_music_invites_room_created ON room_music_invites(room_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS room_music_invite_responses (invite_id TEXT NOT NULL, user_id TEXT NOT NULL, display_name TEXT NOT NULL, status TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (invite_id, user_id));
 `);
 const chatColumns = db.prepare('PRAGMA table_info(chat_history)').all().map(row => row.name);
 if (!chatColumns.includes('client_message_id')) db.exec('ALTER TABLE chat_history ADD COLUMN client_message_id TEXT');
@@ -1596,6 +1611,170 @@ function broadcastPresence(roomId) {
   const online = onlineUserIds();
   broadcastToRoom(roomId, { type: 'presence', roomId, members: roomMembers(roomId).map(member => serializeMember(member, online)) });
 }
+
+// Room music party state lives on this server per room.
+// Playback itself is only the official YouTube embed in the app.
+// Invitees never autoplay. They accept first in the room card.
+function musicQueueRows(roomId) {
+  return db.prepare('SELECT * FROM room_music_queue WHERE room_id = ? ORDER BY created_at ASC, rowid ASC').all(roomId);
+}
+function musicStateRow(roomId) {
+  let row = db.prepare('SELECT * FROM room_music_state WHERE room_id = ?').get(roomId);
+  if (!row) {
+    db.prepare('INSERT OR IGNORE INTO room_music_state (room_id, current_queue_id, status, position_ms, updated_at, host_user_id, version) VALUES (?, NULL, ?, 0, ?, NULL, 0)').run(roomId, 'idle', now());
+    row = db.prepare('SELECT * FROM room_music_state WHERE room_id = ?').get(roomId);
+  }
+  return row;
+}
+function saveMusicState(roomId, state) {
+  const row = musicStateRow(roomId);
+  const version = (row.version || 0) + 1;
+  db.prepare('UPDATE room_music_state SET current_queue_id = ?, status = ?, position_ms = ?, updated_at = ?, host_user_id = ?, version = ? WHERE room_id = ?')
+    .run(state.currentQueueId || null, state.status, Math.round(state.positionMs || 0), state.updatedAt, state.hostUserId || null, version, roomId);
+  return version;
+}
+function musicStateShape(row) {
+  return {
+    currentQueueId: row.current_queue_id || null,
+    status: row.status || 'idle',
+    positionMs: row.position_ms || 0,
+    updatedAt: row.updated_at || 0,
+    hostUserId: row.host_user_id || null,
+  };
+}
+function latestMusicInvite(roomId, currentQueueId) {
+  if (!currentQueueId) return null;
+  const invite = db.prepare('SELECT * FROM room_music_invites WHERE room_id = ? AND queue_id = ? AND superseded = 0 ORDER BY created_at DESC, rowid DESC LIMIT 1').get(roomId, currentQueueId);
+  if (!invite) return null;
+  const responses = db.prepare('SELECT user_id, display_name, status, updated_at FROM room_music_invite_responses WHERE invite_id = ? ORDER BY updated_at ASC').all(invite.id);
+  const responded = new Set(responses.map(row => row.user_id));
+  const waiting = roomMembers(roomId)
+    .filter(member => member.user_id !== invite.host_user_id && !responded.has(member.user_id))
+    .map(member => ({ userId: member.user_id, displayName: member.display_name }));
+  const song = db.prepare('SELECT * FROM room_music_queue WHERE id = ? AND room_id = ?').get(invite.queue_id, roomId);
+  return {
+    id: invite.id,
+    queueId: invite.queue_id,
+    hostUserId: invite.host_user_id,
+    hostName: invite.host_name,
+    createdAt: invite.created_at,
+    title: song?.title || 'YouTube song',
+    thumbnailUrl: song?.thumbnail_url || null,
+    videoId: song?.video_id || null,
+    accepted: responses.filter(row => row.status === 'accepted').map(row => ({ userId: row.user_id, displayName: row.display_name })),
+    declined: responses.filter(row => row.status === 'declined').map(row => ({ userId: row.user_id, displayName: row.display_name })),
+    waiting,
+  };
+}
+function musicPayload(room) {
+  const serverNow = now();
+  const row = musicStateRow(room.id);
+  const state = musicStateShape(row);
+  const queue = musicQueueRows(room.id).map(item => ({
+    id: item.id,
+    videoId: item.video_id,
+    title: item.title,
+    thumbnailUrl: item.thumbnail_url || youtubeThumbnailUrl(item.video_id),
+    authorName: item.author_name || '',
+    addedBy: item.added_by,
+    addedByName: item.added_by_name,
+    createdAt: item.created_at,
+    reactions: db.prepare('SELECT user_id, emoji FROM room_music_reactions WHERE room_id = ? AND queue_id = ? ORDER BY created_at ASC').all(room.id, item.id)
+      .map(reaction => ({ userId: reaction.user_id, emoji: reaction.emoji })),
+  }));
+  const hostMember = state.hostUserId ? roomMember(room.id, state.hostUserId) : null;
+  return {
+    roomId: room.id,
+    queue,
+    currentQueueId: state.currentQueueId,
+    status: state.status,
+    positionMs: state.positionMs,
+    effectivePositionMs: musicPositionAt(state, serverNow),
+    updatedAt: state.updatedAt,
+    serverNow,
+    hostUserId: state.hostUserId,
+    hostName: hostMember?.display_name || null,
+    ownerId: room.owner_id,
+    version: row.version || 0,
+    searchConfigured: Boolean(YOUTUBE_API_KEY),
+    invite: latestMusicInvite(room.id, state.currentQueueId),
+  };
+}
+function broadcastMusic(room) {
+  const music = musicPayload(room);
+  broadcastToRoom(room.id, { type: 'music', roomId: room.id, music });
+  return music;
+}
+function canControlMusic(room, state, userId) {
+  return userId === room.owner_id || (state.hostUserId && userId === state.hostUserId);
+}
+async function addMusicSong(room, member, input) {
+  const videoId = parseYouTubeVideoId(typeof input === 'string' ? input : '');
+  if (!videoId) return { error: 'Sahi YouTube link ya video id paste karo.' };
+  const existing = musicQueueRows(room.id);
+  if (existing.length >= MUSIC_QUEUE_MAX) return { error: 'Queue full hai. Pehle kuch songs hatao.' };
+  const meta = await fetchYouTubeOEmbed(videoId);
+  if (!meta.ok && meta.reason === 'not_found') {
+    return { error: 'Ye video nahi mila ya private hai. Doosra YouTube link try karo.' };
+  }
+  const item = {
+    id: crypto.randomUUID(),
+    room_id: room.id,
+    video_id: videoId,
+    title: meta.ok ? meta.title : `YouTube video ${videoId}`,
+    thumbnail_url: meta.ok ? meta.thumbnailUrl : youtubeThumbnailUrl(videoId),
+    author_name: meta.ok ? meta.authorName : '',
+    added_by: member.user_id,
+    added_by_name: member.display_name,
+    created_at: now(),
+  };
+  db.prepare('INSERT INTO room_music_queue (id, room_id, video_id, title, thumbnail_url, author_name, added_by, added_by_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(item.id, item.room_id, item.video_id, item.title, item.thumbnail_url, item.author_name, item.added_by, item.added_by_name, item.created_at);
+  const state = musicStateShape(musicStateRow(room.id));
+  if (!state.hostUserId) state.hostUserId = member.user_id;
+  if (!state.currentQueueId) {
+    state.currentQueueId = item.id;
+    state.status = 'playing';
+    state.positionMs = 0;
+    state.updatedAt = now();
+  }
+  saveMusicState(room.id, state);
+  return { item };
+}
+async function sendMusicInvitePush(room, invite, song) {
+  const members = roomMembers(room.id).filter(member => member.user_id !== invite.host_user_id);
+  const tokens = [];
+  for (const member of members) {
+    for (const row of db.prepare('SELECT token FROM push_tokens WHERE user_id = ?').all(member.user_id)) tokens.push(row.token);
+  }
+  if (!tokens.length) return 0;
+  try {
+    const response = await fetch('https://exp.host/--/api/v2/push/send', {
+      method: 'POST',
+      signal: AbortSignal.timeout(10000),
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(tokens.map(token => ({
+        to: token,
+        title: `🎵 ${song.title}`.slice(0, 120),
+        body: `${invite.host_name} is requesting that you listen to this song together`,
+        sound: 'default',
+        channelId: 'oakawol-chat',
+        richContent: song.thumbnail_url ? { image: song.thumbnail_url } : undefined,
+        data: { url: '/chat', roomId: room.id, musicInviteId: invite.id, thumbnailUrl: song.thumbnail_url || '', title: song.title },
+      }))),
+    });
+    const payload = await response.json().catch(() => null);
+    const tickets = Array.isArray(payload?.data) ? payload.data : [];
+    tickets.forEach((ticket, index) => {
+      if (ticket?.details?.error === 'DeviceNotRegistered') {
+        db.prepare('DELETE FROM push_tokens WHERE token = ?').run(tokens[index]);
+      }
+    });
+  } catch {
+    // Push is best effort. The in room request card still works.
+  }
+  return tokens.length;
+}
 function runFfmpeg(args, timeoutMs = 15 * 60 * 1000) {
   return new Promise((resolve, reject) => {
     execFile('ffmpeg', args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, error => error ? reject(error) : resolve());
@@ -1886,7 +2065,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/secure/gemini-key') return handleGeminiInstall(req, res, url);
     if (url.pathname === '/secure/cohere-key') return handleCohereInstall(req, res, url);
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY), scannerModel: GEMINI_MODEL, scannerProvider: 'google-gemini', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), roomsConfigured: true, roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES });
+      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY), scannerModel: GEMINI_MODEL, scannerProvider: 'google-gemini', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), roomsConfigured: true, roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY) });
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/updates/assets/')) return serveUpdateAsset(req, res, url);
@@ -2259,6 +2438,133 @@ const server = http.createServer(async (req, res) => {
         return json(res, 201, { message });
       }
       const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read|wallpaper|icon|pin-room))?(?:\/([0-9a-f-]{36}))?(?:\/(media|react|thumb|pin|forward))?$/i);
+
+      const musicMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})\/music(?:\/(queue|control|react|search|host|request|respond))?(?:\/([0-9a-f-]{36}))?$/i);
+      if (musicMatch) {
+        const [, musicRoomId, musicSection, musicQueueId] = musicMatch;
+        const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(musicRoomId);
+        const member = room ? roomMember(musicRoomId, user.id) : null;
+        if (!room || !member) return json(res, 404, { error: 'Room not found.' });
+        if (!musicSection && req.method === 'GET') {
+          return json(res, 200, { music: musicPayload(room) });
+        }
+        if (musicSection === 'search' && req.method === 'GET') {
+          if (!YOUTUBE_API_KEY) {
+            return json(res, 200, { searchConfigured: false, results: [], message: 'Search abhi on nahi hai. YouTube link paste karo.' });
+          }
+          if (!rateLimit(`room-music-search:${user.id}`, 30, 3600000)) return json(res, 429, { error: 'Bahut search ho gaya. Thodi der ruko.' });
+          const found = await fetchYouTubeSearch(url.searchParams.get('q') || '', YOUTUBE_API_KEY);
+          return json(res, 200, { searchConfigured: true, results: found.results });
+        }
+        if (musicSection === 'queue' && !musicQueueId && req.method === 'POST') {
+          if (!rateLimit(`room-music-add:${user.id}`, 60, 3600000)) return json(res, 429, { error: 'Bahut songs add ho gaye. Thodi der ruko.' });
+          const body = await readBody(req);
+          const added = await addMusicSong(room, member, body.input ?? body.videoId ?? body.url);
+          if (added.error) return json(res, 400, { error: added.error });
+          return json(res, 201, { music: broadcastMusic(room) });
+        }
+        if (musicSection === 'queue' && musicQueueId && req.method === 'DELETE') {
+          const rows = musicQueueRows(musicRoomId);
+          const target = rows.find(row => row.id === musicQueueId);
+          if (!target) return json(res, 404, { error: 'Song queue me nahi mila.' });
+          const state = musicStateShape(musicStateRow(musicRoomId));
+          if (target.added_by !== user.id && !canControlMusic(room, state, user.id)) {
+            return json(res, 403, { error: 'Sirf song add karne wala ya host hata sakta hai.' });
+          }
+          const repaired = repairMusicStateAfterRemoval(state, musicQueueId, rows.map(row => row.id), now());
+          db.prepare('DELETE FROM room_music_reactions WHERE room_id = ? AND queue_id = ?').run(musicRoomId, musicQueueId);
+          db.prepare('DELETE FROM room_music_invites WHERE room_id = ? AND queue_id = ?').run(musicRoomId, musicQueueId);
+          db.prepare('DELETE FROM room_music_queue WHERE id = ? AND room_id = ?').run(musicQueueId, musicRoomId);
+          if (repaired.changed) saveMusicState(musicRoomId, repaired.state);
+          return json(res, 200, { music: broadcastMusic(room) });
+        }
+        if (musicSection === 'request' && req.method === 'POST') {
+          if (!rateLimit(`room-music-request:${user.id}`, 30, 3600000)) return json(res, 429, { error: 'Bahut requests ho gayi. Thodi der ruko.' });
+          const body = await readBody(req);
+          let song = null;
+          if (typeof body.queueId === 'string') {
+            song = db.prepare('SELECT * FROM room_music_queue WHERE id = ? AND room_id = ?').get(body.queueId, musicRoomId) || null;
+            if (!song) return json(res, 404, { error: 'Song queue me nahi mila.' });
+          } else {
+            const added = await addMusicSong(room, member, body.input ?? body.videoId ?? body.url);
+            if (added.error) return json(res, 400, { error: added.error });
+            song = added.item;
+          }
+          const state = musicStateShape(musicStateRow(musicRoomId));
+          state.hostUserId = user.id;
+          state.currentQueueId = song.id;
+          state.status = 'playing';
+          state.positionMs = 0;
+          state.updatedAt = now();
+          saveMusicState(musicRoomId, state);
+          db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND superseded = 0').run(musicRoomId);
+          const invite = {
+            id: crypto.randomUUID(), room_id: musicRoomId, queue_id: song.id,
+            host_user_id: user.id, host_name: member.display_name, created_at: now(),
+          };
+          db.prepare('INSERT INTO room_music_invites (id, room_id, queue_id, host_user_id, host_name, created_at, superseded) VALUES (?, ?, ?, ?, ?, ?, 0)')
+            .run(invite.id, invite.room_id, invite.queue_id, invite.host_user_id, invite.host_name, invite.created_at);
+          const music = broadcastMusic(room);
+          const pushTokens = await sendMusicInvitePush(room, invite, song);
+          return json(res, 201, { music, inviteId: invite.id, pushAttempted: pushTokens > 0, pushTokenCount: pushTokens });
+        }
+        if (musicSection === 'respond' && req.method === 'POST') {
+          const body = await readBody(req);
+          const status = body.status === 'accepted' || body.status === 'declined' ? body.status : null;
+          if (!status || typeof body.inviteId !== 'string') return json(res, 400, { error: 'Accept ya Decline chuno.' });
+          const invite = db.prepare('SELECT * FROM room_music_invites WHERE id = ? AND room_id = ? AND superseded = 0').get(body.inviteId, musicRoomId);
+          if (!invite) return json(res, 409, { error: 'Ye request ab purani ho gayi hai.' });
+          if (invite.host_user_id === user.id) return json(res, 400, { error: 'Host ko apni request accept nahi karni padti.' });
+          db.prepare('INSERT INTO room_music_invite_responses (invite_id, user_id, display_name, status, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(invite_id, user_id) DO UPDATE SET display_name = excluded.display_name, status = excluded.status, updated_at = excluded.updated_at')
+            .run(invite.id, user.id, member.display_name, status, now());
+          return json(res, 200, { music: broadcastMusic(room) });
+        }
+        if (musicSection === 'host' && req.method === 'POST') {
+          const state = musicStateShape(musicStateRow(musicRoomId));
+          const hostOnline = state.hostUserId ? onlineUserIds().has(state.hostUserId) : false;
+          if (state.hostUserId && state.hostUserId !== user.id && hostOnline && room.owner_id !== user.id) {
+            return json(res, 409, { error: 'Host abhi online hai.' });
+          }
+          state.hostUserId = user.id;
+          saveMusicState(musicRoomId, state);
+          return json(res, 200, { music: broadcastMusic(room) });
+        }
+        if (musicSection === 'control' && req.method === 'POST') {
+          const body = await readBody(req);
+          const state = musicStateShape(musicStateRow(musicRoomId));
+          const type = typeof body.type === 'string' ? body.type : '';
+          const hostOffline = !state.hostUserId || !onlineUserIds().has(state.hostUserId);
+          const allowed = canControlMusic(room, state, user.id) || (type === 'ended' && hostOffline);
+          if (!allowed) return json(res, 403, { error: 'Sirf host playback control kar sakta hai.' });
+          if (!rateLimit(`room-music-control:${user.id}`, 240, 60000)) return json(res, 429, { error: 'Bahut tez controls ho gaye.' });
+          const queueIds = musicQueueRows(musicRoomId).map(row => row.id);
+          const result = applyMusicControl(state, { type, positionMs: body.positionMs, queueId: body.queueId }, now(), queueIds);
+          if (!result) return json(res, 400, { error: 'Playback control sahi nahi hai.' });
+          if (result.changed) {
+            if (result.state.currentQueueId !== state.currentQueueId) {
+              db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND superseded = 0').run(musicRoomId);
+            }
+            saveMusicState(musicRoomId, result.state);
+          }
+          return json(res, 200, { music: broadcastMusic(room) });
+        }
+        if (musicSection === 'react' && req.method === 'POST') {
+          const body = await readBody(req);
+          const emoji = typeof body.emoji === 'string' ? body.emoji : '';
+          if (emoji && !MUSIC_REACTIONS.has(emoji)) return json(res, 400, { error: 'Reaction sahi nahi hai.' });
+          const state = musicStateShape(musicStateRow(musicRoomId));
+          if (!state.currentQueueId) return json(res, 400, { error: 'Abhi koi song nahi baj raha.' });
+          if (!emoji) {
+            db.prepare('DELETE FROM room_music_reactions WHERE room_id = ? AND queue_id = ? AND user_id = ?').run(musicRoomId, state.currentQueueId, user.id);
+          } else {
+            db.prepare('INSERT INTO room_music_reactions (room_id, queue_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(room_id, queue_id, user_id) DO UPDATE SET emoji = excluded.emoji, created_at = excluded.created_at')
+              .run(musicRoomId, state.currentQueueId, user.id, emoji, now());
+          }
+          return json(res, 200, { music: broadcastMusic(room) });
+        }
+        return json(res, 404, { error: 'Music route not found.' });
+      }
+      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read|wallpaper|icon|pin-room))?(?:\/([0-9a-f-]{36}))?(?:\/(media|react|thumb|pin))?$/i);
       if (!roomMatch) return json(res, 404, { error: 'Room not found.' });
       const [, roomId, section, messageId, action] = roomMatch;
       const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
@@ -3082,6 +3388,11 @@ const server = http.createServer(async (req, res) => {
         db.prepare('DELETE FROM room_reactions WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM room_pins WHERE pinned_by = ? OR message_id IN (SELECT id FROM room_messages WHERE user_id = ?)').run(user.id, user.id);
         db.prepare('DELETE FROM room_messages WHERE user_id = ?').run(user.id);
+        db.prepare('DELETE FROM room_music_invite_responses WHERE user_id = ?').run(user.id);
+        db.prepare('DELETE FROM room_music_reactions WHERE user_id = ?').run(user.id);
+        db.prepare('DELETE FROM room_music_invites WHERE host_user_id = ?').run(user.id);
+        db.prepare('DELETE FROM room_music_queue WHERE added_by = ?').run(user.id);
+        db.prepare('UPDATE room_music_state SET host_user_id = NULL WHERE host_user_id = ?').run(user.id);
         db.prepare('DELETE FROM room_members WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM push_tokens WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);

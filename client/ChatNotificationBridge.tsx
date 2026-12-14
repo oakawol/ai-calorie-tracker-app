@@ -4,7 +4,7 @@ import { router, usePathname } from 'expo-router';
 import { useNutrition } from '../src/store';
 import { connectRoomSocket, listRooms } from '../src/lib/roomChat';
 import { syncBackgroundSteps } from '../src/services/backgroundSteps';
-import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage } from '../src/services/chatNotifications';
+import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage, notifyMusicInvite } from '../src/services/chatNotifications';
 import { getHealthStatus, readHealthSummary } from '../src/services/healthKit';
 import { localDate } from '../shared/dates';
 
@@ -35,6 +35,10 @@ export default function ChatNotificationBridge() {
   useEffect(() => {
     if (!signedIn) return;
     const socket = connectRoomSocket(event => {
+      if (event.type === 'music') {
+        if (event.music.invite) void notifyMusicInvite(event.roomId, event.music.invite, owner);
+        return;
+      }
       if (event.type !== 'message') return;
       if (pathnameRef.current === '/chat' && getActiveChatRoom() === event.roomId) return;
       void listRooms()
@@ -45,7 +49,7 @@ export default function ChatNotificationBridge() {
         .catch(() => notifyChatMessage('Chat', event.message));
     }, () => undefined);
     return () => socket.close();
-  }, [signedIn]);
+  }, [signedIn, owner]);
 
   // Re-register closed-app step checks once the real account and goal
   // are known. No prompts here; enabling stays an explicit Settings tap.

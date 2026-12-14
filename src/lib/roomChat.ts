@@ -98,6 +98,60 @@ export interface ChatRoom {
   pinnedMessages?: RoomMessage[];
 }
 
+export interface RoomMusicReaction { userId: string; emoji: string }
+
+export interface RoomMusicSong {
+  id: string;
+  videoId: string;
+  title: string;
+  thumbnailUrl: string | null;
+  authorName: string;
+  addedBy: string;
+  addedByName: string;
+  createdAt: number;
+  reactions: RoomMusicReaction[];
+}
+
+export interface RoomMusicInvitePerson { userId: string; displayName: string }
+
+export interface RoomMusicInvite {
+  id: string;
+  queueId: string;
+  hostUserId: string;
+  hostName: string;
+  createdAt: number;
+  title: string;
+  thumbnailUrl: string | null;
+  videoId: string | null;
+  accepted: RoomMusicInvitePerson[];
+  declined: RoomMusicInvitePerson[];
+  waiting: RoomMusicInvitePerson[];
+}
+
+export interface RoomMusicState {
+  roomId: string;
+  queue: RoomMusicSong[];
+  currentQueueId: string | null;
+  status: 'playing' | 'paused' | 'idle';
+  positionMs: number;
+  effectivePositionMs: number;
+  updatedAt: number;
+  serverNow: number;
+  hostUserId: string | null;
+  hostName: string | null;
+  ownerId: string;
+  version: number;
+  searchConfigured: boolean;
+  invite: RoomMusicInvite | null;
+}
+
+export interface RoomMusicSearchResult {
+  videoId: string;
+  title: string;
+  authorName: string;
+  thumbnailUrl: string | null;
+}
+
 export type RoomSocketEvent =
   | { type: 'ready'; userId: string }
   | { type: 'message'; roomId: string; message: RoomMessage }
@@ -108,6 +162,7 @@ export type RoomSocketEvent =
   | { type: 'wallpaper'; roomId: string; wallpaper: RoomWallpaper | null }
   | { type: 'room_icon'; roomId: string; icon: RoomIcon | null }
   | { type: 'pins'; roomId: string; pinnedMessageIds: string[] }
+  | { type: 'music'; roomId: string; music: RoomMusicState }
   | { type: 'pong' }
   | { type: 'auth_error' };
 
@@ -294,6 +349,67 @@ export async function pinRoomMessage(
     pinned: body.pinned === true,
     pinnedMessageIds: (body.pinnedMessageIds as string[]) ?? [],
     message: body.message as RoomMessage,
+  };
+}
+
+export async function roomMusicState(roomId: string): Promise<RoomMusicState> {
+  const body = await call(`/rooms/${roomId}/music`);
+  return body.music as RoomMusicState;
+}
+
+export async function addRoomMusicSong(roomId: string, input: string): Promise<RoomMusicState> {
+  const body = await post(`/rooms/${roomId}/music/queue`, { input });
+  return body.music as RoomMusicState;
+}
+
+export async function requestRoomMusic(
+  roomId: string,
+  payload: { input?: string; queueId?: string },
+): Promise<{ music: RoomMusicState; pushAttempted: boolean }> {
+  const body = await post(`/rooms/${roomId}/music/request`, payload);
+  return { music: body.music as RoomMusicState, pushAttempted: body.pushAttempted === true };
+}
+
+export async function respondRoomMusicInvite(
+  roomId: string,
+  inviteId: string,
+  status: 'accepted' | 'declined',
+): Promise<RoomMusicState> {
+  const body = await post(`/rooms/${roomId}/music/respond`, { inviteId, status });
+  return body.music as RoomMusicState;
+}
+
+export async function removeRoomMusicSong(roomId: string, queueId: string): Promise<RoomMusicState> {
+  const body = await call(`/rooms/${roomId}/music/queue/${queueId}`, { method: 'DELETE' });
+  return body.music as RoomMusicState;
+}
+
+export async function controlRoomMusic(
+  roomId: string,
+  payload: { type: 'play' | 'pause' | 'seek' | 'next' | 'stop' | 'ended' | 'play_item'; positionMs?: number; queueId?: string },
+): Promise<RoomMusicState> {
+  const body = await post(`/rooms/${roomId}/music/control`, payload);
+  return body.music as RoomMusicState;
+}
+
+export async function claimRoomMusicHost(roomId: string): Promise<RoomMusicState> {
+  const body = await post(`/rooms/${roomId}/music/host`, {});
+  return body.music as RoomMusicState;
+}
+
+export async function reactRoomMusic(roomId: string, emoji: string): Promise<RoomMusicState> {
+  const body = await post(`/rooms/${roomId}/music/react`, { emoji });
+  return body.music as RoomMusicState;
+}
+
+export async function searchRoomMusic(
+  roomId: string,
+  query: string,
+): Promise<{ searchConfigured: boolean; results: RoomMusicSearchResult[] }> {
+  const body = await call(`/rooms/${roomId}/music/search?q=${encodeURIComponent(query)}`);
+  return {
+    searchConfigured: body.searchConfigured === true,
+    results: (body.results as RoomMusicSearchResult[]) ?? [],
   };
 }
 
