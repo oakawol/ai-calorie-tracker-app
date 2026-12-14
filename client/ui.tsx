@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text, Pressable, TextInput, ScrollView, useWindowDimensions, type TextStyle, type ViewStyle } from 'react-native';
 import { getCurrentPalette, useAppTheme, type AppPalette } from '../src/theme/ThemeContext';
+import { useScrollEdgeHaptics } from '../src/utils/scrollEdgeHaptics';
 
 export const C: AppPalette = new Proxy({} as AppPalette, {
   get: (_target, property) => getCurrentPalette()[property as keyof AppPalette],
@@ -75,6 +76,7 @@ export const s: SharedStyles = new Proxy({} as SharedStyles, {
 });
 
 export function Page({ children, onScrollActivity, footer }: { children: React.ReactNode; onScrollActivity?: () => void; footer?: React.ReactNode }) {
+  const onScroll = useScrollEdgeHaptics(onScrollActivity ? () => onScrollActivity() : undefined);
   const { width } = useWindowDimensions();
   const { colors } = useAppTheme();
   return (
@@ -82,8 +84,10 @@ export function Page({ children, onScrollActivity, footer }: { children: React.R
       <ScrollView
         style={{ backgroundColor: colors.bg }}
         contentContainerStyle={[s.page, width < 700 && { padding: 18, paddingTop: 25, paddingBottom: footer ? 400 : 340 }]}
-        onScroll={onScrollActivity}
-        scrollEventThrottle={250}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        bounces
+        alwaysBounceVertical
       >
         {children}
       </ScrollView>

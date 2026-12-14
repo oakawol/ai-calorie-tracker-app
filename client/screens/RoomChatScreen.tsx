@@ -18,6 +18,8 @@ import { chatComposerBottomMargin, chatKeyboardBehavior } from '../../shared/cha
 import { setChatImmersive } from '../../shared/chatImmersive';
 import { CHAT_TOKENS } from '../../shared/chatContrast';
 import { hapticButtonPress, hapticTabSelect } from '../../src/utils/haptics';
+import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
+import ChatTransition from '../ChatTransition';
 import PixelAvatar from '../PixelAvatar';
 import { ChatCamera } from '../ChatCamera';
 import AiChatScreen from './AiChatScreen';
@@ -330,6 +332,9 @@ export default function RoomChatScreen() {
   const [reactionFor, setReactionFor] = useState<RoomMessage | null>(null);
   const [copiedToast, setCopiedToast] = useState(false);
   const [showAiChat, setShowAiChat] = useState(false);
+  const [leavingChat, setLeavingChat] = useState(false);
+  const roomListScroll = useScrollEdgeHaptics();
+  const messageScroll = useScrollEdgeHaptics();
   const [aiPreview, setAiPreview] = useState<{ text: string; time: number } | null>(null);
   const [newRoomName, setNewRoomName] = useState('');
   const [joinCode, setJoinCode] = useState('');
@@ -738,7 +743,7 @@ export default function RoomChatScreen() {
     );
   }
 
-  if (showAiChat) return <AiChatScreen onBack={() => setShowAiChat(false)} />;
+  if (showAiChat) return <ChatTransition leaving={leavingChat} onExited={() => { setShowAiChat(false); setLeavingChat(false); }}><AiChatScreen onBack={() => setLeavingChat(true)} /></ChatTransition>;
 
   if (!activeRoom) {
     return (
@@ -782,6 +787,9 @@ export default function RoomChatScreen() {
         {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger }]}>{error}</Text>}
         {loading && !rooms.length ? <ActivityIndicator color={colors.coral} style={{ marginTop: 30 }} /> : null}
         <FlatList
+          onScroll={roomListScroll}
+          scrollEventThrottle={16}
+          bounces
           data={visibleRooms}
           keyExtractor={room => room.id}
           contentContainerStyle={{ paddingBottom: 110 }}
@@ -864,6 +872,7 @@ export default function RoomChatScreen() {
 
   let lastDay = '';
   return (
+    <ChatTransition leaving={leavingChat} onExited={() => { setActiveRoomId(null); setLeavingChat(false); void refreshRooms().catch(() => undefined); }}>
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: preset.bg }} behavior={undefined}>
       {showWallpaperPhoto && <Image source={{ uri: wallpaperPhotoUri ?? '' }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
       {showWallpaperPhoto && <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(10,6,14,0.58)' }]} />}
@@ -875,7 +884,7 @@ export default function RoomChatScreen() {
         </View>
       )}
       <View style={[styles.roomHeader, { backgroundColor: colors.card, borderBottomColor: colors.line }]}>
-        <Pressable accessibilityLabel="Back to Social list" onPress={() => { setActiveRoomId(null); void refreshRooms().catch(() => undefined); }} style={styles.iconButton}>
+        <Pressable accessibilityLabel="Back to Social list" onPress={() => setLeavingChat(true)} style={styles.iconButton}>
           <ArrowLeft size={22} color={colors.text} />
         </Pressable>
         {showRoomSearch ? (
@@ -941,6 +950,9 @@ export default function RoomChatScreen() {
       {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger }]}>{error}</Text>}
       {loading && !messages.length ? <ActivityIndicator color={colors.coral} style={{ marginTop: 24 }} /> : null}
       <FlatList
+        onScroll={messageScroll}
+        scrollEventThrottle={16}
+        bounces
         ref={listRef}
         data={displayItems}
         keyExtractor={item => item.kind === 'stack' ? item.key : item.message.id}
@@ -1345,6 +1357,7 @@ export default function RoomChatScreen() {
         </Pressable>
       </Modal>
     </KeyboardAvoidingView>
+    </ChatTransition>
   );
 }
 

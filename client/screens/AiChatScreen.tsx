@@ -18,6 +18,7 @@ import { getHealthStatus, readHealthSummary } from '../../src/services/healthKit
 import { audioUriToPayload } from '../../src/services/voiceMealLogger';
 import { useNutrition } from '../../src/store';
 import { hapticButtonPress, hapticDelete, hapticTabSelect } from '../../src/utils/haptics';
+import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
 import { microSummary } from '../MicronutrientsCard';
 import PixelAvatar from '../PixelAvatar';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
@@ -82,6 +83,8 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   const [recording, setRecording] = useState(false);
   const [voiceNote, setVoiceNote] = useState('');
   const scrollRef = useRef<ScrollView | null>(null);
+  const edgeScroll = useScrollEdgeHaptics();
+  const drawerScroll = useScrollEdgeHaptics();
   const sendingRef = useRef(false);
   const drawerAnim = useRef(new Animated.Value(0)).current;
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
@@ -324,6 +327,9 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         style={{ flex: 1, backgroundColor: C.bg }}
         contentContainerStyle={{ padding: 16, paddingBottom: 20, gap: 12 }}
         keyboardShouldPersistTaps="handled"
+        onScroll={edgeScroll}
+        scrollEventThrottle={16}
+        bounces
         onContentSizeChange={scrollToEnd}
       >
         {!signedIn ? (
@@ -495,7 +501,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
               <TextInput accessibilityLabel="Search chats" value={drawerSearch} onChangeText={setDrawerSearch} placeholder="Chat search karo"
                 placeholderTextColor={C.muted} style={{ flex: 1, color: C.text, fontSize: 14 }} />
             </View>
-            <ScrollView contentContainerStyle={{ gap: 8, paddingBottom: 30 }}>
+            <ScrollView onScroll={drawerScroll} scrollEventThrottle={16} bounces contentContainerStyle={{ gap: 8, paddingBottom: 30 }}>
               {visibleConversations.length === 0 && <Text style={s.sub}>Abhi koi chat nahi hai. New dabakar shuru karo 🐣</Text>}
               {visibleConversations.map(conversation => (
                 <Pressable key={conversation.id} accessibilityLabel={`Open chat ${conversation.title}`}

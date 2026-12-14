@@ -76,3 +76,19 @@ export async function hapticWheelTick(): Promise<void> {
   lastWheelTick = Date.now();
   await safely(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium));
 }
+
+let lastScrollEdge = -Infinity;
+/** Edge tick grows into a firm thud as overscroll deepens. Cooldown prevents buzz. */
+export async function hapticScrollEdge(strength: number): Promise<void> {
+  if (performingPattern || Date.now() - lastScrollEdge < 240 || !active()) return;
+  lastScrollEdge = Date.now();
+  const style = strength >= 3 ? Haptics.ImpactFeedbackStyle.Heavy
+    : strength === 2 ? Haptics.ImpactFeedbackStyle.Medium
+    : strength === 1 ? Haptics.ImpactFeedbackStyle.Light
+    : Haptics.ImpactFeedbackStyle.Soft;
+  await safely(() => Haptics.impactAsync(style));
+  if (strength >= 3) {
+    await new Promise<void>(resolve => setTimeout(resolve, 55));
+    await safely(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium));
+  }
+}
