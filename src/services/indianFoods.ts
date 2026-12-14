@@ -1,12 +1,36 @@
 import catalogue from '../../data/indian-foods.json';
+import extraCatalogue from '../../data/extra-foods.json';
+import usdaCatalogue from '../../data/usda-foods.json';
 import type { IndianFood } from '../../shared/types';
 import { supabase } from '../lib/supabase';
 export { searchIndianFoods } from '../utils/foodSearch';
 
-const bundled = catalogue as IndianFood[];
+function mergeCatalogues(...groups: IndianFood[][]): IndianFood[] {
+  const byName = new Map<string, IndianFood>();
+  for (const group of groups) {
+    for (const food of group) {
+      const key = food.name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim();
+      const current = byName.get(key);
+      if (!current) {
+        byName.set(key, food);
+      } else {
+        const aliases = [...new Set([...current.local_names, ...food.local_names])];
+        byName.set(key, { ...current, local_names: aliases });
+      }
+    }
+  }
+  return [...byName.values()];
+}
+
+const bundled = mergeCatalogues(
+  catalogue as IndianFood[],
+  extraCatalogue as IndianFood[],
+  usdaCatalogue as IndianFood[],
+);
 let refreshed: IndianFood[] | undefined;
 let pending: Promise<IndianFood[]> | undefined;
 export function getBundledIndianFoods(): IndianFood[] { return bundled; }
+export function getBundledFoodCount(): number { return bundled.length; }
 
 function validFood(row: unknown): row is IndianFood {
   if (!row || typeof row !== 'object') return false;
@@ -26,14 +50,15 @@ export async function loadIndianFoods(): Promise<IndianFood[]> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
     try {
-      const combined = new Map(bundled.map(food => [food.id, food]));
-      for (let offset = 0; offset < 5000; offset += 1000) {
-        const { data, error } = await client.from('indian_foods').select('id,name,local_names,category,serving_label,serving_grams,calories,protein_g,carbs_g,fat_g,fiber_g').order('id').range(offset, offset + 999).abortSignal(controller.signal);
+      const remote: IndianFood[] = [];
+      for (let offset = 0; offset < 8000; offset += 1000) {
+        const { data, error } = await client.from('indian_foods').select('id,name,local_names,category,serving_label,serving_grams,calories,protein_g,carbs_g,fat_g,fiber_g,micronutrients').order('id').range(offset, offset + 999).abortSignal(controller.signal);
         if (error) throw error;
-        for (const row of data ?? []) if (validFood(row)) combined.set(row.id, row);
+        for (const row of data ?? []) if (validFood(row)) remote.push(row);
         if (!data || data.length < 1000) break;
       }
-      refreshed = [...combined.values()]; return refreshed;
+      refreshed = mergeCatalogues(bundled, remote);
+      return refreshed;
     } catch { return bundled; } finally { clearTimeout(timer); pending = undefined; }
   })();
   return pending;

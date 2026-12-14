@@ -417,6 +417,12 @@ export default function SettingsScreen() {
               <Text style={s.sub}>Fat goal = weight x 0.7 g per kg with a minimum of 30 g a day. Above BMI 27.5 the same 0.7 factor uses lean body mass.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Fiber</Text>
               <Text style={s.sub}>Men: 30 g a day under age 50 and 25 g a day at 50 plus. Women: 25 g a day under age 50 and 21 g a day at 50 plus.</Text>
+              <Text style={{ color: C.text, fontWeight: '800' }}>Food database sources</Text>
+              <Text style={s.sub}>Barcode and packaged product data: Open Food Facts contributors. Database licence: Open Database License. Product page: world.openfoodfacts.org. Crowd sourced label data can be wrong or incomplete, so the app shows warnings and lets you correct it.</Text>
+              <Text style={s.sub}>Generic food nutrition: U.S. Department of Agriculture, Agricultural Research Service, FoodData Central. Data are public domain under CC0 1.0. Source: fdc.nal.usda.gov.</Text>
+              <Text style={s.sub}>Indian dishes, street food, restaurant servings and world fruits: Oakawol curated serving estimates. Home recipe oil, ghee, sugar and portion size can change the real number.</Text>
+              <Text style={s.sub}>Indian Food Composition Tables 2017 by ICMR National Institute of Nutrition is a reference for Indian ingredients. Its table values are not copied into this app because electronic product use needs prior written permission.</Text>
+              <Text style={s.sub}>Your corrected barcode products stay saved on this phone and appear again on the next scan.</Text>
               <View style={{ backgroundColor: C.cardInner, borderRadius: 12, padding: 12 }}>
                 <Text style={[s.sub, { color: C.text }]}>Important note: these are estimates and individual needs vary. Talk to a qualified healthcare professional before making big changes to food, training or medication.</Text>
               </View>

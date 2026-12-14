@@ -6,6 +6,11 @@ export interface Goals extends Macros { fiber?: number; waterMl?: number }
 export interface Food {
   id: string; name: string; brand?: string; serving: string; macros: Macros;
   image?: string; photoId?: string; source: FoodSource; foodId?: string; waterMl?: number; favorite?: boolean;
+  category?: string; barcode?: string; quantity?: string; servingGrams?: number;
+  nutritionPer100g?: Macros & { fiber?: number; sugar?: number; sodiumMg?: number; saturatedFat?: number };
+  fiber?: number; sugar?: number; sodiumMg?: number; saturatedFat?: number;
+  sourceName?: string; sourceUrl?: string; completeness?: number; missingNutrients?: string[];
+  nutritionWarnings?: string[];
 }
 export interface FoodLog extends Food { date: string; meal: MealType; createdAt: string }
 export interface FoodHistoryEntry extends Food { lastLoggedAt: string; logCount: number }

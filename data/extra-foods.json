@@ -1,0 +1,2954 @@
+[
+ {
+  "id": "extra-instant-masala-noodles",
+  "name": "Instant Masala Noodles",
+  "local_names": [
+   "Instant Masala Noodles",
+   "Maggi style noodles",
+   "Masala Maggi",
+   "Instant noodles"
+  ],
+  "category": "Street food & snacks",
+  "serving_label": "1 pack cooked",
+  "serving_grams": 180,
+  "calories": 380,
+  "protein_g": 8,
+  "carbs_g": 52,
+  "fat_g": 15,
+  "fiber_g": 3
+ },
+ {
+  "id": "extra-vegetable-biryani",
+  "name": "Vegetable Biryani",
+  "local_names": [
+   "Vegetable Biryani",
+   "Veg Biryani",
+   "Sabzi Biryani",
+   "Tehri style biryani"
+  ],
+  "category": "Rice & grains",
+  "serving_label": "1 plate",
+  "serving_grams": 350,
+  "calories": 560,
+  "protein_g": 11,
+  "carbs_g": 88,
+  "fat_g": 17,
+  "fiber_g": 6
+ },
+ {
+  "id": "extra-egg-biryani",
+  "name": "Egg Biryani",
+  "local_names": [
+   "Egg Biryani",
+   "Anda Biryani"
+  ],
+  "category": "Rice & grains",
+  "serving_label": "1 plate",
+  "serving_grams": 350,
+  "calories": 610,
+  "protein_g": 20,
+  "carbs_g": 84,
+  "fat_g": 20,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-mutton-biryani",
+  "name": "Mutton Biryani",
+  "local_names": [
+   "Mutton Biryani",
+   "Gosht Biryani"
+  ],
+  "category": "Rice & grains",
+  "serving_label": "1 plate",
+  "serving_grams": 380,
+  "calories": 720,
+  "protein_g": 30,
+  "carbs_g": 82,
+  "fat_g": 29,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-vegetable-spring-rolls",
+  "name": "Vegetable Spring Rolls",
+  "local_names": [
+   "Vegetable Spring Rolls",
+   "Spring Roll",
+   "Veg Spring Rolls"
+  ],
+  "category": "Street food & snacks",
+  "serving_label": "4 pieces",
+  "serving_grams": 160,
+  "calories": 320,
+  "protein_g": 6,
+  "carbs_g": 38,
+  "fat_g": 15,
+  "fiber_g": 4
+ },
+ {
+  "id": "extra-white-sauce-pasta",
+  "name": "White Sauce Pasta",
+  "local_names": [
+   "White Sauce Pasta",
+   "Alfredo Pasta",
+   "Creamy Pasta"
+  ],
+  "category": "Restaurant food",
+  "serving_label": "1 plate",
+  "serving_grams": 300,
+  "calories": 620,
+  "protein_g": 17,
+  "carbs_g": 76,
+  "fat_g": 27,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-red-sauce-pasta",
+  "name": "Red Sauce Pasta",
+  "local_names": [
+   "Red Sauce Pasta",
+   "Arrabbiata Pasta",
+   "Tomato Pasta"
+  ],
+  "category": "Restaurant food",
+  "serving_label": "1 plate",
+  "serving_grams": 300,
+  "calories": 520,
+  "protein_g": 15,
+  "carbs_g": 84,
+  "fat_g": 13,
+  "fiber_g": 7
+ },
+ {
+  "id": "extra-masala-pasta",
+  "name": "Masala Pasta",
+  "local_names": [
+   "Masala Pasta",
+   "Indian Style Pasta",
+   "Desi Pasta"
+  ],
+  "category": "Restaurant food",
+  "serving_label": "1 plate",
+  "serving_grams": 300,
+  "calories": 540,
+  "protein_g": 14,
+  "carbs_g": 82,
+  "fat_g": 16,
+  "fiber_g": 6
+ },
+ {
+  "id": "extra-veg-pizza",
+  "name": "Veg Pizza",
+  "local_names": [
+   "Veg Pizza",
+   "Vegetable Pizza",
+   "Cheese Pizza"
+  ],
+  "category": "Restaurant food",
+  "serving_label": "2 slices",
+  "serving_grams": 220,
+  "calories": 560,
+  "protein_g": 22,
+  "carbs_g": 72,
+  "fat_g": 21,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-paneer-pizza",
+  "name": "Paneer Pizza",
+  "local_names": [
+   "Paneer Pizza",
+   "Paneer Tikka Pizza"
+  ],
+  "category": "Restaurant food",
+  "serving_label": "2 slices",
+  "serving_grams": 240,
+  "calories": 620,
+  "protein_g": 27,
+  "carbs_g": 70,
+  "fat_g": 25,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-chicken-pizza",
+  "name": "Chicken Pizza",
+  "local_names": [
+   "Chicken Pizza",
+   "Chicken Tikka Pizza"
+  ],
+  "category": "Restaurant food",
+  "serving_label": "2 slices",
+  "serving_grams": 240,
+  "calories": 610,
+  "protein_g": 32,
+  "carbs_g": 68,
+  "fat_g": 22,
+  "fiber_g": 4
+ },
+ {
+  "id": "extra-veg-burger",
+  "name": "Veg Burger",
+  "local_names": [
+   "Veg Burger",
+   "Vegetable Burger",
+   "Aloo Tikki Burger"
+  ],
+  "category": "Restaurant food",
+  "serving_label": "1 burger",
+  "serving_grams": 180,
+  "calories": 420,
+  "protein_g": 11,
+  "carbs_g": 54,
+  "fat_g": 17,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-chicken-burger",
+  "name": "Chicken Burger",
+  "local_names": [
+   "Chicken Burger",
+   "Crispy Chicken Burger"
+  ],
+  "category": "Restaurant food",
+  "serving_label": "1 burger",
+  "serving_grams": 210,
+  "calories": 540,
+  "protein_g": 26,
+  "carbs_g": 52,
+  "fat_g": 24,
+  "fiber_g": 4
+ },
+ {
+  "id": "extra-paneer-burger",
+  "name": "Paneer Burger",
+  "local_names": [
+   "Paneer Burger",
+   "Crispy Paneer Burger"
+  ],
+  "category": "Restaurant food",
+  "serving_label": "1 burger",
+  "serving_grams": 200,
+  "calories": 520,
+  "protein_g": 19,
+  "carbs_g": 54,
+  "fat_g": 24,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-club-sandwich",
+  "name": "Club Sandwich",
+  "local_names": [
+   "Club Sandwich",
+   "Veg Club Sandwich"
+  ],
+  "category": "Restaurant food",
+  "serving_label": "1 sandwich",
+  "serving_grams": 220,
+  "calories": 480,
+  "protein_g": 15,
+  "carbs_g": 58,
+  "fat_g": 20,
+  "fiber_g": 6
+ },
+ {
+  "id": "extra-chicken-sandwich",
+  "name": "Chicken Sandwich",
+  "local_names": [
+   "Chicken Sandwich",
+   "Grilled Chicken Sandwich"
+  ],
+  "category": "Restaurant food",
+  "serving_label": "1 sandwich",
+  "serving_grams": 220,
+  "calories": 470,
+  "protein_g": 28,
+  "carbs_g": 48,
+  "fat_g": 17,
+  "fiber_g": 4
+ },
+ {
+  "id": "extra-french-fries",
+  "name": "French Fries",
+  "local_names": [
+   "French Fries",
+   "Fries",
+   "Aloo Fries"
+  ],
+  "category": "Street food & snacks",
+  "serving_label": "1 medium pack",
+  "serving_grams": 120,
+  "calories": 380,
+  "protein_g": 4,
+  "carbs_g": 48,
+  "fat_g": 18,
+  "fiber_g": 4
+ },
+ {
+  "id": "extra-peri-peri-fries",
+  "name": "Peri Peri Fries",
+  "local_names": [
+   "Peri Peri Fries",
+   "Masala Fries"
+  ],
+  "category": "Street food & snacks",
+  "serving_label": "1 medium pack",
+  "serving_grams": 120,
+  "calories": 390,
+  "protein_g": 4,
+  "carbs_g": 49,
+  "fat_g": 18,
+  "fiber_g": 4
+ },
+ {
+  "id": "extra-cold-coffee",
+  "name": "Cold Coffee",
+  "local_names": [
+   "Cold Coffee",
+   "Iced Coffee",
+   "Cold Coffee with Ice Cream"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 glass",
+  "serving_grams": 300,
+  "calories": 280,
+  "protein_g": 7,
+  "carbs_g": 38,
+  "fat_g": 10,
+  "fiber_g": 1
+ },
+ {
+  "id": "extra-cappuccino",
+  "name": "Cappuccino",
+  "local_names": [
+   "Cappuccino",
+   "Hot Coffee",
+   "Coffee with Milk"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 cup",
+  "serving_grams": 180,
+  "calories": 90,
+  "protein_g": 5,
+  "carbs_g": 9,
+  "fat_g": 4,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-espresso",
+  "name": "Espresso",
+  "local_names": [
+   "Espresso",
+   "Black Coffee Shot"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 shot",
+  "serving_grams": 60,
+  "calories": 5,
+  "protein_g": 0.3,
+  "carbs_g": 0.8,
+  "fat_g": 0,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-americano",
+  "name": "Americano",
+  "local_names": [
+   "Americano",
+   "Black Coffee"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 cup",
+  "serving_grams": 240,
+  "calories": 10,
+  "protein_g": 0.5,
+  "carbs_g": 1.5,
+  "fat_g": 0,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-protein-shake",
+  "name": "Protein Shake",
+  "local_names": [
+   "Protein Shake",
+   "Whey Shake",
+   "Protein Drink"
+  ],
+  "category": "Dairy & everyday proteins",
+  "serving_label": "1 glass",
+  "serving_grams": 300,
+  "calories": 180,
+  "protein_g": 28,
+  "carbs_g": 10,
+  "fat_g": 3,
+  "fiber_g": 1
+ },
+ {
+  "id": "extra-whey-protein-powder",
+  "name": "Whey Protein Powder",
+  "local_names": [
+   "Whey Protein Powder",
+   "Whey Protein",
+   "Protein Powder"
+  ],
+  "category": "Dairy & everyday proteins",
+  "serving_label": "1 scoop",
+  "serving_grams": 30,
+  "calories": 120,
+  "protein_g": 24,
+  "carbs_g": 3,
+  "fat_g": 1.5,
+  "fiber_g": 0.5
+ },
+ {
+  "id": "extra-peanut-butter",
+  "name": "Peanut Butter",
+  "local_names": [
+   "Peanut Butter",
+   "Moongphali Butter"
+  ],
+  "category": "Nuts & seeds",
+  "serving_label": "2 tablespoon",
+  "serving_grams": 32,
+  "calories": 190,
+  "protein_g": 8,
+  "carbs_g": 6,
+  "fat_g": 16,
+  "fiber_g": 2
+ },
+ {
+  "id": "extra-plain-oats",
+  "name": "Plain Oats",
+  "local_names": [
+   "Plain Oats",
+   "Oatmeal",
+   "Rolled Oats",
+   "Oats Porridge"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "1 bowl cooked",
+  "serving_grams": 240,
+  "calories": 260,
+  "protein_g": 9,
+  "carbs_g": 44,
+  "fat_g": 5,
+  "fiber_g": 7
+ },
+ {
+  "id": "extra-masala-oats",
+  "name": "Masala Oats",
+  "local_names": [
+   "Masala Oats",
+   "Savoury Oats"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "1 bowl",
+  "serving_grams": 240,
+  "calories": 290,
+  "protein_g": 9,
+  "carbs_g": 46,
+  "fat_g": 7,
+  "fiber_g": 7
+ },
+ {
+  "id": "extra-cornflakes-with-milk",
+  "name": "Cornflakes with Milk",
+  "local_names": [
+   "Cornflakes with Milk",
+   "Corn Flakes",
+   "Cereal with Milk"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "1 bowl",
+  "serving_grams": 220,
+  "calories": 280,
+  "protein_g": 8,
+  "carbs_g": 52,
+  "fat_g": 4,
+  "fiber_g": 2
+ },
+ {
+  "id": "extra-muesli-with-milk",
+  "name": "Muesli with Milk",
+  "local_names": [
+   "Muesli with Milk",
+   "Muesli Bowl"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "1 bowl",
+  "serving_grams": 220,
+  "calories": 360,
+  "protein_g": 11,
+  "carbs_g": 54,
+  "fat_g": 11,
+  "fiber_g": 7
+ },
+ {
+  "id": "extra-granola",
+  "name": "Granola",
+  "local_names": [
+   "Granola",
+   "Granola Bowl"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "50 g",
+  "serving_grams": 50,
+  "calories": 230,
+  "protein_g": 5,
+  "carbs_g": 32,
+  "fat_g": 9,
+  "fiber_g": 4
+ },
+ {
+  "id": "extra-brown-bread",
+  "name": "Brown Bread",
+  "local_names": [
+   "Brown Bread",
+   "Whole Wheat Bread",
+   "Atta Bread"
+  ],
+  "category": "Staples & breads",
+  "serving_label": "2 slices",
+  "serving_grams": 60,
+  "calories": 150,
+  "protein_g": 6,
+  "carbs_g": 27,
+  "fat_g": 2,
+  "fiber_g": 4
+ },
+ {
+  "id": "extra-white-bread",
+  "name": "White Bread",
+  "local_names": [
+   "White Bread",
+   "Bread Slice"
+  ],
+  "category": "Staples & breads",
+  "serving_label": "2 slices",
+  "serving_grams": 50,
+  "calories": 135,
+  "protein_g": 4,
+  "carbs_g": 26,
+  "fat_g": 1.5,
+  "fiber_g": 1.5
+ },
+ {
+  "id": "extra-multigrain-bread",
+  "name": "Multigrain Bread",
+  "local_names": [
+   "Multigrain Bread",
+   "Multi Grain Bread"
+  ],
+  "category": "Staples & breads",
+  "serving_label": "2 slices",
+  "serving_grams": 64,
+  "calories": 165,
+  "protein_g": 7,
+  "carbs_g": 28,
+  "fat_g": 3,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-cheese-slice",
+  "name": "Cheese Slice",
+  "local_names": [
+   "Cheese Slice",
+   "Processed Cheese Slice"
+  ],
+  "category": "Dairy & everyday proteins",
+  "serving_label": "1 slice",
+  "serving_grams": 20,
+  "calories": 65,
+  "protein_g": 3.5,
+  "carbs_g": 1,
+  "fat_g": 5,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-cheese-cube",
+  "name": "Cheese Cube",
+  "local_names": [
+   "Cheese Cube",
+   "Processed Cheese Cube"
+  ],
+  "category": "Dairy & everyday proteins",
+  "serving_label": "1 cube",
+  "serving_grams": 25,
+  "calories": 80,
+  "protein_g": 4,
+  "carbs_g": 1,
+  "fat_g": 6.5,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-butter",
+  "name": "Butter",
+  "local_names": [
+   "Butter",
+   "Makkhan",
+   "Salted Butter"
+  ],
+  "category": "Dairy & everyday proteins",
+  "serving_label": "1 tablespoon",
+  "serving_grams": 14,
+  "calories": 100,
+  "protein_g": 0.1,
+  "carbs_g": 0,
+  "fat_g": 11.5,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-jam",
+  "name": "Jam",
+  "local_names": [
+   "Jam",
+   "Fruit Jam"
+  ],
+  "category": "Sweets & desserts",
+  "serving_label": "1 tablespoon",
+  "serving_grams": 20,
+  "calories": 55,
+  "protein_g": 0.1,
+  "carbs_g": 13.5,
+  "fat_g": 0,
+  "fiber_g": 0.2
+ },
+ {
+  "id": "extra-honey",
+  "name": "Honey",
+  "local_names": [
+   "Honey",
+   "Shahad"
+  ],
+  "category": "Sweets & desserts",
+  "serving_label": "1 tablespoon",
+  "serving_grams": 21,
+  "calories": 64,
+  "protein_g": 0,
+  "carbs_g": 17,
+  "fat_g": 0,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-brownie",
+  "name": "Brownie",
+  "local_names": [
+   "Brownie",
+   "Chocolate Brownie"
+  ],
+  "category": "Sweets & desserts",
+  "serving_label": "1 piece",
+  "serving_grams": 70,
+  "calories": 320,
+  "protein_g": 4,
+  "carbs_g": 42,
+  "fat_g": 15,
+  "fiber_g": 2
+ },
+ {
+  "id": "extra-chocolate-cake",
+  "name": "Chocolate Cake",
+  "local_names": [
+   "Chocolate Cake",
+   "Chocolate Pastry"
+  ],
+  "category": "Sweets & desserts",
+  "serving_label": "1 slice",
+  "serving_grams": 100,
+  "calories": 380,
+  "protein_g": 5,
+  "carbs_g": 52,
+  "fat_g": 17,
+  "fiber_g": 2
+ },
+ {
+  "id": "extra-vanilla-ice-cream",
+  "name": "Vanilla Ice Cream",
+  "local_names": [
+   "Vanilla Ice Cream",
+   "Ice Cream Vanilla"
+  ],
+  "category": "Sweets & desserts",
+  "serving_label": "1 scoop",
+  "serving_grams": 100,
+  "calories": 210,
+  "protein_g": 3.5,
+  "carbs_g": 24,
+  "fat_g": 11,
+  "fiber_g": 0.5
+ },
+ {
+  "id": "extra-chocolate-ice-cream",
+  "name": "Chocolate Ice Cream",
+  "local_names": [
+   "Chocolate Ice Cream",
+   "Ice Cream Chocolate"
+  ],
+  "category": "Sweets & desserts",
+  "serving_label": "1 scoop",
+  "serving_grams": 100,
+  "calories": 230,
+  "protein_g": 4,
+  "carbs_g": 27,
+  "fat_g": 12,
+  "fiber_g": 1.5
+ },
+ {
+  "id": "extra-mango-ice-cream",
+  "name": "Mango Ice Cream",
+  "local_names": [
+   "Mango Ice Cream",
+   "Ice Cream Mango"
+  ],
+  "category": "Sweets & desserts",
+  "serving_label": "1 scoop",
+  "serving_grams": 100,
+  "calories": 200,
+  "protein_g": 3,
+  "carbs_g": 28,
+  "fat_g": 8,
+  "fiber_g": 1
+ },
+ {
+  "id": "extra-kulfi",
+  "name": "Kulfi",
+  "local_names": [
+   "Kulfi",
+   "Malai Kulfi"
+  ],
+  "category": "Sweets & desserts",
+  "serving_label": "1 piece",
+  "serving_grams": 80,
+  "calories": 190,
+  "protein_g": 5,
+  "carbs_g": 22,
+  "fat_g": 9,
+  "fiber_g": 0.5
+ },
+ {
+  "id": "extra-soya-chaap-curry",
+  "name": "Soya Chaap Curry",
+  "local_names": [
+   "Soya Chaap Curry",
+   "Soya Chaap Masala",
+   "Chaap Curry"
+  ],
+  "category": "North Indian vegetarian",
+  "serving_label": "1 katori",
+  "serving_grams": 180,
+  "calories": 330,
+  "protein_g": 18,
+  "carbs_g": 18,
+  "fat_g": 20,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-tandoori-soya-chaap",
+  "name": "Tandoori Soya Chaap",
+  "local_names": [
+   "Tandoori Soya Chaap",
+   "Soya Chaap Tikka"
+  ],
+  "category": "Street food & snacks",
+  "serving_label": "1 plate",
+  "serving_grams": 180,
+  "calories": 320,
+  "protein_g": 20,
+  "carbs_g": 16,
+  "fat_g": 19,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-soya-nuggets-curry",
+  "name": "Soya Nuggets Curry",
+  "local_names": [
+   "Soya Nuggets Curry",
+   "Soya Chunks Curry",
+   "Meal Maker Curry"
+  ],
+  "category": "North Indian vegetarian",
+  "serving_label": "1 katori",
+  "serving_grams": 180,
+  "calories": 280,
+  "protein_g": 22,
+  "carbs_g": 18,
+  "fat_g": 12,
+  "fiber_g": 7
+ },
+ {
+  "id": "extra-mushroom-masala",
+  "name": "Mushroom Masala",
+  "local_names": [
+   "Mushroom Masala",
+   "Mushroom Curry"
+  ],
+  "category": "North Indian vegetarian",
+  "serving_label": "1 katori",
+  "serving_grams": 170,
+  "calories": 210,
+  "protein_g": 7,
+  "carbs_g": 16,
+  "fat_g": 13,
+  "fiber_g": 4
+ },
+ {
+  "id": "extra-corn-masala",
+  "name": "Corn Masala",
+  "local_names": [
+   "Corn Masala",
+   "Sweet Corn Masala"
+  ],
+  "category": "Street food & snacks",
+  "serving_label": "1 cup",
+  "serving_grams": 150,
+  "calories": 210,
+  "protein_g": 6,
+  "carbs_g": 32,
+  "fat_g": 7,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-baby-corn-masala",
+  "name": "Baby Corn Masala",
+  "local_names": [
+   "Baby Corn Masala",
+   "Baby Corn Curry"
+  ],
+  "category": "North Indian vegetarian",
+  "serving_label": "1 katori",
+  "serving_grams": 170,
+  "calories": 220,
+  "protein_g": 6,
+  "carbs_g": 24,
+  "fat_g": 11,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-shawarma-roll",
+  "name": "Shawarma Roll",
+  "local_names": [
+   "Shawarma Roll",
+   "Chicken Shawarma"
+  ],
+  "category": "Street food & snacks",
+  "serving_label": "1 roll",
+  "serving_grams": 240,
+  "calories": 560,
+  "protein_g": 30,
+  "carbs_g": 58,
+  "fat_g": 21,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-paneer-shawarma",
+  "name": "Paneer Shawarma",
+  "local_names": [
+   "Paneer Shawarma",
+   "Veg Shawarma"
+  ],
+  "category": "Street food & snacks",
+  "serving_label": "1 roll",
+  "serving_grams": 240,
+  "calories": 540,
+  "protein_g": 22,
+  "carbs_g": 60,
+  "fat_g": 22,
+  "fiber_g": 6
+ },
+ {
+  "id": "extra-chicken-kathi-roll",
+  "name": "Chicken Kathi Roll",
+  "local_names": [
+   "Chicken Kathi Roll",
+   "Chicken Roll",
+   "Egg Chicken Roll"
+  ],
+  "category": "Street food & snacks",
+  "serving_label": "1 roll",
+  "serving_grams": 240,
+  "calories": 580,
+  "protein_g": 28,
+  "carbs_g": 62,
+  "fat_g": 23,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-paneer-kathi-roll",
+  "name": "Paneer Kathi Roll",
+  "local_names": [
+   "Paneer Kathi Roll",
+   "Paneer Roll"
+  ],
+  "category": "Street food & snacks",
+  "serving_label": "1 roll",
+  "serving_grams": 240,
+  "calories": 560,
+  "protein_g": 22,
+  "carbs_g": 64,
+  "fat_g": 23,
+  "fiber_g": 6
+ },
+ {
+  "id": "extra-egg-roll",
+  "name": "Egg Roll",
+  "local_names": [
+   "Egg Roll",
+   "Anda Roll"
+  ],
+  "category": "Street food & snacks",
+  "serving_label": "1 roll",
+  "serving_grams": 210,
+  "calories": 480,
+  "protein_g": 18,
+  "carbs_g": 56,
+  "fat_g": 19,
+  "fiber_g": 4
+ },
+ {
+  "id": "extra-veg-thali",
+  "name": "Veg Thali",
+  "local_names": [
+   "Veg Thali",
+   "Indian Thali",
+   "Full Thali"
+  ],
+  "category": "lunch",
+  "serving_label": "1 thali",
+  "serving_grams": 650,
+  "calories": 950,
+  "protein_g": 28,
+  "carbs_g": 135,
+  "fat_g": 32,
+  "fiber_g": 14
+ },
+ {
+  "id": "extra-north-indian-thali",
+  "name": "North Indian Thali",
+  "local_names": [
+   "North Indian Thali",
+   "Punjabi Thali"
+  ],
+  "category": "lunch",
+  "serving_label": "1 thali",
+  "serving_grams": 700,
+  "calories": 1050,
+  "protein_g": 32,
+  "carbs_g": 140,
+  "fat_g": 40,
+  "fiber_g": 15
+ },
+ {
+  "id": "extra-south-indian-thali",
+  "name": "South Indian Thali",
+  "local_names": [
+   "South Indian Thali",
+   "Meals",
+   "Banana Leaf Meals"
+  ],
+  "category": "lunch",
+  "serving_label": "1 thali",
+  "serving_grams": 650,
+  "calories": 900,
+  "protein_g": 24,
+  "carbs_g": 145,
+  "fat_g": 24,
+  "fiber_g": 13
+ },
+ {
+  "id": "extra-gujarati-thali",
+  "name": "Gujarati Thali",
+  "local_names": [
+   "Gujarati Thali",
+   "Gujarati Meals"
+  ],
+  "category": "lunch",
+  "serving_label": "1 thali",
+  "serving_grams": 650,
+  "calories": 920,
+  "protein_g": 26,
+  "carbs_g": 138,
+  "fat_g": 30,
+  "fiber_g": 14
+ },
+ {
+  "id": "extra-rajasthani-thali",
+  "name": "Rajasthani Thali",
+  "local_names": [
+   "Rajasthani Thali",
+   "Marwari Thali"
+  ],
+  "category": "lunch",
+  "serving_label": "1 thali",
+  "serving_grams": 700,
+  "calories": 1100,
+  "protein_g": 30,
+  "carbs_g": 145,
+  "fat_g": 44,
+  "fiber_g": 15
+ },
+ {
+  "id": "extra-bengali-thali",
+  "name": "Bengali Thali",
+  "local_names": [
+   "Bengali Thali",
+   "Bengali Meals"
+  ],
+  "category": "lunch",
+  "serving_label": "1 thali",
+  "serving_grams": 650,
+  "calories": 950,
+  "protein_g": 34,
+  "carbs_g": 130,
+  "fat_g": 30,
+  "fiber_g": 12
+ },
+ {
+  "id": "extra-chicken-thali",
+  "name": "Chicken Thali",
+  "local_names": [
+   "Chicken Thali",
+   "Non Veg Thali"
+  ],
+  "category": "lunch",
+  "serving_label": "1 thali",
+  "serving_grams": 700,
+  "calories": 1100,
+  "protein_g": 48,
+  "carbs_g": 132,
+  "fat_g": 40,
+  "fiber_g": 12
+ },
+ {
+  "id": "extra-dal-rice",
+  "name": "Dal Rice",
+  "local_names": [
+   "Dal Rice",
+   "Dal Chawal"
+  ],
+  "category": "lunch",
+  "serving_label": "1 plate",
+  "serving_grams": 380,
+  "calories": 540,
+  "protein_g": 17,
+  "carbs_g": 86,
+  "fat_g": 12,
+  "fiber_g": 10
+ },
+ {
+  "id": "extra-rajma-rice-bowl",
+  "name": "Rajma Rice Bowl",
+  "local_names": [
+   "Rajma Rice Bowl",
+   "Rajma Chawal Bowl"
+  ],
+  "category": "lunch",
+  "serving_label": "1 bowl",
+  "serving_grams": 380,
+  "calories": 570,
+  "protein_g": 18,
+  "carbs_g": 90,
+  "fat_g": 13,
+  "fiber_g": 13
+ },
+ {
+  "id": "extra-chole-rice",
+  "name": "Chole Rice",
+  "local_names": [
+   "Chole Rice",
+   "Chole Chawal"
+  ],
+  "category": "lunch",
+  "serving_label": "1 plate",
+  "serving_grams": 380,
+  "calories": 590,
+  "protein_g": 18,
+  "carbs_g": 88,
+  "fat_g": 17,
+  "fiber_g": 12
+ },
+ {
+  "id": "extra-kadhi-rice",
+  "name": "Kadhi Rice",
+  "local_names": [
+   "Kadhi Rice",
+   "Kadhi Chawal"
+  ],
+  "category": "lunch",
+  "serving_label": "1 plate",
+  "serving_grams": 380,
+  "calories": 520,
+  "protein_g": 14,
+  "carbs_g": 80,
+  "fat_g": 14,
+  "fiber_g": 6
+ },
+ {
+  "id": "extra-sambar-rice",
+  "name": "Sambar Rice",
+  "local_names": [
+   "Sambar Rice",
+   "Sambar Sadam"
+  ],
+  "category": "lunch",
+  "serving_label": "1 plate",
+  "serving_grams": 380,
+  "calories": 520,
+  "protein_g": 15,
+  "carbs_g": 86,
+  "fat_g": 11,
+  "fiber_g": 9
+ },
+ {
+  "id": "extra-curd-rice",
+  "name": "Curd Rice",
+  "local_names": [
+   "Curd Rice",
+   "Dahi Chawal",
+   "Thayir Sadam"
+  ],
+  "category": "lunch",
+  "serving_label": "1 bowl",
+  "serving_grams": 320,
+  "calories": 420,
+  "protein_g": 12,
+  "carbs_g": 68,
+  "fat_g": 10,
+  "fiber_g": 3
+ },
+ {
+  "id": "extra-lemon-rice",
+  "name": "Lemon Rice",
+  "local_names": [
+   "Lemon Rice",
+   "Nimbu Chawal",
+   "Chitranna"
+  ],
+  "category": "lunch",
+  "serving_label": "1 plate",
+  "serving_grams": 300,
+  "calories": 470,
+  "protein_g": 8,
+  "carbs_g": 78,
+  "fat_g": 13,
+  "fiber_g": 4
+ },
+ {
+  "id": "extra-tamarind-rice",
+  "name": "Tamarind Rice",
+  "local_names": [
+   "Tamarind Rice",
+   "Imli Chawal",
+   "Puliyodarai"
+  ],
+  "category": "lunch",
+  "serving_label": "1 plate",
+  "serving_grams": 300,
+  "calories": 500,
+  "protein_g": 8,
+  "carbs_g": 82,
+  "fat_g": 15,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-coconut-rice",
+  "name": "Coconut Rice",
+  "local_names": [
+   "Coconut Rice",
+   "Nariyal Chawal"
+  ],
+  "category": "lunch",
+  "serving_label": "1 plate",
+  "serving_grams": 300,
+  "calories": 520,
+  "protein_g": 8,
+  "carbs_g": 76,
+  "fat_g": 19,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-tomato-rice",
+  "name": "Tomato Rice",
+  "local_names": [
+   "Tomato Rice",
+   "Tamatar Chawal"
+  ],
+  "category": "lunch",
+  "serving_label": "1 plate",
+  "serving_grams": 300,
+  "calories": 460,
+  "protein_g": 8,
+  "carbs_g": 78,
+  "fat_g": 11,
+  "fiber_g": 4
+ },
+ {
+  "id": "extra-jeera-rice",
+  "name": "Jeera Rice",
+  "local_names": [
+   "Jeera Rice",
+   "Zeera Rice"
+  ],
+  "category": "Rice & grains",
+  "serving_label": "1 plate",
+  "serving_grams": 280,
+  "calories": 430,
+  "protein_g": 8,
+  "carbs_g": 74,
+  "fat_g": 10,
+  "fiber_g": 3
+ },
+ {
+  "id": "extra-ghee-rice",
+  "name": "Ghee Rice",
+  "local_names": [
+   "Ghee Rice",
+   "Neychoru"
+  ],
+  "category": "Rice & grains",
+  "serving_label": "1 plate",
+  "serving_grams": 280,
+  "calories": 500,
+  "protein_g": 7,
+  "carbs_g": 74,
+  "fat_g": 18,
+  "fiber_g": 3
+ },
+ {
+  "id": "extra-brown-rice-cooked",
+  "name": "Brown Rice Cooked",
+  "local_names": [
+   "Brown Rice Cooked",
+   "Brown Rice",
+   "Cooked Brown Rice"
+  ],
+  "category": "Rice & grains",
+  "serving_label": "1 cup cooked",
+  "serving_grams": 195,
+  "calories": 215,
+  "protein_g": 5,
+  "carbs_g": 45,
+  "fat_g": 1.8,
+  "fiber_g": 3.5
+ },
+ {
+  "id": "extra-white-rice-cooked",
+  "name": "White Rice Cooked",
+  "local_names": [
+   "White Rice Cooked",
+   "Steamed Rice",
+   "Cooked Rice",
+   "Chawal"
+  ],
+  "category": "Rice & grains",
+  "serving_label": "1 cup cooked",
+  "serving_grams": 195,
+  "calories": 255,
+  "protein_g": 5,
+  "carbs_g": 56,
+  "fat_g": 0.5,
+  "fiber_g": 0.8
+ },
+ {
+  "id": "extra-quinoa-cooked",
+  "name": "Quinoa Cooked",
+  "local_names": [
+   "Quinoa Cooked",
+   "Quinoa"
+  ],
+  "category": "Rice & grains",
+  "serving_label": "1 cup cooked",
+  "serving_grams": 185,
+  "calories": 222,
+  "protein_g": 8,
+  "carbs_g": 39,
+  "fat_g": 3.6,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-millet-rice-cooked",
+  "name": "Millet Rice Cooked",
+  "local_names": [
+   "Millet Rice Cooked",
+   "Millet Cooked"
+  ],
+  "category": "Rice & grains",
+  "serving_label": "1 cup cooked",
+  "serving_grams": 190,
+  "calories": 220,
+  "protein_g": 6,
+  "carbs_g": 42,
+  "fat_g": 2,
+  "fiber_g": 4
+ },
+ {
+  "id": "extra-oats-upma",
+  "name": "Oats Upma",
+  "local_names": [
+   "Oats Upma",
+   "Oat Upma"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "1 bowl",
+  "serving_grams": 220,
+  "calories": 300,
+  "protein_g": 10,
+  "carbs_g": 44,
+  "fat_g": 8,
+  "fiber_g": 7
+ },
+ {
+  "id": "extra-rava-upma",
+  "name": "Rava Upma",
+  "local_names": [
+   "Rava Upma",
+   "Sooji Upma",
+   "Upma"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "1 bowl",
+  "serving_grams": 220,
+  "calories": 330,
+  "protein_g": 8,
+  "carbs_g": 52,
+  "fat_g": 9,
+  "fiber_g": 4
+ },
+ {
+  "id": "extra-poha",
+  "name": "Poha",
+  "local_names": [
+   "Poha",
+   "Kanda Poha",
+   "Flattened Rice"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "1 plate",
+  "serving_grams": 220,
+  "calories": 320,
+  "protein_g": 7,
+  "carbs_g": 56,
+  "fat_g": 7,
+  "fiber_g": 4
+ },
+ {
+  "id": "extra-indori-poha",
+  "name": "Indori Poha",
+  "local_names": [
+   "Indori Poha",
+   "Indore Poha"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "1 plate",
+  "serving_grams": 240,
+  "calories": 360,
+  "protein_g": 8,
+  "carbs_g": 60,
+  "fat_g": 9,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-sabudana-khichdi-bowl",
+  "name": "Sabudana Khichdi Bowl",
+  "local_names": [
+   "Sabudana Khichdi Bowl",
+   "Sabudana Khichdi"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "1 bowl",
+  "serving_grams": 240,
+  "calories": 430,
+  "protein_g": 6,
+  "carbs_g": 72,
+  "fat_g": 13,
+  "fiber_g": 3
+ },
+ {
+  "id": "extra-aloo-paratha-with-curd",
+  "name": "Aloo Paratha with Curd",
+  "local_names": [
+   "Aloo Paratha with Curd",
+   "Aloo Paratha Dahi"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "1 paratha with curd",
+  "serving_grams": 220,
+  "calories": 480,
+  "protein_g": 13,
+  "carbs_g": 62,
+  "fat_g": 19,
+  "fiber_g": 6
+ },
+ {
+  "id": "extra-paneer-paratha-with-curd",
+  "name": "Paneer Paratha with Curd",
+  "local_names": [
+   "Paneer Paratha with Curd",
+   "Paneer Paratha Dahi"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "1 paratha with curd",
+  "serving_grams": 230,
+  "calories": 520,
+  "protein_g": 20,
+  "carbs_g": 58,
+  "fat_g": 22,
+  "fiber_g": 6
+ },
+ {
+  "id": "extra-moong-dal-chilla",
+  "name": "Moong Dal Chilla",
+  "local_names": [
+   "Moong Dal Chilla",
+   "Moong Chilla"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "2 chilla",
+  "serving_grams": 180,
+  "calories": 320,
+  "protein_g": 16,
+  "carbs_g": 38,
+  "fat_g": 11,
+  "fiber_g": 7
+ },
+ {
+  "id": "extra-besan-chilla",
+  "name": "Besan Chilla",
+  "local_names": [
+   "Besan Chilla",
+   "Besan Cheela"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "2 chilla",
+  "serving_grams": 180,
+  "calories": 340,
+  "protein_g": 14,
+  "carbs_g": 40,
+  "fat_g": 13,
+  "fiber_g": 6
+ },
+ {
+  "id": "extra-ragi-dosa",
+  "name": "Ragi Dosa",
+  "local_names": [
+   "Ragi Dosa",
+   "Nachni Dosa"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "1 dosa",
+  "serving_grams": 120,
+  "calories": 260,
+  "protein_g": 7,
+  "carbs_g": 44,
+  "fat_g": 6,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-set-dosa",
+  "name": "Set Dosa",
+  "local_names": [
+   "Set Dosa",
+   "Soft Dosa"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "2 dosa",
+  "serving_grams": 160,
+  "calories": 340,
+  "protein_g": 8,
+  "carbs_g": 60,
+  "fat_g": 7,
+  "fiber_g": 4
+ },
+ {
+  "id": "extra-rava-dosa",
+  "name": "Rava Dosa",
+  "local_names": [
+   "Rava Dosa",
+   "Rava Masala Dosa"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "1 dosa",
+  "serving_grams": 140,
+  "calories": 360,
+  "protein_g": 8,
+  "carbs_g": 54,
+  "fat_g": 12,
+  "fiber_g": 4
+ },
+ {
+  "id": "extra-onion-uttapam",
+  "name": "Onion Uttapam",
+  "local_names": [
+   "Onion Uttapam",
+   "Onion Uthappam"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "1 uttapam",
+  "serving_grams": 180,
+  "calories": 380,
+  "protein_g": 10,
+  "carbs_g": 58,
+  "fat_g": 11,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-tomato-uttapam",
+  "name": "Tomato Uttapam",
+  "local_names": [
+   "Tomato Uttapam",
+   "Tomato Uthappam"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "1 uttapam",
+  "serving_grams": 180,
+  "calories": 370,
+  "protein_g": 10,
+  "carbs_g": 57,
+  "fat_g": 10,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-medu-vada-sambar",
+  "name": "Medu Vada Sambar",
+  "local_names": [
+   "Medu Vada Sambar",
+   "Vada Sambar"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "2 vada with sambar",
+  "serving_grams": 240,
+  "calories": 430,
+  "protein_g": 14,
+  "carbs_g": 52,
+  "fat_g": 18,
+  "fiber_g": 8
+ },
+ {
+  "id": "extra-idli-sambar",
+  "name": "Idli Sambar",
+  "local_names": [
+   "Idli Sambar",
+   "Idli with Sambar"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "3 idli with sambar",
+  "serving_grams": 300,
+  "calories": 380,
+  "protein_g": 13,
+  "carbs_g": 66,
+  "fat_g": 7,
+  "fiber_g": 7
+ },
+ {
+  "id": "extra-dosa-sambar-chutney",
+  "name": "Dosa Sambar Chutney",
+  "local_names": [
+   "Dosa Sambar Chutney",
+   "Plain Dosa Meal"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "1 dosa meal",
+  "serving_grams": 260,
+  "calories": 480,
+  "protein_g": 13,
+  "carbs_g": 72,
+  "fat_g": 15,
+  "fiber_g": 7
+ },
+ {
+  "id": "extra-masala-dosa-meal",
+  "name": "Masala Dosa Meal",
+  "local_names": [
+   "Masala Dosa Meal",
+   "Masala Dosa with Sambar"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "1 dosa meal",
+  "serving_grams": 320,
+  "calories": 580,
+  "protein_g": 15,
+  "carbs_g": 84,
+  "fat_g": 20,
+  "fiber_g": 8
+ },
+ {
+  "id": "extra-pesarattu",
+  "name": "Pesarattu",
+  "local_names": [
+   "Pesarattu",
+   "Moong Dal Dosa"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "1 dosa",
+  "serving_grams": 140,
+  "calories": 320,
+  "protein_g": 14,
+  "carbs_g": 42,
+  "fat_g": 10,
+  "fiber_g": 7
+ },
+ {
+  "id": "extra-appam-with-stew",
+  "name": "Appam with Stew",
+  "local_names": [
+   "Appam with Stew",
+   "Appam Vegetable Stew"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "2 appam with stew",
+  "serving_grams": 300,
+  "calories": 480,
+  "protein_g": 10,
+  "carbs_g": 72,
+  "fat_g": 16,
+  "fiber_g": 7
+ },
+ {
+  "id": "extra-puttu-kadala",
+  "name": "Puttu Kadala",
+  "local_names": [
+   "Puttu Kadala",
+   "Puttu and Kadala Curry"
+  ],
+  "category": "Breakfast & tiffin",
+  "serving_label": "1 plate",
+  "serving_grams": 320,
+  "calories": 560,
+  "protein_g": 17,
+  "carbs_g": 84,
+  "fat_g": 16,
+  "fiber_g": 12
+ },
+ {
+  "id": "extra-chicken-curry-with-rice",
+  "name": "Chicken Curry with Rice",
+  "local_names": [
+   "Chicken Curry with Rice",
+   "Chicken Curry Rice"
+  ],
+  "category": "lunch",
+  "serving_label": "1 plate",
+  "serving_grams": 450,
+  "calories": 760,
+  "protein_g": 42,
+  "carbs_g": 82,
+  "fat_g": 27,
+  "fiber_g": 6
+ },
+ {
+  "id": "extra-egg-curry-with-rice",
+  "name": "Egg Curry with Rice",
+  "local_names": [
+   "Egg Curry with Rice",
+   "Egg Curry Rice"
+  ],
+  "category": "lunch",
+  "serving_label": "1 plate",
+  "serving_grams": 430,
+  "calories": 680,
+  "protein_g": 24,
+  "carbs_g": 82,
+  "fat_g": 26,
+  "fiber_g": 6
+ },
+ {
+  "id": "extra-fish-curry-with-rice",
+  "name": "Fish Curry with Rice",
+  "local_names": [
+   "Fish Curry with Rice",
+   "Fish Curry Rice"
+  ],
+  "category": "lunch",
+  "serving_label": "1 plate",
+  "serving_grams": 450,
+  "calories": 700,
+  "protein_g": 36,
+  "carbs_g": 84,
+  "fat_g": 22,
+  "fiber_g": 6
+ },
+ {
+  "id": "extra-paneer-butter-masala-with-naan",
+  "name": "Paneer Butter Masala with Naan",
+  "local_names": [
+   "Paneer Butter Masala with Naan",
+   "Paneer Butter Masala Meal"
+  ],
+  "category": "lunch",
+  "serving_label": "1 plate",
+  "serving_grams": 420,
+  "calories": 820,
+  "protein_g": 29,
+  "carbs_g": 82,
+  "fat_g": 42,
+  "fiber_g": 8
+ },
+ {
+  "id": "extra-dal-makhani-with-naan",
+  "name": "Dal Makhani with Naan",
+  "local_names": [
+   "Dal Makhani with Naan",
+   "Dal Makhani Meal"
+  ],
+  "category": "lunch",
+  "serving_label": "1 plate",
+  "serving_grams": 420,
+  "calories": 780,
+  "protein_g": 24,
+  "carbs_g": 90,
+  "fat_g": 34,
+  "fiber_g": 12
+ },
+ {
+  "id": "extra-chole-bhature-plate",
+  "name": "Chole Bhature Plate",
+  "local_names": [
+   "Chole Bhature Plate",
+   "Chole Bhature Meal"
+  ],
+  "category": "lunch",
+  "serving_label": "1 plate",
+  "serving_grams": 420,
+  "calories": 850,
+  "protein_g": 24,
+  "carbs_g": 112,
+  "fat_g": 33,
+  "fiber_g": 14
+ },
+ {
+  "id": "extra-rajma-with-roti",
+  "name": "Rajma with Roti",
+  "local_names": [
+   "Rajma with Roti",
+   "Rajma Roti Meal"
+  ],
+  "category": "lunch",
+  "serving_label": "2 roti with rajma",
+  "serving_grams": 360,
+  "calories": 560,
+  "protein_g": 20,
+  "carbs_g": 82,
+  "fat_g": 15,
+  "fiber_g": 14
+ },
+ {
+  "id": "extra-dal-with-roti",
+  "name": "Dal with Roti",
+  "local_names": [
+   "Dal with Roti",
+   "Dal Roti Meal"
+  ],
+  "category": "lunch",
+  "serving_label": "2 roti with dal",
+  "serving_grams": 340,
+  "calories": 500,
+  "protein_g": 19,
+  "carbs_g": 76,
+  "fat_g": 12,
+  "fiber_g": 12
+ },
+ {
+  "id": "extra-sabzi-with-roti",
+  "name": "Sabzi with Roti",
+  "local_names": [
+   "Sabzi with Roti",
+   "Sabzi Roti Meal"
+  ],
+  "category": "lunch",
+  "serving_label": "2 roti with sabzi",
+  "serving_grams": 340,
+  "calories": 480,
+  "protein_g": 14,
+  "carbs_g": 72,
+  "fat_g": 15,
+  "fiber_g": 10
+ },
+ {
+  "id": "extra-paneer-sabzi-with-roti",
+  "name": "Paneer Sabzi with Roti",
+  "local_names": [
+   "Paneer Sabzi with Roti",
+   "Paneer Roti Meal"
+  ],
+  "category": "lunch",
+  "serving_label": "2 roti with paneer",
+  "serving_grams": 380,
+  "calories": 620,
+  "protein_g": 26,
+  "carbs_g": 70,
+  "fat_g": 25,
+  "fiber_g": 9
+ },
+ {
+  "id": "extra-chicken-curry-with-roti",
+  "name": "Chicken Curry with Roti",
+  "local_names": [
+   "Chicken Curry with Roti",
+   "Chicken Roti Meal"
+  ],
+  "category": "lunch",
+  "serving_label": "2 roti with chicken",
+  "serving_grams": 400,
+  "calories": 650,
+  "protein_g": 42,
+  "carbs_g": 68,
+  "fat_g": 22,
+  "fiber_g": 8
+ },
+ {
+  "id": "extra-grilled-chicken-breast",
+  "name": "Grilled Chicken Breast",
+  "local_names": [
+   "Grilled Chicken Breast",
+   "Chicken Breast Grilled"
+  ],
+  "category": "Chicken & eggs",
+  "serving_label": "150 g",
+  "serving_grams": 150,
+  "calories": 250,
+  "protein_g": 46,
+  "carbs_g": 0,
+  "fat_g": 5.5,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-boiled-chicken",
+  "name": "Boiled Chicken",
+  "local_names": [
+   "Boiled Chicken",
+   "Chicken Boiled"
+  ],
+  "category": "Chicken & eggs",
+  "serving_label": "150 g",
+  "serving_grams": 150,
+  "calories": 240,
+  "protein_g": 44,
+  "carbs_g": 0,
+  "fat_g": 5,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-chicken-tikka-plate",
+  "name": "Chicken Tikka Plate",
+  "local_names": [
+   "Chicken Tikka Plate",
+   "Chicken Tikka"
+  ],
+  "category": "Chicken & eggs",
+  "serving_label": "1 plate",
+  "serving_grams": 220,
+  "calories": 380,
+  "protein_g": 42,
+  "carbs_g": 10,
+  "fat_g": 18,
+  "fiber_g": 2
+ },
+ {
+  "id": "extra-tandoori-chicken-half",
+  "name": "Tandoori Chicken Half",
+  "local_names": [
+   "Tandoori Chicken Half",
+   "Tandoori Chicken"
+  ],
+  "category": "Chicken & eggs",
+  "serving_label": "half chicken",
+  "serving_grams": 350,
+  "calories": 650,
+  "protein_g": 62,
+  "carbs_g": 8,
+  "fat_g": 40,
+  "fiber_g": 1
+ },
+ {
+  "id": "extra-egg-white-boiled",
+  "name": "Egg White Boiled",
+  "local_names": [
+   "Egg White Boiled",
+   "Boiled Egg White"
+  ],
+  "category": "Chicken & eggs",
+  "serving_label": "1 egg white",
+  "serving_grams": 33,
+  "calories": 17,
+  "protein_g": 3.6,
+  "carbs_g": 0.2,
+  "fat_g": 0.1,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-whole-egg-boiled",
+  "name": "Whole Egg Boiled",
+  "local_names": [
+   "Whole Egg Boiled",
+   "Boiled Anda"
+  ],
+  "category": "Chicken & eggs",
+  "serving_label": "1 egg",
+  "serving_grams": 50,
+  "calories": 78,
+  "protein_g": 6.3,
+  "carbs_g": 0.6,
+  "fat_g": 5.3,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-paneer-raw",
+  "name": "Paneer Raw",
+  "local_names": [
+   "Paneer Raw",
+   "Fresh Paneer",
+   "Cottage Cheese"
+  ],
+  "category": "Dairy & everyday proteins",
+  "serving_label": "100 g",
+  "serving_grams": 100,
+  "calories": 265,
+  "protein_g": 18,
+  "carbs_g": 3.5,
+  "fat_g": 20,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-low-fat-paneer",
+  "name": "Low Fat Paneer",
+  "local_names": [
+   "Low Fat Paneer",
+   "Diet Paneer"
+  ],
+  "category": "Dairy & everyday proteins",
+  "serving_label": "100 g",
+  "serving_grams": 100,
+  "calories": 170,
+  "protein_g": 20,
+  "carbs_g": 4,
+  "fat_g": 8,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-greek-yogurt",
+  "name": "Greek Yogurt",
+  "local_names": [
+   "Greek Yogurt",
+   "Greek Yoghurt",
+   "Hung Curd"
+  ],
+  "category": "Dairy & everyday proteins",
+  "serving_label": "1 cup",
+  "serving_grams": 200,
+  "calories": 180,
+  "protein_g": 18,
+  "carbs_g": 10,
+  "fat_g": 7,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-skyr-yogurt",
+  "name": "Skyr Yogurt",
+  "local_names": [
+   "Skyr Yogurt",
+   "Skyr"
+  ],
+  "category": "Dairy & everyday proteins",
+  "serving_label": "1 cup",
+  "serving_grams": 200,
+  "calories": 140,
+  "protein_g": 22,
+  "carbs_g": 9,
+  "fat_g": 1,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-toned-milk",
+  "name": "Toned Milk",
+  "local_names": [
+   "Toned Milk",
+   "Milk Toned"
+  ],
+  "category": "Dairy & everyday proteins",
+  "serving_label": "1 glass",
+  "serving_grams": 250,
+  "calories": 145,
+  "protein_g": 8,
+  "carbs_g": 12,
+  "fat_g": 6,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-full-cream-milk",
+  "name": "Full Cream Milk",
+  "local_names": [
+   "Full Cream Milk",
+   "Whole Milk"
+  ],
+  "category": "Dairy & everyday proteins",
+  "serving_label": "1 glass",
+  "serving_grams": 250,
+  "calories": 165,
+  "protein_g": 8,
+  "carbs_g": 12,
+  "fat_g": 9,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-skim-milk",
+  "name": "Skim Milk",
+  "local_names": [
+   "Skim Milk",
+   "Skimmed Milk"
+  ],
+  "category": "Dairy & everyday proteins",
+  "serving_label": "1 glass",
+  "serving_grams": 250,
+  "calories": 90,
+  "protein_g": 9,
+  "carbs_g": 13,
+  "fat_g": 0.5,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-soy-milk",
+  "name": "Soy Milk",
+  "local_names": [
+   "Soy Milk",
+   "Soya Milk"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 glass",
+  "serving_grams": 250,
+  "calories": 110,
+  "protein_g": 8,
+  "carbs_g": 8,
+  "fat_g": 4,
+  "fiber_g": 1
+ },
+ {
+  "id": "extra-almond-milk",
+  "name": "Almond Milk",
+  "local_names": [
+   "Almond Milk",
+   "Badam Milk Plant"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 glass",
+  "serving_grams": 250,
+  "calories": 60,
+  "protein_g": 1.5,
+  "carbs_g": 6,
+  "fat_g": 3,
+  "fiber_g": 1
+ },
+ {
+  "id": "extra-oat-milk",
+  "name": "Oat Milk",
+  "local_names": [
+   "Oat Milk",
+   "Oats Milk"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 glass",
+  "serving_grams": 250,
+  "calories": 120,
+  "protein_g": 2,
+  "carbs_g": 19,
+  "fat_g": 4,
+  "fiber_g": 2
+ },
+ {
+  "id": "extra-coconut-milk",
+  "name": "Coconut Milk",
+  "local_names": [
+   "Coconut Milk",
+   "Nariyal Doodh"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 cup",
+  "serving_grams": 240,
+  "calories": 230,
+  "protein_g": 2,
+  "carbs_g": 6,
+  "fat_g": 24,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-roasted-peanuts",
+  "name": "Roasted Peanuts",
+  "local_names": [
+   "Roasted Peanuts",
+   "Moongphali",
+   "Peanuts"
+  ],
+  "category": "Nuts & seeds",
+  "serving_label": "30 g",
+  "serving_grams": 30,
+  "calories": 175,
+  "protein_g": 8,
+  "carbs_g": 5,
+  "fat_g": 14,
+  "fiber_g": 2.5
+ },
+ {
+  "id": "extra-roasted-almonds",
+  "name": "Roasted Almonds",
+  "local_names": [
+   "Roasted Almonds",
+   "Badam",
+   "Almonds"
+  ],
+  "category": "Nuts & seeds",
+  "serving_label": "30 g",
+  "serving_grams": 30,
+  "calories": 175,
+  "protein_g": 6,
+  "carbs_g": 6,
+  "fat_g": 15,
+  "fiber_g": 3.5
+ },
+ {
+  "id": "extra-cashews",
+  "name": "Cashews",
+  "local_names": [
+   "Cashews",
+   "Kaju"
+  ],
+  "category": "Nuts & seeds",
+  "serving_label": "30 g",
+  "serving_grams": 30,
+  "calories": 165,
+  "protein_g": 5.5,
+  "carbs_g": 9,
+  "fat_g": 13,
+  "fiber_g": 1
+ },
+ {
+  "id": "extra-walnuts",
+  "name": "Walnuts",
+  "local_names": [
+   "Walnuts",
+   "Akhrot"
+  ],
+  "category": "Nuts & seeds",
+  "serving_label": "30 g",
+  "serving_grams": 30,
+  "calories": 195,
+  "protein_g": 4.5,
+  "carbs_g": 4,
+  "fat_g": 19,
+  "fiber_g": 2
+ },
+ {
+  "id": "extra-pistachios",
+  "name": "Pistachios",
+  "local_names": [
+   "Pistachios",
+   "Pista"
+  ],
+  "category": "Nuts & seeds",
+  "serving_label": "30 g",
+  "serving_grams": 30,
+  "calories": 170,
+  "protein_g": 6,
+  "carbs_g": 8,
+  "fat_g": 14,
+  "fiber_g": 3
+ },
+ {
+  "id": "extra-pumpkin-seeds",
+  "name": "Pumpkin Seeds",
+  "local_names": [
+   "Pumpkin Seeds",
+   "Kaddu Seeds"
+  ],
+  "category": "Nuts & seeds",
+  "serving_label": "30 g",
+  "serving_grams": 30,
+  "calories": 170,
+  "protein_g": 9,
+  "carbs_g": 4,
+  "fat_g": 14,
+  "fiber_g": 2
+ },
+ {
+  "id": "extra-sunflower-seeds",
+  "name": "Sunflower Seeds",
+  "local_names": [
+   "Sunflower Seeds",
+   "Surajmukhi Seeds"
+  ],
+  "category": "Nuts & seeds",
+  "serving_label": "30 g",
+  "serving_grams": 30,
+  "calories": 175,
+  "protein_g": 6,
+  "carbs_g": 6,
+  "fat_g": 15,
+  "fiber_g": 2.5
+ },
+ {
+  "id": "extra-chia-seeds",
+  "name": "Chia Seeds",
+  "local_names": [
+   "Chia Seeds",
+   "Chia"
+  ],
+  "category": "Nuts & seeds",
+  "serving_label": "1 tablespoon",
+  "serving_grams": 12,
+  "calories": 58,
+  "protein_g": 2,
+  "carbs_g": 5,
+  "fat_g": 3.7,
+  "fiber_g": 4
+ },
+ {
+  "id": "extra-flax-seeds",
+  "name": "Flax Seeds",
+  "local_names": [
+   "Flax Seeds",
+   "Alsi"
+  ],
+  "category": "Nuts & seeds",
+  "serving_label": "1 tablespoon",
+  "serving_grams": 10,
+  "calories": 53,
+  "protein_g": 1.8,
+  "carbs_g": 2.9,
+  "fat_g": 4.2,
+  "fiber_g": 2.7
+ },
+ {
+  "id": "extra-trail-mix",
+  "name": "Trail Mix",
+  "local_names": [
+   "Trail Mix",
+   "Mixed Nuts Dry Fruits"
+  ],
+  "category": "Nuts & seeds",
+  "serving_label": "40 g",
+  "serving_grams": 40,
+  "calories": 200,
+  "protein_g": 6,
+  "carbs_g": 16,
+  "fat_g": 13,
+  "fiber_g": 3
+ },
+ {
+  "id": "extra-dates",
+  "name": "Dates",
+  "local_names": [
+   "Dates",
+   "Khajoor"
+  ],
+  "category": "Fruit & fresh produce",
+  "serving_label": "4 dates",
+  "serving_grams": 40,
+  "calories": 110,
+  "protein_g": 0.8,
+  "carbs_g": 30,
+  "fat_g": 0.1,
+  "fiber_g": 2.7
+ },
+ {
+  "id": "extra-raisins",
+  "name": "Raisins",
+  "local_names": [
+   "Raisins",
+   "Kishmish"
+  ],
+  "category": "Fruit & fresh produce",
+  "serving_label": "30 g",
+  "serving_grams": 30,
+  "calories": 90,
+  "protein_g": 0.9,
+  "carbs_g": 24,
+  "fat_g": 0.1,
+  "fiber_g": 1.1
+ },
+ {
+  "id": "extra-dried-figs",
+  "name": "Dried Figs",
+  "local_names": [
+   "Dried Figs",
+   "Anjeer"
+  ],
+  "category": "Fruit & fresh produce",
+  "serving_label": "3 figs",
+  "serving_grams": 40,
+  "calories": 100,
+  "protein_g": 1.3,
+  "carbs_g": 26,
+  "fat_g": 0.4,
+  "fiber_g": 3.9
+ },
+ {
+  "id": "extra-dried-apricots",
+  "name": "Dried Apricots",
+  "local_names": [
+   "Dried Apricots",
+   "Khubani"
+  ],
+  "category": "Fruit & fresh produce",
+  "serving_label": "40 g",
+  "serving_grams": 40,
+  "calories": 96,
+  "protein_g": 1.4,
+  "carbs_g": 25,
+  "fat_g": 0.2,
+  "fiber_g": 2.9
+ },
+ {
+  "id": "extra-cucumber-salad",
+  "name": "Cucumber Salad",
+  "local_names": [
+   "Cucumber Salad",
+   "Kheera Salad"
+  ],
+  "category": "Fruit & fresh produce",
+  "serving_label": "1 bowl",
+  "serving_grams": 150,
+  "calories": 25,
+  "protein_g": 1,
+  "carbs_g": 5,
+  "fat_g": 0.2,
+  "fiber_g": 1.5
+ },
+ {
+  "id": "extra-mixed-salad",
+  "name": "Mixed Salad",
+  "local_names": [
+   "Mixed Salad",
+   "Green Salad",
+   "Kachumber"
+  ],
+  "category": "Fruit & fresh produce",
+  "serving_label": "1 bowl",
+  "serving_grams": 180,
+  "calories": 60,
+  "protein_g": 2,
+  "carbs_g": 11,
+  "fat_g": 0.5,
+  "fiber_g": 4
+ },
+ {
+  "id": "extra-fruit-salad",
+  "name": "Fruit Salad",
+  "local_names": [
+   "Fruit Salad",
+   "Mixed Fruit Salad"
+  ],
+  "category": "Fruit & fresh produce",
+  "serving_label": "1 bowl",
+  "serving_grams": 220,
+  "calories": 150,
+  "protein_g": 2,
+  "carbs_g": 37,
+  "fat_g": 0.7,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-sprouts-salad",
+  "name": "Sprouts Salad",
+  "local_names": [
+   "Sprouts Salad",
+   "Sprouted Moong Salad"
+  ],
+  "category": "Dal & legumes",
+  "serving_label": "1 bowl",
+  "serving_grams": 180,
+  "calories": 210,
+  "protein_g": 14,
+  "carbs_g": 30,
+  "fat_g": 3,
+  "fiber_g": 9
+ },
+ {
+  "id": "extra-chana-salad",
+  "name": "Chana Salad",
+  "local_names": [
+   "Chana Salad",
+   "Chickpea Salad"
+  ],
+  "category": "Dal & legumes",
+  "serving_label": "1 bowl",
+  "serving_grams": 200,
+  "calories": 300,
+  "protein_g": 14,
+  "carbs_g": 42,
+  "fat_g": 8,
+  "fiber_g": 11
+ },
+ {
+  "id": "extra-rajma-salad",
+  "name": "Rajma Salad",
+  "local_names": [
+   "Rajma Salad",
+   "Kidney Bean Salad"
+  ],
+  "category": "Dal & legumes",
+  "serving_label": "1 bowl",
+  "serving_grams": 200,
+  "calories": 290,
+  "protein_g": 15,
+  "carbs_g": 44,
+  "fat_g": 6,
+  "fiber_g": 12
+ },
+ {
+  "id": "extra-corn-salad",
+  "name": "Corn Salad",
+  "local_names": [
+   "Corn Salad",
+   "Sweet Corn Salad"
+  ],
+  "category": "Fruit & fresh produce",
+  "serving_label": "1 bowl",
+  "serving_grams": 180,
+  "calories": 210,
+  "protein_g": 6,
+  "carbs_g": 38,
+  "fat_g": 4,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-quinoa-salad",
+  "name": "Quinoa Salad",
+  "local_names": [
+   "Quinoa Salad",
+   "Quinoa Bowl"
+  ],
+  "category": "lunch",
+  "serving_label": "1 bowl",
+  "serving_grams": 300,
+  "calories": 430,
+  "protein_g": 15,
+  "carbs_g": 58,
+  "fat_g": 15,
+  "fiber_g": 10
+ },
+ {
+  "id": "extra-buddha-bowl",
+  "name": "Buddha Bowl",
+  "local_names": [
+   "Buddha Bowl",
+   "Healthy Bowl",
+   "Grain Bowl"
+  ],
+  "category": "lunch",
+  "serving_label": "1 bowl",
+  "serving_grams": 380,
+  "calories": 560,
+  "protein_g": 20,
+  "carbs_g": 72,
+  "fat_g": 20,
+  "fiber_g": 14
+ },
+ {
+  "id": "extra-chicken-salad",
+  "name": "Chicken Salad",
+  "local_names": [
+   "Chicken Salad",
+   "Grilled Chicken Salad"
+  ],
+  "category": "lunch",
+  "serving_label": "1 bowl",
+  "serving_grams": 300,
+  "calories": 380,
+  "protein_g": 38,
+  "carbs_g": 18,
+  "fat_g": 16,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-paneer-salad",
+  "name": "Paneer Salad",
+  "local_names": [
+   "Paneer Salad",
+   "Grilled Paneer Salad"
+  ],
+  "category": "lunch",
+  "serving_label": "1 bowl",
+  "serving_grams": 300,
+  "calories": 430,
+  "protein_g": 26,
+  "carbs_g": 20,
+  "fat_g": 27,
+  "fiber_g": 6
+ },
+ {
+  "id": "extra-egg-salad",
+  "name": "Egg Salad",
+  "local_names": [
+   "Egg Salad",
+   "Boiled Egg Salad"
+  ],
+  "category": "lunch",
+  "serving_label": "1 bowl",
+  "serving_grams": 280,
+  "calories": 360,
+  "protein_g": 22,
+  "carbs_g": 16,
+  "fat_g": 22,
+  "fiber_g": 4
+ },
+ {
+  "id": "extra-tomato-soup",
+  "name": "Tomato Soup",
+  "local_names": [
+   "Tomato Soup",
+   "Tamatar Soup"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 bowl",
+  "serving_grams": 250,
+  "calories": 120,
+  "protein_g": 3,
+  "carbs_g": 20,
+  "fat_g": 3,
+  "fiber_g": 3
+ },
+ {
+  "id": "extra-sweet-corn-soup",
+  "name": "Sweet Corn Soup",
+  "local_names": [
+   "Sweet Corn Soup",
+   "Corn Soup"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 bowl",
+  "serving_grams": 250,
+  "calories": 160,
+  "protein_g": 5,
+  "carbs_g": 28,
+  "fat_g": 3,
+  "fiber_g": 3
+ },
+ {
+  "id": "extra-hot-and-sour-soup",
+  "name": "Hot and Sour Soup",
+  "local_names": [
+   "Hot and Sour Soup",
+   "Hot Sour Soup"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 bowl",
+  "serving_grams": 250,
+  "calories": 140,
+  "protein_g": 6,
+  "carbs_g": 20,
+  "fat_g": 4,
+  "fiber_g": 3
+ },
+ {
+  "id": "extra-manchow-soup",
+  "name": "Manchow Soup",
+  "local_names": [
+   "Manchow Soup",
+   "Veg Manchow Soup"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 bowl",
+  "serving_grams": 250,
+  "calories": 180,
+  "protein_g": 6,
+  "carbs_g": 26,
+  "fat_g": 6,
+  "fiber_g": 3
+ },
+ {
+  "id": "extra-dal-soup",
+  "name": "Dal Soup",
+  "local_names": [
+   "Dal Soup",
+   "Lentil Soup"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 bowl",
+  "serving_grams": 250,
+  "calories": 210,
+  "protein_g": 12,
+  "carbs_g": 30,
+  "fat_g": 4,
+  "fiber_g": 8
+ },
+ {
+  "id": "extra-chicken-soup",
+  "name": "Chicken Soup",
+  "local_names": [
+   "Chicken Soup",
+   "Chicken Clear Soup"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 bowl",
+  "serving_grams": 250,
+  "calories": 180,
+  "protein_g": 20,
+  "carbs_g": 10,
+  "fat_g": 6,
+  "fiber_g": 2
+ },
+ {
+  "id": "extra-mushroom-soup",
+  "name": "Mushroom Soup",
+  "local_names": [
+   "Mushroom Soup",
+   "Cream Mushroom Soup"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 bowl",
+  "serving_grams": 250,
+  "calories": 190,
+  "protein_g": 6,
+  "carbs_g": 18,
+  "fat_g": 10,
+  "fiber_g": 3
+ },
+ {
+  "id": "extra-vegetable-soup",
+  "name": "Vegetable Soup",
+  "local_names": [
+   "Vegetable Soup",
+   "Mixed Veg Soup"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 bowl",
+  "serving_grams": 250,
+  "calories": 110,
+  "protein_g": 4,
+  "carbs_g": 18,
+  "fat_g": 2,
+  "fiber_g": 5
+ },
+ {
+  "id": "extra-masala-soda",
+  "name": "Masala Soda",
+  "local_names": [
+   "Masala Soda",
+   "Masala Cold Drink"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 glass",
+  "serving_grams": 250,
+  "calories": 90,
+  "protein_g": 0,
+  "carbs_g": 23,
+  "fat_g": 0,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-lemon-soda",
+  "name": "Lemon Soda",
+  "local_names": [
+   "Lemon Soda",
+   "Nimbu Soda"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 glass",
+  "serving_grams": 250,
+  "calories": 80,
+  "protein_g": 0,
+  "carbs_g": 20,
+  "fat_g": 0,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-virgin-mojito",
+  "name": "Virgin Mojito",
+  "local_names": [
+   "Virgin Mojito",
+   "Mint Lemon Drink"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 glass",
+  "serving_grams": 300,
+  "calories": 110,
+  "protein_g": 0.5,
+  "carbs_g": 27,
+  "fat_g": 0,
+  "fiber_g": 1
+ },
+ {
+  "id": "extra-orange-juice-fresh",
+  "name": "Orange Juice Fresh",
+  "local_names": [
+   "Orange Juice Fresh",
+   "Fresh Orange Juice"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 glass",
+  "serving_grams": 250,
+  "calories": 115,
+  "protein_g": 2,
+  "carbs_g": 26,
+  "fat_g": 0.5,
+  "fiber_g": 1
+ },
+ {
+  "id": "extra-apple-juice",
+  "name": "Apple Juice",
+  "local_names": [
+   "Apple Juice",
+   "Apple Drink"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 glass",
+  "serving_grams": 250,
+  "calories": 115,
+  "protein_g": 0.5,
+  "carbs_g": 28,
+  "fat_g": 0.3,
+  "fiber_g": 0.5
+ },
+ {
+  "id": "extra-mixed-fruit-juice",
+  "name": "Mixed Fruit Juice",
+  "local_names": [
+   "Mixed Fruit Juice",
+   "Fruit Juice"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 glass",
+  "serving_grams": 250,
+  "calories": 130,
+  "protein_g": 1.5,
+  "carbs_g": 31,
+  "fat_g": 0.5,
+  "fiber_g": 1
+ },
+ {
+  "id": "extra-watermelon-juice",
+  "name": "Watermelon Juice",
+  "local_names": [
+   "Watermelon Juice",
+   "Tarbooz Juice"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 glass",
+  "serving_grams": 300,
+  "calories": 95,
+  "protein_g": 2,
+  "carbs_g": 23,
+  "fat_g": 0.4,
+  "fiber_g": 1
+ },
+ {
+  "id": "extra-pomegranate-juice",
+  "name": "Pomegranate Juice",
+  "local_names": [
+   "Pomegranate Juice",
+   "Anar Juice"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 glass",
+  "serving_grams": 250,
+  "calories": 135,
+  "protein_g": 1.5,
+  "carbs_g": 33,
+  "fat_g": 0.5,
+  "fiber_g": 1
+ },
+ {
+  "id": "extra-aam-panna",
+  "name": "Aam Panna",
+  "local_names": [
+   "Aam Panna",
+   "Raw Mango Drink"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 glass",
+  "serving_grams": 250,
+  "calories": 120,
+  "protein_g": 0.5,
+  "carbs_g": 30,
+  "fat_g": 0.2,
+  "fiber_g": 1
+ },
+ {
+  "id": "extra-jaljeera",
+  "name": "Jaljeera",
+  "local_names": [
+   "Jaljeera",
+   "Jal Jeera"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 glass",
+  "serving_grams": 250,
+  "calories": 35,
+  "protein_g": 0.5,
+  "carbs_g": 8,
+  "fat_g": 0.2,
+  "fiber_g": 0.5
+ },
+ {
+  "id": "extra-rooh-afza-milk",
+  "name": "Rooh Afza Milk",
+  "local_names": [
+   "Rooh Afza Milk",
+   "Rose Milk"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 glass",
+  "serving_grams": 250,
+  "calories": 220,
+  "protein_g": 7,
+  "carbs_g": 34,
+  "fat_g": 6,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-badam-milk",
+  "name": "Badam Milk",
+  "local_names": [
+   "Badam Milk",
+   "Almond Milk Sweet"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 glass",
+  "serving_grams": 250,
+  "calories": 240,
+  "protein_g": 9,
+  "carbs_g": 28,
+  "fat_g": 10,
+  "fiber_g": 2
+ },
+ {
+  "id": "extra-haldi-doodh",
+  "name": "Haldi Doodh",
+  "local_names": [
+   "Haldi Doodh",
+   "Turmeric Milk"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 glass",
+  "serving_grams": 250,
+  "calories": 180,
+  "protein_g": 8,
+  "carbs_g": 18,
+  "fat_g": 8,
+  "fiber_g": 0.5
+ },
+ {
+  "id": "extra-masala-chai-with-sugar",
+  "name": "Masala Chai with Sugar",
+  "local_names": [
+   "Masala Chai with Sugar",
+   "Masala Tea"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 cup",
+  "serving_grams": 180,
+  "calories": 110,
+  "protein_g": 4,
+  "carbs_g": 17,
+  "fat_g": 3,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-chai-without-sugar",
+  "name": "Chai without Sugar",
+  "local_names": [
+   "Chai without Sugar",
+   "Sugar Free Chai"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 cup",
+  "serving_grams": 180,
+  "calories": 55,
+  "protein_g": 4,
+  "carbs_g": 5,
+  "fat_g": 3,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-filter-coffee",
+  "name": "Filter Coffee",
+  "local_names": [
+   "Filter Coffee",
+   "South Indian Filter Coffee"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 cup",
+  "serving_grams": 150,
+  "calories": 90,
+  "protein_g": 4,
+  "carbs_g": 12,
+  "fat_g": 3,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-cold-drink-cola",
+  "name": "Cold Drink Cola",
+  "local_names": [
+   "Cold Drink Cola",
+   "Cola",
+   "Soda"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 can",
+  "serving_grams": 330,
+  "calories": 140,
+  "protein_g": 0,
+  "carbs_g": 35,
+  "fat_g": 0,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-diet-cola",
+  "name": "Diet Cola",
+  "local_names": [
+   "Diet Cola",
+   "Zero Sugar Cola"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 can",
+  "serving_grams": 330,
+  "calories": 2,
+  "protein_g": 0,
+  "carbs_g": 0,
+  "fat_g": 0,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-energy-drink",
+  "name": "Energy Drink",
+  "local_names": [
+   "Energy Drink",
+   "Energy Soda"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 can",
+  "serving_grams": 250,
+  "calories": 115,
+  "protein_g": 0,
+  "carbs_g": 28,
+  "fat_g": 0,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-sports-drink",
+  "name": "Sports Drink",
+  "local_names": [
+   "Sports Drink",
+   "Electrolyte Drink"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 bottle",
+  "serving_grams": 500,
+  "calories": 120,
+  "protein_g": 0,
+  "carbs_g": 30,
+  "fat_g": 0,
+  "fiber_g": 0
+ },
+ {
+  "id": "extra-ors-drink",
+  "name": "ORS Drink",
+  "local_names": [
+   "ORS Drink",
+   "Oral Rehydration Drink"
+  ],
+  "category": "Drinks",
+  "serving_label": "1 glass",
+  "serving_grams": 250,
+  "calories": 35,
+  "protein_g": 0,
+  "carbs_g": 9,
+  "fat_g": 0,
+  "fiber_g": 0
+ }
+]

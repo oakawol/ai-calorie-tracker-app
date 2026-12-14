@@ -1,6 +1,14 @@
-# Indian food catalogue
+# Food catalogues
 
-`indian-foods.json` is the canonical, bundled offline catalogue. It contains **581 distinct foods** in **18 categories**, with **1,386 searchable canonical and local names**. It covers North, South, East, West and Northeast Indian recipes, breads, grains, dals, street food, meat, fish, desserts, drinks, dairy, fruit, nuts and accompaniments. Aliases include common romanizations and selected Hindi, Tamil, Telugu, Kannada, Malayalam and Bengali names.
+The bundled offline catalogue merges three files and deduplicates by food name:
+
+- `indian-foods.json`: Indian recipes, regional dishes, street food, sweets, drinks, fruit and everyday foods with Hindi and local aliases.
+- `extra-foods.json`: curated common servings for restaurant food, thali meals, breakfast, protein foods, nuts, soups, salads and drinks. Regenerate with `node scripts/build-extra-foods.mjs`.
+- `usda-foods.json`: generic foods from USDA FoodData Central Foundation Foods and SR Legacy. USDA data are public domain under CC0 1.0. Citation: U.S. Department of Agriculture, Agricultural Research Service, FoodData Central, fdc.nal.usda.gov. Regenerate with the Fetch USDA foods GitHub workflow or `node scripts/fetch-usda-foods.mjs`.
+
+Packaged barcode products are not bundled. The app reads them live from Open Food Facts, caches them on the phone, and lets the user correct label numbers. Open Food Facts database data are under the Open Database License and need attribution. A derived server database would need a separate share alike decision, so barcode cache stays per device.
+
+Indian Food Composition Tables 2017 is not copied into the app. The book allows personal reproduction with acknowledgement but says electronic storage for creating a product needs prior written permission from ICMR National Institute of Nutrition.
 
 Each JSON object exactly matches `public.indian_foods`:
 

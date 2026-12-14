@@ -19,7 +19,7 @@ import type { Food, Macros, MealType } from '../../shared/types';
 import { scanMealPhoto } from '../../src/services/aiMealScanner';
 import { preparePhotoBase64 } from '../../src/services/preparePhoto';
 import { getBundledIndianFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
-import { getFoodByBarcode, searchFoods } from '../../src/services/openFoodFacts';
+import { BarcodeNotFoundError, cacheBarcodeFood, getFoodByBarcode, searchFoods } from '../../src/services/openFoodFacts';
 import { estimateVoiceMeal } from '../../src/services/voiceMealLogger';
 import { useNutrition } from '../../src/store';
 import { applyCookingStyle, COOKING_STYLE_OPTIONS, type CookingStyle } from '../../src/utils/cookingModifiers';
@@ -47,6 +47,15 @@ function baseGrams(serving: string): number {
   const match = serving.match(/(\d+(?:\.\d+)?)\s*g\b/i);
   const value = match ? Number(match[1]) : 100;
   return Number.isFinite(value) && value >= 10 && value <= 2000 ? value : 100;
+}
+
+function foodBaseGrams(food: Food): number {
+  const value = food.servingGrams;
+  return value !== undefined && Number.isFinite(value) && value >= 1 && value <= 5000 ? value : baseGrams(food.serving);
+}
+
+function isPackagedFood(food: Food | null): boolean {
+  return Boolean(food?.barcode || food?.category === 'Packaged food');
 }
 
 function StampChip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
@@ -128,7 +137,8 @@ export default function LogScreen() {
   const [torch, setTorch] = useState(false);
   const [zoom, setZoom] = useState(0);
   const [pendingPhoto, setPendingPhoto] = useState<{ base64: string; dataUri: string } | null>(null);
-  const [quick, setQuick] = useState({ name: '', calories: '', protein: '', carbs: '', fat: '' });
+  const [quick, setQuick] = useState({ name: '', brand: '', quantity: '', servingGrams: '', calories: '', protein: '', carbs: '', fat: '', fiber: '', sugar: '', sodium: '', saturatedFat: '' });
+  const [missingBarcode, setMissingBarcode] = useState('');
   const [fastTarget, setFastTarget] = useState(14);
 
   useEffect(() => {
@@ -166,11 +176,12 @@ export default function LogScreen() {
   const yesterday = shiftDate(n.selectedDate, -1);
   const yesterdayEntries = n.logs.filter(l => l.date === yesterday);
 
-  const multiplier = food ? (unit === 'gram' ? qty / baseGrams(food.serving) : qty) : 1;
-  const scaled = food ? applyCookingStyle(scaleMacros(baseMacros, Math.max(0.01, multiplier)), cookingStyle) : null;
+  const multiplier = food ? (unit === 'gram' ? qty / foodBaseGrams(food) : qty) : 1;
+  const effectiveCookingStyle: CookingStyle = isPackagedFood(food) ? 'normal' : cookingStyle;
+  const scaled = food ? applyCookingStyle(scaleMacros(baseMacros, Math.max(0.01, multiplier)), effectiveCookingStyle) : null;
 
   const syncInputs = (base: Macros, mult: number, style: CookingStyle) => {
-    const values = applyCookingStyle(scaleMacros(base, Math.max(0.01, mult)), style);
+    const values = applyCookingStyle(scaleMacros(base, Math.max(0.01, mult)), isPackagedFood(food) ? 'normal' : style);
     setMacroInputs({
       calories: String(Math.round(values.calories)),
       protein: String(Math.round(values.protein * 10) / 10),
@@ -191,16 +202,16 @@ export default function LogScreen() {
   };
   const changeQty = (next: number) => {
     setQty(next);
-    if (food) syncInputs(baseMacros, unit === 'gram' ? next / baseGrams(food.serving) : next, cookingStyle);
+    if (food) syncInputs(baseMacros, unit === 'gram' ? next / foodBaseGrams(food) : next, effectiveCookingStyle);
   };
   const changeUnit = (next: Unit) => {
     if (!food || next === unit) return;
     const nextQty = next === 'gram'
-      ? Math.max(10, Math.round(baseGrams(food.serving) * multiplier / 10) * 10)
+      ? Math.max(10, Math.round(foodBaseGrams(food) * multiplier / 10) * 10)
       : Math.max(0.25, Math.round(multiplier * 4) / 4);
     setUnit(next);
     setQty(nextQty);
-    syncInputs(baseMacros, next === 'gram' ? nextQty / baseGrams(food.serving) : nextQty, cookingStyle);
+    syncInputs(baseMacros, next === 'gram' ? nextQty / foodBaseGrams(food) : nextQty, effectiveCookingStyle);
   };
   const changeStyle = (next: CookingStyle) => {
     setCookingStyle(next);
@@ -210,7 +221,7 @@ export default function LogScreen() {
     setMacroInputs(prev => ({ ...prev, [key]: text }));
     const value = Number(text);
     if (!text.trim() || !Number.isFinite(value) || value < 0) return;
-    const option = COOKING_STYLE_OPTIONS.find(o => o.id === cookingStyle);
+    const option = COOKING_STYLE_OPTIONS.find(o => o.id === effectiveCookingStyle);
     const delta = key === 'calories' ? option?.calorieDelta ?? 0 : key === 'fat' ? option?.fatDeltaG ?? 0 : 0;
     setBaseMacros(prev => ({ ...prev, [key]: Math.max(0, (value - delta) / Math.max(0.01, multiplier)) }));
   };
@@ -220,14 +231,49 @@ export default function LogScreen() {
     const photoId = await n.uploadMealPhoto(pendingPhoto.base64);
     return photoId ? { ...item, image: undefined, photoId } : { ...item, image: pendingPhoto.dataUri };
   };
-  const finalFood = (): Food | null => {
-    if (!food || !scaled || !editName.trim()) return null;
-    const unitText = unit === 'gram' ? qty + ' gram' : unit === 'piece' ? qty + ' piece' : unit === 'katori' ? qty + ' katori or plate' : qty + ' serving';
+  const correctedBarcodeFood = (): Food | null => {
+    if (!food?.barcode || !editName.trim()) return null;
+    const grams = food.servingGrams;
+    const per100 = grams && grams > 0 ? 100 / grams : null;
     return {
       ...food,
       name: editName.trim(),
+      macros: baseMacros,
+      source: 'barcode',
+      ...(per100 ? { nutritionPer100g: {
+        ...(food.nutritionPer100g ?? {}),
+        calories: Math.round(baseMacros.calories * per100),
+        protein: Math.round(baseMacros.protein * per100 * 10) / 10,
+        carbs: Math.round(baseMacros.carbs * per100 * 10) / 10,
+        fat: Math.round(baseMacros.fat * per100 * 10) / 10,
+        ...(food.fiber !== undefined ? { fiber: Math.round(food.fiber * per100 * 10) / 10 } : {}),
+        ...(food.sugar !== undefined ? { sugar: Math.round(food.sugar * per100 * 10) / 10 } : {}),
+        ...(food.sodiumMg !== undefined ? { sodiumMg: Math.round(food.sodiumMg * per100) } : {}),
+        ...(food.saturatedFat !== undefined ? { saturatedFat: Math.round(food.saturatedFat * per100 * 10) / 10 } : {}),
+      } } : {}),
+    };
+  };
+  const saveBarcodeCorrection = async () => {
+    const corrected = correctedBarcodeFood();
+    if (!corrected) return;
+    await cacheBarcodeFood(corrected, true);
+    setMissingBarcode('');
+  };
+  const finalFood = (): Food | null => {
+    if (!food || !scaled || !editName.trim()) return null;
+    const unitText = unit === 'gram' ? qty + ' gram' : unit === 'piece' ? qty + ' piece' : unit === 'katori' ? qty + ' katori or plate' : qty + ' serving';
+    const corrected = correctedBarcodeFood();
+    return {
+      ...food,
+      ...(corrected?.nutritionPer100g ? { nutritionPer100g: corrected.nutritionPer100g } : {}),
+      name: editName.trim(),
       serving: Math.round(multiplier * 100) / 100 + ' × ' + food.serving + ' (' + unitText + ')',
+      servingGrams: Math.round(foodBaseGrams(food) * multiplier * 10) / 10,
       macros: scaled,
+      ...(food.fiber !== undefined ? { fiber: Math.round(food.fiber * multiplier * 10) / 10 } : {}),
+      ...(food.sugar !== undefined ? { sugar: Math.round(food.sugar * multiplier * 10) / 10 } : {}),
+      ...(food.sodiumMg !== undefined ? { sodiumMg: Math.round(food.sodiumMg * multiplier) } : {}),
+      ...(food.saturatedFat !== undefined ? { saturatedFat: Math.round(food.saturatedFat * multiplier * 10) / 10 } : {}),
       waterMl: Math.round(food.waterMl !== undefined ? food.waterMl * multiplier : foodWaterEstimateMl(editName, scaled.calories)),
       favorite,
     };
@@ -237,10 +283,19 @@ export default function LogScreen() {
   const lookup = (code: string) => {
     if (latch.current) return;
     latch.current = true;
+    setMissingBarcode('');
     void run(async () => {
-      const item = await getFoodByBarcode(code);
-      if (!item) throw new Error('Product not found. Try search or quick add.');
-      openPreview(item);
+      try {
+        const item = await getFoodByBarcode(code);
+        openPreview(item);
+        setMessage('Barcode product found. Check label numbers before saving.');
+      } catch (error) {
+        if (error instanceof BarcodeNotFoundError) {
+          setMissingBarcode(error.code);
+          setBarcode(error.code);
+        }
+        throw error;
+      }
     });
   };
 
@@ -248,8 +303,10 @@ export default function LogScreen() {
     setPendingPhoto({ base64, dataUri });
     const estimate = await scanMealPhoto(base64, 'image/jpeg', aiHint);
     openPreview({
-      id: 'ai-' + Date.now(), name: estimate.food_name, serving: estimate.serving_description,
-      source: 'ai_scan', image: dataUri,
+      id: missingBarcode ? 'off-' + missingBarcode : 'ai-' + Date.now(),
+      name: estimate.food_name, serving: estimate.serving_description,
+      source: missingBarcode ? 'barcode' : 'ai_scan', image: dataUri,
+      ...(missingBarcode ? { barcode: missingBarcode, category: 'Packaged food', sourceName: 'Your packet label photo' } : {}),
       macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g },
     });
     setMessage('AI estimate · ' + estimate.confidence + ' confidence. Check quantity before saving.');
@@ -329,7 +386,9 @@ export default function LogScreen() {
         <PrivateMealPhoto food={item} size={52} />
         <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
           <Text style={s.label}>{item.name}</Text>
+          {!!item.brand && <Text style={[s.sub, { fontSize: 12 }]}>{item.brand}{item.quantity ? ' · Pack ' + item.quantity : ''}</Text>}
           <Text style={s.sub}>{item.serving} · {Math.round(item.macros.calories)} kcal{note ? ' · ' + note : ''}</Text>
+          {!!item.nutritionPer100g && <Text style={[s.sub, { fontSize: 11 }]}>Per 100 g: {item.nutritionPer100g.calories} kcal · P {item.nutritionPer100g.protein}g · C {item.nutritionPer100g.carbs}g · F {item.nutritionPer100g.fat}g{item.nutritionPer100g.fiber !== undefined ? ' · Fiber ' + item.nutritionPer100g.fiber + 'g' : ''}</Text>}
           <Text style={{ fontSize: 11, color: C.muted }}>
             <Text style={{ color: C.green, fontWeight: '800' }}>P {item.macros.protein}g</Text>{'   '}
             <Text style={{ color: C.blue, fontWeight: '800' }}>C {item.macros.carbs}g</Text>{'   '}
@@ -383,9 +442,9 @@ export default function LogScreen() {
         <TextInput accessibilityLabel="Search food" placeholder="Try rice, paneer sabzi, 2 roti and dal…" placeholderTextColor={C.muted}
           value={query} onChangeText={v => { setQuery(v); setResults([]); }}
           style={[s.input, { backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
-        <Text style={s.sub}>Recent and saved come first. Spelling mistakes are okay.</Text>
+        <Text style={s.sub}>Recent and saved come first. {indianFoods.length.toLocaleString()} foods are saved in the app. Spelling mistakes are okay.</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-          <Button title="Search packaged foods" secondary disabled={busy || query.trim().length < 2}
+          <Button title="Search India packaged foods" secondary disabled={busy || query.trim().length < 2}
             onPress={() => void run(async () => { const found = await searchFoods(query); setResults(found); if (!found.length) setMessage('No packaged products found. Try another name.'); })} />
           <Button title="Enter manually" secondary onPress={() => setMode('QuickAdd')} />
         </View>
@@ -469,15 +528,43 @@ export default function LogScreen() {
         <ChevronLeft color={C.text} size={17} />
         <Text style={{ color: C.text, fontSize: 13, fontWeight: '800' }}>Back</Text>
       </Pressable>
-      <Text style={s.label}>Enter manually</Text>
-      <Text style={s.sub}>Nutrition for one serving. You can edit every number again in the preview.</Text>
-      {(['name', 'calories', 'protein', 'carbs', 'fat'] as const).map(k =>
-        <Field key={k} label={{ name: 'Food name', calories: 'Calories (kcal)', protein: 'Protein (g)', carbs: 'Carbs (g)', fat: 'Fat (g)' }[k]}
-          value={quick[k]} onChange={v => setQuick({ ...quick, [k]: v })} keyboard={k !== 'name'} />)}
+      <Text style={s.label}>{missingBarcode ? 'Add this product from its label' : 'Enter manually'}</Text>
+      <Text style={s.sub}>{missingBarcode ? 'Barcode ' + missingBarcode + ' will be saved on this phone. Next scan will find it instantly.' : 'Nutrition for one serving. You can edit every number again in the preview.'}</Text>
+      {(['name', 'brand', 'quantity', 'servingGrams', 'calories', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'sodium', 'saturatedFat'] as const).map(k =>
+        <Field key={k} label={{ name: 'Food name', brand: 'Brand (optional)', quantity: 'Pack quantity (optional)', servingGrams: 'Serving grams', calories: 'Calories (kcal)', protein: 'Protein (g)', carbs: 'Carbs (g)', fat: 'Fat (g)', fiber: 'Fiber (g, optional)', sugar: 'Sugar (g, optional)', sodium: 'Sodium (mg, optional)', saturatedFat: 'Saturated fat (g, optional)' }[k]}
+          value={quick[k]} onChange={v => setQuick({ ...quick, [k]: v })} keyboard={!['name', 'brand', 'quantity'].includes(k)} />)}
       <Button title="Preview nutrition" onPress={() => {
         const vals = [quick.calories, quick.protein, quick.carbs, quick.fat];
-        if (!quick.name.trim() || vals.some(v => !v.trim() || !Number.isFinite(Number(v)) || Number(v) < 0)) { setMessage('Add a food name and valid nonnegative nutrition values.'); return; }
-        openPreview({ id: 'manual-' + Date.now(), name: quick.name.trim(), serving: '1 serving', source: 'manual', macros: { calories: Number(quick.calories), protein: Number(quick.protein), carbs: Number(quick.carbs), fat: Number(quick.fat) } });
+        const optional = [quick.servingGrams, quick.fiber, quick.sugar, quick.sodium, quick.saturatedFat];
+        if (!quick.name.trim() || vals.some(v => !v.trim() || !Number.isFinite(Number(v)) || Number(v) < 0) ||
+          optional.some(v => v.trim() && (!Number.isFinite(Number(v)) || Number(v) < 0))) {
+          setMessage('Add a food name and valid nonnegative nutrition values.'); return;
+        }
+        const servingGrams = quick.servingGrams.trim() ? Number(quick.servingGrams) : undefined;
+        const macros = { calories: Number(quick.calories), protein: Number(quick.protein), carbs: Number(quick.carbs), fat: Number(quick.fat) };
+        const per100 = servingGrams ? 100 / servingGrams : undefined;
+        openPreview({
+          id: missingBarcode ? 'off-' + missingBarcode : 'manual-' + Date.now(),
+          name: quick.name.trim(),
+          ...(quick.brand.trim() ? { brand: quick.brand.trim() } : {}),
+          ...(quick.quantity.trim() ? { quantity: quick.quantity.trim() } : {}),
+          ...(missingBarcode ? { barcode: missingBarcode, category: 'Packaged food', sourceName: 'Your packet label' } : {}),
+          serving: servingGrams ? servingGrams + ' g' : '1 serving',
+          ...(servingGrams ? { servingGrams } : {}),
+          source: missingBarcode ? 'barcode' : 'manual',
+          macros,
+          ...(quick.fiber.trim() ? { fiber: Number(quick.fiber) } : {}),
+          ...(quick.sugar.trim() ? { sugar: Number(quick.sugar) } : {}),
+          ...(quick.sodium.trim() ? { sodiumMg: Number(quick.sodium) } : {}),
+          ...(quick.saturatedFat.trim() ? { saturatedFat: Number(quick.saturatedFat) } : {}),
+          ...(per100 ? { nutritionPer100g: {
+            calories: Math.round(macros.calories * per100),
+            protein: Math.round(macros.protein * per100 * 10) / 10,
+            carbs: Math.round(macros.carbs * per100 * 10) / 10,
+            fat: Math.round(macros.fat * per100 * 10) / 10,
+            ...(quick.fiber.trim() ? { fiber: Math.round(Number(quick.fiber) * per100 * 10) / 10 } : {}),
+          } } : {}),
+        });
       }} />
     </Card>}
 
@@ -532,6 +619,19 @@ export default function LogScreen() {
       {mode === 'Barcode' && <>
         <Field label="Or enter barcode manually" value={barcode} onChange={setBarcode} />
         <Button title="Look up barcode" disabled={!barcode.trim() || busy} onPress={() => { latch.current = false; lookup(barcode); }} />
+        <Text style={[s.sub, { fontSize: 12 }]}>Product data: Open Food Facts contributors, Open Database License. Always check the packet label.</Text>
+        {!!missingBarcode && <View style={{ gap: 10, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2, borderRadius: 18, padding: 16 }}>
+          <Text style={{ color: '#4A2E18', fontSize: 17, fontWeight: '900' }}>Product not found yet</Text>
+          <Text style={{ color: '#7C5846', fontSize: 13, fontWeight: '600' }}>Add it once from the packet. Barcode {missingBarcode} will be remembered on this phone.</Text>
+          <Button title="Take nutrition label photo" onPress={() => {
+            setAiHint('Read this packaged food nutrition label exactly. Barcode ' + missingBarcode + '. Return product name and nutrition for one serving from the label.');
+            setMode('Photo');
+            setPhotoSource('camera');
+            setMessage('Take a clear photo of the nutrition table on the packet.');
+          }} />
+          <Button title="Enter label numbers manually" secondary onPress={() => setMode('QuickAdd')} />
+          <Button title="Search product by name" secondary onPress={() => { setMode('Search'); setQuery(''); }} />
+        </View>}
       </>}
     </Card>}
     {busy && <ActivityIndicator color={C.coral} />}
@@ -664,7 +764,8 @@ export default function LogScreen() {
               <PrivateMealPhoto food={food} size={62} />
               <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                 <Text style={[s.title, { fontSize: 23 }]}>{editName || food.name}</Text>
-                <Text style={s.sub}>{food.serving}</Text>
+                {!!food.brand && <Text style={s.sub}>{food.brand}{food.quantity ? ' · Pack ' + food.quantity : ''}</Text>}
+                <Text style={s.sub}>{food.serving}{food.barcode ? ' · Barcode ' + food.barcode : ''}</Text>
               </View>
               <Pressable accessibilityRole="button" accessibilityLabel={favorite ? 'Remove favourite' : 'Save as favourite'} accessibilityState={{ selected: favorite }}
                 onPress={() => { void hapticTabSelect(); setFavorite(v => !v); }}
@@ -673,13 +774,21 @@ export default function LogScreen() {
               </Pressable>
             </View>}
             <Field label="Food name" value={editName} onChange={setEditName} />
+            {!!food && (food.nutritionPer100g || food.fiber !== undefined || food.sugar !== undefined || food.sodiumMg !== undefined || food.saturatedFat !== undefined || food.sourceName) && <View style={{ gap: 5, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 16, padding: 14 }}>
+              {!!food.nutritionPer100g && <Text style={[s.sub, { color: C.text, fontWeight: '700' }]}>Per 100 g: {food.nutritionPer100g.calories} kcal · Protein {food.nutritionPer100g.protein} g · Carbs {food.nutritionPer100g.carbs} g · Fat {food.nutritionPer100g.fat} g{food.nutritionPer100g.fiber !== undefined ? ' · Fiber ' + food.nutritionPer100g.fiber + ' g' : ''}{food.nutritionPer100g.sugar !== undefined ? ' · Sugar ' + food.nutritionPer100g.sugar + ' g' : ''}{food.nutritionPer100g.sodiumMg !== undefined ? ' · Sodium ' + food.nutritionPer100g.sodiumMg + ' mg' : ''}{food.nutritionPer100g.saturatedFat !== undefined ? ' · Saturated fat ' + food.nutritionPer100g.saturatedFat + ' g' : ''}</Text>}
+              <Text style={s.sub}>This serving:{food.fiber !== undefined ? ' Fiber ' + Math.round(food.fiber * multiplier * 10) / 10 + ' g ·' : ''}{food.sugar !== undefined ? ' Sugar ' + Math.round(food.sugar * multiplier * 10) / 10 + ' g ·' : ''}{food.sodiumMg !== undefined ? ' Sodium ' + Math.round(food.sodiumMg * multiplier) + ' mg ·' : ''}{food.saturatedFat !== undefined ? ' Saturated fat ' + Math.round(food.saturatedFat * multiplier * 10) / 10 + ' g' : ''}</Text>
+              {!!food.sourceName && <Text style={[s.sub, { fontSize: 12 }]}>Source: {food.sourceName}{food.completeness !== undefined ? ' · Label completeness ' + Math.round(food.completeness * 100) + '%' : ''}</Text>}
+              {!!food.sourceUrl && <Text style={[s.sub, { fontSize: 11 }]}>{food.sourceUrl}</Text>}
+              {!!food.missingNutrients?.length && <Text style={[s.sub, { fontSize: 12 }]}>Not on label data: {food.missingNutrients.join(', ')}. These stay blank, not zero.</Text>}
+              {food.nutritionWarnings?.map(warning => <Text key={warning} style={[s.sub, { color: C.coral, fontSize: 12, fontWeight: '700' }]}>{warning}</Text>)}
+            </View>}
             <View style={{ gap: 8 }}>
               <Text style={s.sub}>Quantity unit</Text>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                 {([['serving', 'Serving'], ['gram', 'Gram'], ['piece', 'Piece'], ['katori', 'Katori / plate']] as const).map(([id, label]) =>
                   <StampChip key={id} label={label} selected={unit === id} onPress={() => changeUnit(id)} />)}
               </View>
-              {unit === 'gram' && food && <Text style={[s.sub, { fontSize: 12 }]}>One serving is about {baseGrams(food.serving)} g for this food.</Text>}
+              {unit === 'gram' && food && <Text style={[s.sub, { fontSize: 12 }]}>One serving is about {foodBaseGrams(food)} g for this food.</Text>}
               <View style={s.row}>
                 <Pressable accessibilityRole="button" accessibilityLabel="Decrease quantity"
                   onPress={() => changeQty(Math.max(sliderRange.min, Math.round((qty - sliderRange.step) * 100) / 100))}
@@ -704,12 +813,13 @@ export default function LogScreen() {
               </View>)}
             </View>
             <Text style={[s.sub, { fontSize: 12 }]}>Every number is editable. Quantity changes recalculate instantly.</Text>
-            <View style={{ gap: 8 }}>
+            {!isPackagedFood(food) && <View style={{ gap: 8 }}>
               <Text style={s.sub}>Cooking oil / ghee</Text>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                 {COOKING_STYLE_OPTIONS.map(opt => <StampChip key={opt.id} label={opt.label} selected={cookingStyle === opt.id} onPress={() => changeStyle(opt.id)} />)}
               </View>
-            </View>
+            </View>}
+            {isPackagedFood(food) && <Text style={[s.sub, { fontSize: 12 }]}>Packaged label numbers are used as written. Cooking oil or ghee is not added on top.</Text>}
             <View style={{ gap: 8 }}>
               <Text style={s.sub}>Tell AI what is wrong</Text>
               <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
@@ -740,19 +850,21 @@ export default function LogScreen() {
               const item = finalFood();
               if (!item) return;
               const resolved = await resolvePhoto(item);
+              await saveBarcodeCorrection();
               await n.addFood(resolved, meal, n.selectedDate);
               if (favorite) {
                 try { await n.saveRoutine(resolved.name, [resolved], meal); } catch { setMessage('Added to diary. Favourite save did not finish.'); }
               }
               closePreview();
               setMode(null);
-              setQuick({ name: '', calories: '', protein: '', carbs: '', fat: '' });
+              setQuick({ name: '', brand: '', quantity: '', servingGrams: '', calories: '', protein: '', carbs: '', fat: '', fiber: '', sugar: '', sodium: '', saturatedFat: '' });
               setMessage('Added to your diary. A little progress, logged.');
             })} />
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
               <Button title="Bookmark food" secondary disabled={busy || !scaled || !editName.trim()} onPress={() => void run(async () => {
                 const item = finalFood();
                 if (!item) return;
+                await saveBarcodeCorrection();
                 await n.saveRoutine(item.name, [await resolvePhoto(item)], meal);
                 closePreview();
                 setMessage('Food bookmarked in Saved.');
@@ -760,6 +872,7 @@ export default function LogScreen() {
               <Button title="Add to routine builder" secondary disabled={busy || !scaled || basket.length >= 30} onPress={() => void run(async () => {
                 const item = finalFood();
                 if (!item) return;
+                await saveBarcodeCorrection();
                 setBasket([...basket, await resolvePhoto(item)]);
                 closePreview();
                 setMessage('Added to routine builder. Open Saved to finish your combination.');

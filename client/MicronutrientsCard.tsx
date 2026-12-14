@@ -1,12 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { Check, ChevronDown, ChevronUp } from 'lucide-react-native';
-import catalogue from '../data/indian-foods.json';
 import type { FoodLog, IndianFood, Micronutrients } from '../shared/types';
+import { getBundledIndianFoods } from '../src/services/indianFoods';
 import { hapticTabSelect } from '../src/utils/haptics';
 import { C, Card, Progress, s } from './ui';
 
-const FOODS = catalogue as IndianFood[];
+const FOODS = getBundledIndianFoods();
 const BY_ID = new Map<string, IndianFood>(FOODS.map(f => [f.id, f]));
 const BY_NAME = new Map<string, IndianFood>(FOODS.map(f => [f.name.toLowerCase(), f]));
 
@@ -58,12 +58,26 @@ export function microSummary(entries: readonly FoodLog[]): MicroSummary {
   for (const entry of entries) {
     const food = (entry.foodId ? BY_ID.get(entry.foodId) : undefined) ?? BY_NAME.get(entry.name.toLowerCase());
     const micros = food?.micronutrients;
-    if (!micros) continue;
-    matched += 1;
     const scale = servingMultiplier(entry);
-    for (const target of MICRO_TARGETS) {
-      totals.set(target.key, (totals.get(target.key) ?? 0) + (micros[target.key] ?? 0) * scale);
+    let entryMatched = false;
+    if (micros) {
+      entryMatched = true;
+      for (const target of MICRO_TARGETS) {
+        totals.set(target.key, (totals.get(target.key) ?? 0) + (micros[target.key] ?? 0) * scale);
+      }
+    } else {
+      const direct: [keyof Micronutrients, number | undefined][] = [
+        ['fiber_g', entry.fiber], ['sugar_g', entry.sugar],
+        ['sodium_mg', entry.sodiumMg], ['saturated_fat_g', entry.saturatedFat],
+      ];
+      for (const [key, value] of direct) {
+        if (value !== undefined) {
+          entryMatched = true;
+          totals.set(key, (totals.get(key) ?? 0) + value * scale);
+        }
+      }
     }
+    if (entryMatched) matched += 1;
   }
   const rows = MICRO_TARGETS.map(target => {
     const value = Math.round((totals.get(target.key) ?? 0) * 10) / 10;

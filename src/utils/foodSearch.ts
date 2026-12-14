@@ -94,9 +94,26 @@ function relevance(name: string, query: string): number {
   return score > 72 ? score : 0;
 }
 export function indianFoodToFood(food: IndianFood): Food {
-  return { id: food.id, foodId: food.id, name: food.name, source: 'search',
+  const per100 = food.serving_grams > 0 ? 100 / food.serving_grams : 1;
+  return { id: food.id, foodId: food.id, name: food.name, source: 'search', category: food.category,
     serving: /\d\s*g\b/i.test(food.serving_label) ? food.serving_label : `${food.serving_label} (~${food.serving_grams} g)`,
-    macros: { calories: food.calories, protein: food.protein_g, carbs: food.carbs_g, fat: food.fat_g } };
+    servingGrams: food.serving_grams,
+    macros: { calories: food.calories, protein: food.protein_g, carbs: food.carbs_g, fat: food.fat_g },
+    fiber: food.fiber_g,
+    ...(food.micronutrients ? {
+      sugar: food.micronutrients.sugar_g,
+      sodiumMg: food.micronutrients.sodium_mg,
+      saturatedFat: food.micronutrients.saturated_fat_g,
+    } : {}),
+    nutritionPer100g: {
+      calories: Math.round(food.calories * per100),
+      protein: Math.round(food.protein_g * per100 * 10) / 10,
+      carbs: Math.round(food.carbs_g * per100 * 10) / 10,
+      fat: Math.round(food.fat_g * per100 * 10) / 10,
+      fiber: Math.round(food.fiber_g * per100 * 10) / 10,
+    },
+    sourceName: food.id.startsWith('usda-') ? 'USDA FoodData Central' : 'Oakawol curated database',
+  };
 }
 
 const PREPARED_WORDS = new Set(['chaat','lassi','juice','smoothie','shake','salad','pickle','chutney','jam','jelly','cake','pastry','raita','sharbat','squash','syrup','candy','halwa','kheer','bajji','pakoda','icecream','kulfi','panna','murabba','curry','masala']);
