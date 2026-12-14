@@ -31,6 +31,7 @@ import {
   type PixelSpriteMeta,
 } from '../src/data/pixelSprites';
 import { hapticGoalCelebration } from '../src/utils/haptics';
+import { spriteSheetCrop } from '../shared/spriteCrop';
 
 export {
   ALL_PIXEL_SPRITES,
@@ -146,8 +147,7 @@ function PhotoPixelAvatar({ spriteId, size = 52, onPress, pose = 'idle', selecte
 
   const animStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value * breath.value }] }));
   const cell = frames[frameIndex % frames.length] ?? frames[0] ?? 2;
-  const column = cell % 4;
-  const row = Math.floor(cell / 4);
+  const crop = spriteSheetCrop(cell, size);
   const sprite = (
     <Animated.View
       style={[
@@ -171,9 +171,9 @@ function PhotoPixelAvatar({ spriteId, size = 52, onPress, pose = 'idle', selecte
         source={SPRITE_SHEETS[spriteId]}
         resizeMode="cover"
         style={{
-          width: size * 4,
-          height: size * 4,
-          transform: [{ translateX: -column * size }, { translateY: -row * size }],
+          width: crop.width,
+          height: crop.height,
+          transform: [{ translateX: crop.translateX }, { translateY: crop.translateY }],
         }}
       />
     </Animated.View>
