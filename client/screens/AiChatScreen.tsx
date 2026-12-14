@@ -4,6 +4,7 @@ import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollVie
 import { useFocusEffect } from 'expo-router';
 import { Send, Sparkles, Trash2 } from 'lucide-react-native';
 import { buildChatContext } from '../../shared/chatContext';
+import { mergeChatMessages, parseChatMarkdown } from '../../shared/chatText';
 import { localDate } from '../../shared/dates';
 import { firstNameFrom } from '../../shared/name';
 import { oracleChatHistory, oracleClearChatHistory, oracleSendChat, type ChatMessage } from '../../src/lib/oracleAuth';
@@ -23,6 +24,7 @@ const SUGGESTIONS = [
   'Weight goal ke liye kya sudharun?',
 ];
 
+interface PendingSend { clientMessageId: string; content: string }
 function newSessionId(): string {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
 }
@@ -39,10 +41,13 @@ export default function AiChatScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
+  const [failedSend, setFailedSend] = useState<PendingSend | null>(null);
   const [steps, setSteps] = useState<number | null>(null);
   const [healthSleepHours, setHealthSleepHours] = useState<number | null>(null);
   const sessionRef = useRef<string>('');
   const scrollRef = useRef<ScrollView | null>(null);
+  const sendingRef = useRef(false);
+  const pendingRef = useRef<PendingSend | null>(null);
 
   useEffect(() => {
     void AsyncStorage.getItem(SESSION_KEY).then(saved => {
@@ -65,7 +70,7 @@ export default function AiChatScreen() {
     if (signedIn) {
       setLoading(true);
       void oracleChatHistory()
-        .then(history => { if (active) setMessages(history); })
+        .then(history => { if (active) setMessages(current => mergeChatMessages(current, history)); })
         .catch(loadError => { if (active) setError(loadError instanceof Error ? loadError.message : 'Chat history could not load.'); })
         .finally(() => { if (active) setLoading(false); });
     }
@@ -92,30 +97,41 @@ export default function AiChatScreen() {
     setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
   }, []);
 
-  async function send(text: string) {
-    const message = text.trim().slice(0, 1000);
-    if (!message || busy || !signedIn) return;
+  async function send(text: string, retry?: PendingSend) {
+    const message = (retry?.content ?? text).trim().slice(0, 1000);
+    if (!message || sendingRef.current || !signedIn) return;
+    sendingRef.current = true;
     void hapticButtonPress();
     setBusy(true);
     setError('');
     setDraft('');
-    const optimistic: ChatMessage = { id: `local-${Date.now()}`, role: 'user', content: message, createdAt: Date.now() };
-    setMessages(current => [...current, optimistic]);
+    const pending = retry ?? { clientMessageId: newSessionId(), content: message };
+    pendingRef.current = pending;
+    setFailedSend(null);
+    const optimistic: ChatMessage = {
+      id: `local-${pending.clientMessageId}`,
+      clientMessageId: pending.clientMessageId,
+      role: 'user',
+      content: message,
+      createdAt: Date.now(),
+    };
+    if (!retry) setMessages(current => mergeChatMessages(current, [optimistic]));
     scrollToEnd();
     try {
       if (!sessionRef.current) sessionRef.current = newSessionId();
-      const result = await oracleSendChat(message, context, sessionRef.current);
-      setMessages(current => [
-        ...current.filter(item => item.id !== optimistic.id),
-        ...(result.messages.length ? result.messages : [
-          optimistic,
-          { id: `local-reply-${Date.now()}`, role: 'assistant' as const, content: result.reply, createdAt: Date.now() },
-        ]),
-      ]);
+      const result = await oracleSendChat(message, context, sessionRef.current, pending.clientMessageId);
+      const incoming = result.messages.length ? result.messages : [
+        { ...optimistic, id: `server-${pending.clientMessageId}` },
+        { id: `local-reply-${pending.clientMessageId}`, clientMessageId: `${pending.clientMessageId}:reply`, role: 'assistant' as const, content: result.reply, createdAt: Date.now() },
+      ];
+      setMessages(current => mergeChatMessages(current, incoming));
+      pendingRef.current = null;
+      setFailedSend(null);
     } catch (sendError) {
-      setError(sendError instanceof Error ? sendError.message : 'AI Chat could not reply. Please try again.');
-      setDraft(message);
+      setError(sendError instanceof Error ? sendError.message : 'AI Chat jawab nahi de paya. Phir se bhejo dabao.');
+      setFailedSend(pending);
     } finally {
+      sendingRef.current = false;
       setBusy(false);
       scrollToEnd();
     }
@@ -131,6 +147,8 @@ export default function AiChatScreen() {
       sessionRef.current = fresh;
       await AsyncStorage.setItem(SESSION_KEY, fresh).catch(() => undefined);
       setMessages([]);
+      pendingRef.current = null;
+      setFailedSend(null);
       setConfirmClear(false);
       void hapticDelete();
     } catch (clearError) {
@@ -231,7 +249,11 @@ export default function AiChatScreen() {
                   <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={38} pose="idle" />
                 </View>
                 <View style={{ flex: 1, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 18, borderBottomLeftRadius: 6, paddingHorizontal: 15, paddingVertical: 11 }}>
-                  <Text style={{ color: C.text, fontSize: 14, lineHeight: 21 }}>{message.content}</Text>
+                  <Text style={{ color: C.text, fontSize: 14, lineHeight: 21 }}>
+                    {parseChatMarkdown(message.content).map((segment, index) => (
+                      <Text key={`${message.id}-${index}`} style={segment.bold ? { fontWeight: '800' } : undefined}>{segment.text}</Text>
+                    ))}
+                  </Text>
                 </View>
               </View>
             ))}
@@ -251,7 +273,7 @@ export default function AiChatScreen() {
         {!!error && (
           <Card>
             <Text accessibilityRole="alert" style={s.error}>{error}</Text>
-            {!!draft && signedIn && <Button title="Phir se bhejo" secondary disabled={busy} onPress={() => void send(draft)} />}
+            {!!failedSend && signedIn && <Button title="Phir se bhejo" secondary disabled={busy} onPress={() => void send(failedSend.content, failedSend)} />}
           </Card>
         )}
       </ScrollView>

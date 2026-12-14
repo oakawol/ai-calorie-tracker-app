@@ -1,0 +1,55 @@
+export interface ChatTextSegment { text: string; bold?: boolean }
+export interface ChatMessageLike { id: string; role: 'user' | 'assistant'; content: string; createdAt: number; clientMessageId?: string }
+
+export function parseChatMarkdown(content: string): ChatTextSegment[] {
+  const segments: ChatTextSegment[] = [];
+  const lines = String(content || '').replace(/\r\n/g, '\n').split('\n');
+  lines.forEach((rawLine, lineIndex) => {
+    if (lineIndex > 0) segments.push({ text: '\n' });
+    let line = rawLine.trimEnd();
+    let forceBold = false;
+    const heading = line.match(/^\s{0,3}#{1,6}\s+(.*)$/);
+    if (heading) { line = heading[1] || ''; forceBold = true; }
+    const bullet = line.match(/^(\s*)[-*+]\s+(.*)$/);
+    if (bullet) line = `${bullet[1] || ''}• ${bullet[2] || ''}`;
+    const pattern = /(\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|\*[^*\n]+\*)/g;
+    let last = 0;
+    for (const match of line.matchAll(pattern)) {
+      const index = match.index ?? 0;
+      if (index > last) segments.push({ text: line.slice(last, index), bold: forceBold || undefined });
+      const token = match[0];
+      const inner = token.startsWith('**') || token.startsWith('__') ? token.slice(2, -2) : token.slice(1, -1);
+      segments.push({ text: inner, bold: token.startsWith('`') ? forceBold || undefined : true });
+      last = index + token.length;
+    }
+    if (last < line.length) segments.push({ text: line.slice(last), bold: forceBold || undefined });
+  });
+  return segments.filter(segment => segment.text.length > 0);
+}
+
+export function mergeChatMessages<T extends ChatMessageLike>(current: T[], incoming: T[]): T[] {
+  const merged: T[] = [];
+  const seenIds = new Set<string>();
+  const seenClientIds = new Set<string>();
+  const add = (message: T, replaceOptimistic: boolean) => {
+    const clientId = message.clientMessageId;
+    if (seenIds.has(message.id)) return;
+    if (clientId && seenClientIds.has(clientId)) {
+      if (replaceOptimistic) {
+        const index = merged.findIndex(item => item.clientMessageId === clientId && item.id.startsWith('local-'));
+        if (index >= 0) {
+          seenIds.delete(merged[index]!.id);
+          merged[index] = message;
+          seenIds.add(message.id);
+        }
+      }
+      return;
+    }
+    merged.push(message);
+    seenIds.add(message.id);
+    if (clientId) seenClientIds.add(clientId);
+  };
+  current.forEach(message => add(message, false));
+  incoming.forEach(message => add(message, true));
+  return merged.sort((a, b) => a.createdAt - b.createdAt);
+}

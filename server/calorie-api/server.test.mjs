@@ -219,6 +219,8 @@ test('AI chat requires login and uses Cloudflare with session affinity and histo
   let seenAffinity = '';
   let seenModelPath = '';
   let seenSystem = '';
+  let upstreamCalls = 0;
+  let monsterCalls = 0;
   const upstream = createServer((req, res) => {
     seenAffinity = req.headers['x-session-affinity'] || '';
     seenModelPath = req.url || '';
@@ -227,7 +229,18 @@ test('AI chat requires login and uses Cloudflare with session affinity and histo
     req.on('end', () => {
       const body = JSON.parse(Buffer.concat(chunks).toString());
       seenSystem = body.messages[0].content;
+      upstreamCalls += 1;
+      const last = body.messages.at(-1).content;
       res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (last === 'Monster peelu kya') {
+        monsterCalls += 1;
+        if (monsterCalls === 1) {
+          res.end(JSON.stringify({ success: true, result: { choices: [{ message: { content: '', reasoning_content: 'thinking only' } }] } }));
+          return;
+        }
+        res.end(JSON.stringify({ success: true, result: { choices: [{ message: { content: [{ type: 'text', text: 'Tum kabhi kabhi pee sakte ho. Caffeine aur sugar zyada hota hai. Label par calories check karo aur raat ko avoid karo.' }] } }] } }));
+        return;
+      }
       res.end(JSON.stringify({ success: true, result: { response: 'Protein 82 g bacha hai bhai.' } }));
     });
   });
@@ -255,7 +268,7 @@ test('AI chat requires login and uses Cloudflare with session affinity and histo
   const sent = await fetch(`${base}/chat`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ message: 'Protein kitna bacha?', context: 'Today protein 28 g of 110 g.', sessionId: 'phone-session' }),
+    body: JSON.stringify({ message: 'Protein kitna bacha?', context: 'Today protein 28 g of 110 g.', sessionId: 'phone-session', clientMessageId: 'protein-send-1' }),
   });
   assert.equal(sent.status, 200);
   const sentBody = await sent.json();
@@ -265,8 +278,31 @@ test('AI chat requires login and uses Cloudflare with session affinity and histo
   assert.ok(!seenAffinity.includes('user-1'));
   assert.match(seenSystem, /Today protein 28 g/);
 
+  const callsBeforeDuplicate = upstreamCalls;
+  const duplicate = await fetch(`${base}/chat`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ message: 'Protein kitna bacha?', context: 'Today protein 28 g of 110 g.', sessionId: 'phone-session', clientMessageId: 'protein-send-1' }),
+  });
+  assert.equal(duplicate.status, 200);
+  assert.equal((await duplicate.json()).duplicate, true);
+  assert.equal(upstreamCalls, callsBeforeDuplicate);
+
+  const monster = await fetch(`${base}/chat`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ message: 'Monster peelu kya', context: 'Today calories 1200 of 1873. Protein 15 g of 110 g. Sleep 7 hours.', sessionId: 'phone-session', clientMessageId: 'monster-send-1' }),
+  });
+  assert.equal(monster.status, 200);
+  const monsterBody = await monster.json();
+  assert.match(monsterBody.reply, /Caffeine/);
+  assert.equal(monsterCalls, 2);
+  assert.match(seenSystem, /use friendly tum consistently/);
+
   const history = await (await fetch(`${base}/chat/history`, { headers })).json();
-  assert.equal(history.messages.length, 2);
+  assert.equal(history.messages.length, 4);
+  assert.equal(history.messages.filter(message => message.content === 'Protein kitna bacha?').length, 1);
+  assert.equal(history.messages.filter(message => message.content === 'Monster peelu kya').length, 1);
   assert.equal(history.messages[0].role, 'user');
   assert.equal(history.messages[1].role, 'assistant');
 

@@ -32,6 +32,7 @@ import {
 } from '../src/data/pixelSprites';
 import { hapticGoalCelebration } from '../src/utils/haptics';
 import { spriteSheetCrop } from '../shared/spriteCrop';
+import { SPRITE_ANCHORS } from '../shared/spriteAnchors';
 
 export {
   ALL_PIXEL_SPRITES,
@@ -119,9 +120,9 @@ function PhotoPixelAvatar({ spriteId, size = 52, onPress, pose = 'idle', selecte
 
   useEffect(() => {
     setFrameIndex(0);
-    const intervalMs = pose === 'running' ? (selected ? 130 : 170)
-      : pose === 'walking' ? (selected ? 240 : 320)
-        : pose === 'sitting' ? 520
+    const intervalMs = pose === 'running' ? (selected ? 175 : 210)
+      : pose === 'walking' ? (selected ? 300 : 360)
+        : pose === 'sitting' ? 650
           : pose === 'standing' ? 1500
             : 1700;
     const timer = setInterval(() => setFrameIndex(value => (value + 1) % frames.length), intervalMs);
@@ -129,25 +130,26 @@ function PhotoPixelAvatar({ spriteId, size = 52, onPress, pose = 'idle', selecte
   }, [frames.length, pose, selected, spriteId]);
 
   useEffect(() => {
-    if (!breathing || pose === 'walking' || pose === 'running') {
+    if (!breathing || pose !== 'standing') {
       breath.value = 1;
       return;
     }
-    breath.value = withRepeat(withSequence(withTiming(1.025, { duration: 1100 }), withTiming(1, { duration: 1100 })), -1, false);
+    breath.value = withRepeat(withSequence(withTiming(1.008, { duration: 1400 }), withTiming(1, { duration: 1400 })), -1, false);
     return () => cancelAnimation(breath);
   }, [breath, breathing, pose]);
 
   useEffect(() => {
     if (!selected) return;
     scale.value = withSequence(
-      withSpring(1.12, { damping: 7, stiffness: 280 }),
-      withSpring(1, { damping: 11, stiffness: 210 }),
+      withSpring(1.04, { damping: 12, stiffness: 240 }),
+      withSpring(1, { damping: 14, stiffness: 210 }),
     );
   }, [scale, selected, spriteId]);
 
   const animStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value * breath.value }] }));
   const cell = frames[frameIndex % frames.length] ?? frames[0] ?? 2;
-  const crop = spriteSheetCrop(cell, size);
+  const anchor = pose === 'idle' ? undefined : SPRITE_ANCHORS[spriteId]?.[pose]?.[frameIndex % frames.length];
+  const crop = spriteSheetCrop(cell, size, anchor);
   const sprite = (
     <Animated.View
       style={[

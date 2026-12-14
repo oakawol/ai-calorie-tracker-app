@@ -24,7 +24,7 @@ async function setToken(token: string | null): Promise<void> {
   if (token) await SecureStore.setItemAsync(TOKEN_KEY, token, OPTIONS);
   else await SecureStore.deleteItemAsync(TOKEN_KEY, OPTIONS);
 }
-async function call(path: string, init: RequestInit = {}, auth = false): Promise<Record<string, unknown>> {
+async function call(path: string, init: RequestInit = {}, auth = false, timeoutMs = 30000): Promise<Record<string, unknown>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(init.headers as Record<string, string> | undefined) };
   if (auth) {
     const token = await getToken();
@@ -32,8 +32,13 @@ async function call(path: string, init: RequestInit = {}, auth = false): Promise
     headers.Authorization = `Bearer ${token}`;
   }
   let response: Response;
-  try { response = await fetch(`${CALORIE_API_URL}${path}`, { ...init, headers }); }
-  catch { throw new Error('Could not reach the Oakawol server. Check your internet and try again.'); }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try { response = await fetch(`${CALORIE_API_URL}${path}`, { ...init, headers, signal: init.signal ?? controller.signal }); }
+  catch {
+    if (controller.signal.aborted) throw new Error('AI jawab dene me zyada time le raha hai. Phir se bhejo dabao. Tumhara message dobara nahi banega.');
+    throw new Error('Oakawol server tak message nahi pahuncha. Internet check karke Phir se bhejo dabao.');
+  } finally { clearTimeout(timer); }
   let body: Record<string, unknown> = {};
   try { body = await response.json() as Record<string, unknown>; } catch { /* empty */ }
   if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : 'Request failed. Please try again.');
@@ -180,7 +185,7 @@ export async function oracleScannerRequest(
   return payload;
 }
 
-export interface ChatMessage { id: string; role: 'user' | 'assistant'; content: string; createdAt: number }
+export interface ChatMessage { id: string; role: 'user' | 'assistant'; content: string; createdAt: number; clientMessageId?: string }
 
 export async function oracleChatHistory(): Promise<ChatMessage[]> {
   const body = await call('/chat/history', {}, true);
@@ -189,11 +194,11 @@ export async function oracleChatHistory(): Promise<ChatMessage[]> {
 export async function oracleClearChatHistory(): Promise<void> {
   await call('/chat/history', { method: 'DELETE' }, true);
 }
-export async function oracleSendChat(message: string, context: string, sessionId: string): Promise<{ reply: string; messages: ChatMessage[] }> {
+export async function oracleSendChat(message: string, context: string, sessionId: string, clientMessageId: string): Promise<{ reply: string; messages: ChatMessage[] }> {
   const body = await call('/chat', {
     method: 'POST',
-    body: JSON.stringify({ message, context, sessionId }),
-  }, true);
-  if (typeof body.reply !== 'string' || !body.reply) throw new Error('AI Chat returned an empty reply. Please try again.');
+    body: JSON.stringify({ message, context, sessionId, clientMessageId }),
+  }, true, 90000);
+  if (typeof body.reply !== 'string' || !body.reply.trim()) throw new Error('AI se khaali jawab aaya. Phir se bhejo dabao. Tumhara message dobara nahi banega.');
   return { reply: body.reply, messages: Array.isArray(body.messages) ? body.messages as ChatMessage[] : [] };
 }

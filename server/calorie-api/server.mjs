@@ -67,6 +67,9 @@ CREATE TABLE IF NOT EXISTS chat_history (id TEXT PRIMARY KEY, user_id TEXT NOT N
 CREATE INDEX IF NOT EXISTS chat_history_user_created ON chat_history(user_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS chat_usage (day TEXT NOT NULL, user_id TEXT NOT NULL, neurons INTEGER NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, user_id));
 `);
+const chatColumns = db.prepare('PRAGMA table_info(chat_history)').all().map(row => row.name);
+if (!chatColumns.includes('client_message_id')) db.exec('ALTER TABLE chat_history ADD COLUMN client_message_id TEXT');
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS chat_history_user_client ON chat_history(user_id, client_message_id) WHERE client_message_id IS NOT NULL');
 const prefColumns = db.prepare('PRAGMA table_info(report_prefs)').all().map(row => row.name);
 if (!prefColumns.includes('last_message_id')) db.exec('ALTER TABLE report_prefs ADD COLUMN last_message_id TEXT');
 const hmac = value => crypto.createHmac('sha256', SECRET).update(value).digest('hex');
@@ -404,7 +407,7 @@ async function generateFoodSprite(displayName) {
 // Only a compact context summary and recent chat turns reach Cloudflare.
 // Chat content is stored per account for history and never written to logs.
 const CHAT_SYSTEM_PROMPT = `You are the friendly Oakawol Calorie Tracker coach inside a cozy farm style app.
-Reply in the same language style as the user. Hindi, English and Hinglish are all fine. Keep answers short, warm and practical.
+Reply in the same language style as the user. Hindi, English and Hinglish are all fine. If the user writes Hinglish or Hindi in Roman letters, reply in that same style and use friendly tum consistently. Never mix aap and tum in one reply. Keep answers short, warm and practical. For branded drinks or foods such as Monster, explain caffeine, sugar, calories and sleep impact using the user context. Use approximate ranges only when exact label numbers are not in context and tell the user to check the label.
 Use only the user context summary below for personal numbers. Quote those numbers exactly. If a number is missing or marked not logged, say so plainly and never invent it.
 Give food, protein, water, steps, sleep, recovery and workout guidance from the real totals. Suggest simple Indian food options when helpful.
 You are not a doctor. Never diagnose a disease or prescribe medicine. For pain, illness, pregnancy, eating disorder signs or other medical worry, gently suggest a qualified doctor or dietitian.
@@ -427,13 +430,41 @@ function recordChatUsage(day, userId, neurons) {
 function cleanChatText(value, max) {
   return typeof value === 'string' ? value.replace(/\u0000/g, '').trim().slice(0, max) : '';
 }
-async function cloudflareChat(user, sessionId, context, history, message) {
+function chatTextFromValue(value) {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map(chatTextFromValue).filter(Boolean).join('');
+  if (value && typeof value === 'object') {
+    return chatTextFromValue(value.text ?? value.content ?? value.value ?? value.output_text ?? value.response ?? '');
+  }
+  return '';
+}
+function extractChatReply(payload) {
+  const result = payload?.result ?? payload;
+  const candidates = [
+    result?.response,
+    result?.choices?.[0]?.message?.content,
+    payload?.choices?.[0]?.message?.content,
+    result?.message?.content,
+    result?.output_text,
+    result?.text,
+    result?.choices?.[0]?.text,
+    payload?.choices?.[0]?.text,
+    result?.choices?.[0]?.delta?.content,
+    payload?.choices?.[0]?.delta?.content,
+  ];
+  for (const candidate of candidates) {
+    const text = cleanChatText(chatTextFromValue(candidate), 6000);
+    if (text) return text;
+  }
+  return '';
+}
+async function cloudflareChatAttempt(user, sessionId, context, history, message, attempt) {
   const affinity = sha(`oakawol-chat:${user.id}:${sessionId}`).slice(0, 48);
   let response;
   try {
     response = await fetch(`${CHAT_API_BASE}/accounts/${encodeURIComponent(CLOUDFLARE_ACCOUNT_ID)}/ai/run/${CHAT_MODEL}`, {
       method: 'POST',
-      signal: AbortSignal.timeout(60000),
+      signal: AbortSignal.timeout(45000),
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${CLOUDFLARE_API_TOKEN}`,
@@ -441,53 +472,69 @@ async function cloudflareChat(user, sessionId, context, history, message) {
       },
       body: JSON.stringify({
         messages: [
-          { role: 'system', content: `${CHAT_SYSTEM_PROMPT}\n\nUser context summary:\n${context}` },
+          { role: 'system', content: `${CHAT_SYSTEM_PROMPT}${attempt ? '\nGive the final answer only. Do not think aloud. Do not return an empty reply.' : ''}\n\nUser context summary:\n${context}` },
           ...history,
           { role: 'user', content: message },
         ],
-        max_tokens: CHAT_MAX_OUTPUT_TOKENS,
-        temperature: 0.6,
+        max_tokens: attempt ? 700 : CHAT_MAX_OUTPUT_TOKENS,
+        temperature: attempt ? 0.35 : 0.6,
       }),
     });
   } catch (error) {
     if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
-      throw new ScannerError(504, 'AI Chat took too long. Please try again.', 'chat_timeout');
+      throw new ScannerError(504, 'AI jawab dene me zyada time le raha hai. Phir se bhejo dabao. Tumhara message dobara nahi banega.', 'chat_timeout');
     }
-    throw new ScannerError(502, 'AI Chat could not be reached. Please try again shortly.', 'chat_unreachable');
+    throw new ScannerError(502, 'AI service tak message nahi pahuncha. Thodi der baad Phir se bhejo dabao.', 'chat_unreachable');
   }
   if (!response.ok) {
-    if (response.status === 429) throw new ScannerError(429, 'AI Chat is busy right now. Thodi der baad try karo.', 'chat_quota');
-    throw new ScannerError(502, 'AI Chat is temporarily unavailable. Please try again shortly.', 'chat_upstream');
+    if (response.status === 429) throw new ScannerError(429, 'AI Chat abhi busy hai. Ek minute ruk kar Phir se bhejo dabao.', 'chat_quota');
+    throw new ScannerError(502, 'AI Chat abhi jawab nahi de pa raha. Thodi der baad Phir se bhejo dabao.', 'chat_upstream');
   }
   let payload;
   try {
     const text = await response.text();
-    if (text.length > 131072) throw new Error('too large');
+    if (text.length > 262144) throw new Error('too large');
     payload = JSON.parse(text);
   } catch {
-    throw new ScannerError(502, 'AI Chat returned an unreadable reply. Please try again.', 'chat_bad_response');
+    throw new ScannerError(502, 'AI ka jawab padha nahi gaya. Phir se bhejo dabao.', 'chat_bad_response');
   }
-  const result = payload?.result ?? payload;
-  const reply = cleanChatText(
-    typeof result?.response === 'string' ? result.response
-      : typeof result?.choices?.[0]?.message?.content === 'string' ? result.choices[0].message.content
-      : typeof payload?.choices?.[0]?.message?.content === 'string' ? payload.choices[0].message.content
-      : '',
-    6000,
-  );
-  if (!reply) throw new ScannerError(502, 'AI Chat returned an empty reply. Please try again.', 'chat_empty');
-  return reply;
+  return extractChatReply(payload);
+}
+async function cloudflareChat(user, sessionId, context, history, message) {
+  let reply = await cloudflareChatAttempt(user, sessionId, context, history, message, 0);
+  if (reply) return { reply, attempts: 1 };
+  reply = await cloudflareChatAttempt(user, sessionId, context, history, message, 1);
+  if (reply) return { reply, attempts: 2 };
+  const error = new ScannerError(502, 'AI se khaali jawab aaya. Phir se bhejo dabao. Tumhara message dobara nahi banega.', 'chat_empty');
+  error.attempts = 2;
+  throw error;
+}
+const chatInFlight = new Map();
+function existingChatTurn(userId, clientMessageId) {
+  if (!clientMessageId) return null;
+  const rows = db.prepare('SELECT id, role, content, created_at, client_message_id FROM chat_history WHERE user_id = ? AND client_message_id IN (?, ?) ORDER BY created_at ASC, rowid ASC')
+    .all(userId, clientMessageId, `${clientMessageId}:reply`);
+  if (rows.length < 2) return null;
+  const messages = rows.map(row => ({ id: row.id, role: row.role, content: row.content, createdAt: row.created_at, clientMessageId: row.client_message_id }));
+  const assistant = messages.find(row => row.role === 'assistant');
+  return assistant ? { reply: assistant.content, messages } : null;
 }
 function chatHistoryRows(userId, limit = 60) {
-  return db.prepare('SELECT id, role, content, created_at FROM chat_history WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?')
+  const rows = db.prepare('SELECT id, role, content, created_at, client_message_id FROM chat_history WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?')
     .all(userId, limit)
     .reverse()
-    .map(row => ({ id: row.id, role: row.role, content: row.content, createdAt: row.created_at }));
+    .map(row => ({ id: row.id, role: row.role, content: row.content, createdAt: row.created_at, clientMessageId: row.client_message_id || undefined }));
+  return rows.filter((row, index) => {
+    const previous = rows[index - 1];
+    const duplicateBug = previous && row.role === 'user' && previous.role === 'user' &&
+      row.content === previous.content && Math.abs(row.createdAt - previous.createdAt) < 600000;
+    return !duplicateBug;
+  });
 }
-function saveChatTurn(userId, role, content) {
-  const row = { id: crypto.randomUUID(), role, content, createdAt: now() };
-  db.prepare('INSERT INTO chat_history (id, user_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)')
-    .run(row.id, userId, role, content, row.createdAt);
+function saveChatTurn(userId, role, content, clientMessageId = null) {
+  const row = { id: crypto.randomUUID(), role, content, createdAt: now(), clientMessageId: clientMessageId || undefined };
+  db.prepare('INSERT INTO chat_history (id, user_id, role, content, created_at, client_message_id) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(row.id, userId, role, content, row.createdAt, clientMessageId);
   db.prepare(`DELETE FROM chat_history WHERE user_id = ? AND id NOT IN (
     SELECT id FROM chat_history WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 100
   )`).run(userId, userId);
@@ -738,38 +785,66 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/chat') {
       if (!user) return json(res, 401, { error: 'Sign in with your Oakawol email account to use AI Chat.', code: 'chat_sign_in_required' });
       if (!CLOUDFLARE_API_TOKEN || !CLOUDFLARE_ACCOUNT_ID) {
-        return json(res, 503, { error: 'AI Chat is not switched on yet on the server. Please try again later.', code: 'chat_not_configured' });
+        return json(res, 503, { error: 'AI Chat abhi server par on nahi hai. Thodi der baad try karo.', code: 'chat_not_configured' });
       }
       try {
         const body = await readBody(req, 32768);
         const message = cleanChatText(body.message, 1000);
         const context = cleanChatText(body.context, 3500);
         const sessionId = cleanChatText(body.sessionId, 80) || 'default';
-        if (!message) return json(res, 400, { error: 'Write a message first.', code: 'chat_empty_message' });
-        if (!rateLimit(`chat-user-minute:${user.id}`, CHAT_USER_MINUTE_LIMIT, 60000) ||
-            !rateLimit(`chat-user-hour:${user.id}`, CHAT_USER_HOURLY_LIMIT, 3600000) ||
-            !rateLimit(`chat-ip-hour:${ip}`, 120, 3600000)) {
-          return json(res, 429, { error: 'Bahut tez messages ho gaye. Ek minute ruk kar try karo.', code: 'chat_rate_limited' });
+        const clientMessageId = /^[A-Za-z0-9_-]{8,100}$/.test(String(body.clientMessageId || '')) ? String(body.clientMessageId) : '';
+        if (!message) return json(res, 400, { error: 'Pehle message likho.', code: 'chat_empty_message' });
+        const existing = existingChatTurn(user.id, clientMessageId);
+        if (existing) return json(res, 200, { ...existing, model: CHAT_MODEL, duplicate: true });
+        const flightKey = clientMessageId ? `${user.id}:${clientMessageId}` : '';
+        if (flightKey && chatInFlight.has(flightKey)) {
+          const shared = await chatInFlight.get(flightKey);
+          return json(res, shared.status, shared.body);
         }
-        const history = chatHistoryRows(user.id, 8).map(row => ({ role: row.role, content: cleanChatText(row.content, 1200) }));
-        const inputChars = CHAT_SYSTEM_PROMPT.length + context.length + message.length +
-          history.reduce((sum, row) => sum + row.content.length, 0);
-        const estimate = estimateChatNeurons(inputChars);
-        const day = chatDay();
-        const globalUsed = chatUsage(day, '').neurons;
-        const userUsed = chatUsage(day, user.id).neurons;
-        if (globalUsed + estimate > CHAT_DAILY_NEURON_BUDGET || userUsed + estimate > CHAT_USER_DAILY_NEURON_BUDGET) {
-          return json(res, 429, { error: 'Aaj ka AI Chat budget khatam ho gaya hai. Kal phir baat karte hain.', code: 'chat_budget' });
+        const processChat = async () => {
+          const racedExisting = existingChatTurn(user.id, clientMessageId);
+          if (racedExisting) return { status: 200, body: { ...racedExisting, model: CHAT_MODEL, duplicate: true } };
+          if (!rateLimit(`chat-user-minute:${user.id}`, CHAT_USER_MINUTE_LIMIT, 60000) ||
+              !rateLimit(`chat-user-hour:${user.id}`, CHAT_USER_HOURLY_LIMIT, 3600000) ||
+              !rateLimit(`chat-ip-hour:${ip}`, 120, 3600000)) {
+            return { status: 429, body: { error: 'Bahut tez messages ho gaye. Ek minute ruk kar Phir se bhejo dabao.', code: 'chat_rate_limited' } };
+          }
+          const history = chatHistoryRows(user.id, 8).map(row => ({ role: row.role, content: cleanChatText(row.content, 900) }));
+          const inputChars = CHAT_SYSTEM_PROMPT.length + context.length + message.length +
+            history.reduce((sum, row) => sum + row.content.length, 0);
+          const estimate = estimateChatNeurons(inputChars);
+          const day = chatDay();
+          const globalUsed = chatUsage(day, '').neurons;
+          const userUsed = chatUsage(day, user.id).neurons;
+          if (globalUsed + estimate * 2 > CHAT_DAILY_NEURON_BUDGET || userUsed + estimate * 2 > CHAT_USER_DAILY_NEURON_BUDGET) {
+            return { status: 429, body: { error: 'Aaj ka AI Chat budget khatam ho gaya hai. Kal phir baat karte hain.', code: 'chat_budget' } };
+          }
+          try {
+            const { reply, attempts } = await cloudflareChat(user, sessionId, context, history, message);
+            recordChatUsage(day, '', estimate * attempts);
+            recordChatUsage(day, user.id, estimate * attempts);
+            const userTurn = saveChatTurn(user.id, 'user', message, clientMessageId || null);
+            const assistantTurn = saveChatTurn(user.id, 'assistant', reply, clientMessageId ? `${clientMessageId}:reply` : null);
+            return { status: 200, body: { reply, messages: [userTurn, assistantTurn], model: CHAT_MODEL } };
+          } catch (error) {
+            if (error?.attempts) {
+              recordChatUsage(day, '', estimate * error.attempts);
+              recordChatUsage(day, user.id, estimate * error.attempts);
+            }
+            throw error;
+          }
+        };
+        const work = processChat();
+        if (flightKey) chatInFlight.set(flightKey, work);
+        try {
+          const result = await work;
+          return json(res, result.status, result.body);
+        } finally {
+          if (flightKey) chatInFlight.delete(flightKey);
         }
-        const reply = await cloudflareChat(user, sessionId, context, history, message);
-        recordChatUsage(day, '', estimate);
-        recordChatUsage(day, user.id, estimate);
-        const userTurn = saveChatTurn(user.id, 'user', message);
-        const assistantTurn = saveChatTurn(user.id, 'assistant', reply);
-        return json(res, 200, { reply, messages: [userTurn, assistantTurn], model: CHAT_MODEL });
       } catch (error) {
         if (error instanceof ScannerError) return json(res, error.status, { error: error.message, code: error.code });
-        if (error?.message === 'too large') return json(res, 413, { error: 'That message is too long.', code: 'chat_too_large' });
+        if (error?.message === 'too large') return json(res, 413, { error: 'Message bahut lamba hai.', code: 'chat_too_large' });
         throw error;
       }
     }
