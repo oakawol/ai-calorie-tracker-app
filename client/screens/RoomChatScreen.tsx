@@ -168,13 +168,13 @@ function VoiceBubble({ roomId, message, own, colors }: { roomId: string; message
     }
   };
   return (
-    <View>
+    <View style={{ width: 228, maxWidth: '100%' }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Pressable accessibilityLabel={playing ? 'Pause voice note' : 'Play voice note'} onPress={() => void toggle()}
           style={[styles.voicePlay, { backgroundColor: own ? colors.green : colors.coral }]}>
           {playing ? <Pause size={16} color="#15100F" /> : <Play size={16} color="#15100F" />}
         </Pressable>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, flex: 1 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, flex: 1, minWidth: 0, overflow: 'hidden' }}>
           {bars.map((height, i) => (
             <View key={i} style={{ width: 3, height, borderRadius: 2, backgroundColor: i / bars.length <= progress ? colors.coral : `${colors.muted}88` }} />
           ))}
@@ -184,11 +184,11 @@ function VoiceBubble({ roomId, message, own, colors }: { roomId: string; message
           setSpeed(next);
           try { if (playerRef.current) playerRef.current.playbackRate = next; } catch { /* speed optional */ }
         }}
-          style={[styles.speedChip, { borderColor: colors.line }]}>
-          <Text style={{ color: colors.text, fontSize: 11, fontWeight: '700' }}>{speed}x</Text>
+          style={[styles.speedChip, { borderColor: own ? '#D8EAD9' : '#C98A4B', backgroundColor: own ? 'rgba(255,255,255,0.14)' : '#FFF1CF' }]}>
+          <Text style={{ color: own ? '#EFFFF5' : '#2B1D12', fontSize: 11, fontWeight: '800' }}>{speed}x</Text>
         </Pressable>
       </View>
-      <Text style={{ color: colors.muted, fontSize: 11, marginTop: 4 }}>{durationLabel(message.durationMs)}{error ? ` · ${error}` : ''}</Text>
+      <Text style={{ color: own ? '#D8EAD9' : '#7A6248', fontSize: 11, marginTop: 4, fontWeight: '600' }}>{durationLabel(message.durationMs)}{error ? ` · ${error}` : ''}</Text>
     </View>
   );
 }
@@ -309,11 +309,13 @@ export default function RoomChatScreen() {
   const [pinnedIds, setPinnedIds] = useState<string[]>([]);
   const [wallpaperPhotoUri, setWallpaperPhotoUri] = useState<string | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
+  const [showRoomSearch, setShowRoomSearch] = useState(false);
   const [newRoomName, setNewRoomName] = useState('');
   const [joinCode, setJoinCode] = useState('');
   const [fullImage, setFullImage] = useState<string | null>(null);
   const [wallpaper, setWallpaper] = useState<Wallpaper>({ kind: 'preset', id: 'farm-night' });
   const socketRef = useRef<RoomSocket | null>(null);
+  const busyRef = useRef(false);
   const activeRoomRef = useRef<string | null>(null);
   const listRef = useRef<FlatList<RoomMessage>>(null);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -402,7 +404,11 @@ export default function RoomChatScreen() {
     const socket = connectRoomSocket(event => {
       if (event.type === 'message') {
         if (activeRoomRef.current === event.roomId) {
-          setMessages(current => current.some(item => item.id === event.message.id) ? current : [...current, event.message]);
+          setMessages(current => {
+            if (current.some(item => item.id === event.message.id)) return current;
+            if (event.message.kind === 'system' && current.some(item => item.kind === 'system' && item.text === event.message.text && Math.abs(item.createdAt - event.message.createdAt) < 15000)) return current;
+            return [...current, event.message];
+          });
           void markRoomRead(event.roomId).catch(() => undefined);
         }
         void refreshRooms().catch(() => undefined);
@@ -430,9 +436,11 @@ export default function RoomChatScreen() {
   }, [messages.length, activeRoomId]);
 
   const act = async (fn: () => Promise<void>) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true); setError('');
     try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Kuch gadbad ho gayi.'); }
-    finally { setBusy(false); }
+    finally { busyRef.current = false; setBusy(false); }
   };
 
   const sendText = () => act(async () => {
@@ -763,7 +771,7 @@ export default function RoomChatScreen() {
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: preset.bg }} behavior={chatKeyboardBehavior(Platform.OS)}>
       {showWallpaperPhoto && <Image source={{ uri: wallpaperPhotoUri ?? '' }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
-      {showWallpaperPhoto && <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(10,6,14,0.45)' }]} />}
+      {showWallpaperPhoto && <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(10,6,14,0.58)' }]} />}
       {!showWallpaperPhoto && (
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           {Array.from({ length: 40 }, (_, i) => (
@@ -783,6 +791,9 @@ export default function RoomChatScreen() {
           <Text numberOfLines={1} style={{ color: typingName ? colors.green : colors.muted, fontSize: 12 }}>
             {typingName ? `${typingName} typing…` : `${activeRoom.memberCount} members${onlineCount ? ` · ${onlineCount} online` : ''}`}
           </Text>
+        </Pressable>
+        <Pressable accessibilityLabel="Search in room" onPress={() => setShowRoomSearch(current => !current)} style={styles.iconButton}>
+          <Search size={21} color={colors.text} />
         </Pressable>
         <Pressable accessibilityLabel="Chat background" onPress={() => setShowWallpaper(true)} style={styles.iconButton}>
           <ImageIcon size={21} color={colors.text} />
@@ -815,12 +826,14 @@ export default function RoomChatScreen() {
           </Pressable>
         );
       })()}
+      {showRoomSearch && (
       <View style={[styles.searchBox, { backgroundColor: colors.card, borderColor: colors.line, marginTop: 8 }]}>
         <Search size={15} color={colors.muted} />
         <TextInput accessibilityLabel="Search in this room" value={roomSearch} onChangeText={setRoomSearch} placeholder="Is room me search karo"
           placeholderTextColor={colors.muted} style={{ flex: 1, color: colors.text, fontSize: 14 }} />
-        {!!roomSearch && <Pressable accessibilityLabel="Clear search" onPress={() => setRoomSearch('')}><X size={16} color={colors.muted} /></Pressable>}
+        <Pressable accessibilityLabel="Close search" onPress={() => { setRoomSearch(''); setShowRoomSearch(false); }}><X size={16} color={colors.muted} /></Pressable>
       </View>
+      )}
       {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger }]}>{error}</Text>}
       {loading && !messages.length ? <ActivityIndicator color={colors.coral} style={{ marginTop: 24 }} /> : null}
       <FlatList
@@ -863,14 +876,14 @@ export default function RoomChatScreen() {
                 <Pressable
                   accessibilityLabel="Message options"
                   onLongPress={() => setActionFor(message)}
-                  style={[styles.bubble, highlightId === message.id ? { borderColor: '#E8B45A', borderWidth: 2.5 } : null, own
+                  style={[styles.bubble, (message.kind === 'image' || message.kind === 'video') ? { paddingHorizontal: 6, paddingVertical: 6 } : null, highlightId === message.id ? { borderColor: '#E8B45A', borderWidth: 2.5 } : null, own
                     ? { backgroundColor: '#245C43', borderBottomRightRadius: 5, borderColor: '#C98A4B55', borderWidth: 1 }
-                    : { backgroundColor: colors.card, borderBottomLeftRadius: 4, borderColor: colors.line, borderWidth: 1 }]}>
-                  {!own && <Text style={{ color: colors.coral, fontSize: 12, fontWeight: '800', marginBottom: 2 }}>{message.senderName}</Text>}
+                    : { backgroundColor: '#FFF6E3', borderBottomLeftRadius: 5, borderColor: '#C98A4B66', borderWidth: 1 }]}>
+                  {!own && <Text style={{ color: '#B5471F', fontSize: 12, fontWeight: '800', marginBottom: 2 }}>{message.senderName}</Text>}
                   {message.replyTo && (
                     <Pressable accessibilityLabel="Go to original message" onPress={() => message.replyTo && jumpToMessage(message.replyTo.id)} style={[styles.quote, { borderLeftColor: colors.coral, backgroundColor: 'rgba(0,0,0,0.22)' }]}>
                       <Text style={{ color: colors.coral, fontSize: 11, fontWeight: '800' }}>{message.replyTo.senderName}</Text>
-                      <Text numberOfLines={2} style={{ color: colors.muted, fontSize: 12 }}>
+                      <Text numberOfLines={2} style={{ color: own ? '#D8EAD9' : '#5A4632', fontSize: 12 }}>
                         {message.replyTo.deleted ? 'Message deleted' : message.replyTo.kind === 'image' ? '📷 Photo' : message.replyTo.kind === 'voice' ? '🎤 Voice note' : message.replyTo.kind === 'video' ? '🎬 Video' : message.replyTo.text}
                       </Text>
                     </Pressable>
@@ -885,12 +898,12 @@ export default function RoomChatScreen() {
                   ) : message.kind === 'video' ? (
                     <View>
                       <VideoBubble roomId={activeRoom.id} message={message} colors={colors} />
-                      {!!message.text && <Text style={{ color: own ? '#EFFFF5' : colors.text, fontSize: 15, marginTop: 6 }}>{message.text}</Text>}
+                      {!!message.text && <Text style={{ color: own ? '#EFFFF5' : '#2B1D12', fontSize: 15, marginTop: 6 }}>{message.text}</Text>}
                     </View>
                   ) : message.kind === 'voice' ? (
                     <VoiceBubble roomId={activeRoom.id} message={message} own={own} colors={colors} />
                   ) : (
-                    <Text style={{ color: own ? '#EFFFF5' : colors.text, fontSize: 15, lineHeight: 21 }}>{message.text}</Text>
+                    <Text style={{ color: own ? '#EFFFF5' : '#2B1D12', fontSize: 15, lineHeight: 21 }}>{message.text}</Text>
                   )}
                   {message.reactions.length > 0 && (
                     <View style={[styles.reactionChip, { backgroundColor: colors.cardInner, borderColor: colors.line }]}>
@@ -898,13 +911,13 @@ export default function RoomChatScreen() {
                     </View>
                   )}
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-end', marginTop: 3 }}>
-                    {!!message.editedAt && !message.deleted && <Text style={{ color: colors.muted, fontSize: 10 }}>edited</Text>}
-                    <Text style={{ color: colors.muted, fontSize: 10 }}>{timeLabel(message.createdAt)}</Text>
+                    {!!message.editedAt && !message.deleted && <Text style={{ color: own ? '#D8EAD9' : '#7A6248', fontSize: 10 }}>edited</Text>}
+                    <Text style={{ color: own ? '#E6F2E4' : '#7A6248', fontSize: 10, fontWeight: '600' }}>{timeLabel(message.createdAt)}</Text>
                     {own && (message.read
-                      ? <CheckCheck size={15} color="#53BDEB" />
+                      ? <CheckCheck size={16} color="#6FD3FF" />
                       : message.delivered
-                        ? <CheckCheck size={15} color={colors.muted} />
-                        : <Check size={15} color={colors.muted} />)}
+                        ? <CheckCheck size={16} color="#D8EAD9" />
+                        : <Check size={16} color="#D8EAD9" />)}
                   </View>
                 </Pressable>
               </View>
@@ -1197,7 +1210,7 @@ const styles = StyleSheet.create({
   reactionChip: { alignSelf: 'flex-start', borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, marginTop: 5 },
   imageBox: { width: 230, height: 230, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.25)' },
   voicePlay: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
-  speedChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4 },
+  speedChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4, minWidth: 38, alignItems: 'center', flexShrink: 0 },
   replyBar: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 10, marginBottom: 6, borderWidth: 1, borderRadius: 14, paddingHorizontal: 13, paddingVertical: 9 },
   emojiRow: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: 10, marginBottom: 6, borderWidth: 1, borderRadius: 16, padding: 8 },
   emojiButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
