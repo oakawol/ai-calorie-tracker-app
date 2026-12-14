@@ -154,3 +154,35 @@ test('update manifest serves multipart, json, 204 and assets per protocol v1', a
   const traversal = await fetch(`${base}/updates/assets/${UPDATE_ID}/..%2Fmanifest.json`);
   assert.equal(traversal.status, 404);
 });
+
+test('weekly report PDF is a valid binary PDF and attachment declares its type', async () => {
+  const { weeklyReportPdf, weeklyReportAttachment, weekRange } = await import('./report.mjs');
+  const diary = {
+    profile: { displayName: 'Aviral' },
+    goals: { calories: 1873, protein: 110 },
+    logs: [{ date: '2026-12-14', name: 'Paneer (spicy)', macros: { calories: 1452, protein: 76, carbs: 104, fat: 81 } }],
+    waterLogs: [],
+    weights: [],
+  };
+  const { pdf } = weeklyReportPdf(diary, weekRange(new Date('2026-12-14T02:35:00Z')));
+  assert.equal(pdf.subarray(0, 8).toString('latin1'), '%PDF-1.4');
+  // Binary comment line right after the header.
+  assert.ok(pdf[9] === 0x25 && pdf[10] > 0x7f, 'binary marker present');
+  assert.ok(pdf.toString('latin1').trimEnd().endsWith('%%EOF'));
+  // Every xref offset must point exactly at its object header.
+  const text = pdf.toString('latin1');
+  const offsets = [...text.matchAll(/^(\d{10}) 00000 n $/gm)].map(m => Number(m[1]));
+  assert.ok(offsets.length >= 6);
+  offsets.forEach((offset, i) => {
+    assert.ok(text.startsWith(`${i + 1} 0 obj`, offset), `object ${i + 1} offset`);
+  });
+  // Declared stream length must match the real stream bytes.
+  const streamMatch = text.match(/\/Length (\d+) >>\nstream\n([\s\S]*?)\nendstream/);
+  assert.ok(streamMatch);
+  assert.equal(Number(streamMatch[1]), Buffer.byteLength(streamMatch[2], 'latin1'));
+  // The email attachment must say it is a PDF so phone mail apps open it.
+  const attachment = weeklyReportAttachment(pdf);
+  assert.equal(attachment.filename, 'oakawol-weekly-report.pdf');
+  assert.equal(attachment.content_type, 'application/pdf');
+  assert.ok(Buffer.from(attachment.content, 'base64').equals(pdf));
+});

@@ -1,5 +1,6 @@
 // Weekly report aggregation and a small dependency free PDF writer.
 // Layout is intentionally simple until the final design inspiration arrives.
+import crypto from 'node:crypto';
 export function weekRange(end = new Date()) {
   const day = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate()));
   const start = new Date(day.getTime() - 6 * 86400000);
@@ -68,8 +69,8 @@ export function makePdf(lines) {
   if (!pages.length) pages.push([]);
   const objects = [];
   const add = body => { objects.push(body); return objects.length; };
-  const fontId = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
-  const boldId = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>');
+  const fontId = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+  const boldId = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
   const pageIds = [];
   for (const pageLines of pages) {
     let stream = 'BT 56 780 Td 16 TL\n';
@@ -79,21 +80,38 @@ export function makePdf(lines) {
     });
     stream += 'ET';
     const streamId = add(`<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`);
-    pageIds.push(add(`<< /Type /Page /Parent PAGES_ID /MediaBox [0 0 595 842] /Resources << /Font << /F1 ${fontId} 0 R /F2 ${boldId} 0 R >> >> /Contents ${streamId} 0 R >>`));
+    pageIds.push(add(`<< /Type /Page /Parent PAGES_ID /MediaBox [0 0 595 842] /Resources << /ProcSet [/PDF /Text] /Font << /F1 ${fontId} 0 R /F2 ${boldId} 0 R >> >> /Contents ${streamId} 0 R >>`));
   }
   const pagesId = add(`<< /Type /Pages /Kids [${pageIds.map(id => id + ' 0 R').join(' ')}] /Count ${pageIds.length} >>`);
   const catalogId = add(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`);
-  let pdf = '%PDF-1.4\n';
+  const infoId = add('<< /Title (Oakawol weekly report) /Producer (Oakawol Calorie Tracker) >>');
+  // The binary comment line after the header tells mail and file tools to
+  // treat this as a binary PDF. Without it some phone viewers refuse to
+  // open the attachment even though desktop readers accept it.
+  let pdf = '%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n';
   const offsets = [0];
   objects.forEach((body, index) => {
-    offsets.push(Buffer.byteLength(pdf));
+    offsets.push(Buffer.byteLength(pdf, 'latin1'));
     pdf += `${index + 1} 0 obj\n${body.replace('PAGES_ID', String(pagesId))}\nendobj\n`;
   });
-  const xref = Buffer.byteLength(pdf);
+  const xref = Buffer.byteLength(pdf, 'latin1');
   pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
   for (let i = 1; i <= objects.length; i++) pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
-  pdf += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xref}\n%%EOF`;
-  return Buffer.from(pdf, 'utf8');
+  const fileId = crypto.createHash('md5').update(pdf).digest('hex');
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R /Info ${infoId} 0 R /ID [<${fileId}><${fileId}>] >>\nstartxref\n${xref}\n%%EOF\n`;
+  // Latin1 keeps the binary header comment as single bytes. All text in
+  // the report is escaped to plain ASCII before it reaches this point.
+  return Buffer.from(pdf, 'latin1');
+}
+// Email attachment shape for the provider API. The content type must be
+// stated explicitly: without it some mail apps treat the file as unknown
+// binary data and will not preview or open the PDF on the phone.
+export function weeklyReportAttachment(pdf) {
+  return {
+    filename: 'oakawol-weekly-report.pdf',
+    content: pdf.toString('base64'),
+    content_type: 'application/pdf',
+  };
 }
 export function weeklyReportPdf(diary, range) {
   const report = buildWeeklyReport(diary, range);

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { weeklyReportPdf, weekRange } from './report.mjs';
+import { weeklyReportPdf, weeklyReportAttachment, weekRange } from './report.mjs';
 
 const envPath = process.env.ENV_PATH || path.join(process.cwd(), '.env');
 if (fs.existsSync(envPath)) {
@@ -56,7 +56,7 @@ for (const user of users) {
         'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
       },
       tags: [{ name: 'kind', value: 'weekly_report' }],
-      attachments: [{ filename: 'oakawol-weekly-report.pdf', content: pdf.toString('base64') }],
+      attachments: [weeklyReportAttachment(pdf)],
     }),
   });
   const result = await res.json().catch(() => ({}));
