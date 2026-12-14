@@ -1703,15 +1703,16 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && url.pathname === '/rooms/join') {
         if (!rateLimit(`room-join:${user.id}`, 30, 3600000) || !rateLimit(`room-join-ip:${ip}`, 60, 3600000)) return json(res, 429, { error: 'Too many join tries. Wait a while.' });
         const body = await readBody(req);
-        const code = String(body.code || '').trim().toUpperCase();
+        const code = String(body.code || '').replace(/[^a-z0-9]/gi, '').toUpperCase();
         const room = db.prepare('SELECT * FROM rooms WHERE invite_code = ?').get(code);
-        if (!room) return json(res, 404, { error: 'Ye invite code wala room nahi mila.' });
-        if (!roomMember(room.id, user.id)) {
+        if (!room) return json(res, 404, { error: 'Ye invite code wala room nahi mila. Code dobara check karo.' });
+        const alreadyMember = !!roomMember(room.id, user.id);
+        if (!alreadyMember) {
           db.prepare('INSERT INTO room_members (room_id, user_id, display_name, avatar_id, joined_at, last_read_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
             .run(room.id, user.id, cleanDisplayName(body.displayName, user.email), cleanAvatarId(body.avatarId), now(), now(), now());
           broadcastPresence(room.id);
         }
-        return json(res, 200, { room: roomSummary(room, user.id, onlineUserIds()) });
+        return json(res, 200, { room: roomSummary(room, user.id, onlineUserIds()), alreadyMember });
       }
       if (req.method === 'PUT' && url.pathname === '/rooms/profile') {
         const body = await readBody(req);
