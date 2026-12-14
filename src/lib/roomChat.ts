@@ -16,7 +16,7 @@ export interface RoomMessage {
   userId: string;
   senderName: string;
   senderAvatar?: string;
-  kind: 'text' | 'image' | 'voice' | 'deleted';
+  kind: 'text' | 'image' | 'voice' | 'video' | 'deleted';
   text: string;
   replyTo: { id: string; senderName: string; kind: string; text: string; deleted: boolean } | null;
   mimeType?: string;
@@ -28,6 +28,7 @@ export interface RoomMessage {
   reactions: RoomReaction[];
   delivered: boolean;
   read: boolean;
+  mediaStatus?: 'ready' | 'processing' | 'failed';
 }
 
 export interface ChatRoom {
@@ -217,4 +218,65 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
       try { socket?.close(); } catch { /* already closed */ }
     },
   };
+}
+
+
+export async function roomVideoThumbDataUri(roomId: string, messageId: string): Promise<string> {
+  const token = await oracleSessionToken();
+  if (!token) throw new Error('Sign in again.');
+  const response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/thumb`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw new Error('Thumbnail nahi mila.');
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return `data:image/jpeg;base64,${bytesToBase64(bytes)}`;
+}
+
+export async function roomVideoSource(roomId: string, messageId: string): Promise<{ uri: string; headers: Record<string, string> }> {
+  const token = await oracleSessionToken();
+  if (!token) throw new Error('Sign in again.');
+  return {
+    uri: `${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/media`,
+    headers: { Authorization: `Bearer ${token}` },
+  };
+}
+
+/**
+ * Raw binary upload so big videos do not bloat through base64.
+ * Videos up to 20 MB stay as they are. Bigger videos up to 200 MB are
+ * compressed on Oracle to just under 20 MB with quality first settings.
+ */
+export async function uploadRoomVideo(
+  roomId: string,
+  fileUri: string,
+  mimeType: string,
+  caption: string,
+  durationMs: number,
+  replyTo: string | undefined,
+  onProgress: (fraction: number) => void,
+): Promise<RoomMessage> {
+  const token = await oracleSessionToken();
+  if (!token) throw new Error('Sign in again.');
+  const { File } = await import('expo-file-system');
+  const bytes = await new File(fileUri).arrayBuffer();
+  const params = new URLSearchParams({ caption, durationMs: String(Math.round(durationMs)) });
+  if (replyTo) params.set('replyTo', replyTo);
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${CALORIE_API_URL}/rooms/${roomId}/messages/video?${params.toString()}`);
+    xhr.setRequestHeader('Content-Type', mimeType);
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.upload.onprogress = event => {
+      if (event.lengthComputable) onProgress(event.loaded / event.total);
+    };
+    xhr.onload = () => {
+      try {
+        const body = JSON.parse(xhr.responseText) as { message?: RoomMessage; error?: string };
+        if (xhr.status >= 200 && xhr.status < 300 && body.message) resolve(body.message);
+        else reject(new Error(body.error || 'Video upload nahi hua.'));
+      } catch { reject(new Error('Video upload nahi hua.')); }
+    };
+    xhr.onerror = () => reject(new Error('Oakawol server tak video nahi pahuncha. Internet check karo.'));
+    xhr.send(bytes);
+  });
 }

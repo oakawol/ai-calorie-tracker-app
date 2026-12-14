@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { execFile } from 'node:child_process';
 import { weeklyReportPdf } from './report.mjs';
 
 const PORT = Number(process.env.PORT || 8793);
@@ -62,11 +63,15 @@ const CHAT_MEDIA_DIR = process.env.CHAT_MEDIA_DIR || './data/chat-media';
 const ROOM_IMAGE_MAX_BYTES = Number(process.env.ROOM_IMAGE_MAX_BYTES || 5 * 1024 * 1024);
 const ROOM_VOICE_MAX_BYTES = Number(process.env.ROOM_VOICE_MAX_BYTES || 2 * 1024 * 1024);
 const ROOM_TEXT_MAX_CHARS = 2000;
+const ROOM_VIDEO_MAX_BYTES = Number(process.env.ROOM_VIDEO_MAX_BYTES || 20 * 1024 * 1024);
+const ROOM_VIDEO_SOURCE_MAX_BYTES = Number(process.env.ROOM_VIDEO_SOURCE_MAX_BYTES || 200 * 1024 * 1024);
+const ROOM_VIDEO_MAX_DURATION_MS = Number(process.env.ROOM_VIDEO_MAX_DURATION_MS || 10 * 60 * 1000);
 const UPDATES_DIR = process.env.UPDATES_DIR || './data/updates';
 const UPDATES_CHANNEL = process.env.UPDATES_CHANNEL || 'production';
 if (!SECRET || SECRET.length < 32) { console.error('AUTH_SECRET missing or too short'); process.exit(1); }
 
 const db = new DatabaseSync(DB_PATH);
+db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;');
 db.exec(`
 CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS otp (email TEXT PRIMARY KEY, code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
@@ -91,6 +96,8 @@ CREATE TABLE IF NOT EXISTS room_reactions (message_id TEXT NOT NULL, user_id TEX
 const chatColumns = db.prepare('PRAGMA table_info(chat_history)').all().map(row => row.name);
 if (!chatColumns.includes('client_message_id')) db.exec('ALTER TABLE chat_history ADD COLUMN client_message_id TEXT');
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS chat_history_user_client ON chat_history(user_id, client_message_id) WHERE client_message_id IS NOT NULL');
+const roomMessageColumns = db.prepare('PRAGMA table_info(room_messages)').all().map(row => row.name);
+if (roomMessageColumns.length && !roomMessageColumns.includes('media_status')) db.exec("ALTER TABLE room_messages ADD COLUMN media_status TEXT NOT NULL DEFAULT 'ready'");
 const prefColumns = db.prepare('PRAGMA table_info(report_prefs)').all().map(row => row.name);
 if (!prefColumns.includes('last_message_id')) db.exec('ALTER TABLE report_prefs ADD COLUMN last_message_id TEXT');
 const hmac = value => crypto.createHmac('sha256', SECRET).update(value).digest('hex');
@@ -817,10 +824,11 @@ async function handleGeminiInstall(req, res, url) {
 fs.mkdirSync(CHAT_MEDIA_DIR, { recursive: true, mode: 0o700 });
 try { fs.chmodSync(CHAT_MEDIA_DIR, 0o700); } catch {}
 const ROOM_IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+const ROOM_VIDEO_TYPES = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/x-m4v': 'mp4' };
 const ROOM_VOICE_TYPES = { 'audio/m4a': 'm4a', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/ogg': 'ogg', 'audio/webm': 'webm', 'audio/wav': 'wav', 'audio/x-wav': 'wav' };
 const ROOM_REACTIONS = new Set(['❤️', '😂', '👍', '😮', '😢', '🙏']);
 function roomMediaPath(messageId, mimeType) {
-  const ext = ROOM_IMAGE_TYPES[mimeType] || ROOM_VOICE_TYPES[mimeType] || 'bin';
+  const ext = ROOM_IMAGE_TYPES[mimeType] || ROOM_VIDEO_TYPES[mimeType] || ROOM_VOICE_TYPES[mimeType] || 'bin';
   return path.join(CHAT_MEDIA_DIR, `${messageId}.${ext}`);
 }
 function cleanRoomName(value) {
@@ -861,7 +869,7 @@ function serializeRoomMessage(row, members) {
     text: row.deleted ? '' : row.text, replyTo: reply,
     mimeType: row.mime_type || undefined, bytes: row.bytes, durationMs: row.duration_ms,
     createdAt: row.created_at, editedAt: row.edited_at || undefined, deleted: row.deleted === 1,
-    reactions: messageReactions(row.id), delivered, read,
+    reactions: messageReactions(row.id), delivered, read, mediaStatus: row.media_status || 'ready',
   };
 }
 function roomSummary(room, userId, onlineIds) {
@@ -902,6 +910,83 @@ function broadcastToRoom(roomId, payload, exceptUserId = null) {
 function broadcastPresence(roomId) {
   const online = onlineUserIds();
   broadcastToRoom(roomId, { type: 'presence', roomId, members: roomMembers(roomId).map(member => serializeMember(member, online)) });
+}
+function runFfmpeg(args, timeoutMs = 15 * 60 * 1000) {
+  return new Promise((resolve, reject) => {
+    execFile('ffmpeg', args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, error => error ? reject(error) : resolve());
+  });
+}
+function probeDurationMs(filePath) {
+  return new Promise(resolve => {
+    execFile('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', filePath], { timeout: 30000 }, (error, stdout) => {
+      const seconds = Number.parseFloat(String(stdout || '').trim());
+      resolve(Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : 0);
+    });
+  });
+}
+async function makeVideoThumbnail(messageId, sourcePath) {
+  const thumbPath = path.join(CHAT_MEDIA_DIR, `${messageId}.thumb.jpg`);
+  try {
+    await runFfmpeg(['-y', '-ss', '1', '-i', sourcePath, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '4', thumbPath], 60000);
+  } catch {
+    try { await runFfmpeg(['-y', '-i', sourcePath, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '4', thumbPath], 60000); } catch { /* thumbnail optional */ }
+  }
+  return thumbPath;
+}
+// Quality first compression. Target just under 20 MB, keep resolution up
+// to 1080p, H.264 CRF 21 with a duration based bitrate cap, AAC 128k.
+// Downscale to 720p only when the bitrate needed for 20 MB is too low
+// for 1080p to look good.
+async function compressRoomVideo(messageId, sourcePath, durationMs) {
+  const targetBytes = Math.floor(ROOM_VIDEO_MAX_BYTES * 0.97);
+  const seconds = Math.max(1, durationMs / 1000);
+  const totalKbps = Math.floor(targetBytes * 8 / seconds / 1000);
+  const audioKbps = 128;
+  const videoKbps = Math.max(300, totalKbps - audioKbps);
+  const scale = videoKbps < 1500
+    ? 'scale=w=1280:h=720:force_original_aspect_ratio=decrease:force_divisible_by=2'
+    : 'scale=w=1920:h=1080:force_original_aspect_ratio=decrease:force_divisible_by=2';
+  const outputPath = path.join(CHAT_MEDIA_DIR, `${messageId}.mp4`);
+  const tempPath = `${outputPath}.tmp-${process.pid}.mp4`;
+  await runFfmpeg([
+    '-y', '-i', sourcePath,
+    '-vf', scale,
+    '-c:v', 'libx264', '-preset', 'medium', '-crf', '21',
+    '-maxrate', `${videoKbps}k`, '-bufsize', `${videoKbps * 2}k`,
+    '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac', '-b:a', `${audioKbps}k`,
+    '-movflags', '+faststart', tempPath,
+  ]);
+  fs.renameSync(tempPath, outputPath);
+  return { outputPath, bytes: fs.statSync(outputPath).size, videoKbps, scaledTo720: videoKbps < 1500 };
+}
+async function finishRoomVideo(row, sourcePath) {
+  try {
+    const probed = await probeDurationMs(sourcePath);
+    const durationMs = probed || row.duration_ms;
+    if (durationMs > ROOM_VIDEO_MAX_DURATION_MS) throw new Error('video too long');
+    const sourceBytes = fs.statSync(sourcePath).size;
+    let finalPath = sourcePath;
+    let finalBytes = sourceBytes;
+    let finalMime = row.mime_type;
+    if (sourceBytes > ROOM_VIDEO_MAX_BYTES || row.mime_type !== 'video/mp4') {
+      const compressed = await compressRoomVideo(row.id, sourcePath, durationMs);
+      finalPath = compressed.outputPath;
+      finalBytes = compressed.bytes;
+      finalMime = 'video/mp4';
+      if (sourcePath !== finalPath) { try { fs.unlinkSync(sourcePath); } catch {} }
+      console.log(`room video compressed id=${row.id} from=${sourceBytes} to=${finalBytes} kbps=${compressed.videoKbps} scaled720=${compressed.scaledTo720}`);
+    }
+    await makeVideoThumbnail(row.id, finalPath);
+    db.prepare('UPDATE room_messages SET mime_type = ?, bytes = ?, duration_ms = ?, media_status = ? WHERE id = ?')
+      .run(finalMime, finalBytes, durationMs, 'ready', row.id);
+  } catch (error) {
+    console.log(`room video failed id=${row.id} reason=${error?.message || 'unknown'}`);
+    db.prepare('UPDATE room_messages SET media_status = ? WHERE id = ?').run('failed', row.id);
+    try { fs.unlinkSync(sourcePath); } catch {}
+  }
+  const updated = db.prepare('SELECT * FROM room_messages WHERE id = ?').get(row.id);
+  if (updated) broadcastToRoom(row.room_id, { type: 'message_update', roomId: row.room_id, message: serializeRoomMessage(updated, roomMembers(row.room_id)) });
 }
 function handleRoomSocket(req, socket) {
   const key = req.headers['sec-websocket-key'];
@@ -974,7 +1059,7 @@ async function sendRoomPush(room, message) {
     for (const row of db.prepare('SELECT token FROM push_tokens WHERE user_id = ?').all(member.user_id)) tokens.push(row.token);
   }
   if (!tokens.length) return;
-  const preview = message.kind === 'image' ? '📷 Photo bheji hai' : message.kind === 'voice' ? '🎤 Voice note aaya hai' : message.text.slice(0, 120);
+  const preview = message.kind === 'image' ? '📷 Photo bheji hai' : message.kind === 'video' ? '🎬 Video bheja hai' : message.kind === 'voice' ? '🎤 Voice note aaya hai' : message.text.slice(0, 120);
   try {
     const response = await fetch('https://exp.host/--/api/v2/push/send', {
       method: 'POST',
@@ -1135,7 +1220,65 @@ const server = http.createServer(async (req, res) => {
           .run(token, user.id, typeof body.platform === 'string' ? body.platform.slice(0, 20) : null, now());
         return json(res, 200, { ok: true });
       }
-      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read))?(?:\/([0-9a-f-]{36}))?(?:\/(media|react))?$/i);
+      const videoUploadMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})\/messages\/video$/i);
+      if (req.method === 'POST' && videoUploadMatch) {
+        const roomId = videoUploadMatch[1];
+        const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
+        const member = room ? roomMember(roomId, user.id) : null;
+        if (!room || !member) return json(res, 404, { error: 'Room not found.' });
+        if (!rateLimit(`room-video:${user.id}`, 20, 3600000)) return json(res, 429, { error: 'Bahut videos ho gaye. Thodi der ruko.' });
+        const mimeType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+        if (!ROOM_VIDEO_TYPES[mimeType]) return json(res, 400, { error: 'Video MP4 MOV ya WebM hona chahiye.' });
+        const declared = Number(req.headers['content-length'] || 0);
+        if (declared > ROOM_VIDEO_SOURCE_MAX_BYTES) return json(res, 413, { error: 'Video 200 MB se bada hai. Chhota video bhejo.' });
+        const caption = String(url.searchParams.get('caption') || '').replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS);
+        const durationMs = Math.min(ROOM_VIDEO_MAX_DURATION_MS, Math.max(0, Number(url.searchParams.get('durationMs') || 0)));
+        let replyTo = null;
+        const replyParam = url.searchParams.get('replyTo') || '';
+        if (/^[0-9a-f-]{36}$/i.test(replyParam)) {
+          const target = db.prepare('SELECT id FROM room_messages WHERE id = ? AND room_id = ?').get(replyParam, roomId);
+          if (target) replyTo = target.id;
+        }
+        const row = {
+          id: crypto.randomUUID(), room_id: roomId, user_id: user.id,
+          sender_name: member.display_name, sender_avatar: member.avatar_id,
+          kind: 'video', text: caption, reply_to: replyTo, mime_type: mimeType,
+          bytes: 0, duration_ms: durationMs, created_at: now(), edited_at: null, deleted: 0,
+          media_status: 'processing',
+        };
+        const sourcePath = roomMediaPath(row.id, mimeType);
+        const tempPath = `${sourcePath}.upload-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+        let received = 0;
+        try {
+          await new Promise((resolve, reject) => {
+            const out = fs.createWriteStream(tempPath, { mode: 0o600 });
+            req.on('data', chunk => {
+              received += chunk.length;
+              if (received > ROOM_VIDEO_SOURCE_MAX_BYTES) { req.destroy(); out.destroy(); reject(new Error('too large')); }
+            });
+            req.pipe(out);
+            out.on('finish', resolve);
+            out.on('error', reject);
+            req.on('error', reject);
+          });
+        } catch (error) {
+          try { fs.unlinkSync(tempPath); } catch {}
+          if (error?.message === 'too large') return json(res, 413, { error: 'Video 200 MB se bada hai. Chhota video bhejo.' });
+          return json(res, 400, { error: 'Video upload pura nahi hua. Dobara try karo.' });
+        }
+        if (received < 1024) { try { fs.unlinkSync(tempPath); } catch {} return json(res, 400, { error: 'Video file sahi nahi lagi.' }); }
+        fs.renameSync(tempPath, sourcePath);
+        row.bytes = received;
+        db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status);
+        db.prepare('UPDATE room_members SET last_read_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, roomId, user.id);
+        const message = serializeRoomMessage(row, roomMembers(roomId));
+        broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
+        void sendRoomPush(room, message);
+        void finishRoomVideo(row, sourcePath);
+        return json(res, 201, { message });
+      }
+      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read))?(?:\/([0-9a-f-]{36}))?(?:\/(media|react|thumb))?$/i);
       if (!roomMatch) return json(res, 404, { error: 'Room not found.' });
       const [, roomId, section, messageId, action] = roomMatch;
       const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
@@ -1226,17 +1369,40 @@ const server = http.createServer(async (req, res) => {
       if (section === 'messages' && messageId) {
         const row = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(messageId, roomId);
         if (!row) return json(res, 404, { error: 'Message not found.' });
-        if (req.method === 'GET' && action === 'media') {
-          if (!row.mime_type || row.deleted) return json(res, 404, { error: 'Media not found.' });
-          if (!rateLimit(`room-media:${user.id}`, 600, 3600000)) return json(res, 429, { error: 'Too many media downloads.' });
+        if (req.method === 'GET' && action === 'thumb') {
+          if (row.deleted) return json(res, 404, { error: 'Thumbnail not found.' });
           let buffer;
-          try { buffer = fs.readFileSync(roomMediaPath(row.id, row.mime_type)); }
-          catch { return json(res, 404, { error: 'Media not found.' }); }
+          try { buffer = fs.readFileSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); }
+          catch { return json(res, 404, { error: 'Thumbnail not found.' }); }
+          res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': buffer.length, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+          return res.end(buffer);
+        }
+        if (req.method === 'GET' && action === 'media') {
+          if (!row.mime_type || row.deleted || row.media_status === 'failed') return json(res, 404, { error: 'Media not found.' });
+          if (!rateLimit(`room-media:${user.id}`, 1200, 3600000)) return json(res, 429, { error: 'Too many media downloads.' });
+          const filePath = roomMediaPath(row.id, row.mime_type);
+          let stat;
+          try { stat = fs.statSync(filePath); } catch { return json(res, 404, { error: 'Media not found.' }); }
+          const range = String(req.headers.range || '').match(/^bytes=(\d*)-(\d*)$/);
+          if (range && (range[1] || range[2])) {
+            const start = range[1] ? Number(range[1]) : Math.max(0, stat.size - Number(range[2]));
+            const end = range[1] && range[2] ? Math.min(stat.size - 1, Number(range[2])) : stat.size - 1;
+            if (start > end || start >= stat.size) {
+              res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` });
+              return res.end();
+            }
+            res.writeHead(206, {
+              'Content-Type': row.mime_type, 'Content-Length': end - start + 1,
+              'Content-Range': `bytes ${start}-${end}/${stat.size}`, 'Accept-Ranges': 'bytes',
+              'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff',
+            });
+            return fs.createReadStream(filePath, { start, end }).pipe(res);
+          }
           res.writeHead(200, {
-            'Content-Type': row.mime_type, 'Content-Length': buffer.length,
+            'Content-Type': row.mime_type, 'Content-Length': stat.size, 'Accept-Ranges': 'bytes',
             'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff',
           });
-          return res.end(buffer);
+          return fs.createReadStream(filePath).pipe(res);
         }
         if (req.method === 'POST' && action === 'react') {
           const body = await readBody(req);
@@ -1252,6 +1418,7 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'DELETE' && !action) {
           db.prepare('UPDATE room_messages SET deleted = 1, text = ? WHERE id = ?').run('', messageId);
           if (row.mime_type) { try { fs.unlinkSync(roomMediaPath(row.id, row.mime_type)); } catch {} }
+          try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
           const message = serializeRoomMessage({ ...row, deleted: 1, text: '' }, roomMembers(roomId));
           broadcastToRoom(roomId, { type: 'message_update', roomId, message });
           return json(res, 200, { message });

@@ -4,12 +4,12 @@ import { ActivityIndicator, Alert, FlatList, Image, KeyboardAvoidingView, Modal,
 import { useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
-import { ArrowLeft, Camera, Check, CheckCheck, Image as ImageIcon, Mic, MoreVertical, Paperclip, Pause, Play, Plus, Search, Send, Smile, Trash2, Users, X } from 'lucide-react-native';
+import { ArrowLeft, Camera, Check, CheckCheck, Image as ImageIcon, Mic, MoreVertical, Paperclip, Pause, Play, Video, Plus, Search, Send, Smile, Trash2, Users, X } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
   connectRoomSocket, createRoom, deleteRoomMessage, editRoomMessage, joinRoom, leaveRoom, listRooms,
-  markRoomRead, reactToMessage, roomImageDataUri, roomMessages, roomVoiceFileUri, sendRoomMessage,
+  markRoomRead, reactToMessage, roomImageDataUri, roomMessages, roomVideoSource, roomVideoThumbDataUri, roomVoiceFileUri, sendRoomMessage, uploadRoomVideo,
   updateRoomProfile, type ChatRoom, type RoomMessage, type RoomSocket,
 } from '../../src/lib/roomChat';
 import { audioUriToPayload } from '../../src/services/voiceMealLogger';
@@ -52,6 +52,7 @@ function previewText(message: RoomMessage | null, me: string): string {
   if (message.deleted) return `${who}Message deleted`;
   if (message.kind === 'image') return `${who}📷 ${message.text || 'Photo'}`;
   if (message.kind === 'voice') return `${who}🎤 Voice note`;
+  if (message.kind === 'video') return `${who}🎬 ${message.text || 'Video'}`;
   return `${who}${message.text}`;
 }
 function durationLabel(ms: number): string {
@@ -117,6 +118,62 @@ function ImageBubble({ roomId, message, onOpen }: { roomId: string; message: Roo
   );
 }
 
+function VideoBubble({ roomId, message, colors }: { roomId: string; message: RoomMessage; colors: ReturnType<typeof useAppTheme>['colors'] }) {
+  const [thumb, setThumb] = useState<string | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [source, setSource] = useState<{ uri: string; headers: Record<string, string> } | null>(null);
+  const [playerModule, setPlayerModule] = useState<typeof import('expo-video') | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    roomVideoThumbDataUri(roomId, message.id).then(value => { if (alive) setThumb(value); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [roomId, message.id, message.mediaStatus]);
+  if (message.mediaStatus === 'processing') {
+    return (
+      <View style={[styles.imageBox, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
+        <ActivityIndicator color={colors.coral} />
+        <Text style={{ color: colors.text, fontSize: 13, fontWeight: '700' }}>Video compress ho raha hai…</Text>
+        <Text style={{ color: colors.muted, fontSize: 11 }}>Quality bachakar 20 MB ke andar la rahe hain</Text>
+      </View>
+    );
+  }
+  if (message.mediaStatus === 'failed') {
+    return <Text style={{ color: colors.danger, fontSize: 13 }}>Video process nahi ho paya. Dobara bhejo.</Text>;
+  }
+  const sizeMb = (message.bytes / 1024 / 1024).toFixed(1);
+  if (playing && source && playerModule) {
+    const { VideoView, useVideoPlayer } = playerModule;
+    const Player = () => {
+      const player = useVideoPlayer(source, instance => { instance.play(); });
+      return <VideoView player={player} style={styles.imageBox} contentFit="contain" nativeControls />;
+    };
+    return <Player />;
+  }
+  return (
+    <Pressable accessibilityLabel="Play video" onPress={() => void (async () => {
+      try {
+        const [mod, src] = await Promise.all([import('expo-video'), roomVideoSource(roomId, message.id)]);
+        setPlayerModule(mod);
+        setSource(src);
+        setPlaying(true);
+      } catch { setUnavailable(true); }
+    })()} style={styles.imageBox}>
+      {thumb
+        ? <Image source={{ uri: thumb }} style={[styles.imageBox, { position: 'absolute' }]} resizeMode="cover" />
+        : <View style={[styles.imageBox, { position: 'absolute', backgroundColor: 'rgba(0,0,0,0.35)' }]} />}
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+        <View style={[styles.voicePlay, { backgroundColor: 'rgba(0,0,0,0.55)', width: 52, height: 52, borderRadius: 26 }]}>
+          <Play size={24} color="#fff" />
+        </View>
+      </View>
+      <Text style={{ color: '#fff', fontSize: 11, fontWeight: '700', margin: 8 }}>
+        {durationLabel(message.durationMs)} · {sizeMb} MB{unavailable ? ' · Video ke liye naya app update chahiye' : ''}
+      </Text>
+    </Pressable>
+  );
+}
+
 export default function RoomChatScreen() {
   const n = useNutrition();
   const { colors } = useAppTheme();
@@ -155,6 +212,7 @@ export default function RoomChatScreen() {
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recorderState = useAudioRecorderState(recorder, 200);
   const [recording, setRecording] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const recordStartRef = useRef(0);
 
   const activeRoom = rooms.find(room => room.id === activeRoomId) ?? null;
@@ -278,6 +336,32 @@ export default function RoomChatScreen() {
       setMessages(current => [...current, message]);
       setDraft(''); setReplyTo(null);
       void refreshRooms().catch(() => undefined);
+    });
+  };
+
+  const sendVideo = async (fromCamera: boolean) => {
+    setShowAttach(false);
+    if (!activeRoom) return;
+    await act(async () => {
+      const permission = fromCamera
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) throw new Error(fromCamera ? 'Camera permission nahi mili.' : 'Photo permission nahi mili.');
+      const picked = fromCamera
+        ? await ImagePicker.launchCameraAsync({ mediaTypes: ['videos'], videoMaxDuration: 600, quality: 0.8 })
+        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['videos'], quality: 0.8 });
+      const asset = picked.canceled ? null : picked.assets[0];
+      if (!asset?.uri) return;
+      if ((asset.fileSize ?? 0) > 200 * 1024 * 1024) throw new Error('Video 200 MB se bada hai. Chhota video bhejo.');
+      if ((asset.duration ?? 0) > 10 * 60 * 1000) throw new Error('Video 10 minute se lamba hai.');
+      const mimeType = asset.mimeType && asset.mimeType.startsWith('video/') ? asset.mimeType : 'video/mp4';
+      setUploadProgress(0);
+      try {
+        const message = await uploadRoomVideo(activeRoom.id, asset.uri, mimeType, draft.trim(), asset.duration ?? 0, replyTo?.id, setUploadProgress);
+        setMessages(current => [...current, message]);
+        setDraft(''); setReplyTo(null);
+        void refreshRooms().catch(() => undefined);
+      } finally { setUploadProgress(null); }
     });
   };
 
@@ -529,7 +613,7 @@ export default function RoomChatScreen() {
                     <View style={[styles.quote, { borderLeftColor: colors.coral, backgroundColor: 'rgba(0,0,0,0.22)' }]}>
                       <Text style={{ color: colors.coral, fontSize: 11, fontWeight: '800' }}>{message.replyTo.senderName}</Text>
                       <Text numberOfLines={2} style={{ color: colors.muted, fontSize: 12 }}>
-                        {message.replyTo.deleted ? 'Message deleted' : message.replyTo.kind === 'image' ? '📷 Photo' : message.replyTo.kind === 'voice' ? '🎤 Voice note' : message.replyTo.text}
+                        {message.replyTo.deleted ? 'Message deleted' : message.replyTo.kind === 'image' ? '📷 Photo' : message.replyTo.kind === 'voice' ? '🎤 Voice note' : message.replyTo.kind === 'video' ? '🎬 Video' : message.replyTo.text}
                       </Text>
                     </View>
                   )}
@@ -539,6 +623,11 @@ export default function RoomChatScreen() {
                     <View>
                       <ImageBubble roomId={activeRoom.id} message={message} onOpen={setFullImage} />
                       {!!message.text && <Text style={{ color: '#FFF8EC', fontSize: 15, marginTop: 6 }}>{message.text}</Text>}
+                    </View>
+                  ) : message.kind === 'video' ? (
+                    <View>
+                      <VideoBubble roomId={activeRoom.id} message={message} colors={colors} />
+                      {!!message.text && <Text style={{ color: own ? '#EFFFF5' : colors.text, fontSize: 15, marginTop: 6 }}>{message.text}</Text>}
                     </View>
                   ) : message.kind === 'voice' ? (
                     <VoiceBubble roomId={activeRoom.id} message={message} own={own} colors={colors} />
@@ -583,6 +672,16 @@ export default function RoomChatScreen() {
               <Text style={{ fontSize: 22 }}>{emoji}</Text>
             </Pressable>
           ))}
+        </View>
+      )}
+      {uploadProgress !== null && (
+        <View style={[styles.replyBar, { backgroundColor: colors.card, borderColor: colors.line }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: colors.text, fontSize: 13, fontWeight: '700' }}>Video upload ho raha hai {Math.round(uploadProgress * 100)}%</Text>
+            <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.cardInner, marginTop: 6 }}>
+              <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.green, width: `${Math.round(uploadProgress * 100)}%` }} />
+            </View>
+          </View>
         </View>
       )}
       {recording ? (
@@ -641,13 +740,19 @@ export default function RoomChatScreen() {
       <Modal visible={showAttach} transparent animationType="slide" onRequestClose={() => setShowAttach(false)}>
         <View style={styles.modalWrap}>
           <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
-            <Text style={[styles.sheetTitle, { color: colors.text }]}>Photo bhejo</Text>
+            <Text style={[styles.sheetTitle, { color: colors.text }]}>Photo ya video bhejo</Text>
             <Text style={{ color: colors.muted, fontSize: 13 }}>Caption chahiye to pehle message box me likh lo, photo ke saath jayega.</Text>
             <Pressable onPress={() => void sendImage(false)} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
               <ImageIcon size={22} color={colors.coral} /><Text style={{ color: colors.text, fontWeight: '700' }}>Gallery se photo</Text>
             </Pressable>
             <Pressable onPress={() => void sendImage(true)} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
               <Camera size={22} color={colors.coral} /><Text style={{ color: colors.text, fontWeight: '700' }}>Camera se photo</Text>
+            </Pressable>
+            <Pressable onPress={() => void sendVideo(false)} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
+              <Video size={22} color={colors.coral} /><Text style={{ color: colors.text, fontWeight: '700' }}>Gallery se video (20 MB tak as is, bada compress hoga)</Text>
+            </Pressable>
+            <Pressable onPress={() => void sendVideo(true)} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
+              <Video size={22} color={colors.coral} /><Text style={{ color: colors.text, fontWeight: '700' }}>Camera se video record karo</Text>
             </Pressable>
             <Pressable onPress={() => setShowAttach(false)} style={styles.ghostButton}><Text style={{ color: colors.muted }}>Band karo</Text></Pressable>
           </View>

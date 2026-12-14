@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 const execFileAsync = promisify(execFile);
 const DB_PATH = process.env.DB_PATH || './data/calorie.db';
 const PHOTO_DIR = process.env.PHOTO_DIR || './data/photos';
+const CHAT_MEDIA_DIR = process.env.CHAT_MEDIA_DIR || './data/chat-media';
 const BACKUP_DIR = process.env.BACKUP_DIR || '/home/ubuntu/backups/calorie-api';
 const RETENTION_DAYS = Number(process.env.BACKUP_RETENTION_DAYS || 14);
 
@@ -33,6 +34,11 @@ try {
   fs.mkdirSync(photoCopy, { mode: 0o700 });
   if (fs.existsSync(PHOTO_DIR)) {
     fs.cpSync(PHOTO_DIR, photoCopy, { recursive: true, force: true });
+  }
+  const chatCopy = path.join(staging, 'chat-media');
+  fs.mkdirSync(chatCopy, { mode: 0o700 });
+  if (fs.existsSync(CHAT_MEDIA_DIR)) {
+    fs.cpSync(CHAT_MEDIA_DIR, chatCopy, { recursive: true, force: true });
   }
   const archive = path.join(BACKUP_DIR, `${name}.tar.gz`);
   const tempArchive = `${archive}.tmp-${process.pid}`;
