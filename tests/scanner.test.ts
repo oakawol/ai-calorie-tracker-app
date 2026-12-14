@@ -28,6 +28,15 @@ describe('scanner key storage and transports',()=>{
     await settings.saveScannerSettings('byok','');expect(await settings.getScannerSettings()).toEqual({mode:'byok',hasApiKey:true,hasOpenAiKey:false,openAiBaseUrl:'https://api.openai.com/v1',openAiModel:'gpt-4o-mini'});
     await settings.clearScannerApiKey();expect(state.remove).toHaveBeenCalled();expect(await settings.getScannerSettings()).toEqual({mode:'proxy',hasApiKey:false,hasOpenAiKey:false,openAiBaseUrl:'https://api.openai.com/v1',openAiModel:'gpt-4o-mini'});
   });
+  it('auto selects server scanner for existing installs until a manual choice is saved',async()=>{
+    state.os='ios';state.storage.set('reshape.scanner.mode.v1','byok');state.storage.set('reshape.scanner.gemini-key.v1',key);
+    const settings=await import('../src/lib/scannerSettings');
+    expect((await settings.getScannerSettings()).mode).toBe('proxy');
+    await settings.saveScannerSettings('byok','');
+    expect((await settings.getScannerSettings()).mode).toBe('byok');
+    await settings.saveScannerSettings('proxy');
+    expect((await settings.getScannerSettings()).mode).toBe('proxy');
+  });
   it('sends BYOK in a header to Google, never the URL, and validates structured nutrition',async()=>{
     const settings=await import('../src/lib/scannerSettings');await settings.saveScannerSettings('byok',key);
     const request=vi.fn().mockResolvedValue(new Response(JSON.stringify({candidates:[{content:{parts:[{text:JSON.stringify(estimate)}]}}]})));vi.stubGlobal('fetch',request);

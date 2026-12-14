@@ -5,6 +5,7 @@ export type ScannerMode = 'proxy' | 'byok' | 'openai';
 export interface ScannerSettings { mode: ScannerMode; hasApiKey: boolean; hasOpenAiKey: boolean; openAiBaseUrl: string; openAiModel: string }
 
 const MODE_KEY = 'reshape.scanner.mode.v1';
+const MODE_SOURCE_KEY = 'reshape.scanner.mode-source.v2';
 const API_KEY = 'reshape.scanner.gemini-key.v1';
 const OPENAI_KEY = 'reshape.scanner.openai-key.v1';
 const OPENAI_BASE = 'reshape.scanner.openai-base.v1';
@@ -16,6 +17,7 @@ const KEY_OPTIONS: SecureStore.SecureStoreOptions = {
 };
 // A browser key stays in this page's memory. It is never written to browser storage.
 let browserMode: ScannerMode = 'proxy';
+let browserModeChosen = false;
 let browserApiKey: string | null = null;
 let browserOpenAi = { key: null as string | null, baseUrl: DEFAULT_OPENAI_BASE, model: DEFAULT_OPENAI_MODEL };
 let pendingWrite: Promise<void> = Promise.resolve();
@@ -36,16 +38,17 @@ export function validOpenAiBaseUrl(value: string): string | null {
 }
 function validOpenAiKey(value: string): boolean { return value.length >= 8 && value.length <= 500 && !/\s/.test(value); }
 async function readConfiguration(): Promise<{ mode: ScannerMode; apiKey: string | null; openAiKey: string | null; openAiBaseUrl: string; openAiModel: string }> {
-  if (Platform.OS === 'web') return { mode: browserMode, apiKey: browserApiKey, openAiKey: browserOpenAi.key, openAiBaseUrl: browserOpenAi.baseUrl, openAiModel: browserOpenAi.model };
+  if (Platform.OS === 'web') return { mode: browserModeChosen ? browserMode : 'proxy', apiKey: browserApiKey, openAiKey: browserOpenAi.key, openAiBaseUrl: browserOpenAi.baseUrl, openAiModel: browserOpenAi.model };
   try {
-    const [mode, apiKey, openAiKey, base, model] = await Promise.all([
+    const [mode, modeSource, apiKey, openAiKey, base, model] = await Promise.all([
       SecureStore.getItemAsync(MODE_KEY, KEY_OPTIONS),
+      SecureStore.getItemAsync(MODE_SOURCE_KEY, KEY_OPTIONS),
       SecureStore.getItemAsync(API_KEY, KEY_OPTIONS),
       SecureStore.getItemAsync(OPENAI_KEY, KEY_OPTIONS),
       SecureStore.getItemAsync(OPENAI_BASE, KEY_OPTIONS),
       SecureStore.getItemAsync(OPENAI_MODEL, KEY_OPTIONS),
     ]);
-    return { mode: mode === 'byok' || mode === 'openai' ? mode : 'proxy', apiKey: apiKey && isApiKey(apiKey) ? apiKey : null,
+    return { mode: modeSource === 'manual' && (mode === 'byok' || mode === 'openai') ? mode : 'proxy', apiKey: apiKey && isApiKey(apiKey) ? apiKey : null,
       openAiKey: openAiKey && validOpenAiKey(openAiKey) ? openAiKey : null,
       openAiBaseUrl: (base && validOpenAiBaseUrl(base)) || DEFAULT_OPENAI_BASE,
       openAiModel: model?.trim() ? model.trim().slice(0, 120) : DEFAULT_OPENAI_MODEL };
@@ -92,6 +95,7 @@ export async function saveScannerSettings(mode: ScannerMode, apiKey?: string, op
       browserApiKey = nextKey;
       browserOpenAi = { key: nextOpenAiKey, baseUrl: nextBase, model: nextModel || DEFAULT_OPENAI_MODEL };
       browserMode = mode;
+      browserModeChosen = true;
       return;
     }
     try {
@@ -100,6 +104,7 @@ export async function saveScannerSettings(mode: ScannerMode, apiKey?: string, op
       await SecureStore.setItemAsync(OPENAI_BASE, nextBase, KEY_OPTIONS);
       await SecureStore.setItemAsync(OPENAI_MODEL, nextModel || DEFAULT_OPENAI_MODEL, KEY_OPTIONS);
       await SecureStore.setItemAsync(MODE_KEY, mode, KEY_OPTIONS);
+      await SecureStore.setItemAsync(MODE_SOURCE_KEY, 'manual', KEY_OPTIONS);
     } catch {
       throw new Error('Could not save scanner settings securely. Please try again.');
     }
@@ -110,11 +115,13 @@ export async function clearScannerApiKey(): Promise<void> {
   await writeInOrder(async () => {
     if (Platform.OS === 'web') {
       browserMode = 'proxy';
+      browserModeChosen = false;
       browserApiKey = null;
       return;
     }
     try {
       await SecureStore.setItemAsync(MODE_KEY, 'proxy', KEY_OPTIONS);
+      await SecureStore.deleteItemAsync(MODE_SOURCE_KEY, KEY_OPTIONS);
       await SecureStore.deleteItemAsync(API_KEY, KEY_OPTIONS);
     } catch {
       throw new Error('Could not remove the scanner key. Unlock your device and try again.');
@@ -143,9 +150,9 @@ export async function testGeminiApiKey(apiKey?: string): Promise<void> {
 
 export async function clearOpenAiKey(): Promise<void> {
   await writeInOrder(async () => {
-    if (Platform.OS === 'web') { browserOpenAi = { ...browserOpenAi, key: null }; if (browserMode === 'openai') browserMode = 'proxy'; return; }
+    if (Platform.OS === 'web') { browserOpenAi = { ...browserOpenAi, key: null }; if (browserMode === 'openai') { browserMode = 'proxy'; browserModeChosen = false; } return; }
     const config = await readConfiguration();
-    if (config.mode === 'openai') await SecureStore.setItemAsync(MODE_KEY, 'proxy', KEY_OPTIONS);
+    if (config.mode === 'openai') { await SecureStore.setItemAsync(MODE_KEY, 'proxy', KEY_OPTIONS); await SecureStore.deleteItemAsync(MODE_SOURCE_KEY, KEY_OPTIONS); }
     await SecureStore.deleteItemAsync(OPENAI_KEY, KEY_OPTIONS);
   });
 }
