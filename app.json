@@ -104,7 +104,7 @@
       "typedRoutes": true
     },
     "splash": {
-      "image": "./assets/logos/logo-stardew.png",
+      "image": "./assets/splash-logo.png",
       "resizeMode": "contain",
       "backgroundColor": "#1B1220"
     }

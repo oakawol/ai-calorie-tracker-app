@@ -2,18 +2,17 @@ import React, { useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { Animated, Easing, View, useWindowDimensions } from 'react-native';
+import { Animated, Easing, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NutritionProvider } from '../src/store';
 import { ThemeProvider, useAppTheme } from '../src/theme/ThemeContext';
 import { GlobalCompanion } from '../src/components/GlobalCompanion';
-import PixelAvatar from '../client/PixelAvatar';
 import ThemeLogo from '../client/ThemeLogo';
 import ReminderPrompt from '../client/ReminderPrompt';
 import UpdatePill from '../client/UpdatePill';
 import WidgetSync from '../client/WidgetSync';
-import { hapticFoodUploaded, hapticGoalCelebration, hapticWheelTick } from '../src/utils/haptics';
+import { hapticGoalCelebration, hapticWheelTick } from '../src/utils/haptics';
 import './global.css';
 
 const SPLASH_SEEN_KEY = '@oakawol/splash-seen/v1';
@@ -36,16 +35,13 @@ const FIREFLIES = [
 ] as const;
 
 function SplashOverlay() {
-  const { colors, isDark } = useAppTheme();
-  const { width } = useWindowDimensions();
+  const { colors } = useAppTheme();
   const [visible, setVisible] = useState(true);
   const fade = useRef(new Animated.Value(1)).current;
   const stars = useRef(new Animated.Value(0)).current;
-  const glow = useRef(new Animated.Value(0)).current;
-  const sprout = useRef(new Animated.Value(0)).current;
+  const logo = useRef(new Animated.Value(0)).current;
   const title = useRef(new Animated.Value(0)).current;
   const subtitle = useRef(new Animated.Value(0)).current;
-  const companion = useRef(new Animated.Value(0)).current;
   const drift = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -62,33 +58,27 @@ function SplashOverlay() {
       }
       if (cancelled) return;
       const duration = firstLaunch ? 4000 : 1500;
-      const beat = duration / 4000;
 
       void hapticWheelTick();
-      timers.push(setTimeout(() => { void hapticFoodUploaded(); }, 650 * beat));
-      timers.push(setTimeout(() => { void hapticWheelTick(); }, 1500 * beat));
-      timers.push(setTimeout(() => { void hapticGoalCelebration(); }, 2350 * beat));
-      timers.push(setTimeout(() => { void hapticFoodUploaded(); }, Math.max(0, duration - 420)));
+      timers.push(setTimeout(() => { void hapticGoalCelebration(); }, Math.max(0, duration - 500)));
 
-      Animated.timing(stars, { toValue: 1, duration: 900 * beat, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
-      Animated.timing(glow, { toValue: 1, duration: 1900 * beat, delay: 350 * beat, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
-      Animated.spring(sprout, { toValue: 1, delay: 500 * beat, damping: 9, stiffness: 90, mass: 0.9, useNativeDriver: true }).start();
-      Animated.timing(title, { toValue: 1, duration: 800 * beat, delay: 1050 * beat, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
-      Animated.timing(subtitle, { toValue: 1, duration: 800 * beat, delay: 1450 * beat, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
-      Animated.spring(companion, { toValue: 1, delay: 2050 * beat, damping: 11, stiffness: 120, useNativeDriver: true }).start();
+      Animated.timing(stars, { toValue: 1, duration: 500, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
+      Animated.spring(logo, { toValue: 1, damping: 14, stiffness: 120, mass: 0.9, useNativeDriver: true }).start();
+      Animated.timing(title, { toValue: 1, duration: 450, delay: 220, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+      Animated.timing(subtitle, { toValue: 1, duration: 450, delay: 380, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
 
       const driftLoop = Animated.loop(Animated.sequence([
-        Animated.timing(drift, { toValue: 1, duration: 1400, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-        Animated.timing(drift, { toValue: 0, duration: 1400, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(drift, { toValue: 1, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(drift, { toValue: 0, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
       ]));
       loops.push(driftLoop);
       driftLoop.start();
 
       timers.push(setTimeout(() => {
-        Animated.timing(fade, { toValue: 0, duration: 380, easing: Easing.inOut(Easing.quad), useNativeDriver: true }).start(() => {
+        Animated.timing(fade, { toValue: 0, duration: 320, easing: Easing.inOut(Easing.quad), useNativeDriver: true }).start(() => {
           if (!cancelled) setVisible(false);
         });
-      }, Math.max(0, duration - 380)));
+      }, Math.max(0, duration - 320)));
       timers.push(setTimeout(() => {
         void AsyncStorage.setItem(SPLASH_SEEN_KEY, 'true').catch(() => undefined);
       }, duration));
@@ -100,17 +90,16 @@ function SplashOverlay() {
       timers.forEach(clearTimeout);
       loops.forEach(loop => loop.stop());
     };
-  }, [companion, drift, fade, glow, sprout, stars, subtitle, title]);
+  }, [drift, fade, logo, stars, subtitle, title]);
 
   if (!visible) return null;
 
-  const glowScale = glow.interpolate({ inputRange: [0, 1], outputRange: [0.55, 1.25] });
-  const sproutScale = sprout.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] });
-  const sproutLift = sprout.interpolate({ inputRange: [0, 1], outputRange: [8, 0] });
-  const titleLift = title.interpolate({ inputRange: [0, 1], outputRange: [26, 0] });
-  const subtitleLift = subtitle.interpolate({ inputRange: [0, 1], outputRange: [20, 0] });
-  const companionShift = companion.interpolate({ inputRange: [0, 1], outputRange: [76, 18] });
-  const fireflyLift = drift.interpolate({ inputRange: [0, 1], outputRange: [0, -12] });
+  const logoScale = logo.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1] });
+  const logoLift = logo.interpolate({ inputRange: [0, 1], outputRange: [6, 0] });
+  const titleLift = title.interpolate({ inputRange: [0, 1], outputRange: [14, 0] });
+  const subtitleLift = subtitle.interpolate({ inputRange: [0, 1], outputRange: [10, 0] });
+  const fireflyLift = drift.interpolate({ inputRange: [0, 1], outputRange: [0, -8] });
+  const starOpacity = stars.interpolate({ inputRange: [0, 1], outputRange: [0, 0.55] });
 
   return (
     <Animated.View
@@ -118,21 +107,13 @@ function SplashOverlay() {
       accessibilityLabel="Oakawol Calorie Tracker"
       style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 999, elevation: 999, backgroundColor: colors.bg, opacity: fade, overflow: 'hidden' }}
     >
-      <Animated.View
-        pointerEvents="none"
-        style={{
-          position: 'absolute', alignSelf: 'center', top: '24%', width: Math.min(width * 0.92, 430), height: Math.min(width * 0.92, 430),
-          borderRadius: 999, backgroundColor: colors.coral, opacity: glow.interpolate({ inputRange: [0, 1], outputRange: [0, isDark ? 0.2 : 0.16] }),
-          transform: [{ scale: glowScale }],
-        }}
-      />
       {STARS.map((star, index) => (
         <Animated.View
           key={index}
           pointerEvents="none"
           style={{
             position: 'absolute', left: star.left, top: star.top, width: star.size, height: star.size, borderRadius: 2,
-            backgroundColor: colors.yellow, opacity: stars, transform: [{ rotate: '45deg' }],
+            backgroundColor: colors.yellow, opacity: starOpacity, transform: [{ rotate: '45deg' }],
           }}
         />
       ))}
@@ -141,52 +122,33 @@ function SplashOverlay() {
           key={index}
           pointerEvents="none"
           style={{
-            position: 'absolute', left: firefly.left, top: firefly.top, width: 7, height: 7, borderRadius: 999,
-            backgroundColor: colors.green, opacity: stars,
-            shadowColor: colors.green, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.9, shadowRadius: 8, elevation: 4,
+            position: 'absolute', left: firefly.left, top: firefly.top, width: 5, height: 5, borderRadius: 999,
+            backgroundColor: colors.green, opacity: starOpacity,
             transform: [{ translateY: fireflyLift }],
           }}
         />
       ))}
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, gap: 14 }}>
-        <Animated.View style={{ opacity: 1, transform: [{ translateY: sproutLift }, { scale: sproutScale }] }}>
-          <ThemeLogo size={132} />
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, gap: 16 }}>
+        <Animated.View style={{ transform: [{ translateY: logoLift }, { scale: logoScale }] }}>
+          <ThemeLogo size={116} />
         </Animated.View>
         <Animated.Text
           style={{
-            color: colors.text, fontSize: 44, lineHeight: 50, fontWeight: '900', letterSpacing: -1.2, textAlign: 'center',
+            color: colors.text, fontSize: 38, lineHeight: 44, fontWeight: '900', letterSpacing: -0.8, textAlign: 'center',
             opacity: title, transform: [{ translateY: titleLift }],
-            textShadowColor: colors.coral, textShadowOffset: { width: 0, height: 2 }, textShadowRadius: 12,
           }}
         >
           Oakawol
         </Animated.Text>
         <Animated.Text
           style={{
-            color: colors.coral, fontSize: 27, lineHeight: 33, fontWeight: '900', letterSpacing: 1.4, textAlign: 'center', textTransform: 'uppercase',
+            color: colors.coral, fontSize: 19, lineHeight: 25, fontWeight: '800', letterSpacing: 3, textAlign: 'center', textTransform: 'uppercase',
             opacity: subtitle, transform: [{ translateY: subtitleLift }],
           }}
         >
           Calorie Tracker
         </Animated.Text>
-        <Animated.View style={{ flexDirection: 'row', gap: 7, opacity: subtitle, marginTop: 4 }}>
-          {[0, 1, 2].map(item => (
-            <View key={item} style={{ width: 9, height: 9, borderRadius: 2, backgroundColor: item === 1 ? colors.green : colors.yellow, transform: [{ rotate: '45deg' }] }} />
-          ))}
-        </Animated.View>
       </View>
-      <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 92 }}>
-        <View style={{ position: 'absolute', left: -30, right: -30, bottom: -52, height: 120, borderRadius: 999, backgroundColor: colors.cardInner, borderTopWidth: 3, borderColor: '#8A5A2B' }} />
-        <View style={{ position: 'absolute', left: '12%', bottom: 30, width: 54, height: 34, borderTopLeftRadius: 10, borderTopRightRadius: 10, backgroundColor: '#8A5A2B' }} />
-        <View style={{ position: 'absolute', left: '10%', bottom: 60, width: 70, height: 14, borderRadius: 4, backgroundColor: '#5B3A1E', transform: [{ rotate: '-4deg' }] }} />
-        <View style={{ position: 'absolute', left: '16%', bottom: 42, width: 13, height: 13, backgroundColor: colors.yellow }} />
-      </View>
-      <Animated.View
-        pointerEvents="none"
-        style={{ position: 'absolute', right: 0, bottom: 74, opacity: companion, transform: [{ translateX: companionShift }] }}
-      >
-        <PixelAvatar spriteId="cat" size={66} bare interactive={false} />
-      </Animated.View>
     </Animated.View>
   );
 }
