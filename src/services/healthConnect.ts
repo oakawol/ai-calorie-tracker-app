@@ -3,6 +3,11 @@ import { isRunningInExpoGo } from 'expo';
 import { Platform } from 'react-native';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { sha256 } from '../../shared/sha256';
+import {
+  bucketSkeleton, deriveWalkingSessions, intervalValueForWindow, mergeBucketValues,
+  paceMinPerKm, stepsRangeWindow, sumNullable,
+  type IntervalValueInput, type StepRecordInput, type StepsDetail, type StepsRange, type WalkingSession,
+} from '../../shared/stepsDetail';
 import type { FoodLog, WeightLog } from '../../shared/types';
 
 type HealthConnect = typeof import('react-native-health-connect');
@@ -10,6 +15,8 @@ export interface HealthConnectStatus { available: boolean; enabled: boolean; req
 export interface HealthConnectSummary { date: string; steps: number | null; activeCalories: number | null; weightKg: number | null; sleepMinutes: number | null }
 const READ_PERMISSIONS = [
   { accessType: 'read', recordType: 'Steps' },
+  { accessType: 'read', recordType: 'Distance' },
+  { accessType: 'read', recordType: 'ExerciseSession' },
   { accessType: 'read', recordType: 'ActiveCaloriesBurned' },
   { accessType: 'read', recordType: 'Weight' },
   { accessType: 'read', recordType: 'SleepSession' },
@@ -48,8 +55,8 @@ export async function getHealthConnectStatus(accountId?: string): Promise<Health
   const granted = await module.getGrantedPermissions().catch(() => []);
   const enabled = await optedIn(accountId) && hasPermission(granted, 'read', 'Steps');
   return { available: true, enabled, requiresDevelopmentBuild: false, message: enabled
-    ? 'Health Connect is connected. Steps, active calories, weight and sleep sync automatically when the app opens or returns to the foreground.'
-    : 'Connect Health Connect to read steps, active calories, weight and sleep, and save logged meals and weight. Google Fit data can arrive through Health Connect.' };
+    ? 'Health Connect is connected. Steps, distance, exercise sessions, active calories, weight and sleep sync automatically when the app opens or returns to the foreground.'
+    : 'Connect Health Connect to read steps, distance, exercise sessions, active calories, weight and sleep, and save logged meals and weight. Google Fit data can arrive through Health Connect.' };
 }
 export async function requestHealthConnectAccess(accountId?: string): Promise<HealthConnectStatus> {
   const module = await load();
@@ -152,6 +159,173 @@ export async function readHealthConnectWeights(days = 90, accountId?: string): P
   }
   return [...dates.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
+type RecordTypeName = import('react-native-health-connect').RecordType;
+type RecordsOf<T extends RecordTypeName> = import('react-native-health-connect').ReadRecordsResult<T>['records'];
+
+/** Page through readRecords up to a hard cap so a month of minute-level
+ *  records cannot hang the sheet. Truncation is reported, never hidden. */
+async function readAllRecords<T extends RecordTypeName>(
+  module: HealthConnect, recordType: T, start: Date, end: Date, cap: number,
+): Promise<{ records: RecordsOf<T>; truncated: boolean }> {
+  const records: RecordsOf<T> = [];
+  let pageToken: string | undefined;
+  do {
+    const page = await module.readRecords(recordType, {
+      timeRangeFilter: between(start, end), ascendingOrder: true, pageSize: 1000, pageToken,
+    });
+    records.push(...page.records);
+    pageToken = page.pageToken;
+  } while (pageToken && records.length < cap);
+  return { records: records.slice(0, cap), truncated: Boolean(pageToken) || records.length > cap };
+}
+
+const ORIGIN_LABELS: Record<string, string> = {
+  'com.google.android.apps.fitness': 'Google Fit',
+  'com.sec.android.app.shealth': 'Samsung Health',
+  'com.fitbit.FitbitMobile': 'Fitbit',
+  'com.garmin.android.apps.connectmobile': 'Garmin Connect',
+  'com.xiaomi.wearable': 'Mi Fitness',
+  'com.huami.watch.hmwatchmanager': 'Zepp',
+};
+const originLabel = (origin?: string | null): string | null =>
+  origin ? ORIGIN_LABELS[origin] ?? origin : null;
+
+const EXERCISE_LABELS = (module: HealthConnect): Map<number, string> => new Map([
+  [module.ExerciseType.WALKING, 'Walking'],
+  [module.ExerciseType.RUNNING, 'Running'],
+  [module.ExerciseType.RUNNING_TREADMILL, 'Running (treadmill)'],
+  [module.ExerciseType.HIKING, 'Hiking'],
+]);
+
+/**
+ * Native steps detail from Health Connect. Buckets come from
+ * aggregateGroupByDuration (hourly, today) / aggregateGroupByPeriod (daily,
+ * week and month), which reconcile overlapping sources. Sessions are real
+ * ExerciseSession records (walking/running/hiking) plus derived sessions
+ * grouped from contiguous Steps records. Distance and active calories are
+ * only read when their permissions are granted; anything missing stays
+ * null and is explained in notes instead of being estimated.
+ * Returns null when Health Connect is not connected for this account.
+ */
+export async function readHealthConnectStepsDetail(range: StepsRange, accountId?: string): Promise<StepsDetail | null> {
+  const module = await connected(accountId);
+  if (!module) return null;
+  const window = stepsRangeWindow(range);
+  const skeleton = bucketSkeleton(window);
+  const granted = await module.getGrantedPermissions().catch(() => []);
+  const canDistance = hasPermission(granted, 'read', 'Distance');
+  const canExercise = hasPermission(granted, 'read', 'ExerciseSession');
+  const canEnergy = hasPermission(granted, 'read', 'ActiveCaloriesBurned');
+  const notes: string[] = [];
+  if (!canDistance || !canExercise) {
+    notes.push('Distance and walking sessions need the newer Health Connect permissions. Disconnect and connect Health Connect again in Profile to allow them.');
+  }
+  if (!canEnergy) notes.push('Active calories are not shared with the app, so burn is unavailable here.');
+
+  const grouped = async <T extends 'Steps' | 'Distance' | 'ActiveCaloriesBurned'>(recordType: T) => {
+    try {
+      return window.bucketUnit === 'hour'
+        ? await module.aggregateGroupByDuration({ recordType, timeRangeFilter: between(window.start, window.end), timeRangeSlicer: { duration: 'HOURS', length: 1 } })
+        : await module.aggregateGroupByPeriod({ recordType, timeRangeFilter: between(window.start, window.end), timeRangeSlicer: { period: 'DAYS', length: 1 } });
+    } catch { return null; }
+  };
+
+  const [stepGroups, distanceGroups, energyGroups, stepRecords, distanceRecords, energyRecords, exerciseRecords] = await Promise.all([
+    grouped('Steps'),
+    canDistance ? grouped('Distance') : Promise.resolve(null),
+    canEnergy ? grouped('ActiveCaloriesBurned') : Promise.resolve(null),
+    readAllRecords(module, 'Steps', window.start, window.end, 10000).catch(() => null),
+    canDistance ? readAllRecords(module, 'Distance', window.start, window.end, 10000).catch(() => null) : Promise.resolve(null),
+    canEnergy ? readAllRecords(module, 'ActiveCaloriesBurned', window.start, window.end, 10000).catch(() => null) : Promise.resolve(null),
+    canExercise ? readAllRecords(module, 'ExerciseSession', window.start, window.end, 500).catch(() => null) : Promise.resolve(null),
+  ]);
+  if (stepGroups === null) throw new Error('Health Connect could not load step history. Try Sync Health Connect in Profile.');
+  if (stepRecords?.truncated) notes.push('Step records were capped for this range, so derived sessions may miss the oldest walks. Totals still come from Health Connect aggregates.');
+
+  const sources = new Set<string>();
+  for (const group of [...stepGroups, ...(distanceGroups ?? []), ...(energyGroups ?? [])]) {
+    for (const origin of group.result.dataOrigins ?? []) { const label = originLabel(origin); if (label) sources.add(label); }
+  }
+
+  const stepBuckets = mergeBucketValues(skeleton, stepGroups.map(g => ({ start: Date.parse(g.startTime), value: nonnegative(g.result.COUNT_TOTAL) })));
+  const distanceBuckets = mergeBucketValues(skeleton, (distanceGroups ?? []).map(g => ({ start: Date.parse(g.startTime), value: nonnegative(g.result.DISTANCE?.inMeters) })));
+  const energyBuckets = mergeBucketValues(skeleton, (energyGroups ?? []).map(g => ({ start: Date.parse(g.startTime), value: nonnegative(g.result.ACTIVE_CALORIES_TOTAL?.inKilocalories) })));
+  const buckets = skeleton.map((bucket, index) => ({
+    start: bucket.start.toISOString(), end: bucket.end.toISOString(),
+    steps: stepBuckets[index] ?? null,
+    distanceMeters: distanceBuckets[index] ?? null,
+    activeCalories: energyBuckets[index] ?? null,
+  }));
+
+  const stepInputs: StepRecordInput[] = (stepRecords?.records ?? []).map(record => ({
+    start: Date.parse(record.startTime), end: Date.parse(record.endTime), count: record.count,
+    source: originLabel(record.metadata?.dataOrigin),
+  }));
+  const distanceInputs: IntervalValueInput[] = (distanceRecords?.records ?? []).map(record => ({
+    start: Date.parse(record.startTime), end: Date.parse(record.endTime), value: record.distance.inMeters,
+    source: originLabel(record.metadata?.dataOrigin),
+  }));
+  const energyInputs: IntervalValueInput[] = (energyRecords?.records ?? []).map(record => ({
+    start: Date.parse(record.startTime), end: Date.parse(record.endTime), value: record.energy.inKilocalories,
+    source: originLabel(record.metadata?.dataOrigin),
+  }));
+  for (const input of [...stepInputs, ...distanceInputs]) if (input.source) sources.add(input.source);
+
+  const labels = EXERCISE_LABELS(module);
+  const exerciseSessions: WalkingSession[] = (await Promise.all(
+    (exerciseRecords?.records ?? []).filter(r => labels.has(r.exerciseType)).slice(-30).map(async (record): Promise<WalkingSession | null> => {
+    const start = Date.parse(record.startTime); const end = Date.parse(record.endTime);
+    if (!(end > start)) return null;
+    const durationMinutes = (end - start) / 60000;
+    // Aggregate over the session window so overlapping sources reconcile;
+    // fall back to the real overlapping records only if aggregate fails.
+    const [stepsAgg, distanceAgg, energyAgg] = await Promise.all([
+      module.aggregateRecord({ recordType: 'Steps', timeRangeFilter: between(new Date(start), new Date(end)) }).catch(() => null),
+      canDistance ? module.aggregateRecord({ recordType: 'Distance', timeRangeFilter: between(new Date(start), new Date(end)) }).catch(() => null) : Promise.resolve(null),
+      canEnergy ? module.aggregateRecord({ recordType: 'ActiveCaloriesBurned', timeRangeFilter: between(new Date(start), new Date(end)) }).catch(() => null) : Promise.resolve(null),
+    ]);
+    const distanceMeters = nonnegative(distanceAgg?.DISTANCE?.inMeters)
+      ?? intervalValueForWindow(distanceInputs, start, end, originLabel(record.metadata?.dataOrigin));
+    return {
+      id: `exercise-${record.metadata?.id ?? `${start}-${end}`}`,
+      kind: 'exercise',
+      label: record.title?.trim() || labels.get(record.exerciseType) || 'Exercise',
+      start: new Date(start).toISOString(), end: new Date(end).toISOString(),
+      durationMinutes,
+      steps: nonnegative(stepsAgg?.COUNT_TOTAL),
+      distanceMeters,
+      activeCalories: nonnegative(energyAgg?.ACTIVE_CALORIES_TOTAL?.inKilocalories)
+        ?? intervalValueForWindow(energyInputs, start, end, originLabel(record.metadata?.dataOrigin)),
+      paceMinPerKm: paceMinPerKm(durationMinutes, distanceMeters),
+      source: originLabel(record.metadata?.dataOrigin),
+    };
+    }),
+  )).filter((session): session is WalkingSession => session !== null);
+
+  const derived = deriveWalkingSessions(stepInputs, {
+    distanceRecords: distanceInputs, energyRecords: energyInputs,
+    excludeWindows: exerciseSessions.map(s => ({ start: Date.parse(s.start), end: Date.parse(s.end) })),
+  });
+  const sessions = [...exerciseSessions, ...derived]
+    .sort((a, b) => Date.parse(b.start) - Date.parse(a.start)).slice(0, 40);
+  if (!sessions.length) {
+    notes.push('No walking session was recorded in this range. Sessions appear from real exercise records, or are derived from contiguous step records of 3+ minutes.');
+  }
+  if (canDistance && sumNullable(distanceBuckets) === null) {
+    notes.push('Health Connect returned no distance for this range, so distance and pace are unavailable.');
+  }
+
+  return {
+    range, start: window.start.toISOString(), end: window.end.toISOString(), buckets, sessions,
+    totalSteps: sumNullable(stepBuckets),
+    totalDistanceMeters: sumNullable(distanceBuckets),
+    totalActiveCalories: sumNullable(energyBuckets),
+    sources: [...sources].sort(),
+    syncedAt: new Date().toISOString(),
+    notes,
+  };
+}
+
 async function ensureWrite(module: HealthConnect, recordType: 'Nutrition' | 'Weight'): Promise<void> {
   const granted = await module.getGrantedPermissions();
   if (!hasPermission(granted, 'write', recordType)) throw new Error(`Allow Oakawol Calorie Tracker to write ${recordType === 'Nutrition' ? 'nutrition' : 'weight'} in Health Connect to finish syncing.`);

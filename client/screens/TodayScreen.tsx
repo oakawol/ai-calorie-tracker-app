@@ -14,6 +14,7 @@ import { LowChips, microSummary } from '../MicronutrientsCard';
 import PixelAvatar from '../PixelAvatar';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 import PixelGardenCard from '../PixelGardenCard';
+import StepsDetailModal from '../StepsDetailModal';
 import ThemeLogo from '../ThemeLogo';
 import WeeklyCoachCard from '../WeeklyCoachCard';
 import CalorieRing from '../../src/components/CalorieRing';
@@ -405,27 +406,7 @@ export default function TodayScreen() {
       <View style={{ height: 96 }} />
     </Page>
     <FloatingAdd />
-    <Modal visible={stepsOpen} transparent animationType="slide" onRequestClose={() => setStepsOpen(false)}>
-      <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' }}>
-        <View style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 22, gap: 12 }}>
-          <View style={s.row}>
-            <Text style={{ color: C.text, fontSize: 20, fontWeight: '900' }}>Aaj ke steps</Text>
-            <Pressable accessibilityLabel="Close steps detail" onPress={() => setStepsOpen(false)}><Text style={{ color: C.muted, fontSize: 20 }}>✕</Text></Pressable>
-          </View>
-          {steps === null ? (
-            <Text style={[s.sub, { lineHeight: 20 }]}>{HEALTH_PROVIDER_NAME} connected nahi hai, isliye steps nahi dikh rahe. Profile me health connect karo, phir real steps yaha aayenge.</Text>
-          ) : (
-            <>
-              <Text style={{ color: C.text, fontSize: 34, fontWeight: '900' }}>{steps.toLocaleString()} <Text style={{ color: C.muted, fontSize: 14 }}> / {stepsGoal.toLocaleString()} goal</Text></Text>
-              <Progress value={steps / Math.max(1, stepsGoal)} color={C.blue} />
-              <Text style={s.sub}>Distance lagbhag {stepsDistanceKm(steps, n.profile.height).toFixed(1)} km · Source {HEALTH_PROVIDER_NAME}</Text>
-              <Text style={s.sub}>{health?.activeCalories != null ? `Active burn ${Math.round(health.activeCalories)} kcal` : 'Active burn health se nahi mila'}</Text>
-              <Text style={[s.sub, { lineHeight: 19 }]}>Ghante wise bars aur walking session ka start end time abhi app ke health module se nahi aata. Uske liye naya app build lagega. Jhoothi session nahi dikhayenge 🐣</Text>
-            </>
-          )}
-        </View>
-      </View>
-    </Modal>
+    <StepsDetailModal visible={stepsOpen} onClose={() => setStepsOpen(false)} owner={owner} stepsGoal={stepsGoal} />
     <Modal visible={sheet !== null} transparent animationType="slide" onRequestClose={() => setSheet(null)}>
       <Pressable accessibilityLabel="Close sheet" onPress={() => setSheet(null)} style={{ flex: 1, backgroundColor: '#0009', justifyContent: 'flex-end' }}>
         <Pressable onPress={() => undefined} style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 2, borderColor: '#8A5A2B', padding: 24, paddingBottom: 36, gap: 14 }}>

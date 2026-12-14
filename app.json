@@ -36,6 +36,8 @@
       },
       "permissions": [
         "android.permission.health.READ_STEPS",
+        "android.permission.health.READ_DISTANCE",
+        "android.permission.health.READ_EXERCISE",
         "android.permission.health.READ_ACTIVE_CALORIES_BURNED",
         "android.permission.health.READ_WEIGHT",
         "android.permission.health.READ_SLEEP",
@@ -81,7 +83,7 @@
       [
         "@kingstinct/react-native-healthkit",
         {
-          "NSHealthShareUsageDescription": "Allow Oakawol Calorie Tracker to read steps, active energy, weight, sleep, and workouts from Apple Health.",
+          "NSHealthShareUsageDescription": "Allow Oakawol Calorie Tracker to read steps, walking distance, workouts, active energy, weight, and sleep from Apple Health.",
           "NSHealthUpdateUsageDescription": "Allow Oakawol Calorie Tracker to save logged nutrition and weight to Apple Health.",
           "background": true
         }
