@@ -420,7 +420,7 @@ export default function SettingsScreen() {
               <Text style={{ color: C.text, fontWeight: '800' }}>AI Chat</Text>
               <Text style={s.sub}>AI Chat tries Cohere Command A+ first when its trial key is installed on the Oakawol server. The Cohere trial is noncommercial only. Cloudflare Workers AI Gemma 4 26B is the fallback. Only a compact diary summary is sent. Raw diary rows and photos are not sent.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Food photo scanning</Text>
-              <Text style={s.sub}>When you use the server scanner for a food photo or a packet label photo, the photo is sent first to Qwen3.5-397B on OVHcloud AI Endpoints in Europe. If that free service is busy or fails, the photo goes to Google Gemini instead. Voice recordings go to Google Gemini. Numbers are always shown for you to check and edit before saving.</Text>
+              <Text style={s.sub}>When you use the server scanner for a food photo, a packet label photo or a voice recording, it is sent to Google Gemini. Numbers are always shown for you to check and edit before saving.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Avatar sprites</Text>
               <Text style={s.sub}>Chibi avatar sprites are adapted from CraftPix freebie sprite packs under the CraftPix freebie licence. Weapons were removed and desk scenes were added by Oakawol. Source: craftpix.net.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Food database sources</Text>
