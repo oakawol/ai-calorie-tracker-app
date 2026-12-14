@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Modal, PanResponder, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
@@ -15,10 +14,10 @@ import PrivateMealPhoto from '../PrivateMealPhoto';
 import VoiceMealCard from '../VoiceMealCard';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { combineFoods } from '../../shared/foodHistory';
-import { MEAL_PHOTO_JPEG_QUALITY, mealPhotoResize } from '../../shared/mealPhoto';
 import { fiberGoalG, foodWaterEstimateMl, scaleMacros, sumMacros, waterGoalMl } from '../../shared/nutrition';
 import type { Food, Macros, MealType } from '../../shared/types';
 import { scanMealPhoto } from '../../src/services/aiMealScanner';
+import { preparePhotoBase64 } from '../../src/services/preparePhoto';
 import { getBundledIndianFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
 import { getFoodByBarcode, searchFoods } from '../../src/services/openFoodFacts';
 import { estimateVoiceMeal } from '../../src/services/voiceMealLogger';
@@ -261,12 +260,11 @@ export default function LogScreen() {
       void run(async () => {
         const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (!permission.granted) { setMessage('Photo access is off. Allow it in system settings or use the camera.'); return; }
-        const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 5, quality: 0.9 });
+        const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 5, quality: 0.9, preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible });
         const asset = picked.canceled ? undefined : picked.assets[0];
         if (!asset) return;
-        const compressed = await manipulateAsync(asset.uri, [{ resize: { width: 1024 } }], { compress: MEAL_PHOTO_JPEG_QUALITY, format: SaveFormat.JPEG, base64: true });
-        if (!compressed.base64) throw new Error('Unable to prepare photo. Try again.');
-        await analyzePhoto(compressed.base64, 'data:image/jpeg;base64,' + compressed.base64);
+        const base64 = await preparePhotoBase64(asset.uri, asset.width, asset.height);
+        await analyzePhoto(base64, 'data:image/jpeg;base64,' + base64);
       });
       return;
     }
@@ -285,9 +283,8 @@ export default function LogScreen() {
           reader.onerror = () => reject(new Error('Could not read that photo.'));
           reader.readAsDataURL(file);
         });
-        const compressed = await manipulateAsync(dataUri, [{ resize: { width: 1024 } }], { compress: MEAL_PHOTO_JPEG_QUALITY, format: SaveFormat.JPEG, base64: true });
-        if (!compressed.base64) throw new Error('Unable to prepare photo. Try again.');
-        await analyzePhoto(compressed.base64, 'data:image/jpeg;base64,' + compressed.base64);
+        const base64 = await preparePhotoBase64(dataUri);
+        await analyzePhoto(base64, 'data:image/jpeg;base64,' + base64);
       });
     };
     input.click();
@@ -527,10 +524,8 @@ export default function LogScreen() {
         <Button title="Capture and analyze meal" disabled={!permission?.granted || busy || !focused} onPress={() => void run(async () => {
           const photo = await camera.current?.takePictureAsync({ quality: 0.85 });
           if (!photo?.uri) throw new Error('Unable to capture photo. Try again.');
-          const resize = mealPhotoResize(photo.width, photo.height);
-          const compressed = await manipulateAsync(photo.uri, resize ? [{ resize }] : [], { compress: MEAL_PHOTO_JPEG_QUALITY, format: SaveFormat.JPEG, base64: true });
-          if (!compressed.base64) throw new Error('Unable to prepare photo. Try again.');
-          await analyzePhoto(compressed.base64, 'data:image/jpeg;base64,' + compressed.base64);
+          const base64 = await preparePhotoBase64(photo.uri, photo.width, photo.height);
+          await analyzePhoto(base64, 'data:image/jpeg;base64,' + base64);
         })} />
         <Text style={s.sub}>Use your Gemini key from Profile settings, or sign in to use the configured server scanner. Nutrition is an estimate. Signed in meal photos save privately to your account only. Guests keep them on this device.</Text>
       </>}

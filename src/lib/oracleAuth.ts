@@ -1,5 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
+import { stripJpegMetadataBase64 } from '../../shared/mealPhoto';
 
 export const CALORIE_API_URL = (process.env.EXPO_PUBLIC_CALORIE_API_URL || 'https://oakawol.online/calorie-api').replace(/\/+$/, '');
 const TOKEN_KEY = 'reshape.oracle.session.v1';
@@ -67,8 +68,20 @@ export async function oracleLogout(): Promise<void> {
   await setToken(null);
 }
 
-export async function oracleUploadPhoto(imageBase64: string): Promise<string> {
-  const body = await call('/photos', { method: 'POST', body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64 }) }, true);
+export async function oracleUploadPhoto(rawBase64: string): Promise<string> {
+  let imageBase64: string;
+  try { imageBase64 = stripJpegMetadataBase64(rawBase64); }
+  catch { throw new Error('That photo could not be saved. Try another photo, or take a fresh camera photo.'); }
+  let body: Record<string, unknown>;
+  try {
+    body = await call('/photos', { method: 'POST', body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64 }) }, true);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    if (/jpeg|photo/i.test(message) && !/storage is full|too many/i.test(message)) {
+      throw new Error('That photo could not be saved. Try another photo, or take a fresh camera photo.');
+    }
+    throw error;
+  }
   const photo = body.photo as { id?: string } | undefined;
   if (!photo?.id) throw new Error('Your meal photo could not be saved. Please try again.');
   return photo.id;

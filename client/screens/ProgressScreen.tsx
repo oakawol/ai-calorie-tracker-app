@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, Modal, Pressable, Text, View } from 'react-native';
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
+import { preparePhotoBase64 } from '../../src/services/preparePhoto';
 import { Camera, Droplets, Flame, Footprints, ImagePlus, Sparkles } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import { smoothWeightTrend } from '../../shared/algorithms';
@@ -93,10 +93,9 @@ export default function ProgressScreen() {
     try {
       const photo = await camera.current?.takePictureAsync({ quality: 0.85 });
       if (!photo?.uri) throw new Error('Unable to capture photo. Try again.');
-      const compressed = await manipulateAsync(photo.uri, [{ resize: { width: 800 } }], { compress: 0.72, format: SaveFormat.JPEG, base64: true });
-      if (!compressed.base64) throw new Error('Unable to prepare photo. Try again.');
-      const photoId = await n.uploadMealPhoto(compressed.base64);
-      await n.addProgressPhoto(photoId ? { date: today, photoId } : { date: today, image: `data:image/jpeg;base64,${compressed.base64}` });
+      const base64 = await preparePhotoBase64(photo.uri, photo.width, photo.height, 800);
+      const photoId = await n.uploadMealPhoto(base64);
+      await n.addProgressPhoto(photoId ? { date: today, photoId } : { date: today, image: `data:image/jpeg;base64,${base64}` });
       void hapticGoalCelebration();
       setCameraOpen(false);
     } catch (captureError) {
