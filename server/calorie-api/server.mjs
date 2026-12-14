@@ -44,8 +44,8 @@ const CHAT_API_BASE = (process.env.CLOUDFLARE_AI_BASE_URL || 'https://api.cloudf
 // 700 per user. The game keeps the larger share.
 const CHAT_DAILY_NEURON_BUDGET = Number(process.env.CHAT_DAILY_NEURON_BUDGET || 3000);
 const CHAT_USER_DAILY_NEURON_BUDGET = Number(process.env.CHAT_USER_DAILY_NEURON_BUDGET || 700);
-const CHAT_USER_MINUTE_LIMIT = Number(process.env.CHAT_USER_MINUTE_LIMIT || 6);
-const CHAT_USER_HOURLY_LIMIT = Number(process.env.CHAT_USER_HOURLY_LIMIT || 40);
+const CHAT_USER_MINUTE_LIMIT = Number(process.env.CHAT_USER_MINUTE_LIMIT || 12);
+const CHAT_USER_HOURLY_LIMIT = Number(process.env.CHAT_USER_HOURLY_LIMIT || 80);
 const CHAT_MAX_OUTPUT_TOKENS = 450;
 const CHAT_DEFAULT_TITLE = 'Nayi baat';
 const CHAT_LEGACY_TITLE = 'Purani baat';
@@ -157,6 +157,9 @@ function rateLimit(key, limit, windowMs) {
   if (row.count >= limit) return false;
   db.prepare('UPDATE rate SET count = count + 1 WHERE key = ?').run(key);
   return true;
+}
+function rateLimitRefund(key) {
+  db.prepare('UPDATE rate SET count = MAX(0, count - 1) WHERE key = ?').run(key);
 }
 async function sendEmail(to, code) {
   const subject = `${code} is your Oakawol Calorie Tracker code`;
@@ -581,7 +584,18 @@ async function cloudflareChatAttempt(user, sessionId, context, history, message,
   return extractChatReply(payload);
 }
 async function cloudflareChat(user, sessionId, context, history, message) {
-  let reply = await cloudflareChatAttempt(user, sessionId, context, history, message, 0);
+  let reply;
+  try {
+    reply = await cloudflareChatAttempt(user, sessionId, context, history, message, 0);
+  } catch (error) {
+    if (!['chat_quota', 'chat_upstream', 'chat_unreachable'].includes(error?.code)) throw error;
+    await new Promise(resolve => setTimeout(resolve, 1300));
+    reply = await cloudflareChatAttempt(user, sessionId, context, history, message, 1);
+    if (reply) return { reply, attempts: 2 };
+    const empty = new ScannerError(502, 'AI se khaali jawab aaya. Phir se bhejo dabao.', 'chat_empty');
+    empty.attempts = 2;
+    throw empty;
+  }
   if (reply) return { reply, attempts: 1 };
   reply = await cloudflareChatAttempt(user, sessionId, context, history, message, 1);
   if (reply) return { reply, attempts: 2 };
@@ -638,11 +652,19 @@ async function chatWithFallback(user, sessionId, context, history, message, clou
       if (reply) return { reply, attempts: 0, provider: 'cohere', modeUsed: 'smart', smartAvailable };
     } catch { /* fall through to Cloudflare */ }
   }
-  if (!cloudflareAllowed) {
-    throw new ScannerError(429, 'Aaj ka AI Chat budget khatam ho gaya hai. Kal phir baat karte hain.', 'chat_budget');
+  if (cloudflareAllowed) {
+    try {
+      const result = await cloudflareChat(user, sessionId, context, history, message);
+      return { ...result, provider: 'cloudflare', modeUsed: 'fast', smartAvailable };
+    } catch (error) {
+      if (!GEMINI_API_KEY || !['chat_quota', 'chat_upstream', 'chat_unreachable', 'chat_timeout', 'chat_empty'].includes(error?.code)) throw error;
+    }
   }
-  const result = await cloudflareChat(user, sessionId, context, history, message);
-  return { ...result, provider: 'cloudflare', modeUsed: 'fast', smartAvailable };
+  if (GEMINI_API_KEY) {
+    const reply = await geminiChatText(context, history, message);
+    return { reply, attempts: 0, provider: 'gemini', modeUsed: 'fast', smartAvailable };
+  }
+  throw new ScannerError(429, 'Aaj ka AI Chat budget khatam ho gaya hai. Kal phir baat karte hain.', 'chat_budget');
 }
 function cleanChatTitle(value, max = 80) {
   return typeof value === 'string' ? value.replace(/\s+/g, ' ').replace(/\u0000/g, '').trim().slice(0, max).trim() : '';
@@ -718,6 +740,19 @@ function validateChatImage(image) {
   }
   return { mimeType, dataBase64: buffer.toString('base64') };
 }
+async function geminiChatText(context, history, message) {
+  const prompt = `${CHAT_SYSTEM_PROMPT}\n\nUser context summary:\n${context || 'Not provided.'}\n\nRecent conversation as JSON data:\n${JSON.stringify(history)}\n\nUser message as JSON data: ${JSON.stringify(message)}\nReturn ONLY valid JSON with no markdown: {"reply":"your Hinglish answer"}`;
+  let result;
+  try {
+    result = await geminiJson([{ text: prompt }], { type: 'object', additionalProperties: false, properties: { reply: { type: 'string' } }, required: ['reply'] });
+  } catch (error) {
+    const status = error instanceof ScannerError && error.status === 429 ? 429 : 502;
+    throw new ScannerError(status, status === 429 ? 'AI Chat ka aaj ka quota sach me khatam ho gaya hai. Kal phir baat karte hain.' : 'AI Chat abhi jawab nahi de pa raha. Thodi der baad Phir se bhejo dabao.', status === 429 ? 'chat_quota' : 'chat_upstream');
+  }
+  const reply = cleanChatText(result?.reply, 6000);
+  if (!reply) throw new ScannerError(502, 'AI se khaali jawab aaya. Phir se bhejo dabao.', 'chat_empty');
+  return reply;
+}
 async function geminiChatPhoto(context, history, message, image) {
   const question = message || 'Is photo ke baare me batao.';
   const prompt = `${CHAT_SYSTEM_PROMPT}
@@ -786,6 +821,7 @@ async function geminiChatTranscript(mimeType, audioBase64) {
   }
 }
 const chatInFlight = new Map();
+const chatUserQueues = new Map();
 function existingChatTurn(userId, clientMessageId) {
   if (!clientMessageId) return null;
   const rows = db.prepare('SELECT id, role, content, created_at, client_message_id, conversation_id FROM chat_history WHERE user_id = ? AND client_message_id IN (?, ?) ORDER BY created_at ASC, rowid ASC')
@@ -2061,7 +2097,7 @@ const server = http.createServer(async (req, res) => {
             globalUsed + estimate * 2 <= CHAT_DAILY_NEURON_BUDGET && userUsed + estimate * 2 <= CHAT_USER_DAILY_NEURON_BUDGET;
           // Fast mode never silently spends the Cohere allowance, and a
           // photo on Gemini never spends the Cloudflare neuron budget.
-          if (!image && !cloudflareAllowed && !(mode === 'smart' && COHERE_API_KEY)) {
+          if (!image && !cloudflareAllowed && !GEMINI_API_KEY && !(mode === 'smart' && COHERE_API_KEY)) {
             return { status: 429, body: { error: 'Aaj ka AI Chat budget khatam ho gaya hai. Kal phir baat karte hain.', code: 'chat_budget' } };
           }
           try {
@@ -2074,7 +2110,7 @@ const server = http.createServer(async (req, res) => {
               ({ reply, attempts, provider, modeUsed } = await chatWithFallback(
                 user, effectiveSessionId, context, history, message, cloudflareAllowed, mode,
               ));
-              model = provider === 'cohere' ? COHERE_MODEL : CHAT_MODEL;
+              model = provider === 'cohere' ? COHERE_MODEL : provider === 'gemini' ? GEMINI_MODEL : CHAT_MODEL;
             }
             recordChatUsage(day, '', estimate * attempts);
             recordChatUsage(day, user.id, estimate * attempts);
@@ -2106,14 +2142,18 @@ const server = http.createServer(async (req, res) => {
               },
             };
           } catch (error) {
-            if (error?.attempts) {
-              recordChatUsage(day, '', estimate * error.attempts);
-              recordChatUsage(day, user.id, estimate * error.attempts);
-            }
+            // Provider failure must not eat the user rate bucket. The
+            // next honest try gets its slot back.
+            rateLimitRefund(`chat-user-minute:${user.id}`);
+            rateLimitRefund(`chat-user-hour:${user.id}`);
+            rateLimitRefund(`chat-ip-hour:${ip}`);
             throw error;
           }
         };
-        const work = processChat();
+        const previous = chatUserQueues.get(user.id) ?? Promise.resolve();
+        const work = previous.catch(() => undefined).then(processChat);
+        chatUserQueues.set(user.id, work);
+        work.finally(() => { if (chatUserQueues.get(user.id) === work) chatUserQueues.delete(user.id); }).catch(() => undefined);
         if (flightKey) chatInFlight.set(flightKey, work);
         try {
           const result = await work;

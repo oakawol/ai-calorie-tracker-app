@@ -409,6 +409,47 @@ test('AI chat tries Cohere first and falls back to Cloudflare', async t => {
   assert.equal(cohereCalls, 3);
 });
 
+test('AI chat retries Cloudflare quota then falls back to Gemini without eating rate bucket', async t => {
+  let cloudflareCalls = 0;
+  let geminiCalls = 0;
+  const upstream = http.createServer((req, res) => {
+    let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
+      if (String(req.url).includes('gemini-3.5-flash-lite')) {
+        geminiCalls += 1;
+        const prompt = JSON.parse(body).contents[0].parts[0].text;
+        const reply = prompt.includes('weight') ? 'Tumhara weight context me 68 kg hai.' : 'Hello bhai. Aaj kya khaya?';
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ reply }) }] } }] }));
+        return;
+      }
+      cloudflareCalls += 1;
+      res.writeHead(429, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: false, errors: [{ code: 10000, message: 'quota' }] }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
+  const { base } = await startServer(t, {
+    CLOUDFLARE_API_TOKEN: 'test-cloudflare-token',
+    CLOUDFLARE_ACCOUNT_ID: 'test-account',
+    CLOUDFLARE_AI_BASE_URL: upstreamBase,
+    GEMINI_API_KEY: 'test-gemini-key',
+    GEMINI_API_BASE: upstreamBase,
+  });
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const hello = await fetch(`${base}/chat`, { method: 'POST', headers, body: JSON.stringify({ message: 'hello', context: 'Weight 68 kg.', sessionId: 's1', clientMessageId: 'quota-hello-1', mode: 'fast' }) });
+  assert.equal(hello.status, 200);
+  const helloBody = await hello.json();
+  assert.equal(helloBody.provider, 'gemini');
+  assert.match(helloBody.reply, /Hello/);
+  const weight = await fetch(`${base}/chat`, { method: 'POST', headers, body: JSON.stringify({ message: 'mera weight kitna hai', context: 'Weight 68 kg.', sessionId: 's1', clientMessageId: 'quota-weight-1', conversationId: helloBody.conversationId, mode: 'fast' }) });
+  assert.equal(weight.status, 200);
+  assert.match((await weight.json()).reply, /68 kg/);
+  assert.equal(cloudflareCalls, 4);
+  assert.equal(geminiCalls, 2);
+});
+
 test('food photo and label go straight to Gemini', async t => {
   let geminiCalls = 0;
   const upstream = http.createServer((req, res) => {
