@@ -89,17 +89,17 @@ function RoomIconView({ room, fallbackSprite, size }: { room: ChatRoom; fallback
   return <PixelAvatar spriteId={other?.avatarId ?? fallbackSprite} size={size} />;
 }
 
-function SwipeReply({ onReply, children }: { onReply: () => void; children: React.ReactNode }) {
+function SwipeReply({ onReply, onReact, children }: { onReply: () => void; onReact: () => void; children: React.ReactNode }) {
   const translateX = useRef(new Animated.Value(0)).current;
   const triggered = useRef(false);
   const pan = useRef(PanResponder.create({
-    onMoveShouldSetPanResponder: (_event, gesture) => gesture.dx > 14 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.6,
+    onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dx) > 14 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.6,
     onPanResponderMove: (_event, gesture) => {
-      translateX.setValue(Math.max(0, Math.min(72, gesture.dx)));
-      if (gesture.dx > 56 && !triggered.current) { triggered.current = true; void hapticTabSelect(); }
+      translateX.setValue(Math.max(-72, Math.min(72, gesture.dx)));
+      if (Math.abs(gesture.dx) > 56 && !triggered.current) { triggered.current = true; void hapticTabSelect(); }
     },
     onPanResponderRelease: (_event, gesture) => {
-      if (gesture.dx > 56) onReply();
+      if (gesture.dx < -56) onReply(); else if (gesture.dx > 56) onReact();
       triggered.current = false;
       Animated.spring(translateX, { toValue: 0, damping: 18, stiffness: 240, useNativeDriver: true }).start();
     },
@@ -325,6 +325,7 @@ export default function RoomChatScreen() {
   const [wallpaperPhotoUri, setWallpaperPhotoUri] = useState<string | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [showRoomSearch, setShowRoomSearch] = useState(false);
+  const [reactionFor, setReactionFor] = useState<RoomMessage | null>(null);
   const [newRoomName, setNewRoomName] = useState('');
   const [joinCode, setJoinCode] = useState('');
   const [fullImage, setFullImage] = useState<string | null>(null);
@@ -833,15 +834,29 @@ export default function RoomChatScreen() {
         <Pressable accessibilityLabel="Back to Social list" onPress={() => { setActiveRoomId(null); void refreshRooms().catch(() => undefined); }} style={styles.iconButton}>
           <ArrowLeft size={22} color={colors.text} />
         </Pressable>
-        <Pressable accessibilityLabel="Change group icon" onPress={() => setShowIcon(true)} style={[styles.headerIcon, { backgroundColor: '#F3E2BC', borderColor: '#C98A4B' }]}>
-          <RoomIconView room={activeRoom} fallbackSprite={spriteId} size={36} />
-        </Pressable>
-        <Pressable accessibilityLabel="Room members and invite code" onPress={() => setShowMembers(true)} style={{ flex: 1, minWidth: 0 }}>
-          <Text numberOfLines={1} style={{ color: colors.text, fontSize: 17, fontWeight: '800' }}>{activeRoom.name}</Text>
-          <Text numberOfLines={1} style={{ color: typingName ? colors.green : colors.muted, fontSize: 12 }}>
-            {typingName ? `${typingName} typing…` : `${activeRoom.memberCount} members${onlineCount ? ` · ${onlineCount} online` : ''}`}
-          </Text>
-        </Pressable>
+        {showRoomSearch ? (
+          <View style={[styles.searchBox, { flex: 1, marginHorizontal: 0, marginBottom: 0, backgroundColor: CHAT_TOKENS.input.bg, borderColor: '#C98A4B' }]}>
+            <Search size={15} color={CHAT_TOKENS.input.icon} />
+            <TextInput accessibilityLabel="Search messages in room" autoFocus value={roomSearch} onChangeText={setRoomSearch}
+              placeholder="Message search karo" placeholderTextColor={CHAT_TOKENS.input.placeholder}
+              style={{ flex: 1, color: CHAT_TOKENS.input.text, fontSize: 14 }} />
+            <Pressable accessibilityLabel="Close search" onPress={() => { setRoomSearch(''); setShowRoomSearch(false); }}>
+              <X size={17} color={CHAT_TOKENS.input.icon} />
+            </Pressable>
+          </View>
+        ) : (
+          <>
+            <Pressable accessibilityLabel="Change group icon" onPress={() => setShowIcon(true)} style={[styles.headerIcon, { backgroundColor: '#F3E2BC', borderColor: '#C98A4B' }]}>
+              <RoomIconView room={activeRoom} fallbackSprite={spriteId} size={36} />
+            </Pressable>
+            <Pressable accessibilityLabel="Room members and invite code" onPress={() => setShowMembers(true)} style={{ flex: 1, minWidth: 0 }}>
+              <Text numberOfLines={1} style={{ color: colors.text, fontSize: 17, fontWeight: '800' }}>{activeRoom.name}</Text>
+              <Text numberOfLines={1} style={{ color: typingName ? colors.green : colors.muted, fontSize: 12 }}>
+                {typingName ? `${typingName} typing…` : `${activeRoom.memberCount} members${onlineCount ? ` · ${onlineCount} online` : ''}`}
+              </Text>
+            </Pressable>
+          </>
+        )}
         <Pressable accessibilityLabel="Search in room" onPress={() => setShowRoomSearch(current => !current)} style={styles.iconButton}>
           <Search size={21} color={colors.text} />
         </Pressable>
@@ -876,14 +891,6 @@ export default function RoomChatScreen() {
           </Pressable>
         );
       })()}
-      {showRoomSearch && (
-      <View style={[styles.searchBox, { backgroundColor: colors.card, borderColor: colors.line, marginTop: 8 }]}>
-        <Search size={15} color={colors.muted} />
-        <TextInput accessibilityLabel="Search in this room" value={roomSearch} onChangeText={setRoomSearch} placeholder="Is room me search karo"
-          placeholderTextColor={colors.muted} style={{ flex: 1, color: colors.text, fontSize: 14 }} />
-        <Pressable accessibilityLabel="Close search" onPress={() => { setRoomSearch(''); setShowRoomSearch(false); }}><X size={16} color={colors.muted} /></Pressable>
-      </View>
-      )}
       {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger }]}>{error}</Text>}
       {loading && !messages.length ? <ActivityIndicator color={colors.coral} style={{ marginTop: 24 }} /> : null}
       <FlatList
@@ -954,7 +961,7 @@ export default function RoomChatScreen() {
                   <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '700', textAlign: 'center' }}>{message.text}</Text>
                 </View>
               ) : (
-              <SwipeReply onReply={() => { setReplyTo(message); setEditing(null); }}>
+              <SwipeReply onReply={() => { setReplyTo(message); setEditing(null); }} onReact={() => setReactionFor(message)}>
               <View style={[styles.bubbleRow, own ? styles.bubbleRowOwn : styles.bubbleRowOther]}>
                 {!own && <PixelAvatar spriteId={message.senderAvatar ?? 'male-01'} size={30} />}
                 <Pressable
@@ -1019,6 +1026,24 @@ export default function RoomChatScreen() {
           </View>
           <Pressable accessibilityLabel="Cancel reply or edit" onPress={() => { setReplyTo(null); setEditing(null); setDraft(''); }}>
             <X size={18} color={colors.muted} />
+          </Pressable>
+        </View>
+      )}
+      {reactionFor && (
+        <View style={[styles.emojiRow, { backgroundColor: CHAT_TOKENS.system.bg, borderColor: '#C98A4B', justifyContent: 'center' }]}>
+          {REACTIONS.map(emoji => (
+            <Pressable key={emoji} accessibilityLabel={`React ${emoji}`} onPress={() => void act(async () => {
+              const mine = reactionFor.reactions.some(r => r.userId === me && r.emoji === emoji);
+              const updated = await reactToMessage(activeRoom.id, reactionFor.id, mine ? '' : emoji);
+              setMessages(current => current.map(item => item.id === updated.id ? updated : item));
+              setReactionFor(null);
+              void hapticButtonPress();
+            })} style={styles.emojiButton}>
+              <Text style={{ fontSize: 26 }}>{emoji}</Text>
+            </Pressable>
+          ))}
+          <Pressable accessibilityLabel="Close reactions" onPress={() => setReactionFor(null)} style={styles.emojiButton}>
+            <X size={20} color={CHAT_TOKENS.system.text} />
           </Pressable>
         </View>
       )}
