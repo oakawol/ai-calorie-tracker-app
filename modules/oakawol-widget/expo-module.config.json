@@ -1,0 +1,1 @@
+{"android":{"modules":["app.oakawol.widget.OakawolWidgetModule"]},"apple":{"modules":["OakawolWidgetModule"]},"platforms":["apple","android"]}

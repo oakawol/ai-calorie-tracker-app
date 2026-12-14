@@ -21,7 +21,10 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "app.reshape.nutrition",
-      "icon": "./assets/icon.png"
+      "icon": "./assets/icon.png",
+      "entitlements": {
+        "com.apple.security.application-groups": ["group.app.reshape.nutrition.widget"]
+      }
     },
     "android": {
       "package": "app.reshape.nutrition",
@@ -73,7 +76,8 @@
           "photosPermission": "Allow Oakawol Calorie Tracker to choose meal and progress photos from your gallery. Photos stay private to your account."
         }
       ],
-      "expo-updates"
+      "expo-updates",
+      "./plugins/withOakawolWidget.js"
     ],
     "experiments": {
       "typedRoutes": true

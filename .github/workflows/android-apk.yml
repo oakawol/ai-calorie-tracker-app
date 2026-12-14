@@ -39,6 +39,7 @@ jobs:
           sha256sum Oakawol-Calorie-Tracker.apk > Oakawol-Calorie-Tracker.apk.sha256
           ls -lh Oakawol-Calorie-Tracker.apk
           "$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/aapt" dump badging Oakawol-Calorie-Tracker.apk | grep -E "package:|application-label:" | head -3
+          "$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/aapt" dump xmltree Oakawol-Calorie-Tracker.apk AndroidManifest.xml | grep -A2 -B2 OakawolWidgetProvider
       - uses: actions/upload-artifact@v4
         with:
           name: Oakawol-Calorie-Tracker-apk

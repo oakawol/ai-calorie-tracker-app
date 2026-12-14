@@ -44,6 +44,9 @@ jobs:
           shasum -a 256 Oakawol-Calorie-Tracker-unsigned.ipa > Oakawol-Calorie-Tracker-unsigned.ipa.sha256
           ls -lh Oakawol-Calorie-Tracker-unsigned.ipa
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Payload/*.app/Info.plist
+          test -d Payload/*.app/PlugIns/OakawolWidget.appex
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Payload/*.app/PlugIns/OakawolWidget.appex/Info.plist
+          find Payload/*.app/PlugIns -maxdepth 2 -print
       - uses: actions/upload-artifact@v4
         with:
           name: Oakawol-Calorie-Tracker-unsigned-ipa
