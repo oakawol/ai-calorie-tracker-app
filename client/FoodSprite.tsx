@@ -92,6 +92,17 @@ function Steam() {
 function Dots({ points, fill, r = 1.5 }: { points: [number, number][]; fill: string; r?: number }) {
   return <>{points.map(([x, y], i) => <Circle key={i} cx={x} cy={y} r={r} fill={fill} />)}</>;
 }
+function CuteFace({ cy = 27 }: { cy?: number }) {
+  return <>
+    <Ellipse cx={15.5} cy={cy + 3.5} rx={3.4} ry={2.2} fill="#FF9EBB" opacity={0.9} />
+    <Ellipse cx={32.5} cy={cy + 3.5} rx={3.4} ry={2.2} fill="#FF9EBB" opacity={0.9} />
+    <Circle cx={19.5} cy={cy} r={1.9} fill="#2B1B12" />
+    <Circle cx={28.5} cy={cy} r={1.9} fill="#2B1B12" />
+    <Circle cx={20.1} cy={cy - 0.7} r={0.65} fill="#FFFFFF" />
+    <Circle cx={29.1} cy={cy - 0.7} r={0.65} fill="#FFFFFF" />
+    <Path d={`M21 ${cy + 3.2} Q24 ${cy + 6} 27 ${cy + 3.2}`} stroke="#2B1B12" strokeWidth={1.7} fill="none" strokeLinecap="round" />
+  </>;
+}
 
 export default function FoodSprite({ name, category, brand, barcode, size = 36 }: FoodSpriteProps) {
   const scale = useSharedValue(0.86);
@@ -268,6 +279,7 @@ export default function FoodSprite({ name, category, brand, barcode, size = 36 }
             <Ellipse cx={17} cy={37} rx={7} ry={4} fill="#F0C078" stroke="#9A6228" />
           </>}
         </>}
+        <CuteFace cy={kind === 'egg' ? 24 : kind === 'fries' ? 33 : kind === 'dal' || kind === 'sabzi' || kind === 'rice' || kind === 'biryani' || kind === 'soup' || kind === 'salad' || kind === 'bowl' || kind === 'pasta' || kind === 'noodles' ? 29 : 27} />
       </Svg>
     </Animated.View>
   );
