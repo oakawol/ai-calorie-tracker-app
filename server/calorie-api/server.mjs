@@ -1920,19 +1920,10 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && section === 'leave' && !messageId) {
         db.prepare('DELETE FROM room_members WHERE room_id = ? AND user_id = ?').run(roomId, user.id);
         const left = db.prepare('SELECT COUNT(*) AS count FROM room_members WHERE room_id = ?').get(roomId).count;
-        if (!left) {
-          for (const row of db.prepare('SELECT id, mime_type FROM room_messages WHERE room_id = ? AND mime_type IS NOT NULL').all(roomId)) {
-            try { fs.unlinkSync(roomMediaPath(row.id, row.mime_type)); } catch {}
-            try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
-          }
-          removeRoomImageVariants('wallpaper', roomId);
-          removeRoomImageVariants('icon', roomId);
-          db.prepare('DELETE FROM room_pins WHERE room_id = ?').run(roomId);
-          db.prepare('DELETE FROM room_reactions WHERE message_id IN (SELECT id FROM room_messages WHERE room_id = ?)').run(roomId);
-          db.prepare('DELETE FROM room_messages WHERE room_id = ?').run(roomId);
-          db.prepare('DELETE FROM rooms WHERE id = ?').run(roomId);
-        } else broadcastPresence(roomId);
-        return json(res, 200, { ok: true });
+        // Room and history stay alive even when the last member leaves.
+        // The invite code keeps working so anyone can rejoin later.
+        if (left) broadcastPresence(roomId);
+        return json(res, 200, { ok: true, roomKept: true });
       }
       if (req.method === 'GET' && section === 'members' && !messageId) {
         return json(res, 200, { members: roomMembers(roomId).map(row => serializeMember(row, online)), inviteCode: room.invite_code, name: room.name });

@@ -18,7 +18,8 @@ const TABS = [
 export default function TabLayout() {
   const { width } = useWindowDimensions(); const desktop = width >= 900;
   const insets = useSafeAreaInsets(); const pathname = usePathname(); const n = useNutrition(); const { colors, mode } = useAppTheme();
-  const activeIndex = Math.max(0, TABS.findIndex(tab => tab.path === pathname));
+  const cleanPath = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  const activeIndex = Math.max(0, TABS.findIndex(tab => tab.path === cleanPath));
   const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
   const [barWidth, setBarWidth] = useState(0);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
@@ -37,6 +38,7 @@ export default function TabLayout() {
   const draggingRef = useRef(false);
   const previewRef = useRef(activeIndex);
   const tabWidth = barWidth > 12 ? (barWidth - 12) / TABS.length : 0;
+  useEffect(() => { setPreviewIndex(null); }, [cleanPath]);
   useEffect(() => {
     if (!tabWidth || draggingRef.current) return;
     previewRef.current = activeIndex;
@@ -72,8 +74,8 @@ export default function TabLayout() {
     onPanResponderTerminationRequest: () => false,
   });
   if (n.ready && !n.profile.onboardingCompleted && n.syncStatus !== 'error') return <Redirect href="/onboarding" />;
-  const current = TABS.find(tab => tab.path === pathname) ?? TABS[0];
-  const navigation = TABS.map((tab, index) => { const active = previewIndex !== null ? previewIndex === index : pathname === tab.path; const Icon = tab.icon;
+  const current = TABS.find(tab => tab.path === cleanPath) ?? TABS[0];
+  const navigation = TABS.map((tab, index) => { const active = previewIndex !== null ? previewIndex === index : cleanPath === tab.path; const Icon = tab.icon;
     return <Pressable key={tab.path} accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={tab.label} onPress={() => { if (!active) void hapticTabSelect(); router.navigate(tab.path as never); }}
       style={[styles.navItem, desktop ? styles.desktopNav : styles.mobileNav, active && desktop && { backgroundColor: `${colors.coral}22` }, false]}>
       {active && desktop && <View style={styles.navIndicator} />}
