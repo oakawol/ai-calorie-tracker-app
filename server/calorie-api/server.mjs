@@ -2437,7 +2437,6 @@ const server = http.createServer(async (req, res) => {
         void finishRoomVideo(row, sourcePath, { filter: videoFilter, filterIntensity: videoFilterIntensity, lens: videoLens });
         return json(res, 201, { message });
       }
-      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read|wallpaper|icon|pin-room))?(?:\/([0-9a-f-]{36}))?(?:\/(media|react|thumb|pin|forward))?$/i);
 
       const musicMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})\/music(?:\/(queue|control|react|search|host|request|respond))?(?:\/([0-9a-f-]{36}))?$/i);
       if (musicMatch) {
@@ -2564,7 +2563,7 @@ const server = http.createServer(async (req, res) => {
         }
         return json(res, 404, { error: 'Music route not found.' });
       }
-      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read|wallpaper|icon|pin-room))?(?:\/([0-9a-f-]{36}))?(?:\/(media|react|thumb|pin))?$/i);
+      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read|wallpaper|icon|pin-room))?(?:\/([0-9a-f-]{36}))?(?:\/(media|react|thumb|pin|forward))?$/i);
       if (!roomMatch) return json(res, 404, { error: 'Room not found.' });
       const [, roomId, section, messageId, action] = roomMatch;
       const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
