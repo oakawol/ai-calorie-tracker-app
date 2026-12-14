@@ -67,3 +67,26 @@ describe('optional meal hint', () => {
     expect(cleanMealHint('x'.repeat(400))).toHaveLength(300);
   });
 });
+
+describe('AI barcode label fallback', () => {
+  it('keeps printed label extras and drops invalid optional values', async () => {
+    const { validateEstimate, buildLabelPrompt } = await import('../src/services/aiMealScanner');
+    const label = validateEstimate({ ...estimate, brand: 'Haldiram', quantity: '200 g', serving_grams: 30, fiber_g: 1.5, sugar_g: 0.8, sodium_mg: 320, saturated_fat_g: 2.1 });
+    expect(label).toMatchObject({ brand: 'Haldiram', serving_grams: 30, fiber_g: 1.5, sodium_mg: 320 });
+    const dropped = validateEstimate({ ...estimate, fiber_g: -1, sodium_mg: 'lots', brand: '' });
+    expect(dropped.fiber_g).toBeUndefined();
+    expect(dropped.sodium_mg).toBeUndefined();
+    expect(dropped.brand).toBeUndefined();
+    expect(buildLabelPrompt('8901234567890')).toContain('never estimate or invent');
+    expect(buildLabelPrompt('8901234567890')).toContain('8901234567890');
+  });
+  it('sends label kind to the server scanner only for the fallback', async () => {
+    const settings = await import('../src/lib/scannerSettings');
+    await settings.saveScannerSettings('proxy');
+    state.oracle.mockResolvedValue({ ...estimate, serving_grams: 30, fiber_g: 2 });
+    const scanner = await import('../src/services/aiMealScanner');
+    const result = await scanner.scanBarcodeLabelPhoto(image, '8901234567890');
+    expect(result.serving_grams).toBe(30);
+    expect(state.oracle).toHaveBeenCalledWith('/scanner/photo', expect.objectContaining({ kind: 'label', barcode: '8901234567890' }), expect.any(AbortSignal));
+  });
+});

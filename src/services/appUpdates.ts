@@ -22,6 +22,12 @@ export interface AppUpdateInfo {
   createdAt: Date | null;
 }
 
+/** Real download percent from expo-updates. Null when the platform has not reported progress yet. Never invent a number. */
+export function downloadPercent(progress: unknown): number | null {
+  if (typeof progress !== 'number' || !Number.isFinite(progress)) return null;
+  return Math.min(100, Math.max(0, Math.round(progress * 100)));
+}
+
 export function getAppUpdateInfo(): AppUpdateInfo {
   const supported = Platform.OS !== 'web' && Updates.isEnabled;
   return {

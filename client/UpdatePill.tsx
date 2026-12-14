@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import * as Updates from 'expo-updates';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { applyAppUpdate, checkForAppUpdateOnLaunch, downloadAppUpdate, getAppUpdateInfo } from '../src/services/appUpdates';
+import { applyAppUpdate, checkForAppUpdateOnLaunch, downloadAppUpdate, downloadPercent, getAppUpdateInfo } from '../src/services/appUpdates';
 import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 
 export default function UpdatePill() {
@@ -34,13 +34,11 @@ export default function UpdatePill() {
 
   if (!supported || state === 'idle' || dismissedKey === `${updateKey}:${state}`) return null;
 
-  const percent = typeof downloadProgress === 'number' && downloadProgress > 0
-    ? Math.min(100, Math.max(1, Math.round(downloadProgress * 100)))
-    : null;
+  const percent = downloadPercent(downloadProgress);
   const label = state === 'ready'
     ? 'Update ready · tap to restart'
-    : state === 'downloading'
-      ? `Update downloading${percent ? ` ${percent}%` : '.'.repeat(dots)}`
+    : state === 'downloading' || state === 'available'
+      ? `Update downloading${percent !== null ? ` ${percent}%` : '.'.repeat(dots)}`
       : `Checking for update${'.'.repeat(dots)}`;
 
   return (
@@ -58,9 +56,9 @@ export default function UpdatePill() {
           style={{ flexShrink: 1, paddingVertical: 4 }}
         >
           <Text numberOfLines={1} style={{ color: '#4A2E18', fontSize: 13, fontWeight: '900' }}>{label}</Text>
-          {state === 'downloading' && (
+          {(state === 'downloading' || state === 'available') && percent !== null && (
             <View style={{ height: 4, borderRadius: 999, backgroundColor: '#E8C98A', marginTop: 4, overflow: 'hidden' }}>
-              <View style={{ width: `${percent ?? 35}%`, height: 4, borderRadius: 999, backgroundColor: '#2E7D32' }} />
+              <View style={{ width: `${percent}%`, height: 4, borderRadius: 999, backgroundColor: '#2E7D32' }} />
             </View>
           )}
         </Pressable>

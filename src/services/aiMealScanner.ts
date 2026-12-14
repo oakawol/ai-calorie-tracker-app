@@ -15,6 +15,31 @@ Return ONLY valid JSON with no markdown or extra text, matching this exact schem
 }
 If multiple items are visible, combine them into a single meal estimate. Round all numbers to the nearest integer.`;
 
+export const AI_LABEL_PROMPT = `You read packaged food nutrition labels exactly as printed. This is the last fallback after barcode databases had no usable record.
+Return ONLY valid JSON with no markdown or extra text, matching this exact schema:
+{
+  "food_name": "string (product name as printed)",
+  "brand": "string (brand as printed, omit if not visible)",
+  "quantity": "string (pack quantity as printed, omit if not visible)",
+  "serving_description": "string (one serving as printed, e.g. '30 g')",
+  "serving_grams": number,
+  "estimated_calories": number,
+  "protein_g": number,
+  "carbs_g": number,
+  "fat_g": number,
+  "fiber_g": number,
+  "sugar_g": number,
+  "sodium_mg": number,
+  "saturated_fat_g": number,
+  "confidence": "high" | "medium" | "low"
+}
+Rules: nutrition values are for ONE serving. If the label only shows per 100 g and a serving size in grams, scale to one serving. If no serving size is printed, use 100 g as the serving. Copy numbers from the label, never estimate or invent. Omit fiber_g, sugar_g, sodium_mg and saturated_fat_g when the label does not print them. Convert sodium to milligrams and kilojoules to kilocalories when needed. Round calories to the nearest integer and grams to one decimal.`;
+
+export function buildLabelPrompt(barcode: string): string {
+  const code = barcode.replace(/[^0-9]/g, '').slice(0, 14);
+  return code ? `${AI_LABEL_PROMPT}\nThe scanned barcode is ${code}. It is context only. Read the label in the image.` : AI_LABEL_PROMPT;
+}
+
 export const MAX_MEAL_HINT_LENGTH = 300;
 
 export function cleanMealHint(hint?: string): string {
@@ -40,9 +65,23 @@ export function validateEstimate(value: unknown): ScannerEstimate {
         Number(data[field]) <= (field === 'estimated_calories' ? 20000 : 3000))) {
     throw new Error('The scan returned incomplete nutrition data. Please try another photo.');
   }
+  const optionalNumber = (field: string, max: number, round: (n: number) => number) => {
+    const value = data[field];
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max
+      ? { [field]: round(value) } : {};
+  };
+  const optionalText = (field: 'brand' | 'quantity') => {
+    const value = data[field];
+    return typeof value === 'string' && value.trim() && value.length <= 200 ? { [field]: value.trim() } : {};
+  };
+  const round1 = (n: number) => Math.round(n * 10) / 10;
   return { food_name: data.food_name.trim(), serving_description: data.serving_description.trim(),
-    estimated_calories: Math.round(data.estimated_calories as number), protein_g: Math.round(data.protein_g as number),
-    carbs_g: Math.round(data.carbs_g as number), fat_g: Math.round(data.fat_g as number), confidence: data.confidence as ScannerEstimate['confidence'] };
+    estimated_calories: Math.round(data.estimated_calories as number), protein_g: round1(data.protein_g as number),
+    carbs_g: round1(data.carbs_g as number), fat_g: round1(data.fat_g as number), confidence: data.confidence as ScannerEstimate['confidence'],
+    ...optionalText('brand'), ...optionalText('quantity'),
+    ...optionalNumber('serving_grams', 5000, round1), ...optionalNumber('fiber_g', 1000, round1),
+    ...optionalNumber('sugar_g', 1000, round1), ...optionalNumber('sodium_mg', 100000, Math.round),
+    ...optionalNumber('saturated_fat_g', 1000, round1) };
 }
 
 // Gemini 2.5 Flash is deprecated and routes to 3.5 Flash-Lite. Use its explicit ID.
@@ -53,8 +92,12 @@ const RESPONSE_SCHEMA = {
   type: 'object',
   properties: {
     food_name: { type: 'string' }, serving_description: { type: 'string' },
-    estimated_calories: { type: 'integer' }, protein_g: { type: 'integer' },
-    carbs_g: { type: 'integer' }, fat_g: { type: 'integer' },
+    estimated_calories: { type: 'number' }, protein_g: { type: 'number' },
+    carbs_g: { type: 'number' }, fat_g: { type: 'number' },
+    brand: { type: 'string' }, quantity: { type: 'string' },
+    serving_grams: { type: 'number' }, fiber_g: { type: 'number' },
+    sugar_g: { type: 'number' }, sodium_mg: { type: 'number' },
+    saturated_fat_g: { type: 'number' },
     confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
   },
   required: ['food_name', 'serving_description', 'estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'confidence'],
@@ -76,9 +119,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-async function scanWithOwnKey(imageBase64: string, mimeType: string, apiKey: string, signal: AbortSignal, hint?: string): Promise<ScannerEstimate> {
+async function scanWithOwnKey(imageBase64: string, mimeType: string, apiKey: string, signal: AbortSignal, prompt: string): Promise<ScannerEstimate> {
   const body = JSON.stringify({
-    contents: [{ role: 'user', parts: [{ text: buildMealPrompt(hint) }, { inlineData: { mimeType, data: imageBase64 } }] }],
+    contents: [{ role: 'user', parts: [{ text: prompt }, { inlineData: { mimeType, data: imageBase64 } }] }],
     generationConfig: { maxOutputTokens: 2048, responseMimeType: 'application/json', responseJsonSchema: RESPONSE_SCHEMA },
   });
   if (body.length > MAX_BODY_BYTES) throw new Error('The photo is too large. Take a smaller meal photo.');
@@ -118,11 +161,11 @@ async function scanWithOwnKey(imageBase64: string, mimeType: string, apiKey: str
   return validateEstimate(estimate);
 }
 
-async function scanWithOpenAiCompatible(imageBase64: string, mimeType: string, config: { key: string; baseUrl: string; model: string }, signal: AbortSignal, hint?: string): Promise<ScannerEstimate> {
+async function scanWithOpenAiCompatible(imageBase64: string, mimeType: string, config: { key: string; baseUrl: string; model: string }, signal: AbortSignal, prompt: string): Promise<ScannerEstimate> {
   const body = JSON.stringify({
     model: config.model,
     messages: [{ role: 'user', content: [
-      { type: 'text', text: buildMealPrompt(hint) },
+      { type: 'text', text: prompt },
       { type: 'image_url', image_url: { url: `data:${mimeType};base64,${imageBase64}` } },
     ] }],
     max_tokens: 700,
@@ -158,7 +201,7 @@ async function scanWithOpenAiCompatible(imageBase64: string, mimeType: string, c
   return validateEstimate(estimate);
 }
 
-export async function scanMealPhoto(imageBase64: string, mimeType = 'image/jpeg', hint?: string): Promise<ScannerEstimate> {
+async function scanPhoto(imageBase64: string, mimeType: string, prompt: string, serverBody: Record<string, unknown>): Promise<ScannerEstimate> {
   validateImage(imageBase64, mimeType);
   const { mode, apiKey, openAiKey, openAiBaseUrl, openAiModel } = await getScannerCredentials();
   const controller = new AbortController();
@@ -166,19 +209,36 @@ export async function scanMealPhoto(imageBase64: string, mimeType = 'image/jpeg'
   try {
     if (mode === 'openai') {
       if (!openAiKey) throw new Error('Add your OpenAI compatible key in Profile to scan meals.');
-      return await scanWithOpenAiCompatible(imageBase64, mimeType, { key: openAiKey, baseUrl: openAiBaseUrl, model: openAiModel }, controller.signal, hint);
+      return await scanWithOpenAiCompatible(imageBase64, mimeType, { key: openAiKey, baseUrl: openAiBaseUrl, model: openAiModel }, controller.signal, prompt);
     }
     if (mode === 'byok') {
       if (!apiKey) throw new Error('Add your Google AI Studio key in Profile to use your own meal scanner.');
-      return await scanWithOwnKey(imageBase64, mimeType, apiKey, controller.signal, hint);
+      return await scanWithOwnKey(imageBase64, mimeType, apiKey, controller.signal, prompt);
     }
     // Server scanner mode goes to the Oracle calorie API, which holds the
     // Gemini key server side and requires the Oakawol email session.
     const data = await oracleScannerRequest('/scanner/photo', {
-      imageBase64, mimeType, hint: cleanMealHint(hint) || undefined,
+      imageBase64, mimeType, ...serverBody,
     }, controller.signal);
     return validateEstimate(data);
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export async function scanMealPhoto(imageBase64: string, mimeType = 'image/jpeg', hint?: string): Promise<ScannerEstimate> {
+  return scanPhoto(imageBase64, mimeType, buildMealPrompt(hint), { hint: cleanMealHint(hint) || undefined });
+}
+
+/**
+ * Last barcode fallback. Call only when the saved list and Open Food Facts
+ * have no usable record, or nutrition is incomplete. AI reads the printed
+ * nutrition label and the user confirms every number before saving.
+ */
+export async function scanBarcodeLabelPhoto(imageBase64: string, barcode: string, mimeType = 'image/jpeg'): Promise<ScannerEstimate> {
+  const code = barcode.replace(/[^0-9]/g, '').slice(0, 14);
+  return scanPhoto(imageBase64, mimeType, buildLabelPrompt(code), {
+    kind: 'label', barcode: code,
+    hint: 'Read this packaged food nutrition label exactly. Barcode ' + code + '. Return product name and nutrition for one serving from the label.',
+  });
 }

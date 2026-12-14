@@ -60,6 +60,8 @@ export interface Profile {
 export interface ScannerEstimate {
   food_name: string; serving_description: string; estimated_calories: number;
   protein_g: number; carbs_g: number; fat_g: number; confidence: 'high' | 'medium' | 'low';
+  brand?: string; quantity?: string; serving_grams?: number;
+  fiber_g?: number; sugar_g?: number; sodium_mg?: number; saturated_fat_g?: number;
 }
 export interface WeeklyDay { date: string; macros: Macros; logged: boolean; adherence: number }
 export interface WeeklySummary {

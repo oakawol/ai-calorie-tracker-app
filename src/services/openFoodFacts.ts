@@ -43,7 +43,9 @@ async function writeCache(cache: Cache): Promise<void> {
 export async function cacheBarcodeFood(food: Food, corrected = false): Promise<void> {
   if (!food.barcode) return;
   const cache = await readCache();
-  cache[food.barcode] = { food: { ...food, source: 'barcode' }, savedAt: Date.now(), corrected };
+  const { image, ...rest } = food;
+  const keepImage = image && !image.startsWith('data:') ? { image } : {};
+  cache[food.barcode] = { food: { ...rest, ...keepImage, source: 'barcode' }, savedAt: Date.now(), corrected };
   await writeCache(cache);
 }
 export async function getCachedBarcodeFoods(): Promise<Food[]> {

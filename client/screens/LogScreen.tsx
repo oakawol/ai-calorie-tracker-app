@@ -16,7 +16,7 @@ import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { combineFoods } from '../../shared/foodHistory';
 import { fiberGoalG, foodWaterEstimateMl, scaleMacros, sumMacros, waterGoalMl } from '../../shared/nutrition';
 import type { Food, Macros, MealType } from '../../shared/types';
-import { scanMealPhoto } from '../../src/services/aiMealScanner';
+import { scanBarcodeLabelPhoto, scanMealPhoto } from '../../src/services/aiMealScanner';
 import { preparePhotoBase64 } from '../../src/services/preparePhoto';
 import { getBundledIndianFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
 import { BarcodeNotFoundError, cacheBarcodeFood, getFoodByBarcode, searchFoods } from '../../src/services/openFoodFacts';
@@ -309,15 +309,49 @@ export default function LogScreen() {
 
   const analyzePhoto = async (base64: string, dataUri: string) => {
     setPendingPhoto({ base64, dataUri });
-    const estimate = await scanMealPhoto(base64, 'image/jpeg', aiHint);
+    // AI label reading is the last barcode fallback. It runs only after the
+    // saved list and Open Food Facts had no usable record for this barcode.
+    const estimate = missingBarcode
+      ? await scanBarcodeLabelPhoto(base64, missingBarcode)
+      : await scanMealPhoto(base64, 'image/jpeg', aiHint);
+    const macros = { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g };
+    const servingGrams = estimate.serving_grams && estimate.serving_grams > 0 ? estimate.serving_grams : undefined;
+    const per100 = servingGrams ? 100 / servingGrams : undefined;
+    const round1 = (value: number) => Math.round(value * 10) / 10;
+    const missingNutrients = missingBarcode ? [
+      ...(estimate.fiber_g === undefined ? ['fiber'] : []),
+      ...(estimate.sugar_g === undefined ? ['sugar'] : []),
+      ...(estimate.sodium_mg === undefined ? ['sodium'] : []),
+      ...(estimate.saturated_fat_g === undefined ? ['saturated fat'] : []),
+    ] : [];
     openPreview({
       id: missingBarcode ? 'off-' + missingBarcode : 'ai-' + Date.now(),
       name: estimate.food_name, serving: estimate.serving_description,
       source: missingBarcode ? 'barcode' : 'ai_scan', image: dataUri,
-      ...(missingBarcode ? { barcode: missingBarcode, category: 'Packaged food', sourceName: 'Your packet label photo' } : {}),
-      macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g },
+      ...(estimate.brand ? { brand: estimate.brand } : {}),
+      ...(estimate.quantity ? { quantity: estimate.quantity } : {}),
+      ...(servingGrams ? { servingGrams } : {}),
+      ...(estimate.fiber_g !== undefined ? { fiber: estimate.fiber_g } : {}),
+      ...(estimate.sugar_g !== undefined ? { sugar: estimate.sugar_g } : {}),
+      ...(estimate.sodium_mg !== undefined ? { sodiumMg: estimate.sodium_mg } : {}),
+      ...(estimate.saturated_fat_g !== undefined ? { saturatedFat: estimate.saturated_fat_g } : {}),
+      ...(missingBarcode ? { barcode: missingBarcode, category: 'Packaged food', sourceName: 'AI read your packet label' } : {}),
+      ...(missingNutrients.length ? { missingNutrients } : {}),
+      ...(per100 ? { nutritionPer100g: {
+        calories: Math.round(macros.calories * per100),
+        protein: round1(macros.protein * per100),
+        carbs: round1(macros.carbs * per100),
+        fat: round1(macros.fat * per100),
+        ...(estimate.fiber_g !== undefined ? { fiber: round1(estimate.fiber_g * per100) } : {}),
+        ...(estimate.sugar_g !== undefined ? { sugar: round1(estimate.sugar_g * per100) } : {}),
+        ...(estimate.sodium_mg !== undefined ? { sodiumMg: Math.round(estimate.sodium_mg * per100) } : {}),
+        ...(estimate.saturated_fat_g !== undefined ? { saturatedFat: round1(estimate.saturated_fat_g * per100) } : {}),
+      } } : {}),
+      macros,
     });
-    setMessage('AI estimate · ' + estimate.confidence + ' confidence. Check quantity before saving.');
+    setMessage(missingBarcode
+      ? 'AI read the packet label · ' + estimate.confidence + ' confidence. Check every number against the packet, then save. This barcode will be remembered on this phone.'
+      : 'AI estimate · ' + estimate.confidence + ' confidence. Check quantity before saving.');
   };
   const pickGallery = () => {
     if (Platform.OS !== 'web') {
@@ -630,12 +664,12 @@ export default function LogScreen() {
         <Text style={[s.sub, { fontSize: 12 }]}>Product data: Open Food Facts contributors, Open Database License. Always check the packet label.</Text>
         {!!missingBarcode && <View style={{ gap: 10, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2, borderRadius: 18, padding: 16 }}>
           <Text style={{ color: '#4A2E18', fontSize: 17, fontWeight: '900' }}>Product not found yet</Text>
-          <Text style={{ color: '#7C5846', fontSize: 13, fontWeight: '600' }}>Add it once from the packet. Barcode {missingBarcode} will be remembered on this phone.</Text>
-          <Button title="Take nutrition label photo" onPress={() => {
-            setAiHint('Read this packaged food nutrition label exactly. Barcode ' + missingBarcode + '. Return product name and nutrition for one serving from the label.');
+          <Text style={{ color: '#7C5846', fontSize: 13, fontWeight: '600' }}>Saved list aur Open Food Facts me nahi mila. Last step: AI packet ka nutrition label padhega. Barcode {missingBarcode} is phone par yaad rahega.</Text>
+          <Button title="AI read nutrition label photo" onPress={() => {
+            setAiHint('');
             setMode('Photo');
             setPhotoSource('camera');
-            setMessage('Take a clear photo of the nutrition table on the packet.');
+            setMessage('Take a clear photo of the nutrition table on the packet. AI will read the printed numbers.');
           }} />
           <Button title="Enter label numbers manually" secondary onPress={() => setMode('QuickAdd')} />
           <Button title="Search product by name" secondary onPress={() => { setMode('Search'); setQuery(''); }} />

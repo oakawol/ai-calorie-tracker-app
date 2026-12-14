@@ -25,6 +25,7 @@ import {
   checkForAppUpdate,
   checkForAppUpdateOnLaunch,
   downloadAppUpdate,
+  downloadPercent,
   getAppUpdateInfo,
 } from '../src/services/appUpdates';
 
@@ -62,5 +63,17 @@ describe('app updates service', () => {
     await expect(downloadAppUpdate()).resolves.toBe('unsupported');
     await expect(applyAppUpdate()).rejects.toThrow('fresh app install');
     expect(state.check).not.toHaveBeenCalled();
+  });
+});
+
+describe('real download percent', () => {
+  it('shows only reported progress and never invents a number', () => {
+    expect(downloadPercent(undefined)).toBeNull();
+    expect(downloadPercent(null)).toBeNull();
+    expect(downloadPercent(Number.NaN)).toBeNull();
+    expect(downloadPercent(0)).toBe(0);
+    expect(downloadPercent(0.426)).toBe(43);
+    expect(downloadPercent(1)).toBe(100);
+    expect(downloadPercent(1.4)).toBe(100);
   });
 });
