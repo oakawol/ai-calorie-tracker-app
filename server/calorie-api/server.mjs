@@ -29,6 +29,8 @@ const SCANNER_IP_HOURLY_LIMIT = Number(process.env.SCANNER_IP_HOURLY_LIMIT || 80
 const FOOD_SPRITE_DIR = process.env.FOOD_SPRITE_DIR || './data/food-sprites';
 const GEMINI_IMAGE_MODEL = process.env.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image';
 const FOOD_SPRITE_USER_DAILY_LIMIT = Number(process.env.FOOD_SPRITE_USER_DAILY_LIMIT || 30);
+const ENV_FILE = process.env.ENV_FILE || './.env';
+const GEMINI_INSTALL_TOKEN_FILE = process.env.GEMINI_INSTALL_TOKEN_FILE || './data/.gemini-install-token.json';
 // Self hosted Expo Updates. Layout under UPDATES_DIR:
 //   production/<runtimeVersion>/<ios|android>/manifest.json
 //   assets/<updateId>/<file>   (immutable, content addressed by update id)
@@ -417,6 +419,44 @@ function updatesPublished() {
   return published;
 }
 
+
+// One time secure Gemini key install. The token file holds only a hash and
+// expiry. The key is written straight to the server env file, never logged.
+function geminiInstallValid(token) {
+  try {
+    const saved = JSON.parse(fs.readFileSync(GEMINI_INSTALL_TOKEN_FILE, 'utf8'));
+    if (!token || saved.expiresAt < now()) return false;
+    const given = Buffer.from(sha(token));
+    const expected = Buffer.from(String(saved.hash || ''));
+    return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+  } catch { return false; }
+}
+function htmlPage(res, status, title, body) {
+  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+  res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>body{font-family:system-ui;background:#171310;color:#f5ead9;display:grid;place-items:center;min-height:100vh;margin:0}main{background:#2a2118;border:3px solid #8a5a2b;border-radius:18px;padding:28px;max-width:420px;width:calc(100% - 48px)}input,button{width:100%;box-sizing:border-box;padding:14px;border-radius:10px;font-size:16px}button{background:#c8502e;color:white;border:0;margin-top:12px;font-weight:700}</style></head><body><main>${body}</main></body></html>`);
+}
+async function handleGeminiInstall(req, res, url) {
+  const token = url.searchParams.get('token') || '';
+  if (!geminiInstallValid(token)) return htmlPage(res, 410, 'Link expired', '<h1>Link expired</h1><p>This one time link is no longer valid. Ask for a fresh secure link.</p>');
+  if (req.method === 'GET') {
+    return htmlPage(res, 200, 'Install Gemini key', `<h1>Oakawol server key</h1><p>Paste your Google AI Studio Gemini key. It goes straight to the Oakawol server and is never shown in chat.</p><form method="post" action="/calorie-api/secure/gemini-key?token=${encodeURIComponent(token)}"><input type="password" name="key" autocomplete="off" required placeholder="Gemini API key"><button type="submit">Install on server</button></form>`);
+  }
+  if (req.method !== 'POST') return htmlPage(res, 405, 'Not allowed', '<h1>Not allowed</h1>');
+  const chunks = []; let size = 0;
+  for await (const chunk of req) { size += chunk.length; if (size > 8192) return htmlPage(res, 413, 'Too large', '<h1>Too large</h1>'); chunks.push(chunk); }
+  const key = String(new URLSearchParams(Buffer.concat(chunks).toString()).get('key') || '').trim();
+  if (!/^(AIza[A-Za-z0-9_-]{35}|AQ\.[A-Za-z0-9_-]{20,})$/.test(key)) return htmlPage(res, 400, 'Key not accepted', '<h1>Key not accepted</h1><p>That does not look like a Google AI Studio key. Go back and try again.</p>');
+  let env = '';
+  try { env = fs.readFileSync(ENV_FILE, 'utf8'); } catch { env = ''; }
+  const line = `GEMINI_API_KEY=${key}`;
+  env = /^GEMINI_API_KEY=.*$/m.test(env) ? env.replace(/^GEMINI_API_KEY=.*$/m, line) : `${env.replace(/\n?$/, '\n')}${line}\n`;
+  fs.writeFileSync(ENV_FILE, env, { mode: 0o600 });
+  fs.chmodSync(ENV_FILE, 0o600);
+  fs.rmSync(GEMINI_INSTALL_TOKEN_FILE, { force: true });
+  htmlPage(res, 200, 'Key installed', '<h1>Done</h1><p>Gemini key installed on the Oakawol server. Server scanner and cute food images are switching on now.</p>');
+  setTimeout(() => process.exit(0), 500);
+}
+
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin || '';
   if (['https://oakawol.online', 'https://www.oakawol.online'].includes(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
@@ -429,6 +469,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
   try {
+    if (url.pathname === '/secure/gemini-key') return handleGeminiInstall(req, res, url);
     if (req.method === 'GET' && url.pathname === '/health') {
       return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY), scannerModel: GEMINI_MODEL, foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished() });
     }
