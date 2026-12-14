@@ -66,6 +66,7 @@ export default function TodayScreen() {
   const owner = n.user?.id;
   const [health, setHealth] = useState<HealthSummary | null>(null);
   const [burnOpen, setBurnOpen] = useState(false);
+  const [stepsOpen, setStepsOpen] = useState(false);
   const [sheet, setSheet] = useState<'resources' | 'rewards' | null>(null);
   const [sleepInput, setSleepInput] = useState('');
   const [routineInput, setRoutineInput] = useState('');
@@ -132,23 +133,21 @@ export default function TodayScreen() {
 
   return <>
     <Page>
-      <View style={[s.row, { alignItems: 'center', gap: 10 }]}>
-        <ThemeLogo size={40} />
+      <View style={[s.row, { alignItems: 'center', gap: 12 }]}>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <Text numberOfLines={2} style={{ color: C.text, fontSize: 20, lineHeight: 24, fontWeight: '900', letterSpacing: -0.5 }}>{greeting}</Text>
+          <Text numberOfLines={2} style={{ color: C.text, fontSize: 21, lineHeight: 25, fontWeight: '900', letterSpacing: -0.5 }}>{greeting}</Text>
           {!!cuteNightLine && <Text numberOfLines={2} style={[s.sub, { fontSize: 12, lineHeight: 16 }]}>{cuteNightLine}</Text>}
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6 }}>
-            <Flame color={C.coral} size={16} />
-            <Text style={{ color: C.text, fontSize: 14, fontWeight: '900' }}>{n.streak.current}</Text>
-            <Text style={{ color: C.muted, fontSize: 11, fontWeight: '700' }}>{n.streak.current === 1 ? 'day' : 'days'}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Open steps detail" onPress={() => setStepsOpen(true)}
+          style={{ width: 132, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 18, padding: 10, gap: 4 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+            <Footprints color={C.blue} size={16} />
+            <Text style={{ color: C.text, fontSize: 15, fontWeight: '900' }}>{steps === null ? 'Steps' : steps.toLocaleString()}</Text>
           </View>
-          <Pressable accessibilityRole="button" accessibilityLabel="Open your profile" onPress={() => go('/profile')}
-            style={{ width: 50, height: 50, borderRadius: 25, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 3, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.25, shadowRadius: 5, elevation: 5 }}>
-            <PixelAvatar spriteId={avatarId} size={44} bare interactive={false} />
-          </Pressable>
-        </View>
+          <Text style={[s.sub, { fontSize: 11 }]}>{steps === null ? `${HEALTH_PROVIDER_NAME} connect karo` : `goal ${stepsGoal.toLocaleString()} · ${Math.min(100, Math.round(steps / Math.max(1, stepsGoal) * 100))}%`}</Text>
+          <Progress value={steps === null ? 0 : steps / Math.max(1, stepsGoal)} color={C.blue} />
+          <Text style={[s.sub, { fontSize: 11 }]}>{health?.activeCalories != null ? `${Math.round(health.activeCalories)} kcal burn` : 'Detail ke liye tap karo'}</Text>
+        </Pressable>
       </View>
 
       <Card style={{ alignItems: 'center', gap: 10 }}>
@@ -362,6 +361,27 @@ export default function TodayScreen() {
       <View style={{ height: 96 }} />
     </Page>
     <FloatingAdd />
+    <Modal visible={stepsOpen} transparent animationType="slide" onRequestClose={() => setStepsOpen(false)}>
+      <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' }}>
+        <View style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 22, gap: 12 }}>
+          <View style={s.row}>
+            <Text style={{ color: C.text, fontSize: 20, fontWeight: '900' }}>Aaj ke steps</Text>
+            <Pressable accessibilityLabel="Close steps detail" onPress={() => setStepsOpen(false)}><Text style={{ color: C.muted, fontSize: 20 }}>✕</Text></Pressable>
+          </View>
+          {steps === null ? (
+            <Text style={[s.sub, { lineHeight: 20 }]}>{HEALTH_PROVIDER_NAME} connected nahi hai, isliye steps nahi dikh rahe. Profile me health connect karo, phir real steps yaha aayenge.</Text>
+          ) : (
+            <>
+              <Text style={{ color: C.text, fontSize: 34, fontWeight: '900' }}>{steps.toLocaleString()} <Text style={{ color: C.muted, fontSize: 14 }}> / {stepsGoal.toLocaleString()} goal</Text></Text>
+              <Progress value={steps / Math.max(1, stepsGoal)} color={C.blue} />
+              <Text style={s.sub}>Distance lagbhag {stepsDistanceKm(steps, n.profile.height).toFixed(1)} km · Source {HEALTH_PROVIDER_NAME}</Text>
+              <Text style={s.sub}>{health?.activeCalories != null ? `Active burn ${Math.round(health.activeCalories)} kcal` : 'Active burn health se nahi mila'}</Text>
+              <Text style={[s.sub, { lineHeight: 19 }]}>Ghante wise bars aur walking session ka start end time abhi app ke health module se nahi aata. Uske liye naya app build lagega. Jhoothi session nahi dikhayenge 🐣</Text>
+            </>
+          )}
+        </View>
+      </View>
+    </Modal>
     <Modal visible={sheet !== null} transparent animationType="slide" onRequestClose={() => setSheet(null)}>
       <Pressable accessibilityLabel="Close sheet" onPress={() => setSheet(null)} style={{ flex: 1, backgroundColor: '#0009', justifyContent: 'flex-end' }}>
         <Pressable onPress={() => undefined} style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 2, borderColor: '#8A5A2B', padding: 24, paddingBottom: 36, gap: 14 }}>

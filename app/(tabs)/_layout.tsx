@@ -2,7 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Redirect, Slot, router, usePathname } from 'expo-router';
 import { ActivityIndicator, Animated, PanResponder, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Apple, ArrowUpRight, ChartNoAxesCombined, CircleUserRound, LayoutDashboard, MessageCircle, MessagesSquare, Sparkles, X } from 'lucide-react-native';
+import { Apple, ArrowUpRight, ChartNoAxesCombined, CircleUserRound, Flame, LayoutDashboard, MessagesSquare, Sparkles, X } from 'lucide-react-native';
+import PixelAvatar from '../../client/PixelAvatar';
+import { useUserPixelSprite } from '../../client/PixelAvatarPicker';
 import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { hapticRingTick, hapticTabSelect } from '../../src/utils/haptics';
@@ -17,6 +19,7 @@ export default function TabLayout() {
   const { width } = useWindowDimensions(); const desktop = width >= 900;
   const insets = useSafeAreaInsets(); const pathname = usePathname(); const n = useNutrition(); const { colors, mode } = useAppTheme();
   const activeIndex = Math.max(0, TABS.findIndex(tab => tab.path === pathname));
+  const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
   const [barWidth, setBarWidth] = useState(0);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const pillX = useRef(new Animated.Value(0)).current;
@@ -83,8 +86,8 @@ export default function TabLayout() {
       <Pressable accessibilityLabel="Open profile" onPress={() => router.navigate('/profile')} style={[styles.profile, { borderTopColor: colors.line }]}><View style={[styles.avatar, { backgroundColor: colors.cardInner }]}><Text style={{ color: colors.coral, fontWeight: '600', fontSize: 12 }}>{n.profile.displayName.slice(0, 2).toUpperCase()}</Text></View><View style={{ flex: 1, gap: 4 }}><Text style={{ color: colors.text, fontSize: 12, fontWeight: '600' }}>{n.user ? n.profile.displayName : 'Your personal space'}</Text><Text style={{ color: colors.muted, fontSize: 10 }}>{n.user ? 'Your account' : 'Local sample diary'}</Text></View><CircleUserRound size={16} color={colors.muted} /></Pressable>
     </View>}
     <View style={{ flex: 1, minWidth: 0, paddingTop: desktop ? 0 : insets.top }}>
-      <Animated.View pointerEvents={immersive ? 'none' : 'auto'} style={[styles.topbar, { borderBottomColor: colors.line, overflow: 'hidden' }, !desktop && { paddingHorizontal: 20, justifyContent: 'center', height: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [58, 0] }), opacity: immersiveAnim.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 0.25, 0] }), transform: [{ translateY: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [0, -58] }) }] }]}>
-        {desktop ? <Text style={{ color: colors.muted, fontSize: 12 }}>My workspace <Text style={{ color: colors.muted }}>  /  </Text><Text style={{ color: colors.text }}>{current.label}</Text></Text> : <Text accessibilityRole="header" style={{ color: colors.text, fontWeight: '700', letterSpacing: -.5, fontSize: 18, textAlign: 'center' }}>Oakawol<Text style={{ color: colors.coral }}> Calorie Tracker</Text></Text>}
+      <Animated.View pointerEvents={immersive ? 'none' : 'auto'} style={[styles.topbar, { borderBottomColor: colors.line, overflow: 'hidden' }, !desktop && { paddingHorizontal: 16, justifyContent: 'space-between', height: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [58, 0] }), opacity: immersiveAnim.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 0.25, 0] }), transform: [{ translateY: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [0, -58] }) }] }]}>
+        {desktop ? <Text style={{ color: colors.muted, fontSize: 12 }}>My workspace <Text style={{ color: colors.muted }}>  /  </Text><Text style={{ color: colors.text }}>{current.label}</Text></Text> : <><Text accessibilityRole="header" numberOfLines={1} style={{ color: colors.text, fontWeight: '700', letterSpacing: -.5, fontSize: 17 }}>Oakawol<Text style={{ color: colors.coral }}> Calorie Tracker</Text></Text><View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5 }}><Flame color={colors.coral} size={15} /><Text style={{ color: colors.text, fontSize: 13, fontWeight: '900' }}>{n.streak.current}</Text><Text style={{ color: colors.muted, fontSize: 10, fontWeight: '700' }}>{n.streak.current === 1 ? 'day' : 'days'}</Text></View><Pressable accessibilityLabel="Open your profile" onPress={() => router.navigate('/profile' as never)} style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}><PixelAvatar spriteId={spriteId} size={34} bare interactive={false} /></Pressable></View></>}
       </Animated.View>
       {n.error && <View style={{ backgroundColor: colors.cardInner, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}><Text style={{ flex: 1, color: colors.danger, fontSize: 12 }}>{n.error}</Text><Pressable accessibilityLabel="Dismiss error" onPress={n.dismissError}><X size={17} color={colors.danger} /></Pressable></View>}
       <View style={{ flex: 1, width: '100%', maxWidth: 1320, alignSelf: 'center', minHeight: 0 }}>
