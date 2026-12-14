@@ -382,8 +382,11 @@ async function qwenPhotoEstimate(prompt, mimeType, imageBase64) {
 }
 async function photoEstimate(prompt, mimeType, imageBase64) {
   try {
-    return await qwenPhotoEstimate(prompt, mimeType, imageBase64);
-  } catch {
+    const estimate = await qwenPhotoEstimate(prompt, mimeType, imageBase64);
+    console.log('photo scan provider=qwen');
+    return estimate;
+  } catch (error) {
+    console.log(`photo scan provider=gemini fallback=${error?.code || 'unknown'}`);
     // Any Qwen failure falls back to Gemini so scanning never blocks on the
     // anonymous 2 per minute limit. The photo is not logged either way.
     return geminiEstimate([{ text: prompt }, { inlineData: { mimeType, data: imageBase64 } }]);
