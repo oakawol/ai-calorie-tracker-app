@@ -160,7 +160,8 @@ export type RoomSocketEvent =
   | { type: 'ready'; userId: string }
   | { type: 'message'; roomId: string; message: RoomMessage }
   | { type: 'message_update'; roomId: string; message: RoomMessage }
-  | { type: 'typing'; roomId: string; userId: string; displayName: string; typing: boolean }
+  | { type: 'typing'; roomId: string; userId: string; displayName: string; avatarId?: string; typing: boolean }
+  | { type: 'recording'; roomId: string; userId: string; displayName: string; recording: boolean }
   | { type: 'presence'; roomId: string; members: RoomMember[] }
   | { type: 'read'; roomId: string; userId: string; at: number }
   | { type: 'wallpaper'; roomId: string; wallpaper: RoomWallpaper | null }
@@ -568,6 +569,7 @@ export async function roomVoiceFileUri(roomId: string, message: RoomMessage): Pr
 
 export interface RoomSocket {
   sendTyping(roomId: string, typing: boolean): void;
+  sendRecording(roomId: string, recording: boolean): void;
   close(): void;
 }
 
@@ -610,6 +612,9 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
   return {
     sendTyping(roomId, typing) {
       try { socket?.send(JSON.stringify({ type: 'typing', roomId, typing })); } catch { /* offline */ }
+    },
+    sendRecording(roomId, recording) {
+      try { socket?.send(JSON.stringify({ type: 'recording', roomId, recording })); } catch { /* offline */ }
     },
     close() {
       closed = true;

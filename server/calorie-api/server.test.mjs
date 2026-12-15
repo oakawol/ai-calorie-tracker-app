@@ -540,6 +540,41 @@ test('chat rooms realtime socket delivers message and typing', async t => {
   assert.ok(events.some(event => event.type === 'message' && event.message.text === 'Live hello'));
 });
 
+test('chat rooms voice recording presence start stop and disconnect', async t => {
+  const { base } = await startServer(t);
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const h2 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN2}` };
+  const h3 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN3}` };
+  const created = await (await fetch(`${base}/rooms`, { method: 'POST', headers: h1, body: JSON.stringify({ name: 'Voice room', displayName: 'Aviral' }) })).json();
+  await fetch(`${base}/rooms/join`, { method: 'POST', headers: h2, body: JSON.stringify({ code: created.room.inviteCode, displayName: 'Dost' }) });
+  const connect = async token => {
+    const events = [];
+    const ws = new WebSocket(`${base.replace('http', 'ws')}/rooms/socket`);
+    t.after(() => { try { ws.close(); } catch {} });
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+    ws.onmessage = event => events.push(JSON.parse(event.data));
+    ws.send(JSON.stringify({ type: 'auth', token }));
+    await new Promise(resolve => setTimeout(resolve, 250));
+    return { ws, events };
+  };
+  const one = await connect(TOKEN);
+  const two = await connect(TOKEN2);
+  const outsider = await connect(TOKEN3);
+  one.ws.send(JSON.stringify({ type: 'recording', roomId: created.room.id, recording: true }));
+  two.ws.send(JSON.stringify({ type: 'recording', roomId: created.room.id, recording: true }));
+  outsider.ws.send(JSON.stringify({ type: 'recording', roomId: created.room.id, recording: true }));
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.ok(two.events.some(event => event.type === 'recording' && event.displayName === 'Aviral' && event.recording === true));
+  assert.ok(one.events.some(event => event.type === 'recording' && event.displayName === 'Dost' && event.recording === true));
+  assert.ok(!one.events.some(event => event.type === 'recording' && event.userId === 'user-3'));
+  one.ws.send(JSON.stringify({ type: 'recording', roomId: created.room.id, recording: false }));
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.ok(two.events.some(event => event.type === 'recording' && event.displayName === 'Aviral' && event.recording === false));
+  two.ws.close();
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.ok(one.events.some(event => event.type === 'recording' && event.displayName === 'Dost' && event.recording === false));
+});
+
 test('chat rooms wallpaper icon pins and pin room ordering', async t => {
   const { base } = await startServer(t);
   const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
@@ -1372,4 +1407,49 @@ test('solo room music request and reset never lock the room', async t => {
   assert.equal(repaired.music.status, 'idle');
   const stillOpen = await fetch(`${base}/rooms/${room.id}/messages`, { headers: h1 });
   assert.equal(stillOpen.status, 200);
+});
+
+test('profile photo is private to self and shared room members', async t => {
+  const { base } = await startServer(t);
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const h2 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN2}` };
+  const h3 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN3}` };
+  const sof = Buffer.alloc(19);
+  sof[0] = 0xff; sof[1] = 0xc0; sof.writeUInt16BE(17, 2); sof[4] = 8;
+  sof.writeUInt16BE(512, 5); sof.writeUInt16BE(512, 7); sof[9] = 3;
+  const jpeg = Buffer.concat([
+    Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]),
+    Buffer.alloc(14, 0),
+    sof,
+    Buffer.from([0xff, 0xda, 0x00, 0x08, 1, 1, 0, 0, 0x3f, 0]),
+    Buffer.alloc(1200, 7),
+    Buffer.from([0xff, 0xd9]),
+  ]);
+  const uploaded = await fetch(`${base}/profile-photo`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: jpeg.toString('base64') }),
+  });
+  assert.equal(uploaded.status, 201);
+  const body = await uploaded.json();
+  assert.equal(typeof body.updatedAt, 'number');
+  assert.equal((await fetch(`${base}/profile-photo/user-1`, { headers: h1 })).status, 200);
+  assert.equal((await fetch(`${base}/profile-photo/user-1`, { headers: h3 })).status, 404);
+  const created = await (await fetch(`${base}/rooms`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({ name: 'Photo room', displayName: 'Aviral', avatarId: 'female-03' }),
+  })).json();
+  const room = created.room || created;
+  await fetch(`${base}/rooms/join`, {
+    method: 'POST', headers: h2,
+    body: JSON.stringify({ code: room.inviteCode, displayName: 'Dost', avatarId: 'male-02' }),
+  });
+  const shared = await fetch(`${base}/profile-photo/user-1`, { headers: h2 });
+  assert.equal(shared.status, 200);
+  assert.equal((await shared.arrayBuffer()).byteLength, jpeg.length);
+  const rooms = await (await fetch(`${base}/rooms`, { headers: h2 })).json();
+  const listed = (rooms.rooms || rooms).find(item => item.id === room.id);
+  assert.equal(listed.members.find(member => member.userId === 'user-1').avatarId, `photo:${body.updatedAt}`);
+  assert.equal(listed.members.find(member => member.userId === 'user-2').avatarId, undefined);
+  assert.equal((await fetch(`${base}/profile-photo`, { method: 'DELETE', headers: h1 })).status, 200);
+  assert.equal((await fetch(`${base}/profile-photo/user-1`, { headers: h1 })).status, 404);
 });

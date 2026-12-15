@@ -1,0 +1,51 @@
+export interface VoiceRecorderPresence {
+  userId: string;
+  displayName: string;
+  expiresAt: number;
+}
+
+export type VoiceRecordersByRoom = Record<string, Record<string, VoiceRecorderPresence>>;
+
+export const VOICE_RECORDING_HEARTBEAT_MS = 4000;
+export const VOICE_RECORDING_TIMEOUT_MS = 12000;
+
+export function applyVoiceRecordingEvent(
+  current: VoiceRecordersByRoom,
+  event: { roomId: string; userId: string; displayName: string; recording: boolean },
+  at = Date.now(),
+): VoiceRecordersByRoom {
+  const room = { ...(current[event.roomId] ?? {}) };
+  if (event.recording) {
+    room[event.userId] = {
+      userId: event.userId,
+      displayName: event.displayName.trim() || 'Dost',
+      expiresAt: at + VOICE_RECORDING_TIMEOUT_MS,
+    };
+  } else {
+    delete room[event.userId];
+  }
+  const next = { ...current };
+  if (Object.keys(room).length) next[event.roomId] = room;
+  else delete next[event.roomId];
+  return next;
+}
+
+export function pruneVoiceRecorders(current: VoiceRecordersByRoom, at = Date.now()): VoiceRecordersByRoom {
+  let changed = false;
+  const next: VoiceRecordersByRoom = {};
+  for (const [roomId, recorders] of Object.entries(current)) {
+    const alive = Object.fromEntries(Object.entries(recorders).filter(([, recorder]) => recorder.expiresAt > at));
+    if (Object.keys(alive).length !== Object.keys(recorders).length) changed = true;
+    if (Object.keys(alive).length) next[roomId] = alive;
+  }
+  return changed ? next : current;
+}
+
+export function voiceRecordingLabel(recorders: VoiceRecorderPresence[]): string {
+  const names = [...new Set(recorders.map(recorder => recorder.displayName.trim()).filter(Boolean))];
+  if (!names.length) return '';
+  if (names.length === 1) return `${names[0]} recording audio…`;
+  if (names.length === 2) return `${names[0]} and ${names[1]} recording audio…`;
+  const others = names.length - 2;
+  return `${names[0]}, ${names[1]} and ${others} ${others === 1 ? 'other' : 'others'} recording audio…`;
+}

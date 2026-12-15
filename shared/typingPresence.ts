@@ -1,0 +1,49 @@
+export interface TyperPresence {
+  userId: string;
+  displayName: string;
+  avatarId?: string;
+  expiresAt: number;
+}
+
+export type TypersByRoom = Record<string, Record<string, TyperPresence>>;
+export const TYPING_TIMEOUT_MS = 4500;
+
+export function applyTypingEvent(
+  current: TypersByRoom,
+  event: { roomId: string; userId: string; displayName: string; avatarId?: string; typing: boolean },
+  at = Date.now(),
+): TypersByRoom {
+  const room = { ...(current[event.roomId] ?? {}) };
+  if (event.typing) {
+    room[event.userId] = {
+      userId: event.userId,
+      displayName: event.displayName.trim() || 'Dost',
+      avatarId: event.avatarId,
+      expiresAt: at + TYPING_TIMEOUT_MS,
+    };
+  } else delete room[event.userId];
+  const next = { ...current };
+  if (Object.keys(room).length) next[event.roomId] = room;
+  else delete next[event.roomId];
+  return next;
+}
+
+export function pruneTypers(current: TypersByRoom, at = Date.now()): TypersByRoom {
+  let changed = false;
+  const next: TypersByRoom = {};
+  for (const [roomId, typers] of Object.entries(current)) {
+    const alive = Object.fromEntries(Object.entries(typers).filter(([, typer]) => typer.expiresAt > at));
+    if (Object.keys(alive).length !== Object.keys(typers).length) changed = true;
+    if (Object.keys(alive).length) next[roomId] = alive;
+  }
+  return changed ? next : current;
+}
+
+export function typingLabel(typers: TyperPresence[]): string {
+  const names = [...new Set(typers.map(typer => typer.displayName.trim()).filter(Boolean))];
+  if (!names.length) return '';
+  if (names.length === 1) return `${names[0]} typing…`;
+  if (names.length === 2) return `${names[0]} and ${names[1]} typing…`;
+  const others = names.length - 2;
+  return `${names[0]}, ${names[1]} and ${others} ${others === 1 ? 'other' : 'others'} typing…`;
+}
