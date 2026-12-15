@@ -8,6 +8,7 @@ import Animated, {
   useSharedValue,
   withRepeat,
   withTiming,
+  cancelAnimation,
   type SharedValue,
 } from 'react-native-reanimated';
 import { useAppTheme } from '../src/theme/ThemeContext';
@@ -21,7 +22,7 @@ function wavePath(level: number, phase: number, amplitude: number, wavelength: n
   'worklet';
   const surface = HEIGHT * (1 - level);
   let d = `M 0 ${HEIGHT} L 0 ${surface.toFixed(2)}`;
-  for (let x = 0; x <= WIDTH; x += 10) {
+  for (let x = 0; x <= WIDTH; x += 15) {
     const y = surface + Math.sin((x / wavelength) * Math.PI * 2 + phase) * amplitude;
     d += ` L ${x} ${y.toFixed(2)}`;
   }
@@ -46,7 +47,7 @@ function Bubble({ x, radius, offset, level, phase }: {
   return <AnimatedCircle r={radius} fill="#FFFFFF" animatedProps={animatedProps} />;
 }
 
-export default function HydrationLiquid({ fraction }: { fraction: number }) {
+export default function HydrationLiquid({ fraction, active = true }: { fraction: number; active?: boolean }) {
   const { colors } = useAppTheme();
   const reducedMotion = useReducedMotion();
   const safe = Math.max(0, Math.min(1, fraction));
@@ -59,10 +60,18 @@ export default function HydrationLiquid({ fraction }: { fraction: number }) {
   }, [safe, level, reducedMotion]);
 
   useEffect(() => {
-    if (reducedMotion) return;
+    if (reducedMotion || !active) {
+      cancelAnimation(wavePhase);
+      cancelAnimation(bubblePhase);
+      return;
+    }
     wavePhase.value = withRepeat(withTiming(Math.PI * 2, { duration: 4200, easing: Easing.linear }), -1, false);
     bubblePhase.value = withRepeat(withTiming(1, { duration: 5200, easing: Easing.linear }), -1, false);
-  }, [wavePhase, bubblePhase, reducedMotion]);
+    return () => {
+      cancelAnimation(wavePhase);
+      cancelAnimation(bubblePhase);
+    };
+  }, [active, wavePhase, bubblePhase, reducedMotion]);
 
   const backWave = useAnimatedProps(() => ({
     d: wavePath(level.value, wavePhase.value * 0.7 + 1.6, reducedMotion ? 0 : 3.2, 150),
@@ -85,7 +94,6 @@ export default function HydrationLiquid({ fraction }: { fraction: number }) {
         <Bubble x={118} radius={2.4} offset={0.45} level={level} phase={bubblePhase} />
         <Bubble x={176} radius={4} offset={0.7} level={level} phase={bubblePhase} />
         <Bubble x={238} radius={2.8} offset={0.28} level={level} phase={bubblePhase} />
-        <Bubble x={272} radius={2} offset={0.88} level={level} phase={bubblePhase} />
       </Svg>
     </View>
   );

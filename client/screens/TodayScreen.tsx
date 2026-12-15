@@ -1,6 +1,7 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useMemo, useState } from 'react';
-import { Modal, Pressable, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, G } from 'react-native-svg';
@@ -41,16 +42,17 @@ const MEALS: { id: MealType; label: string }[] = [
 ];
 
 function TargetRing({ label, value, fraction, done, color }: { label: string; value: string; fraction: number; done: boolean; color: string }) {
-  const size = 64;
-  const radius = 26;
+  const { width } = useWindowDimensions();
+  const size = width < 350 ? 54 : width < 430 ? 60 : 64;
+  const radius = size / 2 - 6;
   const circumference = 2 * Math.PI * radius;
   const safe = Math.max(0, Math.min(1, fraction));
-  return <View style={{ flex: 1, minWidth: 58, alignItems: 'center', gap: 4 }}>
+  return <View style={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 4 }}>
     <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
       <Svg width={size} height={size} style={{ position: 'absolute' }}>
-        <Circle cx={32} cy={32} r={radius} stroke={C.cardInner} strokeWidth={7} fill="none" />
-        <G transform="rotate(-90 32 32)">
-          <Circle cx={32} cy={32} r={radius} stroke={color} strokeWidth={7} fill="none" strokeLinecap="round"
+        <Circle cx={size / 2} cy={size / 2} r={radius} stroke={C.cardInner} strokeWidth={6} fill="none" />
+        <G transform={'rotate(-90 ' + size / 2 + ' ' + size / 2 + ')'}>
+          <Circle cx={size / 2} cy={size / 2} r={radius} stroke={color} strokeWidth={6} fill="none" strokeLinecap="round"
             strokeDasharray={String(circumference)} strokeDashoffset={circumference * (1 - safe)} />
         </G>
       </Svg>
@@ -60,35 +62,37 @@ function TargetRing({ label, value, fraction, done, color }: { label: string; va
           </View>
         : <Text style={{ color: C.text, fontSize: 12, fontWeight: '900' }}>{Math.round(safe * 100)}%</Text>}
     </View>
-    <Text style={{ color: C.text, fontSize: 11, fontWeight: '800', textAlign: 'center' }}>{label}</Text>
-    <Text style={[s.sub, { fontSize: 10, lineHeight: 13, textAlign: 'center' }]}>{value}</Text>
+    <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: C.text, fontSize: 11, lineHeight: 15, fontWeight: '800', textAlign: 'center', includeFontPadding: true }}>{label}</Text>
+    <Text style={[s.sub, { fontSize: 10, lineHeight: 14, textAlign: 'center' }]}>{value}</Text>
   </View>;
 }
 
 function StepsPremiumCard({ steps, goal, burnKcal, distanceKm, spriteId, onPress }: {
   steps: number | null; goal: number; burnKcal: number | null; distanceKm: number | null; spriteId: string; onPress: () => void;
 }) {
+  const { width } = useWindowDimensions();
+  const compact = width < 380;
   const percent = steps === null ? 0 : Math.min(100, Math.round(steps / Math.max(1, goal) * 100));
   const fill = steps === null || steps <= 0 ? 0 : Math.max(7, Math.min(100, steps / Math.max(1, goal) * 100));
   return <Pressable accessibilityRole="button" accessibilityLabel="Open steps detail" accessibilityValue={{ min: 0, max: 100, now: percent, text: percent + ' percent of steps goal' }}
     onPress={() => { void hapticTabSelect(); onPress(); }}
     style={({ pressed }) => ({ borderRadius: 24, overflow: 'hidden', borderWidth: 2, borderColor: '#8A5A2B', shadowColor: '#5C3A17', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.24, shadowRadius: 16, elevation: 7, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
-    <LinearGradient colors={['#FFF8E6', '#F7E3B8', '#EBCB91']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ padding: 16, gap: 12 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        <View style={{ width: 54, height: 54, borderRadius: 18, overflow: 'hidden', borderWidth: 2, borderColor: '#A97435', backgroundColor: '#FFF3D6', alignItems: 'center', justifyContent: 'center' }}>
-          <PixelAvatar spriteId={spriteId} size={52} pose="walking" bare interactive={false} breathing={false} />
+    <LinearGradient colors={['#FFF8E6', '#F7E3B8', '#EBCB91']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ padding: compact ? 13 : 16, gap: 11 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: compact ? 9 : 12 }}>
+        <View style={{ width: compact ? 46 : 54, height: compact ? 46 : 54, borderRadius: 16, overflow: 'hidden', borderWidth: 2, borderColor: '#A97435', backgroundColor: '#FFF3D6', alignItems: 'center', justifyContent: 'center' }}>
+          <PixelAvatar spriteId={spriteId} size={compact ? 44 : 52} pose="walking" bare interactive={false} breathing={false} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Footprints color="#7A4A1D" size={17} />
-            <Text style={{ color: '#6B4423', fontSize: 11, fontWeight: '900', letterSpacing: 1.4 }}>AAJ KE STEPS</Text>
+            <Text style={{ color: '#6B4423', fontSize: compact ? 10 : 11, lineHeight: 15, fontWeight: '900', letterSpacing: compact ? 0.9 : 1.4, includeFontPadding: true }}>AAJ KE STEPS</Text>
           </View>
-          <Text numberOfLines={1} style={{ color: '#2E1D10', fontSize: 27, lineHeight: 32, fontWeight: '900', letterSpacing: -0.7 }}>
-            {steps === null ? 'Steps' : steps.toLocaleString()}<Text style={{ color: '#7A5A38', fontSize: 13, fontWeight: '800' }}>  / {goal.toLocaleString()} goal</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.12} style={{ color: '#2E1D10', fontSize: compact ? 23 : 27, lineHeight: compact ? 29 : 32, includeFontPadding: true, fontWeight: '900', letterSpacing: -0.7 }}>
+            {steps === null ? 'Steps' : steps.toLocaleString()}<Text style={{ color: '#7A5A38', fontSize: compact ? 11.5 : 13, fontWeight: '800' }}> / {goal.toLocaleString()} goal</Text>
           </Text>
         </View>
-        <View style={{ minWidth: 58, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 16, backgroundColor: '#6C4424', borderWidth: 1.5, borderColor: '#4A2E18', alignItems: 'center' }}>
-          <Text style={{ color: '#FFF3D6', fontSize: 19, lineHeight: 22, fontWeight: '900' }}>{percent}%</Text>
+        <View style={{ minWidth: compact ? 50 : 58, paddingHorizontal: compact ? 7 : 10, paddingVertical: 7, borderRadius: 16, backgroundColor: '#6C4424', borderWidth: 1.5, borderColor: '#4A2E18', alignItems: 'center' }}>
+          <Text style={{ color: '#FFF3D6', fontSize: compact ? 17 : 19, lineHeight: 21, includeFontPadding: true, fontWeight: '900' }}>{percent}%</Text>
           <Text style={{ color: '#F2D7A0', fontSize: 9, fontWeight: '900', letterSpacing: 1 }}>GOAL</Text>
         </View>
       </View>
@@ -109,7 +113,7 @@ function StepsPremiumCard({ steps, goal, burnKcal, distanceKm, spriteId, onPress
           ['Burn', burnKcal === null ? '—' : Math.round(burnKcal).toLocaleString() + ' kcal', 0.88],
           ['Distance', distanceKm === null ? '—' : distanceKm.toFixed(1) + ' km', 0.98],
           ['Bache', steps === null ? '—' : Math.max(0, goal - steps).toLocaleString() + ' steps', 1.3],
-        ] as [string, string, number][]).map(([label, value, flex]) => <View key={label} style={{ flex, minWidth: 0, borderRadius: 14, paddingHorizontal: 8, paddingVertical: 8, backgroundColor: 'rgba(255,248,230,0.72)', borderWidth: 1, borderColor: 'rgba(138,90,43,0.38)' }}>
+        ] as [string, string, number][]).map(([label, value, flex]) => <View key={label} style={{ flex, minWidth: 0, borderRadius: 14, paddingHorizontal: compact ? 6 : 8, paddingVertical: 8, backgroundColor: 'rgba(255,248,230,0.72)', borderWidth: 1, borderColor: 'rgba(138,90,43,0.38)' }}>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: '#8A6A45', fontSize: 9.5, fontWeight: '900', letterSpacing: 0.8 }}>{label.toUpperCase()}</Text>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ color: '#2E1D10', fontSize: 13.5, fontWeight: '900', marginTop: 2 }}>{value}</Text>
         </View>)}
@@ -132,6 +136,9 @@ export default function TodayScreen() {
   const [routineInput, setRoutineInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const compact = width < 380;
   const { spriteId: avatarId } = useUserPixelSprite(owner ?? n.profile.displayName, n.profile.avatarId);
 
   useFocusEffect(useCallback(() => {
@@ -194,7 +201,7 @@ export default function TodayScreen() {
   return <>
     <Page>
       <View style={{ gap: 3 }}>
-        <Text numberOfLines={2} style={{ color: C.text, fontSize: 23, lineHeight: 28, fontWeight: '900', letterSpacing: -0.5 }}>{greeting}</Text>
+        <Text numberOfLines={2} style={{ color: C.text, fontSize: width < 350 ? 21 : 23, lineHeight: width < 350 ? 27 : 29, includeFontPadding: true, fontWeight: '900', letterSpacing: -0.5 }}>{greeting}</Text>
         {!!cuteNightLine && <Text numberOfLines={2} style={[s.sub, { fontSize: 12.5, lineHeight: 17 }]}>{cuteNightLine}</Text>}
       </View>
       <FestivalHomeDecoration />
@@ -204,10 +211,13 @@ export default function TodayScreen() {
       <Card style={{ alignItems: 'center', gap: 10 }}>
         <Text style={[s.eyebrow, { alignSelf: 'flex-start' }]}>TODAY CALORIES</Text>
         <CalorieRing consumed={total.calories} goal={goal.calories} dateKey={today} />
-        <View style={[s.row, { width: '100%', flexWrap: 'wrap' }]}>
-          <Text style={s.sub}>Eaten <Text style={{ color: C.text, fontWeight: '900' }}>{Math.round(total.calories).toLocaleString()} kcal</Text></Text>
-          <Text style={s.sub}>Target <Text style={{ color: C.text, fontWeight: '900' }}>{goal.calories.toLocaleString()} kcal</Text></Text>
-          <Text style={s.sub}>{left >= 0 ? 'Left ' : 'Over '}<Text style={{ color: left >= 0 ? C.green : C.danger, fontWeight: '900' }}>{Math.abs(left).toLocaleString()} kcal</Text></Text>
+        <View style={{ width: '100%', flexDirection: 'row', gap: 8 }}>
+          {([['Eaten', Math.round(total.calories).toLocaleString() + ' kcal', C.text], ['Target', goal.calories.toLocaleString() + ' kcal', C.text], [left >= 0 ? 'Left' : 'Over', Math.abs(left).toLocaleString() + ' kcal', left >= 0 ? C.green : C.danger]] as const).map(([label, value, color]) => (
+            <View key={label} style={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 2, paddingVertical: 8, paddingHorizontal: 4, borderRadius: 13, backgroundColor: C.cardInner }}>
+              <Text numberOfLines={1} style={[s.sub, { fontSize: 11, lineHeight: 15 }]}>{label}</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={{ color, fontSize: 13, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{value}</Text>
+            </View>
+          ))}
         </View>
       </Card>
 
@@ -218,7 +228,7 @@ export default function TodayScreen() {
           <Text style={s.label}>Today score</Text>
           <Sparkles color={C.yellow} size={19} />
         </View>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
+        <View style={{ flexDirection: 'row', gap: 6 }}>
           <ScoreRing label="Nutrition" score={scores.nutrition} color={C.green} note={entries.length ? 'Food quality and targets' : 'Log food to start'} />
           <ScoreRing label="Activity" score={scores.activity} color={C.blue} note={steps === null ? 'Connect health for steps' : 'Real steps today'} />
           <ScoreRing label="Recovery" score={scores.recovery} color={C.yellow} note={sleepHours === null ? 'Water so far. Sleep not logged' : 'Sleep and water'} />
@@ -232,7 +242,7 @@ export default function TodayScreen() {
             <Text style={{ color: '#4A2E18', fontSize: 12, fontWeight: '900' }}>{doneCount} / 4 done</Text>
           </View>
         </View>
-        <View style={{ flexDirection: 'row', gap: 4 }}>
+        <View style={{ flexDirection: 'row', gap: 2 }}>
           {targets.map(target => <TargetRing key={target.label} {...target} />)}
         </View>
       </Card>
@@ -242,12 +252,12 @@ export default function TodayScreen() {
         activityNote={steps === null ? 'Steps not connected yet' : steps.toLocaleString() + ' steps today'} />
 
       <Card>
-        <View style={[s.row, { alignItems: 'flex-end' }]}>
+        <View style={[s.row, { alignItems: 'flex-end', flexWrap: 'wrap' }]}>
           <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
             <Text style={s.label}>Fat Loss Zone</Text>
             <Text style={s.sub}>{Math.round(total.calories).toLocaleString()} eaten of {goal.calories.toLocaleString()} kcal target</Text>
           </View>
-          <Text style={{ color: left >= 0 ? C.green : C.danger, fontSize: 28, fontWeight: '900' }}>{Math.abs(left).toLocaleString()}<Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}> {left >= 0 ? 'left' : 'over'}</Text></Text>
+          <Text style={{ color: left >= 0 ? C.green : C.danger, fontSize: compact ? 24 : 28, lineHeight: 31, fontWeight: '900', includeFontPadding: true }}>{Math.abs(left).toLocaleString()}<Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}> {left >= 0 ? 'left' : 'over'}</Text></Text>
         </View>
         <View style={{ height: 18, borderRadius: 999, backgroundColor: C.cardInner, overflow: 'hidden' }}>
           <View style={{ position: 'absolute', left: (goal.calories * 0.85 / zoneMax * 100 + '%') as `${number}%`, width: (goal.calories * 0.15 / zoneMax * 100 + '%') as `${number}%`, top: 0, bottom: 0, backgroundColor: C.green + '55' }} />
@@ -286,12 +296,12 @@ export default function TodayScreen() {
 
       <Card>
         <Pressable accessibilityRole="button" accessibilityLabel="Toggle minimum burn details" accessibilityState={{ expanded: burnOpen }}
-          onPress={() => { void hapticStrongSelection(); setBurnOpen(v => !v); }} style={[s.row, { paddingRight: 76 }]}>
+          onPress={() => { void hapticStrongSelection(); setBurnOpen(v => !v); }} style={[s.row, { flexWrap: 'wrap' }]}>
           <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
             <Text style={s.label}>Min burn today</Text>
             <Text style={s.sub}>Grows with real steps and food eaten.</Text>
           </View>
-          <Text style={{ color: C.coral, fontSize: 24, fontWeight: '900' }}>{burn ? burn.total.toLocaleString() : '—'}<Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}> kcal</Text></Text>
+          <Text style={{ color: C.coral, fontSize: compact ? 21 : 24, lineHeight: 28, fontWeight: '900', includeFontPadding: true }}>{burn ? burn.total.toLocaleString() : '—'}<Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}> kcal</Text></Text>
           {burnOpen ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
         </Pressable>
         {burnOpen && (burn ? <View style={{ gap: 10 }}>
@@ -327,9 +337,9 @@ export default function TodayScreen() {
           <Text style={{ color: C.muted, fontSize: 14, fontWeight: '700' }}> / {sleepGoal} hours</Text>
         </Text>
         <Progress value={sleepHours === null ? 0 : sleepHours / Math.max(1, sleepGoal)} color={C.blue} />
-        <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+        <View style={{ flexDirection: compact ? 'column' : 'row', gap: 10, alignItems: compact ? 'stretch' : 'center' }}>
           <TextInput accessibilityLabel="Sleep hours" placeholder="Hours slept" placeholderTextColor={C.muted} keyboardType="decimal-pad"
-            value={sleepInput} onChangeText={setSleepInput} style={[s.input, { flex: 1, backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
+            value={sleepInput} onChangeText={setSleepInput} style={[s.input, { flex: compact ? undefined : 1, minWidth: 0, backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
           <Button title="Save sleep" disabled={busy || !sleepInput.trim()} onPress={() => void act(async () => {
             const hours = Number(sleepInput);
             if (!Number.isFinite(hours) || hours <= 0 || hours > 16) throw new Error('Enter sleep hours between 0 and 16.');
@@ -360,9 +370,9 @@ export default function TodayScreen() {
             <Text style={{ color: done ? '#1F6B43' : C.muted, fontSize: 12, fontWeight: '900' }}>{done ? 'Done' : 'Tap when done'}</Text>
           </Pressable>;
         }) : <Text style={s.sub}>No routines yet. Add a small one like morning walk or protein first.</Text>}
-        <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+        <View style={{ flexDirection: compact ? 'column' : 'row', gap: 10, alignItems: compact ? 'stretch' : 'center' }}>
           <TextInput accessibilityLabel="New routine name" placeholder="New routine" placeholderTextColor={C.muted}
-            value={routineInput} onChangeText={setRoutineInput} style={[s.input, { flex: 1, backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
+            value={routineInput} onChangeText={setRoutineInput} style={[s.input, { flex: compact ? undefined : 1, minWidth: 0, backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
           <Button title="Add routine" disabled={busy || !routineInput.trim()} onPress={() => void act(async () => {
             await n.addRoutine(routineInput.trim());
             setRoutineInput('');
@@ -375,7 +385,7 @@ export default function TodayScreen() {
       <View style={{ flexDirection: 'row', gap: 12 }}>
         {([['resources', 'Resources', BookOpen, C.blue], ['rewards', 'Rewards', Gift, C.yellow]] as const).map(([id, label, Icon, color]) => <Pressable key={id}
           accessibilityRole="button" accessibilityLabel={'Open ' + label} onPress={() => { void hapticTabSelect(); setSheet(id); }}
-          style={{ flex: 1, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 20, padding: 18, gap: 9 }}>
+          style={{ flex: 1, minWidth: 0, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 20, padding: compact ? 14 : 18, gap: 8 }}>
           <Icon color={color} size={23} />
           <Text style={{ color: C.text, fontSize: 16, fontWeight: '900' }}>{label}</Text>
           <Text style={[s.sub, { fontSize: 12 }]}>{id === 'resources' ? 'Simple honest tips' : 'Streak and freezes'}</Text>
@@ -399,7 +409,7 @@ export default function TodayScreen() {
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {MEALS.map(meal => {
               const foods = entries.filter(e => e.meal === meal.id);
-              return <View key={meal.id} style={{ flexGrow: 1, flexBasis: '46%', backgroundColor: C.cardInner, borderRadius: 14, padding: 12, gap: 2 }}>
+              return <View key={meal.id} style={{ flexGrow: 1, flexBasis: '46%', minWidth: 0, backgroundColor: C.cardInner, borderRadius: 14, padding: 12, gap: 2 }}>
                 <Text style={{ color: C.text, fontSize: 13, fontWeight: '800' }}>{meal.label}</Text>
                 <Text style={[s.sub, { fontSize: 12 }]}>{foods.length ? Math.round(sumMacros(foods).calories).toLocaleString() + ' kcal · ' + foods.length + ' foods' : 'Not logged yet'}</Text>
               </View>;
@@ -409,13 +419,13 @@ export default function TodayScreen() {
         </Card>
       </Pressable>
 
-      <View style={{ height: 96 }} />
+      <View style={{ height: 18 }} />
     </Page>
     <FloatingAdd />
     <StepsDetailModal visible={stepsOpen} onClose={() => setStepsOpen(false)} owner={owner} stepsGoal={stepsGoal} />
     <Modal visible={sheet !== null} transparent animationType="slide" onRequestClose={() => setSheet(null)}>
       <Pressable accessibilityLabel="Close sheet" onPress={() => setSheet(null)} style={{ flex: 1, backgroundColor: '#0009', justifyContent: 'flex-end' }}>
-        <Pressable onPress={() => undefined} style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 2, borderColor: '#8A5A2B', padding: 24, paddingBottom: 36, gap: 14 }}>
+        <Pressable onPress={() => undefined} style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 2, borderColor: '#8A5A2B', maxHeight: '90%', paddingHorizontal: compact ? 16 : 24, paddingTop: 20, paddingBottom: Math.max(24, insets.bottom + 16), gap: 14 }}>
           {sheet === 'resources' ? <>
             <Text style={{ color: C.text, fontSize: 22, fontWeight: '900' }}>Resources</Text>
             {[

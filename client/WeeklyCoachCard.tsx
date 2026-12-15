@@ -44,7 +44,7 @@ export default function WeeklyCoachCard() {
     try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Please try again.'); } finally { setBusy(false); }
   };
 
-  return <Card style={{ padding: 18, gap: 12 }}>
+  return <Card style={{ gap: 12 }}>
     <View style={s.row}>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Text style={s.eyebrow}>YOUR COACH</Text>
@@ -65,15 +65,15 @@ export default function WeeklyCoachCard() {
           : 'Yesterday has no food logged yet. Backfill it in Nutrition if you ate.'}
     </Text>
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-      {yesterdayLogged && <Button title={yesterdayComplete ? 'Mark yesterday incomplete' : 'Confirm yesterday complete'} secondary disabled={busy}
+      {yesterdayLogged && <Button style={{ flex: 1, minWidth: 0 }} title={yesterdayComplete ? 'Mark yesterday incomplete' : 'Confirm yesterday complete'} secondary disabled={busy}
         onPress={() => void act(() => n.setDayComplete(yesterday, !yesterdayComplete))} />}
-      {parseLocalDate(today).getDay() === 0 && !checkin && <Button title="Sunday check-in" disabled={busy || !result.ready}
+      {parseLocalDate(today).getDay() === 0 && !checkin && <Button style={{ flex: 1, minWidth: 0 }} title="Sunday check-in" disabled={busy || !result.ready}
         onPress={() => void act(async () => { await n.runWeeklyCoach(); })} />}
-      {!!checkin && <Button title="Review weekly check-in" secondary onPress={() => setVisible(true)} />}
+      {!!checkin && <Button style={{ flex: 1, minWidth: 0 }} title="Review weekly check-in" secondary onPress={() => setVisible(true)} />}
     </View>
     {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
     <Modal visible={visible} transparent animationType="fade" onRequestClose={() => void acknowledge()}>
-      <View style={{ flex: 1, justifyContent: 'center', padding: 24, backgroundColor: '#000A' }}>
+      <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 28, backgroundColor: '#000A' }}>
         <Card>
           <Text style={s.label}>{checkin?.status === 'adjusted' ? 'Your targets have been updated' : 'Keep your targets steady'}</Text>
           <Text style={s.sub}>{checkin?.explanation}</Text>

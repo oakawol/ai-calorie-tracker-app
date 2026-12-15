@@ -37,10 +37,10 @@ function sharedStyles(): SharedStyles {
   if (cachedPalette === colors && cachedStyles) return cachedStyles;
   cachedPalette = colors;
   cachedStyles = {
-    page: { padding: 32, paddingTop: 34, gap: 24, paddingBottom: 340, width: '100%', maxWidth: '100%' },
+    page: { padding: 32, paddingTop: 28, gap: 20, paddingBottom: 148, width: '100%', maxWidth: '100%' },
     eyebrow: { fontSize: 10, lineHeight: 16, fontWeight: '700', letterSpacing: 2, color: colors.muted, includeFontPadding: true },
     title: { fontSize: 34, lineHeight: 43, fontWeight: '700', letterSpacing: -1.3, color: colors.text, includeFontPadding: true },
-    sub: { color: colors.muted, fontSize: 13, lineHeight: 21, flexShrink: 1 },
+    sub: { color: colors.muted, fontSize: 13, lineHeight: 21, flexShrink: 1, minWidth: 0, includeFontPadding: true },
     card: {
       backgroundColor: colors.card,
       borderWidth: 1,
@@ -56,9 +56,9 @@ function sharedStyles(): SharedStyles {
     },
     row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
     label: { fontSize: 16, lineHeight: 23, fontWeight: '600', color: colors.text, includeFontPadding: true },
-    input: { backgroundColor: colors.cardInner, color: colors.text, borderWidth: 1, borderColor: colors.line, borderRadius: 12, padding: 14, fontSize: 14 },
-    button: { backgroundColor: colors.coral, borderRadius: 12, paddingVertical: 13, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-    buttonText: { color: colors.onAccent, fontWeight: '700', fontSize: 13 },
+    input: { backgroundColor: colors.cardInner, color: colors.text, borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, minHeight: 48, fontSize: 15, lineHeight: 21, includeFontPadding: true },
+    button: { backgroundColor: colors.coral, borderRadius: 14, minHeight: 50, paddingVertical: 12, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minWidth: 0, flexShrink: 1 },
+    buttonText: { color: colors.onAccent, fontWeight: '800', fontSize: 14, lineHeight: 20, includeFontPadding: true },
     pill: { paddingHorizontal: 13, paddingVertical: 9, borderRadius: 10, backgroundColor: colors.cardInner },
     pillText: { color: colors.muted, fontSize: 12, fontWeight: '600' },
     error: { color: colors.danger, fontSize: 13, lineHeight: 20 },
@@ -84,9 +84,9 @@ export function Page({ children, onScrollActivity, footer }: { children: React.R
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <ScrollView
         style={{ backgroundColor: colors.bg }}
-        contentContainerStyle={[s.page, width < 700 && { padding: 18, paddingTop: 25, paddingBottom: footer ? 400 : 340 }]}
+        contentContainerStyle={[s.page, width < 700 && { paddingHorizontal: width < 350 ? 14 : width < 400 ? 16 : 18, paddingTop: 16, gap: width < 350 ? 14 : 16, paddingBottom: footer ? 176 : 132 }]}
         onScroll={onScroll}
-        scrollEventThrottle={16}
+        scrollEventThrottle={8}
         bounces
         alwaysBounceVertical
       >
@@ -99,11 +99,12 @@ export function Page({ children, onScrollActivity, footer }: { children: React.R
 
 export function Card({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
   const { colors, mode } = useAppTheme();
+  const { width } = useWindowDimensions();
   return (
     <View
       style={[
         s.card,
-        { width: '100%', maxWidth: '100%', alignSelf: 'stretch', overflow: 'hidden',
+        { width: '100%', maxWidth: '100%', minWidth: 0, alignSelf: 'stretch', overflow: 'hidden', padding: width < 350 ? 15 : width < 430 ? 17 : 24, gap: width < 350 ? 12 : width < 430 ? 14 : 16,
           backgroundColor: colors.card,
           borderColor: colors.line,
           borderWidth: mode === 'stardew_dark' || mode === 'matcha_forest' ? 2 : mode === 'light' ? 1.5 : 1,
@@ -117,7 +118,7 @@ export function Card({ children, style }: { children: React.ReactNode; style?: V
   );
 }
 
-export function Button({ title, onPress, secondary = false, disabled = false }: { title: string; onPress: () => void; secondary?: boolean; disabled?: boolean }) {
+export function Button({ title, onPress, secondary = false, disabled = false, style }: { title: string; onPress: () => void; secondary?: boolean; disabled?: boolean; style?: ViewStyle }) {
   const { colors } = useAppTheme();
   return (
     <Pressable
@@ -129,6 +130,7 @@ export function Button({ title, onPress, secondary = false, disabled = false }: 
         s.button,
         { backgroundColor: secondary ? colors.cardInner : colors.coral },
         disabled && { opacity: 0.5 },
+        style,
       ]}
     >
       <Text style={[s.buttonText, { color: secondary ? colors.text : colors.onAccent, textAlign: 'center', flexShrink: 1 }]}>{title}</Text>
@@ -138,14 +140,16 @@ export function Button({ title, onPress, secondary = false, disabled = false }: 
 
 export function Heading({ eyebrow, title, subtitle, action }: { eyebrow: string; title: string; subtitle: string; action?: React.ReactNode }) {
   const { colors } = useAppTheme();
+  const { width } = useWindowDimensions();
+  const compact = width < 430;
   return (
-    <View style={[s.row, { alignItems: 'flex-start', flexWrap: 'wrap' }]}>
-      <View style={{ gap: 8, flex: 1, minWidth: 0 }}>
-        <Text style={[s.eyebrow, { color: colors.muted }]}>{eyebrow}</Text>
-        <Text style={[s.title, { color: colors.text }]}>{title}</Text>
-        <Text style={[s.sub, { color: colors.muted }]}>{subtitle}</Text>
+    <View style={{ flexDirection: compact ? 'column' : 'row', alignItems: compact ? 'stretch' : 'flex-start', gap: compact ? 12 : 16 }}>
+      <View style={{ gap: 7, flex: 1, minWidth: 0 }}>
+        <Text maxFontSizeMultiplier={1.2} style={[s.eyebrow, { color: colors.muted }]}>{eyebrow}</Text>
+        <Text maxFontSizeMultiplier={1.18} style={[s.title, { color: colors.text, fontSize: width < 350 ? 27 : width < 430 ? 30 : 34, lineHeight: width < 350 ? 35 : width < 430 ? 38 : 43 }]}>{title}</Text>
+        <Text maxFontSizeMultiplier={1.3} style={[s.sub, { color: colors.muted, fontSize: 13.5, lineHeight: 21 }]}>{subtitle}</Text>
       </View>
-      {action}
+      {!!action && <View style={{ alignSelf: compact ? 'flex-start' : 'auto', maxWidth: '100%', minWidth: 0 }}>{action}</View>}
     </View>
   );
 }
@@ -153,7 +157,7 @@ export function Heading({ eyebrow, title, subtitle, action }: { eyebrow: string;
 export function Field({ label, value, onChange, keyboard = false, onFocus, onBlur }: { label: string; value: string; onChange: (v: string) => void; keyboard?: boolean; onFocus?: () => void; onBlur?: () => void }) {
   const { colors } = useAppTheme();
   return (
-    <View style={{ gap: 8, flexGrow: 1, flexBasis: '44%', minWidth: 140 }}>
+    <View style={{ gap: 7, flexGrow: 1, flexBasis: '47%', minWidth: 0 }}>
       <Text style={[s.sub, { fontSize: 12, color: colors.muted }]}>{label}</Text>
       <TextInput
         accessibilityLabel={label}
@@ -162,7 +166,7 @@ export function Field({ label, value, onChange, keyboard = false, onFocus, onBlu
         onFocus={onFocus}
         onBlur={onBlur}
         keyboardType={keyboard ? 'decimal-pad' : 'default'}
-        style={[s.input, { backgroundColor: colors.cardInner, color: colors.text, borderColor: colors.line }]}
+        style={[s.input, { backgroundColor: colors.cardInner, color: colors.text, borderColor: colors.line, minWidth: 0 }]}
         placeholderTextColor={colors.muted}
       />
     </View>

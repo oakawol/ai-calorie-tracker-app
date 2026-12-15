@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Modal, Pressable, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, usePathname } from 'expo-router';
 import { Camera, Check, Mic, Plus, ScanBarcode, Search, X } from 'lucide-react-native';
@@ -20,6 +20,8 @@ export default function FloatingAdd() {
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
   const n = useNutrition();
+  const { width } = useWindowDimensions();
+  const compact = width < 380;
   const go = (mode: string) => {
     void hapticTabSelect();
     setOpen(false);
@@ -29,12 +31,12 @@ export default function FloatingAdd() {
   return <>
     <Pressable accessibilityRole="button" accessibilityLabel="Add food" accessibilityState={{ expanded: open }}
       onPress={() => { void hapticButtonPress(); setOpen(true); }}
-      style={{ position: 'absolute', right: 18, bottom: Math.max(104, insets.bottom + 92), zIndex: 90, width: 62, height: 62, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.coral, borderWidth: 2.5, borderColor: '#8A5A2B', shadowColor: '#000', shadowOffset: { width: 0, height: 7 }, shadowOpacity: 0.32, shadowRadius: 12, elevation: 24 }}>
+      style={{ position: 'absolute', right: compact ? 14 : 18, bottom: Math.max(96, insets.bottom + 86), zIndex: 90, width: compact ? 58 : 62, height: compact ? 58 : 62, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.coral, borderWidth: 2.5, borderColor: '#8A5A2B', shadowColor: '#000', shadowOffset: { width: 0, height: 7 }, shadowOpacity: 0.32, shadowRadius: 12, elevation: 24 }}>
       <Plus color={C.onAccent} size={30} strokeWidth={2.8} />
     </Pressable>
     <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
       <Pressable accessibilityLabel="Close add food sheet" onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: '#0009', justifyContent: 'flex-end' }}>
-        <Pressable onPress={() => undefined} style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 2, borderColor: '#8A5A2B', padding: 22, paddingBottom: Math.max(26, insets.bottom + 14), gap: 16 }}>
+        <Pressable onPress={() => undefined} style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 2, borderColor: '#8A5A2B', maxHeight: '92%', padding: compact ? 16 : 22, paddingBottom: Math.max(22, insets.bottom + 14), gap: 14 }}>
           <View style={s.row}>
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
               <Text style={s.eyebrow}>ADD FOOD</Text>
@@ -50,7 +52,7 @@ export default function FloatingAdd() {
             {ACTIONS.map(action => {
               const Icon = action.icon;
               return <Pressable key={action.mode} accessibilityRole="button" accessibilityLabel={'Add food by ' + action.label} onPress={() => go(action.mode)}
-                style={{ flexGrow: 1, flexBasis: '46%', minHeight: 128, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2, borderRadius: 20, padding: 16, gap: 9, shadowColor: '#000', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}>
+                style={{ flexGrow: 1, flexBasis: '46%', minWidth: 0, minHeight: compact ? 116 : 128, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2, borderRadius: 20, padding: compact ? 13 : 16, gap: 8, shadowColor: '#000', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                   <View style={{ width: 46, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#8A5A2B' }}>
                     <Icon color="#FFF1CF" size={24} />

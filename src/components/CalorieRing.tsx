@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { PanResponder, Platform, Text, View, type GestureResponderEvent } from 'react-native';
+import { PanResponder, Platform, Text, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
 import Svg, { Circle, G } from 'react-native-svg';
 import Animated, { useAnimatedProps, useSharedValue, withTiming } from 'react-native-reanimated';
 import { Flame } from 'lucide-react-native';
@@ -15,6 +15,9 @@ interface CalorieRingProps { consumed: number; goal: number; dateKey: string }
 /** Scrubbing explores the calorie budget; it never changes logged meals or targets. */
 export default function CalorieRing({consumed, goal, dateKey}: CalorieRingProps) {
   const { colors } = useAppTheme();
+  const { width } = useWindowDimensions();
+  const displaySize = width < 350 ? 214 : width < 430 ? 232 : SIZE;
+  const scale = displaySize / SIZE;
   const safeGoal = Number.isFinite(goal) && goal > 0 ? goal : 0;
   const safeConsumed = Number.isFinite(consumed) && consumed >= 0 ? consumed : 0;
   const ratio = safeGoal ? clamp(safeConsumed / safeGoal) : 0;
@@ -23,6 +26,7 @@ export default function CalorieRing({consumed, goal, dateKey}: CalorieRingProps)
   const [preview, setPreview] = useState<number | null>(null);
   const [interacting, setInteracting] = useState(false);
   const latest = useRef({ratio, safeGoal}); latest.current = {ratio, safeGoal};
+  const scaleRef = useRef(scale); scaleRef.current = scale;
   const origin = useRef({x: 0, y: 0});
   const previous = useRef(ratio);
   const lastTick = useRef(-1);
@@ -54,10 +58,10 @@ export default function CalorieRing({consumed, goal, dateKey}: CalorieRingProps)
   const exploreRef = useRef(explore); exploreRef.current = explore;
   const finish = () => {setInteracting(false); setPreview(null); animateRef.current(latest.current.ratio);};
   const finishRef = useRef(finish); finishRef.current = finish;
-  const angleAt = (x: number, y: number) => ((Math.atan2(y - CENTER, x - CENTER) + Math.PI / 2 + Math.PI * 2) % (Math.PI * 2)) / (Math.PI * 2);
+  const angleAt = (x: number, y: number) => ((Math.atan2(y / scaleRef.current - CENTER, x / scaleRef.current - CENTER) + Math.PI / 2 + Math.PI * 2) % (Math.PI * 2)) / (Math.PI * 2);
   const inRing = (event: GestureResponderEvent) => {
     const {locationX: x, locationY: y} = event.nativeEvent;
-    const distance = Math.hypot(x - CENTER, y - CENTER);
+    const distance = Math.hypot(x / scaleRef.current - CENTER, y / scaleRef.current - CENTER);
     return latest.current.safeGoal > 0 && distance >= 82 && distance <= 125;
   };
   const pan = useMemo(() => PanResponder.create({
@@ -97,8 +101,8 @@ export default function CalorieRing({consumed, goal, dateKey}: CalorieRingProps)
       if (event.key === 'Escape') {event.preventDefault(); finish();}
     },
   } : {};
-  return <View focusable tabIndex={0} {...webKeyboard} accessibilityRole="adjustable" accessibilityLabel="Calorie budget ring" accessibilityHint="Drag around the ring to explore your budget. Adjust up or down to explore in five percent steps." accessibilityValue={{min: 0, max: 100, now: percent, text: percent + ' percent of calorie goal'}} accessibilityActions={[{name: 'increment', label: 'Explore more calories'}, {name: 'decrement', label: 'Explore fewer calories'}]} onAccessibilityAction={event => {if (event.nativeEvent.actionName === 'increment') accessibleStep(1); if (event.nativeEvent.actionName === 'decrement') accessibleStep(-1);}} {...pan.panHandlers} style={{width: SIZE, height: SIZE, alignSelf: 'center', justifyContent: 'center', alignItems: 'center'}}>
-    <Svg pointerEvents="none" width={SIZE} height={SIZE} style={{position: 'absolute'}}><Circle cx={CENTER} cy={CENTER} r={RADIUS} stroke={colors.cardInner} strokeWidth={13} fill="none"/><G transform="rotate(-90 125 125)">{Platform.OS === 'web' ? <WebCircle cx={CENTER} cy={CENTER} r={RADIUS} stroke={colors.coral} strokeWidth={13} fill="none" strokeDasharray={String(CIRCUMFERENCE)} strokeDashoffset={CIRCUMFERENCE * (1 - webProgress)} strokeLinecap="round" style={{transition: interacting || preview !== null ? 'none' : 'stroke-dashoffset 1000ms ease-out'}}/> : <AnimatedCircle cx={CENTER} cy={CENTER} r={RADIUS} stroke={colors.coral} strokeWidth={13} fill="none" strokeDasharray={String(CIRCUMFERENCE)} strokeLinecap="round" animatedProps={animatedProps}/>}</G></Svg>
-    <View pointerEvents="none" style={{alignItems: 'center'}}><Flame color={colors.coral} size={23}/><Text style={{color: colors.text, fontSize: 53, fontWeight: '700', letterSpacing: -2, marginTop: 8}}>{preview === null ? Math.round(Math.abs(remaining)).toLocaleString() : Math.round(preview * safeGoal).toLocaleString()}</Text><Text style={{color: colors.muted, fontSize: 13, lineHeight: 21}}>{preview === null ? remaining < 0 ? 'over your goal' : 'kcal remaining' : 'kcal · ' + percent + '% of goal'}</Text><View style={{marginTop: 13, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6, backgroundColor: `${colors.coral}22`}}><Text style={{color: colors.coral, fontSize: 10, fontWeight: '700'}}>{preview !== null ? 'EXPLORING YOUR BUDGET' : ratio >= 1 ? 'DAILY GOAL REACHED' : 'YOU’VE GOT THIS'}</Text></View></View>
+  return <View focusable tabIndex={0} {...webKeyboard} accessibilityRole="adjustable" accessibilityLabel="Calorie budget ring" accessibilityHint="Drag around the ring to explore your budget. Adjust up or down to explore in five percent steps." accessibilityValue={{min: 0, max: 100, now: percent, text: percent + ' percent of calorie goal'}} accessibilityActions={[{name: 'increment', label: 'Explore more calories'}, {name: 'decrement', label: 'Explore fewer calories'}]} onAccessibilityAction={event => {if (event.nativeEvent.actionName === 'increment') accessibleStep(1); if (event.nativeEvent.actionName === 'decrement') accessibleStep(-1);}} {...pan.panHandlers} style={{width: displaySize, height: displaySize, alignSelf: 'center', justifyContent: 'center', alignItems: 'center'}}>
+    <Svg pointerEvents="none" width={displaySize} height={displaySize} viewBox={`0 0 ${SIZE} ${SIZE}`} style={{position: 'absolute'}}><Circle cx={CENTER} cy={CENTER} r={RADIUS} stroke={colors.cardInner} strokeWidth={13} fill="none"/><G transform="rotate(-90 125 125)">{Platform.OS === 'web' ? <WebCircle cx={CENTER} cy={CENTER} r={RADIUS} stroke={colors.coral} strokeWidth={13} fill="none" strokeDasharray={String(CIRCUMFERENCE)} strokeDashoffset={CIRCUMFERENCE * (1 - webProgress)} strokeLinecap="round" style={{transition: interacting || preview !== null ? 'none' : 'stroke-dashoffset 1000ms ease-out'}}/> : <AnimatedCircle cx={CENTER} cy={CENTER} r={RADIUS} stroke={colors.coral} strokeWidth={13} fill="none" strokeDasharray={String(CIRCUMFERENCE)} strokeLinecap="round" animatedProps={animatedProps}/>}</G></Svg>
+    <View pointerEvents="none" style={{alignItems: 'center'}}><Flame color={colors.coral} size={23}/><Text style={{color: colors.text, fontSize: width < 350 ? 44 : 53, lineHeight: width < 350 ? 54 : 64, includeFontPadding: true, fontWeight: '700', letterSpacing: -2, marginTop: 4}}>{preview === null ? Math.round(Math.abs(remaining)).toLocaleString() : Math.round(preview * safeGoal).toLocaleString()}</Text><Text style={{color: colors.muted, fontSize: 13, lineHeight: 21}}>{preview === null ? remaining < 0 ? 'over your goal' : 'kcal remaining' : 'kcal · ' + percent + '% of goal'}</Text><View style={{marginTop: 13, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6, backgroundColor: `${colors.coral}22`}}><Text style={{color: colors.coral, fontSize: 10, fontWeight: '700'}}>{preview !== null ? 'EXPLORING YOUR BUDGET' : ratio >= 1 ? 'DAILY GOAL REACHED' : 'YOU’VE GOT THIS'}</Text></View></View>
   </View>;
 }

@@ -1,6 +1,7 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Image, Modal, Pressable, Text, View } from 'react-native';
+import { Image, Modal, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { preparePhotoBase64 } from '../../src/services/preparePhoto';
@@ -18,6 +19,10 @@ import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
 export default function ProgressScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutrition();
+  const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const compact = width < 430;
+  const photoTile = Math.max(72, Math.floor((Math.min(width, 700) - (width < 350 ? 28 : 36) - (width < 350 ? 30 : 34) - 20) / 3));
   const today = localDate();
   const [range, setRange] = useState(30);
   const [open, setOpen] = useState(false);
@@ -114,21 +119,21 @@ export default function ProgressScreen() {
           ['Current weight', current.toFixed(1), 'kg'],
           ['Your goal', String(n.profile.targetWeight), 'kg'],
           ['Days nourished', String(week.loggedDays), 'this week'],
-        ].map(([label, value, unit]) => (
-          <Card key={label} style={{ flexGrow: 1, flexBasis: '30%', minWidth: 0, padding: 16, gap: 6 }}>
+        ].map(([label, value, unit], index) => (
+          <Card key={label} style={{ flexGrow: 1, flexBasis: compact ? (index === 2 ? '100%' : '47%') : '30%', minWidth: 0, gap: 6 }}>
             <Text numberOfLines={2} style={[s.sub, { fontSize: 11.5, lineHeight: 16, fontWeight: '800' }]}>{label}</Text>
-            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ color: C.text, fontSize: 26, lineHeight: 34, fontWeight: '900', includeFontPadding: true }}>{value} <Text style={[s.sub, { fontSize: 11 }]}>{unit}</Text></Text>
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ color: C.text, fontSize: compact ? 23 : 26, lineHeight: 31, fontWeight: '900', includeFontPadding: true }}>{value} <Text style={[s.sub, { fontSize: 11 }]}>{unit}</Text></Text>
           </Card>
         ))}
       </View>
 
       <Card>
-        <View style={[s.row, { flexWrap: 'wrap' }]}>
-          <View style={{ gap: 6, flex: 1, minWidth: 0 }}>
+        <View style={{ flexDirection: compact ? 'column' : 'row', alignItems: compact ? 'stretch' : 'center', gap: 12 }}>
+          <View style={{ gap: 6, flex: compact ? undefined : 1, minWidth: 0 }}>
             <Text style={s.label}>Weight</Text>
             <Text style={s.sub}>Latest {current.toFixed(1)} kg{latestWeight ? ` on ${latestWeight.date}` : ' from your profile'} · target {n.profile.targetWeight} kg shown as the green dashed line.</Text>
           </View>
-          <View style={{ flexDirection: 'row', gap: 4 }}>
+          <View style={{ flexDirection: 'row', gap: 6, alignSelf: compact ? 'flex-start' : 'auto' }}>
             {[7, 30, 90].map((days) => (
               <Pressable key={days} accessibilityLabel={`${days} day trend`} onPress={() => { if (range !== days) void hapticStrongSelection(); setRange(days); }} style={[s.pill, range === days && { backgroundColor: C.coral }]}>
                 <Text style={[s.pillText, range === days && { color: C.onAccent }]}>{days}D</Text>
@@ -137,7 +142,7 @@ export default function ProgressScreen() {
           </View>
         </View>
         {data.length ? (
-          <Svg viewBox="0 0 740 240" width="100%" height={210}>
+          <Svg viewBox="0 0 740 240" width="100%" height={compact ? 178 : 210}>
             <Defs>
               <LinearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
                 <Stop offset="0" stopColor={C.coral} stopOpacity={0.2} />
@@ -158,7 +163,7 @@ export default function ProgressScreen() {
             <Text style={[s.sub, { fontSize: 12, lineHeight: 18, textAlign: 'center' }]}>Log your first weight and the chart will grow with you.</Text>
           </View>
         )}
-        <View style={s.row}>
+        <View style={[s.row, { flexWrap: 'wrap', gap: 6 }]}>
           <Text style={[s.sub, { fontSize: 11 }]}>{new Date(rangeStart + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</Text>
           <Text style={[s.sub, { fontSize: 11 }]}>{min.toFixed(1)} to {max.toFixed(1)} kg · target {n.profile.targetWeight} kg</Text>
           <Text style={[s.sub, { fontSize: 11 }]}>Today</Text>
@@ -167,21 +172,21 @@ export default function ProgressScreen() {
       </Card>
 
       <View style={[s.row, { flexWrap: 'wrap', alignItems: 'stretch' }]}>
-        <Card style={{ flexGrow: 1, flexBasis: '30%', minWidth: 150, padding: 18, gap: 10 }}>
+        <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Footprints color={C.green} size={20} /><Text style={s.label}>Steps</Text></View>
-          <Text style={{ color: C.text, fontSize: 28, lineHeight: 36, fontWeight: '900', includeFontPadding: true }}>{steps === null ? '—' : steps.toLocaleString()}</Text>
+          <Text style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{steps === null ? '—' : steps.toLocaleString()}</Text>
           <Text style={s.sub}>Goal {(n.profile.dailyStepsGoal ?? 8000).toLocaleString()} steps. {stepsNote}</Text>
           {steps !== null && <Progress value={steps / (n.profile.dailyStepsGoal ?? 8000)} color={C.green} />}
         </Card>
-        <Card style={{ flexGrow: 1, flexBasis: '30%', minWidth: 150, padding: 18, gap: 10 }}>
+        <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Droplets color={C.blue} size={20} /><Text style={s.label}>Water today</Text></View>
-          <Text style={{ color: C.text, fontSize: 28, lineHeight: 36, fontWeight: '900', includeFontPadding: true }}>{(todayWater / 1000).toFixed(2)} L</Text>
+          <Text style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{(todayWater / 1000).toFixed(2)} L</Text>
           <Text style={s.sub}>of {(waterGoal / 1000).toFixed(2)} L goal from your water logs.</Text>
           <Progress value={todayWater / waterGoal} color={C.blue} />
         </Card>
-        <Card style={{ flexGrow: 1, flexBasis: '30%', minWidth: 150, padding: 18, gap: 10 }}>
+        <Card style={{ flexGrow: 1, flexBasis: compact ? '100%' : '30%', minWidth: 0, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Flame color={C.coral} size={20} /><Text style={s.label}>Streak</Text></View>
-          <Text style={{ color: C.text, fontSize: 28, lineHeight: 36, fontWeight: '900', includeFontPadding: true }}>{n.streak.current} days</Text>
+          <Text style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{n.streak.current} days</Text>
           <Text style={s.sub}>Longest {n.streak.longest} days · {n.streak.freezes} freezes ready.</Text>
         </Card>
       </View>
@@ -219,9 +224,9 @@ export default function ProgressScreen() {
         <Text style={s.label}>Biomarkers</Text>
         {n.biomarkers.length === 0 && <Text style={s.sub}>No biomarkers yet. Add lab values like HbA1c or vitamin D with the value from your report. We store only what you type.</Text>}
         {[...n.biomarkers].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8).map((item) => (
-          <View key={item.id} style={s.row}>
-            <Text style={{ color: C.text, fontWeight: '700' }}>{item.name}</Text>
-            <Text style={s.sub}>{item.value} · {item.date}</Text>
+          <View key={item.id} style={[s.row, { flexWrap: 'wrap', alignItems: 'flex-start' }]}>
+            <Text style={{ flex: 1, minWidth: 110, color: C.text, fontWeight: '700', lineHeight: 20, includeFontPadding: true }}>{item.name}</Text>
+            <Text style={[s.sub, { flexShrink: 1 }]}>{item.value} · {item.date}</Text>
           </View>
         ))}
         <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}>
@@ -237,7 +242,7 @@ export default function ProgressScreen() {
 
       <Card>
         <View style={s.row}>
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={s.label}>Photos</Text>
             <Text style={s.sub}>{n.progressPhotos.length} progress photos{latestPhoto ? ` · latest ${latestPhoto.date}` : ' · add your first photo to see change clearly'}.</Text>
           </View>
@@ -246,8 +251,8 @@ export default function ProgressScreen() {
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
           {[...n.progressPhotos].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6).map((photo) => (
             photo.image
-              ? <Image key={photo.id} source={{ uri: photo.image }} accessibilityLabel={`Progress photo ${photo.date}`} style={{ width: 92, height: 116, borderRadius: 14 }} />
-              : <View key={photo.id} style={{ width: 92, height: 116, borderRadius: 14, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', padding: 8 }}>
+              ? <Image key={photo.id} source={{ uri: photo.image }} accessibilityLabel={`Progress photo ${photo.date}`} style={{ width: photoTile, height: Math.round(photoTile * 1.26), borderRadius: 14 }} />
+              : <View key={photo.id} style={{ width: photoTile, height: Math.round(photoTile * 1.26), borderRadius: 14, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', padding: 8 }}>
                   <Camera color={C.muted} size={22} />
                   <Text style={[s.sub, { textAlign: 'center', fontSize: 11 }]}>{photo.date}</Text>
                   <Text style={[s.sub, { textAlign: 'center', fontSize: 10 }]}>Private cloud photo</Text>
@@ -270,7 +275,7 @@ export default function ProgressScreen() {
         <Text style={s.sub}>Based on {week.loggedDays} logged days. Missing days are not counted.</Text>
         {([['Protein', week.proteinAdherence, C.green], ['Carbs', week.carbsAdherence, C.blue], ['Fat', week.fatAdherence, C.yellow]] as const).map(([label, value, color]) => (
           <View key={label} style={{ gap: 10 }}>
-            <View style={s.row}><Text numberOfLines={2} style={[s.sub, { fontSize: 11.5, lineHeight: 16, fontWeight: '800' }]}>{label}</Text><Text style={{ color, fontSize: 13 }}>{value}% adherence</Text></View>
+            <View style={[s.row, { flexWrap: 'wrap' }]}><Text numberOfLines={2} style={[s.sub, { fontSize: 11.5, lineHeight: 16, fontWeight: '800' }]}>{label}</Text><Text style={{ color, fontSize: 13 }}>{value}% adherence</Text></View>
             <Progress value={value / 100} color={color} />
           </View>
         ))}
@@ -298,7 +303,7 @@ export default function ProgressScreen() {
       />
 
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', padding: 24 }}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', paddingHorizontal: compact ? 14 : 24, paddingTop: insets.top + 14, paddingBottom: insets.bottom + 14 }}>
           <Card style={{ width: '100%', maxWidth: 440, alignSelf: 'center' }}>
             <Text style={s.label}>A moment to check in</Text>
             <Field label="Weight (kg)" value={weight} onChange={setWeight} keyboard />
@@ -314,10 +319,10 @@ export default function ProgressScreen() {
       </Modal>
 
       <Modal visible={cameraOpen} animationType="slide" onRequestClose={() => setCameraOpen(false)}>
-        <View style={{ flex: 1, backgroundColor: C.bg, padding: 20, gap: 16, justifyContent: 'center' }}>
+        <View style={{ flex: 1, backgroundColor: C.bg, paddingHorizontal: compact ? 16 : 20, paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16, gap: 14, justifyContent: 'center' }}>
           <Text style={s.label}>Progress photo</Text>
           <Text style={s.sub}>Same light and same pose each time makes change easy to see.</Text>
-          {permission?.granted && <CameraView ref={camera} style={{ height: 460, borderRadius: 20, overflow: 'hidden' }} facing="back" />}
+          {permission?.granted && <CameraView ref={camera} style={{ height: Math.min(460, Math.max(320, width * 1.18)), width: '100%', borderRadius: 20, overflow: 'hidden' }} facing="back" />}
           {!!error && <Text style={s.error}>{error}</Text>}
           <Button title={photoBusy ? 'Saving photo' : 'Capture and save'} disabled={photoBusy} onPress={() => void capturePhoto()} />
           <Button title="Cancel" secondary onPress={() => setCameraOpen(false)} />

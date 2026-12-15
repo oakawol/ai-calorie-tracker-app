@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, Text, useWindowDimensions, View } from 'react-native';
 import Svg, { Rect } from 'react-native-svg';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { computeDailyQuests, type CropStage, type DailyQuest } from '../src/utils/dailyQuests';
@@ -13,7 +13,7 @@ const STAGE_LABEL: Record<CropStage, string> = {
   3: 'Golden Harvest',
 };
 
-function PixelCrop({ stage, color }: { stage: CropStage; color: string }) {
+const PixelCrop = React.memo(function PixelCrop({ stage, color }: { stage: CropStage; color: string }) {
   const stem = '#4ADE80';
   const leaf = '#22C55E';
   const soil = '#5C4033';
@@ -61,7 +61,7 @@ function PixelCrop({ stage, color }: { stage: CropStage; color: string }) {
       )}
     </Svg>
   );
-}
+});
 
 interface PixelGardenCardProps {
   calories: number;
@@ -75,6 +75,8 @@ interface PixelGardenCardProps {
 
 export default function PixelGardenCard(props: PixelGardenCardProps) {
   const { colors } = useAppTheme();
+  const { width } = useWindowDimensions();
+  const compact = width < 380;
   const { quests, completedCount } = computeDailyQuests(props);
   const [selected, setSelected] = useState<DailyQuest | null>(quests[0] ?? null);
   const celebratedRef = useRef(false);
@@ -93,7 +95,7 @@ export default function PixelGardenCard(props: PixelGardenCardProps) {
   return (
     <Card>
       <View style={[s.row, { justifyContent: 'space-between' }]}>
-        <View style={{ gap: 2 }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <Text style={[s.label, { color: colors.text }]}>Cozy Pixel Garden</Text>
           <Text style={[s.sub, { color: colors.muted }]}>
             {completedCount === 4
@@ -108,7 +110,7 @@ export default function PixelGardenCard(props: PixelGardenCardProps) {
         </View>
       </View>
 
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: compact ? 6 : 8 }}>
         {quests.map((q) => {
           const isSelected = activeQuest.id === q.id;
           return (
@@ -121,6 +123,7 @@ export default function PixelGardenCard(props: PixelGardenCardProps) {
               }}
               style={{
                 flex: 1,
+                minWidth: 0,
                 alignItems: 'center',
                 paddingVertical: 10,
                 paddingHorizontal: 4,
@@ -137,7 +140,7 @@ export default function PixelGardenCard(props: PixelGardenCardProps) {
                 </View>
               )}
               <PixelCrop stage={q.stage} color={q.cropColor} />
-              <Text numberOfLines={1} style={{ color: isSelected ? '#4A2E18' : colors.text, fontSize: 10, fontWeight: '700' }}>
+              <Text numberOfLines={2} style={{ color: isSelected ? '#4A2E18' : colors.text, fontSize: 10, lineHeight: 13, fontWeight: '700', textAlign: 'center', includeFontPadding: true }}>
                 {q.cropName}
               </Text>
             </Pressable>
@@ -156,7 +159,7 @@ export default function PixelGardenCard(props: PixelGardenCardProps) {
           gap: 10,
         }}
       >
-        <View style={{ flex: 1, gap: 2 }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600' }}>
             {activeQuest.title} · {STAGE_LABEL[activeQuest.stage]}
           </Text>
