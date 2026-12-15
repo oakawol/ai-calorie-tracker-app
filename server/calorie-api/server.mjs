@@ -176,6 +176,7 @@ for (const [column, type] of [
 }
 const roomMemberColumns = db.prepare('PRAGMA table_info(room_members)').all().map(row => row.name);
 if (roomMemberColumns.length && !roomMemberColumns.includes('pinned')) db.exec('ALTER TABLE room_members ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
+if (roomMemberColumns.length && !roomMemberColumns.includes('muted')) db.exec('ALTER TABLE room_members ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');
 if (roomMemberColumns.length && !roomMemberColumns.includes('last_delivered_at')) {
   db.exec('ALTER TABLE room_members ADD COLUMN last_delivered_at INTEGER NOT NULL DEFAULT 0');
   db.exec('UPDATE room_members SET last_delivered_at = last_read_at WHERE last_read_at > 0');
@@ -1520,7 +1521,7 @@ function roomMember(roomId, userId) {
   return db.prepare('SELECT * FROM room_members WHERE room_id = ? AND user_id = ?').get(roomId, userId) || null;
 }
 function roomMembers(roomId) {
-  return db.prepare('SELECT user_id, display_name, avatar_id, joined_at, last_read_at, last_delivered_at, last_seen_at, pinned FROM room_members WHERE room_id = ? ORDER BY joined_at ASC').all(roomId);
+  return db.prepare('SELECT user_id, display_name, avatar_id, joined_at, last_read_at, last_delivered_at, last_seen_at, pinned, muted FROM room_members WHERE room_id = ? ORDER BY joined_at ASC').all(roomId);
 }
 function serializeMember(row, onlineIds) {
   return { userId: row.user_id, displayName: row.display_name, avatarId: profilePhotoRef(row.user_id), joinedAt: row.joined_at, online: onlineIds.has(row.user_id), lastSeenAt: row.last_seen_at || undefined };
@@ -1642,6 +1643,7 @@ function roomSummary(room, userId, onlineIds) {
     wallpaper: serializeWallpaper(room),
     icon: serializeRoomIcon(room),
     pinned: me?.pinned === 1,
+    muted: me?.muted === 1,
     pinnedMessageIds: pinnedMessageIds(room.id),
     pinnedMessages: pinnedMessageIds(room.id).slice(-10).map(id => {
       const row = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(id, room.id);
@@ -1946,39 +1948,57 @@ async function addMusicSong(room, member, input) {
   saveMusicState(room.id, state);
   return { item };
 }
-async function sendMusicInvitePush(room, invite, song) {
-  const members = roomMembers(room.id).filter(member => member.user_id !== invite.host_user_id);
-  const tokens = [];
-  for (const member of members) {
-    for (const row of db.prepare('SELECT token FROM push_tokens WHERE user_id = ?').all(member.user_id)) tokens.push(row.token);
+
+async function sendExpoPush(messages) {
+  if (!messages.length) return { attempted: 0, accepted: 0 };
+  let accepted = 0;
+  for (let start = 0; start < messages.length; start += 100) {
+    const chunk = messages.slice(start, start + 100);
+    try {
+      const response = await fetch('https://exp.host/--/api/v2/push/send', {
+        method: 'POST',
+        signal: AbortSignal.timeout(10000),
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'Accept-Encoding': 'gzip, deflate' },
+        body: JSON.stringify(chunk),
+      });
+      const payload = await response.json().catch(() => null);
+      const tickets = Array.isArray(payload?.data) ? payload.data : [];
+      tickets.forEach((ticket, index) => {
+        if (ticket?.status === 'ok') accepted += 1;
+        if (ticket?.details?.error === 'DeviceNotRegistered') {
+          db.prepare('DELETE FROM push_tokens WHERE token = ?').run(chunk[index].to);
+        }
+      });
+    } catch { /* push is best effort, realtime and unread still work */ }
   }
-  if (!tokens.length) return 0;
+  return { attempted: messages.length, accepted };
+}
+function unreadBadgeFor(userId) {
   try {
-    const response = await fetch('https://exp.host/--/api/v2/push/send', {
-      method: 'POST',
-      signal: AbortSignal.timeout(10000),
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(tokens.map(token => ({
-        to: token,
+    return db.prepare(`SELECT COUNT(*) AS count FROM room_messages
+      JOIN room_members ON room_members.room_id = room_messages.room_id AND room_members.user_id = ?
+      WHERE room_messages.user_id != ? AND room_messages.deleted = 0 AND room_messages.created_at > room_members.last_read_at`)
+      .get(userId, userId).count;
+  } catch { return 1; }
+}
+async function sendMusicInvitePush(room, invite, song) {
+  const members = roomMembers(room.id).filter(member => member.user_id !== invite.host_user_id && member.muted !== 1);
+  const messages = [];
+  for (const member of members) {
+    for (const row of db.prepare('SELECT token FROM push_tokens WHERE user_id = ?').all(member.user_id)) {
+      messages.push({
+        to: row.token,
         title: `🎵 ${song.title}`.slice(0, 120),
         body: `${invite.host_name} is requesting that you listen to this song together`,
-        sound: 'default',
-        channelId: 'oakawol-chat',
+        sound: 'default', priority: 'high', ttl: 3600, categoryId: 'oakawol-chat',
+        channelId: 'oakawol-chat', badge: unreadBadgeFor(member.user_id),
         richContent: song.thumbnail_url ? { image: song.thumbnail_url } : undefined,
         data: { url: '/chat', roomId: room.id, musicInviteId: invite.id, thumbnailUrl: song.thumbnail_url || '', title: song.title },
-      }))),
-    });
-    const payload = await response.json().catch(() => null);
-    const tickets = Array.isArray(payload?.data) ? payload.data : [];
-    tickets.forEach((ticket, index) => {
-      if (ticket?.details?.error === 'DeviceNotRegistered') {
-        db.prepare('DELETE FROM push_tokens WHERE token = ?').run(tokens[index]);
-      }
-    });
-  } catch {
-    // Push is best effort. The in room request card still works.
+      });
+    }
   }
-  return tokens.length;
+  const result = await sendExpoPush(messages);
+  return result.attempted;
 }
 function runFfmpeg(args, timeoutMs = 15 * 60 * 1000) {
   return new Promise((resolve, reject) => {
@@ -2240,41 +2260,25 @@ function handleRoomSocket(req, socket) {
 }
 async function sendRoomPush(room, message) {
   const senderId = message.userId || message.user_id;
-  const members = roomMembers(room.id).filter(member => member.user_id !== senderId);
+  const mentioned = new Set(message.mentions || []);
+  const members = roomMembers(room.id).filter(member => member.user_id !== senderId
+    && (member.muted !== 1 || mentioned.has(member.user_id)));
   if (!members.length) return;
-  const tokens = [];
-  const tokenOwners = [];
+  const preview = message.kind === 'image' ? '📷 Photo sent' : message.kind === 'video' ? '🎬 Video sent' : message.kind === 'voice' ? '🎤 Voice note received' : message.kind === 'document' ? `📄 ${message.fileName || 'Document'} sent` : message.kind === 'steps' ? `👣 ${message.text}` : String(message.text || '').slice(0, 120);
+  const messages = [];
   for (const member of members) {
     for (const row of db.prepare('SELECT token FROM push_tokens WHERE user_id = ?').all(member.user_id)) {
-      tokens.push(row.token);
-      tokenOwners.push(member.user_id);
+      messages.push({
+        to: row.token,
+        title: mentioned.has(member.user_id) ? `💬 You were mentioned in ${room.name}` : `💬 ${room.name}`,
+        body: `${message.senderName || message.sender_name || 'Friend'}: ${preview}`,
+        sound: 'default', priority: 'high', ttl: 86400, categoryId: 'oakawol-chat',
+        channelId: 'oakawol-chat', badge: unreadBadgeFor(member.user_id), mutableContent: true,
+        data: { url: '/chat', roomId: room.id, messageId: message.id },
+      });
     }
   }
-  if (!tokens.length) return;
-  const preview = message.kind === 'image' ? '📷 Photo sent' : message.kind === 'video' ? '🎬 Video sent' : message.kind === 'voice' ? '🎤 Voice note received' : message.kind === 'document' ? `📄 ${message.fileName || 'Document'} sent` : message.kind === 'steps' ? `👣 ${message.text}` : message.text.slice(0, 120);
-  const mentioned = new Set(message.mentions || []);
-  try {
-    const response = await fetch('https://exp.host/--/api/v2/push/send', {
-      method: 'POST',
-      signal: AbortSignal.timeout(10000),
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(tokens.map((token, index) => ({
-        to: token,
-        title: mentioned.has(tokenOwners[index]) ? `💬 You were mentioned in ${room.name}` : `💬 ${room.name}`,
-        body: `${message.senderName || message.sender_name || 'Friend'}: ${preview}`,
-        sound: 'default',
-        channelId: 'oakawol-chat',
-        data: { url: '/chat', roomId: room.id },
-      }))),
-    });
-    const payload = await response.json().catch(() => null);
-    const tickets = Array.isArray(payload?.data) ? payload.data : [];
-    tickets.forEach((ticket, index) => {
-      if (ticket?.details?.error === 'DeviceNotRegistered') {
-        db.prepare('DELETE FROM push_tokens WHERE token = ?').run(tokens[index]);
-      }
-    });
-  } catch { /* push is best effort, realtime and unread still work */ }
+  await sendExpoPush(messages);
 }
 function roomImageMagicOk(buffer, mimeType) {
   if (mimeType === 'image/jpeg') return buffer.length > 4 && buffer[0] === 0xff && buffer[1] === 0xd8;
@@ -2421,6 +2425,24 @@ const server = http.createServer(async (req, res) => {
         db.prepare('INSERT INTO push_tokens (token, user_id, platform, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(token) DO UPDATE SET user_id = excluded.user_id, platform = excluded.platform, updated_at = excluded.updated_at')
           .run(token, user.id, typeof body.platform === 'string' ? body.platform.slice(0, 20) : null, now());
         return json(res, 200, { ok: true });
+      }
+      if (req.method === 'DELETE' && url.pathname === '/rooms/push-token') {
+        const body = await readBody(req);
+        const token = typeof body.token === 'string' ? body.token.trim() : '';
+        if (token) db.prepare('DELETE FROM push_tokens WHERE token = ? AND user_id = ?').run(token, user.id);
+        return json(res, 200, { ok: true });
+      }
+      if (req.method === 'POST' && url.pathname === '/rooms/push-test') {
+        if (!rateLimit(`push-test:${user.id}`, 10, 3600000)) return json(res, 429, { error: 'Too many test alerts. Wait a while.' });
+        const rows = db.prepare('SELECT token FROM push_tokens WHERE user_id = ?').all(user.id);
+        const result = await sendExpoPush(rows.map(row => ({
+          to: row.token, title: '💬 Oakawol chat alerts work',
+          body: 'You will get a notification when a friend messages you.',
+          sound: 'default', priority: 'high', ttl: 3600, categoryId: 'oakawol-chat',
+          channelId: 'oakawol-chat', badge: unreadBadgeFor(user.id),
+          data: { url: '/chat' },
+        })));
+        return json(res, 200, { ok: true, attempted: result.attempted, accepted: result.accepted });
       }
       const lensStashMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})\/lens-stash$/i);
       if (req.method === 'POST' && lensStashMatch) {
@@ -2833,7 +2855,7 @@ const server = http.createServer(async (req, res) => {
         }
         return json(res, 404, { error: 'Music route not found.' });
       }
-      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read|delivered|wallpaper|icon|pin-room))?(?:\/([0-9a-f-]{36}))?(?:\/(media|react|thumb|pin|forward))?$/i);
+      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read|delivered|wallpaper|icon|pin-room|mute-room))?(?:\/([0-9a-f-]{36}))?(?:\/(media|react|thumb|pin|forward))?$/i);
       if (!roomMatch) return json(res, 404, { error: 'Room not found.' });
       const [, roomId, section, messageId, action] = roomMatch;
       const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
@@ -2927,6 +2949,12 @@ const server = http.createServer(async (req, res) => {
         if (typeof body.pinned !== 'boolean') return json(res, 400, { error: 'That pin value is not valid.' });
         db.prepare('UPDATE room_members SET pinned = ? WHERE room_id = ? AND user_id = ?').run(body.pinned ? 1 : 0, roomId, user.id);
         return json(res, 200, { ok: true, pinned: body.pinned, room: roomSummary(room, user.id, onlineUserIds()) });
+      }
+      if (section === 'mute-room' && !messageId && !action && req.method === 'POST') {
+        const body = await readBody(req);
+        if (typeof body.muted !== 'boolean') return json(res, 400, { error: 'That mute value is not valid.' });
+        db.prepare('UPDATE room_members SET muted = ? WHERE room_id = ? AND user_id = ?').run(body.muted ? 1 : 0, roomId, user.id);
+        return json(res, 200, { ok: true, muted: body.muted, room: roomSummary(room, user.id, onlineUserIds()) });
       }
       if (req.method === 'POST' && section === 'leave' && !messageId) {
         db.prepare('DELETE FROM room_members WHERE room_id = ? AND user_id = ?').run(roomId, user.id);

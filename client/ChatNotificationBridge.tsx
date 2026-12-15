@@ -5,7 +5,7 @@ import { useNutrition } from '../src/store';
 import { connectRoomSocket, listRooms, markRoomDelivered, syncRoomDeliveryReceipts } from '../src/lib/roomChat';
 import { syncBackgroundSteps } from '../src/services/backgroundSteps';
 import { registerFestivalIconBackgroundTask, syncFestivalAppIcon } from '../src/services/appIcon';
-import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage, notifyMusicInvite } from '../src/services/chatNotifications';
+import { addNotificationTapListener, checkStepMilestones, clearChatBadge, getActiveChatRoom, notifyChatMessage, notifyMusicInvite, registerChatNotifications } from '../src/services/chatNotifications';
 import { getHealthStatus, readHealthSummary } from '../src/services/healthKit';
 import { localDate } from '../shared/dates';
 
@@ -35,6 +35,8 @@ export default function ChatNotificationBridge() {
 
   useEffect(() => {
     if (!signedIn) return;
+    void registerChatNotifications({ ask: false }).catch(() => undefined);
+    void clearChatBadge();
     const socket = connectRoomSocket(event => {
       if (event.type === 'music') {
         if (event.music.invite) void notifyMusicInvite(event.roomId, event.music.invite, owner);
@@ -50,7 +52,10 @@ export default function ChatNotificationBridge() {
         })
         .catch(() => notifyChatMessage('Chat', event.message));
     }, live => { if (live) void syncRoomDeliveryReceipts().catch(() => undefined); });
-    return () => socket.close();
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') { void syncRoomDeliveryReceipts().catch(() => undefined); void registerChatNotifications({ ask: false }).catch(() => undefined); }
+    });
+    return () => { subscription.remove(); socket.close(); };
   }, [signedIn, owner]);
 
   // Re-register closed-app step checks once the real account and goal

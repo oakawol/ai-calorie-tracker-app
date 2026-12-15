@@ -101,7 +101,9 @@
       [
         "expo-notifications",
         {
-          "enableBackgroundRemoteNotifications": true
+          "enableBackgroundRemoteNotifications": true,
+          "defaultChannel": "oakawol-chat",
+          "color": "#7C3AED"
         }
       ],
       [

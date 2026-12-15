@@ -7,7 +7,7 @@ import { getHealthStatus, HEALTH_PROVIDER_NAME, openHealthConnectSettings, reque
 import { hapticTabSelect } from '../src/utils/haptics';
 import { Card, Button, C, s } from './ui';
 import { disableBackgroundSteps, enableBackgroundSteps, getBackgroundStepsStatus, type BackgroundStepsStatus } from '../src/services/backgroundSteps';
-import { getChatPushConfigStatus, sendTestStepNotification } from '../src/services/chatNotifications';
+import { getChatPushConfigStatus, registerChatNotifications, sendTestChatPush, sendTestStepNotification } from '../src/services/chatNotifications';
 
 const DEFAULT_PRIORITY = Platform.OS === 'android' ? ['Health Connect', 'Phone'] : ['Apple Health', 'Phone'];
 
@@ -225,9 +225,36 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
         />
         <Text style={s.sub}>
           {chatPushConfigured
-            ? 'Closed app chat alerts can register after notification permission.'
-            : 'Closed app chat alerts are not ready yet. Step alerts still work.'}
+            ? 'Get chat alerts even when the app is closed. Tap Enable and allow notifications.'
+            : 'Closed app chat alerts need a new app build with push setup. Alerts inside the open app still work.'}
         </Text>
+        <View style={{ flexDirection: compact ? 'column' : 'row', gap: 10 }}>
+          <Button
+            style={{ flex: 1, minWidth: 0 }}
+            title="Enable chat alerts"
+            disabled={busy}
+            onPress={() => void act(async () => {
+              const result = await registerChatNotifications();
+              setMessage(result.push ? 'Chat alerts are on for this phone.'
+                : result.reason === 'permission-denied' ? 'Allow Oakawol notifications in phone Settings, then tap Enable again.'
+                : result.reason === 'no-project-id' ? 'This build has no push setup yet. A new IPA or APK is needed.'
+                : 'Chat alerts could not register. Check internet and try again.');
+            })}
+          />
+          <Button
+            style={{ flex: 1, minWidth: 0 }}
+            title="Send test alert"
+            secondary
+            disabled={busy}
+            onPress={() => void act(async () => {
+              const result = await sendTestChatPush();
+              setMessage(result.accepted > 0 ? 'Test alert sent. It should arrive in a few seconds.'
+                : result.reason === 'no-project-id' ? 'This build has no push setup yet. A new IPA or APK is needed.'
+                : result.reason === 'permission-denied' ? 'Allow Oakawol notifications in phone Settings first.'
+                : 'Test alert could not be sent yet.');
+            })}
+          />
+        </View>
       </InnerCard>
 
       <InnerCard>

@@ -8,6 +8,9 @@ import type { RoomMessage, RoomMusicInvite } from '../lib/roomChat';
 type Notifications = typeof import('expo-notifications');
 let loaded: Promise<Notifications> | undefined;
 let activeRoomId: string | null = null;
+let pendingRoomId: string | null = null;
+let lastRegisteredToken: string | null = null;
+let tokenListenerStarted = false;
 
 export function setActiveChatRoom(roomId: string | null): void {
   activeRoomId = roomId;
@@ -15,20 +18,35 @@ export function setActiveChatRoom(roomId: string | null): void {
 export function getActiveChatRoom(): string | null {
   return activeRoomId;
 }
+export function setPendingChatRoom(roomId: string | null): void { pendingRoomId = roomId; }
+export function consumePendingChatRoom(): string | null {
+  const roomId = pendingRoomId;
+  pendingRoomId = null;
+  return roomId;
+}
 
 async function notifications(): Promise<Notifications> {
   if (Platform.OS === 'web') throw new Error('Notifications are available in the iOS or Android app.');
   loaded ??= import('expo-notifications').then(async module => {
     module.setNotificationHandler({
-      handleNotification: async () => ({
-        shouldPlaySound: true, shouldSetBadge: true, shouldShowBanner: true, shouldShowList: true,
-      }),
+      handleNotification: async notification => {
+        const roomId = notification.request.content.data?.roomId;
+        const inOpenRoom = typeof roomId === 'string' && roomId === activeRoomId;
+        return {
+          shouldPlaySound: !inOpenRoom, shouldSetBadge: !inOpenRoom,
+          shouldShowBanner: !inOpenRoom, shouldShowList: !inOpenRoom,
+        };
+      },
     });
-    await module.setNotificationCategoryAsync('oakawol-chat', []).catch(() => undefined);
+    await module.setNotificationCategoryAsync('oakawol-chat', [
+      { identifier: 'open-chat', buttonTitle: 'Open chat', options: { opensAppToForeground: true } },
+    ]).catch(() => undefined);
     await module.setNotificationCategoryAsync('oakawol-health', []).catch(() => undefined);
     if (Platform.OS === 'android') {
       await module.setNotificationChannelAsync('oakawol-chat', {
-        name: 'Chat messages', importance: module.AndroidImportance.HIGH, sound: 'default',
+        name: 'Chat messages', importance: module.AndroidImportance.MAX, sound: 'default',
+        vibrationPattern: [0, 250, 150, 250], lightColor: '#7C3AED', enableVibrate: true,
+        lockscreenVisibility: module.AndroidNotificationVisibility.PUBLIC,
       }).catch(() => undefined);
       await module.setNotificationChannelAsync('oakawol-steps', {
         name: 'Step milestones', importance: module.AndroidImportance.DEFAULT, sound: 'default',
@@ -99,9 +117,15 @@ async function permissionGranted(module: Notifications, ask: boolean): Promise<b
  * only throw, so registration is skipped and reported honestly instead.
  * The id is public config, not a secret; APNs/FCM credentials live in EAS.
  */
-export function getChatPushConfigStatus(): { projectIdConfigured: boolean } {
+function easProjectId(): string | undefined {
   const extra = Constants.expoConfig?.extra as { eas?: { projectId?: unknown } } | undefined;
-  return { projectIdConfigured: typeof extra?.eas?.projectId === 'string' && extra.eas.projectId.length > 0 };
+  if (typeof extra?.eas?.projectId === 'string' && extra.eas.projectId.length > 0) return extra.eas.projectId;
+  const easConfig = (Constants as { easConfig?: { projectId?: unknown } }).easConfig;
+  return typeof easConfig?.projectId === 'string' && easConfig.projectId.length > 0 ? easConfig.projectId : undefined;
+}
+
+export function getChatPushConfigStatus(): { projectIdConfigured: boolean; tokenRegistered: boolean } {
+  return { projectIdConfigured: !!easProjectId(), tokenRegistered: !!lastRegisteredToken };
 }
 
 export type ChatPushReason =
@@ -115,14 +139,13 @@ export type ChatPushReason =
  * Cute local notifications still work while the app is alive, and step
  * milestones work closed-app through backgroundSteps.
  */
-export async function registerChatNotifications(): Promise<{ permission: boolean; push: boolean; reason: ChatPushReason }> {
+export async function registerChatNotifications(options?: { ask?: boolean }): Promise<{ permission: boolean; push: boolean; reason: ChatPushReason }> {
   if (Platform.OS === 'web') return { permission: false, push: false, reason: 'web' };
   try {
     const module = await notifications();
-    const permission = await permissionGranted(module, true);
+    const permission = await permissionGranted(module, options?.ask !== false);
     if (!permission) return { permission: false, push: false, reason: 'permission-denied' };
-    const extra = Constants.expoConfig?.extra as { eas?: { projectId?: unknown } } | undefined;
-    const projectId = typeof extra?.eas?.projectId === 'string' ? extra.eas.projectId : undefined;
+    const projectId = easProjectId();
     if (!projectId) return { permission: true, push: false, reason: 'no-project-id' };
     let token: string;
     try {
@@ -137,12 +160,39 @@ export async function registerChatNotifications(): Promise<{ permission: boolean
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session}` },
       body: JSON.stringify({ token, platform: Platform.OS }),
     }).catch(() => null);
-    return response?.ok
-      ? { permission: true, push: true, reason: 'registered' }
-      : { permission: true, push: false, reason: 'server-error' };
+    if (response?.ok) {
+      lastRegisteredToken = token;
+      if (!tokenListenerStarted) {
+        tokenListenerStarted = true;
+        module.addPushTokenListener(() => { void registerChatNotifications({ ask: false }); });
+      }
+      return { permission: true, push: true, reason: 'registered' };
+    }
+    return { permission: true, push: false, reason: 'server-error' };
   } catch {
     return { permission: false, push: false, reason: 'token-error' };
   }
+}
+
+/** Sends a real server push to this account devices. Honest result only. */
+export async function sendTestChatPush(): Promise<{ attempted: number; accepted: number; reason: string }> {
+  const registration = await registerChatNotifications();
+  if (!registration.push) return { attempted: 0, accepted: 0, reason: registration.reason };
+  const session = await oracleSessionToken().catch(() => null);
+  if (!session) return { attempted: 0, accepted: 0, reason: 'no-session' };
+  const response = await fetch(`${CALORIE_API_URL}/rooms/push-test`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session}` },
+    body: '{}',
+  }).catch(() => null);
+  if (!response?.ok) return { attempted: 0, accepted: 0, reason: 'server-error' };
+  const body = await response.json().catch(() => ({})) as { attempted?: number; accepted?: number };
+  return { attempted: body.attempted ?? 0, accepted: body.accepted ?? 0, reason: 'sent' };
+}
+
+export async function clearChatBadge(): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try { await (await notifications()).setBadgeCountAsync(0); } catch { /* best effort */ }
 }
 
 export async function notifyChatMessage(roomName: string, message: RoomMessage, me?: string): Promise<void> {
@@ -279,14 +329,25 @@ export async function sendTestStepNotification(): Promise<void> {
   });
 }
 
-export async function addNotificationTapListener(onTap: (url: string) => void): Promise<() => void> {
+export async function addNotificationTapListener(onTap: (url: string, roomId?: string) => void): Promise<() => void> {
   if (Platform.OS === 'web') return () => undefined;
   try {
     const module = await notifications();
-    const subscription = module.addNotificationResponseReceivedListener(response => {
-      const url = response.notification.request.content.data?.url;
-      if (typeof url === 'string' && url.startsWith('/')) onTap(url);
-    });
+    const seen = new Set<string>();
+    const handle = (response: { notification: { request: { identifier: string; content: { data?: Record<string, unknown> } } } }) => {
+      const identifier = response.notification.request.identifier;
+      if (seen.has(identifier)) return;
+      seen.add(identifier);
+      const data = response.notification.request.content.data;
+      const url = data?.url;
+      const roomId = typeof data?.roomId === 'string' ? data.roomId : undefined;
+      if (roomId) setPendingChatRoom(roomId);
+      if (typeof url === 'string' && url.startsWith('/')) onTap(url, roomId);
+      else if (roomId) onTap('/chat', roomId);
+    };
+    const initial = await module.getLastNotificationResponseAsync().catch(() => null);
+    if (initial) handle(initial as never);
+    const subscription = module.addNotificationResponseReceivedListener(response => handle(response as never));
     return () => subscription.remove();
   } catch {
     return () => undefined;

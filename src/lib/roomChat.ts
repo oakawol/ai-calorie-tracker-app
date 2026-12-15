@@ -98,6 +98,7 @@ export interface ChatRoom {
   wallpaper: RoomWallpaper | null;
   icon: RoomIcon | null;
   pinned: boolean;
+  muted?: boolean;
   pinnedMessageIds: string[];
   pinnedMessages?: RoomMessage[];
 }
@@ -486,6 +487,11 @@ export async function searchRoomMusic(
 export async function pinChatRoom(roomId: string, pinned: boolean): Promise<{ pinned: boolean; room: ChatRoom }> {
   const body = await post(`/rooms/${roomId}/pin-room`, { pinned });
   return { pinned: body.pinned === true, room: body.room as ChatRoom };
+}
+
+export async function muteChatRoom(roomId: string, muted: boolean): Promise<{ muted: boolean; room: ChatRoom }> {
+  const body = await post(`/rooms/${roomId}/mute-room`, { muted });
+  return { muted: body.muted === true, room: body.room as ChatRoom };
 }
 
 const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';

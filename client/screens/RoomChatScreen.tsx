@@ -10,10 +10,10 @@ import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
   connectRoomSocket, createRoom, deleteRoomMessage, downloadRoomDocument, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, listRooms,
-  markRoomDelivered, markRoomRead, pinChatRoom, pinRoomMessage, reactToMessage, roomIconDataUri, roomImageBase64, roomImageDataUri, roomImageFileUri, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
+  markRoomDelivered, markRoomRead, muteChatRoom, pinChatRoom, pinRoomMessage, reactToMessage, roomIconDataUri, roomImageBase64, roomImageDataUri, roomImageFileUri, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
   updateRoomProfile, type ChatRoom, type RoomMediaFilter, type RoomMessage, type RoomMusicState, type RoomSocket, type RoomWallpaperPresetId,
 } from '../../src/lib/roomChat';
-import { registerChatNotifications, setActiveChatRoom } from '../../src/services/chatNotifications';
+import { consumePendingChatRoom, registerChatNotifications, setActiveChatRoom } from '../../src/services/chatNotifications';
 import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
 import { chatComposerBottomMargin } from '../../shared/chatKeyboard';
 import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
@@ -1120,6 +1120,14 @@ export default function RoomChatScreen() {
   useEffect(() => {
     if (signedIn) void updateRoomProfile(n.profile.displayName, ownAvatarRef).catch(() => undefined);
   }, [n.profile.displayName, ownAvatarRef, signedIn]);
+
+  useEffect(() => {
+    if (!signedIn || !rooms.length) return;
+    const pending = consumePendingChatRoom();
+    if (!pending || activeRoomRef.current === pending) return;
+    const room = rooms.find(item => item.id === pending);
+    if (room) void openRoom(room);
+  }, [signedIn, rooms, openRoom]);
 
   useFocusEffect(useCallback(() => {
     if (!signedIn) return;
@@ -2693,6 +2701,12 @@ export default function RoomChatScreen() {
             </Pressable>
             <Pressable accessibilityLabel="Music party" onPress={() => { setShowMembers(false); setMusicExpanded(true); }} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
               <Music size={20} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Music party</Text>
+            </Pressable>
+            <Pressable accessibilityLabel={activeRoom.muted ? 'Unmute notifications' : 'Mute notifications'} onPress={() => void act(async () => {
+              const result = await muteChatRoom(activeRoom.id, !activeRoom.muted);
+              setRooms(current => current.map(room => room.id === result.room.id ? result.room : room));
+            })} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
+              <Text style={{ color: colors.text, fontWeight: '700' }}>{activeRoom.muted ? '🔔 Unmute notifications' : '🔕 Mute notifications'}</Text>
             </Pressable>
             <Text style={{ color: colors.muted, fontSize: 13 }}>Send the invite code to your friends:</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>

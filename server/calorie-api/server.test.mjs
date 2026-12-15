@@ -1559,3 +1559,42 @@ test('profile photo is private to self and shared room members', async t => {
   assert.equal((await fetch(`${base}/profile-photo`, { method: 'DELETE', headers: h1 })).status, 200);
   assert.equal((await fetch(`${base}/profile-photo/user-1`, { headers: h1 })).status, 404);
 });
+
+test('chat push token mute and test endpoints work without exposing tokens', async t => {
+  const { base } = await startServer(t);
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const created = await (await fetch(`${base}/rooms`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({ name: 'Push room', displayName: 'Aviral' }),
+  })).json();
+  const room = created.room || created;
+  const bad = await fetch(`${base}/rooms/push-token`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ token: 'not-a-token', platform: 'ios' }),
+  });
+  assert.equal(bad.status, 400);
+  const saved = await fetch(`${base}/rooms/push-token`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({ token: 'ExponentPushToken[testtoken123]', platform: 'ios' }),
+  });
+  assert.equal(saved.status, 200);
+  const muted = await (await fetch(`${base}/rooms/${room.id}/mute-room`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ muted: true }),
+  })).json();
+  assert.equal(muted.muted, true);
+  assert.equal(muted.room.muted, true);
+  const unmuted = await (await fetch(`${base}/rooms/${room.id}/mute-room`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ muted: false }),
+  })).json();
+  assert.equal(unmuted.room.muted, false);
+  const removed = await fetch(`${base}/rooms/push-token`, {
+    method: 'DELETE', headers: h1,
+    body: JSON.stringify({ token: 'ExponentPushToken[testtoken123]' }),
+  });
+  assert.equal(removed.status, 200);
+  const testPush = await (await fetch(`${base}/rooms/push-test`, {
+    method: 'POST', headers: h1, body: '{}',
+  })).json();
+  assert.equal(testPush.attempted, 0);
+  assert.equal(testPush.accepted, 0);
+  assert.equal(JSON.stringify(testPush).includes('ExponentPushToken'), false);
+});
