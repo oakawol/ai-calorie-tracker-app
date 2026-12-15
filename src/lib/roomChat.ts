@@ -3,6 +3,7 @@ import type { FaceLensSpec, FaceLensTrack } from '../../shared/faceLenses';
 
 export type { FaceLensSpec, FaceLensTrack };
 import { roomImageExtension } from '../../shared/roomImage';
+import { sanitizeRoomMusicState } from '../../shared/roomMusic';
 
 export { ROOM_IMAGE_MAX_BYTES } from '../../shared/roomImage';
 
@@ -142,6 +143,8 @@ export interface RoomMusicState {
   ownerId: string;
   version: number;
   searchConfigured: boolean;
+  recipientCount: number;
+  notice: string | null;
   invite: RoomMusicInvite | null;
 }
 
@@ -166,17 +169,24 @@ export type RoomSocketEvent =
   | { type: 'pong' }
   | { type: 'auth_error' };
 
-async function call(path: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
+async function call(path: string, init: RequestInit = {}, timeoutMs = 0): Promise<Record<string, unknown>> {
   const token = await oracleSessionToken();
   if (!token) throw new Error('Sign in with your Oakawol email account to use chat rooms.');
   let response: Response;
+  const controller = timeoutMs > 0 ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
     response = await fetch(`${CALORIE_API_URL}${path}`, {
       ...init,
+      signal: controller?.signal,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     });
   } catch {
-    throw new Error('Oakawol server tak message nahi pahuncha. Internet check karo.');
+    throw new Error(timeoutMs > 0
+      ? 'Music server ne jawab nahi diya. Room safe hai. Thodi der baad try karo.'
+      : 'Oakawol server tak message nahi pahuncha. Internet check karo.');
+  } finally {
+    if (timer) clearTimeout(timer);
   }
   let body: Record<string, unknown> = {};
   try { body = await response.json() as Record<string, unknown>; } catch { /* empty */ }
@@ -184,7 +194,7 @@ async function call(path: string, init: RequestInit = {}): Promise<Record<string
   return body;
 }
 
-const post = (path: string, body: unknown) => call(path, { method: 'POST', body: JSON.stringify(body) });
+const post = (path: string, body: unknown, timeoutMs = 0) => call(path, { method: 'POST', body: JSON.stringify(body) }, timeoutMs);
 
 export async function listRooms(): Promise<{ rooms: ChatRoom[]; me: string }> {
   const body = await call('/rooms');
@@ -359,22 +369,51 @@ export async function pinRoomMessage(
   };
 }
 
+function safeMusic(value: unknown, roomId: string): RoomMusicState {
+  const music = sanitizeRoomMusicState(value, roomId);
+  if (music) return music;
+  return {
+    roomId,
+    queue: [],
+    currentQueueId: null,
+    status: 'idle',
+    positionMs: 0,
+    effectivePositionMs: 0,
+    updatedAt: Date.now(),
+    serverNow: Date.now(),
+    hostUserId: null,
+    hostName: null,
+    ownerId: '',
+    version: 0,
+    searchConfigured: false,
+    recipientCount: 0,
+    notice: 'Music state atak gaya tha. Room safe hai. Naya song add kar sakte ho.',
+    invite: null,
+  };
+}
+
 export async function roomMusicState(roomId: string): Promise<RoomMusicState> {
-  const body = await call(`/rooms/${roomId}/music`);
-  return body.music as RoomMusicState;
+  const body = await call(`/rooms/${roomId}/music`, {}, 15000);
+  return safeMusic(body.music, roomId);
 }
 
 export async function addRoomMusicSong(roomId: string, input: string): Promise<RoomMusicState> {
-  const body = await post(`/rooms/${roomId}/music/queue`, { input });
-  return body.music as RoomMusicState;
+  const body = await post(`/rooms/${roomId}/music/queue`, { input }, 20000);
+  return safeMusic(body.music, roomId);
 }
 
 export async function requestRoomMusic(
   roomId: string,
   payload: { input?: string; queueId?: string },
-): Promise<{ music: RoomMusicState; pushAttempted: boolean }> {
-  const body = await post(`/rooms/${roomId}/music/request`, payload);
-  return { music: body.music as RoomMusicState, pushAttempted: body.pushAttempted === true };
+): Promise<{ music: RoomMusicState; pushAttempted: boolean; recipientCount: number; notice: string | null }> {
+  const body = await post(`/rooms/${roomId}/music/request`, payload, 20000);
+  const music = safeMusic(body.music, roomId);
+  return {
+    music,
+    pushAttempted: body.pushAttempted === true,
+    recipientCount: typeof body.recipientCount === 'number' ? body.recipientCount : music.recipientCount,
+    notice: typeof body.notice === 'string' ? body.notice : music.notice,
+  };
 }
 
 export async function respondRoomMusicInvite(
@@ -382,41 +421,46 @@ export async function respondRoomMusicInvite(
   inviteId: string,
   status: 'accepted' | 'declined',
 ): Promise<RoomMusicState> {
-  const body = await post(`/rooms/${roomId}/music/respond`, { inviteId, status });
-  return body.music as RoomMusicState;
+  const body = await post(`/rooms/${roomId}/music/respond`, { inviteId, status }, 15000);
+  return safeMusic(body.music, roomId);
 }
 
 export async function removeRoomMusicSong(roomId: string, queueId: string): Promise<RoomMusicState> {
-  const body = await call(`/rooms/${roomId}/music/queue/${queueId}`, { method: 'DELETE' });
-  return body.music as RoomMusicState;
+  const body = await call(`/rooms/${roomId}/music/queue/${queueId}`, { method: 'DELETE' }, 15000);
+  return safeMusic(body.music, roomId);
 }
 
 export async function controlRoomMusic(
   roomId: string,
   payload: { type: 'play' | 'pause' | 'seek' | 'next' | 'stop' | 'ended' | 'play_item'; positionMs?: number; queueId?: string },
 ): Promise<RoomMusicState> {
-  const body = await post(`/rooms/${roomId}/music/control`, payload);
-  return body.music as RoomMusicState;
+  const body = await post(`/rooms/${roomId}/music/control`, payload, 15000);
+  return safeMusic(body.music, roomId);
 }
 
 export async function claimRoomMusicHost(roomId: string): Promise<RoomMusicState> {
-  const body = await post(`/rooms/${roomId}/music/host`, {});
-  return body.music as RoomMusicState;
+  const body = await post(`/rooms/${roomId}/music/host`, {}, 15000);
+  return safeMusic(body.music, roomId);
+}
+
+export async function resetRoomMusic(roomId: string): Promise<RoomMusicState> {
+  const body = await post(`/rooms/${roomId}/music/reset`, {}, 15000);
+  return safeMusic(body.music, roomId);
 }
 
 export async function reactRoomMusic(roomId: string, emoji: string): Promise<RoomMusicState> {
-  const body = await post(`/rooms/${roomId}/music/react`, { emoji });
-  return body.music as RoomMusicState;
+  const body = await post(`/rooms/${roomId}/music/react`, { emoji }, 15000);
+  return safeMusic(body.music, roomId);
 }
 
 export async function searchRoomMusic(
   roomId: string,
   query: string,
 ): Promise<{ searchConfigured: boolean; results: RoomMusicSearchResult[] }> {
-  const body = await call(`/rooms/${roomId}/music/search?q=${encodeURIComponent(query)}`);
+  const body = await call(`/rooms/${roomId}/music/search?q=${encodeURIComponent(query)}`, {}, 20000);
   return {
     searchConfigured: body.searchConfigured === true,
-    results: (body.results as RoomMusicSearchResult[]) ?? [],
+    results: Array.isArray(body.results) ? body.results as RoomMusicSearchResult[] : [],
   };
 }
 
@@ -542,6 +586,12 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
       try {
         const parsed = JSON.parse(String(event.data)) as RoomSocketEvent;
         if (parsed.type === 'ready') { attempts = 0; onState(true); }
+        if (parsed.type === 'music') {
+          const music = sanitizeRoomMusicState(parsed.music, parsed.roomId);
+          if (!music) return;
+          onEvent({ ...parsed, music });
+          return;
+        }
         onEvent(parsed);
       } catch { /* ignore */ }
     };

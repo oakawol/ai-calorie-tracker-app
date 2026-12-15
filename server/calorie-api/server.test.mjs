@@ -1321,3 +1321,55 @@ test('room music party request accept decline queue sync and host controls', asy
   const outsider = await fetch(`${base}/rooms/${other.room.id}/music`, { headers: h1 });
   assert.equal(outsider.status, 404);
 });
+
+
+test('solo room music request and reset never lock the room', async t => {
+  const { base, dbPath } = await startServer(t);
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const created = await (await fetch(`${base}/rooms`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({ name: 'Solo music room', displayName: 'Aviral' }),
+  })).json();
+  const room = created.room;
+  const message = await fetch(`${base}/rooms/${room.id}/messages`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({ kind: 'text', text: 'room safe hai' }),
+  });
+  assert.equal(message.status, 201);
+
+  const requested = await fetch(`${base}/rooms/${room.id}/music/request`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({ input: 'https://youtu.be/dQw4w9WgXcQ' }),
+  });
+  assert.equal(requested.status, 201);
+  const requestBody = await requested.json();
+  assert.equal(requestBody.recipientCount, 0);
+  assert.match(requestBody.notice, /sirf tum ho/);
+  assert.equal(requestBody.inviteId, null);
+  assert.equal(requestBody.music.invite, null);
+  assert.equal(requestBody.music.recipientCount, 0);
+  assert.equal(requestBody.music.currentQueueId, requestBody.music.queue[0].id);
+
+  const opened = await fetch(`${base}/rooms/${room.id}/messages`, { headers: h1 });
+  assert.equal(opened.status, 200);
+  assert.equal((await opened.json()).messages.length, 1);
+
+  const reset = await fetch(`${base}/rooms/${room.id}/music/reset`, {
+    method: 'POST', headers: h1, body: '{}',
+  });
+  assert.equal(reset.status, 200);
+  const resetBody = await reset.json();
+  assert.equal(resetBody.music.status, 'idle');
+  assert.equal(resetBody.music.currentQueueId, null);
+  assert.equal(resetBody.music.invite, null);
+  assert.equal(resetBody.music.queue.length, 1);
+
+  const db = new DatabaseSync(dbPath);
+  db.prepare("UPDATE room_music_state SET current_queue_id = 'missing', status = 'playing' WHERE room_id = ?").run(room.id);
+  db.close();
+  const repaired = await (await fetch(`${base}/rooms/${room.id}/music`, { headers: h1 })).json();
+  assert.equal(repaired.music.currentQueueId, null);
+  assert.equal(repaired.music.status, 'idle');
+  const stillOpen = await fetch(`${base}/rooms/${room.id}/messages`, { headers: h1 });
+  assert.equal(stillOpen.status, 200);
+});

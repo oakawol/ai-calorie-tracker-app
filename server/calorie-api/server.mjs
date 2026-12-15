@@ -1666,7 +1666,53 @@ function latestMusicInvite(roomId, currentQueueId) {
     waiting,
   };
 }
+function musicRecipientCount(roomId, exceptUserId = null) {
+  return roomMembers(roomId).filter(member => member.user_id !== exceptUserId).length;
+}
+function repairMusicSession(room) {
+  const serverNow = now();
+  const queueIds = new Set(musicQueueRows(room.id).map(item => item.id));
+  const state = musicStateShape(musicStateRow(room.id));
+  let changed = false;
+  if (!['playing', 'paused', 'idle'].includes(state.status)) {
+    state.status = 'idle';
+    changed = true;
+  }
+  if (state.currentQueueId && !queueIds.has(state.currentQueueId)) {
+    state.currentQueueId = null;
+    state.status = 'idle';
+    state.positionMs = 0;
+    changed = true;
+  }
+  if (!state.currentQueueId && state.status !== 'idle') {
+    state.status = 'idle';
+    state.positionMs = 0;
+    changed = true;
+  }
+  if (!Number.isFinite(state.positionMs) || state.positionMs < 0 || state.positionMs > 12 * 60 * 60 * 1000) {
+    state.positionMs = Math.min(12 * 60 * 60 * 1000, Math.max(0, Number(state.positionMs) || 0));
+    changed = true;
+  }
+  const invite = state.currentQueueId
+    ? db.prepare('SELECT * FROM room_music_invites WHERE room_id = ? AND superseded = 0 ORDER BY created_at DESC, rowid DESC LIMIT 1').get(room.id)
+    : null;
+  const inviteRecipients = invite ? musicRecipientCount(room.id, invite.host_user_id) : 0;
+  const inviteStale = invite && serverNow - invite.created_at > 2 * 60 * 60 * 1000;
+  if (invite && (invite.queue_id !== state.currentQueueId || inviteRecipients === 0 || inviteStale)) {
+    db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE id = ?').run(invite.id);
+    if (inviteRecipients === 0 && state.status === 'playing') {
+      state.positionMs = musicPositionAt(state, serverNow);
+      state.status = 'paused';
+      changed = true;
+    }
+  }
+  if (changed) {
+    state.updatedAt = serverNow;
+    saveMusicState(room.id, state);
+  }
+}
 function musicPayload(room) {
+  repairMusicSession(room);
   const serverNow = now();
   const row = musicStateRow(room.id);
   const state = musicStateShape(row);
@@ -1697,6 +1743,8 @@ function musicPayload(room) {
     ownerId: room.owner_id,
     version: row.version || 0,
     searchConfigured: Boolean(YOUTUBE_API_KEY),
+    recipientCount: Math.max(0, roomMembers(room.id).length - 1),
+    notice: null,
     invite: latestMusicInvite(room.id, state.currentQueueId),
   };
 }
@@ -2438,7 +2486,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 201, { message });
       }
 
-      const musicMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})\/music(?:\/(queue|control|react|search|host|request|respond))?(?:\/([0-9a-f-]{36}))?$/i);
+      const musicMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})\/music(?:\/(queue|control|react|search|host|request|respond|reset))?(?:\/([0-9a-f-]{36}))?$/i);
       if (musicMatch) {
         const [, musicRoomId, musicSection, musicQueueId] = musicMatch;
         const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(musicRoomId);
@@ -2497,6 +2545,12 @@ const server = http.createServer(async (req, res) => {
           state.updatedAt = now();
           saveMusicState(musicRoomId, state);
           db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND superseded = 0').run(musicRoomId);
+          const recipientCount = musicRecipientCount(musicRoomId, user.id);
+          if (recipientCount === 0) {
+            const notice = 'Room me abhi sirf tum ho. Gana tumhare liye laga diya hai. Dost aayega to fir sabko bula lena.';
+            const music = { ...broadcastMusic(room), recipientCount: 0, notice };
+            return json(res, 201, { music, inviteId: null, recipientCount: 0, notice, pushAttempted: false, pushTokenCount: 0 });
+          }
           const invite = {
             id: crypto.randomUUID(), room_id: musicRoomId, queue_id: song.id,
             host_user_id: user.id, host_name: member.display_name, created_at: now(),
@@ -2505,7 +2559,25 @@ const server = http.createServer(async (req, res) => {
             .run(invite.id, invite.room_id, invite.queue_id, invite.host_user_id, invite.host_name, invite.created_at);
           const music = broadcastMusic(room);
           const pushTokens = await sendMusicInvitePush(room, invite, song);
-          return json(res, 201, { music, inviteId: invite.id, pushAttempted: pushTokens > 0, pushTokenCount: pushTokens });
+          return json(res, 201, { music, inviteId: invite.id, recipientCount, notice: null, pushAttempted: pushTokens > 0, pushTokenCount: pushTokens });
+        }
+        if (musicSection === 'reset' && req.method === 'POST') {
+          const state = musicStateShape(musicStateRow(musicRoomId));
+          const members = roomMembers(musicRoomId);
+          const hostOffline = !state.hostUserId || !onlineUserIds().has(state.hostUserId);
+          const allowed = canControlMusic(room, state, user.id) || members.length <= 1 || hostOffline;
+          if (!allowed) return json(res, 403, { error: 'Sirf host music reset kar sakta hai.' });
+          db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND superseded = 0').run(musicRoomId);
+          saveMusicState(musicRoomId, {
+            currentQueueId: null,
+            status: 'idle',
+            positionMs: 0,
+            updatedAt: now(),
+            hostUserId: null,
+          });
+          const notice = 'Music reset ho gaya. Chat aur queue safe hain.';
+          const music = { ...broadcastMusic(room), notice };
+          return json(res, 200, { music, notice });
         }
         if (musicSection === 'respond' && req.method === 'POST') {
           const body = await readBody(req);

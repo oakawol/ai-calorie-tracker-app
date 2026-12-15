@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   expectedMusicPositionMs, formatMusicTime, musicClockOffsetMs,
-  musicDriftDecision, parseYouTubeVideoId, shouldApplyMusicCorrection, shouldApplyMusicSync,
+  musicDriftDecision, musicRequestNotice, parseYouTubeVideoId, sanitizeRoomMusicState,
+  shouldApplyMusicCorrection, shouldApplyMusicSync,
 } from '../shared/roomMusic';
 
 describe('room music client sync', () => {
@@ -44,5 +45,37 @@ describe('room music client sync', () => {
     expect(formatMusicTime(0)).toBe('0:00');
     expect(formatMusicTime(65000)).toBe('1:05');
     expect(formatMusicTime(3661000)).toBe('1:01:01');
+  });
+});
+
+
+describe('room music recovery', () => {
+  it('solo request gets a cute notice instead of a stuck invite', () => {
+    expect(musicRequestNotice(0)).toContain('sirf tum ho');
+    expect(musicRequestNotice(2)).toBeNull();
+  });
+
+  it('corrupt music payload degrades without blocking the room', () => {
+    const music = sanitizeRoomMusicState({
+      roomId: 'room-1',
+      queue: [
+        { id: 'song-1', videoId: 'dQw4w9WgXcQ', title: 'Song', reactions: 'bad' },
+        { id: 'bad', videoId: 'not valid', title: 'Bad' },
+      ],
+      currentQueueId: 'missing',
+      status: 'playing',
+      positionMs: Number.NaN,
+      updatedAt: 'bad',
+      serverNow: 100000,
+      recipientCount: 0,
+      invite: { id: 'invite-1', queueId: 'song-1', hostUserId: 'user-1', accepted: 'bad' },
+    }, 'room-1');
+    expect(music?.queue).toHaveLength(1);
+    expect(music?.queue[0]?.reactions).toEqual([]);
+    expect(music?.currentQueueId).toBeNull();
+    expect(music?.status).toBe('idle');
+    expect(music?.invite).toBeNull();
+    expect(sanitizeRoomMusicState(null, 'room-1')).toBeNull();
+    expect(sanitizeRoomMusicState({ roomId: 'other' }, 'room-1')).toBeNull();
   });
 });
