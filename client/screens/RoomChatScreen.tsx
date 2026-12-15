@@ -2358,7 +2358,7 @@ export default function RoomChatScreen() {
                 return (
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 }}>
                     {status.showOnlineDot && <View accessibilityLabel="Active now" style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dm.online }} />}
-                    <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? '#FF6B6B' : showWallpaperPhoto ? WALLPAPER_CONTRAST.headerText : dm.muted, fontSize: 12.5, lineHeight: 17, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '650', includeFontPadding: true, textShadowColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.textShadowColor : 'transparent', textShadowOffset: WALLPAPER_CONTRAST.textShadowOffset, textShadowRadius: showWallpaperPhoto ? WALLPAPER_CONTRAST.textShadowRadius : 0 }}>
+                    <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? '#FF6B6B' : showWallpaperPhoto ? WALLPAPER_CONTRAST.headerText : dm.muted, fontSize: 12.5, lineHeight: 17, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '600', includeFontPadding: true, textShadowColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.textShadowColor : 'transparent', textShadowOffset: WALLPAPER_CONTRAST.textShadowOffset, textShadowRadius: showWallpaperPhoto ? WALLPAPER_CONTRAST.textShadowRadius : 0 }}>
                       {status.label}
                     </Text>
                   </View>
