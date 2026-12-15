@@ -40,6 +40,11 @@ describe('voice recording presence', () => {
     expect(roomChat).toContain('RecordingMicPulse');
     expect(roomChat).toContain('voiceRecordingLabel(activeRecorders)');
     expect(roomChat).toContain('voiceRecordingLabel(roomRecorders)');
+    expect(roomChat).toContain('<RecordingBubble recorders={Object.values(voiceRecorders[activeRoom.id] ?? {})}');
+    expect(roomChat).toContain('<LiveRecordingWaveform samples={recordSamples} paused={recordPaused} />');
+    expect(roomChat).toContain('useAudioRecorderState(recorder, 80)');
+    expect(roomChat).toContain('meteringToLevel(recorderState.metering)');
+    expect(roomChat).not.toContain('[0.25, 0.35, 0.3, 0.45');
     expect(server).toContain("event?.type === 'recording'");
     expect(server).toContain('clearVoiceRecordingForSocket(socket)');
   });

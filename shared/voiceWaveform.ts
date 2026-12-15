@@ -14,3 +14,17 @@ export function smoothVoiceAmplitude(current: number, playing: boolean, deltaMs:
   const next = current + (target - current) * step;
   return Math.abs(target - next) < 0.01 ? target : next;
 }
+
+
+export const LIVE_RECORDING_BAR_COUNT = 28;
+
+// The newest real microphone sample is always the rightmost bar. Older
+// samples scroll left as recording continues. Empty space stays quiet.
+export function liveRecordingBars(samples: number[], count = LIVE_RECORDING_BAR_COUNT): number[] {
+  const safeCount = Math.max(1, Math.floor(count));
+  const clean = samples
+    .filter(value => Number.isFinite(value))
+    .map(value => Math.min(1, Math.max(0.04, value)));
+  const recent = clean.slice(-safeCount);
+  return [...Array.from({ length: safeCount - recent.length }, () => 0.06), ...recent];
+}

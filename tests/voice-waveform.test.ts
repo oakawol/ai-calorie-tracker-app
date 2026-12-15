@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { smoothVoiceAmplitude, smoothVoiceProgress } from '../shared/voiceWaveform';
+import { liveRecordingBars, smoothVoiceAmplitude, smoothVoiceProgress } from '../shared/voiceWaveform';
+import { meteringToLevel } from '../shared/roomChatLogic';
 
 describe('voice waveform smoothing', () => {
   it('moves progress in small frame steps', () => {
@@ -21,5 +22,17 @@ describe('voice waveform smoothing', () => {
     expect(smoothVoiceAmplitude(0, true, 16)).toBeLessThan(1);
     expect(smoothVoiceAmplitude(1, false, 16)).toBeLessThan(1);
     expect(smoothVoiceAmplitude(1, false, 16)).toBeGreaterThan(0);
+  });
+  it('puts the newest real microphone sample on the right', () => {
+    expect(liveRecordingBars([], 5)).toEqual([0.06, 0.06, 0.06, 0.06, 0.06]);
+    expect(liveRecordingBars([0.1, 0.9, 0.2], 5)).toEqual([0.06, 0.06, 0.1, 0.9, 0.2]);
+    expect(liveRecordingBars([0.1, 0.2, 0.3, 0.4, 0.5, 0.6], 4)).toEqual([0.3, 0.4, 0.5, 0.6]);
+  });
+
+  it('maps quiet and loud microphone metering to different bar heights', () => {
+    expect(meteringToLevel(undefined)).toBe(0.06);
+    expect(meteringToLevel(-55)).toBeLessThan(0.1);
+    expect(meteringToLevel(-30)).toBeGreaterThan(0.55);
+    expect(meteringToLevel(-8)).toBeGreaterThan(0.9);
   });
 });

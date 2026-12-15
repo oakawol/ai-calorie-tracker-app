@@ -109,8 +109,9 @@ export function normalizeWaveform(samples: number[], bars = 32): number[] {
 }
 
 export function meteringToLevel(meteringDb: number | undefined): number {
-  if (typeof meteringDb !== 'number' || !Number.isFinite(meteringDb)) return 0.18;
-  return Math.min(1, Math.max(0.05, (meteringDb + 60) / 55));
+  if (typeof meteringDb !== 'number' || !Number.isFinite(meteringDb)) return 0.06;
+  const normalized = Math.min(1, Math.max(0, (meteringDb + 55) / 50));
+  return Math.min(1, Math.max(0.04, Math.pow(normalized, 0.72)));
 }
 
 export const ROOM_DOCUMENT_MAX_BYTES = 25 * 1024 * 1024;
