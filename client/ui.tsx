@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, Pressable, TextInput, ScrollView, useWindowDimensions, type TextStyle, type ViewStyle } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getCurrentPalette, useAppTheme, type AppPalette } from '../src/theme/ThemeContext';
 import { useScrollEdgeHaptics } from '../src/utils/scrollEdgeHaptics';
 import { hapticButtonPress } from '../src/utils/haptics';
@@ -76,15 +77,16 @@ export const s: SharedStyles = new Proxy({} as SharedStyles, {
   }),
 });
 
-export function Page({ children, onScrollActivity, footer }: { children: React.ReactNode; onScrollActivity?: () => void; footer?: React.ReactNode }) {
+export function Page({ children, onScrollActivity, footer, safeArea = false }: { children: React.ReactNode; onScrollActivity?: () => void; footer?: React.ReactNode; safeArea?: boolean }) {
   const onScroll = useScrollEdgeHaptics(onScrollActivity ? () => onScrollActivity() : undefined);
   const { width } = useWindowDimensions();
   const { colors } = useAppTheme();
+  const insets = useSafeAreaInsets();
   return (
-    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+    <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: safeArea ? insets.top : 0 }}>
       <ScrollView
         style={{ backgroundColor: colors.bg }}
-        contentContainerStyle={[s.page, width < 700 && { paddingHorizontal: width < 350 ? 14 : width < 400 ? 16 : 18, paddingTop: 16, gap: width < 350 ? 14 : 16, paddingBottom: footer ? 176 : 132 }]}
+        contentContainerStyle={[s.page, width < 700 && { paddingHorizontal: width < 350 ? 14 : width < 400 ? 16 : 18, paddingTop: 16, gap: width < 350 ? 14 : 16, paddingBottom: safeArea ? Math.max(156, insets.bottom + 132) : footer ? 176 : 132 }]}
         onScroll={onScroll}
         scrollEventThrottle={8}
         bounces

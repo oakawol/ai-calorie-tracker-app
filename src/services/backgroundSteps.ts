@@ -246,29 +246,29 @@ if (Platform.OS === 'ios') void ensureIosSubscription();
  * step cannot complete.
  */
 export async function enableBackgroundSteps(goal: number, accountId?: string): Promise<string> {
-  if (Platform.OS === 'web') throw new Error('Background steps sirf iOS ya Android app me chalega.');
+  if (Platform.OS === 'web') throw new Error('Background Steps works in the iOS and Android app.');
   if (!await requestNotificationPermission()) {
     throw new Error('Notification permission nahi mili. Phone Settings me Oakawol ke notifications allow karo, fir dobara try karo.');
   }
   const health = await getHealthStatus(accountId);
   if (!health.enabled) {
     throw new Error(Platform.OS === 'android'
-      ? 'Pehle Health Connect connect karo, fir background steps on karo.'
-      : 'Pehle Apple Health connect karo, fir background steps on karo.');
+      ? 'Connect Health Connect first.'
+      : 'Connect Apple Health first.');
   }
 
   if (Platform.OS === 'android') {
     const background = await getHealthConnectBackgroundStatus();
     if (background.featureAvailable === false) {
-      throw new Error('Is phone ke Health Connect me background read available nahi hai (naya Android/Health Connect chahiye). Steps app khulne par check honge.');
+      throw new Error('Background read is unavailable in this Health Connect version.');
     }
     if (!await requestHealthConnectBackgroundAccess()) {
-      throw new Error('Health Connect me background read permission nahi mili. Manage permissions me jaakar allow karo, fir dobara try karo.');
+      throw new Error('Allow background read in Health Connect, then try again.');
     }
     await writeConfig({ enabled: true, goal, accountId });
     await registerAndroidTask();
     void runBackgroundStepCheck().catch(() => undefined);
-    return 'Background steps on ho gaya. App band ho tab bhi Android har 1 ghante ke aas paas steps check karega (exact time Android decide karta hai) aur milestone par cute notification aayega.';
+    return 'Background Steps is on.';
   }
 
   // iOS
@@ -278,7 +278,7 @@ export async function enableBackgroundSteps(goal: number, accountId?: string): P
     if (typeof module.configureBackgroundTypes !== 'function'
       || typeof module.enableBackgroundDelivery !== 'function'
       || typeof module.subscribeToChanges !== 'function') {
-      throw new Error('Is build me Apple Health background delivery nahi hai. Naya IPA lagega, tab tak steps app khulne par check honge.');
+      throw new Error('This build cannot wake for Apple Health steps. A new IPA is needed.');
     }
     await writeConfig({ enabled: true, goal, accountId });
     iosSubscription?.remove();
@@ -293,16 +293,16 @@ export async function enableBackgroundSteps(goal: number, accountId?: string): P
     if (!delivered) {
       await module.clearBackgroundTypes().catch(() => false);
       await writeConfig({ enabled: false });
-      throw new Error('Is build me Apple Health background delivery on nahi ho payi. Naya IPA lagega jisme ye entitlement ho, tab tak steps app khulne par check honge.');
+      throw new Error('Apple Health background delivery could not turn on. A new IPA is needed.');
     }
     subscribeIos(module);
     return true;
   });
   if (!result) {
-    throw new Error('Apple Health is build me available nahi hai. iOS development/production build chahiye, Expo Go me nahi chalega.');
+    throw new Error('Apple Health is unavailable in this build.');
   }
   void runBackgroundStepCheck().catch(() => undefined);
-  return 'Background steps on ho gaya. App band ho tab bhi Apple Health naye steps par app ko jagayega (lagbhag har 1 ghante, exact time iOS decide karta hai) aur milestone par cute notification aayega. App ko swipe karke force-quit kar diya to iOS dobara kholne tak nahi jagayega.';
+  return 'Background Steps is on.';
 }
 
 export async function disableBackgroundSteps(): Promise<string> {
@@ -321,7 +321,7 @@ export async function disableBackgroundSteps(): Promise<string> {
       await module.disableBackgroundDelivery(STEP_TYPE).catch(() => false);
     }).catch(() => undefined);
   }
-  return 'Background steps band ho gaya. Steps ab app khulne par hi check honge.';
+  return 'Background Steps is off.';
 }
 
 /**

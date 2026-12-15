@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
-import { ArrowDown, ArrowUp, RotateCcw } from 'lucide-react-native';
+import { Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { ArrowDown, ArrowUp, Bell, Check, HeartPulse, MessageCircle, RotateCcw, Smartphone } from 'lucide-react-native';
 import { useNutrition } from '../src/store';
 import { getReminderSettings, setRemindersEnabled, type ReminderSettings } from '../src/services/notifications';
 import { getHealthStatus, HEALTH_PROVIDER_NAME, openHealthConnectSettings, requestHealthAccess, setHealthEnabled, type HealthStatus } from '../src/services/healthKit';
-import { HEALTH_PROVIDERS } from '../shared/healthProviders';
 import { hapticTabSelect } from '../src/utils/haptics';
 import { Card, Button, C, s } from './ui';
 import { disableBackgroundSteps, enableBackgroundSteps, getBackgroundStepsStatus, type BackgroundStepsStatus } from '../src/services/backgroundSteps';
@@ -12,18 +11,55 @@ import { getChatPushConfigStatus, sendTestStepNotification } from '../src/servic
 
 const DEFAULT_PRIORITY = Platform.OS === 'android' ? ['Health Connect', 'Phone'] : ['Apple Health', 'Phone'];
 
+function StatusPill({ label, tone = 'neutral' }: { label: string; tone?: 'good' | 'warn' | 'neutral' }) {
+  const color = tone === 'good' ? C.green : tone === 'warn' ? C.yellow : C.muted;
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 0, borderWidth: 1, borderColor: color, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5, backgroundColor: C.cardInner }}>
+      {tone === 'good' && <Check color={color} size={13} strokeWidth={3} />}
+      <Text maxFontSizeMultiplier={1.15} style={{ color, fontSize: 11, lineHeight: 15, fontWeight: '900', includeFontPadding: true }}>{label}</Text>
+    </View>
+  );
+}
+
+function SectionTitle({ icon, title, pill }: { icon: React.ReactNode; title: string; pill: React.ReactNode }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+      <View style={{ width: 38, height: 38, flexShrink: 0, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>{icon}</View>
+      <Text maxFontSizeMultiplier={1.18} style={{ flex: 1, minWidth: 0, color: C.text, fontSize: 17, lineHeight: 23, fontWeight: '900', includeFontPadding: true }}>{title}</Text>
+      {pill}
+    </View>
+  );
+}
+
+function StatusRow({ label, value, good }: { label: string; value: string; good?: boolean }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingVertical: 9, borderTopWidth: 1, borderTopColor: C.line }}>
+      <Text maxFontSizeMultiplier={1.2} style={{ flex: 1, minWidth: 0, color: C.muted, fontSize: 13, lineHeight: 19, fontWeight: '700', includeFontPadding: true }}>{label}</Text>
+      <Text maxFontSizeMultiplier={1.2} style={{ maxWidth: '58%', flexShrink: 1, textAlign: 'right', color: good ? C.green : C.text, fontSize: 13, lineHeight: 19, fontWeight: '900', includeFontPadding: true }}>{value}</Text>
+    </View>
+  );
+}
+
+function InnerCard({ children }: { children: React.ReactNode }) {
+  return <View style={{ borderWidth: 1, borderColor: C.line, borderRadius: 18, padding: 14, gap: 12, backgroundColor: C.card, minWidth: 0 }}>{children}</View>;
+}
+
 export default function NativeIntegrationsCard() {
   const n = useNutrition();
   const account = n.user?.id;
+  const { width } = useWindowDimensions();
+  const compact = width < 380;
   const [reminders, setReminders] = useState<ReminderSettings | null>(null);
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [backgroundSteps, setBackgroundSteps] = useState<BackgroundStepsStatus | null>(null);
   const chatPushConfigured = getChatPushConfigStatus().projectIdConfigured;
+
   async function refreshBackgroundSteps() {
     setBackgroundSteps(await getBackgroundStepsStatus(account).catch(() => null));
   }
+
   useEffect(() => {
     let active = true;
     setReminders(null);
@@ -35,11 +71,13 @@ export default function NativeIntegrationsCard() {
       .catch((e) => { if (active) setMessage(e instanceof Error ? e.message : 'Please try again.'); });
     return () => { active = false; };
   }, [account]);
+
   async function act(fn: () => Promise<void>) {
     setBusy(true);
     setMessage('');
     try { await fn(); } catch (e) { setMessage(e instanceof Error ? e.message : 'Please try again.'); } finally { setBusy(false); }
   }
+
   const savedPriority = (n.appSettings.healthSourcePriority ?? []).filter(source => DEFAULT_PRIORITY.includes(source));
   const priority = [...savedPriority, ...DEFAULT_PRIORITY.filter(source => !savedPriority.includes(source))];
   const move = (index: number, direction: -1 | 1) => {
@@ -51,96 +89,179 @@ export default function NativeIntegrationsCard() {
     void hapticTabSelect();
     void n.updateAppSettings({ healthSourcePriority: next });
   };
+
+  const backgroundOn = backgroundSteps?.enabled === true;
+  const notificationLabel = backgroundSteps === null
+    ? 'Checking'
+    : backgroundSteps.notificationPermission === 'granted'
+      ? 'Allowed'
+      : backgroundSteps.notificationPermission === 'denied'
+        ? 'Not allowed'
+        : backgroundSteps.notificationPermission === 'unsupported'
+          ? 'Unavailable'
+          : 'Not asked yet';
+  const lastCheckLabel = backgroundSteps?.lastCheckAt
+    ? `${new Date(backgroundSteps.lastCheckAt).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}${backgroundSteps.lastSteps !== null ? ` · ${backgroundSteps.lastSteps.toLocaleString()} steps` : ''}`
+    : 'Not yet';
+
   return (
-    <Card>
-      <Text style={s.label}>Reminders and health sync</Text>
-      <Text style={s.sub}>Meal reminders at 08:00, 13:00 and 20:00. Water at 10:00, 15:00 and 18:00 in device local time. Permission is requested when you enable them.</Text>
-      <Button title={reminders?.enabled ? 'Disable reminders' : 'Enable reminders'} secondary disabled={busy || !reminders?.supported} onPress={() => void act(async () => setReminders(await setRemindersEnabled(!reminders?.enabled, account)))} />
-      {reminders && !reminders.supported && <Text style={s.sub}>Reminders are available in the iOS or Android app.</Text>}
-      <Text style={[s.label, { marginTop: 8 }]}>Integrations</Text>
-      <Text style={s.sub}>Connected health data syncs automatically when the app opens or returns to the foreground. Real steps raise your minimum burn for the day.</Text>
-      {HEALTH_PROVIDERS.filter(provider => provider.id === 'phone' || provider.id === (Platform.OS === 'android' ? 'health-connect' : 'apple-health')).map((provider) => (
-        <View key={provider.id} style={{ borderWidth: 1, borderColor: C.line, borderRadius: 14, padding: 13, gap: 6 }}>
-          <View style={[s.row, { alignItems: 'flex-start' }]}>
-            <Text style={{ color: C.text, fontSize: 16, fontWeight: '700', flex: 1 }}>{provider.name}</Text>
-            <Text style={{ color: provider.status === 'available' ? C.green : C.yellow, fontSize: 11, fontWeight: '700' }}>{provider.statusLabel}</Text>
+    <Card style={{ gap: 14 }}>
+      <View style={{ gap: 4 }}>
+        <Text style={s.label}>Reminders and health sync</Text>
+        <Text style={s.sub}>Simple controls. Clear status.</Text>
+      </View>
+
+      <InnerCard>
+        <SectionTitle
+          icon={<Bell color={C.coral} size={19} />}
+          title="Meal and water reminders"
+          pill={<StatusPill label={reminders?.enabled ? 'On' : 'Off'} tone={reminders?.enabled ? 'good' : 'neutral'} />}
+        />
+        <Text style={s.sub}>Meals at 8:00, 13:00 and 20:00. Water at 10:00, 15:00 and 18:00.</Text>
+        <Button
+          title={reminders?.enabled ? 'Turn off reminders' : 'Turn on reminders'}
+          secondary
+          disabled={busy || !reminders?.supported}
+          onPress={() => void act(async () => setReminders(await setRemindersEnabled(!reminders?.enabled, account)))}
+        />
+        {reminders && !reminders.supported && <Text style={s.sub}>Available in the iOS and Android app.</Text>}
+      </InnerCard>
+
+      <View style={{ gap: 4, marginTop: 2 }}>
+        <Text style={s.label}>Integrations</Text>
+        <Text style={s.sub}>Health data syncs when the app opens.</Text>
+      </View>
+
+      <InnerCard>
+        <SectionTitle
+          icon={<HeartPulse color={C.coral} size={20} />}
+          title={HEALTH_PROVIDER_NAME}
+          pill={<StatusPill label={health?.enabled ? 'Connected' : health ? 'Not connected' : 'Checking'} tone={health?.enabled ? 'good' : 'neutral'} />}
+        />
+        <Text style={s.sub}>Steps, active energy, weight, sleep and nutrition.</Text>
+        {!health?.available && health && <Text style={s.sub}>{Platform.OS === 'android' ? 'Install or update Health Connect, then try again.' : 'Available in the iOS app with Apple Health enabled.'}</Text>}
+        <View style={{ flexDirection: compact ? 'column' : 'row', gap: 10 }}>
+          <Button
+            style={{ flex: 1, minWidth: 0 }}
+            title={health?.enabled ? 'Disconnect' : 'Connect'}
+            secondary
+            disabled={busy || !health?.available}
+            onPress={() => void act(async () => setHealth(health?.enabled ? await setHealthEnabled(false, account) : await requestHealthAccess(account)))}
+          />
+          {health?.enabled && <Button style={{ flex: 1, minWidth: 0 }} title="Sync now" disabled={busy} onPress={() => void act(n.syncHealth)} />}
+        </View>
+        {Platform.OS === 'android' && health?.available && (
+          <Button title="Manage permissions" secondary disabled={busy} onPress={() => void act(openHealthConnectSettings)} />
+        )}
+      </InnerCard>
+
+      {(Platform.OS === 'android' || Platform.OS === 'ios') && (
+        <InnerCard>
+          <SectionTitle
+            icon={<Smartphone color={C.coral} size={19} />}
+            title="Background Steps"
+            pill={<StatusPill label={backgroundSteps === null ? 'Checking' : backgroundOn ? 'On' : 'Off'} tone={backgroundOn ? 'good' : 'neutral'} />}
+          />
+          <Text style={s.sub}>Checks steps about hourly while the app is closed. Milestones can send a notification. {Platform.OS === 'ios' ? 'iOS' : 'Android'} controls the exact timing.</Text>
+          <View>
+            <StatusRow label={HEALTH_PROVIDER_NAME} value={backgroundSteps?.healthConnected ? 'Connected' : 'Not connected'} good={backgroundSteps?.healthConnected} />
+            <StatusRow label="Notifications" value={notificationLabel} good={backgroundSteps?.notificationPermission === 'granted'} />
+            {Platform.OS === 'android' && (
+              <StatusRow
+                label="Background permission"
+                value={backgroundSteps?.healthBackgroundFeatureAvailable === false ? 'Unavailable' : backgroundSteps?.healthBackgroundPermission ? 'Allowed' : 'Not allowed'}
+                good={backgroundSteps?.healthBackgroundPermission === true}
+              />
+            )}
+            <StatusRow label="Last check" value={lastCheckLabel} />
           </View>
-          <Text style={s.sub}>{provider.method} · {provider.data.join(' · ')}</Text>
-          <Text style={s.sub}>{provider.detail}</Text>
-          {provider.id !== 'phone' && (
-            <>
-              <Text style={s.sub}>{health?.message ?? `Checking ${HEALTH_PROVIDER_NAME} availability.`}</Text>
-              <Button title={health?.enabled ? `Disconnect ${HEALTH_PROVIDER_NAME}` : `Connect ${HEALTH_PROVIDER_NAME}`} secondary disabled={busy || !health?.available} onPress={() => void act(async () => setHealth(health?.enabled ? await setHealthEnabled(false, account) : await requestHealthAccess(account)))} />
-              {health?.enabled && <Button title={`Sync ${HEALTH_PROVIDER_NAME} now`} disabled={busy} onPress={() => void act(n.syncHealth)} />}
-              {Platform.OS === 'android' && health?.available && <Button title="Manage Health Connect permissions" secondary disabled={busy} onPress={() => void act(openHealthConnectSettings)} />}
-              {(Platform.OS === 'android' || Platform.OS === 'ios') && (
-                <>
-                  <Text style={[s.label, { marginTop: 8 }]}>Background steps (app band ho tab bhi)</Text>
-                  <Text style={s.sub}>
-                    {Platform.OS === 'android'
-                      ? 'App band ho tab bhi Android lagbhag har 1 ghante steps check karega aur milestone (goal ka 25/50/75/100% ya har 2000 steps) par cute notification aayega. Iske liye Health Connect background read permission lagegi. Exact time Android decide karta hai, battery saver use aur delay kar sakta hai, aur app force-stop kar diya to dobara kholne tak check nahi hoga.'
-                      : 'App band ho tab bhi Apple Health naye steps par app ko background me jagayega (lagbhag har 1 ghante) aur milestone (goal ka 25/50/75/100% ya har 2000 steps) par cute notification aayega. Exact time iOS decide karta hai. App ko swipe karke force-quit kar diya to iOS dobara kholne tak nahi jagayega. Apple read permission chhupata hai, isliye steps na dikhe to Apple Health me Oakawol ki permission check karo.'}
-                  </Text>
-                  <Text style={s.sub}>
-                    Status: {backgroundSteps === null ? 'checking…' : [
-                      backgroundSteps.enabled ? 'on' : 'off',
-                      backgroundSteps.registered
-                        ? (Platform.OS === 'android' ? 'background task registered' : 'Apple Health observer active')
-                        : 'background check registered nahi hai',
-                      `notification permission ${backgroundSteps.notificationPermission}`,
-                      Platform.OS === 'android'
-                        ? `Health Connect background permission ${backgroundSteps.healthBackgroundPermission ? 'granted' : 'nahi mili'}${backgroundSteps.healthBackgroundFeatureAvailable === false ? ' (is phone par feature available nahi hai)' : ''}`
-                        : `Apple Health ${backgroundSteps.healthConnected ? 'connected' : 'connected nahi hai'}`,
-                      backgroundSteps.lastCheckAt
-                        ? `last background check ${new Date(backgroundSteps.lastCheckAt).toLocaleString()}${backgroundSteps.lastSteps !== null ? `, ${backgroundSteps.lastSteps.toLocaleString()} steps` : ''}`
-                        : 'abhi tak koi background check nahi hua',
-                    ].join(' · ')}
-                  </Text>
-                  {backgroundSteps?.enabled
-                    ? <Button title="Background steps band karo" secondary disabled={busy} onPress={() => void act(async () => {
-                        setMessage(await disableBackgroundSteps());
-                        await refreshBackgroundSteps();
-                      })} />
-                    : <Button title="Background steps on karo" disabled={busy || !health?.enabled} onPress={() => void act(async () => {
-                        setMessage(await enableBackgroundSteps(n.profile.dailyStepsGoal ?? 10000, account));
-                        await refreshBackgroundSteps();
-                      })} />}
-                  {!health?.enabled && <Text style={s.sub}>Pehle upar se {HEALTH_PROVIDER_NAME} connect karo, fir background steps on hoga.</Text>}
-                  <Button title="Test notification bhejo" secondary disabled={busy} onPress={() => void act(async () => {
-                    await sendTestStepNotification();
-                    setMessage('Test notification bhej diya. Upar banner dikhna chahiye.');
-                    await refreshBackgroundSteps();
-                  })} />
-                  <Text style={s.sub}>
-                    Chat push (app band ho tab dost ke message ka notification): {chatPushConfigured
-                      ? 'push project configured hai. Notification permission ke baad token register hoga.'
-                      : 'abhi configured nahi hai, isliye band app me chat message ka push nahi aayega. Iske liye EAS project id aur Apple/Google push credentials ke saath naya signed build lagega. Step milestone notifications iske bina bhi kaam karte hain.'}
-                  </Text>
-                </>
-              )}
-            </>
-          )}
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            {backgroundOn ? (
+              <Button
+                style={{ flex: 1, minWidth: 0 }}
+                title="Turn off"
+                secondary
+                disabled={busy}
+                onPress={() => void act(async () => {
+                  await disableBackgroundSteps();
+                  setMessage('Background Steps is off.');
+                  await refreshBackgroundSteps();
+                })}
+              />
+            ) : (
+              <Button
+                style={{ flex: 1, minWidth: 0 }}
+                title="Turn on"
+                disabled={busy || !health?.enabled}
+                onPress={() => void act(async () => {
+                  await enableBackgroundSteps(n.profile.dailyStepsGoal ?? 10000, account);
+                  setMessage('Background Steps is on.');
+                  await refreshBackgroundSteps();
+                })}
+              />
+            )}
+            <Button
+              style={{ flex: 1, minWidth: 0 }}
+              title="Send test"
+              secondary
+              disabled={busy}
+              onPress={() => void act(async () => {
+                await sendTestStepNotification();
+                setMessage('Test notification sent.');
+                await refreshBackgroundSteps();
+              })}
+            />
+          </View>
+          {!health?.enabled && <Text style={s.sub}>Connect {HEALTH_PROVIDER_NAME} first.</Text>}
+        </InnerCard>
+      )}
+
+      <InnerCard>
+        <SectionTitle
+          icon={<MessageCircle color={C.coral} size={19} />}
+          title="Chat Push"
+          pill={<StatusPill label={chatPushConfigured ? 'Ready' : 'Not ready'} tone={chatPushConfigured ? 'good' : 'warn'} />}
+        />
+        <Text style={s.sub}>
+          {chatPushConfigured
+            ? 'Closed app chat alerts can register after notification permission.'
+            : 'Closed app chat alerts are not ready yet. Step alerts still work.'}
+        </Text>
+      </InnerCard>
+
+      <InnerCard>
+        <SectionTitle
+          icon={<Smartphone color={C.coral} size={19} />}
+          title="Track with phone"
+          pill={<StatusPill label="Not enabled" tone="warn" />}
+        />
+        <Text style={s.sub}>Phone only step tracking is off in this build. Connected health steps still appear.</Text>
+      </InnerCard>
+
+      <View style={{ gap: 10 }}>
+        <View style={{ gap: 3 }}>
+          <Text style={s.label}>Health source priority</Text>
+          <Text style={s.sub}>The higher source wins when readings match.</Text>
         </View>
-      ))}
-      <Text style={[s.label, { marginTop: 8 }]}>Health data source priority</Text>
-      <Text style={s.sub}>When two sources report the same reading, the higher source wins. Use arrows to reorder.</Text>
-      {priority.map((source, index) => (
-        <View key={source} style={[s.row, { backgroundColor: C.cardInner, borderRadius: 12, padding: 12 }]}>
-          <Text style={{ color: C.text, fontWeight: '700', flex: 1 }}>{index + 1}. {source}</Text>
-          <Pressable accessibilityLabel={`Move ${source} up`} disabled={index === 0} onPress={() => move(index, -1)} style={{ opacity: index === 0 ? 0.3 : 1, padding: 6 }}>
-            <ArrowUp color={C.muted} size={18} />
-          </Pressable>
-          <Pressable accessibilityLabel={`Move ${source} down`} disabled={index === priority.length - 1} onPress={() => move(index, 1)} style={{ opacity: index === priority.length - 1 ? 0.3 : 1, padding: 6 }}>
-            <ArrowDown color={C.muted} size={18} />
-          </Pressable>
-        </View>
-      ))}
-      <Pressable accessibilityLabel="Reset health source priority" onPress={() => { void hapticTabSelect(); void n.updateAppSettings({ healthSourcePriority: DEFAULT_PRIORITY }); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <RotateCcw color={C.coral} size={16} />
-        <Text style={{ color: C.coral, fontWeight: '700' }}>Reset priority order</Text>
-      </Pressable>
+        {priority.map((source, index) => (
+          <View key={source} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.cardInner, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10 }}>
+            <Text style={{ color: C.text, fontWeight: '800', flex: 1, minWidth: 0 }}>{index + 1}. {source}</Text>
+            <Pressable accessibilityLabel={`Move ${source} up`} disabled={index === 0} onPress={() => move(index, -1)} style={{ opacity: index === 0 ? 0.3 : 1, width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
+              <ArrowUp color={C.muted} size={18} />
+            </Pressable>
+            <Pressable accessibilityLabel={`Move ${source} down`} disabled={index === priority.length - 1} onPress={() => move(index, 1)} style={{ opacity: index === priority.length - 1 ? 0.3 : 1, width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
+              <ArrowDown color={C.muted} size={18} />
+            </Pressable>
+          </View>
+        ))}
+        <Pressable accessibilityLabel="Reset health source priority" onPress={() => { void hapticTabSelect(); void n.updateAppSettings({ healthSourcePriority: DEFAULT_PRIORITY }); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 }}>
+          <RotateCcw color={C.coral} size={16} />
+          <Text style={{ color: C.coral, fontWeight: '800' }}>Reset priority order</Text>
+        </Pressable>
+      </View>
+
       {!!n.healthSyncMessage && <Text style={s.sub}>{n.healthSyncMessage}</Text>}
-      {!!message && <Text accessibilityRole="alert" style={s.error}>{message}</Text>}
+      {!!message && <Text accessibilityRole="alert" style={s.sub}>{message}</Text>}
     </Card>
   );
 }

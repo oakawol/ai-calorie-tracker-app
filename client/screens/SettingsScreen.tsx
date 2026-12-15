@@ -136,7 +136,7 @@ export default function SettingsScreen() {
   const glassLabel = (ml: number) => settings.waterUnit === 'floz' ? `${(ml / 29.5735).toFixed(1)} fl oz` : `${ml} ml`;
 
   return (
-    <Page>
+    <Page safeArea>
       <Heading eyebrow="YOUR FARMHOUSE RULES" title="Settings" subtitle="Personal info, app choices, sources and account in one place." />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 14, paddingHorizontal: 14 }}>
         <Search color={C.muted} size={18} />
@@ -285,7 +285,7 @@ export default function SettingsScreen() {
               <Text style={s.sub}>Reminder times follow the built in meal and water schedule. Waking and sleeping times guide quiet hours as scheduling support lands.</Text>
 
               <Text style={[s.label, { color: C.coral, marginTop: 8 }]}>Integrations</Text>
-              <Text style={s.sub}>Apple Health on iPhone, Health Connect on Android and phone tracking live in the card below with honest connection states.</Text>
+              <Text style={s.sub}>Health, notifications and phone tracking are below.</Text>
             </>
           )}
         </Card>

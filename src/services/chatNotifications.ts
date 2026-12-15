@@ -261,16 +261,16 @@ export function checkStepMilestones(steps: number | null, goal: number, accountI
  * path (permission, Android channel, sound) without waiting for steps.
  */
 export async function sendTestStepNotification(): Promise<void> {
-  if (Platform.OS === 'web') throw new Error('Test notification sirf iOS ya Android app me chalega.');
+  if (Platform.OS === 'web') throw new Error('Test notifications work in the iOS and Android app.');
   if (!await requestNotificationPermission()) {
-    throw new Error('Notification permission nahi mili. Phone Settings me Oakawol ke notifications allow karo, fir dobara try karo.');
+    throw new Error('Allow Oakawol notifications in phone Settings, then try again.');
   }
   const module = await notifications();
   await module.scheduleNotificationAsync({
     identifier: `oakawol-steps-test-${Date.now()}`,
     content: {
       title: '👣 Test notification',
-      body: 'Ye dikh gaya matlab step milestone notifications kaam karenge. Sprite khush hai.',
+      body: 'Step milestone notifications are working.',
       sound: 'default',
       data: { url: '/', stepMilestone: 'test' }, categoryIdentifier: 'oakawol-health',
       ...(Platform.OS === 'android' ? { channelId: 'oakawol-steps' } : {}),
