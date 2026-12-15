@@ -1,1 +1,1877 @@
-{"assets":{},"version":"pending"}
+{
+  "version": "v1-b410b453120f",
+  "assets": {
+    "male-01": {
+      "sleepStay": {
+        "file": "sleepStay.b25e6a707ea4c8b3.webp",
+        "bytes": 303434,
+        "sha256": "b25e6a707ea4c8b3c23f8cf76b20b41a591cf0ca75c2603e0792eb556b6ef46d",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "stretching": {
+        "file": "stretching.9d5242d350400379.webp",
+        "bytes": 358298,
+        "sha256": "9d5242d350400379305988f1a05904c99d7150cf559e183fc3c84f983afae3b6",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "sleepWake": {
+        "file": "sleepWake.f6ce4280256af5a2.webp",
+        "bytes": 348726,
+        "sha256": "f6ce4280256af5a2d52374369b1840abf8c2f21a264a06daa3af12a253d479c6",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "laptop": {
+        "file": "laptop.9c72f2e56dc079c3.webp",
+        "bytes": 425540,
+        "sha256": "9c72f2e56dc079c3ea16ff7a927b7f008d7ca5d60d8c6b1b24d073944aa35e0a",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "gaming": {
+        "file": "gaming.adf7aedce98a5116.webp",
+        "bytes": 358268,
+        "sha256": "adf7aedce98a511610e676a803f48f927cf11b5150d8a6bba7aaf337ba814664",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "reading": {
+        "file": "reading.ba0e13d9645c4d8a.webp",
+        "bytes": 370728,
+        "sha256": "ba0e13d9645c4d8a7bda19907ca64b7cebd472526801b303ea9edea164d923b2",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "eating": {
+        "file": "eating.6b840977a9fa50d2.webp",
+        "bytes": 384262,
+        "sha256": "6b840977a9fa50d2cf205580465a34fe47d95428c5b7af31491e5af95a07e081",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "waving": {
+        "file": "waving.afe6dca4d8f02ff7.webp",
+        "bytes": 387546,
+        "sha256": "afe6dca4d8f02ff797999c68a30d4e43572343ba95796f36998a19f6eaa9929e",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "fishing": {
+        "file": "fishing.3b355b3d74cebc1b.webp",
+        "bytes": 387056,
+        "sha256": "3b355b3d74cebc1bec021e9b257bfa0594cff4b327f28165600e4a3a6a5d7282",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "watering": {
+        "file": "watering.84db5f5fceb00923.webp",
+        "bytes": 430664,
+        "sha256": "84db5f5fceb00923f0e5523c63410f314a356f744d73fe8e5b8497a78ab13298",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "drinking": {
+        "file": "drinking.671e82acb4d179f6.webp",
+        "bytes": 379286,
+        "sha256": "671e82acb4d179f603c82542833af410291c128e59f15a572d052a0a4f47696d",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "cooking": {
+        "file": "cooking.422395dbb16de1c8.webp",
+        "bytes": 455092,
+        "sha256": "422395dbb16de1c8d0dd2af2c44ed2457f41f610856140ab36651b933690a42c",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "alert": {
+        "file": "alert.f54f67a92132c45e.webp",
+        "bytes": 380260,
+        "sha256": "f54f67a92132c45ed5d6cb5a6e2ec16e7ab9f81044417db54761fd80bc394eb3",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "brushing": {
+        "file": "brushing.f0028696759f34cb.webp",
+        "bytes": 391518,
+        "sha256": "f0028696759f34cbe229e0cfa7d0d1bd99d1846059a4c1c2e5cf871e68abe213",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "yoga": {
+        "file": "yoga.1bb068876edd5684.webp",
+        "bytes": 379584,
+        "sha256": "1bb068876edd5684b29b3ffe11adc2f4ca6af7763e326cb0b3a816e5bb9cd1a6",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "bathing": {
+        "file": "bathing.bd201420ea24ba6b.webp",
+        "bytes": 487218,
+        "sha256": "bd201420ea24ba6b166752034cedfea821344d4ad0451ed687f6331bb4c69def",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "running": {
+        "file": "running.45f1ee21d34a2b4b.webp",
+        "bytes": 372848,
+        "sha256": "45f1ee21d34a2b4b18d38b9aab751e9dcdfbb7962c2c16b3373c340f17c2c9e6",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "cycling": {
+        "file": "cycling.c30a285de3d99d1b.webp",
+        "bytes": 456586,
+        "sha256": "c30a285de3d99d1b3902924a8a1d9088489a8dce38a7b010745327c8b58631d7",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "dumbbell": {
+        "file": "dumbbell.195568f6da17ad9b.webp",
+        "bytes": 430204,
+        "sha256": "195568f6da17ad9bdd15c9dbdea1f4b1d733af25ea57b3c234de671b1a958f59",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "painting": {
+        "file": "painting.b7b4134fd7aa0a42.webp",
+        "bytes": 518300,
+        "sha256": "b7b4134fd7aa0a4286c0fba377e70821b8189a5e236780e7f7239cf204c3b68c",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "singing": {
+        "file": "singing.e404c3b37108d2e6.webp",
+        "bytes": 370000,
+        "sha256": "e404c3b37108d2e64639c89b3a9334cf6f9e49932650085a6193e19bd17b7b48",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "dancing": {
+        "file": "dancing.f01333f30511d09e.webp",
+        "bytes": 374126,
+        "sha256": "f01333f30511d09e9ea3e8f45c5dddacef6b6d65b088bf69a2483c7c46aa4047",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "football": {
+        "file": "football.0729ee21e5d26ad0.webp",
+        "bytes": 427854,
+        "sha256": "0729ee21e5d26ad0af5d73a6ed9a68b2eea13a548e8157560ed27a0f0059f6be",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "basketball": {
+        "file": "basketball.f2345c21cabf8b23.webp",
+        "bytes": 410696,
+        "sha256": "f2345c21cabf8b233150fdfb8f3885de78666e5c69e31970686adf817692bf95",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "skateboarding": {
+        "file": "skateboarding.6483f2333ecde7cd.webp",
+        "bytes": 405250,
+        "sha256": "6483f2333ecde7cd7f49ce19a73105c453ab56ae2ef03c14b74efa8134bca30b",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "knitting": {
+        "file": "knitting.c7be4a5ee6691616.webp",
+        "bytes": 463678,
+        "sha256": "c7be4a5ee66916163d6b6d3a4260d33c4658d90469fe50e0173805b117c6795a",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "baking": {
+        "file": "baking.e5c02cc824bf66b9.webp",
+        "bytes": 515442,
+        "sha256": "e5c02cc824bf66b93d6753fd4c0257054370291c108b1bd6bcabcfdc5550cdf3",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "dishes": {
+        "file": "dishes.d0de2d942d3767e4.webp",
+        "bytes": 471456,
+        "sha256": "d0de2d942d3767e40c987c2b309ffff09796474c9036bd995c795c9bffdc04f8",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "sweeping": {
+        "file": "sweeping.b3a3c6c6e702e377.webp",
+        "bytes": 431976,
+        "sha256": "b3a3c6c6e702e37722cf20487a0bc29bd0d94c908e0f69d0d61f8b370a2c2d0c",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "guitar": {
+        "file": "guitar.15c78933ffe85a19.webp",
+        "bytes": 485318,
+        "sha256": "15c78933ffe85a198ac3cc1f25b260617b944aa0bb16d5ca1fa2a496de2f1f55",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "photography": {
+        "file": "photography.e7f652a2c0b1cc06.webp",
+        "bytes": 358384,
+        "sha256": "e7f652a2c0b1cc0652741d8fc1600e8d30de36d64dd50ee03b31932eca4a82dd",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      }
+    },
+    "male-02": {
+      "sleepWake": {
+        "file": "sleepWake.09af838bbd9f0134.webp",
+        "bytes": 320748,
+        "sha256": "09af838bbd9f013425ec094b910aa4d8974418e4070ef823acc4291f4b755463",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "sleepStay": {
+        "file": "sleepStay.4eb07f6ac73a035c.webp",
+        "bytes": 298796,
+        "sha256": "4eb07f6ac73a035c539a7833657429640d7892ecdba86a4d8214df2422bf642c",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "stretching": {
+        "file": "stretching.34c954f5e6e37628.webp",
+        "bytes": 358668,
+        "sha256": "34c954f5e6e376281474332be5452297ffbdc602258e60639eed4aaaf51f7da7",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "laptop": {
+        "file": "laptop.1ddd8950816ab379.webp",
+        "bytes": 377388,
+        "sha256": "1ddd8950816ab379542da615bce8ed9740cbcbc1f32b527306d8f5ca593e8aa8",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "gaming": {
+        "file": "gaming.542645dd41e1f086.webp",
+        "bytes": 377972,
+        "sha256": "542645dd41e1f0863a369bcdc86d975507d8c5c3ad84085c447b6410d4b22faa",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "eating": {
+        "file": "eating.9a68460c320d48f0.webp",
+        "bytes": 426572,
+        "sha256": "9a68460c320d48f009748b5dc5693982d6472ecaf1a45cd83b252341c5b33895",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "waving": {
+        "file": "waving.660e2bc6523aebe1.webp",
+        "bytes": 374836,
+        "sha256": "660e2bc6523aebe1d2316b5c5e48ee43dfbaacf01d6904b7c13f6698a9ca44f9",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "reading": {
+        "file": "reading.0090d4055d5354c1.webp",
+        "bytes": 404612,
+        "sha256": "0090d4055d5354c180b49ea60f11675d0ccad60cd0da343b355a84db82e20152",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "watering": {
+        "file": "watering.3b81387954dfb481.webp",
+        "bytes": 414776,
+        "sha256": "3b81387954dfb4810bdf63f55514d97032ee319e08d548814f9f84d385f5ab30",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "fishing": {
+        "file": "fishing.5681e5c555095a57.webp",
+        "bytes": 446872,
+        "sha256": "5681e5c555095a57a41b3980c14a05a8c898e36c41d104527d169e04b52fd4af",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "drinking": {
+        "file": "drinking.eb7b37c67a753028.webp",
+        "bytes": 371866,
+        "sha256": "eb7b37c67a7530289bd8259afe38dd9bf87a21e822c690d54ce3a869dc0bfb3e",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "cooking": {
+        "file": "cooking.d43208bd12d1a48e.webp",
+        "bytes": 408020,
+        "sha256": "d43208bd12d1a48e3ee60c1ac510040a0c8be178a2381ccb1d0271e4e2651431",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "alert": {
+        "file": "alert.30781aa4e6339bb5.webp",
+        "bytes": 350626,
+        "sha256": "30781aa4e6339bb5399bcef8fd73523d976f8c8bbd602cbba439aa90b06a0ff2",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "brushing": {
+        "file": "brushing.f148bea6bfd3f179.webp",
+        "bytes": 388810,
+        "sha256": "f148bea6bfd3f179dc0c69edfde5417b6ad1d896471fc3a54a133fd9944ba0db",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "yoga": {
+        "file": "yoga.e436f34f215e40fd.webp",
+        "bytes": 330174,
+        "sha256": "e436f34f215e40fdff3c53984020a461751c470e47921cf6ceba4e822d975f95",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "bathing": {
+        "file": "bathing.4d44ba1d77c6261b.webp",
+        "bytes": 496358,
+        "sha256": "4d44ba1d77c6261ba59d5dd7be47cba079d7f9fd8f3e152c7d1d06c7bd513992",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "running": {
+        "file": "running.ab2d9ca6e48b9a52.webp",
+        "bytes": 370902,
+        "sha256": "ab2d9ca6e48b9a5299a698cd3440d77470428d085d98680de1c49f7417d8d800",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "cycling": {
+        "file": "cycling.7976d7abaf41ce3d.webp",
+        "bytes": 535176,
+        "sha256": "7976d7abaf41ce3db106228f536562fd8b5548c99f582c4e3815e068fc13f915",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "dumbbell": {
+        "file": "dumbbell.4e19f4cce679f88a.webp",
+        "bytes": 414744,
+        "sha256": "4e19f4cce679f88aae66bdceedbab5529a9659df4fd59357b6f5d87f1677c26e",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "painting": {
+        "file": "painting.1866c16b82e1119c.webp",
+        "bytes": 474954,
+        "sha256": "1866c16b82e1119ce814b4e726cb0b3a03f7e627be3b4d3afa957311bea91d0f",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "singing": {
+        "file": "singing.37c809ab8f91362d.webp",
+        "bytes": 373588,
+        "sha256": "37c809ab8f91362d0c024016880b5f5ddfe9164d942238a37570bb076501354c",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "dancing": {
+        "file": "dancing.417121f7d9c9731c.webp",
+        "bytes": 359968,
+        "sha256": "417121f7d9c9731cca66ad93a95050f1adb4ea620dcceccb87d9b098ec205cef",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "football": {
+        "file": "football.32aed1b075996f2a.webp",
+        "bytes": 397090,
+        "sha256": "32aed1b075996f2aa8fbb3c2eb948c0c2a9cb2983d8138ce86e6913fc8adb770",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "basketball": {
+        "file": "basketball.899785c4ae15137f.webp",
+        "bytes": 393884,
+        "sha256": "899785c4ae15137fe9f10629260294ff35af854c736a41788f650f72cdaec0af",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "skateboarding": {
+        "file": "skateboarding.961434ff8af9d655.webp",
+        "bytes": 405508,
+        "sha256": "961434ff8af9d655a2f976f9b27658d23d119355fecf4c81c4d790da184f7ae4",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "knitting": {
+        "file": "knitting.14696b719b08a643.webp",
+        "bytes": 456266,
+        "sha256": "14696b719b08a64360da3a54ba1afbff61e0c37546d56199419177805cb5a51a",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "baking": {
+        "file": "baking.90fcd1f5a7684c31.webp",
+        "bytes": 367762,
+        "sha256": "90fcd1f5a7684c31795e7ac5bade7a2f608797c94b6690c4ea0980f3ab78d5e7",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "dishes": {
+        "file": "dishes.a3685f37bf055db7.webp",
+        "bytes": 373732,
+        "sha256": "a3685f37bf055db7a926e6662b3536eaa2099a42940d21c2785dbf12a37ec067",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "sweeping": {
+        "file": "sweeping.2814ff5752eb43e9.webp",
+        "bytes": 408338,
+        "sha256": "2814ff5752eb43e9d12d30d18ed2f92d042e2206ef76c7570acf4909ad48734f",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "photography": {
+        "file": "photography.bf57272c3f91d0b8.webp",
+        "bytes": 350924,
+        "sha256": "bf57272c3f91d0b8ae693e58aa06bed977891658e227713a205f610340fd50cb",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "guitar": {
+        "file": "guitar.ecd5d3bcfdf94773.webp",
+        "bytes": 472284,
+        "sha256": "ecd5d3bcfdf94773250997cb1984831ea7f12996121db206b9dcc33eb2f2dcfe",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      }
+    },
+    "male-03": {
+      "sleepWake": {
+        "file": "sleepWake.bbb45632c8abe169.webp",
+        "bytes": 319042,
+        "sha256": "bbb45632c8abe1699000b62abb03ca80e6889bf4aee0a55c27359693a036bf6c",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "sleepStay": {
+        "file": "sleepStay.9cbc278cb7b77159.webp",
+        "bytes": 253216,
+        "sha256": "9cbc278cb7b77159cde4f324616f4841f4d268f25d75427c2df89ac626207b92",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "gaming": {
+        "file": "gaming.47b4e6c660210400.webp",
+        "bytes": 353232,
+        "sha256": "47b4e6c660210400041d157543df99a5418e30ce39b310ff659c5bd4b721d3be",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "stretching": {
+        "file": "stretching.015f994e52048298.webp",
+        "bytes": 314524,
+        "sha256": "015f994e52048298313bbe9ff9c6739439ac94578383e32cf21e9158834967c7",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "laptop": {
+        "file": "laptop.1b4acea4c4786a72.webp",
+        "bytes": 404744,
+        "sha256": "1b4acea4c4786a721e8c634a4a558a01cb86cc84d164cc9c8d81a42631ea95b0",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "eating": {
+        "file": "eating.c9625447ffb4f94c.webp",
+        "bytes": 419374,
+        "sha256": "c9625447ffb4f94c6cc3c79a32bfebd12b765c24ba9f18c6f0c13efb1022e3e4",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "waving": {
+        "file": "waving.0f0d53decd5e156b.webp",
+        "bytes": 335298,
+        "sha256": "0f0d53decd5e156bca6381aa9ba00986abe6d9202c590f45f606c06410030300",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "reading": {
+        "file": "reading.55cd95881f1b46d4.webp",
+        "bytes": 378446,
+        "sha256": "55cd95881f1b46d47e4b3cfa9fdba7b5ae1a13688d5af399927d7d9e4e71c0ab",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "watering": {
+        "file": "watering.fc28bfbbf6888194.webp",
+        "bytes": 402138,
+        "sha256": "fc28bfbbf6888194b6f54ea4a23a12c26d180b726f27aea736aeb2aa284364ee",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "fishing": {
+        "file": "fishing.8bdc40b2d0f3255d.webp",
+        "bytes": 407374,
+        "sha256": "8bdc40b2d0f3255d87dd48196f14f26188528f3d59be110b7d61b68d3388716d",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "cooking": {
+        "file": "cooking.57f718b005a94148.webp",
+        "bytes": 394970,
+        "sha256": "57f718b005a94148277a670bfc0af5fb18918c0eb93484125dfaa6ed4ec6dc9d",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "drinking": {
+        "file": "drinking.b6fbe50316b5254e.webp",
+        "bytes": 320614,
+        "sha256": "b6fbe50316b5254e461a99bdda78b0bd58837cd1cafa665131f5f6e642ffc0cf",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "alert": {
+        "file": "alert.8d552dff06efcf71.webp",
+        "bytes": 317514,
+        "sha256": "8d552dff06efcf718b00f9b3142bd6992ac0d07216838a183fdc36c5966c83fd",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "brushing": {
+        "file": "brushing.d33de9d123aaac94.webp",
+        "bytes": 334948,
+        "sha256": "d33de9d123aaac9469b3786d5a34d8d1762919571d4f577bc3cbbc959ec2f4ed",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "yoga": {
+        "file": "yoga.bcd4a3b36717c4b9.webp",
+        "bytes": 329998,
+        "sha256": "bcd4a3b36717c4b93aed37915eca4675029d88a8fa13ef10c48f4f0385528352",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "bathing": {
+        "file": "bathing.1453a56047cf7a3b.webp",
+        "bytes": 409434,
+        "sha256": "1453a56047cf7a3bb522ffe1d07d240a63b67bab5ae26f8fc9d69534b12429cc",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "running": {
+        "file": "running.2177ea8c4a349763.webp",
+        "bytes": 350852,
+        "sha256": "2177ea8c4a3497637fd594c40cae45ea7fdae3636bde5924779f158b8da276bb",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "cycling": {
+        "file": "cycling.0b95f17de3a6ebc1.webp",
+        "bytes": 435538,
+        "sha256": "0b95f17de3a6ebc19c1a442bdb529f8ba9cc4f484d09c79e4bbc75cf1a94b57c",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "dumbbell": {
+        "file": "dumbbell.d598e57c155fdbb1.webp",
+        "bytes": 384472,
+        "sha256": "d598e57c155fdbb14bab2641df61967cbe0ef22a15c5861f06ee19bc34a1e846",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "painting": {
+        "file": "painting.8bcc555810a71676.webp",
+        "bytes": 468786,
+        "sha256": "8bcc555810a716762431890c46e4145ff31dd00e39f26ac98699b582d27929be",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "singing": {
+        "file": "singing.98074eec68a9498a.webp",
+        "bytes": 309536,
+        "sha256": "98074eec68a9498a2f4f996be8c48da7fe0b85c5eac499f23939b3bcb1dac73c",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "dancing": {
+        "file": "dancing.ec96ded598427822.webp",
+        "bytes": 341526,
+        "sha256": "ec96ded59842782245148c5421d69adb31856ee32470bf24537f7b4a77e2ce3b",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "football": {
+        "file": "football.3b4a55e0233f4e7a.webp",
+        "bytes": 366372,
+        "sha256": "3b4a55e0233f4e7a7d756c0c5a4114a43aca1b049011c96740c592fe8f00e63f",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "basketball": {
+        "file": "basketball.e8ccdfdd14848951.webp",
+        "bytes": 374890,
+        "sha256": "e8ccdfdd14848951f806c50cd406b061c2d2f40c245dade9354715bfab18c33e",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "skateboarding": {
+        "file": "skateboarding.d4ac5bde6ada2e88.webp",
+        "bytes": 376184,
+        "sha256": "d4ac5bde6ada2e88237b02322c0cfdfcae3c8b5c6170b53bd7e726d7b0df8122",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "knitting": {
+        "file": "knitting.5e0858ba61d073f0.webp",
+        "bytes": 439536,
+        "sha256": "5e0858ba61d073f0ad2a3cb482e95774fb0fb0ede2f02d3baaa4ce9b4ce4e7b4",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "baking": {
+        "file": "baking.203886c1976d68a8.webp",
+        "bytes": 461942,
+        "sha256": "203886c1976d68a8a30cf7fd5b821b0c4dbac685fb9da1ccd7f067513eba8216",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "dishes": {
+        "file": "dishes.19d6a17ac34e0397.webp",
+        "bytes": 358306,
+        "sha256": "19d6a17ac34e0397c9ad44c9d4b5854aaae3c4ddfa4f8160680a0df0fc7bf1e1",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "sweeping": {
+        "file": "sweeping.8d8c051117d63242.webp",
+        "bytes": 389634,
+        "sha256": "8d8c051117d63242f7d0ea73643033f3d9c8dad495a187da18e8b553920ca2d4",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "guitar": {
+        "file": "guitar.1e3f704718622f04.webp",
+        "bytes": 426456,
+        "sha256": "1e3f704718622f049b8982dff09e90d05d82fb6902a86517b996ba6cc9da0005",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "photography": {
+        "file": "photography.99361d961a2254dc.webp",
+        "bytes": 325548,
+        "sha256": "99361d961a2254dc6c382f43356cc5fad65ff68f32290e342cd1e20549a193e9",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      }
+    },
+    "female-01": {
+      "sleepWake": {
+        "file": "sleepWake.6788d9231fe1bf3b.webp",
+        "bytes": 304108,
+        "sha256": "6788d9231fe1bf3bf4212c809869a46e11f63fced4600b7464760e2c53ab3620",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "sleepStay": {
+        "file": "sleepStay.9e510b798068bb60.webp",
+        "bytes": 255260,
+        "sha256": "9e510b798068bb600d57086494429d120eef9481db2f2e6dce7b7362692cecc6",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "stretching": {
+        "file": "stretching.3f9d24b11f45cb44.webp",
+        "bytes": 331748,
+        "sha256": "3f9d24b11f45cb44f556f44b89c5e1fbcecdb4f8e8f0564f98975df6ba05cb49",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "laptop": {
+        "file": "laptop.19913712cfe25ace.webp",
+        "bytes": 376352,
+        "sha256": "19913712cfe25aced5748e78d6f3211e4f592bc87509d7cc24bf1b5ed1305cc7",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "gaming": {
+        "file": "gaming.d902643671ebe5bd.webp",
+        "bytes": 408300,
+        "sha256": "d902643671ebe5bd931c2c3375d9a22f6536dd24f2ecdafc05e0046b6a0f11c6",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "eating": {
+        "file": "eating.f557c3ea70d39ac8.webp",
+        "bytes": 380930,
+        "sha256": "f557c3ea70d39ac8cf3c5a077f9b8a2403878ab9de694c3df4cb058d6e3bf2e4",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "waving": {
+        "file": "waving.fbf50090851aff00.webp",
+        "bytes": 368082,
+        "sha256": "fbf50090851aff00308214deab3429a78e9fae5c3a58f29c1c492a65d040b907",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "reading": {
+        "file": "reading.1b321291036da4e7.webp",
+        "bytes": 388132,
+        "sha256": "1b321291036da4e7cc3f7c9ddcd032487d0df2ee70f9a0c385ad846485c7ec95",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "watering": {
+        "file": "watering.bef2dd026c12b117.webp",
+        "bytes": 414878,
+        "sha256": "bef2dd026c12b1176859766a806902f9190595440d94d6bfddc5e88c561350db",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "fishing": {
+        "file": "fishing.70180bf7a189e43e.webp",
+        "bytes": 387732,
+        "sha256": "70180bf7a189e43ec108061e5a23f2c12e66a26c2435f688799d221b6f86503e",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "cooking": {
+        "file": "cooking.4059a8022fa50983.webp",
+        "bytes": 407896,
+        "sha256": "4059a8022fa5098381f1b39e3f3a5f5e4b7142b71c97c2d0992fd362d02344ff",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "drinking": {
+        "file": "drinking.17c600e83c2758df.webp",
+        "bytes": 351872,
+        "sha256": "17c600e83c2758dfaf9e1f63e92f155d297ef63e70f90a13aa742f2c40b9813d",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "alert": {
+        "file": "alert.d3bebbfd314b864c.webp",
+        "bytes": 333328,
+        "sha256": "d3bebbfd314b864c0d03628c80e8c740e5cdf3d534e12d919bb00a6b762a7a9b",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "brushing": {
+        "file": "brushing.6fcef114f329506f.webp",
+        "bytes": 377696,
+        "sha256": "6fcef114f329506ff3537ddae9c184ac89798ace357e3bfe6a2bc0a23870dafb",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "bathing": {
+        "file": "bathing.ff34ca5ea7005449.webp",
+        "bytes": 428222,
+        "sha256": "ff34ca5ea700544927d77ff79a3d32befc87e90d74588c51945d9da22026c3eb",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "yoga": {
+        "file": "yoga.3326c4193aab98d0.webp",
+        "bytes": 328964,
+        "sha256": "3326c4193aab98d096a2b3c9caaa0aaca1e7b96e6f527dedbeb2e70ebb78ec8d",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "running": {
+        "file": "running.851d8ff81f3d4522.webp",
+        "bytes": 372836,
+        "sha256": "851d8ff81f3d452275b7023c385d6c2dede1bc9f543085298ef9ea3dd38837e4",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "cycling": {
+        "file": "cycling.d80e66cb8de161e9.webp",
+        "bytes": 460196,
+        "sha256": "d80e66cb8de161e99c3a23bd5f86e7014b732b4275dd9501faa64bcdc0512b13",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "dumbbell": {
+        "file": "dumbbell.54c1e3460f4550d7.webp",
+        "bytes": 391596,
+        "sha256": "54c1e3460f4550d78405ae79f218653704d86a29c30ca943fe7326649fc2707b",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "painting": {
+        "file": "painting.bf5afff77a8b0fb6.webp",
+        "bytes": 491060,
+        "sha256": "bf5afff77a8b0fb6513a6465b362fc60d91e9b5372b3ce9b6d3ee769f90c5397",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "singing": {
+        "file": "singing.c5ab7cc09c92abce.webp",
+        "bytes": 372232,
+        "sha256": "c5ab7cc09c92abce838d9fad8ad2f46ed06163eadb185d0c183eef5cf69d851a",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "dancing": {
+        "file": "dancing.27de6f7f31c81797.webp",
+        "bytes": 363158,
+        "sha256": "27de6f7f31c817974dce61df6a289616da704f0f8ea7a3584276365f55df5c75",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "football": {
+        "file": "football.7ecc99b7d5cd7fbd.webp",
+        "bytes": 378818,
+        "sha256": "7ecc99b7d5cd7fbdb27221ccb73e1bb4b9ff61ef6b29c45cb9d0424030aaf00e",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "basketball": {
+        "file": "basketball.cee3790642436bab.webp",
+        "bytes": 361844,
+        "sha256": "cee3790642436babcd0c9c048ec78a267ac218f85dea97e6adda59ed718c97e1",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "skateboarding": {
+        "file": "skateboarding.4f6151e8c9e57342.webp",
+        "bytes": 387268,
+        "sha256": "4f6151e8c9e57342e3e8012ffa36ef62a41647df6fe40211e6297c60fd790f34",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "knitting": {
+        "file": "knitting.1bcdc8a9cef01cb5.webp",
+        "bytes": 424566,
+        "sha256": "1bcdc8a9cef01cb597112e7350b0d90f1685107275dd4f59a2ac2b168746ac1e",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "baking": {
+        "file": "baking.53587f1e5ef87d7d.webp",
+        "bytes": 373858,
+        "sha256": "53587f1e5ef87d7d7fba5417d2dd37f38b2160e6079ac0e8424255e5cfa2e872",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "dishes": {
+        "file": "dishes.de1518ab41c12c3b.webp",
+        "bytes": 385266,
+        "sha256": "de1518ab41c12c3bb55415eac31001779bb8bfbdf7d99aa9f60cd6d7b0032750",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "sweeping": {
+        "file": "sweeping.0910ce35554514b9.webp",
+        "bytes": 408602,
+        "sha256": "0910ce35554514b977bb4d6722cedc4fa022d249cb57883bfdc6347f697d4370",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "photography": {
+        "file": "photography.634d791b012cd646.webp",
+        "bytes": 339898,
+        "sha256": "634d791b012cd646377cb03a9f3ce60bd1b82ca9dad0d081820d3f237789be2f",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "guitar": {
+        "file": "guitar.67e0a5feb0d07875.webp",
+        "bytes": 435280,
+        "sha256": "67e0a5feb0d078751b351311c453acc252ee7ed9353f0278434253064e89d443",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      }
+    },
+    "female-02": {
+      "sleepStay": {
+        "file": "sleepStay.0e0d37d29145d5fb.webp",
+        "bytes": 294666,
+        "sha256": "0e0d37d29145d5fbe4175a8d417b0f462757fa776bc610b8e0750c889cf49282",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "sleepWake": {
+        "file": "sleepWake.4a745d1edd5508ea.webp",
+        "bytes": 366614,
+        "sha256": "4a745d1edd5508eac15fe3b163053dc9b0fd2830b0aca95ca86ac692517f440a",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "stretching": {
+        "file": "stretching.7f82b2742b918608.webp",
+        "bytes": 397894,
+        "sha256": "7f82b2742b918608a9fc10ce4f3cf22051059d5e8f9ecefa4191da3605df156e",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "laptop": {
+        "file": "laptop.a1e824db9590ec9f.webp",
+        "bytes": 416974,
+        "sha256": "a1e824db9590ec9f52a46367ffa15f7591340bf573dab0bb721f1c6b889e1780",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "eating": {
+        "file": "eating.981fa5ba4c00ef39.webp",
+        "bytes": 404958,
+        "sha256": "981fa5ba4c00ef39a0522583a95431015c7dedd65caeab18565a0920fde0bff9",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "gaming": {
+        "file": "gaming.775b63c6f9ec0960.webp",
+        "bytes": 419816,
+        "sha256": "775b63c6f9ec096055eebd863750c28a00078cd5de7d01223c0b5f9b6de8d6e0",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "waving": {
+        "file": "waving.6d9c66097109f5dd.webp",
+        "bytes": 425150,
+        "sha256": "6d9c66097109f5dd8c4a4209c98600d8826fc7c0d02cfd5dcdf4a0330716529e",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "reading": {
+        "file": "reading.fad5e8f6982541c1.webp",
+        "bytes": 415246,
+        "sha256": "fad5e8f6982541c1d9b11ebecddbaeb818f5f5a7420001a8064ed68a731e5690",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "fishing": {
+        "file": "fishing.4ef32b15fc0f6dd1.webp",
+        "bytes": 465890,
+        "sha256": "4ef32b15fc0f6dd15936f405b09fc46751731d059c67d55d9382a207e455e9c0",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "watering": {
+        "file": "watering.7eb741354023b19a.webp",
+        "bytes": 451700,
+        "sha256": "7eb741354023b19ad56b6d9e620d3bedd2ad6edb437ab1989ec4c408f5f5d87b",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "cooking": {
+        "file": "cooking.a39bc34363de69c0.webp",
+        "bytes": 430712,
+        "sha256": "a39bc34363de69c0f1c88ebe8e115df4632238a27f2bf09d88a7832da2703779",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "drinking": {
+        "file": "drinking.abfb04b8561cdcd8.webp",
+        "bytes": 415646,
+        "sha256": "abfb04b8561cdcd8f782ddb425480b689cb8518ae25de46e598e4ef69f6828d1",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "brushing": {
+        "file": "brushing.85d0f0f668360ceb.webp",
+        "bytes": 401058,
+        "sha256": "85d0f0f668360ceb3786d9c70b103e409adc7c775f7c17f297e375d81ca5e620",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "alert": {
+        "file": "alert.a753ab39d316f9ed.webp",
+        "bytes": 370426,
+        "sha256": "a753ab39d316f9ed9514592b73e442830e6b1728a5ff1f74ce3f911f41413d3b",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "bathing": {
+        "file": "bathing.498509ad9188db61.webp",
+        "bytes": 409764,
+        "sha256": "498509ad9188db6194653a1855844751c4da6a0ab34eaab23e2a294f2bba7459",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "yoga": {
+        "file": "yoga.2c25e8e27a979c4e.webp",
+        "bytes": 398500,
+        "sha256": "2c25e8e27a979c4ea65083011f3bf5a0cffe244ac719b84e992f239d86c6dd85",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "running": {
+        "file": "running.c411c7548c11b784.webp",
+        "bytes": 384954,
+        "sha256": "c411c7548c11b7841a2635222222c57af951c1d453c71f2e3b81aef5943b36fe",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "cycling": {
+        "file": "cycling.38574d96436f558f.webp",
+        "bytes": 515844,
+        "sha256": "38574d96436f558f8c4392488048f7c9b2d6c20842316812fb7a8a97ca30a1c3",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "dumbbell": {
+        "file": "dumbbell.d6bc97676ec3c09d.webp",
+        "bytes": 422468,
+        "sha256": "d6bc97676ec3c09d9140997ea40d145b2848ef4c38e626423848ef3bca55f752",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "painting": {
+        "file": "painting.c6c3d2c3e6a31697.webp",
+        "bytes": 496500,
+        "sha256": "c6c3d2c3e6a316975ea1967bf5304c4aad6b702b18dc5031e99d3327370d1884",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "singing": {
+        "file": "singing.70d0ba02c89778fd.webp",
+        "bytes": 400460,
+        "sha256": "70d0ba02c89778fdda0f56de89f8bab5bc34d7e0b26b8b4913dc060c10f54fdb",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "dancing": {
+        "file": "dancing.da6173ab4f3ed9a9.webp",
+        "bytes": 402572,
+        "sha256": "da6173ab4f3ed9a96e7ef1814db42a58ba7ebe75863d922c308e86e47ee6f569",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "football": {
+        "file": "football.1078799f2ca87b89.webp",
+        "bytes": 431616,
+        "sha256": "1078799f2ca87b89590b49a0c52b986cba73bd2159991a141c3a900ce36aed8b",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "basketball": {
+        "file": "basketball.88087a401f364e57.webp",
+        "bytes": 436824,
+        "sha256": "88087a401f364e5730205a33e7c8dd239884dcdf9e33b43ff6b94878580f4533",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "knitting": {
+        "file": "knitting.6ba296ac4a2f972c.webp",
+        "bytes": 504568,
+        "sha256": "6ba296ac4a2f972c3901ac944e19d9177fbd41678fab5fdb7bfa6ac37de94628",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "skateboarding": {
+        "file": "skateboarding.cd49779cedc7aae0.webp",
+        "bytes": 416622,
+        "sha256": "cd49779cedc7aae08660156a860a1cd8c2d721a261bf63b349391fcc0d6dac26",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "dishes": {
+        "file": "dishes.9544d9cf6d97ef02.webp",
+        "bytes": 414898,
+        "sha256": "9544d9cf6d97ef0299de29347f9c57702bb895d05b831a6d1e41e3b50946b9b3",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "baking": {
+        "file": "baking.6ae65f0f3dfae994.webp",
+        "bytes": 387988,
+        "sha256": "6ae65f0f3dfae9943d75a696207b91480268a12574769b682e63021c5b907769",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "sweeping": {
+        "file": "sweeping.df8157e0186d11d6.webp",
+        "bytes": 439378,
+        "sha256": "df8157e0186d11d6fa728688c134be135d0ab579bb6eea0187965bbba44ed4a5",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "guitar": {
+        "file": "guitar.21caea4e5c050987.webp",
+        "bytes": 451324,
+        "sha256": "21caea4e5c0509873eb8ba8594e7c2bbeafafd2c92d18213151f373db93f566c",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "photography": {
+        "file": "photography.1eff5f00e6443779.webp",
+        "bytes": 409126,
+        "sha256": "1eff5f00e644377913c099bf489912b1ca3395cc307c907804462ac0b22323b2",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      }
+    },
+    "female-03": {
+      "sleepWake": {
+        "file": "sleepWake.9bb1b807c9a89945.webp",
+        "bytes": 321094,
+        "sha256": "9bb1b807c9a89945ae8f43b0707427c886ed398ceb39d297eb1046f454340745",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "sleepStay": {
+        "file": "sleepStay.79d1bdc8a750ece7.webp",
+        "bytes": 315736,
+        "sha256": "79d1bdc8a750ece769c15036b025444c94012a9082a1e0598837c79c29258237",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "stretching": {
+        "file": "stretching.1c6afe2d43d7d642.webp",
+        "bytes": 335246,
+        "sha256": "1c6afe2d43d7d642da7d38002f561649d8692dea8c5dd04da22d25effd85b5f2",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "laptop": {
+        "file": "laptop.d27d0b5756d78a9a.webp",
+        "bytes": 359920,
+        "sha256": "d27d0b5756d78a9aa1a28482bd59e69ee501ebbe897cbfa9e17bec7c118e53fe",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "gaming": {
+        "file": "gaming.fff0ed5c7de17b08.webp",
+        "bytes": 366888,
+        "sha256": "fff0ed5c7de17b08438834accfb1a76bf5cbc0e5bc502f5787d678f976c48f45",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "eating": {
+        "file": "eating.81c17f57d7ce43d8.webp",
+        "bytes": 359686,
+        "sha256": "81c17f57d7ce43d8120349d44ae3cc87256987ddae4aa7c5b61ce880c6bd6510",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "waving": {
+        "file": "waving.647580359802119c.webp",
+        "bytes": 385898,
+        "sha256": "647580359802119c123f1f4f6ab77fa24fdb50d8558b752d25f0ed6e43c25d87",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "watering": {
+        "file": "watering.dfbb0ddc6088a7e3.webp",
+        "bytes": 404742,
+        "sha256": "dfbb0ddc6088a7e3e8a92b503ebad03e1a0db836180d37fd20ff4ca3c5196428",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "reading": {
+        "file": "reading.421285a8e0955075.webp",
+        "bytes": 393166,
+        "sha256": "421285a8e095507574ca0a60e257cec67a42a91a3ba11de37d08635711c9f4e8",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "fishing": {
+        "file": "fishing.1ec8fa673a3a8217.webp",
+        "bytes": 350764,
+        "sha256": "1ec8fa673a3a82176fa0e7bf80f3ac06739bc289e9053149c3e3eafe5707ef88",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "cooking": {
+        "file": "cooking.96cd4d2892f649cc.webp",
+        "bytes": 401342,
+        "sha256": "96cd4d2892f649ccd294e0a72aa049dac5b676089a0aae18730495dbf2b96104",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "drinking": {
+        "file": "drinking.1903a1dd920ad4de.webp",
+        "bytes": 355820,
+        "sha256": "1903a1dd920ad4dea29ce0488334c71c875e140a5ef1739f11895807ae8f66e0",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "alert": {
+        "file": "alert.bc211e41fc1002fc.webp",
+        "bytes": 350898,
+        "sha256": "bc211e41fc1002fce869f37157d7236c00ef92917cd8fd50f39f76b46ef83397",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "brushing": {
+        "file": "brushing.427ce15b05dfde1b.webp",
+        "bytes": 382808,
+        "sha256": "427ce15b05dfde1bb4d180d9826c87b33d7f5001c0321f496936b1c23993d029",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "bathing": {
+        "file": "bathing.e27466fcff56f142.webp",
+        "bytes": 385818,
+        "sha256": "e27466fcff56f14211392b02f275e91fa36f0579d7b10b0e2966cb4e5f73b5df",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "yoga": {
+        "file": "yoga.8497ea13c7c678c3.webp",
+        "bytes": 280678,
+        "sha256": "8497ea13c7c678c391c67d013c401f4faea56aba9c6540a832447e1dac01441f",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "running": {
+        "file": "running.2c8dbb8c5b36cea7.webp",
+        "bytes": 395144,
+        "sha256": "2c8dbb8c5b36cea7eb62dff98352281f7584248d63c47834cb2a74453d001bae",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "cycling": {
+        "file": "cycling.ba14697e99c06bb0.webp",
+        "bytes": 448438,
+        "sha256": "ba14697e99c06bb040db71092f89ae5fe7006093915c62742155e62862af5891",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "dumbbell": {
+        "file": "dumbbell.72d30ca8350516e7.webp",
+        "bytes": 394490,
+        "sha256": "72d30ca8350516e7c672f19fba5bd58c5fc6c5d2f24ca15571a08cf276aee4be",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "painting": {
+        "file": "painting.3b7ece9a2da122a8.webp",
+        "bytes": 528536,
+        "sha256": "3b7ece9a2da122a8ea6b45e019e996fdffdb35c27303203c95ae1f89bc70d1f8",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "singing": {
+        "file": "singing.0c7ecb9e5bfc7aee.webp",
+        "bytes": 390716,
+        "sha256": "0c7ecb9e5bfc7aee21f56b254ff9c4051361a8c92442e88189343d01467fd31b",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "dancing": {
+        "file": "dancing.f337a4dec32f8b68.webp",
+        "bytes": 351668,
+        "sha256": "f337a4dec32f8b68dfd8d91aab249d15399b27daf59d942af23ee7863a1671a4",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "football": {
+        "file": "football.27f8515113b90b0a.webp",
+        "bytes": 406262,
+        "sha256": "27f8515113b90b0a0318a7138b219b80fd2b25487389e5f225ac198154404647",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "basketball": {
+        "file": "basketball.864f5f8a101739ba.webp",
+        "bytes": 402056,
+        "sha256": "864f5f8a101739ba90e03c01ef0e9f6c34487db58b2f544aa7374350481c3178",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "skateboarding": {
+        "file": "skateboarding.26920c4fb60eb577.webp",
+        "bytes": 380472,
+        "sha256": "26920c4fb60eb577cfc86326ed391cf70ae9075474fb0a1bd60c6d1fca42edc0",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "knitting": {
+        "file": "knitting.d7741c0a1ff25d07.webp",
+        "bytes": 454824,
+        "sha256": "d7741c0a1ff25d07426e79f13f4c2bfd93bbd8365dddb0d7b191a715e3a80cec",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "baking": {
+        "file": "baking.a8b70cbf7e097f69.webp",
+        "bytes": 383808,
+        "sha256": "a8b70cbf7e097f69f470cc31ba68d1bed0966cafde1252f604d502cc1bc911ce",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "dishes": {
+        "file": "dishes.f74596d82af25bd0.webp",
+        "bytes": 437102,
+        "sha256": "f74596d82af25bd020ba68f28e42367d32e573cfc385d93914b6dca12a56f77f",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "sweeping": {
+        "file": "sweeping.cab20e154f7a8cf0.webp",
+        "bytes": 380262,
+        "sha256": "cab20e154f7a8cf0c3e9b89d325734bcdf75a782dabdaa59d3429b9e90013a78",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "guitar": {
+        "file": "guitar.0390484c58dc4459.webp",
+        "bytes": 439786,
+        "sha256": "0390484c58dc4459109cef24ae7d9e0999197588f3430d1e07fecb35b17b09fc",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      },
+      "photography": {
+        "file": "photography.87a76201865b30bb.webp",
+        "bytes": 353164,
+        "sha256": "87a76201865b30bb64d184074f287cfce7aef8849c12de57d335bf1c3b45218a",
+        "frames": 120,
+        "fps": 60,
+        "columns": 12,
+        "rows": 10,
+        "cell": 176
+      }
+    }
+  }
+}

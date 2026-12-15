@@ -101,9 +101,17 @@ def extract_keys(source):
                 rgba[..., 1][edge],
                 (np.minimum(rgba[..., 0][edge], rgba[..., 2][edge]) * 0.55).astype(np.uint8),
             )
-            left, top = round(col * cell_w), round(row * cell_h)
-            right, bottom = round((col + 1) * cell_w), round((row + 1) * cell_h)
-            cell = Image.fromarray(rgba, 'RGBA').crop((left, top, right, bottom))
+            # Expanded window keeps a hand or prop that crosses the exact
+            # grid line. Neighbour components are already masked out, so no
+            # side character can enter through the wider window.
+            margin_x, margin_y = cell_w * 0.08, cell_h * 0.08
+            left, top = round(col * cell_w - margin_x), round(row * cell_h - margin_y)
+            right, bottom = round((col + 1) * cell_w + margin_x), round((row + 1) * cell_h + margin_y)
+            layer = Image.fromarray(rgba, 'RGBA')
+            cell = Image.new('RGBA', (right - left, bottom - top), (0, 0, 0, 0))
+            crop_left, crop_top = max(0, left), max(0, top)
+            crop = layer.crop((crop_left, crop_top, min(w, right), min(h, bottom)))
+            cell.alpha_composite(crop, (crop_left - left, crop_top - top))
             # Uniform scale for every pose. No per frame centering or height
             # normalization, so the anchor stays where the generator put it.
             cell = cell.resize((KEY_SIZE, KEY_SIZE), Image.LANCZOS)
