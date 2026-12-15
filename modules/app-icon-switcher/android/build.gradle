@@ -1,0 +1,13 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+group = 'app.oakawol'
+version = '1.0.0'
+android {
+  namespace 'app.oakawol.icon'
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
