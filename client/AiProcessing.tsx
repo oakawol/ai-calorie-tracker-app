@@ -192,7 +192,7 @@ function AiSheet({
       accessibilityViewIsModal
       style={{
         position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 940, elevation: 940,
-        backgroundColor: isDark ? 'rgba(0,0,0,0.58)' : 'rgba(43,33,24,0.42)',
+        backgroundColor: colors.bg,
         justifyContent: 'flex-end', alignItems: 'center',
         paddingHorizontal: compact ? 8 : 14,
         paddingTop: insets.top + 12,
@@ -204,7 +204,7 @@ function AiSheet({
           width: '100%', maxWidth: 540, maxHeight: '100%',
           opacity: entrance,
           transform: [{ translateY }],
-          backgroundColor: colors.cardInner,
+          backgroundColor: colors.card,
           borderColor: colors.line,
           borderWidth: 1.5,
           borderRadius: 34,
@@ -215,9 +215,9 @@ function AiSheet({
           alignItems: 'center',
           shadowColor: '#000',
           shadowOffset: { width: 0, height: 18 },
-          shadowOpacity: isDark ? 0.48 : 0.22,
-          shadowRadius: 30,
-          elevation: 18,
+          shadowOpacity: 0,
+          shadowRadius: 0,
+          elevation: 0,
         }}
       >
         <View style={{ width: '100%', minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -333,14 +333,14 @@ function AiPill({ job, onPress }: { job: AiJobSnapshot; onPress: () => void }) {
         flexDirection: 'row', alignItems: 'center', gap: 10,
         paddingLeft: 9, paddingRight: 16, paddingVertical: 8,
         borderRadius: 999,
-        backgroundColor: colors.cardInner,
+        backgroundColor: colors.card,
         borderColor: ready ? colors.green : error ? colors.danger : colors.line,
         borderWidth: 1.5,
         shadowColor: '#000',
         shadowOffset: { width: 0, height: 10 },
-        shadowOpacity: isDark ? 0.42 : 0.2,
-        shadowRadius: 20,
-        elevation: 14,
+        shadowOpacity: 0,
+        shadowRadius: 0,
+        elevation: 0,
         opacity: pressed ? 0.82 : 1,
       })}
     >

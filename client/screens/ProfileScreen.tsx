@@ -243,17 +243,17 @@ export default function ProfileScreen() {
         <View style={{ gap: 10 }}>
           {([[1.2, 'Mostly sitting', 'Desk job or study all day', 'sitting'], [1.375, 'Lightly active', 'College, home work, some walking', 'standing'], [1.45, 'Moderately active', 'Walking daily or gym 3 to 5 days', 'walking'], [1.625, 'Very active', 'Field work or hard training most days', 'running']] as const).map(([activity, label, note, pose]) => (
             <Pressable key={activity} accessibilityRole="radio" accessibilityState={{ checked: p.activity === activity }} accessibilityLabel={label} onPress={() => { void hapticTabSelect(); setP({ ...p, activity }); }}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 16, borderWidth: p.activity === activity ? 2.5 : 1.5, borderColor: p.activity === activity ? '#737373' : C.line, backgroundColor: p.activity === activity ? '#F5F5F5' : C.cardInner }}>
-              <View style={{ width: 72, height: 72, borderRadius: 16, backgroundColor: p.activity === activity ? '#FFF8EC' : C.card, borderWidth: 1, borderColor: p.activity === activity ? '#D9A441' : C.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 16, borderWidth: 1, borderColor: p.activity === activity ? C.coral : C.line, backgroundColor: p.activity === activity ? C.coral : C.cardInner }}>
+              <View style={{ width: 72, height: 72, borderRadius: 16, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
                 <PixelAvatar spriteId={COMPANION_SPRITE_ID} size={64} pose={pose} selected={p.activity === activity} bare interactive={false} />
               </View>
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                <Text style={{ color: p.activity === activity ? '#4A2E18' : C.text, fontSize: 15, fontWeight: '900' }}>{label}</Text>
-                <Text style={{ color: p.activity === activity ? '#7C5846' : C.muted, fontSize: 12 }}>{note}</Text>
+                <Text style={{ color: p.activity === activity ? C.onAccent : C.text, fontSize: 15, fontWeight: '900' }}>{label}</Text>
+                <Text style={{ color: p.activity === activity ? C.onAccent : C.muted, fontSize: 12 }}>{note}</Text>
               </View>
               {p.activity === activity && (
-                <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: '#737373', borderWidth: 2.5, borderColor: '#F5F5F5', alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-8deg' }], shadowColor: '#262626', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.35, shadowRadius: 4, elevation: 4 }}>
-                  <Text style={{ color: '#FFF8EC', fontSize: 19, fontWeight: '900' }}>✓</Text>
+                <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: C.onAccent, borderWidth: 1, borderColor: C.onAccent, alignItems: 'center', justifyContent: 'center', shadowOpacity: 0, elevation: 0 }}>
+                  <Text style={{ color: C.coral, fontSize: 19, fontWeight: '900' }}>✓</Text>
                 </View>
               )}
             </Pressable>

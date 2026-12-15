@@ -56,7 +56,7 @@ describe('immersive chat header visibility', () => {
   it('does not leave a solid app header band over the chat header', () => {
     const layout = readFileSync('app/(tabs)/_layout.tsx', 'utf8');
     expect(layout).toContain("backgroundColor: 'transparent'");
-    expect(layout).toContain('outputRange: [1, 0.72, 0, 0]');
+    expect(layout).not.toContain('outputRange: [1, 0.72, 0, 0]');
     expect(layout).toContain("pointerEvents={immersive ? 'none' : 'auto'}");
     expect(layout).not.toContain("zIndex: 20, elevation: 20, backgroundColor: colors.bg");
   });

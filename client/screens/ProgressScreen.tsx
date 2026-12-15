@@ -2,7 +2,7 @@ import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, Modal, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
+import Svg, { Circle, Line, Path } from 'react-native-svg';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { preparePhotoBase64 } from '../../src/services/preparePhoto';
 import { Camera, Droplets, Flame, Footprints, ImagePlus, Sparkles } from 'lucide-react-native';
@@ -143,17 +143,10 @@ export default function ProgressScreen() {
         </View>
         {data.length ? (
           <Svg viewBox="0 0 740 240" width="100%" height={compact ? 178 : 210}>
-            <Defs>
-              <LinearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0" stopColor={C.coral} stopOpacity={0.2} />
-                <Stop offset="1" stopColor={C.coral} stopOpacity={0} />
-              </LinearGradient>
-            </Defs>
             {[40, 90, 140, 190].map((y) => <Line key={y} x1={25} x2={720} y1={y} y2={y} stroke={C.line} strokeDasharray="4 5" />)}
             <Line x1={25} x2={720} y1={yFor(n.profile.targetWeight)} y2={yFor(n.profile.targetWeight)} stroke={C.green} strokeWidth={2} strokeDasharray="7 6" />
-            {!!line && <Path d={`${line} L ${points.at(-1)?.x ?? 710},225 L 30,225 Z`} fill="url(#fade)" />}
-            {!!rawLine && <Path d={rawLine} stroke={C.muted} strokeOpacity={0.35} strokeWidth={1} fill="none" />}
-            {points.map((point, index) => <Circle key={index} cx={point.x} cy={point.y} r={2.5} fill={C.muted} opacity={0.45} />)}
+            {!!rawLine && <Path d={rawLine} stroke={C.muted} strokeWidth={1} fill="none" />}
+            {points.map((point, index) => <Circle key={index} cx={point.x} cy={point.y} r={2.5} fill={C.muted} />)}
             {!!line && <Path d={line} stroke={C.coral} strokeWidth={3} fill="none" />}
             {trendPoints.length > 0 && <Circle cx={trendPoints.at(-1)?.x} cy={trendPoints.at(-1)?.y} r={5} fill={C.coral} />}
           </Svg>
@@ -303,7 +296,7 @@ export default function ProgressScreen() {
       />
 
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', paddingHorizontal: compact ? 14 : 24, paddingTop: insets.top + 14, paddingBottom: insets.bottom + 14 }}>
+        <View style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'center', paddingHorizontal: compact ? 14 : 24, paddingTop: insets.top + 14, paddingBottom: insets.bottom + 14 }}>
           <Card style={{ width: '100%', maxWidth: 440, alignSelf: 'center' }}>
             <Text style={s.label}>A moment to check in</Text>
             <Field label="Weight (kg)" value={weight} onChange={setWeight} keyboard />

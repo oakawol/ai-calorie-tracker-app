@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Redirect, Slot, router, usePathname } from 'expo-router';
-import { AccessibilityInfo, ActivityIndicator, Animated, Easing, PanResponder, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, Easing, PanResponder, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Apple, ArrowUpRight, ChartNoAxesCombined, CircleUserRound, Flame, LayoutDashboard, MessagesSquare, Sparkles, X } from 'lucide-react-native';
 import ProfileAvatar from '../../client/ProfileAvatar';
@@ -113,7 +113,7 @@ export default function TabLayout() {
   const current = TABS.find(tab => tab.path === cleanPath) ?? TABS[0];
   const navigation = TABS.map((tab, index) => { const active = previewIndex !== null ? previewIndex === index : cleanPath === tab.path; const Icon = tab.icon;
     return <Pressable key={tab.path} accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={tab.label} onPress={() => { if (!active) void hapticTabSelect(); router.navigate(tab.path as never); }}
-      style={[styles.navItem, desktop ? styles.desktopNav : styles.mobileNav, active && desktop && { backgroundColor: `${colors.coral}22` }, false]}>
+      style={[styles.navItem, desktop ? styles.desktopNav : styles.mobileNav, active && desktop && { backgroundColor: colors.cardInner }, false]}>
       {active && desktop && <View style={styles.navIndicator} />}
       <Icon color={active ? colors.coral : colors.muted} size={desktop ? 19 : 20} strokeWidth={active ? 2.2 : 1.7} />
       <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.15} style={{ color: active ? colors.coral : colors.muted, fontSize: desktop ? 13 : 10, lineHeight: desktop ? 17 : 13, fontWeight: active ? '700' : '500' }}>{tab.label}</Text>
@@ -130,9 +130,8 @@ export default function TabLayout() {
     </View>}
     <View style={{ flex: 1, minWidth: 0, paddingTop: desktop ? 0 : insets.top }}>
       <View pointerEvents={immersive ? 'none' : 'auto'} style={{ height: desktop ? 72 : 58, overflow: 'hidden', zIndex: 20, elevation: 20, backgroundColor: 'transparent' }}>
-      {!desktop && <Animated.View pointerEvents="none" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: colors.bg, opacity: immersiveAnim.interpolate({ inputRange: [0, 0.45, 0.72, 1], outputRange: [1, 0.72, 0, 0] }) }} />}
       <Animated.View pointerEvents={immersive ? 'none' : 'auto'} style={[styles.topbar, { borderBottomColor: colors.line, height: '100%', overflow: 'hidden', backgroundColor: colors.bg }, !desktop && { paddingHorizontal: 16, justifyContent: 'space-between', opacity: immersiveAnim.interpolate({ inputRange: [0, 0.32, 0.55, 1], outputRange: [1, 0.55, 0, 0] }), transform: [{ translateY: immersiveAnim.interpolate({ inputRange: [0, 0.45, 1], outputRange: [0, -64, CHAT_CHROME_ANIMATION.headerTranslateY] }) }] }]}>
-        {desktop ? <Text style={{ color: colors.muted, fontSize: 12 }}>My workspace <Text style={{ color: colors.muted }}>  /  </Text><Text style={{ color: colors.text }}>{current.label}</Text></Text> : <><Text accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} maxFontSizeMultiplier={1.15} style={{ flex: 1, minWidth: 0, color: colors.text, fontWeight: '700', letterSpacing: -.5, fontSize: width < 350 ? 14.5 : 17, lineHeight: 23 }}>Oakawol<Text style={{ color: colors.coral }}> Calorie Tracker</Text></Text><View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5 }}><Flame color={colors.coral} size={15} /><Text style={{ color: colors.text, fontSize: 13, fontWeight: '900' }}>{n.streak.current}</Text><Text style={{ color: colors.muted, fontSize: 10, fontWeight: '700' }}>{n.streak.current === 1 ? 'day' : 'days'}</Text></View><Pressable accessibilityLabel="Open your profile" onPress={() => router.navigate('/profile' as never)} style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: '#F5F5F5', borderColor: '#737373', borderWidth: 2, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}><ProfileAvatar name={n.profile.displayName} userId={n.user?.id} photoUpdatedAt={n.profile.profilePhotoUpdatedAt} localPhotoUri={n.profile.profilePhotoDataUri} size={34} /></Pressable></View></>}
+        {desktop ? <Text style={{ color: colors.muted, fontSize: 12 }}>My workspace <Text style={{ color: colors.muted }}>  /  </Text><Text style={{ color: colors.text }}>{current.label}</Text></Text> : <><Text accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} maxFontSizeMultiplier={1.15} style={{ flex: 1, minWidth: 0, color: colors.text, fontWeight: '700', letterSpacing: -.5, fontSize: width < 350 ? 14.5 : 17, lineHeight: 23 }}>Oakawol<Text style={{ color: colors.coral }}> Calorie Tracker</Text></Text><View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5 }}><Flame color={colors.coral} size={15} /><Text style={{ color: colors.text, fontSize: 13, fontWeight: '900' }}>{n.streak.current}</Text><Text style={{ color: colors.muted, fontSize: 10, fontWeight: '700' }}>{n.streak.current === 1 ? 'day' : 'days'}</Text></View><Pressable accessibilityLabel="Open your profile" onPress={() => router.navigate('/profile' as never)} style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 2, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}><ProfileAvatar name={n.profile.displayName} userId={n.user?.id} photoUpdatedAt={n.profile.profilePhotoUpdatedAt} localPhotoUri={n.profile.profilePhotoDataUri} size={34} /></Pressable></View></>}
       </Animated.View>
       </View>
       {n.error && <View style={{ backgroundColor: colors.cardInner, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}><Text style={{ flex: 1, color: colors.danger, fontSize: 12 }}>{n.error}</Text><Pressable accessibilityLabel="Dismiss error" onPress={n.dismissError}><X size={17} color={colors.danger} /></Pressable></View>}
@@ -140,7 +139,7 @@ export default function TabLayout() {
         {n.ready ? <Slot /> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 15 }}><ActivityIndicator color={colors.coral} /><Text style={{ color: colors.muted, fontSize: 13 }}>Getting your diary ready…</Text></View>}
       </View>
       {!desktop && <View pointerEvents="none" style={{ position: 'absolute', left: 16, right: 16, bottom: Math.max(12, insets.bottom), height: 72, overflow: 'hidden', zIndex: 30 }}>
-        {NAVBAR_CRACKS.map((crack, i) => <Animated.View key={`crack-${i}`} style={{ position: 'absolute', left: crack.left as `${number}%`, top: crack.top, width: crack.width, height: 2, borderRadius: 2, backgroundColor: '#5B3418', opacity: immersiveAnim.interpolate({ inputRange: [0, 0.16, 0.3, 0.52, 1], outputRange: [0, 0, 0.9, 0, 0] }), transform: [{ rotate: crack.rotate }] }} />)}
+        {NAVBAR_CRACKS.map((crack, i) => <Animated.View key={`crack-${i}`} style={{ position: 'absolute', left: crack.left as `${number}%`, top: crack.top, width: crack.width, height: 2, borderRadius: 2, backgroundColor: colors.text, opacity: immersiveAnim.interpolate({ inputRange: [0, 0.16, 0.3, 0.52, 1], outputRange: [0, 0, 0.9, 0, 0] }), transform: [{ rotate: crack.rotate }] }} />)}
         {NAVBAR_SHARDS.map((shard, i) => {
           const motion = shard.motion;
           const start = motion.start;
@@ -148,8 +147,8 @@ export default function TabLayout() {
           const shardWidth = shard.width;
           const shardHeight = shard.height;
           return <Animated.View key={i} style={{ position: 'absolute', left: left as `${number}%`, bottom: shard.bottom, width: shardWidth, height: shardHeight,
-            borderRadius: 4, borderWidth: 1, borderColor: i % 3 ? '#C98A4B' : colors.coral,
-            backgroundColor: i % 4 === 0 ? '#737373' : i % 4 === 1 ? colors.card : i % 4 === 2 ? '#E5E5E5' : colors.cardInner,
+            borderRadius: 4, borderWidth: 1, borderColor: colors.line,
+            backgroundColor: i % 2 ? colors.card : colors.cardInner,
             opacity: immersiveAnim.interpolate({ inputRange: [0, start, start + 0.12, 0.92, 1], outputRange: [0, 0, 0.96, 0.72, 0] }),
             transform: [
               { translateY: immersiveAnim.interpolate({ inputRange: [start, 1], outputRange: [0, motion.dy], extrapolate: 'clamp' }) },
@@ -159,7 +158,7 @@ export default function TabLayout() {
         })}
       </View>}
       {!desktop && <Animated.View pointerEvents={immersive ? 'none' : 'auto'} {...pillPan.panHandlers} accessibilityLabel="Tab bar. Hold and slide to change tabs." onLayout={event => setBarWidth(event.nativeEvent.layout.width)} style={[styles.mobileBar, { bottom: Math.max(12, insets.bottom), backgroundColor: colors.card, borderColor: colors.line, opacity: immersiveAnim.interpolate({ inputRange: [0, 0.28, 0.52, 1], outputRange: [1, 0.82, 0, 0] }), transform: [{ translateY: immersiveAnim.interpolate({ inputRange: [0, 0.55, 1], outputRange: [0, 18, CHAT_CHROME_ANIMATION.navbarTranslateY] }) }, { scale: immersiveAnim.interpolate({ inputRange: [0, 0.45, 1], outputRange: [1, 0.985, CHAT_CHROME_ANIMATION.navbarScale] }) }] }]}>
-        {tabWidth > 0 && <Animated.View pointerEvents="none" style={[styles.mobilePill, { backgroundColor: `${colors.coral}24`, borderColor: `${colors.coral}55`, width: tabWidth, transform: [{ translateX: pillX }] }]} />}
+        {tabWidth > 0 && <Animated.View pointerEvents="none" style={[styles.mobilePill, { backgroundColor: colors.cardInner, borderColor: colors.line, width: tabWidth, transform: [{ translateX: pillX }] }]} />}
         {navigation}
       </Animated.View>}
     </View>
@@ -175,7 +174,7 @@ const styles = StyleSheet.create({
   navItem: { flexDirection: 'row', alignItems: 'center', gap: 13 },
   desktopNav: { padding: 14, borderRadius: 9, marginHorizontal: -5 },
   mobileNav: { zIndex: 1, flex: 1, flexDirection: 'column', gap: 4, paddingVertical: 8, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
-  mobilePill: { position: 'absolute', left: 6, top: 6, bottom: 6, borderRadius: 24, backgroundColor: 'rgba(185, 71, 39, 0.16)', borderWidth: 1, borderColor: 'rgba(185, 71, 39, 0.32)' },
+  mobilePill: { position: 'absolute', left: 6, top: 6, bottom: 6, borderRadius: 24, borderWidth: 1 },
   navIndicator: { position: 'absolute', left: 0, width: 3, height: 16, borderRadius: 3, backgroundColor: '#FF6B4A' },
   sidebarNote: { backgroundColor: '#17151B', borderColor: '#FFFFFF08', borderWidth: 1, borderRadius: 13, padding: 16, marginTop: 30, marginBottom: 27 },
   profile: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingTop: 21, borderTopWidth: 1, borderColor: '#FFFFFF09' },
@@ -189,14 +188,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     padding: 6,
     borderRadius: 32,
-    backgroundColor: 'rgba(20, 20, 28, 0.82)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.45,
-    shadowRadius: 24,
-    elevation: 16,
-    ...(Platform.OS === 'web' ? ({ backdropFilter: 'blur(24px)', WebkitBackdropFilter: 'blur(24px)' } as Record<string, string>) : {}),
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
   },
 });

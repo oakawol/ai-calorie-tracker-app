@@ -54,7 +54,7 @@ export default function CompanionChatModal({ visible, onClose, seed, spriteId, c
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.72)', justifyContent: 'flex-end' }}>
+      <View style={{ flex: 1, backgroundColor: colors.bg, justifyContent: 'flex-end' }}>
         <Card
           style={{
             backgroundColor: colors.bg,

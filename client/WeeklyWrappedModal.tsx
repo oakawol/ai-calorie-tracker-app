@@ -48,7 +48,7 @@ export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
     await Share.share({ message: `My Oakawol Weekly Wrapped: ${personality}. ${mealsLogged} meals, ${Math.round(avgProteinG)} g protein a day, ${streakDays} day streak${props.topFood ? `, top food ${props.topFood}` : ''}.` });
   };
   return <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-    <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.82)', justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 24 }}>
+    <View style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 24 }}>
       <View style={{ backgroundColor: C.card, borderColor: current.color, borderWidth: 2, borderRadius: 28, width: '100%', maxWidth: 520, alignSelf: 'center', maxHeight: '100%', padding: 20, gap: 16, minHeight: 460 }}>
         <View style={{ flexDirection: 'row', gap: 6 }}>
           {slides.map((item, i) => <View key={item.eyebrow} style={{ flex: 1, height: 5, borderRadius: 999, backgroundColor: i <= slide ? current.color : C.cardInner }} />)}

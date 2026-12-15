@@ -130,7 +130,7 @@ export default function ReminderPrompt() {
         accessibilityViewIsModal
         style={{
           flex: 1,
-          backgroundColor: 'rgba(20, 12, 8, 0.58)',
+          backgroundColor: colors.bg,
           alignItems: 'center',
           justifyContent: 'center',
           paddingHorizontal: 16,

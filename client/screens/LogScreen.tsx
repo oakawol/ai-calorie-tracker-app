@@ -65,11 +65,11 @@ function isPackagedFood(food: Food | null): boolean {
 
 function StampChip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
   return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} onPress={() => { void hapticTabSelect(); onPress(); }}
-    style={{ maxWidth: '100%', minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: selected ? '#F5F5F5' : C.cardInner, borderColor: selected ? '#737373' : C.line, borderWidth: selected ? 2 : 1, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 9 }}>
-    {selected && <View style={{ width: 17, height: 17, borderRadius: 5, backgroundColor: '#F5F5F5', borderColor: '#737373', borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-7deg' }] }}>
-      <Check color="#737373" size={11} strokeWidth={3.6} />
+    style={{ maxWidth: '100%', minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: selected ? C.coral : C.cardInner, borderColor: selected ? C.coral : C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 9 }}>
+    {selected && <View style={{ width: 17, height: 17, borderRadius: 5, backgroundColor: C.onAccent, borderColor: C.onAccent, borderWidth: 1, alignItems: 'center', justifyContent: 'center' }}>
+      <Check color={C.coral} size={11} strokeWidth={3.6} />
     </View>}
-    <Text style={{ flexShrink: 1, color: selected ? '#4A2E18' : C.muted, fontSize: 12, lineHeight: 17, fontWeight: '800', includeFontPadding: true }}>{label}</Text>
+    <Text style={{ flexShrink: 1, color: selected ? C.onAccent : C.muted, fontSize: 12, lineHeight: 17, fontWeight: '800', includeFontPadding: true }}>{label}</Text>
   </Pressable>;
 }
 
@@ -100,8 +100,8 @@ function QuantitySlider({ value, min, max, step, onChange }: { value: number; mi
     <View pointerEvents="none" style={{ height: 10, borderRadius: 999, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, overflow: 'hidden' }}>
       <View style={{ width: (Math.max(0, Math.min(100, fraction * 100)) + '%') as `${number}%`, height: 10, backgroundColor: C.coral }} />
     </View>
-    <View pointerEvents="none" style={{ position: 'absolute', left: width ? Math.max(0, Math.min(width - 30, fraction * width - 15)) : 0, width: 30, height: 30, borderRadius: 10, backgroundColor: '#F5F5F5', borderColor: '#737373', borderWidth: 2, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-4deg' }] }}>
-      <Check color="#737373" size={15} strokeWidth={3.4} />
+    <View pointerEvents="none" style={{ position: 'absolute', left: width ? Math.max(0, Math.min(width - 30, fraction * width - 15)) : 0, width: 30, height: 30, borderRadius: 10, backgroundColor: C.coral, borderColor: C.line, borderWidth: 1, alignItems: 'center', justifyContent: 'center' }}>
+      <Check color={C.onAccent} size={15} strokeWidth={3.4} />
     </View>
   </View>;
 }
@@ -327,7 +327,7 @@ export default function LogScreen() {
         }
         setMessage(error.message);
       },
-      onCancel: () => setMessage('Barcode check cancel kar diya.'),
+      onCancel: () => setMessage('Barcode check cancelled.'),
     });
   };
 
@@ -398,7 +398,7 @@ export default function LogScreen() {
           : 'AI estimate · ' + estimate.confidence + ' confidence. Check quantity before saving.');
       },
       onError: error => setMessage(error.message),
-      onCancel: () => setMessage('AI photo check cancel kar diya.'),
+      onCancel: () => setMessage('AI photo check cancelled.'),
     });
   };
   const pickGallery = () => {
@@ -534,9 +534,9 @@ export default function LogScreen() {
       {([['Photo', Camera], ['Voice', Sparkles], ['Search', Search], ['Barcode', ScanBarcode]] as const).map(([id, Icon]) =>
         <Pressable key={id} accessibilityRole="tab" accessibilityLabel={id} accessibilityState={{ selected: mode === id }}
           onPress={() => { void hapticTabSelect(); setMode(id); setPhotoSource('choose'); latch.current = false; setMessage(''); }}
-          style={{ flexGrow: 1, flexBasis: compact ? '47%' : '22%', minWidth: 0, minHeight: 48, flexDirection: 'row', gap: 6, justifyContent: 'center', alignItems: 'center', paddingVertical: 12, borderRadius: 14, backgroundColor: mode === id ? '#F5F5F5' : C.card, borderColor: mode === id ? '#737373' : C.line, borderWidth: mode === id ? 2 : 1 }}>
-          <Icon size={16} color={mode === id ? '#737373' : C.muted} />
-          <Text style={{ fontSize: 12, color: mode === id ? '#4A2E18' : C.muted, fontWeight: '800' }}>{id}</Text>
+          style={{ flexGrow: 1, flexBasis: compact ? '47%' : '22%', minWidth: 0, minHeight: 48, flexDirection: 'row', gap: 6, justifyContent: 'center', alignItems: 'center', paddingVertical: 12, borderRadius: 14, backgroundColor: mode === id ? C.coral : C.card, borderColor: mode === id ? C.coral : C.line, borderWidth: 1 }}>
+          <Icon size={16} color={mode === id ? C.onAccent : C.muted} />
+          <Text style={{ fontSize: 12, color: mode === id ? C.onAccent : C.muted, fontWeight: '800' }}>{id}</Text>
         </Pressable>)}
     </View>
     {mealSelector}
@@ -564,7 +564,7 @@ export default function LogScreen() {
                 task: signal => searchFoods(searchText, signal),
                 onResult: found => { setResults(found); if (!found.length) setMessage('No packaged products found. Try another name.'); },
                 onError: error => setMessage(error.message),
-                onCancel: () => setMessage('Packaged food search cancel kar diya.'),
+                onCancel: () => setMessage('Packaged food search cancelled.'),
               });
             }} />
           <Button style={{ flex: 1, minWidth: 0 }} title="Enter manually" secondary onPress={() => setMode('QuickAdd')} />
@@ -590,16 +590,16 @@ export default function LogScreen() {
               task: signal => estimateVoiceMeal({ text: mealText }, signal),
               onResult: estimate => openPreview({ id: 'ai-text-' + Date.now(), name: estimate.food_name, serving: estimate.serving_description, transcript: estimate.transcript, source: 'ai_scan', macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } }),
               onError: error => setMessage(error.message),
-              onCancel: () => setMessage('AI meal check cancel kar diya.'),
+              onCancel: () => setMessage('AI meal check cancelled.'),
             });
           }}>
-          <Card style={{ backgroundColor: '#F5F5F5', borderColor: '#737373', borderWidth: 2 }}>
+          <Card style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1 }}>
             <View style={s.row}>
               <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                <Text style={{ color: '#000000', fontSize: 16, fontWeight: '900' }}>AI log “{query.trim()}”</Text>
-                <Text style={{ color: '#525252', fontSize: 12, fontWeight: '600' }}>AI estimates the full meal. You confirm quantity before saving.</Text>
+                <Text style={{ color: C.text, fontSize: 16, fontWeight: '900' }}>AI log “{query.trim()}”</Text>
+                <Text style={{ color: C.muted, fontSize: 12, fontWeight: '600' }}>AI estimates the full meal. You confirm quantity before saving.</Text>
               </View>
-              <Sparkles color="#737373" size={23} />
+              <Sparkles color={C.text} size={23} />
             </View>
           </Card>
         </Pressable>
@@ -714,10 +714,10 @@ export default function LogScreen() {
         {([['Gallery', Images, 'Pick a meal photo'], ['Camera', Camera, 'Take a fresh photo']] as const).map(([label, Icon, note]) =>
           <Pressable key={label} accessibilityRole="button" accessibilityLabel={'Choose ' + label.toLowerCase()}
             onPress={() => { void hapticTabSelect(); if (label === 'Gallery') pickGallery(); else setPhotoSource('camera'); }}
-            style={{ flex: 1, minWidth: 0, minHeight: 112, backgroundColor: '#F5F5F5', borderColor: '#737373', borderWidth: 2, borderRadius: 20, padding: 14, gap: 8 }}>
-            <Icon color="#737373" size={27} />
-            <Text style={{ color: '#000000', fontSize: 18, fontWeight: '900' }}>{label}</Text>
-            <Text style={{ color: '#525252', fontSize: 12, fontWeight: '600' }}>{note}</Text>
+            style={{ flex: 1, minWidth: 0, minHeight: 112, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 20, padding: 14, gap: 8 }}>
+            <Icon color={C.text} size={27} />
+            <Text style={{ color: C.text, fontSize: 18, fontWeight: '900' }}>{label}</Text>
+            <Text style={{ color: C.muted, fontSize: 12, fontWeight: '600' }}>{note}</Text>
           </Pressable>)}
       </View>}
       {mode === 'Photo' && photoSource === 'gallery' && Platform.OS !== 'web' && <>
@@ -759,9 +759,9 @@ export default function LogScreen() {
         <Field label="Or enter barcode manually" value={barcode} onChange={setBarcode} />
         <Button title="Look up barcode" disabled={!barcode.trim() || busy} onPress={() => { latch.current = false; lookup(barcode); }} />
         <Text style={[s.sub, { fontSize: 12 }]}>Product data: Open Food Facts contributors, Open Database License. Always check the packet label.</Text>
-        {!!missingBarcode && <View style={{ gap: 10, backgroundColor: '#F5F5F5', borderColor: '#737373', borderWidth: 2, borderRadius: 18, padding: 16 }}>
-          <Text style={{ color: '#000000', fontSize: 17, fontWeight: '900' }}>Product not found yet</Text>
-          <Text style={{ color: '#525252', fontSize: 13, fontWeight: '600' }}>Not found in your saved list or Open Food Facts. Last step: AI will read the nutrition label on the packet. Barcode {missingBarcode} will be remembered on this phone.</Text>
+        {!!missingBarcode && <View style={{ gap: 10, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 18, padding: 16 }}>
+          <Text style={{ color: C.text, fontSize: 17, fontWeight: '900' }}>Product not found yet</Text>
+          <Text style={{ color: C.muted, fontSize: 13, fontWeight: '600' }}>Not found in your saved list or Open Food Facts. Last step: AI will read the nutrition label on the packet. Barcode {missingBarcode} will be remembered on this phone.</Text>
           <Button title="AI read nutrition label photo" onPress={() => {
             setAiHint('');
             setMode('Photo');
@@ -831,11 +831,11 @@ export default function LogScreen() {
         const day = parseLocalDate(date);
         return <Pressable key={date} accessibilityRole="button" accessibilityLabel={'Select ' + date} accessibilityState={{ selected }}
           onPress={() => { void hapticRingTick(); n.setSelectedDate(date); setMessage(''); }}
-          style={{ width: 56, alignItems: 'center', gap: 3, paddingVertical: 11, borderRadius: 16, backgroundColor: selected ? '#F5F5F5' : C.card, borderColor: selected ? '#737373' : C.line, borderWidth: selected ? 2 : 1 }}>
-          <Text style={{ color: selected ? '#7C5846' : C.muted, fontSize: 10, fontWeight: '800' }}>{date === today ? 'Today' : day.toLocaleDateString('en-US', { weekday: 'short' })}</Text>
-          <Text style={{ color: selected ? '#4A2E18' : C.text, fontSize: 17, fontWeight: '900' }}>{day.getDate()}</Text>
-          <Text style={{ color: selected ? '#7C5846' : C.muted, fontSize: 10, fontWeight: '700' }}>{day.toLocaleDateString('en-US', { month: 'short' })}</Text>
-          {selected && <Check color="#737373" size={13} strokeWidth={3.4} />}
+          style={{ width: 56, alignItems: 'center', gap: 3, paddingVertical: 11, borderRadius: 16, backgroundColor: selected ? C.coral : C.card, borderColor: selected ? C.coral : C.line, borderWidth: 1 }}>
+          <Text style={{ color: selected ? C.onAccent : C.muted, fontSize: 10, fontWeight: '800' }}>{date === today ? 'Today' : day.toLocaleDateString('en-US', { weekday: 'short' })}</Text>
+          <Text style={{ color: selected ? C.onAccent : C.text, fontSize: 17, fontWeight: '900' }}>{day.getDate()}</Text>
+          <Text style={{ color: selected ? C.onAccent : C.muted, fontSize: 10, fontWeight: '700' }}>{day.toLocaleDateString('en-US', { month: 'short' })}</Text>
+          {selected && <Check color={C.onAccent} size={13} strokeWidth={3.4} />}
         </Pressable>;
       })}
     </ScrollView>
@@ -891,7 +891,7 @@ export default function LogScreen() {
     </Page>
     <FloatingAdd />
     <Modal visible={!!food} transparent animationType="fade" onRequestClose={closePreview}>
-      <View style={{ flex: 1, backgroundColor: '#000A', justifyContent: 'center', paddingHorizontal: tiny ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 10 }}>
+      <View style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'center', paddingHorizontal: tiny ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 10 }}>
         <ScrollView style={{ maxHeight: '100%', width: '100%' }} contentContainerStyle={{ alignItems: 'center', paddingVertical: 4 }} showsVerticalScrollIndicator={false}>
           <Card style={{ maxWidth: 500, width: '100%', gap: 13 }}>
             <View style={s.row}>
@@ -909,7 +909,7 @@ export default function LogScreen() {
               </View>
               <Pressable accessibilityRole="button" accessibilityLabel={favorite ? 'Remove favourite' : 'Save as favourite'} accessibilityState={{ selected: favorite }}
                 onPress={() => { void hapticTabSelect(); setFavorite(v => !v); }}
-                style={{ width: 42, height: 42, flexShrink: 0, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: favorite ? '#F5F5F5' : C.cardInner, borderColor: favorite ? '#737373' : C.line, borderWidth: favorite ? 2 : 1, transform: [{ rotate: favorite ? '-5deg' : '0deg' }] }}>
+                style={{ width: 42, height: 42, flexShrink: 0, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: favorite ? C.coral : C.cardInner, borderColor: favorite ? C.coral : C.line, borderWidth: 1 }}>
                 <Heart color={favorite ? '#B94727' : C.muted} fill={favorite ? '#B94727' : 'transparent'} size={21} />
               </Pressable>
             </View>}
@@ -938,7 +938,7 @@ export default function LogScreen() {
                     setMessage('Checked from your transcript. Confirm the numbers before saving.');
                   },
                   onError: error => { setFood(snapshot); setMessage(error.message); },
-                  onCancel: () => { setFood(snapshot); setMessage('Transcript check cancel kar diya.'); },
+                  onCancel: () => { setFood(snapshot); setMessage('Transcript check cancelled.'); },
                 });
               }} />
             </View>}
@@ -1019,7 +1019,7 @@ export default function LogScreen() {
                       setMessage('AI corrected it. Check the numbers before saving.');
                     },
                     onError: error => { setFood(snapshot); setMessage(error.message); },
-                    onCancel: () => { setFood(snapshot); setMessage('AI correction cancel kar diya.'); },
+                    onCancel: () => { setFood(snapshot); setMessage('AI correction cancelled.'); },
                   });
                 }} />
               </View>

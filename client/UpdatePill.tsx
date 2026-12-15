@@ -5,6 +5,7 @@ import { usePathname } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { applyAppUpdate, checkForAppUpdateOnLaunch, downloadAppUpdate, downloadPercent, getAppUpdateInfo } from '../src/services/appUpdates';
 import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
+import { C } from './ui';
 
 export default function UpdatePill() {
   const insets = useSafeAreaInsets();
@@ -47,8 +48,8 @@ export default function UpdatePill() {
 
   return (
     <View pointerEvents="box-none" style={{ position: 'absolute', top: insets.top + (onboarding ? 104 : 68), left: 0, right: 0, zIndex: 90, elevation: 90, alignItems: onboarding ? 'flex-end' : 'center', paddingHorizontal: 16 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, width: Math.min(onboarding ? 300 : 340, Math.max(0, width - (onboarding ? 96 : 32))), maxWidth: onboarding ? 300 : 340, backgroundColor: '#F5F5F5', borderColor: '#737373', borderWidth: 2, borderRadius: 999, paddingLeft: 14, paddingRight: 6, paddingVertical: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.3, shadowRadius: 10 }}>
-        <View style={{ width: 10, height: 10, borderRadius: 3, backgroundColor: state === 'ready' ? '#2E7D32' : '#D4D4D4', transform: [{ rotate: '45deg' }] }} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, width: Math.min(onboarding ? 300 : 340, Math.max(0, width - (onboarding ? 96 : 32))), maxWidth: onboarding ? 300 : 340, backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingLeft: 14, paddingRight: 6, paddingVertical: 6, shadowOpacity: 0, elevation: 0 }}>
+        <View style={{ width: 10, height: 10, borderRadius: 3, backgroundColor: state === 'ready' ? C.green : C.muted, transform: [{ rotate: '45deg' }] }} />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={label}
@@ -59,10 +60,10 @@ export default function UpdatePill() {
           }}
           style={{ flex: 1, minWidth: 0, paddingVertical: 4 }}
         >
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.15} style={{ color: '#4A2E18', fontSize: 13, lineHeight: 18, fontWeight: '900' }}>{label}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.15} style={{ color: C.text, fontSize: 13, lineHeight: 18, fontWeight: '900' }}>{label}</Text>
           {(state === 'downloading' || state === 'available') && percent !== null && (
-            <View style={{ height: 4, borderRadius: 999, backgroundColor: '#E8C98A', marginTop: 4, overflow: 'hidden' }}>
-              <View style={{ width: `${percent}%`, height: 4, borderRadius: 999, backgroundColor: '#2E7D32' }} />
+            <View style={{ height: 4, borderRadius: 999, backgroundColor: C.cardInner, marginTop: 4, overflow: 'hidden' }}>
+              <View style={{ width: `${percent}%`, height: 4, borderRadius: 999, backgroundColor: C.coral }} />
             </View>
           )}
         </Pressable>
@@ -73,9 +74,9 @@ export default function UpdatePill() {
             void hapticTabSelect();
             setDismissedKey(`${updateKey}:${state}`);
           }}
-          style={{ width: 32, height: 32, flexShrink: 0, borderRadius: 16, backgroundColor: '#737373', alignItems: 'center', justifyContent: 'center' }}
+          style={{ width: 32, height: 32, flexShrink: 0, borderRadius: 16, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center' }}
         >
-          <Text style={{ color: '#FFF8EC', fontSize: 15, fontWeight: '900', lineHeight: 17 }}>×</Text>
+          <Text style={{ color: C.text, fontSize: 15, fontWeight: '900', lineHeight: 17 }}>×</Text>
         </Pressable>
       </View>
     </View>

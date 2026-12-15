@@ -726,6 +726,7 @@ function VideoBubble({ roomId, message, colors }: { roomId: string; message: Roo
 
 
 function SheetModal({ visible, onClose, children }: { visible: boolean; onClose: () => void; children: React.ReactNode }) {
+  const { colors } = useAppTheme();
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const translateY = useRef(new Animated.Value(0)).current;
   const onCloseRef = useRef(onClose);
@@ -756,11 +757,11 @@ function SheetModal({ visible, onClose, children }: { visible: boolean; onClose:
   })).current;
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={[styles.modalWrap, { paddingBottom: keyboardHeight }]}>
+      <View style={[styles.modalWrap, { paddingBottom: keyboardHeight, backgroundColor: colors.bg }]}>
         <Pressable accessibilityLabel="Close sheet" onPress={onClose} style={StyleSheet.absoluteFill} />
         <Animated.View style={{ transform: [{ translateY }] }}>
           <View {...pan.panHandlers} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 30, zIndex: 5, alignItems: 'center', paddingTop: 9 }}>
-            <View style={{ width: 44, height: 5, borderRadius: 3, backgroundColor: 'rgba(201,138,75,0.75)' }} />
+            <View style={{ width: 44, height: 5, borderRadius: 3, backgroundColor: colors.muted }} />
           </View>
           {children}
         </Animated.View>
@@ -1957,7 +1958,6 @@ export default function RoomChatScreen() {
     <ChatTransition leaving={leavingChat} onExited={() => { setActiveRoomId(null); setLeavingChat(false); void refreshRooms().catch(() => undefined); }}>
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: dm.bg }} behavior={undefined}>
       {showWallpaperPhoto && <Image source={{ uri: wallpaperPhotoUri ?? '' }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
-      {showWallpaperPhoto && <View style={[StyleSheet.absoluteFill, { backgroundColor: dm.bg === '#000000' ? 'rgba(0,0,0,0.58)' : 'rgba(255,255,255,0.58)' }]} />}
       <View style={[styles.roomHeader, { backgroundColor: showWallpaperPhoto ? 'transparent' : dm.bg, paddingTop: insets.top + 8, paddingHorizontal: compactChat ? 8 : 12, gap: compactChat ? 7 : 10 }]}>
         <Pressable accessibilityLabel="Back to Social list" onPress={() => { setChatImmersive(false); setLeavingChat(true); }} style={[styles.headerCircle, { width: compactChat ? 42 : 48, height: compactChat ? 42 : 48, borderRadius: compactChat ? 21 : 24, backgroundColor: dm.surfaceStrong }]}>
           <ChevronLeft size={compactChat ? 27 : 30} color={dm.text} strokeWidth={2.2} />
@@ -2630,7 +2630,7 @@ const styles = StyleSheet.create({
   roomAvatar: { width: 56, height: 56, borderRadius: 28, borderWidth: 0, alignItems: 'center', justifyContent: 'center', overflow: 'visible' },
   onlineDot: { position: 'absolute', right: 1, bottom: 2, width: 13, height: 13, borderRadius: 7, borderWidth: 2 },
   unreadBadge: { minWidth: 21, height: 21, borderRadius: 11, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
-  modalWrap: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' },
+  modalWrap: { flex: 1, justifyContent: 'flex-end' },
   sheet: { borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 0, borderBottomWidth: 0, maxHeight: '92%', paddingHorizontal: 18, paddingTop: 24, gap: 14, paddingBottom: 28 },
   sheetTitle: { fontSize: 21, fontWeight: '900', letterSpacing: -0.3 },
   input: { borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 14, fontSize: 16 },
@@ -2648,7 +2648,7 @@ const styles = StyleSheet.create({
   bubble: { maxWidth: '100%', minWidth: 0, flexShrink: 1, borderRadius: 22, paddingHorizontal: 14, paddingVertical: 10 },
   quote: { flexDirection: 'row', gap: 8, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8, marginBottom: 6 },
   reactionChip: { position: 'absolute', bottom: -11, zIndex: 3, elevation: 4, borderWidth: 0, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 },
-  imageBox: { width: 236, maxWidth: '100%', aspectRatio: 1, borderRadius: 22, backgroundColor: 'rgba(127,127,127,0.18)' },
+  imageBox: { width: 236, maxWidth: '100%', aspectRatio: 1, borderRadius: 22, backgroundColor: '#111111' },
   voicePlay: { width: 34, height: 34, borderRadius: 17, flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
   speedChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3, minWidth: 36, alignItems: 'center', flexShrink: 0 },
   replyBar: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 10, marginBottom: 6, borderWidth: 0, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 10 },
@@ -2663,5 +2663,5 @@ const styles = StyleSheet.create({
   systemChip: { alignSelf: 'center', borderWidth: 0, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6, marginVertical: 7, maxWidth: '88%' },
   iconChoice: { width: 52, height: 52, borderRadius: 26, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   wallpaperSwatch: { width: 92, height: 92, borderRadius: 16, borderWidth: 2, alignItems: 'center', justifyContent: 'center', gap: 6, padding: 6 },
-  fullImageWrap: { flex: 1, backgroundColor: 'rgba(0,0,0,0.94)', alignItems: 'center', justifyContent: 'center', padding: 14 },
+  fullImageWrap: { flex: 1, backgroundColor: '#000000', alignItems: 'center', justifyContent: 'center', padding: 14 },
 });

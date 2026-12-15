@@ -73,7 +73,7 @@ export default function WeeklyCoachCard() {
     </View>
     {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
     <Modal visible={visible} transparent animationType="fade" onRequestClose={() => void acknowledge()}>
-      <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 28, backgroundColor: '#000A' }}>
+      <View style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 28, backgroundColor: C.bg }}>
         <Card>
           <Text style={s.label}>{checkin?.status === 'adjusted' ? 'Your targets have been updated' : 'Keep your targets steady'}</Text>
           <Text style={s.sub}>{checkin?.explanation}</Text>

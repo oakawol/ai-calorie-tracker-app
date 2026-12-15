@@ -141,7 +141,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
   const days = range === 'day' ? 1 : range === 'week' ? 7 : 30;
 
   return <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-    <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.72)' }}>
+    <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: C.bg }}>
       <View style={{ backgroundColor: C.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderTopWidth: 1.5, borderColor: C.line, maxHeight: '92%', paddingTop: 14, overflow: 'hidden' }}><View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 999, backgroundColor: C.line, marginBottom: 12 }} />
         <View style={[s.row, { paddingHorizontal: 22, paddingBottom: 12 }]}>
           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
