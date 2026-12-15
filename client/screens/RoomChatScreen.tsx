@@ -17,6 +17,7 @@ import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
 import { chatComposerBottomMargin } from '../../shared/chatKeyboard';
 import { setChatImmersive } from '../../shared/chatImmersive';
 import { CHAT_TOKENS } from '../../shared/chatContrast';
+import { smoothVoiceAmplitude, smoothVoiceProgress } from '../../shared/voiceWaveform';
 import { applyVoicePlaybackRate, loadVoicePlaybackRate, nextVoicePlaybackRate, saveVoicePlaybackRate, voicePlaybackProgress, type VoicePlaybackRate } from '../../shared/voicePlaybackRate';
 import { hapticButtonPress, hapticTabSelect } from '../../src/utils/haptics';
 import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
@@ -138,8 +139,36 @@ function LinkPreviewCard({ message, own }: { message: RoomMessage; own: boolean 
     </Pressable>
   );
 }
-function WaveformScrub({ bars, progress, own, onSeek }: { bars: number[]; progress: number; own: boolean; onSeek: (fraction: number) => void }) {
+function WaveformScrub({ bars, progress, playing = false, own, onSeek }: { bars: number[]; progress: number; playing?: boolean; own: boolean; onSeek: (fraction: number) => void }) {
   const widthRef = useRef(1);
+  const targetRef = useRef(progress);
+  const playingRef = useRef(playing);
+  const frameRef = useRef({ progress, amplitude: 0, phase: 0 });
+  const [frame, setFrame] = useState(frameRef.current);
+  targetRef.current = progress;
+  playingRef.current = playing;
+  useEffect(() => {
+    let raf = 0;
+    let last = Date.now();
+    const step = () => {
+      const now = Date.now();
+      const deltaMs = Math.min(50, Math.max(1, now - last));
+      last = now;
+      const current = frameRef.current;
+      const next = {
+        progress: smoothVoiceProgress(current.progress, targetRef.current, deltaMs),
+        amplitude: smoothVoiceAmplitude(current.amplitude, playingRef.current, deltaMs),
+        phase: current.phase + deltaMs / 170,
+      };
+      frameRef.current = next;
+      setFrame(next);
+      if (playingRef.current || next.amplitude > 0.01 || Math.abs(next.progress - targetRef.current) > 0.0005) {
+        raf = requestAnimationFrame(step);
+      }
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, progress]);
   const seekFromX = (x: number) => onSeek(Math.min(1, Math.max(0, x / Math.max(1, widthRef.current))));
   const pan = useRef(PanResponder.create({
     onStartShouldSetPanResponder: () => true,
@@ -156,18 +185,23 @@ function WaveformScrub({ bars, progress, own, onSeek }: { bars: number[]; progre
       {...pan.panHandlers}
       style={{ flexDirection: 'row', alignItems: 'center', gap: 2, flex: 1, minWidth: 0, height: 34, overflow: 'hidden' }}
     >
-      {bars.map((level, i) => (
-        <View
-          key={i}
-          pointerEvents="none"
-          style={{
-            width: 3,
-            height: 6 + Math.round(level * 18),
-            borderRadius: 2,
-            backgroundColor: i / bars.length <= progress ? '#E86A4A' : own ? 'rgba(255,255,255,0.45)' : 'rgba(107,79,51,0.45)',
-          }}
-        />
-      ))}
+      {bars.map((level, i) => {
+        const played = (i + 0.5) / bars.length <= frame.progress;
+        const motion = 1 + frame.amplitude * 0.09 * Math.sin(frame.phase + i * 0.55) * (0.35 + level);
+        return (
+          <View
+            key={i}
+            pointerEvents="none"
+            style={{
+              width: 3,
+              height: 6 + Math.round(level * 18),
+              borderRadius: 2,
+              backgroundColor: played ? '#E86A4A' : own ? 'rgba(255,255,255,0.45)' : 'rgba(107,79,51,0.45)',
+              transform: [{ scaleY: motion }],
+            }}
+          />
+        );
+      })}
     </View>
   );
 }
@@ -360,7 +394,7 @@ function VoiceBubble({ roomId, message, own, colors }: { roomId: string; message
           style={[styles.voicePlay, { backgroundColor: own ? colors.green : colors.coral }]}>
           {playing ? <Pause size={16} color="#15100F" /> : <Play size={16} color="#15100F" />}
         </Pressable>
-        <WaveformScrub bars={bars} progress={progress} own={own} onSeek={seek} />
+        <WaveformScrub bars={bars} progress={progress} playing={playing} own={own} onSeek={seek} />
         <Pressable accessibilityLabel="Voice speed" onPress={() => {
           const next = nextVoicePlaybackRate(speedRef.current);
           rateTouchedRef.current = true;
@@ -439,6 +473,7 @@ function VoicePreviewBar({ uri, durationMs, waveform, colors, onDelete, onSend, 
         <WaveformScrub
           bars={bars}
           progress={progress}
+          playing={playing}
           own={false}
           onSeek={fraction => {
             setProgress(fraction);
