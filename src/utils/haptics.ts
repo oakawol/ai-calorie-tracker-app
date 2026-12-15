@@ -92,3 +92,12 @@ export async function hapticScrollEdge(strength: number): Promise<void> {
     await safely(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium));
   }
 }
+
+/** Bright double tap for the companion noticing the user return. */
+export function hapticCompanionAlert(): Promise<void> {
+  return enqueue(async () => {
+    await safely(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium));
+    await new Promise<void>(resolve => setTimeout(resolve, 75));
+    await safely(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy));
+  });
+}

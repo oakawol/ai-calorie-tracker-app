@@ -4,9 +4,14 @@ import {
   COMPANION_INTRO_MS,
   COMPANION_INTRO_REDUCED_MS,
   COMPANION_INTRO_SCENES,
+  COMPANION_RETURN_LINES,
   companionIntroDurationMs,
+  companionReturnLinePeriod,
+  formatCompanionReturnLine,
   isCompanionIntroScene,
+  isCompanionReturnLine,
   pickCompanionIntroScene,
+  pickCompanionReturnLine,
   shouldReplayCompanionIntro,
 } from '../shared/companionIntro';
 
@@ -50,6 +55,37 @@ describe('companion intro scenes', () => {
     expect(isCompanionIntroScene('fishing')).toBe(true);
     expect(pickCompanionIntroScene(null, () => 1)).toBe('cooking');
     expect(pickCompanionIntroScene(null, () => -2)).toBe('sleepWake');
+  });
+
+  it('offers thirty strong return lines', () => {
+    expect(COMPANION_RETURN_LINES).toHaveLength(30);
+    expect(new Set(COMPANION_RETURN_LINES.map(line => line.text)).size).toBe(30);
+    for (const line of COMPANION_RETURN_LINES) {
+      expect(line.text.endsWith('!!!!')).toBe(true);
+      expect(isCompanionReturnLine(line.text)).toBe(true);
+    }
+    expect(formatCompanionReturnLine('Oh {name} you are back!!!!', 'Aviral')).toBe('Oh Aviral you are back!!!!');
+    expect(formatCompanionReturnLine('Oh {name} you are back!!!!', '')).toBe('Oh dost you are back!!!!');
+  });
+
+  it('picks time aware return lines without immediate repeats', () => {
+    expect(companionReturnLinePeriod(8)).toBe('morning');
+    expect(companionReturnLinePeriod(14)).toBe('afternoon');
+    expect(companionReturnLinePeriod(19)).toBe('evening');
+    expect(companionReturnLinePeriod(1)).toBe('night');
+    for (const hour of [8, 14, 19, 1]) {
+      const period = companionReturnLinePeriod(hour);
+      const allowed = new Set(COMPANION_RETURN_LINES
+        .filter(line => line.period === 'any' || line.period === period)
+        .map(line => line.text));
+      for (const previous of COMPANION_RETURN_LINES) {
+        for (let step = 0; step <= 40; step += 1) {
+          const picked = pickCompanionReturnLine(previous.text, hour, () => step / 40);
+          expect(picked).not.toBe(previous.text);
+          expect(allowed.has(picked)).toBe(true);
+        }
+      }
+    }
   });
 
   it('plays for five seconds with or without reduced motion', () => {

@@ -17,15 +17,20 @@ import { useUserPixelSprite } from '../../client/PixelAvatarPicker';
 import { useNutrition } from '../store';
 import { useAppTheme } from '../theme/ThemeContext';
 import { firstNameFrom } from '../../shared/name';
+import { hapticCompanionAlert } from '../utils/haptics';
 import {
   companionIntroDurationMs,
+  formatCompanionReturnLine,
   isCompanionIntroScene,
+  isCompanionReturnLine,
   pickCompanionIntroScene,
+  pickCompanionReturnLine,
   shouldReplayCompanionIntro,
   type CompanionIntroScene,
 } from '../../shared/companionIntro';
 
 const LAST_SCENE_KEY = 'reshape.companion.intro.lastScene.v1';
+const LAST_LINE_KEY = 'reshape.companion.intro.lastLine.v1';
 const CAPTIONS: Record<CompanionIntroScene, string> = {
   sleepWake: 'Time to wake up',
   sleepStay: 'Still sleepy',
@@ -198,6 +203,49 @@ function SleepProps({ scene, phase, osc }: { scene: CompanionIntroScene; phase: 
         <View style={{ height: 7, backgroundColor: '#FFF1CF', marginTop: 8 }} />
       </Animated.View>
     </>
+  );
+}
+
+function AlertReaction({ alert }: { alert: Anim }) {
+  const earLift = alert.interpolate({ inputRange: [0, 0.45, 1], outputRange: [8, -7, -3] });
+  const eyeScale = alert.interpolate({ inputRange: [0, 0.45, 1], outputRange: [0.35, 1.22, 1] });
+  return (
+    <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, width: 150, height: 150, opacity: alert }}>
+      <Animated.View style={{
+        position: 'absolute', left: 34, top: 18, width: 0, height: 0,
+        borderLeftWidth: 13, borderRightWidth: 13, borderBottomWidth: 30,
+        borderLeftColor: 'transparent', borderRightColor: 'transparent', borderBottomColor: '#8A5A2B',
+        transform: [{ translateY: earLift }, { rotate: '-18deg' }],
+      }} />
+      <Animated.View style={{
+        position: 'absolute', left: 88, top: 18, width: 0, height: 0,
+        borderLeftWidth: 13, borderRightWidth: 13, borderBottomWidth: 30,
+        borderLeftColor: 'transparent', borderRightColor: 'transparent', borderBottomColor: '#8A5A2B',
+        transform: [{ translateY: earLift }, { rotate: '18deg' }],
+      }} />
+      {[43, 79].map(left => (
+        <Animated.View key={left} style={{
+          position: 'absolute', left, top: 67, width: 22, height: 27,
+          borderRadius: 999, backgroundColor: '#FFFDF4',
+          borderWidth: 2.5, borderColor: '#3B2412',
+          alignItems: 'center', justifyContent: 'center',
+          transform: [{ scale: eyeScale }],
+        }}>
+          <View style={{ width: 8, height: 11, borderRadius: 999, backgroundColor: '#3B2412' }} />
+        </Animated.View>
+      ))}
+      <Animated.Text style={{
+        position: 'absolute', left: 112, top: 8,
+        color: '#E4572E', fontSize: 34, fontWeight: '900',
+        transform: [
+          { translateY: alert.interpolate({ inputRange: [0, 0.45, 1], outputRange: [12, -8, -2] }) },
+          { rotate: alert.interpolate({ inputRange: [0, 0.45, 1], outputRange: ['-10deg', '8deg', '0deg'] }) },
+          { scale: alert.interpolate({ inputRange: [0, 0.45, 1], outputRange: [0.55, 1.25, 1] }) },
+        ],
+      }}>
+        !!!
+      </Animated.Text>
+    </Animated.View>
   );
 }
 
@@ -589,14 +637,17 @@ export function CompanionIntro() {
   const eligible = pathname === '/';
 
   const [scene, setScene] = useState<CompanionIntroScene | null>(null);
+  const [returnLine, setReturnLine] = useState('Oh you are back!!!!');
   const [reducedMotion, setReducedMotion] = useState(false);
   const phase = useRef(new Animated.Value(0)).current;
   const osc = useRef(new Animated.Value(0)).current;
   const shell = useRef(new Animated.Value(0)).current;
+  const alert = useRef(new Animated.Value(0)).current;
   const showingRef = useRef(false);
   const initialPendingRef = useRef(true);
   const backgroundedAtRef = useRef<number | null>(null);
   const lastSceneRef = useRef<CompanionIntroScene | null>(null);
+  const lastLineRef = useRef<string | null>(null);
   const lastSceneLoadedRef = useRef<Promise<void> | null>(null);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reducedMotionRef = useRef(false);
@@ -640,18 +691,24 @@ export function CompanionIntro() {
     if (showingRef.current) return;
     showingRef.current = true;
     if (!lastSceneLoadedRef.current) {
-      lastSceneLoadedRef.current = AsyncStorage.getItem(LAST_SCENE_KEY).then(saved => {
-        if (isCompanionIntroScene(saved)) lastSceneRef.current = saved;
+      lastSceneLoadedRef.current = AsyncStorage.multiGet([LAST_SCENE_KEY, LAST_LINE_KEY]).then(entries => {
+        const savedScene = entries[0]?.[1];
+        const savedLine = entries[1]?.[1];
+        if (isCompanionIntroScene(savedScene)) lastSceneRef.current = savedScene;
+        if (isCompanionReturnLine(savedLine)) lastLineRef.current = savedLine;
       }).catch(() => undefined);
     }
     void lastSceneLoadedRef.current.then(() => {
       if (!showingRef.current) return;
       const next = pickCompanionIntroScene(lastSceneRef.current);
+      const nextLine = pickCompanionReturnLine(lastLineRef.current, new Date().getHours());
       lastSceneRef.current = next;
-      void AsyncStorage.setItem(LAST_SCENE_KEY, next).catch(() => undefined);
+      lastLineRef.current = nextLine;
+      void AsyncStorage.multiSet([[LAST_SCENE_KEY, next], [LAST_LINE_KEY, nextLine]]).catch(() => undefined);
+      setReturnLine(formatCompanionReturnLine(nextLine, firstName));
       setScene(next);
     });
-  }, []);
+  }, [firstName]);
 
   useEffect(() => {
     if (!splashDone || !n.ready || !eligible || !initialPendingRef.current) return;
@@ -686,6 +743,23 @@ export function CompanionIntro() {
       easing: Easing.out(Easing.cubic),
       useNativeDriver: false,
     }).start();
+    alert.setValue(0);
+    void hapticCompanionAlert();
+    Animated.sequence([
+      Animated.timing(alert, {
+        toValue: 1,
+        duration: reducedMotion ? 160 : 300,
+        easing: Easing.out(Easing.back(2.2)),
+        useNativeDriver: true,
+      }),
+      Animated.delay(reducedMotion ? 520 : 620),
+      Animated.timing(alert, {
+        toValue: 0,
+        duration: reducedMotion ? 220 : 360,
+        easing: Easing.inOut(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start();
     const visibleMs = companionIntroDurationMs(reducedMotion);
     const exitMs = reducedMotion ? 180 : 450;
     hideTimer.current = setTimeout(hide, Math.max(0, visibleMs - exitMs));
@@ -713,7 +787,7 @@ export function CompanionIntro() {
       loop.stop();
       if (hideTimer.current) clearTimeout(hideTimer.current);
     };
-  }, [hide, osc, phase, reducedMotion, scene, shell]);
+  }, [alert, hide, osc, phase, reducedMotion, scene, shell]);
 
   useEffect(() => () => {
     if (hideTimer.current) clearTimeout(hideTimer.current);
@@ -721,9 +795,8 @@ export function CompanionIntro() {
 
   if (!scene || !eligible || !n.ready) return null;
 
-  const caption = scene === 'waving' && firstName.length >= 2
-    ? `Hi ${firstName}!`
-    : CAPTIONS[scene];
+  const caption = returnLine;
+  const activityCaption = CAPTIONS[scene];
   const sleeping = scene === 'sleepWake' || scene === 'sleepStay';
   const spriteTilt = scene === 'sleepWake'
     ? phase.interpolate({ inputRange: [0, 0.58, 0.85, 1], outputRange: ['-7deg', '-7deg', '0deg', '0deg'] })
@@ -797,7 +870,11 @@ export function CompanionIntro() {
             style={{
               position: 'absolute', left: 12, bottom: 24, width: 120, height: 120,
               transformOrigin: '50% 100%',
-              transform: [{ rotate: spriteTilt }],
+              transform: [
+                { rotate: spriteTilt },
+                { translateY: alert.interpolate({ inputRange: [0, 0.45, 1], outputRange: [0, -19, -5] }) },
+                { scale: alert.interpolate({ inputRange: [0, 0.45, 1], outputRange: [1, 1.09, 1.03] }) },
+              ],
             }}
           >
             <PixelAvatar
@@ -809,13 +886,14 @@ export function CompanionIntro() {
               bare
               interactive={false}
             />
+            <AlertReaction alert={alert} />
           </Animated.View>
           <SceneProps scene={scene} phase={phase} osc={osc} />
           {sleeping ? null : <Sparkle osc={osc} style={{ left: 16, top: 18 }} />}
           </View>
         </View>
         <View style={{
-          width: windowWidth < 360 ? 68 : 86,
+          width: windowWidth < 360 ? 82 : 104,
           borderRadius: 17,
           backgroundColor: 'rgba(255,243,214,0.14)',
           borderWidth: 1,
@@ -827,12 +905,21 @@ export function CompanionIntro() {
         }}>
           <Text style={{
             color: colors.text,
-            fontSize: 14,
-            lineHeight: 18,
+            fontSize: 15,
+            lineHeight: 19,
             fontWeight: '900',
             textAlign: 'center',
           }}>
             {caption}
+          </Text>
+          <Text style={{
+            color: colors.muted,
+            fontSize: 11,
+            lineHeight: 14,
+            fontWeight: '800',
+            textAlign: 'center',
+          }}>
+            {activityCaption}
           </Text>
         </View>
       </Pressable>
