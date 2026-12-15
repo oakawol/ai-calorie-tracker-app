@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ActivityIndicator, Alert, Animated, AppState, FlatList, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import { ArrowLeft, Camera, Check, CheckCheck, Download, FileText, Forward, Image as ImageIcon, Mic, MoreVertical, Music, Paperclip, Copy, Pause, Play, Share2, Square, Video, Plus, Search, Send, Smile, Trash2, Users, X } from 'lucide-react-native';
@@ -1530,13 +1530,65 @@ export default function RoomChatScreen() {
   const onlineCount = activeRoom?.members.filter(member => member.online).length ?? 0;
 
   if (!signedIn) {
+    const openSignIn = () => {
+      void hapticButtonPress();
+      router.push('/auth');
+    };
     return (
-      <View style={[styles.center, { backgroundColor: colors.bg }]}>
-        <Users size={44} color={colors.coral} />
-        <Text style={[styles.bigTitle, { color: colors.text }]}>Chat Rooms</Text>
-        <Text style={{ color: colors.muted, textAlign: 'center', lineHeight: 21 }}>
-          Doston ke saath room bana kar chat karne ke liye pehle email se sign in karo. Profile me jaakar sign in kar sakte ho.
-        </Text>
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          {Array.from({ length: 26 }, (_, i) => (
+            <View key={i} style={{ position: 'absolute', left: `${(i * 41) % 100}%`, top: `${(i * 59) % 100}%`, width: i % 5 === 0 ? 4 : 2.5, height: i % 5 === 0 ? 4 : 2.5, borderRadius: 2, backgroundColor: '#E8B45A', opacity: 0.35 }} />
+          ))}
+        </View>
+        <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 18, paddingBottom: 118, gap: 12, width: '100%', maxWidth: 610, alignSelf: 'center' }}>
+          <View style={{ gap: 4, paddingHorizontal: 4, paddingBottom: 4 }}>
+            <Text maxFontSizeMultiplier={1.15} style={[styles.bigTitle, { color: colors.text, lineHeight: 37 }]}>Social</Text>
+            <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, fontSize: 13, lineHeight: 19 }}>
+              AI dost aur chat rooms, sab ek jagah.
+            </Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Sign in to open AI Chat"
+            onPress={openSignIn}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.card, borderColor: '#E8B45A', borderWidth: 1.5, borderRadius: 22, padding: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.2, shadowRadius: 10, elevation: 5 }}
+          >
+            <View style={[styles.roomAvatar, { backgroundColor: '#F3E2BC', borderColor: '#E8B45A' }]}>
+              <PixelAvatar spriteId={spriteId} size={44} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+              <Text maxFontSizeMultiplier={1.15} style={{ color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '800' }}>📌 AI Chat</Text>
+              <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, fontSize: 13, lineHeight: 18 }}>
+                Sign in karke khane aur health par kuch bhi poochho 🐣
+              </Text>
+            </View>
+            <Text style={{ color: colors.coral, fontSize: 22, lineHeight: 26, fontWeight: '900' }}>›</Text>
+          </Pressable>
+          <View style={{ backgroundColor: colors.card, borderColor: '#C98A4B66', borderWidth: 1.5, borderRadius: 28, padding: 24, alignItems: 'center', gap: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.2, shadowRadius: 16, elevation: 6 }}>
+            <View style={[styles.roomAvatar, { width: 76, height: 76, borderRadius: 38, backgroundColor: '#F3E2BC', borderColor: '#C98A4B' }]}>
+              <PixelAvatar spriteId={spriteId} size={62} />
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
+              <Users size={24} color={colors.coral} />
+              <Text maxFontSizeMultiplier={1.15} style={{ color: colors.text, fontSize: 22, lineHeight: 28, fontWeight: '900' }}>Chat Rooms</Text>
+            </View>
+            <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, textAlign: 'center', fontSize: 14, lineHeight: 21 }}>
+              Doston ke saath room banao, photo, voice note aur video bhejo. Shuru karne ke liye email se sign in karo.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Sign in with email"
+              onPress={openSignIn}
+              style={[styles.primaryButton, { alignSelf: 'stretch', backgroundColor: colors.coral, paddingHorizontal: 22 }]}
+            >
+              <Text maxFontSizeMultiplier={1.15} style={{ color: colors.onAccent, fontSize: 16, lineHeight: 21, fontWeight: '900' }}>Sign in</Text>
+            </Pressable>
+            <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, textAlign: 'center', fontSize: 12, lineHeight: 17 }}>
+              Ek email code aayega. Password yaad rakhne ki tension nahi.
+            </Text>
+          </View>
+        </ScrollView>
       </View>
     );
   }
