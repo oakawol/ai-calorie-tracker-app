@@ -166,8 +166,8 @@ export type RoomSocketEvent =
   | { type: 'typing'; roomId: string; userId: string; displayName: string; avatarId?: string; typing: boolean }
   | { type: 'recording'; roomId: string; userId: string; displayName: string; recording: boolean }
   | { type: 'presence'; roomId: string; members: RoomMember[] }
-  | { type: 'read'; roomId: string; userId: string; at: number; receipts?: { userId: string; deliveredAt: number; readAt: number }[] }
-  | { type: 'delivered'; roomId: string; userId: string; at: number; receipts?: { userId: string; deliveredAt: number; readAt: number }[] }
+  | { type: 'read'; roomId: string; userId: string; at: number; receipts?: { userId: string; deliveredAt: number; readAt: number; joinedAt?: number }[] }
+  | { type: 'delivered'; roomId: string; userId: string; at: number; receipts?: { userId: string; deliveredAt: number; readAt: number; joinedAt?: number }[] }
   | { type: 'wallpaper'; roomId: string; wallpaper: RoomWallpaper | null }
   | { type: 'room_icon'; roomId: string; icon: RoomIcon | null }
   | { type: 'pins'; roomId: string; pinnedMessageIds: string[] }
@@ -596,6 +596,17 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
   let retry: ReturnType<typeof setTimeout> | null = null;
   let heartbeat: ReturnType<typeof setInterval> | null = null;
   let attempts = 0;
+  let ready = false;
+  const pendingDelivered = new Map<string, number>();
+  const flushDelivered = () => {
+    if (!ready || !socket || socket.readyState !== WebSocket.OPEN) return;
+    for (const [roomId, at] of pendingDelivered) {
+      try { socket.send(JSON.stringify({ type: 'delivered', roomId, at })); }
+      catch { return; }
+    }
+    // Keep the newest receipt per room and resend after reconnect.
+    // The server receipt is monotonic and idempotent.
+  };
 
   const connect = async () => {
     if (closed) return;
@@ -609,6 +620,8 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
         const parsed = JSON.parse(String(event.data)) as RoomSocketEvent;
         if (parsed.type === 'ready') {
           attempts = 0;
+          ready = true;
+          flushDelivered();
           onState(true);
           if (heartbeat) clearInterval(heartbeat);
           heartbeat = setInterval(() => {
@@ -626,6 +639,7 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
     };
     socket.onerror = () => { try { socket?.close(); } catch { /* already closed */ } };
     socket.onclose = () => {
+      ready = false;
       if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
       onState(false);
       if (closed) return;
@@ -643,7 +657,11 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
       try { socket?.send(JSON.stringify({ type: 'recording', roomId, recording })); } catch { /* offline */ }
     },
     sendDelivered(roomId, at) {
-      try { socket?.send(JSON.stringify({ type: 'delivered', roomId, at: Math.floor(at) })); } catch { /* offline */ }
+      if (!Number.isFinite(at) || at <= 0) return;
+      pendingDelivered.set(roomId, Math.max(pendingDelivered.get(roomId) || 0, Math.floor(at)));
+      flushDelivered();
+      // HTTP is the durable fallback when the socket is reconnecting.
+      void markRoomDelivered(roomId, at).catch(() => undefined);
     },
     close() {
       closed = true;

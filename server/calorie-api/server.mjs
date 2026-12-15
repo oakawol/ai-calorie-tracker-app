@@ -1555,7 +1555,7 @@ function stepsSnapshotText(snapshot) {
   return `My steps today: ${snapshot.steps.toLocaleString('en-IN')} of ${snapshot.goal.toLocaleString('en-IN')} steps`;
 }
 function serializeRoomMessage(row, members) {
-  const others = members.filter(member => member.user_id !== row.user_id);
+  const others = members.filter(member => member.user_id !== row.user_id && (member.joined_at || 0) <= row.created_at);
   const read = others.length > 0 && others.every(member => member.last_read_at >= row.created_at);
   const delivered = read || (others.length > 0 && others.every(member => Math.max(member.last_delivered_at || 0, member.last_read_at || 0) >= row.created_at));
   let reply = null;
@@ -1657,19 +1657,35 @@ function onlineUserIds() {
   return new Set([...roomSockets.entries()].filter(([, sockets]) => sockets.size > 0).map(([userId]) => userId));
 }
 function wsSend(socket, payload) {
-  if (socket.destroyed) return;
+  if (socket.destroyed || !socket.writable) return false;
   const data = Buffer.from(JSON.stringify(payload));
   let header;
   if (data.length < 126) { header = Buffer.from([0x81, data.length]); }
   else if (data.length < 65536) { header = Buffer.alloc(4); header[0] = 0x81; header[1] = 126; header.writeUInt16BE(data.length, 2); }
   else { header = Buffer.alloc(10); header[0] = 0x81; header[1] = 127; header.writeBigUInt64BE(BigInt(data.length), 2); }
-  try { socket.write(Buffer.concat([header, data])); } catch { /* closed */ }
+  try { socket.write(Buffer.concat([header, data])); return true; } catch { return false; }
 }
 function broadcastToRoom(roomId, payload, exceptUserId = null) {
+  const reached = [];
   for (const member of roomMembers(roomId)) {
     if (member.user_id === exceptUserId) continue;
-    for (const socket of roomSockets.get(member.user_id) || []) wsSend(socket, payload);
+    let sent = false;
+    for (const socket of roomSockets.get(member.user_id) || []) sent = wsSend(socket, payload) || sent;
+    if (sent) reached.push(member.user_id);
   }
+  // A live authenticated socket is the recipient device. Persist its
+  // delivery receipt at once so the sender gets double grey even when
+  // the recipient app is open outside the room or its ack races a send.
+  // Read stays separate and only changes when the room is opened.
+  if (payload?.type === 'message' && payload.message?.createdAt) {
+    for (const userId of reached) markRoomDelivered(roomId, userId, payload.message.createdAt);
+    const others = roomMembers(roomId).filter(member => member.user_id !== payload.message.userId
+      && (member.joined_at || 0) <= payload.message.createdAt);
+    payload.message.read = others.length > 0 && others.every(member => member.last_read_at >= payload.message.createdAt);
+    payload.message.delivered = payload.message.read || (others.length > 0
+      && others.every(member => Math.max(member.last_delivered_at || 0, member.last_read_at || 0) >= payload.message.createdAt));
+  }
+  return reached;
 }
 function broadcastPresence(roomId) {
   const online = onlineUserIds();
@@ -1685,6 +1701,7 @@ function roomReceipts(roomId) {
     userId: member.user_id,
     deliveredAt: Math.max(member.last_delivered_at || 0, member.last_read_at || 0),
     readAt: member.last_read_at || 0,
+    joinedAt: member.joined_at || 0,
   }));
 }
 function markRoomDelivered(roomId, userId, at) {
@@ -2185,6 +2202,11 @@ function handleRoomSocket(req, socket) {
         touchLastSeen(user.id, lastActivityAt);
         wsSend(socket, { type: 'ready', userId: user.id });
         for (const room of db.prepare('SELECT room_id FROM room_members WHERE user_id = ?').all(user.id)) {
+          // Reconnect means this device is online again. Sync delivery
+          // for the newest message from someone else in every room.
+          // This never marks read.
+          const latest = db.prepare('SELECT MAX(created_at) AS at FROM room_messages WHERE room_id = ? AND user_id != ?').get(room.room_id, user.id)?.at || 0;
+          if (latest) markRoomDelivered(room.room_id, user.id, latest);
           broadcastPresence(room.room_id);
           for (const [recorderId, recorder] of voiceRecorders.get(room.room_id) || []) {
             if (recorderId !== user.id && recorder.expiresAt > now()) {

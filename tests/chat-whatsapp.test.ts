@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   extractFirstUrl, formatFileSize, isAllowedRoomDocument, isHdRoomImage,
-  applyRoomReceipts, mentionedNames, normalizeWaveform, parseQueuedRoomEntries, parseRichTextSegments, roomTickState,
+  applyRoomReceipts, mentionedNames, mergeRoomMessageReceiptState, normalizeWaveform, parseQueuedRoomEntries, parseRichTextSegments, roomTickState,
 } from '../shared/roomChatLogic';
 
 describe('room chat whatsapp parity logic', () => {
@@ -35,6 +35,23 @@ describe('room chat whatsapp parity logic', () => {
       { userId: 'other', deliveredAt: 100, readAt: 100 },
     ]);
     expect(allRead.map(message => roomTickState(message))).toEqual(['queued', 'read']);
+  });
+
+  it('never lets a stale send response erase delivered or read ticks', () => {
+    const delivered = { id: 'm1', queued: false, delivered: true, read: false };
+    const stale = { id: 'm1', queued: false, delivered: false, read: false };
+    expect(roomTickState(mergeRoomMessageReceiptState(delivered, stale))).toBe('delivered');
+    const read = { id: 'm1', queued: false, delivered: true, read: true };
+    expect(roomTickState(mergeRoomMessageReceiptState(read, stale))).toBe('read');
+    const withLateJoiner = applyRoomReceipts(
+      [{ userId: 'me', createdAt: 100, delivered: true, read: false }],
+      [
+        { userId: 'me', deliveredAt: 100, readAt: 100, joinedAt: 1 },
+        { userId: 'friend', deliveredAt: 100, readAt: 0, joinedAt: 1 },
+        { userId: 'late', deliveredAt: 0, readAt: 0, joinedAt: 200 },
+      ],
+    );
+    expect(roomTickState(withLateJoiner[0]!)).toBe('delivered');
   });
 
   it('marks original and large images as HD only', () => {

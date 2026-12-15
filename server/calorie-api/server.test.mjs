@@ -547,6 +547,58 @@ test('chat rooms realtime socket delivers message and typing', async t => {
   assert.ok(events.some(event => event.type === 'message' && event.message.text === 'Live hello'));
 });
 
+test('chat delivered ticks follow online recipients and reconnect without marking read', async t => {
+  const { base } = await startServer(t);
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const h2 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN2}` };
+  const h3 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN3}` };
+  const created = await (await fetch(`${base}/rooms`, { method: 'POST', headers: h1, body: JSON.stringify({ name: 'Tick room', displayName: 'Aviral' }) })).json();
+  await fetch(`${base}/rooms/join`, { method: 'POST', headers: h2, body: JSON.stringify({ code: created.room.inviteCode, displayName: 'Dost' }) });
+  await fetch(`${base}/rooms/join`, { method: 'POST', headers: h3, body: JSON.stringify({ code: created.room.inviteCode, displayName: 'Teesra' }) });
+  const connect = async token => {
+    const events = [];
+    const ws = new WebSocket(`${base.replace('http', 'ws')}/rooms/socket`);
+    t.after(() => { try { ws.close(); } catch {} });
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+    ws.onmessage = event => events.push(JSON.parse(event.data));
+    ws.send(JSON.stringify({ type: 'auth', token }));
+    await new Promise(resolve => setTimeout(resolve, 250));
+    return { ws, events };
+  };
+  const sender = await connect(TOKEN);
+  const recipient = await connect(TOKEN2);
+  const groupMessage = await (await fetch(`${base}/rooms/${created.room.id}/messages`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ kind: 'text', text: 'Group tick check' }),
+  })).json();
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.ok(recipient.events.some(event => event.type === 'message' && event.message.id === groupMessage.message.id));
+  assert.ok(sender.events.some(event => event.type === 'delivered' && event.userId === 'user-2'));
+  assert.equal(groupMessage.message.delivered, false);
+  assert.equal(groupMessage.message.read, false);
+  const beforeThird = await (await fetch(`${base}/rooms/${created.room.id}/messages`, { headers: h1 })).json();
+  assert.equal(beforeThird.messages.find(item => item.id === groupMessage.message.id).delivered, false);
+  await connect(TOKEN3);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.ok(sender.events.some(event => event.type === 'delivered' && event.userId === 'user-3'));
+  const afterThird = await (await fetch(`${base}/rooms/${created.room.id}/messages`, { headers: h1 })).json();
+  const deliveredGroup = afterThird.messages.find(item => item.id === groupMessage.message.id);
+  assert.equal(deliveredGroup.delivered, true);
+  assert.equal(deliveredGroup.read, false);
+
+  const direct = await (await fetch(`${base}/rooms`, { method: 'POST', headers: h1, body: JSON.stringify({ name: 'Direct tick room', displayName: 'Aviral' }) })).json();
+  await fetch(`${base}/rooms/join`, { method: 'POST', headers: h2, body: JSON.stringify({ code: direct.room.inviteCode, displayName: 'Dost' }) });
+  const directMessage = await (await fetch(`${base}/rooms/${direct.room.id}/messages`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ kind: 'text', text: 'Direct tick check' }),
+  })).json();
+  assert.equal(directMessage.message.delivered, true);
+  assert.equal(directMessage.message.read, false);
+  await fetch(`${base}/rooms/${direct.room.id}/read`, { method: 'POST', headers: h2, body: '{}' });
+  const directHistory = await (await fetch(`${base}/rooms/${direct.room.id}/messages`, { headers: h1 })).json();
+  const readDirect = directHistory.messages.find(item => item.id === directMessage.message.id);
+  assert.equal(readDirect.delivered, true);
+  assert.equal(readDirect.read, true);
+});
+
 test('chat rooms voice recording presence start stop and disconnect', async t => {
   const { base } = await startServer(t);
   const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };

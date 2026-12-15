@@ -36,7 +36,7 @@ import { profilePhotoAvatarRef } from '../../shared/profilePhoto';
 import { applyTypingEvent, pruneTypers, typingLabel, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
 import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOICE_RECORDING_HEARTBEAT_MS, type VoiceRecorderPresence, type VoiceRecordersByRoom } from '../../shared/voiceRecordingPresence';
 import { headerPresenceStatus, memberPresenceLabel } from '../../shared/presenceStatus';
-import { formatFileSize, isAllowedRoomDocument, isHdRoomImage, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, roomTickState, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { formatFileSize, isAllowedRoomDocument, isHdRoomImage, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeRoomMessageReceiptState, roomTickState, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { localDate } from '../../shared/dates';
@@ -1102,7 +1102,11 @@ export default function RoomChatScreen() {
       setMessages(current => {
         const fetchedIds = new Set(result.messages.map(item => item.id));
         const socketOnly = current.filter(item => !item.queued && !fetchedIds.has(item.id));
-        return [...result.messages, ...socketOnly, ...queuedHere].sort((a, b) => a.createdAt - b.createdAt);
+        const fetched = result.messages.map(item => mergeRoomMessageReceiptState(
+          current.find(old => old.id === item.id || (!!item.clientMessageId && old.clientMessageId === item.clientMessageId)),
+          item,
+        ));
+        return [...fetched, ...socketOnly, ...queuedHere].sort((a, b) => a.createdAt - b.createdAt);
       });
       setHasMore(result.hasMore);
       setPinnedIds(result.pinnedMessageIds ?? room.pinnedMessageIds ?? []);
@@ -1128,13 +1132,15 @@ export default function RoomChatScreen() {
         socketRef.current?.sendDelivered(event.roomId, event.message.createdAt);
         if (activeRoomRef.current === event.roomId) {
           setMessages(current => {
-            if (current.some(item => item.id === event.message.id)) return current;
+            if (current.some(item => item.id === event.message.id)) {
+              return current.map(item => item.id === event.message.id ? mergeRoomMessageReceiptState(item, event.message) : item);
+            }
             const localIndex = event.message.clientMessageId
               ? current.findIndex(item => item.queued && item.clientMessageId === event.message.clientMessageId)
               : -1;
             if (localIndex >= 0) {
               const next = [...current];
-              next[localIndex] = event.message;
+              next[localIndex] = mergeRoomMessageReceiptState(next[localIndex], event.message);
               return next;
             }
             if (event.message.kind === 'system' && current.some(item => item.kind === 'system' && item.text === event.message.text && Math.abs(item.createdAt - event.message.createdAt) < 15000)) return current;
@@ -1145,7 +1151,7 @@ export default function RoomChatScreen() {
         void refreshRooms().catch(() => undefined);
       }
       if (event.type === 'message_update' && activeRoomRef.current === event.roomId) {
-        setMessages(current => current.map(item => item.id === event.message.id ? event.message : item));
+        setMessages(current => current.map(item => item.id === event.message.id ? mergeRoomMessageReceiptState(item, event.message) : item));
       }
       if (event.type === 'typing') {
         setTypersByRoom(current => applyTypingEvent(current, event));
@@ -1171,7 +1177,27 @@ export default function RoomChatScreen() {
       if (event.type === 'wallpaper' || event.type === 'room_icon') void refreshRooms().catch(() => undefined);
       if (event.type === 'pins' && activeRoomRef.current === event.roomId) setPinnedIds(event.pinnedMessageIds);
       if (event.type === 'music' && activeRoomRef.current === event.roomId) applyMusic(event.music);
-    }, liveNow => { setLive(liveNow); if (liveNow) void flushQueueRef.current(); });
+    }, liveNow => {
+      setLive(liveNow);
+      if (!liveNow) return;
+      void flushQueueRef.current();
+      void refreshRooms().catch(() => undefined);
+      const roomId = activeRoomRef.current;
+      if (roomId) {
+        void roomMessages(roomId).then(result => {
+          if (activeRoomRef.current !== roomId) return;
+          setMessages(current => {
+            const fetchedIds = new Set(result.messages.map(item => item.id));
+            const localOnly = current.filter(item => !fetchedIds.has(item.id));
+            const fetched = result.messages.map(item => mergeRoomMessageReceiptState(
+              current.find(old => old.id === item.id || (!!item.clientMessageId && old.clientMessageId === item.clientMessageId)),
+              item,
+            ));
+            return [...fetched, ...localOnly].sort((a, b) => a.createdAt - b.createdAt);
+          });
+        }).catch(() => undefined);
+      }
+    });
     socketRef.current = socket;
     return () => { socket.close(); socketRef.current = null; setChatImmersive(false); setChatFullBleed(false); setActiveChatRoom(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1314,12 +1340,25 @@ export default function RoomChatScreen() {
           setMessages(current => {
             const localIndex = current.findIndex(item => item.queued && item.clientMessageId === entry.clientId);
             if (localIndex < 0) return current;
-            if (current.some(item => item.id === message.id)) return current.filter(item => item.clientMessageId !== entry.clientId || !item.queued);
+            if (current.some(item => item.id === message.id)) {
+              return current
+                .filter(item => item.clientMessageId !== entry.clientId || !item.queued)
+                .map(item => item.id === message.id ? mergeRoomMessageReceiptState(item, message) : item);
+            }
             const next = [...current];
-            next[localIndex] = message;
+            next[localIndex] = mergeRoomMessageReceiptState(next[localIndex], message);
             return next;
           });
           void refreshRooms().catch(() => undefined);
+          if (activeRoomRef.current === entry.roomId) {
+            void roomMessages(entry.roomId).then(result => {
+              if (activeRoomRef.current !== entry.roomId) return;
+              setMessages(current => current.map(item => {
+                const fetched = result.messages.find(next => next.id === item.id);
+                return fetched ? mergeRoomMessageReceiptState(item, fetched) : item;
+              }));
+            }).catch(() => undefined);
+          }
         } catch (e) {
           const text = e instanceof Error ? e.message : '';
           const retryable = /server tak|Internet|pahuncha|pahunchi|Sign in|upload nahi hua|could not reach|could not be uploaded|did not respond|Network|fetch/i.test(text);

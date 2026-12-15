@@ -17,6 +17,7 @@ export interface RoomReceipt {
   userId: string;
   deliveredAt: number;
   readAt: number;
+  joinedAt?: number;
 }
 
 export function applyRoomReceipts<T extends { userId: string; createdAt: number; queued?: boolean; delivered: boolean; read: boolean }>(
@@ -26,12 +27,23 @@ export function applyRoomReceipts<T extends { userId: string; createdAt: number;
   if (!receipts.length) return messages;
   return messages.map(message => {
     if (message.queued) return { ...message, delivered: false, read: false };
-    const others = receipts.filter(receipt => receipt.userId !== message.userId);
-    if (!others.length) return { ...message, delivered: false, read: false };
-    const read = others.every(receipt => receipt.readAt >= message.createdAt);
-    const delivered = read || others.every(receipt => Math.max(receipt.deliveredAt, receipt.readAt) >= message.createdAt);
+    const others = receipts.filter(receipt => receipt.userId !== message.userId
+      && (receipt.joinedAt === undefined || receipt.joinedAt <= message.createdAt));
+    if (!others.length) return message;
+    const read = message.read || others.every(receipt => receipt.readAt >= message.createdAt);
+    const delivered = message.delivered || read
+      || others.every(receipt => Math.max(receipt.deliveredAt, receipt.readAt) >= message.createdAt);
     return { ...message, delivered, read };
   });
+}
+
+export function mergeRoomMessageReceiptState<T extends { queued?: boolean; delivered: boolean; read: boolean }>(
+  current: T | undefined,
+  incoming: T,
+): T {
+  if (!current || incoming.queued) return incoming;
+  const read = current.read || incoming.read;
+  return { ...incoming, delivered: current.delivered || incoming.delivered || read, read };
 }
 
 export function isHdRoomImage(message: { bytes?: number; width?: number; height?: number; original?: boolean }): boolean {
