@@ -88,6 +88,7 @@ const ROOM_DOCUMENT_MAX_BYTES = Number(process.env.ROOM_DOCUMENT_MAX_BYTES || 25
 const YOUTUBE_API_KEY = process.env.YOUTUBE_API_KEY || process.env.YOUTUBE_DATA_API_KEY || '';
 const UPDATES_DIR = process.env.UPDATES_DIR || './data/updates';
 const UPDATES_CHANNEL = process.env.UPDATES_CHANNEL || 'production';
+const SPRITE_ANIMATIONS_DIR = process.env.SPRITE_ANIMATIONS_DIR || './data/sprite-animations';
 if (!SECRET || SECRET.length < 32) { console.error('AUTH_SECRET missing or too short'); process.exit(1); }
 
 const db = new DatabaseSync(DB_PATH);
@@ -1026,6 +1027,22 @@ function serveUpdateAsset(req, res, url) {
   const type = UPDATE_ASSET_TYPES[path.extname(match[2]).toLowerCase()] || 'application/octet-stream';
   res.writeHead(200, {
     'Content-Type': type, 'Content-Length': stat.size,
+    'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff',
+  });
+  if (req.method === 'HEAD') return res.end();
+  return pipeFile(res, filePath);
+}
+function serveSpriteAnimation(req, res, url) {
+  const match = url.pathname.match(/^\/sprite-animations\/([A-Za-z0-9][A-Za-z0-9._-]{0,63})\/((?:male|female)-0[123])\/([A-Za-z][A-Za-z0-9]*\.[a-f0-9]{16}\.webp)$/);
+  if (!match) return json(res, 404, { error: 'Sprite animation not found.' });
+  const filePath = path.join(SPRITE_ANIMATIONS_DIR, match[1], match[2], match[3]);
+  let stat;
+  try { stat = fs.statSync(filePath); } catch { return json(res, 404, { error: 'Sprite animation not found.' }); }
+  if (!stat.isFile()) return json(res, 404, { error: 'Sprite animation not found.' });
+  const etag = `"${match[3].split('.')[1]}"`;
+  if (req.headers['if-none-match'] === etag) { res.writeHead(304, { ETag: etag }); return res.end(); }
+  res.writeHead(200, {
+    'Content-Type': 'image/webp', 'Content-Length': stat.size, ETag: etag,
     'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff',
   });
   if (req.method === 'HEAD') return res.end();
@@ -2123,10 +2140,11 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/secure/gemini-key') return handleGeminiInstall(req, res, url);
     if (url.pathname === '/secure/cohere-key') return handleCohereInstall(req, res, url);
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY), scannerModel: GEMINI_MODEL, scannerProvider: 'google-gemini', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), roomsConfigured: true, roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY) });
+      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY), scannerModel: GEMINI_MODEL, scannerProvider: 'google-gemini', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), roomsConfigured: true, roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR) });
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/updates/assets/')) return serveUpdateAsset(req, res, url);
+    if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/sprite-animations/')) return serveSpriteAnimation(req, res, url);
     if (req.method === 'POST' && url.pathname === '/auth/otp/request') {
       const body = await readBody(req);
       const email = String(body.email || '').trim().toLowerCase();

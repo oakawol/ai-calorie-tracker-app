@@ -11,7 +11,9 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { usePathname } from 'expo-router';
-import PixelAvatar, { type PixelAvatarActivity } from '../../client/PixelAvatar';
+import { type PixelAvatarActivity } from '../../client/PixelAvatar';
+import { RealisticCompanionSprite, prefetchRealisticSprite } from './RealisticCompanionSprite';
+import { REALISTIC_SPRITE_ACTIVITIES, type RealisticSpriteActivity } from '../../shared/realisticSpriteAnimation';
 import { useUserPixelSprite } from '../../client/PixelAvatarPicker';
 import { useNutrition } from '../store';
 import { useAppTheme } from '../theme/ThemeContext';
@@ -272,6 +274,18 @@ export function CompanionIntro() {
     };
   }, [alert, hide, osc, phase, reducedMotion, scene, shell]);
 
+  useEffect(() => {
+    if (!scene || reducedMotion) return;
+    const timer = setTimeout(() => {
+      const pool = REALISTIC_SPRITE_ACTIVITIES.filter(activity => activity !== scene);
+      for (let i = 0; i < 2; i++) {
+        const next = pool[Math.floor(Math.random() * pool.length)];
+        if (next) prefetchRealisticSprite(spriteId, next);
+      }
+    }, 6500);
+    return () => clearTimeout(timer);
+  }, [reducedMotion, scene, spriteId]);
+
   useEffect(() => () => {
     if (hideTimer.current) clearTimeout(hideTimer.current);
     stageTimers.current.forEach(timer => clearTimeout(timer));
@@ -292,6 +306,13 @@ export function CompanionIntro() {
       : stage === 'wake'
         ? 'stretching'
         : sceneActivity;
+  const realisticActivity: RealisticSpriteActivity = stage === 'alert'
+    ? 'alert'
+    : stage === 'line'
+      ? 'waving'
+      : stage === 'wake'
+        ? 'stretching'
+        : scene;
   const stripHeight = shell.interpolate({ inputRange: [0, 1], outputRange: [0, 188] });
   const stripMargin = shell.interpolate({ inputRange: [0, 1], outputRange: [-12, 0] });
   const cardShift = shell.interpolate({ inputRange: [0, 1], outputRange: [-10, 0] });
@@ -358,21 +379,14 @@ export function CompanionIntro() {
             pointerEvents="none"
             style={{
               position: 'absolute', left: 18, bottom: 18, width: 132, height: 132,
-              transformOrigin: '50% 100%',
-              transform: [
-                { scale: alert.interpolate({ inputRange: [0, 0.45, 1], outputRange: [1, 1.05, 1.02] }) },
-              ],
             }}
           >
-            <PixelAvatar
+            <RealisticCompanionSprite
               spriteId={spriteId}
-              seed={firstName || 'reshape buddy'}
+              activity={realisticActivity}
+              fallbackActivity={spriteActivity}
               size={132}
-              activity={spriteActivity}
-              breathing={!reducedMotion}
               animated={!reducedMotion}
-              bare
-              interactive={false}
             />
           </Animated.View>
           {sleeping ? null : <Sparkle osc={osc} style={{ left: 16, top: 18 }} />}
