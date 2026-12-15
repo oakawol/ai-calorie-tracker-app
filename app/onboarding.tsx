@@ -321,10 +321,10 @@ export default function OnboardingScreen() {
         lastScrollActivityAt={lastScrollActivityAt}
       />
 
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1, backgroundColor: 'transparent' }}>
         <Page onScrollActivity={() => { lastScrollActivityAt.current = Date.now(); }}>
           <View style={{ width: '100%', maxWidth: 570, alignSelf: 'center', gap: 18 }}>
-            <View style={{ gap: 7 }}>
+            <View style={{ gap: 7, backgroundColor: 'transparent', zIndex: 2, elevation: 2 }}>
               <Text maxFontSizeMultiplier={1.25} style={[s.title, { fontSize: windowWidth < 350 ? 28 : 31, lineHeight: windowWidth < 350 ? 37 : 41, paddingTop: 2, color: colors.text, includeFontPadding: true }]}>{TITLES[step]}</Text>
               <Text maxFontSizeMultiplier={1.35} style={[s.sub, { color: colors.muted, fontSize: 14, lineHeight: 22, includeFontPadding: true }]}>{SUBTITLES[step]}</Text>
             </View>

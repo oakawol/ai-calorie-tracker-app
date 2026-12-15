@@ -189,14 +189,18 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       lastWave.current = animation;
       waveProgress.stopAnimation();
       waveProgress.setValue(0);
-      setWave({ id: Date.now(), from, accent: option.colors.coral, animation });
+      const waveId = Date.now();
+      setWave({ id: waveId, from, accent: option.colors.coral, animation });
       const reduced = await AccessibilityInfo.isReduceMotionEnabled().catch(() => false);
+      const duration = reduced ? 220 : 980;
+      const clearWave = () => setWave(current => current?.id === waveId ? null : current);
+      setTimeout(clearWave, duration + 250);
       Animated.timing(waveProgress, {
         toValue: 1,
-        duration: reduced ? 220 : 980,
+        duration,
         easing: Easing.inOut(Easing.cubic),
         useNativeDriver: true,
-      }).start(({ finished }) => { if (finished) setWave(null); });
+      }).start(clearWave);
     }
     setCurrentPalette(option.colors);
     setModeState(next);

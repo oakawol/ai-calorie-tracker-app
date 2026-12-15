@@ -79,7 +79,7 @@ export function RoamingCompanion({ step, focus, name, rate, goal, spriteId, step
   return (
     <View
       pointerEvents="box-none"
-      style={{ height: 74, justifyContent: 'center', paddingHorizontal: 20, zIndex: 5 }}
+      style={{ height: 74, justifyContent: 'center', paddingHorizontal: 20, backgroundColor: 'transparent', overflow: 'visible' }}
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, maxWidth: 570, width: '100%', alignSelf: 'center' }}>
         <Animated.View style={{ transform: [{ translateX: peekShift }] }}>
@@ -93,7 +93,7 @@ export function RoamingCompanion({ step, focus, name, rate, goal, spriteId, step
             }}
             style={{ width: 54, height: 62, alignItems: 'center', justifyContent: 'center' }}
           >
-            <PixelAvatar spriteId={spriteId} seed={firstName || 'oakawol buddy'} size={52} interactive={false} />
+            <PixelAvatar spriteId={spriteId} seed={firstName || 'oakawol buddy'} size={52} bare interactive={false} />
             {peeking && (
               <View style={{ position: 'absolute', top: 0, right: 0, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1.5, borderRadius: 999, paddingHorizontal: 5, paddingVertical: 1 }}>
                 <Text style={{ color: '#4A2E18', fontSize: 10, fontWeight: '900' }}>…</Text>
@@ -115,11 +115,11 @@ export function RoamingCompanion({ step, focus, name, rate, goal, spriteId, step
             borderRadius: 14,
             paddingHorizontal: 12,
             paddingVertical: 9,
-            shadowColor: '#000',
-            shadowOffset: { width: 0, height: 4 },
-            shadowOpacity: 0.24,
-            shadowRadius: 7,
-            elevation: 6,
+            shadowColor: 'transparent',
+            shadowOffset: { width: 0, height: 0 },
+            shadowOpacity: 0,
+            shadowRadius: 0,
+            elevation: 0,
           }}
         >
           <Text style={{ color: '#4A2E18', fontSize: 12.5, lineHeight: 17, fontWeight: '800' }}>{line}</Text>
