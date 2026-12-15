@@ -1,19 +1,24 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { requireOptionalNativeModule } from 'expo-modules-core';
-import { APP_ICON_SLUGS, festivalForDate, type AppIconSlug } from '../data/appIcons';
+import { APP_ICON_SLUGS, appIconNeedsSync, festivalForDate, type AppIconSlug } from '../data/appIcons';
 import { localDate } from '../../shared/dates';
 export const APP_ICON_AUTO_KEY = '@oakawol/app-icon-auto/v1';
 export const APP_ICON_BASE_KEY = '@oakawol/app-icon/v1';
 export const APP_ICON_CURRENT_KEY = '@oakawol/app-icon-current/v1';
-type NativeIconSwitcher = { setIcon: (slug: string) => Promise<string> };
+type NativeIconSwitcher = { getIcon?: () => Promise<string>; setIcon: (slug: string) => Promise<string> };
 const valid = (value: string | null): AppIconSlug => APP_ICON_SLUGS.includes(value as AppIconSlug) ? value as AppIconSlug : 'default';
-const isLegacyThemeIcon = (value: string | null) => !!value && value.startsWith('theme');
+async function nativeCurrentIcon(): Promise<string | null> {
+  if (Platform.OS === 'web') return null;
+  const native = requireOptionalNativeModule<NativeIconSwitcher>('AppIconSwitcher');
+  if (!native?.getIcon) return null;
+  return native.getIcon().catch(() => null);
+}
 export async function getAppIconState() {
-  const [auto, base, current] = await Promise.all([
-    AsyncStorage.getItem(APP_ICON_AUTO_KEY), AsyncStorage.getItem(APP_ICON_BASE_KEY), AsyncStorage.getItem(APP_ICON_CURRENT_KEY),
+  const [auto, base, current, nativeCurrent] = await Promise.all([
+    AsyncStorage.getItem(APP_ICON_AUTO_KEY), AsyncStorage.getItem(APP_ICON_BASE_KEY), AsyncStorage.getItem(APP_ICON_CURRENT_KEY), nativeCurrentIcon(),
   ]);
-  return { auto: auto !== '0', base: valid(base), current: valid(current) };
+  return { auto: auto !== '0', base: valid(base), current: valid(nativeCurrent ?? current) };
 }
 export async function setNativeAppIcon(slug: AppIconSlug): Promise<boolean> {
   if (Platform.OS === 'web') return false;
@@ -25,9 +30,11 @@ export async function setNativeAppIcon(slug: AppIconSlug): Promise<boolean> {
 }
 export async function syncFestivalAppIcon(date = localDate()): Promise<AppIconSlug> {
   const state = await getAppIconState();
-  const rawCurrent = await AsyncStorage.getItem(APP_ICON_CURRENT_KEY);
+  const [rawCurrent, nativeCurrent] = await Promise.all([
+    AsyncStorage.getItem(APP_ICON_CURRENT_KEY), nativeCurrentIcon(),
+  ]);
   const target = state.auto ? festivalForDate(date)?.slug ?? state.base : state.base;
-  if (target !== state.current || isLegacyThemeIcon(rawCurrent)) await setNativeAppIcon(target).catch(() => false);
+  if (appIconNeedsSync(target, rawCurrent, nativeCurrent, Platform.OS)) await setNativeAppIcon(target).catch(() => false);
   return target;
 }
 export async function chooseManualAppIcon(slug: AppIconSlug) {

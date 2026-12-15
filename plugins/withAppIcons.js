@@ -50,6 +50,11 @@ function withAppIcons(config) {
     const target = path.join(cfg.modRequest.platformProjectRoot, projectName, 'Images.xcassets');
     fs.mkdirSync(target, { recursive: true });
     fs.cpSync(source, target, { recursive: true });
+    const primarySource = path.join(source, 'default.appiconset');
+    const primaryTarget = path.join(target, 'AppIcon.appiconset');
+    fs.rmSync(primaryTarget, { recursive: true, force: true });
+    fs.cpSync(primarySource, primaryTarget, { recursive: true });
+    fs.rmSync(path.join(target, 'default.appiconset'), { recursive: true, force: true });
     return cfg;
   }]);
   config = withInfoPlist(config, cfg => {

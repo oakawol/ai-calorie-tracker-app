@@ -1,9 +1,31 @@
+import { existsSync, readFileSync } from 'fs';
 import { describe, expect, it } from 'vitest';
-import { APP_ICON_SLUGS, festivalForDate } from '../src/data/appIcons';
+import { APP_ICON_SLUGS, appIconNeedsSync, festivalForDate } from '../src/data/appIcons';
 describe('festival app icons', () => {
   it('has 28 icons and no birthday', () => {
     expect(APP_ICON_SLUGS).toHaveLength(28);
     expect(APP_ICON_SLUGS).not.toContain('birthday');
+  });
+  it('syncs native icon state on both platforms', () => {
+    expect(appIconNeedsSync('default', 'default', 'theme-stardew-night', 'ios')).toBe(true);
+    expect(appIconNeedsSync('default', 'default', 'diwali', 'android')).toBe(true);
+    expect(appIconNeedsSync('default', 'default', 'default', 'ios')).toBe(false);
+    expect(appIconNeedsSync('default', 'default', null, 'ios')).toBe(true);
+    expect(appIconNeedsSync('default', 'default', null, 'android')).toBe(false);
+  });
+  it('ships matching Android and iOS icon assets', () => {
+    for (const slug of APP_ICON_SLUGS) {
+      const android = `plugins/app-icons-res/mipmap-xxxhdpi/ic_launcher_${slug.replaceAll('-', '_')}.png`;
+      const ios = `plugins/app-icons-ios/${slug}.appiconset/1024.png`;
+      expect(existsSync(android), android).toBe(true);
+      expect(existsSync(ios), ios).toBe(true);
+      const androidPng = readFileSync(android);
+      const iosPng = readFileSync(ios);
+      expect(androidPng.readUInt32BE(16)).toBe(192);
+      expect(androidPng.readUInt32BE(20)).toBe(192);
+      expect(iosPng.readUInt32BE(16)).toBe(1024);
+      expect(iosPng.readUInt32BE(20)).toBe(1024);
+    }
   });
   it('rotates the January harvest cluster', () => {
     expect(festivalForDate('2026-01-13')?.slug).toBe('lohri');

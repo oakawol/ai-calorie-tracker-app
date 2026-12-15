@@ -11,6 +11,16 @@ class AppIconSwitcherModule : Module() {
   )
   override fun definition() = ModuleDefinition {
     Name("AppIconSwitcher")
+    AsyncFunction("getIcon") {
+      val context = appContext.reactContext ?: throw IllegalStateException("App context unavailable")
+      val pm = context.packageManager
+      icons.firstOrNull { item ->
+        val component = ComponentName(context.packageName, context.packageName + ".icon." + item.replace('-', '_'))
+        val state = pm.getComponentEnabledSetting(component)
+        state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+          (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && item == "default")
+      } ?: "default"
+    }
     AsyncFunction("setIcon") { slug: String ->
       val context = appContext.reactContext ?: throw IllegalStateException("App context unavailable")
       require(slug in icons) { "Unknown icon" }
