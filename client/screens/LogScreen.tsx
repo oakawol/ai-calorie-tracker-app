@@ -121,7 +121,6 @@ export default function LogScreen() {
   const today = localDate();
   const [mode, setMode] = useState<AddMode | null>(null);
   const [meal, setMeal] = useState<MealType>(autoMeal);
-  const [basket, setBasket] = useState<Food[]>([]);
   const [libraryTab, setLibraryTab] = useState('Discover');
   const [query, setQuery] = useState('');
   const [indianFoods, setIndianFoods] = useState(getBundledIndianFoods);
@@ -641,7 +640,7 @@ export default function LogScreen() {
               <Text style={[s.sub, { fontSize: 12 }]}>{Math.round(item.macros.calories)} kcal · P {item.macros.protein} g · quantity 1.0</Text>
             </Pressable>)}
           </ScrollView></>}
-        <FoodLibrary meal={meal} onPreview={openPreview} basket={basket} setBasket={setBasket} onTabChange={setLibraryTab} />
+        <FoodLibrary meal={meal} onPreview={openPreview} onTabChange={setLibraryTab} />
         {libraryTab === 'Discover' && <Text style={s.sub}>Khana hold karo ya dil dabao, Saved me chala jayega ❤️</Text>}
       </>}
     </>}
@@ -1041,24 +1040,14 @@ export default function LogScreen() {
               setQuick({ name: '', brand: '', quantity: '', servingGrams: '', calories: '', protein: '', carbs: '', fat: '', fiber: '', sugar: '', sodium: '', saturatedFat: '' });
               setMessage('Added to your diary. A little progress, logged.');
             })} />
-            <View style={{ flexDirection: tiny ? 'column' : 'row', gap: 10 }}>
-              <Button style={{ flex: 1, minWidth: 0 }} title="Bookmark food" secondary disabled={busy || !scaled || !editName.trim()} onPress={() => void run(async () => {
-                const item = finalFood();
-                if (!item) return;
-                await saveBarcodeCorrection();
-                await n.saveRoutine(item.name, [await resolvePhoto(item)], meal);
-                closePreview();
-                setMessage('Food bookmarked in Saved.');
-              })} />
-              <Button style={{ flex: 1, minWidth: 0 }} title="Add to routine builder" secondary disabled={busy || !scaled || basket.length >= 30} onPress={() => void run(async () => {
-                const item = finalFood();
-                if (!item) return;
-                await saveBarcodeCorrection();
-                setBasket([...basket, await resolvePhoto(item)]);
-                closePreview();
-                setMessage('Added to routine builder. Open Saved to finish your combination.');
-              })} />
-            </View>
+            <Button title="Bookmark food" secondary disabled={busy || !scaled || !editName.trim()} onPress={() => void run(async () => {
+              const item = finalFood();
+              if (!item) return;
+              await saveBarcodeCorrection();
+              await n.saveRoutine(item.name, [await resolvePhoto(item)], meal);
+              closePreview();
+              setMessage('Food bookmarked in Saved.');
+            })} />
             <Text style={[s.sub, { fontSize: 12 }]}>Corrected foods enter your food history, so they appear in Recent next time. Favourite also saves to Saved meals.</Text>
             <Button title="Cancel" secondary onPress={() => { closePreview(); setMessage(''); }} />
             {busy && <ActivityIndicator color={C.coral} />}

@@ -86,7 +86,7 @@ export function Page({ children, onScrollActivity, footer, safeArea = false }: {
     <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: safeArea ? insets.top : 0 }}>
       <ScrollView
         style={{ backgroundColor: colors.bg }}
-        contentContainerStyle={[s.page, width < 700 && { paddingHorizontal: width < 350 ? 14 : width < 400 ? 16 : 18, paddingTop: 16, gap: width < 350 ? 14 : 16, paddingBottom: safeArea ? Math.max(156, insets.bottom + 132) : footer ? 176 : 132 }]}
+        contentContainerStyle={[s.page, width < 700 && { paddingHorizontal: width < 350 ? 14 : width < 400 ? 16 : 18, paddingTop: 16, gap: width < 350 ? 14 : 16, paddingBottom: safeArea ? Math.max(184, insets.bottom + 160) : footer ? 184 : 176 }]}
         onScroll={onScroll}
         scrollEventThrottle={8}
         bounces
