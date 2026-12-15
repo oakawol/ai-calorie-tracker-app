@@ -16,6 +16,13 @@ export interface AppPalette {
   green: string;
   blue: string;
   yellow: string;
+  orange: string;
+  red: string;
+  purple: string;
+  peach: string;
+  lavender: string;
+  periwinkle: string;
+  pink: string;
   danger: string;
   onAccent: string;
 }
@@ -30,15 +37,22 @@ export interface ThemeOption {
 
 export const PURE_BLACK_PALETTE: AppPalette = {
   bg: '#000000',
-  card: '#0A0A0A',
-  cardInner: '#111111',
+  card: '#111111',
+  cardInner: '#1B1B1B',
   line: '#2A2A2A',
   text: '#FFFFFF',
   muted: '#C7C7C7',
-  coral: '#FFFFFF',
-  green: '#D4D4D4',
-  blue: '#A3A3A3',
-  yellow: '#E5E5E5',
+  coral: '#FF8A3D',
+  green: '#55D98D',
+  blue: '#7FB2FF',
+  yellow: '#FFD166',
+  orange: '#FF8A3D',
+  red: '#FF5A5F',
+  purple: '#B79CFF',
+  peach: '#F2C49B',
+  lavender: '#CDB4FF',
+  periwinkle: '#9DB4FF',
+  pink: '#FF7EB6',
   danger: '#FF8A7A',
   onAccent: '#000000',
 };
@@ -46,14 +60,21 @@ export const PURE_BLACK_PALETTE: AppPalette = {
 export const PURE_WHITE_PALETTE: AppPalette = {
   bg: '#FFFFFF',
   card: '#FFFFFF',
-  cardInner: '#F5F5F5',
+  cardInner: '#F6F6F6',
   line: '#D9D9D9',
   text: '#000000',
   muted: '#595959',
-  coral: '#000000',
-  green: '#262626',
-  blue: '#525252',
-  yellow: '#404040',
+  coral: '#E85D04',
+  green: '#14804A',
+  blue: '#2563EB',
+  yellow: '#B7791F',
+  orange: '#E85D04',
+  red: '#D92D20',
+  purple: '#7C3AED',
+  peach: '#C05621',
+  lavender: '#7E57C2',
+  periwinkle: '#4F6BED',
+  pink: '#DB2777',
   danger: '#B42318',
   onAccent: '#FFFFFF',
 };
@@ -62,14 +83,14 @@ export const SYSTEM_THEMES: ThemeOption[] = [
   {
     id: 'pure_dark',
     label: 'Pure Black',
-    subtitle: 'True black with clean white detail',
+    subtitle: 'True black with premium colour detail',
     isDark: true,
     colors: PURE_BLACK_PALETTE,
   },
   {
     id: 'light',
     label: 'Pure White',
-    subtitle: 'Clean white with sharp black detail',
+    subtitle: 'Clean white with premium colour detail',
     isDark: false,
     colors: PURE_WHITE_PALETTE,
   },

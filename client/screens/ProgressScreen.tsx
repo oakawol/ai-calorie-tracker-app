@@ -166,10 +166,10 @@ export default function ProgressScreen() {
 
       <View style={[s.row, { flexWrap: 'wrap', alignItems: 'stretch' }]}>
         <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Footprints color={C.green} size={20} /><Text style={s.label}>Steps</Text></View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Footprints color={C.red} size={20} /><Text style={s.label}>Steps</Text></View>
           <Text style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{steps === null ? '—' : steps.toLocaleString()}</Text>
           <Text style={s.sub}>Goal {(n.profile.dailyStepsGoal ?? 8000).toLocaleString()} steps. {stepsNote}</Text>
-          {steps !== null && <Progress value={steps / (n.profile.dailyStepsGoal ?? 8000)} color={C.green} />}
+          {steps !== null && <Progress value={steps / (n.profile.dailyStepsGoal ?? 8000)} color={C.red} />}
         </Card>
         <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Droplets color={C.blue} size={20} /><Text style={s.label}>Water today</Text></View>
@@ -178,7 +178,7 @@ export default function ProgressScreen() {
           <Progress value={todayWater / waterGoal} color={C.blue} />
         </Card>
         <Card style={{ flexGrow: 1, flexBasis: compact ? '100%' : '30%', minWidth: 0, gap: 10 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Flame color={C.coral} size={20} /><Text style={s.label}>Streak</Text></View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Flame color={C.orange} size={20} /><Text style={s.label}>Streak</Text></View>
           <Text style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{n.streak.current} days</Text>
           <Text style={s.sub}>Longest {n.streak.longest} days · {n.streak.freezes} freezes ready.</Text>
         </Card>
@@ -266,7 +266,7 @@ export default function ProgressScreen() {
       <Card>
         <Text style={s.label}>This week, in balance</Text>
         <Text style={s.sub}>Based on {week.loggedDays} logged days. Missing days are not counted.</Text>
-        {([['Protein', week.proteinAdherence, C.green], ['Carbs', week.carbsAdherence, C.blue], ['Fat', week.fatAdherence, C.yellow]] as const).map(([label, value, color]) => (
+        {([['Protein', week.proteinAdherence, C.peach], ['Carbs', week.carbsAdherence, C.blue], ['Fat', week.fatAdherence, C.yellow]] as const).map(([label, value, color]) => (
           <View key={label} style={{ gap: 10 }}>
             <View style={[s.row, { flexWrap: 'wrap' }]}><Text numberOfLines={2} style={[s.sub, { fontSize: 11.5, lineHeight: 16, fontWeight: '800' }]}>{label}</Text><Text style={{ color, fontSize: 13 }}>{value}% adherence</Text></View>
             <Progress value={value / 100} color={color} />

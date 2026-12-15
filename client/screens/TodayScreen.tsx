@@ -176,9 +176,9 @@ export default function TodayScreen() {
   }, [n.profile, steps, total.calories, total.protein, total.carbs, total.fat]);
 
   const targets = [
-    { label: 'Calories', value: Math.round(total.calories).toLocaleString() + ' / ' + goal.calories.toLocaleString(), fraction: goal.calories ? total.calories / goal.calories : 0, done: goal.calories > 0 && total.calories >= goal.calories * 0.9 && total.calories <= goal.calories * 1.1, color: C.coral },
-    { label: 'Protein', value: Math.round(total.protein) + ' / ' + goal.protein + ' g', fraction: goal.protein ? total.protein / goal.protein : 0, done: total.protein >= goal.protein, color: C.green },
-    { label: 'Steps', value: steps === null ? 'goal ' + stepsGoal.toLocaleString() : steps.toLocaleString() + ' / ' + stepsGoal.toLocaleString(), fraction: steps === null ? 0 : steps / Math.max(1, stepsGoal), done: steps !== null && steps >= stepsGoal, color: C.blue },
+    { label: 'Calories', value: Math.round(total.calories).toLocaleString() + ' / ' + goal.calories.toLocaleString(), fraction: goal.calories ? total.calories / goal.calories : 0, done: goal.calories > 0 && total.calories >= goal.calories * 0.9 && total.calories <= goal.calories * 1.1, color: C.blue },
+    { label: 'Protein', value: Math.round(total.protein) + ' / ' + goal.protein + ' g', fraction: goal.protein ? total.protein / goal.protein : 0, done: total.protein >= goal.protein, color: C.peach },
+    { label: 'Steps', value: steps === null ? 'goal ' + stepsGoal.toLocaleString() : steps.toLocaleString() + ' / ' + stepsGoal.toLocaleString(), fraction: steps === null ? 0 : steps / Math.max(1, stepsGoal), done: steps !== null && steps >= stepsGoal, color: C.red },
     { label: 'Water', value: (waterTotal / 1000).toFixed(1) + ' / ' + (waterGoal / 1000).toFixed(1) + ' L', fraction: waterGoal ? waterTotal / waterGoal : 0, done: waterTotal >= waterGoal, color: C.blue },
   ];
   const doneCount = targets.filter(t => t.done).length;
@@ -225,9 +225,9 @@ export default function TodayScreen() {
           <Sparkles color={C.yellow} size={19} />
         </View>
         <View style={{ flexDirection: 'row', gap: 6 }}>
-          <ScoreRing label="Nutrition" score={scores.nutrition} color={C.green} note={entries.length ? 'Food quality and targets' : 'Log food to start'} />
-          <ScoreRing label="Activity" score={scores.activity} color={C.blue} note={steps === null ? 'Connect health for steps' : 'Real steps today'} />
-          <ScoreRing label="Recovery" score={scores.recovery} color={C.yellow} note={sleepHours === null ? 'Water so far. Sleep not logged' : 'Sleep and water'} />
+          <ScoreRing label="Nutrition" score={scores.nutrition} color={C.orange} note={entries.length ? 'Food quality and targets' : 'Log food to start'} />
+          <ScoreRing label="Activity" score={scores.activity} color={C.red} note={steps === null ? 'Connect health for steps' : 'Real steps today'} />
+          <ScoreRing label="Recovery" score={scores.recovery} color={C.purple} note={sleepHours === null ? 'Water so far. Sleep not logged' : 'Sleep and water'} />
         </View>
       </Card>
 
@@ -265,7 +265,7 @@ export default function TodayScreen() {
           <Text style={[s.sub, { fontSize: 11, color: C.green, fontWeight: '800' }]}>Fat Loss Zone</Text>
           <Text style={[s.sub, { fontSize: 11 }]}>Target {goal.calories.toLocaleString()}</Text>
         </View>
-        {([['Protein', total.protein, goal.protein, C.green], ['Fiber', micros.fiberG, fiberGoal, C.yellow]] as const).map(([label, value, target, color]) => <View key={label} style={{ gap: 6 }}>
+        {([['Protein', total.protein, goal.protein, C.peach], ['Fiber', micros.fiberG, fiberGoal, C.green]] as const).map(([label, value, target, color]) => <View key={label} style={{ gap: 6 }}>
           <View style={s.row}>
             <Text style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{label}</Text>
             <Text style={s.sub}>{Math.round(value)} / {target} g</Text>
@@ -280,7 +280,7 @@ export default function TodayScreen() {
             <Text style={s.label}>Vitamins and Minerals</Text>
             <ChevronRight color={C.muted} size={19} />
           </View>
-          {([['Vitamins', micros.vitaminsPct, C.yellow], ['Minerals', micros.mineralsPct, C.blue]] as const).map(([label, pct, color]) => <View key={label} style={{ gap: 6 }}>
+          {([['Vitamins', micros.vitaminsPct, C.lavender], ['Minerals', micros.mineralsPct, C.periwinkle]] as const).map(([label, pct, color]) => <View key={label} style={{ gap: 6 }}>
             <View style={s.row}><Text style={s.sub}>{label}</Text><Text style={{ color, fontWeight: '900' }}>{pct}%</Text></View>
             <Progress value={pct / 100} color={color} />
           </View>)}
@@ -437,7 +437,7 @@ export default function TodayScreen() {
           </> : <>
             <Text style={{ color: C.text, fontSize: 22, fontWeight: '900' }}>Rewards</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Flame color={C.coral} size={22} />
+              <Flame color={C.orange} size={22} />
               <Text style={{ color: C.text, fontSize: 17, fontWeight: '900' }}>{n.streak.current} day streak</Text>
             </View>
             <Text style={s.sub}>Best streak {n.streak.longest} days. You hold {n.streak.freezes} freeze{n.streak.freezes === 1 ? '' : 's'}.</Text>
@@ -448,7 +448,7 @@ export default function TodayScreen() {
               <Text style={s.sub}>Your Pixel Garden grows with protein, water, balance and your first meal.</Text>
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Activity color={C.blue} size={19} />
+              <Activity color={C.red} size={19} />
               <Text style={s.sub}>Rewards stay honest. They come only from your real diary.</Text>
             </View>
           </>}

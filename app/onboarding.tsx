@@ -18,7 +18,7 @@ import { COMPANION_SPRITE_ID } from '../shared/profilePhoto';
 import type { CompanionFocus } from '../shared/companion';
 import { paceNeedsAcknowledgement } from '../shared/pace';
 import { getHealthStatus, HEALTH_PROVIDER_NAME, openHealthConnectSettings, requestHealthAccess, setHealthEnabled } from '../src/services/healthKit';
-import { Button, Card, Field, Page, s } from '../client/ui';
+import { Button, C, Card, Field, Page, s } from '../client/ui';
 
 const TITLES = ['What brings you here?', 'Set your cozy pace.', 'Tell me about you.', 'Steps & daily rhythm.', 'Your cozy starting plan!'];
 const SUBTITLES = [
@@ -47,13 +47,13 @@ function Stamp({ active }: { active: boolean }) {
       pointerEvents="none"
       style={{
         position: 'absolute', right: 10, top: 10, width: 34, height: 34, borderRadius: 17,
-        backgroundColor: '#737373', borderWidth: 2.5, borderColor: '#F5F5F5',
+        backgroundColor: C.coral, borderWidth: 2.5, borderColor: C.onAccent,
         alignItems: 'center', justifyContent: 'center',
         shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.35, shadowRadius: 5, elevation: 6,
         transform: [{ rotate: '-10deg' }, { scale }],
       }}
     >
-      <Check color="#FFF8EC" size={19} strokeWidth={3.6} />
+      <Check color={C.onAccent} size={19} strokeWidth={3.6} />
     </Animated.View>
   );
 }
@@ -298,12 +298,12 @@ export default function OnboardingScreen() {
             style={{
               flexShrink: 0,
               paddingHorizontal: windowWidth < 350 ? 11 : 15, paddingVertical: 8, borderRadius: 9,
-              backgroundColor: '#737373', borderWidth: 2, borderColor: '#262626',
+              backgroundColor: colors.coral, borderWidth: 2, borderColor: colors.orange,
               shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.3, shadowRadius: 4, elevation: 4,
               transform: [{ rotate: '-1deg' }],
             }}
           >
-            <Text style={{ color: '#FFF8EC', fontSize: 13, lineHeight: 19, fontWeight: '900', letterSpacing: 0.3, includeFontPadding: true }}>{n.user ? 'Connected' : 'Sign in'}</Text>
+            <Text style={{ color: colors.onAccent, fontSize: 13, lineHeight: 19, fontWeight: '900', letterSpacing: 0.3, includeFontPadding: true }}>{n.user ? 'Connected' : 'Sign in'}</Text>
           </Pressable>
         </View>
         <View style={{ gap: 8 }}>
@@ -353,7 +353,7 @@ export default function OnboardingScreen() {
                         accessibilityLabel={title}
                         accessibilityState={{ checked: active }}
                         onPress={() => choose(() => { setGoal(value); setPaceAcknowledged(false); if (value === 'gain') setRate(0.25); })}
-                        style={{ borderRadius: 16, padding: windowWidth < 380 ? 14 : 17, borderWidth: active ? 2.5 : 1.5, borderColor: active ? '#737373' : colors.line, backgroundColor: active ? `${colors.coral}14` : colors.cardInner, gap: 8 }}
+                        style={{ borderRadius: 16, padding: windowWidth < 380 ? 14 : 17, borderWidth: active ? 2.5 : 1.5, borderColor: active ? colors.coral : colors.line, backgroundColor: active ? `${colors.coral}14` : colors.cardInner, gap: 8 }}
                       >
                         <Stamp active={active} />
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingRight: 34 }}>
@@ -460,7 +460,7 @@ export default function OnboardingScreen() {
                           onPress={() => pickSex(value)}
                           style={{
                             flex: 1, minHeight: 92, borderRadius: 18, padding: 16, alignItems: 'center', justifyContent: 'center', gap: 7,
-                            borderWidth: active ? 2.5 : 1.5, borderColor: active ? '#737373' : colors.line,
+                            borderWidth: active ? 2.5 : 1.5, borderColor: active ? colors.coral : colors.line,
                             backgroundColor: active ? `${colors.coral}16` : colors.cardInner,
                           }}
                         >
@@ -487,7 +487,7 @@ export default function OnboardingScreen() {
                         onPress={() => pickActivity(item)}
                         style={{
                           padding: windowWidth < 380 ? 12 : 14, borderRadius: 16, borderWidth: active ? 2.5 : 1.5,
-                          borderColor: active ? '#737373' : colors.line,
+                          borderColor: active ? colors.coral : colors.line,
                           backgroundColor: active ? `${colors.coral}14` : colors.cardInner,
                           flexDirection: 'row', alignItems: 'center', gap: windowWidth < 380 ? 10 : 13,
                         }}
@@ -576,7 +576,7 @@ export default function OnboardingScreen() {
                   </View>
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 9 }}>
                     {([
-                      ['Protein', `${targets.protein} g`, colors.green],
+                      ['Protein', `${targets.protein} g`, colors.peach],
                       ['Carbs', `${targets.carbs} g`, colors.blue],
                       ['Fat', `${targets.fat} g`, colors.yellow],
                       ['Fiber', `${targets.fiber ?? fiberGoalG(profile)} g`, colors.green],
@@ -620,12 +620,12 @@ export default function OnboardingScreen() {
             onPress={() => { void hapticTabSelect(); setCompanionFocus('none'); setError(''); setStep(value => value - 1); }}
             style={{
               alignSelf: 'center', paddingHorizontal: 22, paddingVertical: 8, borderRadius: 9,
-              backgroundColor: '#737373', borderWidth: 2, borderColor: '#262626',
+              backgroundColor: colors.coral, borderWidth: 2, borderColor: colors.orange,
               shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.28, shadowRadius: 4, elevation: 4,
               opacity: busy ? 0.5 : 1,
             }}
           >
-            <Text style={{ color: '#FFF8EC', fontSize: 13, lineHeight: 19, fontWeight: '900', includeFontPadding: true }}>Back</Text>
+            <Text style={{ color: colors.onAccent, fontSize: 13, lineHeight: 19, fontWeight: '900', includeFontPadding: true }}>Back</Text>
           </Pressable>
         )}
       </View>

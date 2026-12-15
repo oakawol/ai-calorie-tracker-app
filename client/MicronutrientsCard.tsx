@@ -121,7 +121,7 @@ export default function MicronutrientsCard({ entries, defaultExpanded = false }:
       </View>
       {expanded ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
     </Pressable>
-    {([['Vitamins', summary.vitaminsPct, C.yellow], ['Minerals', summary.mineralsPct, C.blue]] as const).map(([label, pct, color]) => <View key={label} style={{ gap: 6 }}>
+    {([['Vitamins', summary.vitaminsPct, C.lavender], ['Minerals', summary.mineralsPct, C.periwinkle]] as const).map(([label, pct, color]) => <View key={label} style={{ gap: 6 }}>
       <View style={s.row}><Text style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{label}</Text><Text style={{ color, fontSize: 16, fontWeight: '900' }}>{pct}%</Text></View>
       <Progress value={pct / 100} color={color} />
     </View>)}

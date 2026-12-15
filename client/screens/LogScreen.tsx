@@ -840,11 +840,11 @@ export default function LogScreen() {
       })}
     </ScrollView>
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-      {nutrientCard('Calories', Math.round(total.calories).toLocaleString(), 'of ' + n.goals.calories.toLocaleString() + ' kcal · ' + Math.max(0, Math.round(n.goals.calories - total.calories)).toLocaleString() + ' left', n.goals.calories ? total.calories / n.goals.calories : 0, C.coral, true)}
-      {nutrientCard('Protein', Math.round(total.protein) + ' g', 'of ' + n.goals.protein + ' g', n.goals.protein ? total.protein / n.goals.protein : 0, C.green, true)}
-      {nutrientCard('Fiber', Math.round(micros.fiberG) + ' g', 'of ' + fiberGoal + ' g', fiberGoal ? micros.fiberG / fiberGoal : 0, C.yellow, true)}
+      {nutrientCard('Calories', Math.round(total.calories).toLocaleString(), 'of ' + n.goals.calories.toLocaleString() + ' kcal · ' + Math.max(0, Math.round(n.goals.calories - total.calories)).toLocaleString() + ' left', n.goals.calories ? total.calories / n.goals.calories : 0, C.blue, true)}
+      {nutrientCard('Protein', Math.round(total.protein) + ' g', 'of ' + n.goals.protein + ' g', n.goals.protein ? total.protein / n.goals.protein : 0, C.peach, true)}
+      {nutrientCard('Fiber', Math.round(micros.fiberG) + ' g', 'of ' + fiberGoal + ' g', fiberGoal ? micros.fiberG / fiberGoal : 0, C.green, true)}
       {nutrientCard('Carbs', Math.round(total.carbs) + ' g', 'of ' + n.goals.carbs + ' g', n.goals.carbs ? total.carbs / n.goals.carbs : 0, C.blue)}
-      {nutrientCard('Added Sugar', micros.matched ? Math.round(micros.sugarG) + ' g' : '—', micros.matched ? 'estimate of 50 g guide' : 'no matched food yet', micros.sugarG / 50, C.coral)}
+      {nutrientCard('Added Sugar', micros.matched ? Math.round(micros.sugarG) + ' g' : '—', micros.matched ? 'estimate of 50 g guide' : 'no matched food yet', micros.sugarG / 50, C.pink)}
       {nutrientCard('Fats', Math.round(total.fat) + ' g', 'of ' + n.goals.fat + ' g', n.goals.fat ? total.fat / n.goals.fat : 0, C.yellow)}
       {nutrientCard('Water', (waterTotal / 1000).toFixed(1) + ' L', 'of ' + (waterGoal / 1000).toFixed(1) + ' L total', waterGoal ? waterTotal / waterGoal : 0, C.blue)}
     </View>

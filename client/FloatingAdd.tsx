@@ -9,10 +9,10 @@ import { hapticButtonPress, hapticTabSelect } from '../src/utils/haptics';
 import { C, s } from './ui';
 
 const ACTIONS = [
-  { label: 'Photo', note: 'Gallery or camera. AI reads the plate.', mode: 'Photo', icon: Camera },
-  { label: 'Voice', note: 'Say your meal out loud.', mode: 'Voice', icon: Mic },
-  { label: 'Search', note: 'Recent and saved first. Typos are fine.', mode: 'Search', icon: Search },
-  { label: 'Barcode', note: 'Scan a packet and check the numbers.', mode: 'Barcode', icon: ScanBarcode },
+  { label: 'Photo', note: 'Gallery or camera. AI reads the plate.', mode: 'Photo', color: 'purple', icon: Camera },
+  { label: 'Voice', note: 'Say your meal out loud.', mode: 'Voice', color: 'pink', icon: Mic },
+  { label: 'Search', note: 'Recent and saved first. Typos are fine.', mode: 'Search', color: 'blue', icon: Search },
+  { label: 'Barcode', note: 'Scan a packet and check the numbers.', mode: 'Barcode', color: 'green', icon: ScanBarcode },
 ] as const;
 
 export default function FloatingAdd() {
@@ -31,7 +31,7 @@ export default function FloatingAdd() {
   return <>
     <Pressable accessibilityRole="button" accessibilityLabel="Add food" accessibilityState={{ expanded: open }}
       onPress={() => { void hapticButtonPress(); setOpen(true); }}
-      style={{ position: 'absolute', right: compact ? 14 : 18, bottom: Math.max(96, insets.bottom + 86), zIndex: 90, width: compact ? 58 : 62, height: compact ? 58 : 62, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.coral, borderWidth: 1, borderColor: C.line, shadowOpacity: 0, elevation: 0 }}>
+      style={{ position: 'absolute', right: compact ? 14 : 18, bottom: Math.max(96, insets.bottom + 86), zIndex: 90, width: compact ? 58 : 62, height: compact ? 58 : 62, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.coral, borderWidth: 1, borderColor: C.orange, shadowColor: C.orange, shadowOpacity: 0.45, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 6 }}>
       <Plus color={C.onAccent} size={30} strokeWidth={2.8} />
     </Pressable>
     <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
@@ -54,7 +54,7 @@ export default function FloatingAdd() {
               return <Pressable key={action.mode} accessibilityRole="button" accessibilityLabel={'Add food by ' + action.label} onPress={() => go(action.mode)}
                 style={{ flexGrow: 1, flexBasis: '46%', minWidth: 0, minHeight: compact ? 116 : 128, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 20, padding: compact ? 13 : 16, gap: 8, shadowOpacity: 0, elevation: 0 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                  <View style={{ width: 46, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: C.coral }}>
+                  <View style={{ width: 46, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: C[action.color] }}>
                     <Icon color={C.onAccent} size={24} />
                   </View>
                   <View style={{ width: 22, height: 22, borderRadius: 7, backgroundColor: C.card, borderColor: C.line, borderWidth: 1, alignItems: 'center', justifyContent: 'center' }}>

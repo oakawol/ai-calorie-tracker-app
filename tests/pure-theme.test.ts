@@ -8,14 +8,18 @@ const tabsSource = readFileSync('app/(tabs)/_layout.tsx', 'utf8');
 describe('pure black and pure white surfaces', () => {
   it('uses solid theme surfaces with no overlay wash', () => {
     expect(themeSource).toContain("bg: '#000000'");
-    expect(themeSource).toContain("card: '#0A0A0A'");
-    expect(themeSource).toContain("cardInner: '#111111'");
+    expect(themeSource).toContain("card: '#111111'");
+    expect(themeSource).toContain("cardInner: '#1B1B1B'");
     expect(themeSource).toContain("bg: '#FFFFFF'");
     expect(themeSource).toContain("card: '#FFFFFF'");
     expect(themeSource).not.toContain('ThemeWaveOverlay');
     expect(themeSource).not.toContain('rgba(');
     expect(tabsSource).not.toContain('backdropFilter');
     expect(tabsSource).not.toContain('rgba(20, 20, 28');
+    expect(themeSource).toContain("orange: '#FF8A3D'");
+    expect(themeSource).toContain("purple: '#B79CFF'");
+    expect(themeSource).toContain("peach: '#F2C49B'");
+    expect(themeSource).toContain("lavender: '#CDB4FF'");
   });
 
   it('keeps chat text strongly readable', () => {

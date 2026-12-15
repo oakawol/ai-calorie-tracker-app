@@ -23,7 +23,8 @@ export default function ProfileSection({ id, title, summary, icon, badge, danger
   const [expanded, setExpanded] = useState(() => expandedThisSession.has(id));
   const [contentHeight, setContentHeight] = useState(0);
   const progress = useRef(new Animated.Value(expandedThisSession.has(id) ? 1 : 0)).current;
-  const accent = danger ? colors.danger : colors.coral;
+  const sectionAccents = [colors.orange, colors.blue, colors.purple, colors.green, colors.pink, colors.periwinkle, colors.peach, colors.lavender];
+  const accent = danger ? colors.danger : sectionAccents[[...id].reduce((sum, char) => sum + char.charCodeAt(0), 0) % sectionAccents.length]!;
 
   const toggle = () => {
     const next = !expanded;
@@ -78,9 +79,9 @@ export default function ProfileSection({ id, title, summary, icon, badge, danger
             borderRadius: 15,
             alignItems: 'center',
             justifyContent: 'center',
-            backgroundColor: danger ? '#3A151C' : colors.cardInner,
+            backgroundColor: danger ? '#3A151C' : `${accent}22`,
             borderWidth: 1,
-            borderColor: danger ? colors.danger : colors.line,
+            borderColor: danger ? colors.danger : accent,
           }}
         >
           {icon}
@@ -95,7 +96,7 @@ export default function ProfileSection({ id, title, summary, icon, badge, danger
               {title}
             </Text>
             {!!badge && (
-              <View style={{ flexShrink: 0, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, backgroundColor: colors.coral }}>
+              <View style={{ flexShrink: 0, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, backgroundColor: accent }}>
                 <Text maxFontSizeMultiplier={1.1} style={{ color: colors.onAccent, fontSize: 10, lineHeight: 14, fontWeight: '900', includeFontPadding: true }}>{badge}</Text>
               </View>
             )}
