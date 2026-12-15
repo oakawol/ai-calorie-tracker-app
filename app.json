@@ -137,6 +137,7 @@
       "image": "./assets/splash-logo.png",
       "resizeMode": "contain",
       "backgroundColor": "#1B1220"
-    }
+    },
+    "description": "Health and fitness calorie tracker with steps weight sleep nutrition water active calories and body measurements. Health data syncs only to your account and never for ads."
   }
 }

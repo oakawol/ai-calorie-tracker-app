@@ -24,6 +24,8 @@ async function notifications(): Promise<Notifications> {
         shouldPlaySound: true, shouldSetBadge: true, shouldShowBanner: true, shouldShowList: true,
       }),
     });
+    await module.setNotificationCategoryAsync('oakawol-chat', []).catch(() => undefined);
+    await module.setNotificationCategoryAsync('oakawol-health', []).catch(() => undefined);
     if (Platform.OS === 'android') {
       await module.setNotificationChannelAsync('oakawol-chat', {
         name: 'Chat messages', importance: module.AndroidImportance.HIGH, sound: 'default',
@@ -159,7 +161,7 @@ export async function notifyChatMessage(roomName: string, message: RoomMessage, 
         title: mentioned ? `💬 ${roomName} me tumhe mention kiya` : `💬 ${roomName}`,
         body: `${message.senderName}: ${preview}`,
         sound: 'default',
-        data: { url: '/chat', roomId: message.roomId },
+        data: { url: '/chat', roomId: message.roomId }, categoryIdentifier: 'oakawol-chat',
         ...(Platform.OS === 'android' ? { channelId: 'oakawol-chat' } : {}),
       },
       trigger: null,
@@ -187,7 +189,7 @@ export async function notifyMusicInvite(roomId: string, invite: RoomMusicInvite,
         title: `🎵 ${invite.title}`.slice(0, 120),
         body: `${invite.hostName} is requesting that you listen to this song together`,
         sound: 'default',
-        data: { url: '/chat', roomId, musicInviteId: invite.id, thumbnailUrl: invite.thumbnailUrl ?? '' },
+        data: { url: '/chat', roomId, musicInviteId: invite.id, thumbnailUrl: invite.thumbnailUrl ?? '' }, categoryIdentifier: 'oakawol-chat',
         ...(Platform.OS === 'android' ? { channelId: 'oakawol-chat' } : {}),
       },
       trigger: null,
@@ -237,7 +239,7 @@ export function checkStepMilestones(steps: number | null, goal: number, accountI
         identifier: `oakawol-steps-${accountId || 'guest'}-${day}-${highest}`,
         content: {
           title: copy.title, body: copy.body, sound: 'default',
-          data: { url: '/', stepMilestone: highest },
+          data: { url: '/', stepMilestone: highest }, categoryIdentifier: 'oakawol-health',
           ...(Platform.OS === 'android' ? { channelId: 'oakawol-steps' } : {}),
         },
         trigger: null,
@@ -270,7 +272,7 @@ export async function sendTestStepNotification(): Promise<void> {
       title: '👣 Test notification',
       body: 'Ye dikh gaya matlab step milestone notifications kaam karenge. Sprite khush hai.',
       sound: 'default',
-      data: { url: '/', stepMilestone: 'test' },
+      data: { url: '/', stepMilestone: 'test' }, categoryIdentifier: 'oakawol-health',
       ...(Platform.OS === 'android' ? { channelId: 'oakawol-steps' } : {}),
     },
     trigger: null,

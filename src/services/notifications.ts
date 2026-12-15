@@ -81,7 +81,7 @@ async function schedule(module: Notifications, accountId?: string): Promise<void
   for (const reminder of REMINDERS) {
     await module.scheduleNotificationAsync({
       identifier: `${accountPrefix(accountId)}${reminder.key}`,
-      content: { title: reminder.title, body: reminder.body, sound: false, data: { url: reminder.url, reshapeReminder: true } },
+      content: { title: reminder.title, body: reminder.body, sound: false, categoryIdentifier: 'oakawol-health', data: { url: reminder.url, reshapeReminder: true } },
       trigger: { type: module.SchedulableTriggerInputTypes.DAILY, hour: reminder.hour, minute: 0, ...(Platform.OS === 'android' ? { channelId: CHANNEL } : {}) },
     });
   }

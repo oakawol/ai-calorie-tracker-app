@@ -230,9 +230,42 @@ struct OakawolWidgetView: View {
 
   var body: some View {
     let snap = entry.snapshot
+    if family == .accessoryCircular {
+      return AnyView(
+        Gauge(value: fraction(snap.caloriesEaten, snap.caloriesGoal)) {
+          Image(systemName: "flame.fill")
+        } currentValueLabel: {
+          Text(String(Int(snap.caloriesLeft.rounded())))
+            .font(.system(size: 15, weight: .bold, design: .rounded))
+            .minimumScaleFactor(0.6)
+        }
+        .gaugeStyle(.accessoryCircular)
+        .widgetURL(URL(string: "reshape://log"))
+      )
+    }
+    if family == .accessoryRectangular {
+      return AnyView(
+        VStack(alignment: .leading, spacing: 2) {
+          Label("Oakawol", systemImage: "flame.fill")
+            .font(.system(size: 13, weight: .bold))
+          Text("\(Int(snap.caloriesLeft.rounded())) kcal left")
+            .font(.system(size: 15, weight: .semibold, design: .rounded))
+          Text("Protein \(oneDecimal(snap.proteinLeft))g left")
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+        }
+        .widgetURL(URL(string: "reshape://log"))
+      )
+    }
+    if family == .accessoryInline {
+      return AnyView(
+        Text("\(Int(snap.caloriesLeft.rounded())) kcal left today")
+          .widgetURL(URL(string: "reshape://log"))
+      )
+    }
     let theme = WidgetTheme.named(snap.theme)
     let compact = family == .systemSmall
-    VStack(spacing: compact ? 6 : 9) {
+    return AnyView(VStack(spacing: compact ? 6 : 9) {
       if compact {
         NutrientRing(label: "Calories", value: String(Int(snap.caloriesLeft.rounded())), state: snap.caloriesEaten > snap.caloriesGoal ? "OVER" : "LEFT", fraction: fraction(snap.caloriesEaten, snap.caloriesGoal), color: Color(red: 0.42, green: 0.68, blue: 1.0), theme: theme, compact: true)
       } else {
@@ -259,7 +292,7 @@ struct OakawolWidgetView: View {
     }
     .padding(compact ? 12 : 16)
     .containerBackground(for: .widget) { PlankBackground(theme: theme) }
-    .widgetURL(URL(string: "reshape://log"))
+    .widgetURL(URL(string: "reshape://log")))
   }
 }
 
@@ -270,8 +303,8 @@ struct OakawolWidget: Widget {
       OakawolWidgetView(entry: entry)
     }
     .configurationDisplayName("Oakawol Calories")
-    .description("Calories protein and fiber left today with quick food logging.")
-    .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+    .description("Calories protein and fiber left today on Home and Lock Screen with quick food logging.")
+    .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline])
   }
 }
 
