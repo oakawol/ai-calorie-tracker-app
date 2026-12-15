@@ -57,7 +57,7 @@ export async function getHealthStatus(accountId?: string): Promise<HealthStatus>
   const enabled = await optedIn(accountId);
   return { available: true, enabled, requiresDevelopmentBuild: false, message: enabled
     ? 'Apple Health sync is enabled. Only data you allow in Apple Health is available; no data can also mean read access was declined.'
-    : 'Connect Apple Health to read steps, distance, workouts, active energy, weight and sleep, and save logged meals and weight. Sync runs automatically on app open and foreground.' };
+    : 'Connect Apple Health to read steps, distance, workouts, active energy, weight and recovery, and save logged meals and weight. Sync runs automatically on app open and foreground.' };
 }
 /** Manual sync must not report success while disconnected or in Expo Go. */
 export async function requireHealthConnection(accountId?: string): Promise<HealthStatus> {

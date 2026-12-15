@@ -36,9 +36,6 @@ export default function ProfileScreen() {
   const [fiberGoal, setFiberGoal] = useState(String(n.profile.fiberGoalG ?? n.goals.fiber ?? 30));
   const [stepsGoal, setStepsGoal] = useState(String(n.profile.dailyStepsGoal ?? 8000));
   const [waterGoal, setWaterGoal] = useState(String(((n.profile.waterGoalMl ?? n.goals.waterMl ?? 2500) / 1000).toFixed(2)));
-  const [sleepStart, setSleepStart] = useState(n.profile.sleepStart ?? '11:00 PM');
-  const [sleepEnd, setSleepEnd] = useState(n.profile.sleepEnd ?? '7:00 AM');
-  const [sleepHours, setSleepHours] = useState(String(n.profile.sleepGoalHours ?? 8));
   const [weightGoal, setWeightGoal] = useState(String(n.profile.targetWeight));
   const dynamicOn = n.profile.dynamicCalories ?? n.appSettings.dynamicCalories;
 
@@ -112,9 +109,6 @@ export default function ProfileScreen() {
       fiberGoalG: Math.max(5, Math.round(Number(fiberGoal) || 30)),
       dailyStepsGoal: Math.max(0, Math.round(Number(stepsGoal) || 8000)),
       waterGoalMl: Math.max(250, Math.round((Number(waterGoal) || 2.5) * 1000)),
-      sleepStart,
-      sleepEnd,
-      sleepGoalHours: Math.min(14, Math.max(3, Number(sleepHours) || 8)),
       targetWeight: Math.max(30, Number(weightGoal) || n.profile.targetWeight),
     };
     await n.updateProfile(patch);
@@ -179,7 +173,7 @@ export default function ProfileScreen() {
         </View>
       </ProfileSection>
 
-      <ProfileSection id="edit-journey" title="Edit Current Journey" summary={`Protein ${proteinGoal} g · steps ${stepsGoal} · water ${waterGoal} L · sleep ${sleepHours} hours`} icon={<PencilLine color={C.purple} size={22} />}>
+      <ProfileSection id="edit-journey" title="Edit Current Journey" summary={`Protein ${proteinGoal} g · steps ${stepsGoal} · water ${waterGoal} L`} icon={<PencilLine color={C.purple} size={22} />}>
         <Button title="Start a new journey" secondary onPress={() => router.push('/onboarding')} />
         <View style={s.row}>
           <View style={{ flex: 1, minWidth: 0 }}>
@@ -206,9 +200,6 @@ export default function ProfileScreen() {
           <Field label="Steps goal" value={stepsGoal} onChange={setStepsGoal} keyboard />
           <Field label="Water goal litres" value={waterGoal} onChange={setWaterGoal} keyboard />
           <Field label="Weight goal kg" value={weightGoal} onChange={setWeightGoal} keyboard />
-          <Field label="Sleep start" value={sleepStart} onChange={setSleepStart} />
-          <Field label="Sleep end" value={sleepEnd} onChange={setSleepEnd} />
-          <Field label="Sleep goal hours" value={sleepHours} onChange={setSleepHours} keyboard />
         </View>
         <Button title="Save journey targets" disabled={busy} onPress={saveJourney} />
       </ProfileSection>

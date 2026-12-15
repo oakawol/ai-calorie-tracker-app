@@ -139,7 +139,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
           title={HEALTH_PROVIDER_NAME}
           pill={<StatusPill label={health?.enabled ? 'Connected' : health ? 'Not connected' : 'Checking'} tone={health?.enabled ? 'good' : 'neutral'} />}
         />
-        <Text style={s.sub}>Steps, active energy, weight, sleep and nutrition.</Text>
+        <Text style={s.sub}>Steps, active energy, weight, recovery and nutrition.</Text>
         {!health?.available && health && <Text style={s.sub}>{Platform.OS === 'android' ? 'Install or update Health Connect, then try again.' : 'Available in the iOS app with Apple Health enabled.'}</Text>}
         <View style={{ flexDirection: compact ? 'column' : 'row', gap: 10 }}>
           <Button

@@ -725,7 +725,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
                   </View>
                   <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
                     <Text style={[s.label, { lineHeight: 24 }]}>Hello{firstName ? ` ${firstName}` : ''}!</Text>
-                    <Text style={s.sub}>I can see your food, protein, fiber, water, weight, steps, sleep, recovery and streak for today. You can add water, food, weight and a steps goal right here by asking. Ask me anything, or send a photo.</Text>
+                    <Text style={s.sub}>I can see your food, protein, fiber, water, weight, steps, recovery and streak for today. You can add water, food, weight and a steps goal right here by asking. Ask me anything, or send a photo.</Text>
                   </View>
                   {!tinyChat && <Sparkles color={C.coral} size={24} />}
                 </View>

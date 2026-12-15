@@ -5,7 +5,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { FileText, Sprout, Star, X } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
-import { localDate, shiftDate, weekDates } from '../../shared/dates';
+import { localDate, weekDates } from '../../shared/dates';
 import { calculateTdee, sumMacros } from '../../shared/nutrition';
 import { getBundledIndianFoods } from '../../src/services/indianFoods';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
@@ -52,8 +52,6 @@ export default function WeeklyReportScreen() {
   const fiberGoal = n.profile.fiberGoalG ?? n.goals.fiber ?? 30;
   const waterGoal = n.profile.waterGoalMl ?? n.goals.waterMl ?? 2500;
   const weekWater = n.waterLogs.filter((log) => days.includes(log.date)).reduce((sum, log) => sum + log.amountMl, 0);
-  const weekSleep = n.sleepLogs.filter((log) => days.includes(log.date));
-  const avgSleep = weekSleep.length ? weekSleep.reduce((sum, log) => sum + log.hours, 0) / weekSleep.length : null;
   const sortedWeights = [...n.weights].sort((a, b) => a.date.localeCompare(b.date));
   const startWeight = n.profile.startWeight ?? sortedWeights[0]?.weight ?? n.profile.weight;
   const latestWeight = sortedWeights.at(-1)?.weight ?? n.profile.weight;
@@ -168,7 +166,7 @@ export default function WeeklyReportScreen() {
   const nextActions = [
     loggedDays.length < 5 ? 'Log every meal on at least 5 days, even roughly.' : 'Keep the logging streak and add one photo meal for accuracy.',
     avgProtein < proteinGoal ? `Add about ${Math.max(10, proteinGoal - avgProtein)} g protein a day with curd, paneer, eggs, dal or whey.` : 'Hold protein steady and push fiber toward goal with fruit, salad or beans.',
-    averageSteps && averageSteps >= (n.profile.dailyStepsGoal ?? 8000) ? 'Keep steps steady and protect sleep on busy days.' : 'Add a short walk after one meal each day to lift real steps.',
+    averageSteps && averageSteps >= (n.profile.dailyStepsGoal ?? 8000) ? 'Keep steps steady and keep water close on busy days.' : 'Add a short walk after one meal each day to lift real steps.',
   ];
   const confidence = loggedDays.length >= 6 ? 'High' : loggedDays.length >= 4 ? 'Medium' : loggedDays.length >= 1 ? 'Low' : 'No data yet';
   const mealMoments = weekLogs.filter((log) => log.image || log.photoId).slice(-6).reverse();
@@ -353,17 +351,6 @@ export default function WeeklyReportScreen() {
 
       {tab === 'Other areas' && (
         <>
-          <Card>
-            <Text style={s.label}>Sleep</Text>
-            {avgSleep !== null ? (
-              <>
-                <Text style={{ color: C.text, fontSize: 28, fontWeight: '800' }}>{avgSleep.toFixed(1)} hours average</Text>
-                <Text style={s.sub}>Across {weekSleep.length} logged nights against a {n.profile.sleepGoalHours ?? 8} hour goal.</Text>
-                <Progress value={avgSleep / (n.profile.sleepGoalHours ?? 8)} color={C.blue} />
-              </>
-            ) : <Text style={s.sub}>No sleep logged this week. Add sleep from Home recovery to see this section fill honestly.</Text>}
-            <Button title="Log sleep for last night" secondary onPress={() => void n.addSleep({ date: shiftDate(today, -1), hours: n.profile.sleepGoalHours ?? 8, start: n.profile.sleepStart, end: n.profile.sleepEnd })} />
-          </Card>
           <Card>
             <Text style={s.label}>Routines</Text>
             {n.routines.length === 0 ? (

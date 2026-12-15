@@ -1,7 +1,7 @@
 const NIGHT_LINES = [
   'Drink some water and head to bed 🌙',
-  'Even the moon is tired. Time to sleep 🐣',
-  "Tomorrow's energy starts with tonight's sleep ✨",
+  'Even the moon is tired. Time to rest 🐣',
+  "Tomorrow's energy starts with tonight's rest ✨",
   'Put your phone aside and dream of protein 💪',
   'Only the stars should be awake at this hour ⭐',
 ];

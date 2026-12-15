@@ -55,8 +55,8 @@ export async function getHealthConnectStatus(accountId?: string): Promise<Health
   const granted = await module.getGrantedPermissions().catch(() => []);
   const enabled = await optedIn(accountId) && hasPermission(granted, 'read', 'Steps');
   return { available: true, enabled, requiresDevelopmentBuild: false, message: enabled
-    ? 'Health Connect is connected. Steps, distance, exercise sessions, active calories, weight and sleep sync automatically when the app opens or returns to the foreground.'
-    : 'Connect Health Connect to read steps, distance, exercise sessions, active calories, weight and sleep, and save logged meals and weight. Google Fit data can arrive through Health Connect.' };
+    ? 'Health Connect is connected. Steps, distance, exercise sessions, active calories, weight and recovery sync automatically when the app opens or returns to the foreground.'
+    : 'Connect Health Connect to read steps, distance, exercise sessions, active calories, weight and recovery, and save logged meals and weight. Google Fit data can arrive through Health Connect.' };
 }
 export async function requestHealthConnectAccess(accountId?: string): Promise<HealthConnectStatus> {
   const module = await load();

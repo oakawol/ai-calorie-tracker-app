@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import Svg, { Circle, G } from 'react-native-svg';
 import {
-  Activity, Apple, BedDouble, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp,
+  Activity, Apple, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp,
   Flame, Footprints, MoonStar, Gift, ListChecks, Plus, Sparkles,
 } from 'lucide-react-native';
 import BalanceBoard, { ScoreRing } from '../BalanceBoard';
@@ -20,7 +20,7 @@ import FestivalHomeDecoration from '../FestivalHomeDecoration';
 import CalorieRing from '../../src/components/CalorieRing';
 import { getHealthStatus, readHealthSummary, type HealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { useNutrition } from '../../src/store';
-import { hapticGoalCelebration, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
+import { hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { localDate } from '../../shared/dates';
 import { homeGreeting, nightLine } from '../../shared/greeting';
 import { balanceScores, stepsDistanceKm } from '../../shared/insights';
@@ -127,7 +127,6 @@ export default function TodayScreen() {
   const [burnOpen, setBurnOpen] = useState(false);
   const [stepsOpen, setStepsOpen] = useState(false);
   const [sheet, setSheet] = useState<'resources' | 'rewards' | null>(null);
-  const [sleepInput, setSleepInput] = useState('');
   const [routineInput, setRoutineInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -161,7 +160,6 @@ export default function TodayScreen() {
   const steps = health?.steps ?? null;
   const sleepLog = n.sleepLogs.find(l => l.date === today);
   const sleepHours = sleepLog?.hours ?? (health?.sleepMinutes != null ? Math.round(health.sleepMinutes / 6) / 10 : null);
-  const sleepGoal = n.profile.sleepGoalHours ?? 8;
   const scores = balanceScores({
     entries, goals: goal, waterMl: waterTotal, waterTargetMl: waterGoal, fiberG: micros.fiberG,
     steps, stepsGoal,
@@ -225,7 +223,7 @@ export default function TodayScreen() {
         <View style={{ flexDirection: 'row', gap: 6 }}>
           <ScoreRing label="Nutrition" score={scores.nutrition} color={C.orange} icon={<Apple color={C.orange} size={16} />} note={entries.length ? 'Food quality and targets' : 'Log food to start'} />
           <ScoreRing label="Activity" score={scores.activity} color={C.red} icon={<Activity color={C.red} size={16} />} note={steps === null ? 'Connect health for steps' : 'Real steps today'} />
-          <ScoreRing label="Recovery" score={scores.recovery} color={C.purple} icon={<MoonStar color={C.purple} size={16} />} note={sleepHours === null ? 'Water so far. Sleep not logged' : 'Sleep and water'} />
+          <ScoreRing label="Recovery" score={scores.recovery} color={C.purple} icon={<MoonStar color={C.purple} size={16} />} note={sleepHours === null ? 'Water so far' : 'Health and water'} />
         </View>
       </Card>
 
@@ -320,32 +318,6 @@ export default function TodayScreen() {
 
       <Card>
         <View style={s.row}>
-          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-            <Text style={s.label}>Sleep</Text>
-            <Text style={s.sub}>{sleepLog ? 'Logged by you today.' : health?.sleepMinutes != null ? `From ${HEALTH_PROVIDER_NAME}.` : 'Log last night sleep hours.'} Goal {sleepGoal} hours.</Text>
-          </View>
-          <BedDouble color={C.blue} size={22} />
-        </View>
-        <Text style={{ color: C.blue, fontSize: 32, fontWeight: '900' }}>
-          {sleepHours === null ? '—' : sleepHours.toFixed(1)}
-          <Text style={{ color: C.muted, fontSize: 14, fontWeight: '700' }}> / {sleepGoal} hours</Text>
-        </Text>
-        <Progress value={sleepHours === null ? 0 : sleepHours / Math.max(1, sleepGoal)} color={C.blue} />
-        <View style={{ flexDirection: compact ? 'column' : 'row', gap: 10, alignItems: compact ? 'stretch' : 'center' }}>
-          <TextInput accessibilityLabel="Sleep hours" placeholder="Hours slept" placeholderTextColor={C.muted} keyboardType="decimal-pad"
-            value={sleepInput} onChangeText={setSleepInput} style={[s.input, { flex: compact ? undefined : 1, minWidth: 0, backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
-          <Button title="Save sleep" disabled={busy || !sleepInput.trim()} onPress={() => void act(async () => {
-            const hours = Number(sleepInput);
-            if (!Number.isFinite(hours) || hours <= 0 || hours > 16) throw new Error('Enter sleep hours between 0 and 16.');
-            await n.addSleep({ date: today, hours: Math.round(hours * 10) / 10 });
-            setSleepInput('');
-            void hapticGoalCelebration();
-          })} />
-        </View>
-      </Card>
-
-      <Card>
-        <View style={s.row}>
           <Text style={s.label}>Routines</Text>
           <ListChecks color={C.green} size={21} />
         </View>
@@ -421,7 +393,6 @@ export default function TodayScreen() {
               ['Protein first', 'Build each meal around a protein source. It protects muscle while fat comes off.'],
               ['Water with food counts', 'Dal, curd, fruit and soups add water too. Your total already includes food water.'],
               ['Steps beat perfection', 'Short walks after meals help more than one heroic day followed by rest.'],
-              ['Sleep is training', 'Poor sleep raises hunger next day. Aim for your sleep goal most nights.'],
               ['Honest diary wins', 'Confirm a day only when everything is logged. Coach decisions stay true.'],
             ].map(([title, note]) => <View key={title} style={{ gap: 2 }}>
               <Text style={{ color: C.text, fontSize: 15, fontWeight: '800' }}>{title}</Text>

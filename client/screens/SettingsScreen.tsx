@@ -259,7 +259,6 @@ export default function SettingsScreen() {
 
               <Text style={[s.label, { color: C.coral, marginTop: 8 }]}>Notifications and Reminders</Text>
               <Field label="Waking time" value={settings.wakingTime} onChange={(wakingTime) => void n.updateAppSettings({ wakingTime })} />
-              <Field label="Sleeping time" value={settings.sleepingTime} onChange={(sleepingTime) => void n.updateAppSettings({ sleepingTime })} />
               <SegmentSlider label="Reminder frequency per day" value={settings.reminderFrequency} min={1} max={6} step={1} format={(value) => `${value} times`} onChange={(reminderFrequency) => void n.updateAppSettings({ reminderFrequency })} />
               <ToggleRow
                 label="Automatic reminders"
@@ -272,7 +271,7 @@ export default function SettingsScreen() {
                     .catch((error) => setMessage(error instanceof Error ? error.message : 'Reminders could not change.'));
                 }}
               />
-              <Text style={s.sub}>Reminder times follow the built in meal and water schedule. Waking and sleeping times guide quiet hours as scheduling support lands.</Text>
+              <Text style={s.sub}>Reminder times follow the built in meal and water schedule. Waking time guides quiet hours as scheduling support lands.</Text>
 
               <Text style={[s.label, { color: C.coral, marginTop: 8 }]}>Integrations</Text>
               <Text style={s.sub}>Health, notifications and phone tracking are below.</Text>
@@ -419,14 +418,14 @@ export default function SettingsScreen() {
                 <ThemeLogo size={64} />
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={{ color: C.text, fontWeight: '800', fontSize: 17 }}>Oakawol Calorie Tracker</Text>
-                  <Text style={s.sub}>A cozy pixel companion for food, training, water, sleep and steady progress.</Text>
+                  <Text style={s.sub}>A cozy pixel companion for food, training, water, recovery and steady progress.</Text>
                 </View>
               </View>
               <Text style={s.sub}>Built first for oakawol and friends. Honest numbers, no fake connections and a garden that grows with your habits.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>License</Text>
               <Text style={s.sub}>Personal use build shared with friends. App code and artwork stay with their owners unless a file says otherwise.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Privacy</Text>
-              <Text style={s.sub}>Guest data stays on this device. Signed in meal photos are private to your account on the Oakawol server. Your Gemini key stays in secure device storage and is never built into the app. Health data from Apple Health or Health Connect is used only to show your steps, active calories, weight and sleep and to save meals and weight you log. It is not sold.</Text>
+              <Text style={s.sub}>Guest data stays on this device. Signed in meal photos are private to your account on the Oakawol server. Your Gemini key stays in secure device storage and is never built into the app. Health data from Apple Health or Health Connect is used only for your steps, active calories, weight and recovery and to save meals and weight you log. It is not sold.</Text>
             </>
           )}
         </Card>

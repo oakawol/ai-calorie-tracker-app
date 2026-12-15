@@ -435,7 +435,7 @@ function summaryPage(report, pageNo, total) {
   const also = [
     ['Water logged', `${fmt(report.totals.waterMl / 1000, 1)} L`],
     ['Meals', `${report.meals}`],
-    ['Sleep nights', `${report.sleepLogs.length}`],
+    ['Logged days', `${report.loggedDays} of 7`],
     ['Days completed', `${report.completedDays}`],
   ];
   also.forEach(([label, value], i) => {
@@ -533,24 +533,27 @@ function microPage(report, pageNo, total) {
 }
 
 function activityPage(report, pageNo, total) {
-  const p = pageShell(report, 'Activity and Sleep', pageNo, total);
+  const p = pageShell(report, 'Activity', pageNo, total);
   sectionTitle(p, 'ACTIVITY', 728);
-  card(p, 34, 470, 527, 110);
-  p.text('Steps', 54, 550, 13, true);
+  card(p, 34, 520, 527, 160);
+  p.text('Steps', 54, 640, 14, true);
   p.wrap(`Daily steps goal: ${fmt(report.profile.dailyStepsGoal || 8000)}. Steps live in Apple Health on your phone and are not synced to this email report yet, so no step total is invented here. A short walk after meals is the easiest real movement win.`,
-    54, 526, 487, 11.5, false, C.ink, 17);
-  sectionTitle(p, 'SLEEP', 348);
-  chartCard(p, 34, 150, 320, 168, 'Sleep', `Total: ${fmt(report.sleepTotal, 1)} hrs`,
-    report.days.map(d => d.sleepHours || 0), report.profile.sleepGoalHours || 8, C.blue, 'h');
-  dayLabels(p, report, 34, 166, 320);
-  card(p, 368, 150, 193, 168);
-  p.text('Average sleep', 386, 288, 12, true);
-  p.text(report.sleepAverage !== null ? `${fmt(report.sleepAverage, 1)} hrs` : 'Not recorded', 386, 256, 22, true, C.blue);
-  p.wrap(report.sleepLogs.length
-    ? `Across ${report.sleepLogs.length} logged nights against a ${report.profile.sleepGoalHours || 8} hour goal.`
-    : 'No sleep was recorded this week. Add sleep from Home recovery, or connect a tracker, and this section will fill honestly.',
-  386, 228, 157, 11, false, C.muted, 16);
-  p.wrap('Sleep and protein work as one team. Short sleep makes hunger louder and recovery slower, so protect the night.',
+    54, 612, 487, 12, false, C.ink, 18);
+  p.wrap('Post meal walks help digestion and make the daily goal feel smaller. Ten calm minutes after one meal is a strong start.',
+    54, 556, 487, 11.5, false, C.muted, 17);
+  card(p, 34, 330, 257, 160);
+  p.text('Movement base', 54, 450, 13, true, C.blue);
+  p.text(`${report.loggedDays} of 7`, 54, 408, 28, true, C.blue);
+  p.wrap('days with food logged. Honest logs make activity guidance more useful each week.', 54, 378, 217, 11, false, C.muted, 16);
+  card(p, 304, 330, 257, 160);
+  p.text('Hydration support', 324, 450, 13, true, C.green);
+  p.text(`${fmt(report.totals.waterMl / 1000, 1)} L`, 324, 408, 28, true, C.green);
+  p.wrap('water logged this week. Keep a bottle close on walking days.', 324, 378, 217, 11, false, C.muted, 16);
+  card(p, 34, 150, 527, 140);
+  p.text('Next movement win', 54, 250, 13, true, C.coral);
+  p.wrap(`Aim for ${fmt(report.profile.dailyStepsGoal || 8000)} steps on most days. Break the goal into short walks after meals so it never feels like one long task.`,
+    54, 220, 487, 12, false, C.ink, 18);
+  p.wrap('Movement works best when it is steady. Small walks repeated daily beat one heroic day.',
     54, 116, 487, 11.5, false, C.ink, 17, 'center');
   return p;
 }
@@ -600,7 +603,6 @@ function progressPage(report, pageNo, total) {
     ['Calories', d => d.meals ? d.calories / (report.goals.calories || 1) : null],
     ['Protein', d => d.meals ? d.protein / (report.goals.protein || 1) : null],
     ['Water', d => d.waterMl ? d.waterMl / (report.profile.waterGoalMl || report.goals.waterMl || 2500) : null],
-    ['Sleep', d => d.sleepHours ? d.sleepHours / (report.profile.sleepGoalHours || 8) : null],
   ];
   report.days.forEach((day, i) => p.text(dayLabel(day.date).slice(0, 2), 150 + i * 56, 428, 9, true, C.muted, 'center'));
   rows.forEach(([label, ratio], ri) => {
@@ -642,9 +644,9 @@ function nextWeekPage(report, pageNo, total) {
       : `Keep the logging streak. ${proteinGap ? `Close the ${proteinGap} g protein gap with one protein-first meal a day.` : 'Protein is on goal, so focus on fiber, colour and water.'}`],
     ['ACTIVITY', C.blue, `Aim for ${fmt(report.profile.dailyStepsGoal || 8000)} steps a day. Short post-meal walks are the easiest win, and they help digestion too.`],
     ['WATER', C.coral, `Keep water near ${fmt((report.profile.waterGoalMl || report.goals.waterMl || 2500) / 1000, 1)} litres a day, counting water in food too.`],
-    ['SLEEP', C.wood, report.sleepLogs.length
-      ? `Protect your ${report.profile.sleepGoalHours || 8} hour sleep goal. Average this week was ${fmt(report.sleepAverage, 1)} hours across logged nights.`
-      : `Record sleep this week against your ${report.profile.sleepGoalHours || 8} hour goal so recovery stops being a guess.`],
+    ['CONSISTENCY', C.wood, report.loggedDays >= 5
+      ? `Logging stayed strong on ${report.loggedDays} of 7 days. Keep the same simple rhythm next week.`
+      : 'Log on at least 5 days next week. Honest rough logs beat missing days.'],
   ];
   actions.forEach(([title, color, body], i) => {
     const y = 572 - i * 104;

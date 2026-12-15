@@ -515,7 +515,7 @@ export default function OnboardingScreen() {
                       </View>
                       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                         <Text maxFontSizeMultiplier={1.2} style={{ color: colors.text, fontSize: 17, lineHeight: 23, fontWeight: '900', includeFontPadding: true }}>{HEALTH_PROVIDER_NAME}</Text>
-                        <Text maxFontSizeMultiplier={1.3} style={{ color: colors.muted, fontSize: 13, lineHeight: 19, fontWeight: '700', includeFontPadding: true }}>{healthConnected ? 'Steps sync is on. Your real steps can fill your day.' : 'Sync your real steps, weight and sleep.'}</Text>
+                        <Text maxFontSizeMultiplier={1.3} style={{ color: colors.muted, fontSize: 13, lineHeight: 19, fontWeight: '700', includeFontPadding: true }}>{healthConnected ? 'Steps sync is on. Your real steps can fill your day.' : 'Sync your real steps, weight and recovery.'}</Text>
                       </View>
                     </View>
                     {healthConnected && (
