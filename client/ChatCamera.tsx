@@ -185,15 +185,10 @@ function IntensitySlider({
 }
 
 /**
- * Full screen chat camera. The live preview shows the filter as a tint wash
- * and any chosen face lens as an overlay anchored to ML Kit face landmarks.
- * The captured file itself is untouched here: the result carries filterId,
- * intensity, the lens overlay PNG and normalized face geometry, and the
- * server bakes filter plus lens into photo and video.
- *
- * Face lenses need VisionCamera native code. On binaries without it (an
- * older install receiving this over the air) face lens chips stay disabled
- * and the plain expo camera keeps working exactly as before.
+ * Full screen chat camera. The live preview shows the colour filter.
+ * The captured file itself is untouched here. The result carries filterId
+ * and intensity. The server bakes the filter into photo and video.
+ * Old lens fields stay in result types only for queued old messages.
  */
 export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatCameraProps) {
   const insets = useSafeAreaInsets();
@@ -231,11 +226,10 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
   const [message, setMessage] = useState<string | null>(null);
 
   const filter = CAMERA_FILTERS[filterIndex] ?? filterById('original');
-  const lens = FACE_LENSES[lensIndex] ?? faceLensById('none');
-  // Loaded lazily and cached. Null means this binary has no face tracking.
-  const LensCamera = useMemo(() => (visible ? loadFaceLensCamera() : null), [visible]);
-  const lensTracking = lens.kind === 'face' && lens.id !== 'none';
-  const useLensCamera = lensTracking && LensCamera !== null && previewSize !== null;
+  const lens = faceLensById('none');
+  const LensCamera = null;
+  const lensTracking = false;
+  const useLensCamera = false;
 
   const filterRef = useRef(filter);
   const intensityRef = useRef(intensity);
@@ -678,41 +672,17 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
               }}
               {...swipeResponder.panHandlers}
             >
-              {useLensCamera && LensCamera && previewSize ? (
-                <LensCamera
-                  facing={facing}
-                  isActive={visible}
-                  previewWidth={previewSize.width}
-                  previewHeight={previewSize.height}
-                  torch={mode === 'video' && flash === 'on'}
-                  onFaces={handleFaces}
-                  onReady={() => setCameraReady(true)}
-                  onError={() => setMessage('Lens camera atak gaya. Lens band karke phir try karo.')}
-                  onVideoFinished={(filePath) => videoFinishRef.current?.(filePath)}
-                  handleRef={lensCameraHandleRef}
-                />
-              ) : (
-                <CameraView
-                  ref={cameraRef}
-                  style={StyleSheet.absoluteFill}
-                  facing={facing}
-                  flash={flash}
-                  mode={mode === 'video' ? 'video' : 'picture'}
-                  mute={!micPermission?.granted}
-                  enableTorch={mode === 'video' && flash === 'on'}
-                  onCameraReady={() => setCameraReady(true)}
-                  onMountError={() => setMessage('Camera khulne me atak gaya. Band karke phir kholo.')}
-                />
-              )}
-              {previewSize && lens.id !== 'none' ? (
-                <FaceLensOverlay
-                  ref={overlayRef}
-                  lensId={lens.id}
-                  faces={lens.kind === 'face' ? faces : []}
-                  width={previewSize.width}
-                  height={previewSize.height}
-                />
-              ) : null}
+              <CameraView
+                ref={cameraRef}
+                style={StyleSheet.absoluteFill}
+                facing={facing}
+                flash={flash}
+                mode={mode === 'video' ? 'video' : 'picture'}
+                mute={!micPermission?.granted}
+                enableTorch={mode === 'video' && flash === 'on'}
+                onCameraReady={() => setCameraReady(true)}
+                onMountError={() => setMessage('Camera khulne me atak gaya. Band karke phir kholo.')}
+              />
               <View
                 pointerEvents="none"
                 style={[
@@ -772,13 +742,11 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
               <View pointerEvents="none" style={styles.filterBadge}>
                 <Sparkles size={14} color={accent} />
                 <Text style={styles.filterBadgeText}>
-                  {lens.id !== 'none' ? `${lens.label} · ` : ''}{filter.label} · {Math.round(intensity * 100)}%
+                  {filter.label} · {Math.round(intensity * 100)}%
                 </Text>
               </View>
               <Text pointerEvents="none" style={styles.swipeHint}>
-                {lensTracking && faces.length === 0
-                  ? 'Face camera me lao, lens khud chipak jayega'
-                  : 'Swipe karke filter badlo'}
+                Swipe karke filter badlo
               </Text>
             </View>
 
@@ -825,54 +793,6 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
                   );
                 })}
               </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.stripContent}
-              >
-                {FACE_LENSES.map((item, index) => {
-                  const selected = index === lensIndex;
-                  const needsNative = item.kind === 'face' && item.id !== 'none' && LensCamera === null;
-                  return (
-                    <Pressable
-                      key={item.id}
-                      accessibilityRole="button"
-                      accessibilityLabel={needsNative ? `Lens ${item.label}, naye app update me milega` : `Lens ${item.label}`}
-                      accessibilityState={{ selected, disabled: needsNative || recording }}
-                      disabled={needsNative || recording}
-                      onPress={() => pickLens(index)}
-                      style={({ pressed }) => [
-                        styles.filterChip,
-                        (needsNative || recording) && styles.dimmed,
-                        pressed && styles.pressed,
-                      ]}
-                    >
-                      <View
-                        style={[
-                          styles.swatch,
-                          {
-                            backgroundColor: item.swatch,
-                            borderColor: selected ? accent : 'rgba(127,127,127,0.35)',
-                            borderWidth: selected ? 3 : 1,
-                          },
-                        ]}
-                      >
-                        {selected ? <Sparkles size={15} color="#FFFFFF" /> : null}
-                      </View>
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.filterChipLabel,
-                          { color: textColor, opacity: selected ? 1 : 0.62, fontWeight: selected ? '800' : '600' },
-                        ]}
-                      >
-                        {item.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
 
               <ScrollView
                 ref={stripRef}
@@ -968,11 +888,7 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
               </View>
 
               <Text style={[styles.noteText, { color: textColor }]}>
-                {lens.id === 'none'
-                  ? 'Photo filter pakka lagega. Video filter server par lagega.'
-                  : mode === 'photo'
-                    ? 'Lens photo me pakka chipkega. Face saaf dikhna chahiye.'
-                    : 'Video me lens face ke saath chalega. Server par chipkega, thoda time lagega.'}
+                Photo filter pakka lagega. Video filter server par lagega.
               </Text>
             </View>
           </>
