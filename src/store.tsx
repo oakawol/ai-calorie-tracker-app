@@ -190,7 +190,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       const parsed = remote ? readData(JSON.stringify(remote)) : null;
       if (remote && !parsed) {
         setSyncStatus('error');
-        setError('Cloud diary format samajh nahi aaya. Data safe rakhne ke liye overwrite nahi kiya. App update karke phir try karo.');
+        setError('The cloud diary format could not be read. It was not overwritten, so your data stays safe. Update the app and try again.');
         return;
       }
       const dirty = Boolean(await AsyncStorage.getItem(dirtyKey(oracleUser.id)).catch(() => null));
@@ -377,7 +377,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (!Number.isInteger(amountMl) || amountMl < 1 || amountMl > 5000) throw new Error('Enter between 1 and 5,000 ml.');
       const entry: WaterLog = { id: id(), date, amountMl, createdAt: new Date().toISOString() };
       const result = await mutate(current => ({ ...current, waterLogs: [...current.waterLogs, entry] }));
-      if (!result) throw new Error('Water save nahi ho paya. Phir se try karo.');
+      if (!result) throw new Error('Your water could not be saved. Please try again.');
       void hapticRingTick();
       return entry;
     },
@@ -394,7 +394,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           !['breakfast','lunch','dinner','snack'].includes(meal)) throw new Error('Enter a food name and valid nutrition values.');
       const log: FoodLog = { ...foodSnapshot(food), id: id(), date, meal, createdAt: new Date().toISOString() };
       const result = await mutate(current => ({ ...current, logs: [...current.logs, log], foodHistory: recordFoodHistory(current.foodHistory, log, log.createdAt), completedDays: current.completedDays.filter(day => day !== date) }));
-      if (!result) throw new Error('Khana save nahi ho paya. Phir se try karo.');
+      if (!result) throw new Error('Your food could not be saved. Please try again.');
       uploadFeedback(result.before, result.next, date);
       { const owner = userRef.current?.id; void healthWrite(() => writeMealToHealth(log, owner), owner); }
       return log;
@@ -433,7 +433,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (!Number.isFinite(weight) || weight < 30 || weight > 400) throw new Error('Enter a weight between 30 and 400 kg.');
       const log: WeightLog = { id: dataRef.current.weights.find(w => w.date === date)?.id ?? id(), date, weight };
       const result = await mutate(current => { const weights = [...current.weights.filter(w => w.date !== date), log].sort((a,b) => a.date.localeCompare(b.date)); const latest = weights[weights.length - 1]; const profile = latest ? { ...current.profile, weight: latest.weight } : current.profile; return { ...current, weights, profile, goals: latest ? calculateDailyTargets(profile) : current.goals }; });
-      if (!result) throw new Error('Weight save nahi ho paya. Phir se try karo.');
+      if (!result) throw new Error('Your weight could not be saved. Please try again.');
       { const owner = userRef.current?.id; void healthWrite(() => writeWeightToHealth(log, owner), owner); }
       return log;
     },

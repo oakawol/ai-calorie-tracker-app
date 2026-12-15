@@ -59,11 +59,11 @@ function parseSteps(text: string): ChatAction | null {
     steps = plain ? Number(plain[1]) : null;
   }
   if (steps === null || !Number.isFinite(steps)) {
-    return { kind: 'invalid_action', message: 'Steps goal samajh nahi aaya bhai, isliye kuch set nahi kiya. Aise likho: steps goal 10000 set karo.' };
+    return { kind: 'invalid_action', message: 'I could not understand that steps goal, so I did not change anything. Try: set my steps goal to 10000.' };
   }
   steps = Math.round(steps);
   if (steps < 100 || steps > 30000) {
-    return { kind: 'invalid_action', message: 'Steps goal 100 se 30000 ke beech rakho bhai. Maine kuch set nahi kiya.' };
+    return { kind: 'invalid_action', message: 'Keep your steps goal between 100 and 30,000. I did not change anything.' };
   }
   return { kind: 'set_steps_goal', stepsGoal: steps };
 }
@@ -78,10 +78,10 @@ function parseWeight(text: string): ChatAction | null {
   const afterWord = text.match(new RegExp(`(?:weight|wazan|vajan)\\s*(?:hai\\s*)?${NUM}\\b`));
   const weight = numberValue(withUnit?.[1] ?? afterWord?.[1]);
   if (weight === null) {
-    return { kind: 'invalid_action', message: 'Weight ka number samajh nahi aaya bhai, isliye kuch log nahi kiya. Aise likho: weight 68.5 kg log karo.' };
+    return { kind: 'invalid_action', message: 'I could not understand that weight, so I did not log anything. Try: log my weight as 68.5 kg.' };
   }
   if (weight < 30 || weight > 400) {
-    return { kind: 'invalid_action', message: 'Weight 30 se 400 kg ke beech hona chahiye bhai. Maine kuch log nahi kiya.' };
+    return { kind: 'invalid_action', message: 'Weight must be between 30 and 400 kg. I did not log anything.' };
   }
   return { kind: 'log_weight', weightKg: Math.round(weight * 10) / 10 };
 }
@@ -114,11 +114,11 @@ function parseWater(text: string, glassSizeMl: number): ChatAction | null {
     if (value !== null && value >= 50) amountMl = value;
   }
   if (amountMl === null) {
-    return { kind: 'invalid_action', message: 'Water ki quantity samajh nahi aayi bhai, isliye kuch add nahi kiya. Aise likho: 250 ml water add karo ya ek glass paani add karo.' };
+    return { kind: 'invalid_action', message: 'I could not understand the water amount, so I did not add anything. Try: add 250 ml water, or add a glass of water.' };
   }
   amountMl = Math.round(amountMl);
   if (amountMl < 1 || amountMl > 5000) {
-    return { kind: 'invalid_action', message: 'Ek baar me 1 se 5000 ml water add ho sakta hai bhai. Maine kuch add nahi kiya.' };
+    return { kind: 'invalid_action', message: 'You can add between 1 and 5,000 ml of water at a time. I did not add anything.' };
   }
   return { kind: 'add_water', amountMl };
 }
@@ -190,10 +190,10 @@ function parseFood(text: string, hour: number): ChatAction | null {
   }
 
   if (!rest || rest.length < 2) {
-    return { kind: 'invalid_action', message: 'Khane ka naam samajh nahi aaya bhai, isliye kuch add nahi kiya. Aise likho: 2 roti add karo.' };
+    return { kind: 'invalid_action', message: 'I could not understand the food name, so I did not add anything. Try: add 2 roti.' };
   }
   if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 20) {
-    return { kind: 'invalid_action', message: 'Khane ki quantity samajh nahi aayi bhai, isliye kuch add nahi kiya. Quantity 1 se 20 ke beech rakho.' };
+    return { kind: 'invalid_action', message: 'I could not understand the food quantity, so I did not add anything. Keep the quantity between 1 and 20.' };
   }
   return { kind: 'add_food', query: rest, quantity, ...(grams ? { grams } : {}), meal };
 }

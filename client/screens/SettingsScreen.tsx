@@ -205,8 +205,6 @@ export default function SettingsScreen() {
             <>
               <Text style={[s.label, { color: C.coral }]}>System</Text>
               <AppIconPicker />
-              <ChoiceRow label="Language" options={['English', 'Hindi', 'Hinglish']} value={settings.language} onChange={(language) => void n.updateAppSettings({ language })} />
-              <Text style={s.sub}>Language choice is saved. Full Hindi translation is still being added screen by screen.</Text>
               <ChoiceRow label="Unit system" options={['Metric', 'Imperial']} value={settings.unitSystem === 'metric' ? 'Metric' : 'Imperial'} onChange={(value) => void n.updateAppSettings({ unitSystem: value === 'Metric' ? 'metric' : 'imperial' })} />
               <ChoiceRow label="Navigation bar style" options={['Floating', 'Classic']} value={settings.navigationStyle === 'floating' ? 'Floating' : 'Classic'} onChange={(value) => void n.updateAppSettings({ navigationStyle: value === 'Floating' ? 'floating' : 'classic' })} />
               <ToggleRow label="Sound effects" detail="Gentle farm sounds for wins and taps." value={settings.soundEffects} onChange={(soundEffects) => void n.updateAppSettings({ soundEffects })} />

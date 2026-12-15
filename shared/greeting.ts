@@ -1,14 +1,14 @@
 const NIGHT_LINES = [
-  'Raat ke dost, paani piyo aur so jao 🌙',
-  'Chand bhi thak gaya hai, ab so jao 🐣',
-  'Kal ki energy aaj ki neend se aayegi ✨',
-  'Phone side me rakho, sapne protein se bharo 💪',
-  'Itni raat ko sirf taare jaagte hain ⭐',
+  'Drink some water and head to bed 🌙',
+  'Even the moon is tired. Time to sleep 🐣',
+  "Tomorrow's energy starts with tonight's sleep ✨",
+  'Put your phone aside and dream of protein 💪',
+  'Only the stars should be awake at this hour ⭐',
 ];
 
 export function homeGreeting(hour: number, firstName: string, daySeed = 0): string {
   const name = firstName.trim();
-  if (hour >= 0 && hour < 5) return name ? `Abhi tak soye nahi, ${name}?` : 'Abhi tak soye nahi?';
+  if (hour >= 0 && hour < 5) return name ? `Still awake, ${name}?` : 'Still awake?';
   const base = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : hour < 22 ? 'Good evening' : 'Good night';
   return name ? `${base}, ${name}` : base;
 }

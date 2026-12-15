@@ -17,7 +17,7 @@ export function applyTypingEvent(
   if (event.typing) {
     room[event.userId] = {
       userId: event.userId,
-      displayName: event.displayName.trim() || 'Dost',
+      displayName: event.displayName.trim() || 'Friend',
       avatarId: event.avatarId,
       expiresAt: at + TYPING_TIMEOUT_MS,
     };

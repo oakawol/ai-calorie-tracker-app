@@ -248,9 +248,9 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
   const askCameraPermission = useCallback(async () => {
     try {
       const result = await requestCameraPermission();
-      setMessage(result.granted ? null : 'Camera permission milegi to photo aur video banega.');
+      setMessage(result.granted ? null : 'Allow camera permission to take photos and videos.');
     } catch {
-      setMessage('Permission wala button atak gaya. Ek baar phir try karo.');
+      setMessage('The permission button got stuck. Please try again.');
     }
   }, [requestCameraPermission]);
 
@@ -370,14 +370,14 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         if (countdownCancelRef.current) return;
       }
       if (!cameraRef.current) {
-        setMessage('Camera abhi taiyaar nahi hai. Ek pal ruko.');
+        setMessage('Camera is not ready yet. Please wait a moment.');
         return;
       }
       pulseShutter();
       void hapticStrongSelection();
       const photo = await cameraRef.current.takePictureAsync({ quality: 1 });
       if (!photo?.uri) {
-        setMessage('Photo nahi bana. Ek baar phir shutter dabao.');
+        setMessage('Photo could not be taken. Press the shutter again.');
         return;
       }
       setLastCaptureUri(photo.uri);
@@ -386,12 +386,12 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         const next = [...layoutPhotos, captured].slice(0, 4);
         setLayoutPhotos(next);
         if (next.length === 4) setPreview({ kind: 'layout', photos: next });
-        else setMessage(`${next.length} of 4 photos. Aur ${4 - next.length} lo.`);
+        else setMessage(`${next.length} of 4 photos. Take ${4 - next.length} more.`);
       } else {
         setPreview({ kind: 'photo', ...captured });
       }
     } catch {
-      setMessage('Photo nahi bana. Ek baar phir shutter dabao.');
+      setMessage('Photo could not be taken. Press the shutter again.');
     } finally {
       setCountdown(null);
       setBusy(false);
@@ -403,7 +403,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
     try {
       cameraRef.current?.stopRecording();
     } catch {
-      setMessage('Video rukne me atak gaya. Ek baar phir dabao.');
+      setMessage('Video got stuck while stopping. Press again.');
     }
   }, []);
 
@@ -418,13 +418,13 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
           const result = await requestMicPermission();
           micGranted = result.granted;
           if (micGranted) await sleep(80);
-          else setMessage('Mic off hai, video bina awaaz banega.');
+          else setMessage('Mic is off, so the video will have no sound.');
         } catch {
-          setMessage('Mic off hai, video bina awaaz banega.');
+          setMessage('Mic is off, so the video will have no sound.');
         }
       }
       if (!cameraRef.current) {
-        setMessage('Camera abhi taiyaar nahi hai. Ek pal ruko.');
+        setMessage('Camera is not ready yet. Please wait a moment.');
         return;
       }
       suppressVideoRef.current = false;
@@ -437,7 +437,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
       const durationMs = Math.max(0, Date.now() - recordStartRef.current);
       if (suppressVideoRef.current) return;
       if (!video?.uri) {
-        setMessage('Video nahi bana. Ek baar phir record karo.');
+        setMessage('Video could not be recorded. Please record again.');
         return;
       }
       setLastCaptureUri(video.uri);
@@ -448,7 +448,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         durationMs,
       });
     } catch {
-      if (!suppressVideoRef.current) setMessage('Video nahi bana. Ek baar phir record karo.');
+      if (!suppressVideoRef.current) setMessage('Video could not be recorded. Please record again.');
     } finally {
       recordingRef.current = false;
       setRecording(false);
@@ -486,7 +486,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
     try {
       const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!permission.granted) {
-        setMessage('Gallery permission milegi to photo ya video chun sakoge.');
+        setMessage('Allow gallery permission to choose a photo or video.');
         return;
       }
       const picked = await ImagePicker.launchImageLibraryAsync({
@@ -512,7 +512,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         });
       }
     } catch {
-      setMessage('Gallery khulne me atak gaya. Ek baar phir try karo.');
+      setMessage('Gallery got stuck while opening. Please try again.');
     }
   }, [busy]);
 
@@ -538,7 +538,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         });
       }
     } catch {
-      setMessage('Media bhejne me atak gaya. Ek baar phir try karo.');
+      setMessage('Media got stuck while sending. Please try again.');
     }
   }, [caption, onPhoto, onPhotos, onText, onVideo, preview]);
 
@@ -563,28 +563,28 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
             <View style={styles.permissionIcon}>
               <Camera size={34} color="#000000" />
             </View>
-            <Text style={styles.centerTitle}>Camera permission chahiye</Text>
-            <Text style={styles.centerSub}>Photo aur video ke liye camera on karna padega.</Text>
+            <Text style={styles.centerTitle}>Camera permission needed</Text>
+            <Text style={styles.centerSub}>Turn on the camera to take photos and videos.</Text>
             {cameraPermission.canAskAgain ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Camera permission do"
+                accessibilityLabel="Allow camera permission"
                 onPress={() => void askCameraPermission()}
                 style={({ pressed }) => [styles.permissionButton, pressed && styles.pressed]}
               >
-                <Text style={styles.permissionButtonText}>Permission do</Text>
+                <Text style={styles.permissionButtonText}>Allow permission</Text>
               </Pressable>
             ) : (
-              <Text style={styles.centerSub}>Settings se camera on karo, phir wapas aao.</Text>
+              <Text style={styles.centerSub}>Turn on the camera in Settings, then come back.</Text>
             )}
             {message ? <Text style={styles.centerMessage}>{message}</Text> : null}
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Camera band karo"
+              accessibilityLabel="Close camera"
               onPress={handleClose}
               style={({ pressed }) => [styles.closeTextButton, pressed && styles.pressed]}
             >
-              <Text style={styles.closeText}>Band karo</Text>
+              <Text style={styles.closeText}>Close</Text>
             </Pressable>
           </View>
         ) : preview ? (
@@ -623,7 +623,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Camera band karo"
+                  accessibilityLabel="Close camera"
                   onPress={handleClose}
                   style={({ pressed }) => [styles.topControl, pressed && styles.pressed]}
                 >
@@ -638,7 +638,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                   accessibilityLabel="Caption"
                   value={caption}
                   onChangeText={setCaption}
-                  placeholder="Caption likho"
+                  placeholder="Caption"
                   placeholderTextColor="rgba(255,255,255,0.55)"
                   selectionColor="#FFFFFF"
                   multiline
@@ -674,7 +674,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                 videoStabilizationMode="auto"
                 onAvailableLensesChanged={(event) => setAvailableLenses(event.lenses)}
                 onCameraReady={() => setCameraReady(true)}
-                onMountError={() => setMessage('Camera khulne me atak gaya. Band karke phir kholo.')}
+                onMountError={() => setMessage('Camera got stuck while opening. Close it and open it again.')}
               />
               <View style={StyleSheet.absoluteFill} {...viewfinderResponder.panHandlers} />
               {exposureOverlay ? (
@@ -689,7 +689,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                   {flash === 'off' ? <ZapOff size={30} color="#FFFFFF" /> : <Zap size={30} color="#FFFFFF" />}
                   {flash === 'auto' ? <Text style={styles.topTinyLabel}>A</Text> : null}
                 </TopControl>
-                <TopControl label="Camera band karo" onPress={handleClose}><X size={34} color="#FFFFFF" /></TopControl>
+                <TopControl label="Close camera" onPress={handleClose}><X size={34} color="#FFFFFF" /></TopControl>
               </View>
               {recording ? (
                 <View pointerEvents="none" style={[styles.recordBadgeWrap, { top: insets.top + 62 }]}>
@@ -738,7 +738,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
               {message ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Message band karo"
+                  accessibilityLabel="Dismiss message"
                   onPress={() => setMessage(null)}
                   style={styles.messageBar}
                 >
@@ -750,7 +750,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
               <View style={styles.shutterRow}>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Gallery kholo"
+                  accessibilityLabel="Open gallery"
                   accessibilityState={{ disabled: recording }}
                   disabled={recording}
                   onPress={() => void openGallery()}
@@ -768,8 +768,8 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                     accessibilityRole="button"
                     accessibilityLabel={
                       mode === 'photo'
-                        ? countdown !== null ? 'Timer roko' : 'Photo lo'
-                        : recording ? 'Video roko' : 'Video record karo'
+                        ? countdown !== null ? 'Stop timer' : 'Take photo'
+                        : recording ? 'Stop video' : 'Record video'
                     }
                     accessibilityState={{ disabled: !cameraReady && !recording }}
                     disabled={!cameraReady && !recording}
@@ -794,7 +794,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
 
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Camera flip karo"
+                  accessibilityLabel="Flip camera"
                   accessibilityState={{ disabled: recording }}
                   disabled={recording}
                   onPress={flipCamera}

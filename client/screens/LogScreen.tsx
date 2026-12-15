@@ -306,14 +306,14 @@ export default function LogScreen() {
     setMessage('');
     aiProcessing.startAiJob({
       key: aiJobKey('barcode', code),
-      title: 'Barcode check ho raha hai',
+      title: 'Checking the barcode',
       detail: code,
       statuses: [
-        'Hang tight. Product dhoondh raha hun.',
-        'Label ke macros check ho rahe hain.',
-        'Bas thoda sa aur. Numbers la raha hun.',
+        'Hang tight. Finding the product.',
+        'Checking the label macros.',
+        'Almost there. Bringing you the numbers.',
       ],
-      readyLabel: 'Barcode product ready hai',
+      readyLabel: 'Barcode product is ready',
       resultRoute: '/log',
       task: signal => getFoodByBarcode(code, signal),
       onResult: item => {
@@ -337,19 +337,19 @@ export default function LogScreen() {
     setMessage('');
     aiProcessing.startAiJob({
       key: aiJobKey(barcodeCode ? 'barcode-label' : 'food-photo', barcodeCode || `${base64.length}:${base64.slice(0, 24)}:${base64.slice(-24)}`),
-      title: barcodeCode ? 'Packet label padh raha hun' : 'Khana samajh raha hun',
-      detail: barcodeCode ? `Barcode ${barcodeCode}` : 'Photo se portion aur macros nikal rahe hain.',
+      title: barcodeCode ? 'Reading the packet label' : 'Understanding your meal',
+      detail: barcodeCode ? `Barcode ${barcodeCode}` : 'Estimating the portion and macros from your photo.',
       statuses: barcodeCode ? [
-        'Hang tight. Label ke numbers padh raha hun.',
-        'Serving aur macros match ho rahe hain.',
-        'Bas thoda sa aur. Printed numbers la raha hun.',
+        'Hang tight. Reading the label numbers.',
+        'Matching the serving and macros.',
+        'Almost there. Bringing you the printed numbers.',
       ] : [
         'Hang tight. Loading the macros.',
-        'Plate me kya kya hai, pehchan raha hun.',
-        'Portion aur calories ka hisaab lag raha hai.',
-        'Bas thoda sa aur. Protein carbs fat la raha hun.',
+        'Identifying everything on the plate.',
+        'Estimating the portion and calories.',
+        'Almost there. Bringing you protein, carbs and fat.',
       ],
-      readyLabel: barcodeCode ? 'Label result ready hai' : 'Meal macros ready hain',
+      readyLabel: barcodeCode ? 'Label result is ready' : 'Meal macros are ready',
       resultRoute: '/log',
       // AI label reading is the last barcode fallback. It runs only after the
       // saved list and Open Food Facts had no usable record for this barcode.
@@ -475,9 +475,9 @@ export default function LogScreen() {
     void hapticButtonPress();
     const existing = n.savedFoods.find(routine => routine.name === item.name && routine.foods.length === 1);
     try {
-      if (existing) { await n.removeSavedFood(existing.id); setMessage(`${item.name} Saved se hat gaya.`); }
-      else { await n.saveRoutine(item.name, [item], meal); setMessage(`${item.name} Saved me chala gaya ❤️`); }
-    } catch { setMessage('Save nahi hua. Dobara try karo.'); }
+      if (existing) { await n.removeSavedFood(existing.id); setMessage(`${item.name} removed from Saved.`); }
+      else { await n.saveRoutine(item.name, [item], meal); setMessage(`${item.name} added to Saved ❤️`); }
+    } catch { setMessage('Could not save. Please try again.'); }
   };
   const heartButton = (item: Food) => (
     <Pressable accessibilityRole="button" accessibilityLabel={isLiked(item) ? `Unlike ${item.name}` : `Like and save ${item.name}`}
@@ -556,10 +556,10 @@ export default function LogScreen() {
               setMessage('');
               aiProcessing.startAiJob({
                 key: aiJobKey('packaged-search', searchText),
-                title: 'Packaged food dhoondh raha hun',
+                title: 'Finding packaged food',
                 detail: searchText,
-                statuses: ['Hang tight. India ke products check ho rahe hain.', 'Label macros match ho rahe hain.', 'Bas thoda sa aur.'],
-                readyLabel: 'Packaged food results ready hain',
+                statuses: ['Hang tight. Checking products in India.', 'Matching the label macros.', 'Almost there.'],
+                readyLabel: 'Packaged food results are ready',
                 resultRoute: '/log',
                 task: signal => searchFoods(searchText, signal),
                 onResult: found => { setResults(found); if (!found.length) setMessage('No packaged products found. Try another name.'); },
@@ -577,15 +577,15 @@ export default function LogScreen() {
             setMessage('');
             aiProcessing.startAiJob({
               key: aiJobKey('food-text', mealText),
-              title: 'Meal samajh raha hun',
+              title: 'Understanding your meal',
               detail: mealText,
               statuses: [
                 'Hang tight. Loading the macros.',
-                'Quantity aur khana pehchan raha hun.',
-                'Calories protein carbs fat nikal rahe hain.',
-                'Bas thoda sa aur. Result la raha hun.',
+                'Identifying the food and quantity.',
+                'Working out calories, protein, carbs and fat.',
+                'Almost there. Bringing you the result.',
               ],
-              readyLabel: 'Meal macros ready hain',
+              readyLabel: 'Meal macros are ready',
               resultRoute: '/log',
               task: signal => estimateVoiceMeal({ text: mealText }, signal),
               onResult: estimate => openPreview({ id: 'ai-text-' + Date.now(), name: estimate.food_name, serving: estimate.serving_description, transcript: estimate.transcript, source: 'ai_scan', macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } }),
@@ -623,7 +623,7 @@ export default function LogScreen() {
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingRight: 8 }}>
             {n.savedFoods.slice(0, 10).map(routine => <Pressable key={routine.id} accessibilityRole="button" accessibilityLabel={'Preview saved ' + routine.name}
               onPress={() => openPreview(combineFoods(routine.name, routine.foods))}
-              onLongPress={() => Alert.alert('Saved se hataye?', routine.name, [{ text: 'Rehne do', style: 'cancel' }, { text: 'Hata do', style: 'destructive', onPress: () => void n.removeSavedFood(routine.id) }])}
+              onLongPress={() => Alert.alert('Remove from Saved?', routine.name, [{ text: 'Keep it', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => void n.removeSavedFood(routine.id) }])}
               style={{ width: 138, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 18, padding: 14, gap: 8 }}>
               {routine.foods[0] && <PrivateMealPhoto food={routine.foods[0]} size={54} />}
               <Text numberOfLines={2} style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{routine.name}</Text>
@@ -641,14 +641,14 @@ export default function LogScreen() {
             </Pressable>)}
           </ScrollView></>}
         <FoodLibrary meal={meal} onPreview={openPreview} onTabChange={setLibraryTab} />
-        {libraryTab === 'Discover' && <Text style={s.sub}>Khana hold karo ya dil dabao, Saved me chala jayega ❤️</Text>}
+        {libraryTab === 'Discover' && <Text style={s.sub}>Long press a food or tap the heart to add it to Saved ❤️</Text>}
       </>}
     </>}
 
     {mode === 'Voice' && <>
       <Card style={{ padding: 16, gap: 6 }}>
         <Text style={s.label}>Voice meal</Text>
-        <Text style={s.sub}>Hindi, English or mix. Example: do roti, ek katori dal, thoda chawal. You confirm quantity before saving.</Text>
+        <Text style={s.sub}>For example: two rotis, one bowl of dal and some rice. You confirm the quantity before saving.</Text>
       </Card>
       <VoiceMealCard key={n.user?.id ?? 'guest'} onPreview={openPreview} />
     </>}
@@ -761,7 +761,7 @@ export default function LogScreen() {
         <Text style={[s.sub, { fontSize: 12 }]}>Product data: Open Food Facts contributors, Open Database License. Always check the packet label.</Text>
         {!!missingBarcode && <View style={{ gap: 10, backgroundColor: '#F5F5F5', borderColor: '#737373', borderWidth: 2, borderRadius: 18, padding: 16 }}>
           <Text style={{ color: '#000000', fontSize: 17, fontWeight: '900' }}>Product not found yet</Text>
-          <Text style={{ color: '#525252', fontSize: 13, fontWeight: '600' }}>Saved list aur Open Food Facts me nahi mila. Last step: AI packet ka nutrition label padhega. Barcode {missingBarcode} is phone par yaad rahega.</Text>
+          <Text style={{ color: '#525252', fontSize: 13, fontWeight: '600' }}>Not found in your saved list or Open Food Facts. Last step: AI will read the nutrition label on the packet. Barcode {missingBarcode} will be remembered on this phone.</Text>
           <Button title="AI read nutrition label photo" onPress={() => {
             setAiHint('');
             setMode('Photo');
@@ -870,7 +870,7 @@ export default function LogScreen() {
           <Text style={{ color: C.text, fontWeight: '800' }}>{Math.round(entry.macros.calories)} kcal</Text>
           {heartButton(entry)}
           <Pressable accessibilityRole="button" accessibilityLabel={'Delete ' + entry.name}
-            onPress={() => Alert.alert(`${entry.name} hata dun? 🐣`, 'Ye khana diary se chala jayega.', [{ text: 'Nahi rakho', style: 'cancel' }, { text: 'Haan hata do', style: 'destructive', onPress: () => void run(() => n.deleteFood(entry.id)) }])} style={{ padding: 6 }}>
+            onPress={() => Alert.alert(`Remove ${entry.name}? 🐣`, 'This food will be removed from your diary.', [{ text: 'Keep it', style: 'cancel' }, { text: 'Yes, remove it', style: 'destructive', onPress: () => void run(() => n.deleteFood(entry.id)) }])} style={{ padding: 6 }}>
             <Trash2 size={17} color={C.muted} />
           </Pressable>
         </Pressable>)}
@@ -926,10 +926,10 @@ export default function LogScreen() {
                 setMessage('');
                 aiProcessing.startAiJob({
                   key: aiJobKey('voice-transcript', transcriptText),
-                  title: 'Transcript check ho raha hai',
+                  title: 'Checking the transcript',
                   detail: transcriptText,
-                  statuses: ['Hang tight. Loading the macros.', 'Sune hue khane ko dobara samajh raha hun.', 'Bas thoda sa aur. Numbers la raha hun.'],
-                  readyLabel: 'Transcript result ready hai',
+                  statuses: ['Hang tight. Loading the macros.', 'Checking the food I heard again.', 'Almost there. Bringing you the numbers.'],
+                  readyLabel: 'Transcript result is ready',
                   resultRoute: '/log',
                   task: signal => estimateVoiceMeal({ text: transcriptText }, signal),
                   onResult: estimate => {
@@ -1004,10 +1004,10 @@ export default function LogScreen() {
                   setMessage('');
                   aiProcessing.startAiJob({
                     key: aiJobKey('food-correction', `${snapshot.id}:${correctionText}`),
-                    title: 'AI correction kar raha hai',
+                    title: 'AI is making the correction',
                     detail: correctionText,
-                    statuses: ['Hang tight. Loading the macros.', 'Tumhari correction ke hisaab se numbers badal raha hun.', 'Bas thoda sa aur. Corrected result la raha hun.'],
-                    readyLabel: 'AI correction ready hai',
+                    statuses: ['Hang tight. Loading the macros.', 'Updating the numbers from your correction.', 'Almost there. Bringing you the corrected result.'],
+                    readyLabel: 'AI correction is ready',
                     resultRoute: '/log',
                     task: signal => photo
                       ? scanMealPhoto(photo.base64, 'image/jpeg', correctionText, signal)

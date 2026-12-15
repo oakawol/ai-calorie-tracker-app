@@ -109,14 +109,14 @@ export default function ReminderPrompt() {
     setError('');
     try {
       const settings = await setRemindersEnabled(true, accountId);
-      if (!settings.enabled) throw new Error('Reminders could not turn on. Settings se fir try kar sakte ho.');
+      if (!settings.enabled) throw new Error('Reminders could not be turned on. You can try again in Settings.');
       const next = acceptReminderPrompt(promptState);
       setPromptState(next);
       await saveReminderPromptState(next, accountId).catch(() => undefined);
       void hapticGoalCelebration();
       setVisible(false);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Reminders could not turn on. Settings se fir try kar sakte ho.');
+      setError(reason instanceof Error ? reason.message : 'Reminders could not be turned on. You can try again in Settings.');
     } finally {
       setBusy(false);
     }
@@ -160,7 +160,7 @@ export default function ReminderPrompt() {
         >
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Abhi nahi"
+            accessibilityLabel="Not now"
             disabled={busy}
             onPress={() => { void close(); }}
             style={{
@@ -222,10 +222,10 @@ export default function ReminderPrompt() {
           </View>
 
           <Text style={{ color: colors.text, fontSize: 29, lineHeight: 34, fontWeight: '900', textAlign: 'center', letterSpacing: -0.7 }}>
-            Reminders on karun?
+            Turn on reminders?
           </Text>
           <Text style={{ color: colors.muted, fontSize: 15, lineHeight: 22, textAlign: 'center', maxWidth: 310 }}>
-            Roz 6 pyare reminder. Khana 8, 1 aur 8. Paani 10, 3 aur 6.
+            6 gentle reminders a day. Food at 8, 1 and 8. Water at 10, 3 and 6.
           </Text>
 
           {!!error && (
@@ -236,7 +236,7 @@ export default function ReminderPrompt() {
 
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Haan reminders on karo"
+            accessibilityLabel="Yes, turn on reminders"
             disabled={busy}
             onPress={() => { void accept(); }}
             style={{
@@ -260,7 +260,7 @@ export default function ReminderPrompt() {
           >
             {busy ? <ActivityIndicator color={colors.onAccent} /> : <BellRing color={colors.onAccent} size={23} strokeWidth={2.8} />}
             <Text style={{ color: colors.onAccent, fontSize: 19, fontWeight: '900' }}>
-              {busy ? 'On kar raha hu…' : 'Haan, yaad dilao'}
+              {busy ? 'Turning them on…' : 'Yes, remind me'}
             </Text>
           </Pressable>
         </Animated.View>

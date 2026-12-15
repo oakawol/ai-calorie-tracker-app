@@ -18,7 +18,7 @@ export function applyVoiceRecordingEvent(
   if (event.recording) {
     room[event.userId] = {
       userId: event.userId,
-      displayName: event.displayName.trim() || 'Dost',
+      displayName: event.displayName.trim() || 'Friend',
       expiresAt: at + VOICE_RECORDING_TIMEOUT_MS,
     };
   } else {

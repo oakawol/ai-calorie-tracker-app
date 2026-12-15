@@ -185,8 +185,8 @@ async function call(path: string, init: RequestInit = {}, timeoutMs = 0): Promis
     });
   } catch {
     throw new Error(timeoutMs > 0
-      ? 'Music server ne jawab nahi diya. Room safe hai. Thodi der baad try karo.'
-      : 'Oakawol server tak message nahi pahuncha. Internet check karo.');
+      ? 'The music server did not respond. Your room is safe. Please try again in a little while.'
+      : 'Your message could not reach the Oakawol server. Check your internet connection.');
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -288,10 +288,10 @@ export async function uploadRoomDocument(
       try {
         const body = JSON.parse(xhr.responseText) as { message?: RoomMessage; error?: string };
         if (xhr.status >= 200 && xhr.status < 300 && body.message) resolve(body.message);
-        else reject(new Error(body.error || 'Document upload nahi hua.'));
-      } catch { reject(new Error('Document upload nahi hua.')); }
+        else reject(new Error(body.error || 'Document could not be uploaded.'));
+      } catch { reject(new Error('Document could not be uploaded.')); }
     };
-    xhr.onerror = () => reject(new Error('Oakawol server tak document nahi pahuncha. Internet check karo.'));
+    xhr.onerror = () => reject(new Error('Your document could not reach the Oakawol server. Check your internet connection.'));
     xhr.send(bytes);
   });
 }
@@ -390,7 +390,7 @@ function safeMusic(value: unknown, roomId: string): RoomMusicState {
     version: 0,
     searchConfigured: false,
     recipientCount: 0,
-    notice: 'Music state atak gaya tha. Room safe hai. Naya song add kar sakte ho.',
+    notice: 'The music got stuck. Your room is safe. You can add a new song.',
     invite: null,
   };
 }
@@ -491,7 +491,7 @@ export async function roomMediaBytes(roomId: string, messageId: string): Promise
   const response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/media`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  if (!response.ok) throw new Error('Ye media ab available nahi hai.');
+  if (!response.ok) throw new Error('This media is no longer available.');
   const mimeType = response.headers.get('content-type')?.split(';')[0] || 'application/octet-stream';
   return { bytes: new Uint8Array(await response.arrayBuffer()), mimeType };
 }
@@ -509,7 +509,7 @@ export async function roomImageThumbDataUri(roomId: string, messageId: string): 
   const response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/thumb`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  if (!response.ok) throw new Error('Thumbnail nahi mila.');
+  if (!response.ok) throw new Error('Thumbnail not found.');
   const bytes = new Uint8Array(await response.arrayBuffer());
   return `data:image/jpeg;base64,${bytesToBase64(bytes)}`;
 }
@@ -545,11 +545,11 @@ async function roomPhotoDataUri(path: string, errorText: string): Promise<string
 }
 
 export async function roomWallpaperDataUri(roomId: string): Promise<string> {
-  return roomPhotoDataUri(`/rooms/${roomId}/wallpaper/media`, 'Background photo nahi mili.');
+  return roomPhotoDataUri(`/rooms/${roomId}/wallpaper/media`, 'Background photo not found.');
 }
 
 export async function roomIconDataUri(roomId: string): Promise<string> {
-  return roomPhotoDataUri(`/rooms/${roomId}/icon/media`, 'Group icon photo nahi mili.');
+  return roomPhotoDataUri(`/rooms/${roomId}/icon/media`, 'Group icon photo not found.');
 }
 
 export async function roomVoiceFileUri(roomId: string, message: RoomMessage): Promise<string> {
@@ -631,7 +631,7 @@ export async function roomVideoThumbDataUri(roomId: string, messageId: string): 
   const response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/thumb`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  if (!response.ok) throw new Error('Thumbnail nahi mila.');
+  if (!response.ok) throw new Error('Thumbnail not found.');
   const bytes = new Uint8Array(await response.arrayBuffer());
   return `data:image/jpeg;base64,${bytesToBase64(bytes)}`;
 }
@@ -690,10 +690,10 @@ export async function uploadRoomImage(
       try {
         const body = JSON.parse(xhr.responseText) as { message?: RoomMessage; error?: string };
         if (xhr.status >= 200 && xhr.status < 300 && body.message) resolve(body.message);
-        else reject(new Error(body.error || 'Photo upload nahi hui.'));
-      } catch { reject(new Error('Photo upload nahi hui.')); }
+        else reject(new Error(body.error || 'Photo could not be uploaded.'));
+      } catch { reject(new Error('Photo could not be uploaded.')); }
     };
-    xhr.onerror = () => reject(new Error('Oakawol server tak photo nahi pahunchi. Internet check karo.'));
+    xhr.onerror = () => reject(new Error('Your photo could not reach the Oakawol server. Check your internet connection.'));
     xhr.send(bytes);
   });
 }
@@ -746,10 +746,10 @@ export async function uploadRoomVideo(
       try {
         const body = JSON.parse(xhr.responseText) as { message?: RoomMessage; error?: string };
         if (xhr.status >= 200 && xhr.status < 300 && body.message) resolve(body.message);
-        else reject(new Error(body.error || 'Video upload nahi hua.'));
-      } catch { reject(new Error('Video upload nahi hua.')); }
+        else reject(new Error(body.error || 'Video could not be uploaded.'));
+      } catch { reject(new Error('Video could not be uploaded.')); }
     };
-    xhr.onerror = () => reject(new Error('Oakawol server tak video nahi pahuncha. Internet check karo.'));
+    xhr.onerror = () => reject(new Error('Your video could not reach the Oakawol server. Check your internet connection.'));
     xhr.send(bytes);
   });
 }

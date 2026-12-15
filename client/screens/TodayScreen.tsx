@@ -84,7 +84,7 @@ function StepsPremiumCard({ steps, goal, burnKcal, distanceKm, spriteId, onPress
         <View style={{ flex: 1, minWidth: 0 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Footprints color="#7A4A1D" size={17} />
-            <Text style={{ color: '#6B4423', fontSize: compact ? 10 : 11, lineHeight: 15, fontWeight: '900', letterSpacing: compact ? 0.9 : 1.4, includeFontPadding: true }}>AAJ KE STEPS</Text>
+            <Text style={{ color: '#6B4423', fontSize: compact ? 10 : 11, lineHeight: 15, fontWeight: '900', letterSpacing: compact ? 0.9 : 1.4, includeFontPadding: true }}>TODAY’S STEPS</Text>
           </View>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.12} style={{ color: '#2E1D10', fontSize: compact ? 23 : 27, lineHeight: compact ? 29 : 32, includeFontPadding: true, fontWeight: '900', letterSpacing: -0.7 }}>
             {steps === null ? 'Steps' : steps.toLocaleString()}<Text style={{ color: '#7A5A38', fontSize: compact ? 11.5 : 13, fontWeight: '800' }}> / {goal.toLocaleString()} goal</Text>
@@ -111,13 +111,13 @@ function StepsPremiumCard({ steps, goal, burnKcal, distanceKm, spriteId, onPress
         {([
           ['Burn', burnKcal === null ? '—' : Math.round(burnKcal).toLocaleString() + ' kcal', 0.88],
           ['Distance', distanceKm === null ? '—' : distanceKm.toFixed(1) + ' km', 0.98],
-          ['Bache', steps === null ? '—' : Math.max(0, goal - steps).toLocaleString() + ' steps', 1.3],
+          ['Left', steps === null ? '—' : Math.max(0, goal - steps).toLocaleString() + ' steps', 1.3],
         ] as [string, string, number][]).map(([label, value, flex]) => <View key={label} style={{ flex, minWidth: 0, borderRadius: 14, paddingHorizontal: compact ? 6 : 8, paddingVertical: 8, backgroundColor: 'rgba(255,248,230,0.72)', borderWidth: 1, borderColor: 'rgba(138,90,43,0.38)' }}>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: '#8A6A45', fontSize: 9.5, fontWeight: '900', letterSpacing: 0.8 }}>{label.toUpperCase()}</Text>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ color: '#2E1D10', fontSize: 13.5, fontWeight: '900', marginTop: 2 }}>{value}</Text>
         </View>)}
       </View>
-      {steps === null && <Text style={{ color: '#6B4423', fontSize: 12, fontWeight: '700' }}>{HEALTH_PROVIDER_NAME} connect karo. Detail ke liye tap karo.</Text>}
+      {steps === null && <Text style={{ color: '#6B4423', fontSize: 12, fontWeight: '700' }}>Connect {HEALTH_PROVIDER_NAME}. Tap for details.</Text>}
     </LinearGradient>
   </Pressable>;
 }

@@ -12,7 +12,7 @@ import {
 const job = (patch: Partial<AiJobSnapshot>): AiJobSnapshot => ({
   id: 'one',
   key: 'food-text:500 ml dudh',
-  title: 'Meal samajh raha hun',
+  title: 'Understanding your meal',
   statuses: ['Hang tight. Loading the macros.'],
   readyLabel: 'Meal macros ready hain',
   status: 'processing',

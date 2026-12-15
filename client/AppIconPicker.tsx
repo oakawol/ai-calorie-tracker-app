@@ -49,12 +49,12 @@ export default function AppIconPicker() {
     void hapticTabSelect();
     try {
       const changed = await chooseManualAppIcon(slug);
-      if (!changed) { setMessage('Naya APK ya IPA install karne ke baad icon badlega.'); return; }
+      if (!changed) { setMessage('The icon will change after you install the new APK or IPA.'); return; }
       setSelected(slug); setAuto(false);
       void hapticStrongSelection();
-      setMessage(`${label} icon lag gaya. Auto band hai. Home screen par dekho.`);
+      setMessage(`${label} icon is set. Auto is off. Check your home screen.`);
     } catch {
-      setMessage('Icon nahi badla. App dobara khol kar try karo.');
+      setMessage('The icon did not change. Reopen the app and try again.');
     }
   };
   const toggleAuto = async () => {
@@ -63,13 +63,13 @@ export default function AppIconPicker() {
     try {
       const slug = await setFestivalAppIconAuto(next);
       setAuto(next); setSelected(slug);
-      setMessage(next ? 'Auto on hai. Tyohar par icon khud badlega aur baad me purana icon wapas aayega.' : 'Auto band hai. Chuna hua icon rahega.');
-    } catch { setMessage('Auto setting save nahi hui. Dobara try karo.'); }
+      setMessage(next ? 'Auto is on. The icon will change for festivals and return to your previous icon afterwards.' : 'Auto is off. Your chosen icon will stay.');
+    } catch { setMessage('The auto setting could not be saved. Please try again.'); }
   };
   return (
     <View style={{ gap: 10 }}>
       <Text style={{ color: colors.text, fontSize: 16, lineHeight: 22, fontWeight: '900' }}>App icon</Text>
-      <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 19 }}>Tyohar ke hisaab se home screen icon badlo. Ek hi app rahega.</Text>
+      <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 19 }}>Change your home screen icon for festivals. It stays the same app.</Text>
       <Pressable accessibilityRole="switch" accessibilityLabel="Auto festival app icon" accessibilityState={{ checked: auto }} onPress={() => void toggleAuto()} style={{ alignSelf: 'flex-start', borderWidth: 1, borderColor: auto ? colors.coral : colors.line, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 }}>
         <Text style={{ color: auto ? colors.coral : colors.muted, fontSize: 13, lineHeight: 18, fontWeight: '900' }}>{auto ? 'Auto festival icon ON' : 'Auto festival icon OFF'}</Text>
       </Pressable>

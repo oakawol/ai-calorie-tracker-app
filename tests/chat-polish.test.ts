@@ -23,8 +23,8 @@ describe('Instagram DM chat polish', () => {
     expect(roomChat).toContain('Active now');
     expect(roomChat).toContain('seen today ${time}');
     expect(roomChat).toContain('lastSeenLabel(other?.lastSeenAt, compactChat)');
-    expect(roomChat).toContain('Chat background badlo');
-    expect(roomChat).toContain('Messages search karo');
+    expect(roomChat).toContain('Chat background');
+    expect(roomChat).toContain('Search messages');
     expect(roomChat).toContain('Music party');
   });
 
@@ -47,7 +47,7 @@ describe('Instagram DM chat polish', () => {
 
   it('uses Instagram composer order', () => {
     const camera = roomChat.indexOf('accessibilityLabel="Camera"');
-    const input = roomChat.indexOf('placeholder="Message..."');
+    const input = roomChat.indexOf('placeholder="Message"');
     const mic = roomChat.indexOf('accessibilityLabel="Record voice note"');
     const gallery = roomChat.indexOf('accessibilityLabel="Gallery"');
     const sticker = roomChat.indexOf('accessibilityLabel="Stickers and emoji"');

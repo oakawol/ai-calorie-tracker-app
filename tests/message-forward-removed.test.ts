@@ -12,7 +12,7 @@ describe('message forward option', () => {
   });
 
   it('keeps other message actions', () => {
-    expect(roomChat).toContain('Reply karo');
-    expect(roomChat).toContain('Message pin karo');
+    expect(roomChat).toContain('Reply');
+    expect(roomChat).toContain('Pin message');
   });
 });

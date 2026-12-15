@@ -20,13 +20,13 @@ describe('chat camera', () => {
     expect(camera).toContain('pinchStartDistanceRef');
     expect(camera).toContain('showFocus');
     expect(camera).toContain('exposureResponder');
-    expect(camera).toContain('Gallery kholo');
-    expect(camera).toContain('Camera flip karo');
+    expect(camera).toContain('Open gallery');
+    expect(camera).toContain('Flip camera');
   });
 
   it('previews media with caption retake and send', () => {
     expect(camera).toContain('CapturedVideo');
-    expect(camera).toContain('Caption likho');
+    expect(camera).toContain('Caption');
     expect(camera).toContain('Retake');
     expect(camera).toContain('Send media');
     expect(camera).toContain("takePictureAsync({ quality: 1 })");

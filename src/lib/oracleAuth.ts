@@ -40,8 +40,8 @@ async function call(path: string, init: RequestInit = {}, auth = false, timeoutM
   try { response = await fetch(`${CALORIE_API_URL}${path}`, { ...init, headers, signal: controller.signal }); }
   catch {
     if (init.signal?.aborted) throw new Error('AI processing cancelled.');
-    if (controller.signal.aborted) throw new Error('AI jawab dene me zyada time le raha hai. Phir se bhejo dabao. Tumhara message dobara nahi banega.');
-    throw new Error('Oakawol server tak message nahi pahuncha. Internet check karke Phir se bhejo dabao.');
+    if (controller.signal.aborted) throw new Error('AI is taking too long to reply. Tap Send again. Your message will not be duplicated.');
+    throw new Error('Your message could not reach the Oakawol server. Check your internet and tap Send again.');
   } finally { clearTimeout(timer); init.signal?.removeEventListener('abort', abortFromCaller); }
   let body: Record<string, unknown> = {};
   try { body = await response.json() as Record<string, unknown>; } catch { /* empty */ }
@@ -243,7 +243,7 @@ export async function oracleChatConversations(): Promise<{ conversations: ChatCo
 export async function oracleCreateChatConversation(): Promise<ChatConversation> {
   const body = await call('/chat/conversations', { method: 'POST', body: '{}' }, true);
   const conversation = body.conversation as ChatConversation | undefined;
-  if (!conversation?.id) throw new Error('Nayi baat shuru nahi ho pa rahi. Thodi der baad try karo.');
+  if (!conversation?.id) throw new Error('A new chat could not be started. Please try again shortly.');
   return conversation;
 }
 export async function oracleChatConversationMessages(id: string): Promise<{ conversation: ChatConversation | null; messages: ChatMessage[]; smartAvailable: boolean }> {
@@ -260,7 +260,7 @@ export async function oracleRenameChatConversation(id: string, title: string): P
     body: JSON.stringify({ title }),
   }, true);
   const conversation = body.conversation as ChatConversation | undefined;
-  if (!conversation?.id) throw new Error('Naam badla nahi ja pa raha. Thodi der baad try karo.');
+  if (!conversation?.id) throw new Error('The name could not be changed. Please try again shortly.');
   return conversation;
 }
 export async function oracleDeleteChatConversation(id: string): Promise<void> {
@@ -282,7 +282,7 @@ export async function oracleSendChat(
     body: JSON.stringify(payload),
     signal: options.signal,
   }, true, 90000);
-  if (typeof body.reply !== 'string' || !body.reply.trim()) throw new Error('AI se khaali jawab aaya. Phir se bhejo dabao. Tumhara message dobara nahi banega.');
+  if (typeof body.reply !== 'string' || !body.reply.trim()) throw new Error('AI sent an empty reply. Tap Send again. Your message will not be duplicated.');
   const conversation = (body.conversation as ChatConversation | undefined) ?? null;
   const modeUsed = body.modeUsed === 'fast' || body.modeUsed === 'smart' || body.modeUsed === 'photo'
     ? body.modeUsed
@@ -306,7 +306,7 @@ export async function oracleTranscribeChatAudio(mimeType: string, audioBase64: s
     signal,
   }, true, 90000);
   if (typeof body.transcript !== 'string' || !body.transcript.trim()) {
-    throw new Error('Kuch suna nahi gaya. Phir se bolo.');
+    throw new Error('Nothing was heard. Please speak again.');
   }
   return body.transcript;
 }

@@ -154,12 +154,12 @@ function ensureAndroidTaskDefined(): Promise<boolean> {
 
 async function registerAndroidTask(): Promise<void> {
   if (!await ensureAndroidTaskDefined()) {
-    throw new Error('Is build me background task module nahi hai. Naya APK/IPA lagega, tab tak steps app khulne par check honge.');
+    throw new Error('This build does not include the background task module. A new APK or IPA is needed. Until then, steps are checked when the app opens.');
   }
   const BackgroundTask = await import('expo-background-task');
   const status = await BackgroundTask.getStatusAsync();
   if (status !== BackgroundTask.BackgroundTaskStatus.Available) {
-    throw new Error('Is phone par background task available nahi hai. Steps app khulne par check honge.');
+    throw new Error('Background tasks are not available on this phone. Steps are checked when the app opens.');
   }
   await ensureNotificationChannels();
   // Re-registering replaces the previous periodic work, so calling this
@@ -242,13 +242,13 @@ if (Platform.OS === 'ios') void ensureIosSubscription();
 /**
  * Enables closed-app step notifications from an explicit Settings tap:
  * notification permission, health connection, then the platform
- * background mechanism. Throws a user-readable Hinglish message when a
+ * background mechanism. Throws a user-readable English message when a
  * step cannot complete.
  */
 export async function enableBackgroundSteps(goal: number, accountId?: string): Promise<string> {
   if (Platform.OS === 'web') throw new Error('Background Steps works in the iOS and Android app.');
   if (!await requestNotificationPermission()) {
-    throw new Error('Notification permission nahi mili. Phone Settings me Oakawol ke notifications allow karo, fir dobara try karo.');
+    throw new Error('Notification permission was not granted. Allow Oakawol notifications in phone Settings, then try again.');
   }
   const health = await getHealthStatus(accountId);
   if (!health.enabled) {

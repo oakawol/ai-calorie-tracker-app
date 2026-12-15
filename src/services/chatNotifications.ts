@@ -150,15 +150,15 @@ export async function notifyChatMessage(roomName: string, message: RoomMessage, 
   try {
     const module = await notifications();
     if (!await permissionGranted(module, false)) return;
-    const preview = message.kind === 'image' ? '📷 Photo bheji hai'
-      : message.kind === 'voice' ? '🎤 Voice note aaya hai'
-      : message.kind === 'document' ? `📄 ${message.fileName || 'Document'} bheja hai`
-      : message.kind === 'video' ? '🎬 Video bheja hai'
+    const preview = message.kind === 'image' ? '📷 Photo sent'
+      : message.kind === 'voice' ? '🎤 Voice note received'
+      : message.kind === 'document' ? `📄 ${message.fileName || 'Document'} sent`
+      : message.kind === 'video' ? '🎬 Video sent'
       : message.text.slice(0, 120);
     const mentioned = !!me && (message.mentions ?? []).includes(me);
     await module.scheduleNotificationAsync({
       content: {
-        title: mentioned ? `💬 ${roomName} me tumhe mention kiya` : `💬 ${roomName}`,
+        title: mentioned ? `💬 You were mentioned in ${roomName}` : `💬 ${roomName}`,
         body: `${message.senderName}: ${preview}`,
         sound: 'default',
         data: { url: '/chat', roomId: message.roomId }, categoryIdentifier: 'oakawol-chat',
@@ -198,10 +198,10 @@ export async function notifyMusicInvite(roomId: string, invite: RoomMusicInvite,
 }
 
 const STEP_COPY: Record<string, { title: string; body: string }> = {
-  'pct-25': { title: '🌱 Chhoti shuruaat, badi baat', body: 'Aaj ke steps ka 25% ho gaya. Sprite khush hai, chalte raho.' },
-  'pct-50': { title: '🌿 Aadha raasta ho gaya', body: 'Steps goal ka 50% pura. Ek glass paani bhi pi lo.' },
-  'pct-75': { title: '🌻 Bas thoda sa aur', body: 'Steps goal ka 75% ho gaya. Finish line dikh rahi hai.' },
-  'pct-100': { title: '🏆 Steps goal pura', body: 'Aaj ka steps goal complete. Sprite naach raha hai, tum bhi thoda muskura lo.' },
+  'pct-25': { title: '🌱 Small start, big win', body: 'You have reached 25% of your steps goal for today. Your sprite is happy. Keep going.' },
+  'pct-50': { title: '🌿 Halfway there', body: 'You have reached 50% of your steps goal. Have a glass of water too.' },
+  'pct-75': { title: '🌻 Just a little more', body: 'You have reached 75% of your steps goal. The finish line is in sight.' },
+  'pct-100': { title: '🏆 Steps goal complete', body: 'Your steps goal for today is complete. Your sprite is dancing. Smile, you earned it.' },
 };
 
 // Foreground sync, the Android task and the iOS HealthKit wake can all
@@ -232,8 +232,8 @@ export function checkStepMilestones(steps: number | null, goal: number, accountI
       const module = await notifications();
       if (!await permissionGranted(module, false)) return null;
       const copy = STEP_COPY[highest] ?? {
-        title: '👣 Kadam badhte ja rahe hain',
-        body: `${steps.toLocaleString()} steps ho gaye aaj. Bahut badhiya, aise hi chalte raho.`,
+        title: '👣 Your steps keep adding up',
+        body: `${steps.toLocaleString()} steps today. Great work. Keep going.`,
       };
       await module.scheduleNotificationAsync({
         identifier: `oakawol-steps-${accountId || 'guest'}-${day}-${highest}`,

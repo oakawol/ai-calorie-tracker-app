@@ -25,7 +25,7 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
       ],
       { compress: 0.82, format: SaveFormat.JPEG, base64: true },
     );
-    if (!cropped.base64) throw new Error('Photo prepare nahi hui. Dusri photo try karo.');
+    if (!cropped.base64) throw new Error('That photo could not be prepared. Try another photo.');
     if (n.user) {
       const updatedAt = await oracleUploadProfilePhoto(cropped.base64);
       await n.updateProfile({ profilePhotoUpdatedAt: updatedAt, profilePhotoDataUri: undefined });
@@ -35,7 +35,7 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
         profilePhotoUpdatedAt: undefined,
         profilePhotoDataUri: `data:image/jpeg;base64,${cropped.base64}`,
       });
-      setMessage('Profile photo saved on this device. Sign in karne par account me sync ho jayegi.');
+      setMessage('Profile photo saved on this device. It will sync to your account when you sign in.');
     }
     void hapticStrongSelection();
   };
@@ -48,7 +48,7 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
       const permission = source === 'camera'
         ? await ImagePicker.requestCameraPermissionsAsync()
         : await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) throw new Error(source === 'camera' ? 'Camera permission off hai.' : 'Photo permission off hai.');
+      if (!permission.granted) throw new Error(source === 'camera' ? 'Camera permission is off.' : 'Photo permission is off.');
       const options: ImagePicker.ImagePickerOptions = {
         mediaTypes: ['images'],
         allowsEditing: true,
@@ -60,7 +60,7 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
         : await ImagePicker.launchImageLibraryAsync(options);
       if (!result.canceled && result.assets[0]) await saveAsset(result.assets[0]);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Profile photo save nahi hui.');
+      setMessage(error instanceof Error ? error.message : 'Your profile photo could not be saved.');
     } finally {
       setBusy(false);
     }
@@ -76,7 +76,7 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
       setMessage('Profile photo removed.');
       void hapticStrongSelection();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Profile photo remove nahi hui.');
+      setMessage(error instanceof Error ? error.message : 'Your profile photo could not be removed.');
     } finally {
       setBusy(false);
     }
@@ -106,8 +106,8 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
         />
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <Text style={s.label}>Your profile photo</Text>
-          <Text style={s.sub}>{hasPhoto ? 'Ye photo header, Social aur chat me dikhegi.' : 'Apni photo lagao. Nahi lagayi to naam ke initials dikhenge.'}</Text>
-          <Text style={[s.sub, { fontSize: 11 }]}>{n.user ? 'Private account storage. Chat members ko profile photo dikh sakti hai.' : 'Guest photo is device par rahegi.'}</Text>
+          <Text style={s.sub}>{hasPhoto ? 'This photo will show in the header, Social and chat.' : 'Add your photo. Without one, your name initials will show.'}</Text>
+          <Text style={[s.sub, { fontSize: 11 }]}>{n.user ? 'Private account storage. Chat members can see your profile photo.' : 'Your guest photo stays on this device.'}</Text>
         </View>
       </View>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 9 }}>

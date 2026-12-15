@@ -37,11 +37,11 @@ import { aiJobKey } from '../../shared/aiProcessing';
 import { Button, C, Card, s } from '../ui';
 
 const SUGGESTIONS = [
-  '250 ml water add karo',
-  'Aaj protein pura karne ke liye kya khaun?',
-  'Mera aaj ka din kaisa ja raha hai?',
-  'Kal ke liye simple plan banao',
-  'Weight goal ke liye kya sudharun?',
+  'Add 250 ml water',
+  'What should I eat to hit my protein goal today?',
+  'How is my day going so far?',
+  'Make a simple plan for tomorrow',
+  'What should I improve to reach my weight goal?',
 ];
 
 function newClientId(): string {
@@ -154,7 +154,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       const result = await oracleChatConversationMessages(id);
       setMessages(mergeChatMessages(result.messages, localMessagesRef.current.get(id) ?? []));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Chat khul nahi payi.');
+      setError(e instanceof Error ? e.message : 'That chat could not be opened.');
     } finally { setLoading(false); }
   }, []);
 
@@ -174,7 +174,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
           if (!active) return;
           if (list.length && !activeId) await openConversation(list[0]!.id);
         })
-        .catch(e => { if (active) setError(e instanceof Error ? e.message : 'Chats load nahi hui.'); })
+        .catch(e => { if (active) setError(e instanceof Error ? e.message : 'Chats could not be loaded.'); })
         .finally(() => { if (active) setLoading(false); });
     }
     return () => { active = false; };
@@ -208,7 +208,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       setPhoto(null);
       setDraft('');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Nayi chat nahi bani.');
+      setError(e instanceof Error ? e.message : 'A new chat could not be created.');
     }
   }
 
@@ -254,14 +254,14 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       try {
         const entry = await n.addWater(action.amountMl, today);
         const totalMl = beforeTotal + action.amountMl;
-        const reply = assistantMessage(`Ho gaya bhai. ${action.amountMl.toLocaleString()} ml water add kar diya. Aaj ka total ab ${totalMl.toLocaleString()} ml hai. Isme khane ka water bhi included hai.`);
+        const reply = assistantMessage(`Done. Added ${action.amountMl.toLocaleString()} ml of water. Your total for today is now ${totalMl.toLocaleString()} ml, including water from food.`);
         setActionCards(current => ({
           ...current,
           [reply.id]: { kind: 'water', status: 'done', amountMl: action.amountMl, totalMl, waterLogId: entry.id, date: today },
         }));
         appendLocalMessages([reply], key);
       } catch {
-        appendLocalMessages([assistantMessage('Water add nahi ho paya bhai, isliye kuch add nahi kiya. Thodi der baad phir se likho: 250 ml water add karo.')], key);
+        appendLocalMessages([assistantMessage('Water could not be added, so nothing was saved. Please try again in a little while, for example: add 250 ml water.')], key);
       }
       return;
     }
@@ -269,18 +269,18 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       try {
         const found = searchIndianFoods(action.query, getBundledIndianFoods(), n.logs, 5)[0];
         if (!found) {
-          appendLocalMessages([assistantMessage(`"${action.query}" khane ki list me nahi mila bhai, isliye kuch add nahi kiya. Naam thoda saaf likho ya Log screen se search karke add karo. Main andaze se number nahi banaunga.`)], key);
+          appendLocalMessages([assistantMessage(`"${action.query}" was not found in the food list, so nothing was added. Try a clearer name, or search for it on the Log screen. I will not make up nutrition numbers.`)], key);
           return;
         }
         const food = scaleChatFood(found, action.quantity, action.grams);
-        const reply = assistantMessage(`Ye wala add karun bhai? Neeche exact nutrition check kar lo. Confirm dabane par hi ${MEAL_LABELS[action.meal]} me diary me jayega.`);
+        const reply = assistantMessage(`Add this one? Check the exact nutrition below. It will go into your diary under ${MEAL_LABELS[action.meal]} only after you tap Confirm.`);
         setActionCards(current => ({
           ...current,
           [reply.id]: { kind: 'food', status: 'pending', food, meal: action.meal },
         }));
         appendLocalMessages([reply], key);
       } catch {
-        appendLocalMessages([assistantMessage('Khana search nahi ho paya bhai, isliye kuch add nahi kiya. Thodi der baad phir se try karo.')], key);
+        appendLocalMessages([assistantMessage('Food search did not work, so nothing was added. Please try again in a little while.')], key);
       }
       return;
     }
@@ -288,28 +288,28 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       const previousWeightKg = n.weights.find(log => log.date === today)?.weight;
       try {
         await n.addWeight(action.weightKg, today);
-        const reply = assistantMessage(`Ho gaya bhai. Aaj ka weight ${trimNumber(action.weightKg)} kg log kar diya.`);
+        const reply = assistantMessage(`Done. Logged today's weight as ${trimNumber(action.weightKg)} kg.`);
         setActionCards(current => ({
           ...current,
           [reply.id]: { kind: 'weight', status: 'done', weightKg: action.weightKg, previousWeightKg, date: today },
         }));
         appendLocalMessages([reply], key);
       } catch {
-        appendLocalMessages([assistantMessage('Weight log nahi ho paya bhai, isliye kuch change nahi kiya. Thodi der baad phir se try karo.')], key);
+        appendLocalMessages([assistantMessage('Weight could not be logged, so nothing was changed. Please try again in a little while.')], key);
       }
       return;
     }
     const previousStepsGoal = n.profile.dailyStepsGoal;
     try {
       await n.updateProfile({ dailyStepsGoal: action.stepsGoal });
-      const reply = assistantMessage(`Ho gaya bhai. Daily steps goal ${action.stepsGoal.toLocaleString()} steps set kar diya.`);
+      const reply = assistantMessage(`Done. Set your daily steps goal to ${action.stepsGoal.toLocaleString()} steps.`);
       setActionCards(current => ({
         ...current,
         [reply.id]: { kind: 'steps', status: 'done', stepsGoal: action.stepsGoal, previousStepsGoal },
       }));
       appendLocalMessages([reply], key);
     } catch {
-      appendLocalMessages([assistantMessage('Steps goal set nahi ho paya bhai, isliye kuch change nahi kiya. Thodi der baad phir se try karo.')], key);
+      appendLocalMessages([assistantMessage('Your steps goal could not be set, so nothing was changed. Please try again in a little while.')], key);
     }
   }
 
@@ -331,7 +331,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       const key = await ensureActionConversationKey(startKey);
       await handleChatAction(action, key);
     } catch {
-      appendLocalMessages([assistantMessage('Ye action ho nahi paya bhai, isliye kuch add ya change nahi kiya. Thodi der baad phir se try karo.')], activeId ?? startKey);
+      appendLocalMessages([assistantMessage('That action could not be completed, so nothing was added or changed. Please try again in a little while.')], activeId ?? startKey);
     } finally {
       sendingRef.current = false;
       setBusy(false);
@@ -349,10 +349,10 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       const calories = Math.round(todayTotal.calories + log.macros.calories);
       const protein = trimNumber(todayTotal.protein + log.macros.protein);
       setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'done', foodLogId: log.id } }));
-      appendLocalMessages([assistantMessage(`Ho gaya bhai. ${card.food.name} ${MEAL_LABELS[card.meal]} me add kar diya. Isme ${Math.round(log.macros.calories)} kcal aur protein ${trimNumber(log.macros.protein)} g hai. Aaj ka total ab ${calories.toLocaleString()} kcal aur protein ${protein} g hai.`)], activeId ?? 'local-new');
+      appendLocalMessages([assistantMessage(`Done. Added ${card.food.name} to ${MEAL_LABELS[card.meal]}. It has ${Math.round(log.macros.calories)} kcal and ${trimNumber(log.macros.protein)} g of protein. Your total for today is now ${calories.toLocaleString()} kcal and ${protein} g of protein.`)], activeId ?? 'local-new');
     } catch {
       setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'error' } }));
-      appendLocalMessages([assistantMessage(`${card.food.name} add nahi ho paya bhai, isliye diary me kuch nahi gaya. Card par Confirm phir se dabakar try karo.`)], activeId ?? 'local-new');
+      appendLocalMessages([assistantMessage(`${card.food.name} could not be added, so nothing went into your diary. Tap Confirm on the card to try again.`)], activeId ?? 'local-new');
     } finally {
       actionBusyRef.current.delete(messageId);
       scrollToEnd();
@@ -362,7 +362,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   function cancelFoodAction(messageId: string, card: Extract<ActionCardState, { kind: 'food' }>) {
     if (actionBusyRef.current.has(messageId)) return;
     setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'cancelled' } }));
-    appendLocalMessages([assistantMessage(`Theek hai bhai, ${card.food.name} add nahi kiya.`)], activeId ?? 'local-new');
+    appendLocalMessages([assistantMessage(`Okay, ${card.food.name} was not added.`)], activeId ?? 'local-new');
   }
 
   async function undoAction(messageId: string, card: ActionCardState) {
@@ -374,28 +374,28 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       if (card.kind === 'water') {
         const totalMl = Math.max(0, waterTotalMlForDay(n.waterLogs, n.logs, card.date) - card.amountMl);
         await n.deleteWater(card.waterLogId);
-        replyText = `Undo ho gaya bhai. ${card.amountMl.toLocaleString()} ml water hata diya. Aaj ka total ab ${totalMl.toLocaleString()} ml hai. Isme khane ka water bhi included hai.`;
+        replyText = `Undone. Removed ${card.amountMl.toLocaleString()} ml of water. Your total for today is now ${totalMl.toLocaleString()} ml, including water from food.`;
       } else if (card.kind === 'food') {
         if (!card.foodLogId) throw new Error('missing food log');
         await n.deleteFood(card.foodLogId);
-        replyText = `Undo ho gaya bhai. ${card.food.name} diary se hata diya.`;
+        replyText = `Undone. Removed ${card.food.name} from your diary.`;
       } else if (card.kind === 'weight') {
         if (card.previousWeightKg !== undefined) await n.addWeight(card.previousWeightKg, card.date);
         else await n.deleteWeight(card.date);
         replyText = card.previousWeightKg !== undefined
-          ? `Undo ho gaya bhai. Aaj ka weight wapas ${trimNumber(card.previousWeightKg)} kg kar diya.`
-          : 'Undo ho gaya bhai. Aaj ka weight log hata diya.';
+          ? `Undone. Restored today's weight to ${trimNumber(card.previousWeightKg)} kg.`
+          : 'Undone. Removed the weight log for today.';
       } else {
         await n.updateProfile({ dailyStepsGoal: card.previousStepsGoal });
         replyText = card.previousStepsGoal !== undefined
-          ? `Undo ho gaya bhai. Daily steps goal wapas ${card.previousStepsGoal.toLocaleString()} steps kar diya.`
-          : 'Undo ho gaya bhai. Steps goal wala change hata diya.';
+          ? `Undone. Restored your daily steps goal to ${card.previousStepsGoal.toLocaleString()} steps.`
+          : 'Undone. Removed the steps goal change.';
       }
       setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'undone' } as ActionCardState }));
       appendLocalMessages([assistantMessage(replyText)], activeId ?? 'local-new');
     } catch {
       setActionCards(current => ({ ...current, [messageId]: card }));
-      appendLocalMessages([assistantMessage('Undo nahi ho paya bhai, isliye kuch change nahi kiya. Card par Undo phir se dabakar try karo.')], activeId ?? 'local-new');
+      appendLocalMessages([assistantMessage('Undo did not work, so nothing was changed. Tap Undo on the card to try again.')], activeId ?? 'local-new');
     } finally {
       actionBusyRef.current.delete(messageId);
       scrollToEnd();
@@ -421,11 +421,11 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
     setBusy(true);
     setError('');
     setDraft('');
-    const pending = retry ?? { clientMessageId: newClientId(), content: message || 'Is photo me kya hai? Khana kaisa hai batao.' };
+    const pending = retry ?? { clientMessageId: newClientId(), content: message || 'What is in this photo? How does this food look?' };
     setFailedSend(null);
     const optimistic: ChatMessage = {
       id: `local-${pending.clientMessageId}`, clientMessageId: pending.clientMessageId,
-      role: 'user', content: photo ? `${pending.content} [Photo bheji]` : pending.content, createdAt: Date.now(),
+      role: 'user', content: photo ? `${pending.content} [Photo attached]` : pending.content, createdAt: Date.now(),
     };
     if (!retry) setMessages(current => mergeChatMessages(current, [optimistic]));
     scrollToEnd();
@@ -440,18 +440,18 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
     };
     aiProcessing.startAiJob({
       key: aiJobKey('ai-chat', pending.clientMessageId),
-      title: attachedPhoto ? 'Photo samajh raha hun' : 'AI jawab soch raha hai',
+      title: attachedPhoto ? 'Looking at your photo' : 'AI is thinking of a reply',
       detail: pending.content,
       statuses: attachedPhoto ? [
-        'Hang tight. Photo ke macros dekh raha hun.',
-        'Plate aur portion samajh raha hun.',
-        'Bas thoda sa aur. Jawab la raha hun.',
+        'Hang tight. Checking the macros in your photo.',
+        'Looking at the plate and portion size.',
+        'Almost there. Bringing your reply.',
       ] : [
-        'Hang tight. Tumhara jawab bana raha hun.',
-        'Diary aur goal dekh kar soch raha hun.',
-        'Bas thoda sa aur. Jawab la raha hun.',
+        'Hang tight. Writing your reply.',
+        'Checking your diary and goals.',
+        'Almost there. Bringing your reply.',
       ],
-      readyLabel: 'AI jawab ready hai',
+      readyLabel: 'Your AI reply is ready',
       showAfterMs: attachedPhoto ? 1800 : 3200,
       resultRoute: '/ai-chat',
       task: signal => oracleSendChat(pending.content, chatContext, conversationId ?? 'new', pending.clientMessageId, {
@@ -473,7 +473,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         }
         if (typeof result.smartAvailable === 'boolean') setSmartAvailable(result.smartAvailable);
         if (chatMode === 'smart' && result.smartAvailable === false) {
-          setVoiceNote('Smart mode abhi on nahi hai, Fast mode se jawab diya hai 🐣');
+          setVoiceNote('Smart mode is not on yet, so Fast mode answered instead 🐣');
         }
         const incoming = result.messages.length ? result.messages : [
           { ...optimistic, id: `server-${pending.clientMessageId}` },
@@ -486,12 +486,12 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         void refreshConversations().catch(() => undefined);
       },
       onError: sendError => {
-        setError(sendError.message || 'AI Chat jawab nahi de paya. Phir se bhejo dabao.');
+        setError(sendError.message || 'AI Chat could not reply. Tap Send again.');
         setFailedSend(pending);
         finishSend();
       },
       onCancel: () => {
-        setError('AI jawab cancel kar diya. Phir se bhejo dabao.');
+        setError('The AI reply was cancelled. Tap Send again.');
         setFailedSend(pending);
         finishSend();
       },
@@ -503,17 +503,17 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       const permission = fromCamera
         ? await ImagePicker.requestCameraPermissionsAsync()
         : await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) { setError('Photo permission nahi mili.'); return; }
+      if (!permission.granted) { setError('Photo permission was not granted.'); return; }
       const picked = fromCamera
         ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.7, base64: true })
         : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.7, base64: true });
       const asset = picked.canceled ? null : picked.assets[0];
       if (!asset?.base64 || !asset.uri) return;
-      if ((asset.fileSize ?? 0) > 4 * 1024 * 1024) { setError('Photo 4 MB se chhoti rakho.'); return; }
+      if ((asset.fileSize ?? 0) > 4 * 1024 * 1024) { setError('Please keep the photo under 4 MB.'); return; }
       const mimeType = asset.mimeType && ['image/jpeg', 'image/png', 'image/webp'].includes(asset.mimeType) ? asset.mimeType : 'image/jpeg';
       setPhoto({ uri: asset.uri, base64: asset.base64, mimeType });
     } catch {
-      setError('Photo lag nahi payi 🐣 Dobara try karo.');
+      setError('That photo could not be attached 🐣 Please try again.');
     }
   }
 
@@ -523,15 +523,15 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         setRecording(false);
         try { if (recorder.isRecording) await recorder.stop(); } catch { /* ignore */ }
         await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
-        if (!recorder.uri) { setError('Awaaz record nahi hui 🐣'); return; }
+        if (!recorder.uri) { setError('No audio was recorded 🐣'); return; }
         const recordedUri = recorder.uri;
         setBusy(true);
         aiProcessing.startAiJob({
           key: aiJobKey('ai-chat-dictation', recordedUri),
-          title: 'Awaaz likh raha hun',
-          detail: 'Recording ko words me badal raha hun.',
-          statuses: ['Hang tight. Tumhari baat sun raha hun.', 'Words saaf karke likh raha hun.', 'Bas thoda sa aur.'],
-          readyLabel: 'Dictation ready hai',
+          title: 'Writing down your voice',
+          detail: 'Turning your recording into words.',
+          statuses: ['Hang tight. Listening to you.', 'Writing your words clearly.', 'Almost there.'],
+          readyLabel: 'Your dictation is ready',
           showAfterMs: 2200,
           resultRoute: '/ai-chat',
           task: async signal => {
@@ -543,26 +543,26 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
             setBusy(false);
           },
           onError: () => {
-            setError('Dictation nahi chala 🐣 Type karke bhejo.');
+            setError('Dictation did not work 🐣 Please type your message instead.');
             setBusy(false);
           },
           onCancel: () => {
-            setError('Dictation cancel kar diya.');
+            setError('Dictation was cancelled.');
             setBusy(false);
           },
         });
         return;
       }
       const permission = await AudioModule.requestRecordingPermissionsAsync();
-      if (!permission.granted) { setError('Microphone permission nahi mili.'); return; }
+      if (!permission.granted) { setError('Microphone permission was not granted.'); return; }
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await recorder.prepareToRecordAsync();
       recorder.recordForDuration(60);
       setRecording(true);
-      setVoiceNote('Bol rahe ho… mic dobara dabao, likh dunga 🎤');
+      setVoiceNote('Recording… tap the mic again and I will write it down 🎤');
     } catch {
       setRecording(false);
-      setError('Dictation nahi chala 🐣 Type karke bhejo.');
+      setError('Dictation did not work 🐣 Please type your message instead.');
     } finally {
       setBusy(false);
     }
@@ -575,13 +575,13 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       const speech = await import('expo-speech').catch(() => null);
       const last = [...messages].reverse().find(item => item.role === 'assistant');
       if (!speech || typeof speech.speak !== 'function') {
-        setVoiceNote('Voice conversation ke liye naya app build lagega 🐣 Abhi mic se bol kar likh sakte ho.');
+        setVoiceNote('Voice conversation needs a new app build 🐣 For now, you can speak with the mic to type.');
         return;
       }
-      if (!last) { setVoiceNote('Pehle kuch poochho, phir awaaz me suna dunga 🐣'); return; }
-      speech.speak(last.content.replace(/\*\*/g, ''), { language: 'hi-IN', rate: 0.98 });
+      if (!last) { setVoiceNote('Ask something first, then I will read the reply aloud 🐣'); return; }
+      speech.speak(last.content.replace(/\*\*/g, ''), { language: 'en-IN', rate: 0.98 });
     } catch {
-      setVoiceNote('Awaaz nahi chali 🐣');
+      setVoiceNote('Voice playback did not work 🐣');
     }
   }
 
@@ -605,7 +605,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         {card.kind === 'water' && (
           <>
             <Text style={{ color: C.text, fontSize: 14, fontWeight: '900' }}>💧 {card.amountMl.toLocaleString()} ml water</Text>
-            <Text style={{ color: C.muted, fontSize: 12 }}>Aaj ka total {card.totalMl.toLocaleString()} ml. Khane ka water included hai.</Text>
+            <Text style={{ color: C.muted, fontSize: 12 }}>Total today is {card.totalMl.toLocaleString()} ml. Water from food is included.</Text>
           </>
         )}
         {card.kind === 'food' && (
@@ -620,7 +620,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
                 <Pressable accessibilityLabel={`Confirm add ${card.food.name}`} disabled={busyCard} onPress={() => void confirmFoodAction(messageId, card)}
                   style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.coral, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 10, opacity: busyCard ? 0.55 : 1 }}>
                   <Check size={15} color={C.onAccent} />
-                  <Text style={{ color: C.onAccent, fontSize: 13, fontWeight: '900' }}>Confirm add karo</Text>
+                  <Text style={{ color: C.onAccent, fontSize: 13, fontWeight: '900' }}>Confirm add</Text>
                 </Pressable>
                 <Pressable accessibilityLabel={`Cancel add ${card.food.name}`} disabled={busyCard} onPress={() => cancelFoodAction(messageId, card)}
                   style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 10, opacity: busyCard ? 0.55 : 1 }}>
@@ -628,29 +628,29 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
                 </Pressable>
               </View>
             )}
-            {card.status === 'cancelled' && <Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}>Cancel kar diya. Diary me kuch nahi gaya.</Text>}
-            {card.status === 'error' && <Text style={{ color: C.danger, fontSize: 12, fontWeight: '700' }}>Add nahi ho paya. Confirm phir se dabao.</Text>}
+            {card.status === 'cancelled' && <Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}>Cancelled. Nothing went into your diary.</Text>}
+            {card.status === 'error' && <Text style={{ color: C.danger, fontSize: 12, fontWeight: '700' }}>Could not add it. Tap Confirm to try again.</Text>}
           </>
         )}
         {card.kind === 'weight' && (
           <>
             <Text style={{ color: C.text, fontSize: 14, fontWeight: '900' }}>⚖️ Weight {trimNumber(card.weightKg)} kg</Text>
-            <Text style={{ color: C.muted, fontSize: 12 }}>Aaj ke liye log ho gaya hai.</Text>
+            <Text style={{ color: C.muted, fontSize: 12 }}>Logged for today.</Text>
           </>
         )}
         {card.kind === 'steps' && (
           <>
             <Text style={{ color: C.text, fontSize: 14, fontWeight: '900' }}>👣 Steps goal {card.stepsGoal.toLocaleString()}</Text>
-            <Text style={{ color: C.muted, fontSize: 12 }}>Daily steps goal set ho gaya hai.</Text>
+            <Text style={{ color: C.muted, fontSize: 12 }}>Your daily steps goal is set.</Text>
           </>
         )}
         {busyCard && (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <ActivityIndicator color={C.coral} size="small" />
-            <Text style={{ color: C.muted, fontSize: 12 }}>Save kar raha hun…</Text>
+            <Text style={{ color: C.muted, fontSize: 12 }}>Saving…</Text>
           </View>
         )}
-        {card.status === 'undone' && <Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}>Undo ho gaya hai.</Text>}
+        {card.status === 'undone' && <Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}>Undone.</Text>}
         {undoButton}
       </View>
     );
@@ -669,7 +669,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         </Pressable>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ color: C.text, fontSize: 17, fontWeight: '900' }}>{activeConversation?.title ?? 'AI Chat'}</Text>
-          <Text style={{ color: C.muted, fontSize: 11 }}>Tumhara cozy coach ✨</Text>
+          <Text style={{ color: C.muted, fontSize: 11 }}>Your cozy coach ✨</Text>
         </View>
         <Pressable accessibilityLabel="New chat" onPress={() => void newChat()} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: C.coral, borderRadius: 999, paddingHorizontal: compactChat ? 10 : 13, paddingVertical: 9, flexShrink: 0 }}>
           <Plus size={16} color={C.onAccent} />
@@ -693,7 +693,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
           );
         })}
         {mode === 'smart' && smartAvailable === false && (
-          <Text style={{ color: C.muted, fontSize: 11, alignSelf: 'center', flex: 1 }}>Smart abhi on nahi, Fast chalega</Text>
+          <Text style={{ color: C.muted, fontSize: 11, alignSelf: 'center', flex: 1 }}>Smart is not on yet, so Fast will be used</Text>
         )}
       </View>
 
@@ -711,8 +711,8 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
           <Card>
             <View style={{ alignItems: 'center', gap: 12, paddingVertical: 8 }}>
               <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={76} pose="standing" />
-              <Text style={[s.label, { textAlign: 'center' }]}>Pehle sign in karo bhai</Text>
-              <Text style={[s.sub, { textAlign: 'center' }]}>AI Chat tumhari private diary ka summary use karta hai, isliye Oakawol email account se sign in zaroori hai.</Text>
+              <Text style={[s.label, { textAlign: 'center' }]}>Please sign in first</Text>
+              <Text style={[s.sub, { textAlign: 'center' }]}>AI Chat uses a summary of your private diary, so you need to sign in with your Oakawol email account.</Text>
             </View>
           </Card>
         ) : (
@@ -724,8 +724,8 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
                     <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={62} pose="standing" />
                   </View>
                   <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                    <Text style={[s.label, { lineHeight: 24 }]}>Namaste{firstName ? ` ${firstName}` : ''}!</Text>
-                    <Text style={s.sub}>Main tumhara aaj ka khana, protein, fiber, water, weight, steps, sleep, recovery aur streak dekh sakta hun. Water, khana, weight aur steps goal yahin bol kar add kar sakte ho. Kuch bhi poochho, photo bhi bhej sakte ho.</Text>
+                    <Text style={[s.label, { lineHeight: 24 }]}>Hello{firstName ? ` ${firstName}` : ''}!</Text>
+                    <Text style={s.sub}>I can see your food, protein, fiber, water, weight, steps, sleep, recovery and streak for today. You can add water, food, weight and a steps goal right here by asking. Ask me anything, or send a photo.</Text>
                   </View>
                   {!tinyChat && <Sparkles color={C.coral} size={24} />}
                 </View>
@@ -744,7 +744,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
             {loading && (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 }}>
                 <ActivityIndicator color={C.coral} />
-                <Text style={s.sub}>Purani baatein la raha hun…</Text>
+                <Text style={s.sub}>Loading your earlier chats…</Text>
               </View>
             )}
 
@@ -798,7 +798,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
                 </View>
                 <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9, flexDirection: 'row', gap: 8, alignItems: 'center' }}>
                   <ActivityIndicator color={C.coral} size="small" />
-                  <Text style={s.sub}>Soch raha hun…</Text>
+                  <Text style={s.sub}>Thinking…</Text>
                 </View>
               </View>
             )}
@@ -808,7 +808,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         {!!error && (
           <Card>
             <Text accessibilityRole="alert" style={s.error}>{error}</Text>
-            {!!failedSend && signedIn && <Button title="Phir se bhejo" secondary disabled={busy} onPress={() => void send(failedSend.content, failedSend)} />}
+            {!!failedSend && signedIn && <Button title="Send again" secondary disabled={busy} onPress={() => void send(failedSend.content, failedSend)} />}
           </Card>
         )}
       </ScrollView>
@@ -819,23 +819,23 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
           {!!photo && (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
               <Image source={{ uri: photo.uri }} style={{ width: 54, height: 54, borderRadius: 14 }} resizeMode="cover" />
-              <Text style={{ color: C.text, fontSize: 13, flex: 1 }}>Photo lag gayi, sawal likh kar bhejo 📷</Text>
+              <Text style={{ color: C.text, fontSize: 13, flex: 1 }}>Photo attached. Write your question and send it 📷</Text>
               <Pressable accessibilityLabel="Remove photo" onPress={() => setPhoto(null)}><X size={19} color={C.muted} /></Pressable>
             </View>
           )}
           <View style={{ flexDirection: 'row', gap: 6, alignItems: 'flex-end', backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 26, padding: 7, shadowColor: '#000', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.22, shadowRadius: 12, elevation: 8 }}>
             <Pressable accessibilityLabel="Attach food photo" onPress={() => {
-              Alert.alert('Photo bhejo', 'Khane ki photo par sawal poochho.', [
+              Alert.alert('Send a photo', 'Ask a question about the food in your photo.', [
                 { text: 'Gallery', onPress: () => void attachPhoto(false) },
                 { text: 'Camera', onPress: () => void attachPhoto(true) },
-                { text: 'Band karo', style: 'cancel' },
+                { text: 'Cancel', style: 'cancel' },
               ]);
             }} style={{ width: 40, height: 44, alignItems: 'center', justifyContent: 'center' }}>
               <Paperclip size={21} color={C.muted} />
             </Pressable>
             <TextInput
               accessibilityLabel="Message AI Chat"
-              placeholder={windowWidth < 350 ? 'Poochho…' : 'Kuch poochho…'}
+              placeholder={windowWidth < 350 ? 'Ask…' : 'Ask anything…'}
               placeholderTextColor={C.muted}
               value={draft}
               onChangeText={value => setDraft(value.slice(0, 1000))}
@@ -845,7 +845,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
               selectionColor={C.coral}
               style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: C.text, ...CHAT_INPUT_STYLE }}
             />
-            {!tinyChat && <Pressable accessibilityLabel="Paste message" onPress={() => void pasteClipboardText().then(text => { if (text) { setDraft(current => (current ? current + ' ' + text : text).slice(0, 1000)); } else setVoiceNote('Clipboard khaali hai 🐣'); })}
+            {!tinyChat && <Pressable accessibilityLabel="Paste message" onPress={() => void pasteClipboardText().then(text => { if (text) { setDraft(current => (current ? current + ' ' + text : text).slice(0, 1000)); } else setVoiceNote('Your clipboard is empty 🐣'); })}
               style={{ width: 36, height: 44, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
               <Copy size={19} color={C.muted} />
             </Pressable>}
@@ -864,7 +864,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
           </View>
           {!keyboardOpen && (
             <Text style={{ color: C.muted, fontSize: 10, textAlign: 'center', marginTop: 7 }}>
-              Jawab tumhare logged numbers par hoga. Medical salah ke liye doctor se poochho.
+              Answers are based on your logged numbers. For medical advice, please ask a doctor.
             </Text>
           )}
         </View>
@@ -884,11 +884,11 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 9 }}>
               <Search size={15} color={C.muted} />
-              <TextInput accessibilityLabel="Search chats" value={drawerSearch} onChangeText={setDrawerSearch} placeholder="Chat search karo"
+              <TextInput accessibilityLabel="Search chats" value={drawerSearch} onChangeText={setDrawerSearch} placeholder="Search chats"
                 placeholderTextColor={C.muted} style={{ flex: 1, color: C.text, fontSize: 14 }} />
             </View>
             <ScrollView onScroll={drawerScroll} scrollEventThrottle={8} bounces contentContainerStyle={{ gap: 8, paddingBottom: 30 }}>
-              {visibleConversations.length === 0 && <Text style={s.sub}>Abhi koi chat nahi hai. New dabakar shuru karo 🐣</Text>}
+              {visibleConversations.length === 0 && <Text style={s.sub}>No chats yet. Tap New to start 🐣</Text>}
               {visibleConversations.map(conversation => (
                 <Pressable key={conversation.id} accessibilityLabel={`Open chat ${conversation.title}`}
                   onPress={() => void openConversation(conversation.id)}
@@ -913,9 +913,9 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' }} behavior={chatKeyboardBehavior(Platform.OS)}>
           <Pressable accessibilityLabel="Close chat options" onPress={() => setMenuFor(null)} style={{ flex: 1 }} />
           <View style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '92%', paddingHorizontal: 18, paddingTop: 20, gap: 13, paddingBottom: Math.max(24, insets.bottom + 16) }}>
-            <Text style={{ color: C.text, fontSize: 19, fontWeight: '900' }}>Chat ka naam badlo</Text>
+            <Text style={{ color: C.text, fontSize: 19, fontWeight: '900' }}>Rename chat</Text>
             <TextInput accessibilityLabel="Chat title" value={renameText} onChangeText={setRenameText} maxLength={80}
-              placeholder="Chat ka naam" placeholderTextColor={C.muted}
+              placeholder="Chat name" placeholderTextColor={C.muted}
               style={{ color: C.text, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 15, paddingVertical: 13, fontSize: 15 }} />
             <Pressable accessibilityLabel="Save chat name" onPress={() => void (async () => {
               if (!menuFor || !renameText.trim()) return;
@@ -923,14 +923,14 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
                 const updated = await oracleRenameChatConversation(menuFor.id, renameText.trim());
                 setConversations(current => current.map(item => item.id === updated.id ? updated : item));
                 setMenuFor(null);
-              } catch (e) { setError(e instanceof Error ? e.message : 'Naam nahi badla.'); }
+              } catch (e) { setError(e instanceof Error ? e.message : 'The name could not be changed.'); }
             })()} style={{ backgroundColor: C.coral, borderRadius: 999, paddingVertical: 14, alignItems: 'center' }}>
-              <Text style={{ color: C.onAccent, fontWeight: '800' }}>Naam save karo</Text>
+              <Text style={{ color: C.onAccent, fontWeight: '800' }}>Save name</Text>
             </Pressable>
             <Pressable accessibilityLabel="Delete chat" onPress={() => {
               if (!menuFor) return;
-              Alert.alert('Chat delete karun?', 'Ye chat aur iske messages chale jayenge.', [
-                { text: 'Nahi', style: 'cancel' },
+              Alert.alert('Delete this chat?', 'This chat and its messages will be removed.', [
+                { text: 'Cancel', style: 'cancel' },
                 { text: 'Delete', style: 'destructive', onPress: () => void (async () => {
                   try {
                     await oracleDeleteChatConversation(menuFor.id);
@@ -939,14 +939,14 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
                     setConversations(current => current.filter(item => item.id !== menuFor.id));
                     if (activeId === menuFor.id) { setActiveId(null); setMessages([]); }
                     setMenuFor(null);
-                  } catch (e) { setError(e instanceof Error ? e.message : 'Chat delete nahi hui.'); }
+                  } catch (e) { setError(e instanceof Error ? e.message : 'The chat could not be deleted.'); }
                 })() },
               ]);
             }} style={{ backgroundColor: C.cardInner, borderRadius: 999, paddingVertical: 14, alignItems: 'center' }}>
-              <Text style={{ color: C.danger, fontWeight: '800' }}>Chat delete karo</Text>
+              <Text style={{ color: C.danger, fontWeight: '800' }}>Delete chat</Text>
             </Pressable>
             <Pressable accessibilityLabel="Close chat options" onPress={() => setMenuFor(null)} style={{ alignItems: 'center', paddingVertical: 14, borderRadius: 999, borderWidth: 1.5, borderColor: '#C98A4B', backgroundColor: C.cardInner }}>
-              <Text style={{ color: C.text, fontWeight: '900' }}>Band karo</Text>
+              <Text style={{ color: C.text, fontWeight: '900' }}>Close</Text>
             </Pressable>
           </View>
         </KeyboardAvoidingView>

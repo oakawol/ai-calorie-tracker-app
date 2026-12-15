@@ -76,7 +76,7 @@ test('Hinglish voice text requires a reviewed preview and explicit diary confirm
   await page.getByRole('tab', { name: 'Log / Scan', exact: true }).click();
   await page.getByRole('tab', { name: 'Voice', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Estimate typed meal', exact: true })).toBeDisabled();
-  await page.getByLabel('Meal description in English or Hinglish', { exact: true }).fill('2 roti aur ek katori dal');
+  await page.getByLabel('Meal description', { exact: true }).fill('2 roti aur ek katori dal');
   await page.getByRole('button', { name: 'Estimate typed meal', exact: true }).click();
   await expect(page.getByText('QA Roti aur dal', { exact: true })).toBeVisible();
   const before = await page.evaluate(() => JSON.parse(localStorage.getItem('@reshape/guest/v1')!).logs);

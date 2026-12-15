@@ -161,7 +161,7 @@ function RoomMusicPartyInner({
     if (!playerActive || !expanded || !current) return undefined;
     const timer = setTimeout(() => {
       if (!playerReadyRef.current) {
-        setPlayerError('Player load hone me atak gaya. Fir try karo ya music reset karo. Chat safe hai.');
+        setPlayerError('The player got stuck while loading. Try again or reset the music. Your chat is safe.');
         setPosterVisible(false);
       }
     }, 12000);
@@ -265,7 +265,7 @@ function RoomMusicPartyInner({
       if (typeof payload.duration === 'number' && payload.duration > 0) durationRef.current = payload.duration * 1000;
     }
     if (payload.kind === 'error') {
-      setPlayerError('Ye video app ke andar play nahi ho raha. YouTube me khol kar dekho.');
+      setPlayerError('This video cannot play inside the app. Open it in YouTube to watch.');
     }
     if (payload.state === 0) {
       const state = musicRef.current;
@@ -363,7 +363,7 @@ function RoomMusicPartyInner({
     try {
       await fn();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Music me kuch gadbad ho gayi.');
+      setError(e instanceof Error ? e.message : 'Something went wrong with the music.');
     } finally {
       setBusy(false);
     }
@@ -415,7 +415,7 @@ function RoomMusicPartyInner({
     const next = await resetRoomMusic(roomId);
     setPlayerActive(false);
     setPlayerError('');
-    setNotice(next.notice || 'Music reset ho gaya. Chat aur queue safe hain.');
+    setNotice(next.notice || 'Music has been reset. Your chat and queue are safe.');
     onMusic(next);
   });
 
@@ -429,7 +429,7 @@ function RoomMusicPartyInner({
   const addSong = (request: boolean, value?: string) => act(async () => {
     const text = (value ?? input).trim();
     if (!parseYouTubeVideoId(text)) {
-      setError('Sahi YouTube link ya video id paste karo.');
+      setError('Paste a valid YouTube link or video ID.');
       return;
     }
     setNotice('');
@@ -461,7 +461,7 @@ function RoomMusicPartyInner({
               {current ? current.title : 'Music party'}
             </Text>
             <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 11 }}>
-              {current ? (music.status === 'playing' ? 'Gana laga hai. Player kholne ke liye tap karo.' : 'Gana ready hai.') : `${music.queue.length} song queue me hain`}
+              {current ? (music.status === 'playing' ? 'A song is on. Tap to open the player.' : 'Song is ready.') : `${music.queue.length} ${music.queue.length === 1 ? 'song' : 'songs'} in the queue`}
             </Text>
           </View>
           <Pressable
@@ -552,14 +552,14 @@ function RoomMusicPartyInner({
                 originWhitelist={['https://*', 'about:blank']}
                 onMessage={event => handlePlayerMessage(event.nativeEvent.data)}
                 onShouldStartLoadWithRequest={request => request.url.startsWith('https://') || request.url === 'about:blank'}
-                onError={() => setPlayerError('Player load nahi hua. Internet check karo.')}
+                onError={() => setPlayerError('Player could not load. Check your internet connection.')}
               />
             ) : null}
             {posterVisible && current.thumbnailUrl ? (
               <View pointerEvents="none" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: '#000' }}>
                 <Image source={{ uri: current.thumbnailUrl }} style={{ width: '100%', height: '100%', opacity: 0.82 }} resizeMode="cover" />
                 <View style={{ position: 'absolute', left: 12, bottom: 12, borderRadius: 999, backgroundColor: 'rgba(0,0,0,0.72)', paddingHorizontal: 12, paddingVertical: 7 }}>
-                  <Text style={{ color: '#FFF8E7', fontSize: 12, fontWeight: '900' }}>Gana load ho raha hai</Text>
+                  <Text style={{ color: '#FFF8E7', fontSize: 12, fontWeight: '900' }}>Loading song</Text>
                 </View>
               </View>
             ) : null}
@@ -577,7 +577,7 @@ function RoomMusicPartyInner({
                 onPress={openPlayer}
                 style={{ position: 'absolute', alignSelf: 'center', top: '38%', flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.green, borderRadius: 999, paddingHorizontal: 18, paddingVertical: 11 }}>
                 <Play size={18} color="#10231A" />
-                <Text style={{ color: '#10231A', fontWeight: '900' }}>Player kholo</Text>
+                <Text style={{ color: '#10231A', fontWeight: '900' }}>Open player</Text>
               </Pressable>
             ) : null}
           </View>
@@ -594,12 +594,12 @@ function RoomMusicPartyInner({
               </Text>
               <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12 }}>
                 {current
-                  ? `${current.addedByName} ne add kiya${music.hostName ? ` · Host ${music.hostName}` : ''}`
-                  : 'YouTube link paste karke sabko bulao'}
+                  ? `Added by ${current.addedByName}${music.hostName ? ` · Host ${music.hostName}` : ''}`
+                  : 'Paste a YouTube link and invite everyone'}
               </Text>
             </View>
             <Pressable
-              accessibilityLabel={expanded ? 'Music band karo' : 'Music queue kholo'}
+              accessibilityLabel={expanded ? 'Close music' : 'Open music queue'}
               onPress={() => setExpanded(!expanded)}
               style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
               {expanded ? <ChevronDown size={20} color={colors.text} /> : <ChevronUp size={20} color={colors.text} />}
@@ -613,7 +613,7 @@ function RoomMusicPartyInner({
               </Text>
               {myInviteStatus === 'declined' ? (
                 <Text style={{ color: colors.muted, fontSize: 12 }}>
-                  Tumne mana kar diya. Host ko bata diya hai.
+                  You declined. The host has been notified.
                 </Text>
               ) : null}
               <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -645,7 +645,7 @@ function RoomMusicPartyInner({
               accessibilityLabel="Join music party"
               onPress={() => setJoinedOpen(true)}
               style={{ alignSelf: 'flex-start', backgroundColor: colors.green, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 8 }}>
-              <Text style={{ color: '#10231A', fontWeight: '900' }}>Party join karo</Text>
+              <Text style={{ color: '#10231A', fontWeight: '900' }}>Join the party</Text>
             </Pressable>
           ) : null}
 
@@ -666,14 +666,14 @@ function RoomMusicPartyInner({
           {current && joined && webViewMissing && Platform.OS !== 'web' ? (
             <View style={{ gap: 6 }}>
               <Text style={{ color: colors.muted, fontSize: 12 }}>
-                Is app version me andar player nahi hai. Naya app build chahiye. Tab tak official YouTube player kholo.
+                This app version does not have a built-in player. You need a newer app build. Until then, open the official YouTube player.
               </Text>
               <Pressable
                 accessibilityLabel="Open official YouTube player"
                 onPress={() => void Linking.openURL(`https://www.youtube.com/watch?v=${current.videoId}&t=${startSeconds}s`)}
                 style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', backgroundColor: colors.coral, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 }}>
                 <ExternalLink size={15} color={colors.onAccent} />
-                <Text style={{ color: colors.onAccent, fontWeight: '900' }}>YouTube me kholo</Text>
+                <Text style={{ color: colors.onAccent, fontWeight: '900' }}>Open in YouTube</Text>
               </Pressable>
             </View>
           ) : null}
@@ -743,7 +743,7 @@ function RoomMusicPartyInner({
                     </Pressable>
                   </>
                 ) : (
-                  <Text style={{ color: colors.muted, fontSize: 11 }}>Host control karega</Text>
+                  <Text style={{ color: colors.muted, fontSize: 11 }}>The host controls playback</Text>
                 )}
                 {joined ? (
                   <Pressable accessibilityLabel="Sync music again" onPress={() => syncPlayer(true)} style={{ paddingHorizontal: 8, paddingVertical: 5 }}>
@@ -759,11 +759,11 @@ function RoomMusicPartyInner({
               <Text style={{ color: colors.danger, fontSize: 12 }}>{playerError}</Text>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                 <Pressable accessibilityLabel="Retry music player" onPress={openPlayer} style={{ backgroundColor: colors.green, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 }}>
-                  <Text style={{ color: '#10231A', fontWeight: '900', fontSize: 12 }}>Fir try karo</Text>
+                  <Text style={{ color: '#10231A', fontWeight: '900', fontSize: 12 }}>Try again</Text>
                 </Pressable>
                 {canReset ? (
                   <Pressable accessibilityLabel="Reset stuck music" disabled={busy} onPress={resetMusic} style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 }}>
-                    <Text style={{ color: colors.text, fontWeight: '900', fontSize: 12 }}>Music reset karo</Text>
+                    <Text style={{ color: colors.text, fontWeight: '900', fontSize: 12 }}>Reset music</Text>
                   </Pressable>
                 ) : null}
               </View>
@@ -779,13 +779,13 @@ function RoomMusicPartyInner({
             <View style={{ gap: 4 }}>
               <Text style={{ color: colors.text, fontWeight: '900' }}>Request status</Text>
               <Text style={{ color: colors.muted, fontSize: 12 }}>
-                {`Accepted: ${invite.accepted.map(person => person.displayName).join(', ') || 'koi nahi abhi'}`}
+                {`Accepted: ${invite.accepted.map(person => person.displayName).join(', ') || 'no one yet'}`}
               </Text>
               <Text style={{ color: colors.muted, fontSize: 12 }}>
-                {`Declined: ${invite.declined.map(person => person.displayName).join(', ') || 'koi nahi'}`}
+                {`Declined: ${invite.declined.map(person => person.displayName).join(', ') || 'no one'}`}
               </Text>
               <Text style={{ color: colors.muted, fontSize: 12 }}>
-                {`Waiting: ${invite.waiting.map(person => person.displayName).join(', ') || 'koi nahi'}`}
+                {`Waiting: ${invite.waiting.map(person => person.displayName).join(', ') || 'no one'}`}
               </Text>
             </View>
           ) : null}
@@ -812,7 +812,7 @@ function RoomMusicPartyInner({
           ) : null}
 
           <View style={{ gap: 8 }}>
-            <Text style={{ color: colors.text, fontWeight: '900' }}>Song add karo</Text>
+            <Text style={{ color: colors.text, fontWeight: '900' }}>Add a song</Text>
             {music.searchConfigured ? (
               <>
                 <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -820,7 +820,7 @@ function RoomMusicPartyInner({
                     accessibilityLabel="Search YouTube songs"
                     value={searchQuery}
                     onChangeText={setSearchQuery}
-                    placeholder="Song search karo"
+                    placeholder="Search songs"
                     placeholderTextColor={colors.muted}
                     style={{ flex: 1, borderWidth: 1, borderColor: colors.line, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, color: colors.text, backgroundColor: colors.cardInner }}
                   />
@@ -830,7 +830,7 @@ function RoomMusicPartyInner({
                     onPress={() => void act(async () => {
                       const found = await searchRoomMusic(roomId, searchQuery.trim());
                       setSearchResults(found.results);
-                      if (!found.results.length) setError('Koi song nahi mila. Link paste karke try karo.');
+                      if (!found.results.length) setError('No songs found. Try pasting a link.');
                     })}
                     style={{ backgroundColor: colors.coral, borderRadius: 14, paddingHorizontal: 16, justifyContent: 'center' }}>
                     <Text style={{ color: colors.onAccent, fontWeight: '900' }}>Search</Text>
@@ -857,7 +857,7 @@ function RoomMusicPartyInner({
               </>
             ) : (
               <Text style={{ color: colors.muted, fontSize: 12 }}>
-                Search abhi on nahi hai. YouTube link paste karo.
+                Search is not available right now. Paste a YouTube link.
               </Text>
             )}
             <TextInput
@@ -866,7 +866,7 @@ function RoomMusicPartyInner({
               onChangeText={setInput}
               autoCapitalize="none"
               autoCorrect={false}
-              placeholder="YouTube link ya video id paste karo"
+              placeholder="Paste a YouTube link or video ID"
               placeholderTextColor={colors.muted}
               style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 11, color: colors.text, backgroundColor: colors.cardInner }}
             />
@@ -876,14 +876,14 @@ function RoomMusicPartyInner({
                 disabled={busy || !input.trim()}
                 onPress={() => addSong(true)}
                 style={{ flex: 1, backgroundColor: colors.green, borderRadius: 999, paddingVertical: 11, alignItems: 'center', opacity: input.trim() ? 1 : 0.5 }}>
-                <Text style={{ color: '#10231A', fontWeight: '900' }}>Sabko request karo</Text>
+                <Text style={{ color: '#10231A', fontWeight: '900' }}>Request everyone</Text>
               </Pressable>
               <Pressable
                 accessibilityLabel="Add song to queue"
                 disabled={busy || !input.trim()}
                 onPress={() => addSong(false)}
                 style={{ flex: 1, borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingVertical: 11, alignItems: 'center', opacity: input.trim() ? 1 : 0.5 }}>
-                <Text style={{ color: colors.text, fontWeight: '900' }}>Queue me dalo</Text>
+                <Text style={{ color: colors.text, fontWeight: '900' }}>Add to queue</Text>
               </Pressable>
             </View>
           </View>
@@ -899,12 +899,12 @@ function RoomMusicPartyInner({
                     onMusic(await claimRoomMusicHost(roomId));
                   })}
                   style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
-                  <Text style={{ color: colors.text, fontWeight: '800', fontSize: 12 }}>Host bano</Text>
+                  <Text style={{ color: colors.text, fontWeight: '800', fontSize: 12 }}>Become host</Text>
                 </Pressable>
               ) : null}
             </View>
             {music.queue.length === 0 ? (
-              <Text style={{ color: colors.muted, fontSize: 12 }}>Queue khaali hai. Pehla song add karo.</Text>
+              <Text style={{ color: colors.muted, fontSize: 12 }}>The queue is empty. Add the first song.</Text>
             ) : music.queue.map((song, index) => {
               const isCurrent = song.id === music.currentQueueId;
               const canRemove = song.addedBy === me || canControl;
@@ -916,10 +916,10 @@ function RoomMusicPartyInner({
                   ) : null}
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text numberOfLines={2} style={{ color: colors.text, fontWeight: isCurrent ? '900' : '700', fontSize: 13 }}>
-                      {song.title}{isCurrent ? ' · ab baj raha hai' : ''}
+                      {song.title}{isCurrent ? ' · now playing' : ''}
                     </Text>
                     <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 11 }}>
-                      {song.addedByName} ne add kiya{song.authorName ? ` · ${song.authorName}` : ''}
+                      Added by {song.addedByName}{song.authorName ? ` · ${song.authorName}` : ''}
                     </Text>
                   </View>
                   {canControl && !isCurrent ? (
@@ -941,7 +941,7 @@ function RoomMusicPartyInner({
                       await requestSong({ queueId: song.id });
                     })}
                     style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 }}>
-                    <Text style={{ color: colors.text, fontWeight: '800', fontSize: 11 }}>Bulao</Text>
+                    <Text style={{ color: colors.text, fontWeight: '800', fontSize: 11 }}>Invite</Text>
                   </Pressable>
                   {canRemove ? (
                     <Pressable
@@ -964,7 +964,7 @@ function RoomMusicPartyInner({
               disabled={busy}
               onPress={resetMusic}
               style={{ alignSelf: 'center', paddingVertical: 9, paddingHorizontal: 18, borderRadius: 999, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.cardInner }}>
-              <Text style={{ color: colors.text, fontWeight: '900', fontSize: 12 }}>Music reset karo</Text>
+              <Text style={{ color: colors.text, fontWeight: '900', fontSize: 12 }}>Reset music</Text>
             </Pressable>
           ) : null}
           <Pressable
@@ -972,7 +972,7 @@ function RoomMusicPartyInner({
             onPress={() => setExpanded(false)}
             style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'center', paddingVertical: 10, paddingHorizontal: 22, borderRadius: 999, borderWidth: 1.5, borderColor: '#C98A4B', backgroundColor: colors.cardInner }}>
             <X size={16} color={colors.text} />
-            <Text style={{ color: colors.text, fontWeight: '900' }}>Band karo</Text>
+            <Text style={{ color: colors.text, fontWeight: '900' }}>Close</Text>
           </Pressable>
         </ScrollView>
       ) : null}
@@ -1016,7 +1016,7 @@ class RoomMusicErrorBoundary extends React.Component<
     } catch (error) {
       this.setState({
         busy: false,
-        message: error instanceof Error ? error.message : 'Music reset nahi hua. Room fir bhi safe hai.',
+        message: error instanceof Error ? error.message : 'Music could not be reset. Your room is still safe.',
       });
     }
   };
@@ -1027,8 +1027,8 @@ class RoomMusicErrorBoundary extends React.Component<
     }
     return (
       <View style={{ marginHorizontal: 10, marginBottom: 6, borderWidth: 1.5, borderColor: '#C98A4B', borderRadius: 18, backgroundColor: '#FFF8E7', padding: 14, gap: 9 }}>
-        <Text style={{ color: '#3B2A1A', fontWeight: '900', fontSize: 15 }}>Music player atak gaya</Text>
-        <Text style={{ color: '#6B563E', fontSize: 13 }}>Room aur messages safe hain. Music reset karke fir try karo.</Text>
+        <Text style={{ color: '#3B2A1A', fontWeight: '900', fontSize: 15 }}>Music player got stuck</Text>
+        <Text style={{ color: '#6B563E', fontSize: 13 }}>Your room and messages are safe. Reset the music and try again.</Text>
         {!!this.state.message && <Text style={{ color: '#B3261E', fontSize: 12 }}>{this.state.message}</Text>}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           <Pressable
@@ -1036,7 +1036,7 @@ class RoomMusicErrorBoundary extends React.Component<
             disabled={this.state.busy}
             onPress={() => void this.reset()}
             style={{ backgroundColor: '#7BC47F', borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9 }}>
-            <Text style={{ color: '#10231A', fontWeight: '900' }}>Music reset karo</Text>
+            <Text style={{ color: '#10231A', fontWeight: '900' }}>Reset music</Text>
           </Pressable>
           <Pressable
             accessibilityLabel="Close music party"
@@ -1045,7 +1045,7 @@ class RoomMusicErrorBoundary extends React.Component<
               this.props.onExpandedChange(false);
             }}
             style={{ borderWidth: 1, borderColor: '#C98A4B', borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9 }}>
-            <Text style={{ color: '#3B2A1A', fontWeight: '900' }}>Band karo</Text>
+            <Text style={{ color: '#3B2A1A', fontWeight: '900' }}>Close</Text>
           </Pressable>
         </View>
       </View>

@@ -51,7 +51,7 @@ describe('room music client sync', () => {
 
 describe('room music recovery', () => {
   it('solo request gets a cute notice instead of a stuck invite', () => {
-    expect(musicRequestNotice(0)).toContain('sirf tum ho');
+    expect(musicRequestNotice(0)).toContain('only one in the room');
     expect(musicRequestNotice(2)).toBeNull();
   });
 

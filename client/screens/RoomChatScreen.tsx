@@ -74,7 +74,7 @@ function dayLabel(at: number): string {
   return date.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 }
 function previewText(message: RoomMessage | null, me: string): string {
-  if (!message) return 'Room ban gaya. Pehla message bhejo.';
+  if (!message) return 'Room created. Send the first message.';
   const who = message.userId === me ? 'You: ' : '';
   if (message.kind === 'system') return message.text;
   if (message.deleted) return `${who}Message deleted`;
@@ -451,10 +451,10 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri }: { roomId: 
       cleanup();
       const reason = e instanceof Error ? e.message : '';
       setError(reason === 'unavailable'
-        ? 'Voice sunne ke liye naya app update chahiye 🐣'
+        ? 'You need the latest app update to listen to voice notes 🐣'
         : reason === 'queued'
-          ? 'Net aate hi voice note jayega 🐣'
-          : 'Voice note play nahi hua 🐣 Dobara tap karo.');
+          ? 'Your voice note will send when you are back online 🐣'
+          : 'Could not play the voice note 🐣 Tap to try again.');
     }
   };
 
@@ -466,7 +466,7 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri }: { roomId: 
         const durationSec = player.duration && player.duration > 0 ? player.duration : message.durationMs / 1000;
         await player.seekTo?.(fraction * durationSec);
       } catch {
-        setError('Voice seek nahi hua 🐣');
+        setError('Could not seek in the voice note 🐣');
       }
     })();
   };
@@ -597,7 +597,7 @@ function DocumentBubble({ roomId, message, own, colors, onLongPress }: { roomId:
   const [error, setError] = useState('');
   const ext = (message.fileName?.split('.').pop() || 'file').toUpperCase().slice(0, 8);
   const open = async () => {
-    if (message.queued) { setError('Net aate hi bhej dunga 🐣'); return; }
+    if (message.queued) { setError('This will send when you are back online 🐣'); return; }
     setState('busy');
     setError('');
     try {
@@ -611,7 +611,7 @@ function DocumentBubble({ roomId, message, own, colors, onLongPress }: { roomId:
       }
     } catch {
       setState('idle');
-      setError('Document download nahi hua 🐣 Dobara tap karo.');
+      setError('Could not download the document 🐣 Tap to try again.');
     }
   };
   return (
@@ -650,7 +650,7 @@ function ImageBubble({ roomId, message, onOpen, onLongPress }: { roomId: string;
       .catch(() => { if (alive) setFailed(true); });
     return () => { alive = false; };
   }, [roomId, message.id, message.localUri]);
-  if (failed) return <Text style={{ color: '#FF967D', fontSize: 13 }}>Photo load nahi hui.</Text>;
+  if (failed) return <Text style={{ color: '#FF967D', fontSize: 13 }}>Photo could not load.</Text>;
   if (!uri) return <View style={[styles.imageBox, { alignItems: 'center', justifyContent: 'center' }]}><ActivityIndicator /></View>;
   return (
     <Pressable accessibilityLabel="Open photo full screen. Hold for save and share options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)}>
@@ -683,13 +683,13 @@ function VideoBubble({ roomId, message, colors }: { roomId: string; message: Roo
     return (
       <View style={[styles.imageBox, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
         <ActivityIndicator color={dm.accent} />
-        <Text style={{ color: colors.text, fontSize: 13, fontWeight: '700' }}>Video compress ho raha hai…</Text>
-        <Text style={{ color: colors.muted, fontSize: 11 }}>Quality bachakar 20 MB ke andar la rahe hain</Text>
+        <Text style={{ color: colors.text, fontSize: 13, fontWeight: '700' }}>Compressing video…</Text>
+        <Text style={{ color: colors.muted, fontSize: 11 }}>Keeping the quality while bringing it under 20 MB</Text>
       </View>
     );
   }
   if (message.mediaStatus === 'failed') {
-    return <Text style={{ color: colors.danger, fontSize: 13 }}>Video process nahi ho paya. Dobara bhejo.</Text>;
+    return <Text style={{ color: colors.danger, fontSize: 13 }}>Video could not be processed. Please send it again.</Text>;
   }
   const sizeMb = (message.bytes / 1024 / 1024).toFixed(1);
   if (playing && source && playerModule) {
@@ -718,7 +718,7 @@ function VideoBubble({ roomId, message, colors }: { roomId: string; message: Roo
         </View>
       </View>
       <Text style={{ color: '#fff', fontSize: 11, fontWeight: '700', margin: 8 }}>
-        {durationLabel(message.durationMs)} · {sizeMb} MB{unavailable ? ' · Video ke liye naya app update chahiye' : ''}
+        {durationLabel(message.durationMs)} · {sizeMb} MB{unavailable ? ' · You need the latest app update for video' : ''}
       </Text>
     </Pressable>
   );
@@ -772,11 +772,11 @@ function SheetModal({ visible, onClose, children }: { visible: boolean; onClose:
 function CloseSheetButton({ onPress, colors }: { onPress: () => void; colors: ReturnType<typeof useAppTheme>['colors'] }) {
   return (
     <Pressable
-      accessibilityLabel="Band karo"
+      accessibilityLabel="Close"
       onPress={onPress}
       style={{ alignItems: 'center', paddingVertical: 13, borderRadius: 999, borderWidth: 0, borderColor: 'transparent', backgroundColor: colors.cardInner }}
     >
-      <Text style={{ color: colors.text, fontWeight: '900', fontSize: 15 }}>Band karo</Text>
+      <Text style={{ color: colors.text, fontWeight: '900', fontSize: 15 }}>Close</Text>
     </Pressable>
   );
 }
@@ -875,7 +875,7 @@ export default function RoomChatScreen() {
   const [recordElapsedMs, setRecordElapsedMs] = useState(0);
   const [recordSamples, setRecordSamples] = useState<number[]>([]);
   const [voicePreview, setVoicePreview] = useState<{ uri: string; durationMs: number; waveform: number[] } | null>(null);
-  const [uploadLabel, setUploadLabel] = useState('Video upload ho raha hai');
+  const [uploadLabel, setUploadLabel] = useState('Uploading video');
   const [expandedStacks, setExpandedStacks] = useState<Set<string>>(new Set());
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
@@ -996,7 +996,7 @@ export default function RoomChatScreen() {
       await markRoomRead(room.id).catch(() => undefined);
       setRooms(current => current.map(item => item.id === room.id ? { ...item, unread: 0, mentionUnread: 0 } : item));
     } catch (e) {
-      if (openRoomTokenRef.current === token) setError(e instanceof Error ? e.message : 'Room khul nahi paya.');
+      if (openRoomTokenRef.current === token) setError(e instanceof Error ? e.message : 'Could not open the room.');
     } finally { if (openRoomTokenRef.current === token) setLoading(false); }
   }, [applyMusic]);
 
@@ -1009,7 +1009,7 @@ export default function RoomChatScreen() {
     setLoading(true);
     void updateRoomProfile(n.profile.displayName, ownAvatarRef).catch(() => undefined);
     void registerChatNotifications().catch(() => undefined);
-    refreshRooms().catch(e => setError(e instanceof Error ? e.message : 'Rooms load nahi hue.')).finally(() => setLoading(false));
+    refreshRooms().catch(e => setError(e instanceof Error ? e.message : 'Could not load rooms.')).finally(() => setLoading(false));
     const socket = connectRoomSocket(event => {
       if (event.type === 'message') {
         if (activeRoomRef.current === event.roomId) {
@@ -1071,7 +1071,7 @@ export default function RoomChatScreen() {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true); setError('');
-    try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Kuch gadbad ho gayi.'); }
+    try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Something went wrong.'); }
     finally { busyRef.current = false; setBusy(false); }
   };
 
@@ -1129,8 +1129,8 @@ export default function RoomChatScreen() {
               kind: 'text', text: entry.text, replyTo: entry.replyTo, clientMessageId: entry.clientId,
             });
           } else if (entry.kind === 'document') {
-            if (!entry.fileUri) throw new Error('Document file nahi mili.');
-            setUploadLabel('Document upload ho raha hai');
+            if (!entry.fileUri) throw new Error('Document file not found.');
+            setUploadLabel('Uploading document');
             setUploadProgress(0);
             try {
               message = await uploadRoomDocument(
@@ -1139,8 +1139,8 @@ export default function RoomChatScreen() {
               );
             } finally { setUploadProgress(null); }
           } else if (entry.kind === 'image') {
-            if (!entry.fileUri) throw new Error('Media file nahi mili.');
-            setUploadLabel('Photo HD upload ho raha hai');
+            if (!entry.fileUri) throw new Error('Media file not found.');
+            setUploadLabel('Uploading HD photo');
             setUploadProgress(0);
             try {
               message = await uploadRoomImage(
@@ -1159,7 +1159,7 @@ export default function RoomChatScreen() {
               );
             } finally { setUploadProgress(null); }
           } else {
-            if (!entry.fileUri) throw new Error('Media file nahi mili.');
+            if (!entry.fileUri) throw new Error('Media file not found.');
             const dataBase64 = await queuedFileBase64(entry.fileUri);
             message = await sendRoomMessage(entry.roomId, {
               kind: entry.kind,
@@ -1191,14 +1191,14 @@ export default function RoomChatScreen() {
           void refreshRooms().catch(() => undefined);
         } catch (e) {
           const text = e instanceof Error ? e.message : '';
-          const retryable = /server tak|Internet|pahuncha|pahunchi|Sign in|upload nahi hua|Network|fetch/i.test(text);
+          const retryable = /server tak|Internet|pahuncha|pahunchi|Sign in|upload nahi hua|could not reach|could not be uploaded|did not respond|Network|fetch/i.test(text);
           const attempts = entry.attempts + 1;
           if (!retryable && attempts >= 2) {
             persistQueue(queueRef.current.filter(item => item.clientId !== entry.clientId));
             void removeQueuedFile(entry.fileUri);
             void removeQueuedFile(entry.lensOverlayUri);
             setMessages(current => current.filter(item => !(item.queued && item.clientMessageId === entry.clientId)));
-            setError(text || 'Message gaya nahi 🐣');
+            setError(text || 'Message did not send 🐣');
             continue;
           }
           persistQueue(queueRef.current.map(item => item.clientId === entry.clientId ? { ...item, attempts } : item));
@@ -1294,7 +1294,7 @@ export default function RoomChatScreen() {
       const permission = fromCamera
         ? await ImagePicker.requestCameraPermissionsAsync()
         : await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) throw new Error(fromCamera ? 'Camera permission nahi mili.' : 'Photo permission nahi mili.');
+      if (!permission.granted) throw new Error(fromCamera ? 'Camera permission was not granted.' : 'Photo permission was not granted.');
       // Quality stays at maximum and iOS keeps the current file form.
       // That avoids transcoding the original photo before upload.
       const picked = fromCamera
@@ -1306,9 +1306,9 @@ export default function RoomChatScreen() {
         });
       const asset = picked.canceled ? null : picked.assets[0];
       if (!asset?.uri) return;
-      if ((asset.fileSize ?? 0) > ROOM_IMAGE_MAX_BYTES) throw new Error('Photo 25 MB se badi hai. Chhoti photo bhejo.');
+      if ((asset.fileSize ?? 0) > ROOM_IMAGE_MAX_BYTES) throw new Error('This photo is larger than 25 MB. Please send a smaller photo.');
       const mimeType = roomImageMimeType(asset.mimeType, asset.uri);
-      if (!mimeType) throw new Error('Ye photo format support nahi hai. JPEG PNG WebP GIF HEIC ya AVIF bhejo.');
+      if (!mimeType) throw new Error('This photo format is not supported. Please send a JPEG, PNG, WebP, GIF, HEIC or AVIF photo.');
       await enqueueMessage({
         clientId: newClientMessageId(), roomId: activeRoom.id, kind: 'image',
         text: draft.trim(), replyTo: replyTo?.id, mimeType, fileUri: asset.uri,
@@ -1328,16 +1328,16 @@ export default function RoomChatScreen() {
       const permission = fromCamera
         ? await ImagePicker.requestCameraPermissionsAsync()
         : await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) throw new Error(fromCamera ? 'Camera permission nahi mili.' : 'Photo permission nahi mili.');
+      if (!permission.granted) throw new Error(fromCamera ? 'Camera permission was not granted.' : 'Photo permission was not granted.');
       const picked = fromCamera
         ? await ImagePicker.launchCameraAsync({ mediaTypes: ['videos'], videoMaxDuration: 600, quality: 0.8 })
         : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['videos'], quality: 0.8 });
       const asset = picked.canceled ? null : picked.assets[0];
       if (!asset?.uri) return;
-      if ((asset.fileSize ?? 0) > 200 * 1024 * 1024) throw new Error('Video 200 MB se bada hai. Chhota video bhejo.');
-      if ((asset.duration ?? 0) > 10 * 60 * 1000) throw new Error('Video 10 minute se lamba hai.');
+      if ((asset.fileSize ?? 0) > 200 * 1024 * 1024) throw new Error('This video is larger than 200 MB. Please send a smaller video.');
+      if ((asset.duration ?? 0) > 10 * 60 * 1000) throw new Error('This video is longer than 10 minutes.');
       const mimeType = asset.mimeType && asset.mimeType.startsWith('video/') ? asset.mimeType : 'video/mp4';
-      setUploadLabel('Video upload ho raha hai');
+      setUploadLabel('Uploading video');
       setUploadProgress(0);
       try {
         const message = await uploadRoomVideo(activeRoom.id, asset.uri, mimeType, draft.trim(), asset.duration ?? 0, replyTo?.id, setUploadProgress);
@@ -1350,14 +1350,14 @@ export default function RoomChatScreen() {
 
   const startRecording = () => act(async () => {
     const permission = await AudioModule.requestRecordingPermissionsAsync();
-    if (!permission.granted) throw new Error('Microphone permission nahi mili.');
+    if (!permission.granted) throw new Error('Microphone permission was not granted.');
     try {
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await recorder.prepareToRecordAsync();
       recorder.record();
     } catch {
       await setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
-      throw new Error('Recording shuru nahi hui 🐣 Dobara try karo.');
+      throw new Error('Recording could not start 🐣 Please try again.');
     }
     recordStartRef.current = Date.now();
     setRecordSamples([]);
@@ -1378,7 +1378,7 @@ export default function RoomChatScreen() {
       }
       void hapticButtonPress();
     } catch {
-      setError('Recording pause nahi hui 🐣');
+      setError('Recording could not be paused 🐣');
     }
   };
 
@@ -1393,8 +1393,8 @@ export default function RoomChatScreen() {
       setRecordPaused(false);
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
     }
-    if (!uri) throw new Error('Voice note record nahi hua 🐣 Dobara try karo.');
-    if (durationMs < 700) throw new Error('Voice note bahut chhota hai 🐣');
+    if (!uri) throw new Error('Voice note could not be recorded 🐣 Please try again.');
+    if (durationMs < 700) throw new Error('Voice note is too short 🐣');
     const waveform = normalizeWaveform(recordSamples, 32);
     if (sendAfter && activeRoom) {
       const ext = uri.split(/[?#]/)[0]?.split('.').pop()?.toLowerCase();
@@ -1458,21 +1458,21 @@ export default function RoomChatScreen() {
     await act(async () => {
       const picker = await import('expo-document-picker').catch(() => null);
       if (!picker || typeof picker.getDocumentAsync !== 'function') {
-        throw new Error('Document bhejne ke liye naya app update chahiye 🐣 Ye native feature hai isliye sirf OTA se nahi aayega.');
+        throw new Error('You need the latest app update to send documents 🐣 This is a native feature, so it cannot arrive through an OTA update alone.');
       }
       let picked;
       try {
         picked = await picker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true, multiple: false });
       } catch {
-        throw new Error('Document bhejne ke liye naya app update chahiye 🐣 Ye native feature hai isliye sirf OTA se nahi aayega.');
+        throw new Error('You need the latest app update to send documents 🐣 This is a native feature, so it cannot arrive through an OTA update alone.');
       }
       const asset = picked.canceled ? null : picked.assets[0];
       if (!asset?.uri) return;
       const size = asset.size ?? 0;
       if (!isAllowedRoomDocument(asset.name, size || 1)) {
         throw new Error(size > 25 * 1024 * 1024
-          ? 'Document 25 MB se bada hai. Chhota document bhejo.'
-          : 'Ye file type allowed nahi hai. PDF Word Excel PowerPoint text CSV ZIP jaise documents bhejo.');
+          ? 'This document is larger than 25 MB. Please send a smaller document.'
+          : 'This file type is not allowed. Please send a PDF, Word, Excel, PowerPoint, text, CSV or ZIP document.');
       }
       await enqueueMessage({
         clientId: newClientMessageId(), roomId: activeRoom.id, kind: 'document',
@@ -1497,11 +1497,11 @@ export default function RoomChatScreen() {
   const pickWallpaperPhoto = () => act(async () => {
     if (!activeRoom) return;
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) throw new Error('Photo permission nahi mili.');
+    if (!permission.granted) throw new Error('Photo permission was not granted.');
     const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, base64: true });
     const asset = picked.canceled ? null : picked.assets[0];
     if (!asset?.base64) return;
-    if ((asset.fileSize ?? 0) > 5 * 1024 * 1024) throw new Error('Photo 5 MB se chhoti rakho.');
+    if ((asset.fileSize ?? 0) > 5 * 1024 * 1024) throw new Error('Please keep the photo under 5 MB.');
     const mimeType = asset.mimeType && ['image/jpeg', 'image/png', 'image/webp'].includes(asset.mimeType) ? asset.mimeType : 'image/jpeg';
     const result = await setRoomWallpaperPhoto(activeRoom.id, mimeType, asset.base64);
     setRooms(current => current.map(room => room.id === activeRoom.id ? result.room : room));
@@ -1521,13 +1521,13 @@ export default function RoomChatScreen() {
     const permission = fromCamera
       ? await ImagePicker.requestCameraPermissionsAsync()
       : await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) throw new Error('Photo permission nahi mili.');
+    if (!permission.granted) throw new Error('Photo permission was not granted.');
     const picked = fromCamera
       ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8, base64: true, allowsEditing: true, aspect: [1, 1] })
       : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, base64: true, allowsEditing: true, aspect: [1, 1] });
     const asset = picked.canceled ? null : picked.assets[0];
     if (!asset?.base64) return;
-    if ((asset.fileSize ?? 0) > 5 * 1024 * 1024) throw new Error('Photo 5 MB se chhoti rakho.');
+    if ((asset.fileSize ?? 0) > 5 * 1024 * 1024) throw new Error('Please keep the photo under 5 MB.');
     const mimeType = asset.mimeType && ['image/jpeg', 'image/png', 'image/webp'].includes(asset.mimeType) ? asset.mimeType : 'image/jpeg';
     const result = await setRoomIconPhoto(activeRoom.id, mimeType, asset.base64);
     setRooms(current => current.map(room => room.id === activeRoom.id ? result.room : room));
@@ -1572,7 +1572,7 @@ export default function RoomChatScreen() {
         return merged;
       });
       setHasMore(result.hasMore);
-    }).catch(() => setError('Wo message abhi load nahi hua.'));
+    }).catch(() => setError('That message has not loaded yet.'));
   }, [messages, roomSearch]);
 
   const sendCameraText = (text: string) => {
@@ -1603,7 +1603,7 @@ export default function RoomChatScreen() {
     setShowCamera(false);
     if (!activeRoom) return;
     void act(async () => {
-      setUploadLabel('Video upload ho raha hai');
+      setUploadLabel('Uploading video');
       setUploadProgress(0);
       try {
         const message = await uploadRoomVideo(activeRoom.id, result.uri, result.mimeType, result.caption, result.durationMs, replyTo?.id, setUploadProgress);
@@ -1620,7 +1620,7 @@ export default function RoomChatScreen() {
     try {
       const copied = await copyRoomText(activeRoom.inviteCode).catch(() => false);
       if (!copied) await Share.share({ message: activeRoom.inviteCode });
-      showToast('Code copy ho gaya 🐣');
+      showToast('Code copied 🐣');
     } catch { /* user cancelled share */ }
   };
 
@@ -1633,7 +1633,7 @@ export default function RoomChatScreen() {
       .then(uri => setFullImage(current => current?.message.id === message.id ? { message, uri } : current))
       .catch(() => {
         setFullImage(current => current?.message.id === message.id ? null : current);
-        setError('Original photo load nahi hui. Internet check karo.');
+        setError('Original photo could not load. Check your internet connection.');
       });
   };
 
@@ -1648,10 +1648,10 @@ export default function RoomChatScreen() {
         if (!copied) {
           const fileUri = await roomImageFileUri(activeRoom.id, message);
           await shareRoomImage(fileUri, mimeType);
-          showToast('Copy ke liye naya app update chahiye. Share sheet khul gaya 🐣');
+          showToast('You need the latest app update to copy. The share sheet is open 🐣');
           return;
         }
-        showToast('Photo copy ho gayi 🐣');
+        showToast('Photo copied 🐣');
         return;
       }
       const fileUri = await roomImageFileUri(activeRoom.id, message);
@@ -1661,8 +1661,8 @@ export default function RoomChatScreen() {
       }
       const result = await saveRoomImageToGallery(fileUri, mimeType);
       showToast(result === 'saved'
-        ? 'Photo gallery me save ho gayi 🐣'
-        : 'Save ke liye naya app update chahiye. Share sheet se save karo 🐣');
+        ? 'Photo saved to your gallery 🐣'
+        : 'You need the latest app update to save. Save it from the share sheet 🐣');
     });
   };
 
@@ -1710,7 +1710,7 @@ export default function RoomChatScreen() {
           <View style={{ gap: 4, paddingHorizontal: 4, paddingBottom: 4 }}>
             <Text maxFontSizeMultiplier={1.15} style={[styles.bigTitle, { color: colors.text, lineHeight: 37 }]}>Social</Text>
             <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, fontSize: 13, lineHeight: 19 }}>
-              AI dost aur chat rooms, sab ek jagah.
+              Your AI friend and chat rooms, all in one place.
             </Text>
           </View>
           <Pressable
@@ -1725,7 +1725,7 @@ export default function RoomChatScreen() {
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
               <Text maxFontSizeMultiplier={1.15} style={{ color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '800' }}>AI Chat</Text>
               <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, fontSize: 13, lineHeight: 18 }}>
-                Sign in karke khane aur health par kuch bhi poochho 🐣
+                Sign in and ask anything about food and health 🐣
               </Text>
             </View>
             <Text style={{ color: dm.accent, fontSize: 22, lineHeight: 26, fontWeight: '900' }}>›</Text>
@@ -1739,7 +1739,7 @@ export default function RoomChatScreen() {
               <Text maxFontSizeMultiplier={1.15} style={{ color: colors.text, fontSize: 22, lineHeight: 28, fontWeight: '900' }}>Chat Rooms</Text>
             </View>
             <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, textAlign: 'center', fontSize: 14, lineHeight: 21 }}>
-              Doston ke saath room banao, photo, voice note aur video bhejo. Shuru karne ke liye email se sign in karo.
+              Create a room with friends and send photos, voice notes and videos. Sign in with email to get started.
             </Text>
             <Pressable
               accessibilityRole="button"
@@ -1750,7 +1750,7 @@ export default function RoomChatScreen() {
               <Text maxFontSizeMultiplier={1.15} style={{ color: colors.onAccent, fontSize: 16, lineHeight: 21, fontWeight: '900' }}>Sign in</Text>
             </Pressable>
             <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, textAlign: 'center', fontSize: 12, lineHeight: 17 }}>
-              Ek email code aayega. Password yaad rakhne ki tension nahi.
+              You will get an email code. No password to remember.
             </Text>
           </View>
         </ScrollView>
@@ -1794,7 +1794,7 @@ export default function RoomChatScreen() {
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={{ color: colors.text, fontSize: 16, fontWeight: '800' }}>AI Chat</Text>
             <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 13, marginTop: 2 }}>
-              {aiPreview?.text ?? 'Khane aur health par kuch bhi poochho 🐣'}
+              {aiPreview?.text ?? 'Ask anything about food and health 🐣'}
             </Text>
           </View>
           {!!aiPreview && <Text style={{ color: colors.muted, fontSize: 11 }}>{timeLabel(aiPreview.time)}</Text>}
@@ -1817,9 +1817,9 @@ export default function RoomChatScreen() {
               <View style={[styles.emptyIcon, { backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
                 <Users size={34} color={dm.accent} />
               </View>
-              <Text style={{ color: colors.text, fontWeight: '700', fontSize: 17 }}>Abhi koi room nahi hai</Text>
+              <Text style={{ color: colors.text, fontWeight: '700', fontSize: 17 }}>No rooms yet</Text>
               <Text style={{ color: colors.muted, textAlign: 'center', lineHeight: 21 }}>
-                Upar Room dabakar pehla room banao, invite code doston ko bhejo, ya Join se code daal kar dost ke room me aao.
+                Tap Room above to create your first room and send the invite code to friends, or tap Join and enter a code to join a room.
               </Text>
             </View>
           ) : null}
@@ -1875,17 +1875,17 @@ export default function RoomChatScreen() {
         />
         <SheetModal visible={showCreate} onClose={() => {
           if (!newRoomName.trim()) { setShowCreate(false); return; }
-          Alert.alert('Room naam likha hai', 'Band karne se likha naam chala jayega. Pakka band karun?', [
-            { text: 'Nahi rakho', style: 'cancel' },
-            { text: 'Haan band karo', style: 'destructive', onPress: () => { setNewRoomName(''); setShowCreate(false); } },
+          Alert.alert('Room name entered', 'Closing will discard the room name you entered. Close anyway?', [
+            { text: 'Keep it', style: 'cancel' },
+            { text: 'Yes, close', style: 'destructive', onPress: () => { setNewRoomName(''); setShowCreate(false); } },
           ]);
         }}>
             <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
-              <Text style={[styles.sheetTitle, { color: colors.text }]}>Naya room banao</Text>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>Create a new room</Text>
               <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                <TextInput accessibilityLabel="Room name" value={newRoomName} onChangeText={setNewRoomName} placeholder="Room ka naam, jaise Gym Dost"
+                <TextInput accessibilityLabel="Room name" value={newRoomName} onChangeText={setNewRoomName} placeholder="Room name, for example Gym Friends"
                   placeholderTextColor={colors.muted} maxLength={60} style={[styles.input, { flex: 1, color: colors.text, backgroundColor: colors.cardInner, borderColor: colors.line }]} />
-                <Pressable accessibilityLabel="Paste room name" onPress={() => void pasteClipboardText().then(text => { if (text.trim()) { setNewRoomName(text.trim().slice(0, 60)); void hapticButtonPress(); } else showToast('Clipboard khaali hai 🐣'); })}
+                <Pressable accessibilityLabel="Paste room name" onPress={() => void pasteClipboardText().then(text => { if (text.trim()) { setNewRoomName(text.trim().slice(0, 60)); void hapticButtonPress(); } else showToast('Clipboard is empty 🐣'); })}
                   style={{ padding: 12, borderRadius: 14, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1 }}><Copy size={18} color={colors.text} /></Pressable>
               </View>
               <Pressable disabled={busy || !newRoomName.trim()} onPress={() => void act(async () => {
@@ -1894,31 +1894,31 @@ export default function RoomChatScreen() {
                 await refreshRooms();
                 await openRoom(room);
               })} style={[styles.primaryButton, { backgroundColor: dm.accent, opacity: busy || !newRoomName.trim() ? 0.5 : 1 }]}>
-                <Text style={{ color: colors.onAccent, fontWeight: '800' }}>Room banao</Text>
+                <Text style={{ color: colors.onAccent, fontWeight: '800' }}>Create room</Text>
               </Pressable>
               <CloseSheetButton onPress={() => {
                 if (!newRoomName.trim()) { setShowCreate(false); return; }
-                Alert.alert('Room naam likha hai', 'Band karne se likha naam chala jayega. Pakka band karun?', [
-                  { text: 'Nahi rakho', style: 'cancel' },
-                  { text: 'Haan band karo', style: 'destructive', onPress: () => { setNewRoomName(''); setShowCreate(false); } },
+                Alert.alert('Room name entered', 'Closing will discard the room name you entered. Close anyway?', [
+                  { text: 'Keep it', style: 'cancel' },
+                  { text: 'Yes, close', style: 'destructive', onPress: () => { setNewRoomName(''); setShowCreate(false); } },
                 ]);
               }} colors={colors} />
             </View>
         </SheetModal>
         <SheetModal visible={showJoin} onClose={() => {
           if (!joinCode.trim()) { setShowJoin(false); return; }
-          Alert.alert('Invite code likha hai', 'Band karne se likha code chala jayega. Pakka band karun?', [
-            { text: 'Nahi rakho', style: 'cancel' },
-            { text: 'Haan band karo', style: 'destructive', onPress: () => { setJoinCode(''); setShowJoin(false); } },
+          Alert.alert('Invite code entered', 'Closing will discard the invite code you entered. Close anyway?', [
+            { text: 'Keep it', style: 'cancel' },
+            { text: 'Yes, close', style: 'destructive', onPress: () => { setJoinCode(''); setShowJoin(false); } },
           ]);
         }}>
             <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
-              <Text style={[styles.sheetTitle, { color: colors.text }]}>Invite code se join karo</Text>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>Join with an invite code</Text>
               <Animated.View style={{ transform: [{ translateX: joinShake }] }}>
               <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
                 <TextInput accessibilityLabel="Invite code" value={joinCode} onChangeText={value => { setJoinCode(value.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 6)); setJoinError(''); }} placeholder="ABC123"
                   autoCapitalize="characters" placeholderTextColor={colors.muted} maxLength={12} style={[styles.input, { flex: 1, color: colors.text, backgroundColor: colors.cardInner, borderColor: joinError ? colors.danger : colors.line, letterSpacing: 3, fontWeight: '800' }]} />
-                <Pressable accessibilityLabel="Paste invite code" onPress={() => void pasteClipboardText().then(text => { const clean = text.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 6); if (clean) { setJoinCode(clean); setJoinError(''); void hapticButtonPress(); } else setJoinError('Clipboard khaali hai. Code copy karke paste karo.'); })}
+                <Pressable accessibilityLabel="Paste invite code" onPress={() => void pasteClipboardText().then(text => { const clean = text.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 6); if (clean) { setJoinCode(clean); setJoinError(''); void hapticButtonPress(); } else setJoinError('Clipboard is empty. Copy the code and paste it here.'); })}
                   style={{ padding: 12, borderRadius: 14, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1 }}><Copy size={18} color={colors.text} /></Pressable>
               </View>
               </Animated.View>
@@ -1930,20 +1930,20 @@ export default function RoomChatScreen() {
                   setJoinCode(''); setShowJoin(false);
                   await refreshRooms();
                   await openRoom(joined.room);
-                  if (joined.alreadyMember) showToast('Tum pehle se is room ke member ho 🐣');
+                  if (joined.alreadyMember) showToast('You are already a member of this room 🐣');
                 } catch (e) {
-                  setJoinError(e instanceof Error ? e.message : 'Join nahi hua. Code check karo.');
+                  setJoinError(e instanceof Error ? e.message : 'Could not join. Check the code.');
                   void hapticTabSelect();
                   Animated.sequence([10, -10, 7, -7, 0].map(toValue => Animated.timing(joinShake, { toValue, duration: 55, useNativeDriver: true }))).start();
                 }
               })()} style={[styles.primaryButton, { backgroundColor: dm.accent, opacity: busy || joinCode.length < 6 ? 0.5 : 1 }]}>
-                <Text style={{ color: colors.onAccent, fontWeight: '800' }}>Join karo</Text>
+                <Text style={{ color: colors.onAccent, fontWeight: '800' }}>Join</Text>
               </Pressable>
               <CloseSheetButton onPress={() => {
                 if (!joinCode.trim()) { setShowJoin(false); return; }
-                Alert.alert('Invite code likha hai', 'Band karne se likha code chala jayega. Pakka band karun?', [
-                  { text: 'Nahi rakho', style: 'cancel' },
-                  { text: 'Haan band karo', style: 'destructive', onPress: () => { setJoinCode(''); setShowJoin(false); } },
+                Alert.alert('Invite code entered', 'Closing will discard the invite code you entered. Close anyway?', [
+                  { text: 'Keep it', style: 'cancel' },
+                  { text: 'Yes, close', style: 'destructive', onPress: () => { setJoinCode(''); setShowJoin(false); } },
                 ]);
               }} colors={colors} />
             </View>
@@ -2045,7 +2045,7 @@ export default function RoomChatScreen() {
               const result = await pinRoomMessage(activeRoom.id, pinnedId, false);
               setPinnedIds(result.pinnedMessageIds);
               setPinCycle(0);
-              showToast('Pin hat gaya 📌');
+              showToast('Pin removed 📌');
               void refreshRooms().catch(() => undefined);
             })}
             style={[styles.pinnedBanner, { backgroundColor: colors.card, borderBottomColor: colors.line }]}
@@ -2089,7 +2089,7 @@ export default function RoomChatScreen() {
             setMessages(current => [...result.messages.filter(item => !current.some(old => old.id === item.id)), ...current]);
             setHasMore(result.hasMore);
           })} style={[styles.loadOlder, { backgroundColor: colors.card, borderColor: colors.line }]}>
-            <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>Purane messages dekho</Text>
+            <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>View older messages</Text>
           </Pressable>
         ) : null}
         ListFooterComponent={<TypingBubble typers={Object.values(typersByRoom[activeRoom.id] ?? {})} colors={colors} />}
@@ -2103,8 +2103,8 @@ export default function RoomChatScreen() {
             const expanded = expandedStacks.has(item.key);
             const sameText = group.every(entry => entry.text === (group[0] as RoomMessage).text);
             const label = group.length === 1 ? latest.text
-              : sameText ? `${(group[0] as RoomMessage).text} · ${group.length} baar`
-              : `${group.length} updates · tap karke dekho`;
+              : sameText ? `${(group[0] as RoomMessage).text} · ${group.length} times`
+              : `${group.length} updates · tap to view`;
             return (
               <View>
                 {showDay && (
@@ -2177,7 +2177,7 @@ export default function RoomChatScreen() {
                   {message.deleted ? (
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, paddingVertical: 1 }}>
                       <Ban size={15} color={own ? dm.ownMeta : dm.otherMeta} strokeWidth={2.4} />
-                      <Text style={{ color: own ? dm.ownMeta : dm.otherMeta, fontStyle: 'italic', fontSize: 13.5, lineHeight: 19, includeFontPadding: true }}>Ye message delete ho gaya</Text>
+                      <Text style={{ color: own ? dm.ownMeta : dm.otherMeta, fontStyle: 'italic', fontSize: 13.5, lineHeight: 19, includeFontPadding: true }}>This message was deleted</Text>
                     </View>
                   ) : message.kind === 'image' ? (
                     <View>
@@ -2214,7 +2214,7 @@ export default function RoomChatScreen() {
                     <Text style={{ color: dm.muted, fontSize: 10, lineHeight: 14, fontWeight: '600', fontVariant: ['tabular-nums'] }}>{timeLabel(message.createdAt)}</Text>
                     {own && (() => {
                       const tick = roomTickState(message);
-                      if (tick === 'queued') return <Check size={15} color={dm.muted} accessibilityLabel="Queued. Net aate hi jayega" />;
+                      if (tick === 'queued') return <Check size={15} color={dm.muted} accessibilityLabel="Queued. It will send when you are back online" />;
                       if (tick === 'read') return <CheckCheck size={15} color={dm.accent} accessibilityLabel="Read" />;
                       return <CheckCheck size={15} color={dm.muted} accessibilityLabel="Delivered" />;
                     })()}
@@ -2230,7 +2230,7 @@ export default function RoomChatScreen() {
       {(replyTo || editing) && (
         <View style={[styles.replyBar, { backgroundColor: colors.card, borderColor: colors.line }]}>
           <View style={{ flex: 1 }}>
-            <Text style={{ color: dm.accent, fontSize: 12, fontWeight: '800' }}>{editing ? 'Message edit karo' : `Reply to ${replyTo?.senderName}`}</Text>
+            <Text style={{ color: dm.accent, fontSize: 12, fontWeight: '800' }}>{editing ? 'Edit message' : `Reply to ${replyTo?.senderName}`}</Text>
             <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12 }}>{editing?.text ?? (replyTo?.kind === 'image' ? '📷 Photo' : replyTo?.kind === 'voice' ? '🎤 Voice note' : replyTo?.kind === 'document' ? `📄 ${replyTo.fileName || 'Document'}` : replyTo?.text)}</Text>
           </View>
           <Pressable accessibilityLabel="Cancel reply or edit" onPress={() => { setReplyTo(null); setEditing(null); setDraft(''); }}>
@@ -2272,8 +2272,8 @@ export default function RoomChatScreen() {
               <Text style={{ fontSize: 22 }}>{emoji}</Text>
             </Pressable>
           ))}
-          <Pressable accessibilityLabel="Band karo" onPress={() => setShowEmoji(false)} style={[styles.emojiButton, { borderWidth: 0, borderColor: 'transparent', borderRadius: 999, backgroundColor: colors.cardInner, width: 92 }]}>
-            <Text style={{ color: colors.text, fontWeight: '900', fontSize: 13 }}>Band karo</Text>
+          <Pressable accessibilityLabel="Close" onPress={() => setShowEmoji(false)} style={[styles.emojiButton, { borderWidth: 0, borderColor: 'transparent', borderRadius: 999, backgroundColor: colors.cardInner, width: 92 }]}>
+            <Text style={{ color: colors.text, fontWeight: '900', fontSize: 13 }}>Close</Text>
           </Pressable>
         </View>
       )}
@@ -2354,7 +2354,7 @@ export default function RoomChatScreen() {
             value={draft}
             multiline
             maxLength={2000}
-            placeholder="Message..."
+            placeholder="Message"
             placeholderTextColor={dm.placeholder}
             selectionColor={dm.accent}
             style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: dm.inputText, ...CHAT_INPUT_STYLE, fontSize: 16, lineHeight: 22, minHeight: 40, maxHeight: 104, paddingTop: 8, paddingBottom: 8, paddingHorizontal: 4 }}
@@ -2394,22 +2394,22 @@ export default function RoomChatScreen() {
       )}
       <SheetModal visible={showAttach} onClose={() => setShowAttach(false)}>
           <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
-            <Text style={[styles.sheetTitle, { color: colors.text }]}>Kuch bhejo</Text>
-            <Text style={{ color: colors.muted, fontSize: 13 }}>Caption chahiye to pehle message box me likh lo, photo ke saath jayega.</Text>
+            <Text style={[styles.sheetTitle, { color: colors.text }]}>Send something</Text>
+            <Text style={{ color: colors.muted, fontSize: 13 }}>To add a caption, write it in the message box first and it will go with the photo.</Text>
             <Pressable onPress={() => void sendDocument()} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-              <FileText size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Document bhejo (25 MB tak)</Text>
+              <FileText size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Send a document (up to 25 MB)</Text>
             </Pressable>
             <Pressable onPress={() => void sendImage(false)} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-              <ImageIcon size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Gallery se photo (full HD original 25 MB tak)</Text>
+              <ImageIcon size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Photo from gallery (full HD original, up to 25 MB)</Text>
             </Pressable>
             <Pressable onPress={() => { setShowAttach(false); setShowCamera(true); }} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-              <Camera size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Camera se photo ya video</Text>
+              <Camera size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Photo or video from camera</Text>
             </Pressable>
             <Pressable onPress={() => void sendVideo(false)} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-              <Video size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Gallery se video (20 MB tak as is, bada compress hoga)</Text>
+              <Video size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Video from gallery (up to 20 MB as is, larger videos will be compressed)</Text>
             </Pressable>
             <Pressable onPress={() => { setShowAttach(false); setShowCamera(true); }} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-              <Video size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Camera se video record karo</Text>
+              <Video size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Record a video with the camera</Text>
             </Pressable>
             <CloseSheetButton onPress={() => setShowAttach(false)} colors={colors} />
           </View>
@@ -2428,18 +2428,18 @@ export default function RoomChatScreen() {
               ))}
             </View>
             <Pressable onPress={() => { setReplyTo(actionFor); setEditing(null); setActionFor(null); }} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-              <Text style={{ color: colors.text, fontWeight: '700' }}>↩ Reply karo</Text>
+              <Text style={{ color: colors.text, fontWeight: '700' }}>↩ Reply</Text>
             </Pressable>
             {actionFor?.kind === 'image' && !actionFor.deleted && (
               <>
                 <Pressable accessibilityLabel="Save photo to gallery" onPress={() => actionFor && runImageAction(actionFor, 'save')} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-                  <Download size={19} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Gallery me save karo (original HD)</Text>
+                  <Download size={19} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Save to gallery (original HD)</Text>
                 </Pressable>
                 <Pressable accessibilityLabel="Share photo" onPress={() => actionFor && runImageAction(actionFor, 'share')} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-                  <Share2 size={19} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Photo share karo</Text>
+                  <Share2 size={19} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Share photo</Text>
                 </Pressable>
                 <Pressable accessibilityLabel="Copy photo" onPress={() => actionFor && runImageAction(actionFor, 'copy')} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-                  <Copy size={19} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Photo copy karo</Text>
+                  <Copy size={19} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Copy photo</Text>
                 </Pressable>
               </>
             )}
@@ -2450,28 +2450,28 @@ export default function RoomChatScreen() {
                 setPinnedIds(result.pinnedMessageIds);
                 setPinCycle(Math.max(0, result.pinnedMessageIds.length - 1));
                 setActionFor(null);
-                showToast(pinning ? 'Message pin ho gaya 📌' : 'Pin hat gaya 📌');
+                showToast(pinning ? 'Message pinned 📌' : 'Pin removed 📌');
                 void refreshRooms().catch(() => undefined);
               })} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-                <Text style={{ color: colors.text, fontWeight: '700' }}>📌 {pinnedIds.includes(actionFor.id) ? 'Pin hatao' : 'Message pin karo'}</Text>
+                <Text style={{ color: colors.text, fontWeight: '700' }}>📌 {pinnedIds.includes(actionFor.id) ? 'Remove pin' : 'Pin message'}</Text>
               </Pressable>
             )}
             {actionFor?.userId === me && actionFor.kind === 'text' && !actionFor.deleted && (
               <Pressable onPress={() => { setEditing(actionFor); setDraft(actionFor.text); setReplyTo(null); setActionFor(null); }} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-                <Text style={{ color: colors.text, fontWeight: '700' }}>✏️ Edit karo</Text>
+                <Text style={{ color: colors.text, fontWeight: '700' }}>✏️ Edit</Text>
               </Pressable>
             )}
             {actionFor?.userId === me && !actionFor.deleted && (
-              <Pressable onPress={() => Alert.alert('Message hata dun? 🐣', 'Ye message sabke liye delete ho jayega.', [
-                { text: 'Nahi rakho', style: 'cancel' },
-                { text: 'Haan hata do', style: 'destructive', onPress: () => void act(async () => {
+              <Pressable onPress={() => Alert.alert('Delete this message? 🐣', 'This message will be deleted for everyone.', [
+                { text: 'Keep it', style: 'cancel' },
+                { text: 'Yes, delete', style: 'destructive', onPress: () => void act(async () => {
                   if (!actionFor) return;
                   const updated = await deleteRoomMessage(activeRoom.id, actionFor.id);
                   setMessages(current => current.map(item => item.id === updated.id ? updated : item));
                   setActionFor(null);
                 }) },
               ])} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-                <Trash2 size={18} color={colors.danger} /><Text style={{ color: colors.danger, fontWeight: '700' }}>Delete karo</Text>
+                <Trash2 size={18} color={colors.danger} /><Text style={{ color: colors.danger, fontWeight: '700' }}>Delete</Text>
               </Pressable>
             )}
             <CloseSheetButton onPress={() => setActionFor(null)} colors={colors} />
@@ -2481,18 +2481,18 @@ export default function RoomChatScreen() {
           <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
             <Text style={[styles.sheetTitle, { color: colors.text }]}>{activeRoom.name}</Text>
             <Pressable onPress={() => { setShowMembers(false); setShowIcon(true); }} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-              <Text style={{ color: colors.text, fontWeight: '700' }}>🖼️ Group icon badlo</Text>
+              <Text style={{ color: colors.text, fontWeight: '700' }}>🖼️ Change group icon</Text>
             </Pressable>
             <Pressable accessibilityLabel="Chat background" onPress={() => { setShowMembers(false); setShowWallpaper(true); }} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-              <ImageIcon size={20} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Chat background badlo</Text>
+              <ImageIcon size={20} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Change chat background</Text>
             </Pressable>
             <Pressable accessibilityLabel="Search in room" onPress={() => { setShowMembers(false); setShowRoomSearch(true); }} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-              <Search size={20} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Messages search karo</Text>
+              <Search size={20} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Search messages</Text>
             </Pressable>
             <Pressable accessibilityLabel="Music party" onPress={() => { setShowMembers(false); setMusicExpanded(true); }} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
               <Music size={20} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Music party</Text>
             </Pressable>
-            <Text style={{ color: colors.muted, fontSize: 13 }}>Invite code doston ko bhejo:</Text>
+            <Text style={{ color: colors.muted, fontSize: 13 }}>Send the invite code to your friends:</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <Text selectable style={{ color: dm.accent, fontSize: 26, fontWeight: '900', letterSpacing: 4 }}>{activeRoom.inviteCode}</Text>
               <Pressable accessibilityLabel="Copy invite code" onPress={() => void copyInviteCode()} style={[styles.iconButton, { backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1 }]}>
@@ -2511,9 +2511,9 @@ export default function RoomChatScreen() {
               ))}
             </ScrollView>
             <Pressable onPress={() => {
-              Alert.alert('Room chhodna hai?', activeRoom.members.length <= 1 ? 'Tum akelay member ho. Room band nahi hoga aur history bhi rahegi. Invite code se kabhi bhi wapas aa sakte ho.' : 'Tum is room se bahar ho jaoge. Invite code se wapas aa sakte ho.', [
-                { text: 'Nahi', style: 'cancel' },
-                { text: 'Chhodo', style: 'destructive', onPress: () => void act(async () => {
+              Alert.alert('Leave this room?', activeRoom.members.length <= 1 ? 'You are the only member. The room will stay open and its history will be kept. You can come back anytime with the invite code.' : 'You will leave this room. You can come back with the invite code.', [
+                { text: 'No', style: 'cancel' },
+                { text: 'Leave', style: 'destructive', onPress: () => void act(async () => {
                   await leaveRoom(activeRoom.id);
                   setShowMembers(false);
                   setActiveRoomId(null);
@@ -2521,7 +2521,7 @@ export default function RoomChatScreen() {
                 }) },
               ]);
             }} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-              <Text style={{ color: colors.danger, fontWeight: '700' }}>Room chhodo</Text>
+              <Text style={{ color: colors.danger, fontWeight: '700' }}>Leave room</Text>
             </Pressable>
             <CloseSheetButton onPress={() => setShowMembers(false)} colors={colors} />
           </View>
@@ -2529,7 +2529,7 @@ export default function RoomChatScreen() {
       <SheetModal visible={showWallpaper} onClose={() => setShowWallpaper(false)}>
           <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
             <Text style={[styles.sheetTitle, { color: colors.text }]}>Chat background</Text>
-            <Text style={{ color: colors.muted, fontSize: 13 }}>Background poore group ke liye badlega, sabko wahi dikhega.</Text>
+            <Text style={{ color: colors.muted, fontSize: 13 }}>The background will change for the whole group, and everyone will see the same one.</Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
               {WALLPAPERS.map(item => (
                 <Pressable key={item.id} accessibilityLabel={`Wallpaper ${item.label}`} onPress={() => void applyWallpaperPreset(item.id)}
@@ -2540,7 +2540,7 @@ export default function RoomChatScreen() {
               <Pressable accessibilityLabel="Wallpaper from gallery photo" onPress={() => void pickWallpaperPhoto()}
                 style={[styles.wallpaperSwatch, { backgroundColor: colors.cardInner, borderColor: sharedWallpaper?.kind === 'photo' ? colors.green : colors.line }]}>
                 <ImageIcon size={20} color={dm.accent} />
-                <Text style={{ color: colors.text, fontSize: 11, fontWeight: '700' }}>Meri photo</Text>
+                <Text style={{ color: colors.text, fontSize: 11, fontWeight: '700' }}>My photo</Text>
               </Pressable>
             </View>
             <CloseSheetButton onPress={() => setShowWallpaper(false)} colors={colors} />
@@ -2548,12 +2548,12 @@ export default function RoomChatScreen() {
       </SheetModal>
       <SheetModal visible={showIcon} onClose={() => setShowIcon(false)}>
         <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
-          <Text style={[styles.sheetTitle, { color: colors.text }]}>Group icon badlo</Text>
+          <Text style={[styles.sheetTitle, { color: colors.text }]}>Change group icon</Text>
           <View style={{ alignItems: 'center' }}>
             <View style={[styles.roomAvatar, { width: 84, height: 84, borderRadius: 42, backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
               <RoomIconView room={activeRoom} fallbackName={activeRoom.members.find(member => member.userId !== me)?.displayName ?? activeRoom.name} fallbackUserId={activeRoom.members.find(member => member.userId !== me)?.userId} fallbackAvatarRef={activeRoom.members.find(member => member.userId !== me)?.avatarId} size={66} />
             </View>
-            <Text style={{ color: colors.muted, fontSize: 12, marginTop: 8 }}>Icon poore group ko dikhega</Text>
+            <Text style={{ color: colors.muted, fontSize: 12, marginTop: 8 }}>The icon will be visible to the whole group</Text>
           </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center' }}>
             {['🥗', '💪', '🔥', '🍎', '☕', '🎉', '🏋️', '🌻', '🐣', '🍓'].map(emoji => (
@@ -2564,10 +2564,10 @@ export default function RoomChatScreen() {
             ))}
           </View>
           <Pressable onPress={() => void pickRoomIconPhoto(false)} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-            <ImageIcon size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Gallery se photo</Text>
+            <ImageIcon size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Photo from gallery</Text>
           </Pressable>
           <Pressable onPress={() => void pickRoomIconPhoto(true)} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-            <Camera size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Camera se photo</Text>
+            <Camera size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Photo from camera</Text>
           </Pressable>
           <CloseSheetButton onPress={() => setShowIcon(false)} colors={colors} />
         </View>
@@ -2589,7 +2589,7 @@ export default function RoomChatScreen() {
               : (
                 <View style={{ alignItems: 'center', gap: 10 }}>
                   {!fullImageFailed && <ActivityIndicator color="#fff" />}
-                  <Text style={{ color: '#fff', fontWeight: '700', textAlign: 'center', paddingHorizontal: 24 }}>{fullImageFailed ? 'Ye original format is phone par preview nahi hota. Neeche Save ya Share se original file milegi.' : 'Original HD photo load ho rahi hai'}</Text>
+                  <Text style={{ color: '#fff', fontWeight: '700', textAlign: 'center', paddingHorizontal: 24 }}>{fullImageFailed ? 'This original format cannot be previewed on this phone. Use Save or Share below to get the original file.' : 'Loading original HD photo'}</Text>
                 </View>
               )}
           </Pressable>
@@ -2606,7 +2606,7 @@ export default function RoomChatScreen() {
                 <Copy size={17} color={colors.text} /><Text style={{ color: colors.text, fontWeight: '800', fontSize: 13 }}>Copy</Text>
               </Pressable>
               <Pressable accessibilityLabel="Close full screen photo" onPress={() => setFullImage(null)} style={[styles.headerButton, { backgroundColor: colors.cardInner }]}>
-                <X size={17} color={colors.text} /><Text style={{ color: colors.text, fontWeight: '800', fontSize: 13 }}>Band karo</Text>
+                <X size={17} color={colors.text} /><Text style={{ color: colors.text, fontWeight: '800', fontSize: 13 }}>Close</Text>
               </Pressable>
             </View>
           )}

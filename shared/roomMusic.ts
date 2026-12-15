@@ -215,14 +215,14 @@ function cleanPeople(value: unknown): { userId: string; displayName: string }[] 
     const person = recordValue(entry);
     const userId = cleanText(person?.userId, '', 100);
     if (!userId) continue;
-    people.push({ userId, displayName: cleanText(person?.displayName, 'Dost', 80) || 'Dost' });
+    people.push({ userId, displayName: cleanText(person?.displayName, 'Friend', 80) || 'Friend' });
   }
   return people;
 }
 
 export function musicRequestNotice(recipientCount: number): string | null {
   if (recipientCount > 0) return null;
-  return 'Room me abhi sirf tum ho. Gana tumhare liye laga diya hai. Dost aayega to fir sabko bula lena.';
+  return 'You are the only one in the room right now. The song is playing for you. When a friend joins, invite everyone to listen together.';
 }
 
 // Music is optional room decoration. A corrupt payload must degrade to a
@@ -254,7 +254,7 @@ export function sanitizeRoomMusicState(value: unknown, expectedRoomId = ''): San
       thumbnailUrl: cleanThumbnail(song?.thumbnailUrl, videoId),
       authorName: cleanText(song?.authorName, '', 120),
       addedBy: cleanText(song?.addedBy, '', 100),
-      addedByName: cleanText(song?.addedByName, 'Dost', 80) || 'Dost',
+      addedByName: cleanText(song?.addedByName, 'Friend', 80) || 'Friend',
       createdAt: Math.max(0, cleanNumber(song?.createdAt)),
       reactions,
     });
@@ -281,7 +281,7 @@ export function sanitizeRoomMusicState(value: unknown, expectedRoomId = ''): San
         id: inviteId,
         queueId,
         hostUserId,
-        hostName: cleanText(rawInvite.hostName, 'Dost', 80) || 'Dost',
+        hostName: cleanText(rawInvite.hostName, 'Friend', 80) || 'Friend',
         createdAt: Math.max(0, cleanNumber(rawInvite.createdAt)),
         title: cleanText(rawInvite.title, 'YouTube song') || 'YouTube song',
         thumbnailUrl: videoId ? cleanThumbnail(rawInvite.thumbnailUrl, videoId) : null,

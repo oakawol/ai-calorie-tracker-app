@@ -42,9 +42,9 @@ export async function saveRoomImageToGallery(fileUri: string, mimeType: string):
     return 'saved';
   } catch {
     if (!granted) {
-      throw new Error('Gallery permission nahi mili. Settings me Photos permission on karke phir try karo.');
+      throw new Error('Gallery permission was not granted. Turn on Photos permission in Settings and try again.');
     }
-    throw new Error('Photo gallery me save nahi hui. Phir try karo.');
+    throw new Error('Photo could not be saved to your gallery. Please try again.');
   }
 }
 
@@ -52,7 +52,7 @@ export async function shareRoomImage(fileUri: string, mimeType: string): Promise
   if (hasNativeModule('ExpoSharing')) {
       const sharing = await import('expo-sharing').catch(() => null);
     if (sharing?.shareAsync && await sharing.isAvailableAsync().catch(() => false)) {
-      await sharing.shareAsync(fileUri, { mimeType, dialogTitle: 'Photo share karo' });
+      await sharing.shareAsync(fileUri, { mimeType, dialogTitle: 'Share photo' });
       return;
     }
   }

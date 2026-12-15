@@ -318,7 +318,7 @@ test('AI chat requires login and uses Cloudflare with session affinity and histo
   const monsterBody = await monster.json();
   assert.match(monsterBody.reply, /Caffeine/);
   assert.equal(monsterCalls, 2);
-  assert.match(seenSystem, /use friendly tum consistently/);
+  assert.match(seenSystem, /Always reply in English/);
   assert.match(seenSystem, /Never claim that you added water or food/);
   assert.match(seenSystem, /app itself handles supported actions locally/);
 
@@ -600,7 +600,7 @@ test('chat rooms wallpaper icon pins and pin room ordering', async t => {
   assert.equal(presetBody.wallpaper.updatedBy, 'Dost');
   assert.equal(typeof presetBody.wallpaper.updatedAt, 'number');
   assert.equal(presetBody.message.kind, 'system');
-  assert.equal(presetBody.message.text, 'Dost ne background badla');
+  assert.equal(presetBody.message.text, 'Dost changed the background');
   assert.equal(presetBody.room.wallpaper.id, 'matcha');
   assert.equal((await fetch(`${base}/rooms/${room.id}/wallpaper`, { method: 'PUT', headers: h1, body: JSON.stringify({ kind: 'preset', id: 'neon' }) })).status, 400);
   assert.equal((await fetch(`${base}/rooms/${room.id}/wallpaper`, { method: 'PUT', headers: h3, body: JSON.stringify({ kind: 'preset', id: 'sunset' }) })).status, 404);
@@ -613,7 +613,7 @@ test('chat rooms wallpaper icon pins and pin room ordering', async t => {
   assert.equal(photo.wallpaper.kind, 'photo');
   assert.equal(photo.wallpaper.id, undefined);
   assert.equal(photo.wallpaper.updatedBy, 'Aviral');
-  assert.equal(photo.message.text, 'Aviral ne background badla');
+  assert.equal(photo.message.text, 'Aviral changed the background');
   const wallpaperMedia = await fetch(`${base}/rooms/${room.id}/wallpaper/media`, { headers: h2 });
   assert.equal(wallpaperMedia.status, 200);
   assert.equal(wallpaperMedia.headers.get('content-type'), 'image/png');
@@ -632,7 +632,7 @@ test('chat rooms wallpaper icon pins and pin room ordering', async t => {
     { kind: 'emoji', value: '🌿', updatedBy: 'Dost' },
   );
   assert.equal(emoji.message.kind, 'system');
-  assert.equal(emoji.message.text, 'Dost ne group icon badla');
+  assert.equal(emoji.message.text, 'Dost changed the group icon');
   assert.equal((await fetch(`${base}/rooms/${room.id}/icon`, { method: 'PUT', headers: h1, body: JSON.stringify({ kind: 'emoji', value: '🌿 🌿' }) })).status, 400);
   assert.equal((await fetch(`${base}/rooms/${room.id}/icon`, { method: 'PUT', headers: h1, body: JSON.stringify({ kind: 'preset', value: '../secret' }) })).status, 400);
   assert.equal((await fetch(`${base}/rooms/${room.id}/icon`, { method: 'PUT', headers: h3, body: JSON.stringify({ kind: 'emoji', value: '🔥' }) })).status, 404);
@@ -660,8 +660,8 @@ test('chat rooms wallpaper icon pins and pin room ordering', async t => {
   const history = await (await fetch(`${base}/rooms/${room.id}/messages`, { headers: h1 })).json();
   assert.deepEqual(history.pinnedMessageIds, [text.message.id]);
   const systemTexts = history.messages.filter(message => message.kind === 'system').map(message => message.text);
-  assert.ok(systemTexts.includes('Dost ne background badla'));
-  assert.ok(systemTexts.includes('Dost ne group icon badla'));
+  assert.ok(systemTexts.includes('Dost changed the background'));
+  assert.ok(systemTexts.includes('Dost changed the group icon'));
   assert.ok(!systemTexts.some(value => value.includes('message pin')));
   const unpinned = await (await fetch(`${base}/rooms/${room.id}/messages/${text.message.id}/pin`, { method: 'POST', headers: h1, body: JSON.stringify({ pinned: false }) })).json();
   assert.deepEqual(unpinned.pinnedMessageIds, []);
@@ -716,9 +716,9 @@ test('chat rooms wallpaper pins and icon broadcast to all members including chan
     assert.ok(events.some(event => event.type === 'wallpaper' && event.wallpaper.id === 'farm-night'));
     assert.ok(events.some(event => event.type === 'pins' && event.pinnedMessageIds.includes(text.message.id)));
     assert.ok(events.some(event => event.type === 'room_icon' && event.icon.value === '🌙'));
-    assert.ok(events.some(event => event.type === 'message' && event.message.kind === 'system' && event.message.text === 'Aviral ne background badla'));
+    assert.ok(events.some(event => event.type === 'message' && event.message.kind === 'system' && event.message.text === 'Aviral changed the background'));
     assert.ok(!events.some(event => event.type === 'message' && event.message.kind === 'system' && event.message.text.includes('message pin')));
-    assert.ok(events.some(event => event.type === 'message' && event.message.kind === 'system' && event.message.text === 'Aviral ne group icon badla'));
+    assert.ok(events.some(event => event.type === 'message' && event.message.kind === 'system' && event.message.text === 'Aviral changed the group icon'));
   }
 });
 
@@ -820,7 +820,7 @@ test('AI chat conversations create list rename delete owner isolation auto title
   const createdA = await fetch(`${base}/chat/conversations`, { method: 'POST', headers: h1, body: '{}' });
   assert.equal(createdA.status, 201);
   const a = (await createdA.json()).conversation;
-  assert.equal(a.title, 'Nayi baat');
+  assert.equal(a.title, 'New chat');
   assert.equal(a.messageCount, 0);
   assert.equal(a.lastMessage, null);
   const b = (await (await fetch(`${base}/chat/conversations`, { method: 'POST', headers: h1, body: '{}' })).json()).conversation;
@@ -922,7 +922,7 @@ test('AI chat old history migrates into one conversation per user', async t => {
   assert.equal(history.messages.length, 2);
   const listedTwo = await (await fetch(`${base}/chat/conversations`, { headers: h2 })).json();
   assert.equal(listedTwo.conversations.length, 1);
-  assert.equal(listedTwo.conversations[0].title, 'Purani baat');
+  assert.equal(listedTwo.conversations[0].title, 'Earlier chat');
   // Listing again must not migrate twice.
   const listedAgain = await (await fetch(`${base}/chat/conversations`, { headers: h1 })).json();
   assert.equal(listedAgain.conversations.length, 1);
@@ -1014,10 +1014,10 @@ test('AI chat photo question uses Gemini and transcribe returns transcript', asy
   assert.equal(photoBody.smartAvailable, false);
   assert.match(photoBody.reply, /andaza/);
   assert.equal(photoBody.conversation.title, 'Is thali me protein kitna hoga?');
-  assert.match(prompts[0], /Hinglish/);
+  assert.match(prompts[0], /Always answer in English/);
   assert.match(prompts[0], /Protein 15 g of 110 g/);
   const stored = await (await fetch(`${base}/chat/conversations/${photoBody.conversationId}`, { headers: h1 })).json();
-  assert.equal(stored.messages[0].content, 'Is thali me protein kitna hoga?\n[Photo bheji]');
+  assert.equal(stored.messages[0].content, 'Is thali me protein kitna hoga?\n[Photo sent]');
   assert.ok(!JSON.stringify(stored).includes(png.toString('base64')), 'base64 is never stored in history');
 
   const transcribed = await fetch(`${base}/chat/transcribe`, {
@@ -1379,7 +1379,7 @@ test('solo room music request and reset never lock the room', async t => {
   assert.equal(requested.status, 201);
   const requestBody = await requested.json();
   assert.equal(requestBody.recipientCount, 0);
-  assert.match(requestBody.notice, /sirf tum ho/);
+  assert.match(requestBody.notice, /only person in this room/);
   assert.equal(requestBody.inviteId, null);
   assert.equal(requestBody.music.invite, null);
   assert.equal(requestBody.music.recipientCount, 0);

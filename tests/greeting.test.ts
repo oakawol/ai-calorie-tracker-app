@@ -3,8 +3,8 @@ import { homeGreeting, nightLine } from '../shared/greeting';
 
 describe('home greeting by local time', () => {
   it('uses the custom night message from midnight to 5', () => {
-    expect(homeGreeting(0, 'Aviral')).toBe('Abhi tak soye nahi, Aviral?');
-    expect(homeGreeting(4, 'Aviral')).toBe('Abhi tak soye nahi, Aviral?');
+    expect(homeGreeting(0, 'Aviral')).toBe('Still awake, Aviral?');
+    expect(homeGreeting(4, 'Aviral')).toBe('Still awake, Aviral?');
     expect(nightLine(2, 3)).toBeTruthy();
   });
 

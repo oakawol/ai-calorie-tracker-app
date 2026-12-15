@@ -10,7 +10,7 @@ import { C, s } from './ui';
 
 const ACTIONS = [
   { label: 'Photo', note: 'Gallery or camera. AI reads the plate.', mode: 'Photo', icon: Camera },
-  { label: 'Voice', note: 'Hindi, English or mix. Bol kar batao.', mode: 'Voice', icon: Mic },
+  { label: 'Voice', note: 'Say your meal out loud.', mode: 'Voice', icon: Mic },
   { label: 'Search', note: 'Recent and saved first. Typo chalega.', mode: 'Search', icon: Search },
   { label: 'Barcode', note: 'Scan a packet and check the numbers.', mode: 'Barcode', icon: ScanBarcode },
 ] as const;

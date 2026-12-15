@@ -262,7 +262,7 @@ function AiSheet({
           )}
           {job.status === 'processing' && (
             <Text maxFontSizeMultiplier={1.3} style={{ color: colors.muted, fontSize: 12.5, lineHeight: 18, textAlign: 'center', includeFontPadding: true }}>
-              Background me bhej do, result ready hote hi pill aa jayega.
+              Send it to the background and a pill will appear when the result is ready.
             </Text>
           )}
         </View>
@@ -321,7 +321,7 @@ function AiPill({ job, onPress }: { job: AiJobSnapshot; onPress: () => void }) {
   const { colors, isDark } = useAppTheme();
   const ready = job.status === 'ready';
   const error = job.status === 'error';
-  const label = ready ? job.readyLabel : error ? 'AI could not finish. Tap to see.' : `${job.title} AI working hai. Tap to open.`;
+  const label = ready ? job.readyLabel : error ? 'AI could not finish. Tap to see.' : `${job.title}. AI is working. Tap to open.`;
   return (
     <Pressable
       accessibilityRole="button"
@@ -361,7 +361,7 @@ function AiPill({ job, onPress }: { job: AiJobSnapshot; onPress: () => void }) {
           {ready ? job.readyLabel : error ? 'AI could not finish' : job.title}
         </Text>
         <Text numberOfLines={1} maxFontSizeMultiplier={1.2} style={{ color: colors.muted, fontSize: 11.5, lineHeight: 16, fontWeight: '700', includeFontPadding: true }}>
-          {ready ? 'Tap karke result kholo' : error ? 'Tap karke wajah dekho' : 'Background me chal raha hai'}
+          {ready ? 'Tap to open the result' : error ? 'Tap to see why' : 'Running in the background'}
         </Text>
       </View>
     </Pressable>
@@ -404,7 +404,7 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
       try { router.navigate(job.resultRoute as never); } catch { /* Result still opens in place. */ }
     }
     void Promise.resolve(job.onResult(result as never)).catch(error => {
-      const message = error instanceof Error ? error.message : 'Result khul nahi paya. Dobara try karo.';
+      const message = error instanceof Error ? error.message : 'The result could not be opened. Please try again.';
       const failed: InternalJob = {
         ...job,
         id: `${job.id}-open-error`,
@@ -450,7 +450,7 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
       title: options.title,
       detail: options.detail,
       statuses: options.statuses?.length ? options.statuses : ['Hang tight. Loading the macros.'],
-      readyLabel: options.readyLabel ?? 'AI result ready hai',
+      readyLabel: options.readyLabel ?? 'Your AI result is ready',
       status: 'processing',
       foreground: !options.showAfterMs,
       createdAt: Date.now(),
@@ -495,7 +495,7 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
       .catch(error => {
         const current = jobsRef.current.get(id);
         if (!current || current.cancelled || current.consumed) return;
-        const failure = error instanceof Error ? error : new Error('AI processing nahi ho paya. Dobara try karo.');
+        const failure = error instanceof Error ? error : new Error('AI processing could not be completed. Please try again.');
         current.status = 'error';
         current.error = failure.message;
         if (current.showTimer) clearTimeout(current.showTimer);
