@@ -10,7 +10,7 @@ import { Ban, Camera, ChevronLeft, ChevronRight, Check, CheckCheck, Download, Fi
 import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
-  connectRoomSocket, createRoom, deleteRoomMessage, downloadRoomDocument, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, listRooms,
+  connectRoomSocket, createRoom, deleteRoomMessage, deleteRoomMessageForMe, undoDeleteRoomMessageForMe, downloadRoomDocument, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, listRooms,
   markRoomDelivered, markRoomRead, muteChatRoom, removeRoomIcon, pinChatRoom, pinRoomMessage, reactToMessage, roomIconDataUri, roomImageBase64, roomImageDataUri, roomImageFileUri, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
   updateRoomProfile, type ChatRoom, type RoomMediaFilter, type RoomMessage, type RoomMusicState, type RoomSocket, type RoomWallpaperPresetId,
 } from '../../src/lib/roomChat';
@@ -34,6 +34,9 @@ import { roomImageMimeType, roomImageSizeLabel } from '../../shared/roomImage';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 import ProfileAvatar from '../ProfileAvatar';
 import RoomProfile from '../RoomProfile';
+import MessageActionOverlay from '../MessageActionOverlay';
+import MessageSwipe from '../MessageSwipe';
+import ReplyPreviewBar from '../ReplyPreviewBar';
 import { memberDisplayName, roomDisplayTitle } from '../../shared/chatProfile';
 import { profilePhotoAvatarRef } from '../../shared/profilePhoto';
 import { applyTypingEvent, pruneTypers, typingLabel, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
@@ -56,7 +59,6 @@ function isEmojiOnly(text: string): boolean {
 }
 const EMOJIS = ['😀', '😂', '❤️', '👍', '🙏', '😮', '😢', '🔥', '💪', '🥗', '🍎', '☕', '🎉', '👏', '😴', '🤔'];
 type ChatDisplayItem = { kind: 'message'; message: RoomMessage } | { kind: 'stack'; key: string; messages: RoomMessage[] };
-const REACTIONS = ['❤️', '😂', '👍', '😮', '😢', '🙏'];
 const WALLPAPERS = [
   { id: 'farm-night', label: 'Farm Night', bg: '#241631', dot: '#3A2450' },
   { id: 'parchment', label: 'Parchment', bg: '#EFE3C8', dot: '#E2D2AC' },
@@ -451,33 +453,6 @@ function RoomIconView({ room, fallbackName, fallbackUserId, fallbackAvatarRef, s
   if (icon?.kind === 'emoji' && icon.value) return <Text style={{ fontSize: size * 0.62 }}>{icon.value}</Text>;
   if (icon?.kind === 'photo' && uri) return <Image source={{ uri }} style={{ width: size, height: size, borderRadius: size / 2 }} resizeMode="cover" />;
   return <ProfileAvatar name={fallbackName || room.name} userId={fallbackUserId} avatarRef={fallbackAvatarRef} size={size} />;
-}
-
-function SwipeReply({ disabled = false, onReply, onReact, children }: { disabled?: boolean; onReply: () => void; onReact: () => void; children: React.ReactNode }) {
-  const translateX = useRef(new Animated.Value(0)).current;
-  const triggered = useRef(false);
-  const pan = useRef(PanResponder.create({
-    onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dx) > 14 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.6,
-    onPanResponderMove: (_event, gesture) => {
-      translateX.setValue(Math.max(-72, Math.min(72, gesture.dx)));
-      if (Math.abs(gesture.dx) > 56 && !triggered.current) { triggered.current = true; void hapticTabSelect(); }
-    },
-    onPanResponderRelease: (_event, gesture) => {
-      if (gesture.dx < -56) onReply(); else if (gesture.dx > 56) onReact();
-      triggered.current = false;
-      Animated.spring(translateX, { toValue: 0, damping: 18, stiffness: 240, useNativeDriver: true }).start();
-    },
-    onPanResponderTerminate: () => {
-      triggered.current = false;
-      Animated.spring(translateX, { toValue: 0, damping: 18, stiffness: 240, useNativeDriver: true }).start();
-    },
-  })).current;
-  if (disabled) return <>{children}</>;
-  return (
-    <Animated.View {...pan.panHandlers} style={{ transform: [{ translateX }] }}>
-      {children}
-    </Animated.View>
-  );
 }
 
 type VoicePlayerHandle = {
@@ -973,6 +948,7 @@ export default function RoomChatScreen() {
   const [showRoomSearch, setShowRoomSearch] = useState(false);
   const [reactionFor, setReactionFor] = useState<RoomMessage | null>(null);
   const [toastText, setToastText] = useState('');
+  const [toastAction, setToastAction] = useState<{ label: string; onPress: () => void } | null>(null);
   const [pinCycle, setPinCycle] = useState(0);
   const [searchResults, setSearchResults] = useState<RoomMessage[] | null>(null);
   const [queue, setQueue] = useState<QueuedRoomEntry[]>([]);
@@ -1201,6 +1177,17 @@ export default function RoomChatScreen() {
       if (event.type === 'message_update' && activeRoomRef.current === event.roomId) {
         setMessages(current => current.map(item => item.id === event.message.id ? mergeRoomMessageReceiptState(item, event.message) : item));
       }
+      if (event.type === 'message_hidden') {
+        if (activeRoomRef.current === event.roomId) {
+          setMessages(current => {
+            if (event.hidden) return current.filter(item => item.id !== event.messageId);
+            if (!event.message || current.some(item => item.id === event.messageId)) return current;
+            return [...current, event.message].sort((a, b) => a.createdAt - b.createdAt);
+          });
+          if (event.hidden) setPinnedIds(current => current.filter(id => id !== event.messageId));
+        }
+        void refreshRooms().catch(() => undefined);
+      }
       if (event.type === 'typing') {
         setTypersByRoom(current => applyTypingEvent(current, event));
       }
@@ -1299,10 +1286,11 @@ export default function RoomChatScreen() {
     finally { busyRef.current = false; setBusy(false); }
   };
 
-  function showToast(text: string) {
+  function showToast(text: string, action?: { label: string; onPress: () => void }) {
     setToastText(text);
+    setToastAction(action ?? null);
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToastText(''), 2200);
+    toastTimer.current = setTimeout(() => { setToastText(''); setToastAction(null); }, action ? 6000 : 2200);
   }
 
   const queuedToMessage = useCallback((entry: QueuedRoomEntry): RoomMessage => {
@@ -2411,7 +2399,7 @@ export default function RoomChatScreen() {
                   <Text style={{ color: colors.muted, fontSize: 11.5, lineHeight: 16, fontWeight: '800', textAlign: 'center' }}>{message.text}</Text>
                 </View>
               ) : (
-              <SwipeReply disabled={message.deleted} onReply={() => { if (!message.deleted) { setReplyTo(message); setEditing(null); } }} onReact={() => { if (!message.deleted) setReactionFor(message); }}>
+              <MessageSwipe disabled={message.deleted} iconColor={dm.text} iconBackground={dm.surfaceStrong} onReply={() => { if (!message.deleted) { setReplyTo(message); setEditing(null); } }} onReact={() => { if (!message.deleted) setReactionFor(message); }}>
               <View style={[styles.bubbleRow, own ? styles.bubbleRowOwn : styles.bubbleRowOther, (message.reactions ?? []).length > 0 ? { marginBottom: 13 } : null]}>
                 {!own && message.kind !== 'voice' && <ProfileAvatar name={message.senderName} userId={message.userId} avatarRef={message.senderAvatar} size={28} />}
                 <View style={{ maxWidth: '84%', minWidth: 0, alignItems: own ? 'flex-end' : 'flex-start' }}>
@@ -2433,7 +2421,7 @@ export default function RoomChatScreen() {
                 )}
                 <Pressable
                   accessibilityLabel={message.deleted ? 'Deleted message' : 'Message options'}
-                  onLongPress={message.deleted ? undefined : () => setActionFor(message)}
+                  onLongPress={message.deleted ? undefined : () => { void hapticTabSelect(); setActionFor(message); }}
                   style={[styles.bubble, { maxWidth: '100%' }, (message.kind === 'image' || message.kind === 'video' || message.kind === 'steps') ? { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: 'transparent' } : message.kind === 'voice' ? { paddingHorizontal: 10, paddingVertical: 8 } : isEmojiOnly(message.text) && !message.deleted ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' } : null, highlightId === message.id || message.mentions?.includes(me) ? { borderColor: dm.accent, borderWidth: 2 } : null, own
                     ? { backgroundColor: isEmojiOnly(message.text) && !message.deleted || message.kind === 'image' || message.kind === 'video' || message.kind === 'steps' ? 'transparent' : dm.own, borderColor: 'transparent', borderWidth: 0 }
                     : { backgroundColor: isEmojiOnly(message.text) && !message.deleted || message.kind === 'image' || message.kind === 'video' || message.kind === 'steps' ? 'transparent' : dm.other, borderColor: 'transparent', borderWidth: 0 }]}>
@@ -2448,7 +2436,7 @@ export default function RoomChatScreen() {
                     </View>
                   ) : message.kind === 'image' ? (
                     <View>
-                      <ImageBubble roomId={activeRoom.id} message={message} onOpen={openFullImage} onLongPress={setActionFor} />
+                      <ImageBubble roomId={activeRoom.id} message={message} onOpen={openFullImage} onLongPress={item => { if (!item.deleted) { void hapticTabSelect(); setActionFor(item); } }} />
                       {!!message.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={activeRoom.members.map(member => memberDisplayName(member))} fontSize={chatFontSize} /></View>}
                     </View>
                   ) : message.kind === 'video' ? (
@@ -2462,7 +2450,7 @@ export default function RoomChatScreen() {
                     <StepsChatCard snapshot={message.steps} messageId={message.id} senderName={message.senderName} />
                   ) : message.kind === 'document' ? (
                     <View>
-                      <DocumentBubble roomId={activeRoom.id} message={message} own={own} colors={colors} onLongPress={() => setActionFor(message)} />
+                      <DocumentBubble roomId={activeRoom.id} message={message} own={own} colors={colors} onLongPress={() => { if (!message.deleted) { void hapticTabSelect(); setActionFor(message); } }} />
                       {!!message.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={activeRoom.members.map(member => memberDisplayName(member))} fontSize={chatFontSize} /></View>}
                     </View>
                   ) : (
@@ -2491,41 +2479,41 @@ export default function RoomChatScreen() {
                 </View>
                 </View>
               </View>
-              </SwipeReply>
+              </MessageSwipe>
               )}
             </View>
           );
         }}
       />
       {(replyTo || editing) && (
-        <View style={[styles.replyBar, { backgroundColor: colors.card, borderColor: colors.line }]}>
+        <ReplyPreviewBar style={{ ...styles.replyBar, backgroundColor: colors.card, borderColor: colors.line }}>
           <View style={{ flex: 1 }}>
-            <Text style={{ color: dm.accent, fontSize: 12, fontWeight: '800' }}>{editing ? 'Edit message' : `Reply to ${replyTo?.senderName}`}</Text>
+            <Text style={{ color: dm.accent, fontSize: 12, fontWeight: '800' }}>{editing ? 'Edit message' : `Replying to ${replyTo?.senderName}`}</Text>
             <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12 }}>{editing?.text ?? (replyTo?.kind === 'image' ? '📷 Photo' : replyTo?.kind === 'voice' ? '🎤 Voice note' : replyTo?.kind === 'document' ? `📄 ${replyTo.fileName || 'Document'}` : replyTo?.kind === 'steps' ? `👣 ${replyTo.text || 'Steps today'}` : replyTo?.text)}</Text>
           </View>
           <Pressable accessibilityLabel="Cancel reply or edit" onPress={() => { setReplyTo(null); setEditing(null); setDraft(''); }}>
             <X size={18} color={colors.muted} />
           </Pressable>
-        </View>
+        </ReplyPreviewBar>
       )}
-      {reactionFor && !reactionFor.deleted && (
-        <View style={[styles.emojiRow, { backgroundColor: dm.system, borderColor: dm.line, justifyContent: 'center' }]}>
-          {REACTIONS.map(emoji => (
-            <Pressable key={emoji} accessibilityLabel={`React ${emoji}`} onPress={() => void act(async () => {
-              const mine = reactionFor.reactions.some(r => r.userId === me && r.emoji === emoji);
-              const updated = await reactToMessage(activeRoom.id, reactionFor.id, mine ? '' : emoji);
-              setMessages(current => current.map(item => item.id === updated.id ? updated : item));
-              setReactionFor(null);
-              void hapticButtonPress();
-            })} style={styles.emojiButton}>
-              <Text style={{ fontSize: 26 }}>{emoji}</Text>
-            </Pressable>
-          ))}
-          <Pressable accessibilityLabel="Close reactions" onPress={() => setReactionFor(null)} style={styles.emojiButton}>
-            <X size={20} color={dm.systemText} />
-          </Pressable>
-        </View>
-      )}
+      <MessageActionOverlay
+        message={reactionFor && !reactionFor.deleted ? reactionFor : null}
+        own={reactionFor?.userId === me}
+        pinned={!!reactionFor && pinnedIds.includes(reactionFor.id)}
+        reactionsOnly
+        onClose={() => setReactionFor(null)}
+        onReact={emoji => void act(async () => {
+          if (!reactionFor) return;
+          const mine = reactionFor.reactions.some(r => r.userId === me && r.emoji === emoji);
+          const updated = await reactToMessage(activeRoom.id, reactionFor.id, mine ? '' : emoji);
+          setMessages(current => current.map(item => item.id === updated.id ? updated : item));
+          setReactionFor(null);
+        })}
+        onReply={() => undefined}
+        onPin={() => undefined}
+        onDeleteForMe={() => undefined}
+        onUnsend={() => undefined}
+      />
       <RoomMusicParty
         roomId={activeRoom.id}
         me={me}
@@ -2564,7 +2552,7 @@ export default function RoomChatScreen() {
         </View>
       )}
       {uploadProgress !== null && (
-        <View style={[styles.replyBar, { backgroundColor: colors.card, borderColor: colors.line }]}>
+        <View style={{ ...styles.replyBar, backgroundColor: colors.card, borderColor: colors.line }}>
           <View style={{ flex: 1 }}>
             <Text style={{ color: colors.text, fontSize: 13, fontWeight: '700' }}>{uploadLabel} {Math.round(uploadProgress * 100)}%</Text>
             <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.cardInner, marginTop: 6 }}>
@@ -2665,8 +2653,13 @@ export default function RoomChatScreen() {
         </View>
       )}
       {!!toastText && (
-        <View pointerEvents="none" style={{ position: 'absolute', alignSelf: 'center', bottom: 130, backgroundColor: dm.system, borderColor: 'transparent', borderWidth: 0, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9, maxWidth: '88%' }}>
-          <Text numberOfLines={2} style={{ color: dm.systemText, fontWeight: '800', fontSize: 13, textAlign: 'center' }}>{toastText}</Text>
+        <View style={{ position: 'absolute', alignSelf: 'center', bottom: 130, flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: dm.system, borderColor: 'transparent', borderWidth: 0, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9, maxWidth: '92%' }}>
+          <Text numberOfLines={2} style={{ color: dm.systemText, fontWeight: '800', fontSize: 13, textAlign: 'center', flexShrink: 1 }}>{toastText}</Text>
+          {!!toastAction && (
+            <Pressable accessibilityLabel={toastAction.label} onPress={() => { const action = toastAction; setToastText(''); setToastAction(null); action.onPress(); }} hitSlop={8}>
+              <Text style={{ color: dm.accent, fontWeight: '900', fontSize: 13 }}>{toastAction.label}</Text>
+            </Pressable>
+          )}
         </View>
       )}
       <SheetModal visible={showAttach} onClose={() => setShowAttach(false)}>
@@ -2703,69 +2696,61 @@ export default function RoomChatScreen() {
             <CloseSheetButton onPress={() => setShowAttach(false)} colors={colors} />
           </View>
       </SheetModal>
-      <SheetModal visible={!!actionFor && !actionFor.deleted} onClose={() => setActionFor(null)}>
-          <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-around' }}>
-              {REACTIONS.map(emoji => (
-                <Pressable key={emoji} accessibilityLabel={`React ${emoji}`} onPress={() => { void hapticTabSelect(); void act(async () => {
-                  if (!actionFor) return;
-                  const mine = actionFor.reactions.find(r => r.userId === me)?.emoji === emoji;
-                  const updated = await reactToMessage(activeRoom.id, actionFor.id, mine ? '' : emoji);
-                  setMessages(current => current.map(item => item.id === updated.id ? updated : item));
-                  setActionFor(null);
-                }); }} style={styles.emojiButton}><Text style={{ fontSize: 26 }}>{emoji}</Text></Pressable>
-              ))}
-            </View>
-            <Pressable onPress={() => { setReplyTo(actionFor); setEditing(null); setActionFor(null); }} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-              <Text style={{ color: colors.text, fontWeight: '700' }}>↩ Reply</Text>
-            </Pressable>
-            {actionFor?.kind === 'image' && !actionFor.deleted && (
-              <>
-                <Pressable accessibilityLabel="Save photo to gallery" onPress={() => actionFor && runImageAction(actionFor, 'save')} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-                  <Download size={19} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Save to gallery (original HD)</Text>
-                </Pressable>
-                <Pressable accessibilityLabel="Share photo" onPress={() => actionFor && runImageAction(actionFor, 'share')} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-                  <Share2 size={19} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Share photo</Text>
-                </Pressable>
-                <Pressable accessibilityLabel="Copy photo" onPress={() => actionFor && runImageAction(actionFor, 'copy')} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-                  <Copy size={19} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Copy photo</Text>
-                </Pressable>
-              </>
-            )}
-            {actionFor && actionFor.kind !== 'system' && (
-              <Pressable onPress={() => void act(async () => {
-                const pinning = !pinnedIds.includes(actionFor.id);
-                const result = await pinRoomMessage(activeRoom.id, actionFor.id, pinning);
-                setPinnedIds(result.pinnedMessageIds);
-                setPinCycle(Math.max(0, result.pinnedMessageIds.length - 1));
-                setActionFor(null);
-                showToast(pinning ? 'Message pinned 📌' : 'Pin removed 📌');
+      <MessageActionOverlay
+        message={actionFor && !actionFor.deleted ? actionFor : null}
+        own={actionFor?.userId === me}
+        pinned={!!actionFor && pinnedIds.includes(actionFor.id)}
+        onClose={() => setActionFor(null)}
+        onReact={emoji => void act(async () => {
+          if (!actionFor) return;
+          const mine = actionFor.reactions.find(r => r.userId === me)?.emoji === emoji;
+          const updated = await reactToMessage(activeRoom.id, actionFor.id, mine ? '' : emoji);
+          setMessages(current => current.map(item => item.id === updated.id ? updated : item));
+          setActionFor(null);
+        })}
+        onReply={() => { if (actionFor && !actionFor.deleted) { setReplyTo(actionFor); setEditing(null); } setActionFor(null); }}
+        onPin={() => void act(async () => {
+          if (!actionFor) return;
+          const pinning = !pinnedIds.includes(actionFor.id);
+          const result = await pinRoomMessage(activeRoom.id, actionFor.id, pinning);
+          setPinnedIds(result.pinnedMessageIds);
+          setPinCycle(Math.max(0, result.pinnedMessageIds.length - 1));
+          setActionFor(null);
+          showToast(pinning ? 'Message pinned' : 'Pin removed');
+          void refreshRooms().catch(() => undefined);
+        })}
+        onDeleteForMe={() => {
+          const target = actionFor;
+          if (!target || target.userId === me || target.deleted) return;
+          setActionFor(null);
+          void act(async () => {
+            await deleteRoomMessageForMe(activeRoom.id, target.id);
+            setMessages(current => current.filter(item => item.id !== target.id));
+            setPinnedIds(current => current.filter(id => id !== target.id));
+            if (replyTo?.id === target.id) setReplyTo(null);
+            showToast('Deleted for you', {
+              label: 'Undo delete for me',
+              onPress: () => void act(async () => {
+                const restored = await undoDeleteRoomMessageForMe(activeRoom.id, target.id);
+                if (restored) setMessages(current => current.some(item => item.id === restored.id) ? current : [...current, restored].sort((a, b) => a.createdAt - b.createdAt));
                 void refreshRooms().catch(() => undefined);
-              })} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-                <Text style={{ color: colors.text, fontWeight: '700' }}>📌 {pinnedIds.includes(actionFor.id) ? 'Remove pin' : 'Pin message'}</Text>
-              </Pressable>
-            )}
-            {actionFor?.userId === me && actionFor.kind === 'text' && !actionFor.deleted && (
-              <Pressable onPress={() => { setEditing(actionFor); setDraft(actionFor.text); setReplyTo(null); setActionFor(null); }} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-                <Text style={{ color: colors.text, fontWeight: '700' }}>✏️ Edit</Text>
-              </Pressable>
-            )}
-            {actionFor?.userId === me && !actionFor.deleted && (
-              <Pressable onPress={() => Alert.alert('Delete this message? 🐣', 'This message will be deleted for everyone.', [
-                { text: 'Keep it', style: 'cancel' },
-                { text: 'Yes, delete', style: 'destructive', onPress: () => void act(async () => {
-                  if (!actionFor) return;
-                  const updated = await deleteRoomMessage(activeRoom.id, actionFor.id);
-                  setMessages(current => current.map(item => item.id === updated.id ? updated : item));
-                  setActionFor(null);
-                }) },
-              ])} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-                <Trash2 size={18} color={colors.danger} /><Text style={{ color: colors.danger, fontWeight: '700' }}>Delete</Text>
-              </Pressable>
-            )}
-            <CloseSheetButton onPress={() => setActionFor(null)} colors={colors} />
-          </View>
-      </SheetModal>
+              }),
+            });
+            void refreshRooms().catch(() => undefined);
+          });
+        }}
+        onUnsend={() => {
+          const target = actionFor;
+          if (!target || target.userId !== me || target.deleted) return;
+          setActionFor(null);
+          void act(async () => {
+            const updated = await deleteRoomMessage(activeRoom.id, target.id);
+            setMessages(current => current.map(item => item.id === updated.id ? updated : item));
+            showToast('Message unsent');
+            void refreshRooms().catch(() => undefined);
+          });
+        }}
+      />
       <RoomProfile
         visible={showMembers}
         room={activeRoom}

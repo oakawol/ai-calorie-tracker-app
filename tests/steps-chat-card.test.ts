@@ -41,7 +41,7 @@ describe('chat steps card', () => {
   });
 
   it('shows exactly three attachment options and keeps camera in composer', () => {
-    const sheet = roomChat.slice(roomChat.indexOf('<SheetModal visible={showAttach}'), roomChat.indexOf('<SheetModal visible={!!actionFor'));
+    const sheet = roomChat.slice(roomChat.indexOf('<SheetModal visible={showAttach}'), roomChat.lastIndexOf('<MessageActionOverlay'));
     expect(sheet.match(/<Pressable accessibilityLabel=/g)).toHaveLength(3);
     expect(sheet).toContain('accessibilityLabel="Document"');
     expect(sheet).toContain('accessibilityLabel="Photo or video from gallery"');
