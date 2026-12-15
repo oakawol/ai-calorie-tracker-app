@@ -24,10 +24,7 @@ export default function ProfileScreen() {
   const [p, setP] = useState<Profile>(n.profile);
   const [savedGoalProfile, setSavedGoalProfile] = useState<Profile>(n.profile);
   const goalDirty = !sameGoalProfile(p, savedGoalProfile);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [message, setMessage] = useState('');
-  const [signup, setSignup] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteText, setDeleteText] = useState('');
@@ -327,23 +324,14 @@ export default function ProfileScreen() {
 
       <Card>
         <Text style={s.label}>{n.user ? 'Your account' : 'Make your progress go with you'}</Text>
-        <Text style={s.sub}>{n.user ? n.user.email : n.configured ? 'Sign in to sync your meals and goals across devices.' : 'You are in local mode on this device. Sign in with your Oakawol email account from the sign in screen to sync.'}</Text>
+        <Text style={s.sub}>{n.user ? n.user.email : 'You are in local mode on this device. Sign in with your Oakawol email account to sync with Oracle.'}</Text>
         {n.user ? (
           <Button title="Sign out" secondary onPress={() => void act(n.signOut, 'Signed out.')} />
-        ) : n.configured ? (
-          <>
-            <Field label="Email" value={email} onChange={setEmail} />
-            <View style={{ gap: 8 }}>
-              <Text style={s.sub}>Password</Text>
-              <TextInput accessibilityLabel="Password" secureTextEntry style={s.input} value={password} onChangeText={setPassword} />
-            </View>
-            <Button title={signup ? 'Create account' : 'Sign in'} disabled={busy} onPress={() => void act(() => signup ? n.signUp(email, password) : n.signIn(email, password), signup ? 'Check your email to confirm your account.' : 'Welcome back.')} />
-            <Pressable onPress={() => setSignup(!signup)}>
-              <Text style={{ color: C.coral, fontSize: 13 }}>{signup ? 'Already have an account? Sign in' : 'New here? Create an account'}</Text>
-            </Pressable>
-          </>
         ) : (
-          <Button title="Reset demo data" secondary onPress={() => void act(n.resetDemo, 'Demo restored.')} />
+          <>
+            <Button title="Sign in with email code" onPress={() => router.push('/auth' as never)} />
+            <Button title="Reset demo data" secondary onPress={() => void act(n.resetDemo, 'Demo restored.')} />
+          </>
         )}
       </Card>
 

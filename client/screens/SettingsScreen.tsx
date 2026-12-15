@@ -7,7 +7,6 @@ import { useNutrition } from '../../src/store';
 import { THEME_OPTIONS, useAppTheme } from '../../src/theme/ThemeContext';
 import { hapticGoalCelebration, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
 import { setRemindersEnabled } from '../../src/services/notifications';
-import { supabase } from '../../src/lib/supabase';
 import PixelAvatar from '../PixelAvatar';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 import ThemeLogo from '../ThemeLogo';
@@ -96,7 +95,6 @@ export default function SettingsScreen() {
   const [heightUnit, setHeightUnit] = useState<'cm' | 'ft'>('cm');
   const [heightInput, setHeightInput] = useState(String(n.profile.height));
   const [bodyFat, setBodyFat] = useState(Math.round(n.profile.bodyFatPct ?? 20));
-  const [resetEmail, setResetEmail] = useState(n.user?.email ?? '');
   const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
 
   useEffect(() => {
@@ -326,25 +324,8 @@ export default function SettingsScreen() {
           {sectionHeader('Reset Password')}
           {openSection === 'Reset Password' && (
             <>
-              {n.authKind === 'oracle' ? (
-                <>
-                  <Text style={s.sub}>Your Oakawol account signs in with a one time email code, so there is no password to reset. Sign out and request a fresh code whenever you need access.</Text>
-                  <Button title="Go to sign in" secondary onPress={() => router.push('/auth')} />
-                </>
-              ) : supabase ? (
-                <>
-                  <Text style={s.sub}>We email a secure reset link. The link opens a page where you choose a new password. We never see or store your password in the app.</Text>
-                  <Field label="Email" value={resetEmail} onChange={setResetEmail} />
-                  <Button title="Email me a reset link" onPress={() => {
-                    if (!resetEmail.trim()) { setMessage('Add your account email first.'); return; }
-                    void supabase!.auth.resetPasswordForEmail(resetEmail.trim())
-                      .then(({ error }) => setMessage(error ? error.message : 'Reset link sent. Check your email.'))
-                      .catch(() => setMessage('Reset email could not send right now.'));
-                  }} />
-                </>
-              ) : (
-                <Text style={s.sub}>Password accounts are not configured in this build. Oakawol email sign in uses a one time code instead of a password.</Text>
-              )}
+              <Text style={s.sub}>Your Oakawol account signs in with a one time email code, so there is no password to reset. Sign out and request a fresh code whenever you need access.</Text>
+              <Button title="Go to sign in" secondary onPress={() => router.push('/auth')} />
             </>
           )}
         </Card>

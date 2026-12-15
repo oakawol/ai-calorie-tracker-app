@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { AppState, Platform } from 'react-native';
+import { AppState } from 'react-native';
 
 import type { AppSettingsState, BiomarkerLog, BodyLog, Food, FoodHistoryEntry, FoodLog, Goals, MealType, Milestone, Profile, ProgressPhoto, SavedFood, SleepLog, Streak, WeightLog, CoachCheckin, WaterLog } from '../shared/types';
 import { evaluateWeeklyCoach, sundayWeekStart } from '../shared/adaptiveCoach';
@@ -12,20 +12,19 @@ import { activateReminderAccount } from './services/notifications';
 import { getHealthStatus, flushHealthDeletes, HEALTH_PROVIDER_NAME, readHealthWeights, writeMealToHealth, removeMealFromHealth, writeWeightToHealth } from './services/healthKit';
 import { createDemoLogs, createDemoWeights, DEFAULT_GOALS, DEFAULT_PROFILE } from '../shared/seed';
 import { localDate, parseLocalDate } from '../shared/dates';
-import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { oracleCurrentUser, oracleDeleteAccount, oracleDeletePhoto, oracleLoadDiary, oracleLogout, oracleSaveDiary, oracleSetWeeklyReportPreference, oracleUploadPhoto, oracleWeeklyReportPreference, requestEmailOtp, verifyEmailOtp } from './lib/oracleAuth';
 import { hasInlineMealPhoto, inlinePhotoBase64, orphanedPhotoIds } from '../shared/mealPhoto';
-import { DEFAULT_APP_SETTINGS, emptyExtras, loadAccount, removeFood, saveFood, saveGoals, saveWeight, removeWeight, saveDayComplete, saveRoutine as saveCloudRoutine, removeRoutine, foodSnapshot, saveWater, removeWater, saveCoachCheckin, type AccountData } from './lib/database';
+import { DEFAULT_APP_SETTINGS, emptyExtras, foodSnapshot, type AccountData } from './lib/accountData';
 
 export interface AppUser { id: string; email?: string }
 interface NutritionContext extends AccountData {
-  ready: boolean; selectedDate: string; setSelectedDate(date: string): void; user: AppUser | null; configured: boolean;
+  ready: boolean; selectedDate: string; setSelectedDate(date: string): void; user: AppUser | null;
   syncStatus: 'local' | 'syncing' | 'synced' | 'error'; error: string | null; dismissError(): void;
   addFood(food: Food, meal: MealType, date?: string): Promise<FoodLog>; deleteFood(id: string): Promise<void>;
   addWeight(weight: number, date?: string): Promise<WeightLog>; deleteWeight(date?: string): Promise<void>; updateGoals(goals: Goals, profile?: Profile): Promise<void>;
-  resetDemo(): Promise<void>; signIn(email: string, password: string): Promise<void>;
+  resetDemo(): Promise<void>;
   setDayComplete(date: string, complete: boolean): Promise<void>;
-  signUp(email: string, password: string): Promise<string | undefined>; signOut(): Promise<void>;
+  signOut(): Promise<void>;
   requestOtp(email: string): Promise<void>; verifyOtp(email: string, code: string): Promise<void>;
   recentFoods: FoodHistoryEntry[]; frequentFoods: FoodHistoryEntry[]; streak: Streak;
   saveRoutine(name: string, foods: Food[], meal: MealType): Promise<void>;
@@ -34,7 +33,7 @@ interface NutritionContext extends AccountData {
   addWater(amountMl: number, date?: string): Promise<WaterLog>; deleteWater(id: string): Promise<void>;
   runWeeklyCoach(): Promise<CoachCheckin>;
   healthSyncMessage: string | null; syncHealth(): Promise<void>;
-  authKind: 'guest' | 'supabase' | 'oracle';
+  authKind: 'guest' | 'oracle';
   uploadMealPhoto(imageBase64: string): Promise<string | null>;
   deleteAccount(): Promise<void>;
   addSleep(log: Omit<SleepLog, 'id'>): Promise<void>;
@@ -82,9 +81,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const [today, setToday] = useState(localDate());
   const [user, setUser] = useState<AppUser | null>(null);
   const userRef = useRef<AppUser | null>(null);
-  const authKind = useRef<'guest' | 'supabase' | 'oracle'>('guest');
-  const [authKindState, setAuthKindState] = useState<'guest' | 'supabase' | 'oracle'>('guest');
-  const setAuthKind = (kind: 'guest' | 'supabase' | 'oracle') => { authKind.current = kind; setAuthKindState(kind); };
+  const authKind = useRef<'guest' | 'oracle'>('guest');
+  const [authKindState, setAuthKindState] = useState<'guest' | 'oracle'>('guest');
+  const setAuthKind = (kind: 'guest' | 'oracle') => { authKind.current = kind; setAuthKindState(kind); };
   const oracleSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [syncStatus, setSyncStatus] = useState<NutritionContext['syncStatus']>('local');
   const [error, setError] = useState<string | null>(null);
@@ -171,60 +170,24 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   }
   useEffect(() => {
     let active = true;
-    const switchAccount = async (nextUser: AppUser | null) => {
-      if (!nextUser && authKind.current === 'oracle') return;
-      setAuthKind(nextUser ? 'supabase' : 'guest');
-      const turn = ++revision.current;
-      userRef.current = nextUser; setUser(nextUser); setReady(false); setError(null); setHealthSyncMessage(null);
-      void activateReminderAccount(nextUser?.id).catch(() => {});
-      apply(emptyAccount());
-      try {
-        const cached = readData(await AsyncStorage.getItem(nextUser ? accountKey(nextUser.id) : GUEST_KEY));
-        if (!active || turn !== revision.current) return;
-        if (cached) apply(cached);
-        if (nextUser) {
-          setSyncStatus('syncing');
-          const cloud = await loadAccount(nextUser.id);
-          if (!active || turn !== revision.current) return;
-          await persist(cloud, accountKey(nextUser.id));
-          if (!active || turn !== revision.current) return;
-          apply(cloud); setSyncStatus('synced');
-        } else {
-          setSyncStatus('local');
-          if (!cached) await persist(dataRef.current, GUEST_KEY);
-        }
-      } catch (err) {
-        if (active && turn === revision.current) { setError(err instanceof Error ? err.message : 'Could not load your data.'); setSyncStatus('error'); }
-      } finally { if (active && turn === revision.current) setReady(true); }
-    };
-    void (async () => { const oracleUser = await oracleCurrentUser(); if (!active) return; if (oracleUser) await loadOracleAccount(oracleUser); else await switchAccount(null); })();
-    let authSubscription: { unsubscribe(): void } | undefined;
-    if (supabase) {
-      const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-        if (event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') { userRef.current = session?.user ?? null; setUser(session?.user ?? null); return; }
-        if (event === 'INITIAL_SESSION' || event === 'SIGNED_IN' || event === 'SIGNED_OUT') {
-          // Defer database calls until Supabase releases its auth lock.
-          setTimeout(() => { if (active) void switchAccount(session?.user ?? null); }, 0);
-        }
-      });
-      authSubscription = subscription;
-    }
+    void (async () => {
+      const oracleUser = await oracleCurrentUser();
+      if (!active) return;
+      if (oracleUser) await loadOracleAccount(oracleUser);
+      else await loadGuestAccount();
+    })();
     const listener = AppState.addEventListener('change', state => {
       if (state === 'active') { setToday(localDate()); setForegroundTick(tick => tick + 1); }
-      if (!supabase || Platform.OS === 'web') return;
-      if (state === 'active') supabase.auth.startAutoRefresh(); else supabase.auth.stopAutoRefresh();
     });
     const calendarTimer = setInterval(() => setToday(localDate()), 30000);
-    return () => { active = false; authSubscription?.unsubscribe(); listener.remove(); clearInterval(calendarTimer); };
+    return () => { active = false; listener.remove(); clearInterval(calendarTimer); };
   }, []);
-
-  async function mutate(change: (current: AccountData) => AccountData, cloud?: (userId: string) => Promise<void>) {
+  async function mutate(change: (current: AccountData) => AccountData) {
     if (!ready) throw new Error('Your diary is still loading. Please try again in a moment.');
     const owner = userRef.current?.id; const turn = revision.current;
     const pending = mutationQueue.current.catch(() => {}).then(async () => {
       try {
         if (turn !== revision.current) throw new Error('Your account changed. Please try again.');
-        if (owner && cloud && authKind.current === 'supabase') { setSyncStatus('syncing'); await cloud(owner); }
         if (turn !== revision.current) throw new Error('Your account changed. Please try again.');
         const before = dataRef.current; const next = change(before);
         await persist(next, owner ? accountKey(owner) : GUEST_KEY);
@@ -272,11 +235,6 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       checkin ??= estimate;
       if (!estimate.ready && checkin.status === 'insufficient_data') return current;
       return { ...current, goals: checkin.status === 'adjusted' ? checkin.goals : current.goals, coachCheckins: [...current.coachCheckins, checkin] };
-    }, async () => {
-      const old = dataRef.current.coachCheckins.find(entry => entry.weekStart === week);
-      if (old) { checkin = old; return; }
-      const estimate = evaluate(dataRef.current);
-      checkin = estimate.ready ? await saveCoachCheckin(estimate) : estimate;
     });
     if (result && checkin?.status !== 'insufficient_data' && result.next.coachCheckins.length > result.before.coachCheckins.length) void hapticGoalCelebration();
     if (!checkin) throw new Error('Your account changed. Please check in again.');
@@ -305,7 +263,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       const imported = await readHealthWeights(90, owner);
       if (turn !== revision.current) return;
       const fresh = imported.filter(entry => !dataRef.current.weights.some(weight => weight.date === entry.date));
-      if (fresh.length) await mutate(current => ({ ...current, weights: [...current.weights, ...fresh.filter(entry => !current.weights.some(weight => weight.date === entry.date))].sort((a,b) => a.date.localeCompare(b.date)) }), async account => { for (const entry of fresh) await saveWeight(account, entry); });
+      if (fresh.length) await mutate(current => ({ ...current, weights: [...current.weights, ...fresh.filter(entry => !current.weights.some(weight => weight.date === entry.date))].sort((a,b) => a.date.localeCompare(b.date)) }));
       const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - 90); const first = localDate(cutoff);
       for (const log of dataRef.current.logs.filter(entry => entry.date >= first)) { if (turn !== revision.current) return; await writeMealToHealth(log, owner); }
       for (const weight of dataRef.current.weights.filter(entry => entry.date >= first)) { if (turn !== revision.current) return; await writeWeightToHealth(weight, owner); }
@@ -321,7 +279,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   // Runs on first ready load and every foreground return.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, foregroundTick, user?.id]);
-  const value: NutritionContext = { ...data, ready, user, configured: isSupabaseConfigured, selectedDate, authKind: authKindState,
+  const value: NutritionContext = { ...data, ready, user, selectedDate, authKind: authKindState,
     async addSleep(log) { await mutate(current => ({ ...current, sleepLogs: [...current.sleepLogs.filter(x => x.date !== log.date), { ...log, id: id() }] })); },
     async addRoutine(name, time) { await mutate(current => ({ ...current, routines: [...current.routines, { id: id(), name, time, doneDates: [] }] })); },
     async toggleRoutine(routineId, date) { await mutate(current => ({ ...current, routines: current.routines.map(r => r.id === routineId ? { ...r, doneDates: r.doneDates.includes(date) ? r.doneDates.filter(d => d !== date) : [...r.doneDates, date] } : r) })); },
@@ -343,13 +301,13 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       parseLocalDate(date);
       if (!Number.isInteger(amountMl) || amountMl < 1 || amountMl > 5000) throw new Error('Enter between 1 and 5,000 ml.');
       const entry: WaterLog = { id: id(), date, amountMl, createdAt: new Date().toISOString() };
-      const result = await mutate(current => ({ ...current, waterLogs: [...current.waterLogs, entry] }), owner => saveWater(owner, entry));
+      const result = await mutate(current => ({ ...current, waterLogs: [...current.waterLogs, entry] }));
       if (!result) throw new Error('Water save nahi ho paya. Phir se try karo.');
       void hapticRingTick();
       return entry;
     },
     async deleteWater(entryId) {
-      const result = await mutate(current => ({ ...current, waterLogs: current.waterLogs.filter(entry => entry.id !== entryId) }), owner => removeWater(owner, entryId));
+      const result = await mutate(current => ({ ...current, waterLogs: current.waterLogs.filter(entry => entry.id !== entryId) }));
       if (result) void hapticRingTick();
     },
     async syncHealth() { await syncHealthInternal(true); },
@@ -360,22 +318,22 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (!food.name.trim() || food.name.length > 300 || !food.serving.trim() || food.serving.length > 500 || !Object.values(food.macros).every(v => Number.isFinite(v) && v >= 0) || food.macros.calories > 20000 || Math.max(food.macros.protein,food.macros.carbs,food.macros.fat) > 3000 ||
           !['breakfast','lunch','dinner','snack'].includes(meal)) throw new Error('Enter a food name and valid nutrition values.');
       const log: FoodLog = { ...foodSnapshot(food), id: id(), date, meal, createdAt: new Date().toISOString() };
-      const result = await mutate(current => ({ ...current, logs: [...current.logs, log], foodHistory: recordFoodHistory(current.foodHistory, log, log.createdAt), completedDays: current.completedDays.filter(day => day !== date) }), owner => saveFood(owner, log));
+      const result = await mutate(current => ({ ...current, logs: [...current.logs, log], foodHistory: recordFoodHistory(current.foodHistory, log, log.createdAt), completedDays: current.completedDays.filter(day => day !== date) }));
       if (!result) throw new Error('Khana save nahi ho paya. Phir se try karo.');
       uploadFeedback(result.before, result.next, date);
       { const owner = userRef.current?.id; void healthWrite(() => writeMealToHealth(log, owner), owner); }
       return log;
     },
-    async deleteFood(logId) { const result = await mutate(current => { const logs = current.logs.filter(log => log.id !== logId); const used = new Set<string>(); logs.forEach(log => { if (log.photoId) used.add(log.photoId); }); current.savedFoods.forEach(r => r.foods.forEach(f => { if (f.photoId) used.add(f.photoId); })); return { ...current, logs, foodHistory: current.foodHistory.map(entry => entry.photoId && !used.has(entry.photoId) ? { ...entry, photoId: undefined } : entry), completedDays: current.completedDays.filter(day => day !== current.logs.find(log => log.id === logId)?.date) }; }, owner => removeFood(owner, logId)); if (result) { cleanupOrphanPhotos(result.before, result.next); void hapticDelete(); const owner = userRef.current?.id; void healthWrite(() => removeMealFromHealth(logId, owner), owner); } },
+    async deleteFood(logId) { const result = await mutate(current => { const logs = current.logs.filter(log => log.id !== logId); const used = new Set<string>(); logs.forEach(log => { if (log.photoId) used.add(log.photoId); }); current.savedFoods.forEach(r => r.foods.forEach(f => { if (f.photoId) used.add(f.photoId); })); return { ...current, logs, foodHistory: current.foodHistory.map(entry => entry.photoId && !used.has(entry.photoId) ? { ...entry, photoId: undefined } : entry), completedDays: current.completedDays.filter(day => day !== current.logs.find(log => log.id === logId)?.date) }; }); if (result) { cleanupOrphanPhotos(result.before, result.next); void hapticDelete(); const owner = userRef.current?.id; void healthWrite(() => removeMealFromHealth(logId, owner), owner); } },
     async saveRoutine(name, foods, meal) {
       if (foods.length > 30 || !['breakfast','lunch','dinner','snack'].includes(meal)) throw new Error('Choose a meal and include up to 30 foods.');
       combineFoods(name, foods);
       const stamp = new Date().toISOString();
       const routine: SavedFood = { id: id(), name: name.trim(), foods: foods.map(foodSnapshot), meal, createdAt: stamp, updatedAt: stamp };
-      await mutate(current => ({ ...current, savedFoods: [routine, ...current.savedFoods] }), owner => saveCloudRoutine(owner, routine));
+      await mutate(current => ({ ...current, savedFoods: [routine, ...current.savedFoods] }));
     },
     async removeSavedFood(routineId) {
-      const result = await mutate(current => ({ ...current, savedFoods: current.savedFoods.filter(food => food.id !== routineId) }), owner => removeRoutine(owner, routineId));
+      const result = await mutate(current => ({ ...current, savedFoods: current.savedFoods.filter(food => food.id !== routineId) }));
       if (result) { cleanupOrphanPhotos(result.before, result.next); void hapticDelete(); }
     },
     async addSavedFood(routineId, date = localDate()) {
@@ -387,51 +345,37 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       const nextProfile = { ...profile, displayName: profile.displayName.trim() || 'You', onboardingCompleted: true };
       const goals = calculateDailyTargets(nextProfile);
       const weight: WeightLog = { id: dataRef.current.weights.find(entry => entry.date === localDate())?.id ?? id(), date: localDate(), weight: profile.weight };
-      await mutate(current => ({ ...current, profile: nextProfile, goals, weights: current.weights.length ? current.weights : [weight] }), async owner => {
-        if (!dataRef.current.weights.length) await saveWeight(owner, weight);
-        await saveGoals(owner, goals, nextProfile);
-      });
+      await mutate(current => ({ ...current, profile: nextProfile, goals, weights: current.weights.length ? current.weights : [weight] }));
     },
     async setDayComplete(date, complete) {
       parseLocalDate(date);
       if (date >= localDate()) throw new Error('Only past days can be confirmed complete.');
       if (complete && !dataRef.current.logs.some(log => log.date === date)) throw new Error('Log your full day of food before confirming it.');
-      await mutate(current => ({ ...current, completedDays: complete ? [...new Set([...current.completedDays, date])].sort() : current.completedDays.filter(day => day !== date) }), owner => saveDayComplete(owner, date, complete));
+      await mutate(current => ({ ...current, completedDays: complete ? [...new Set([...current.completedDays, date])].sort() : current.completedDays.filter(day => day !== date) }));
     },
     async addWeight(weight, date = localDate()) {
       parseLocalDate(date);
       if (!Number.isFinite(weight) || weight < 30 || weight > 400) throw new Error('Enter a weight between 30 and 400 kg.');
       const log: WeightLog = { id: dataRef.current.weights.find(w => w.date === date)?.id ?? id(), date, weight };
-      const result = await mutate(current => ({ ...current, weights: [...current.weights.filter(w => w.date !== date), log].sort((a,b) => a.date.localeCompare(b.date)) }), owner => saveWeight(owner, log));
+      const result = await mutate(current => ({ ...current, weights: [...current.weights.filter(w => w.date !== date), log].sort((a,b) => a.date.localeCompare(b.date)) }));
       if (!result) throw new Error('Weight save nahi ho paya. Phir se try karo.');
       { const owner = userRef.current?.id; void healthWrite(() => writeWeightToHealth(log, owner), owner); }
       return log;
     },
     async deleteWeight(date = localDate()) {
       parseLocalDate(date);
-      await mutate(current => ({ ...current, weights: current.weights.filter(w => w.date !== date) }), owner => removeWeight(owner, date));
+      await mutate(current => ({ ...current, weights: current.weights.filter(w => w.date !== date) }));
     },
     async updateGoals(goals, profile = dataRef.current.profile) {
       if (!Object.values(goals).every(v => Number.isFinite(v) && v > 0)) throw new Error('Daily goals must be positive numbers.');
-      await mutate(current => ({ ...current, goals, profile }), owner => saveGoals(owner, goals, profile));
+      await mutate(current => ({ ...current, goals, profile }));
     },
     async resetDemo() { if (userRef.current) throw new Error('Sign out to reset the sample diary.'); await mutate(() => createDemo()); },
-    async signIn(email, password) {
-      if (!supabase) throw new Error('Add Supabase environment variables to connect your account.');
-      const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password }); if (error) throw new Error(error.message);
-    },
-    async signUp(email, password) {
-      if (!supabase) throw new Error('Add Supabase environment variables to create an account.');
-      const { data, error } = await supabase.auth.signUp({ email: email.trim(), password });
-      if (error) throw new Error(error.message);
-      if (!data.session) return 'Check your email to confirm your account, then sign in here.';
-    },
     async requestOtp(email) { await requestEmailOtp(email); },
     async verifyOtp(email, code) { const oracleUser = await verifyEmailOtp(email, code); await loadOracleAccount(oracleUser); },
     async signOut() {
-      if (authKind.current === 'oracle') { await oracleLogout(); await loadGuestAccount(); return; }
-      if (supabase) { const { error } = await supabase.auth.signOut(); if (error) throw new Error(error.message); }
-      else await loadGuestAccount();
+      if (authKind.current === 'oracle') await oracleLogout();
+      await loadGuestAccount();
     },
   };
   return <Context.Provider value={value}>{children}</Context.Provider>;
