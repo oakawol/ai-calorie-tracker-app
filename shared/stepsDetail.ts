@@ -96,13 +96,24 @@ export function bucketSkeleton(window: StepsWindow): { start: Date; end: Date }[
  */
 export function mergeBucketValues(
   skeleton: { start: Date; end: Date }[],
-  values: { start: number; value: number | null }[],
+  values: { start: number; end?: number; value: number | null }[],
 ): (number | null)[] {
   const usable = values.filter(v => v.value !== null && Number.isFinite(v.value) && v.value >= 0);
   if (!usable.length) return skeleton.map(() => null);
   const merged = skeleton.map(() => 0);
   for (const item of usable) {
-    const index = skeleton.findIndex(b => item.start >= b.start.getTime() && item.start < b.end.getTime());
+    // Provider period buckets can start before the requested window when
+    // they align to a calendar boundary. Place each value in the skeleton
+    // bucket it overlaps most instead of dropping it on a start mismatch.
+    const itemEnd = (item as { end?: number }).end;
+    let index = skeleton.findIndex(b => item.start >= b.start.getTime() && item.start < b.end.getTime());
+    if (index < 0 && itemEnd && itemEnd > item.start) {
+      let bestOverlap = 0;
+      skeleton.forEach((b, i) => {
+        const overlap = Math.min(itemEnd, b.end.getTime()) - Math.max(item.start, b.start.getTime());
+        if (overlap > bestOverlap) { bestOverlap = overlap; index = i; }
+      });
+    }
     if (index >= 0) merged[index] = (merged[index] ?? 0) + (item.value as number);
   }
   return merged;

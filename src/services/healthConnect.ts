@@ -187,8 +187,21 @@ const ORIGIN_LABELS: Record<string, string> = {
   'com.xiaomi.wearable': 'Mi Fitness',
   'com.huami.watch.hmwatchmanager': 'Zepp',
 };
-const originLabel = (origin?: string | null): string | null =>
-  origin ? ORIGIN_LABELS[origin] ?? origin : null;
+export function friendlyOriginLabel(origin?: string | null): string | null {
+  if (!origin) return null;
+  if (ORIGIN_LABELS[origin]) return ORIGIN_LABELS[origin];
+  const lower = origin.toLowerCase();
+  if (lower.includes('shealth') || lower.includes('samsung') || lower.includes('com.sec.')) return 'Samsung Health';
+  if (lower.includes('fitness') || lower.includes('google')) return 'Google Fit';
+  if (lower.includes('fitbit')) return 'Fitbit';
+  if (lower.includes('garmin')) return 'Garmin Connect';
+  if (lower.includes('xiaomi') || lower.includes('miui')) return 'Mi Fitness';
+  if (lower.includes('huami') || lower.includes('zepp')) return 'Zepp';
+  // Never show a raw package name or hash to the user.
+  if (/^[a-z0-9_]+(\.[a-z0-9_]+)+/i.test(origin) || /^[a-f0-9]{16,}$/i.test(origin)) return 'Connected app';
+  return origin;
+}
+const originLabel = friendlyOriginLabel;
 
 const EXERCISE_LABELS = (module: HealthConnect): Map<number, string> => new Map([
   [module.ExerciseType.WALKING, 'Walking'],
@@ -247,9 +260,9 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
     for (const origin of group.result.dataOrigins ?? []) { const label = originLabel(origin); if (label) sources.add(label); }
   }
 
-  const stepBuckets = mergeBucketValues(skeleton, stepGroups.map(g => ({ start: Date.parse(g.startTime), value: nonnegative(g.result.COUNT_TOTAL) })));
-  const distanceBuckets = mergeBucketValues(skeleton, (distanceGroups ?? []).map(g => ({ start: Date.parse(g.startTime), value: nonnegative(g.result.DISTANCE?.inMeters) })));
-  const energyBuckets = mergeBucketValues(skeleton, (energyGroups ?? []).map(g => ({ start: Date.parse(g.startTime), value: nonnegative(g.result.ACTIVE_CALORIES_TOTAL?.inKilocalories) })));
+  const stepBuckets = mergeBucketValues(skeleton, stepGroups.map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: nonnegative(g.result.COUNT_TOTAL) })));
+  const distanceBuckets = mergeBucketValues(skeleton, (distanceGroups ?? []).map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: nonnegative(g.result.DISTANCE?.inMeters) })));
+  const energyBuckets = mergeBucketValues(skeleton, (energyGroups ?? []).map(g => ({ start: Date.parse(g.startTime), end: Date.parse(g.endTime), value: nonnegative(g.result.ACTIVE_CALORIES_TOTAL?.inKilocalories) })));
   const buckets = skeleton.map((bucket, index) => ({
     start: bucket.start.toISOString(), end: bucket.end.toISOString(),
     steps: stepBuckets[index] ?? null,
@@ -261,6 +274,28 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
     start: Date.parse(record.startTime), end: Date.parse(record.endTime), count: record.count,
     source: originLabel(record.metadata?.dataOrigin),
   }));
+  // Aggregate buckets can come back empty for a range even when real step
+  // records exist in it (seen with Samsung Health origins). Fill any bucket
+  // the aggregate left at zero from the richest single source records so
+  // Day Week and Month always agree with each other.
+  const rawByBucket = skeleton.map(bucket => {
+    const bySource = new Map<string, number>();
+    for (const record of stepInputs) {
+      if (!(record.count > 0) || !(record.end > record.start)) continue;
+      const overlap = Math.min(bucket.end.getTime(), record.end) - Math.max(bucket.start.getTime(), record.start);
+      if (overlap <= 0) continue;
+      const share = record.count * (overlap / (record.end - record.start));
+      const key = record.source ?? '';
+      bySource.set(key, (bySource.get(key) ?? 0) + share);
+    }
+    return bySource.size ? Math.max(...bySource.values()) : 0;
+  });
+  for (let i = 0; i < stepBuckets.length; i++) {
+    const aggregate = stepBuckets[i] ?? 0;
+    const raw = Math.round(rawByBucket[i] ?? 0);
+    if (raw > aggregate) stepBuckets[i] = raw;
+  }
+  buckets.forEach((bucket, i) => { bucket.steps = stepBuckets[i] ?? null; });
   const distanceInputs: IntervalValueInput[] = (distanceRecords?.records ?? []).map(record => ({
     start: Date.parse(record.startTime), end: Date.parse(record.endTime), value: record.distance.inMeters,
     source: originLabel(record.metadata?.dataOrigin),

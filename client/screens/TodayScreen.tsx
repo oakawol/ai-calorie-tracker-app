@@ -23,7 +23,7 @@ import CalorieRing from '../../src/components/CalorieRing';
 import { CompanionIntro } from '../../src/components/CompanionIntro';
 import { getHealthStatus, readHealthSummary, type HealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { useNutrition } from '../../src/store';
-import { hapticGoalCelebration, hapticTabSelect } from '../../src/utils/haptics';
+import { hapticGoalCelebration, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { localDate } from '../../shared/dates';
 import { homeGreeting, nightLine } from '../../shared/greeting';
 import { balanceScores, stepsDistanceKm } from '../../shared/insights';
@@ -286,7 +286,7 @@ export default function TodayScreen() {
 
       <Card>
         <Pressable accessibilityRole="button" accessibilityLabel="Toggle minimum burn details" accessibilityState={{ expanded: burnOpen }}
-          onPress={() => { void hapticTabSelect(); setBurnOpen(v => !v); }} style={s.row}>
+          onPress={() => { void hapticStrongSelection(); setBurnOpen(v => !v); }} style={[s.row, { paddingRight: 76 }]}>
           <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
             <Text style={s.label}>Min burn today</Text>
             <Text style={s.sub}>Grows with real steps and food eaten.</Text>

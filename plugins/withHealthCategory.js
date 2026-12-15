@@ -1,0 +1,31 @@
+const { AndroidConfig, withAndroidManifest, withEntitlementsPlist, withInfoPlist } = require('@expo/config-plugins');
+
+// Classify the app as health and fitness on both systems.
+// Android: application appCategory health plus Health Connect queries.
+// iOS: App Store category healthcare fitness plus HealthKit entitlement.
+function withHealthCategory(config) {
+  config = withAndroidManifest(config, cfg => {
+    const app = AndroidConfig.Manifest.getMainApplicationOrThrow(cfg.modResults);
+    app.$['android:appCategory'] = 'health';
+    const manifest = cfg.modResults.manifest;
+    manifest.queries = manifest.queries || [];
+    const hasHealthConnectQuery = manifest.queries.some(q =>
+      (q.package || []).some(p => p.$?.['android:name'] === 'com.google.android.apps.healthdata'));
+    if (!hasHealthConnectQuery) {
+      manifest.queries.push({ package: [{ $: { 'android:name': 'com.google.android.apps.healthdata' } }] });
+    }
+    return cfg;
+  });
+  config = withInfoPlist(config, cfg => {
+    cfg.modResults.LSApplicationCategoryType = 'public.app-category.healthcare-fitness';
+    return cfg;
+  });
+  config = withEntitlementsPlist(config, cfg => {
+    cfg.modResults['com.apple.developer.healthkit'] = true;
+    cfg.modResults['com.apple.developer.healthkit.background-delivery'] = true;
+    return cfg;
+  });
+  return config;
+}
+
+module.exports = withHealthCategory;

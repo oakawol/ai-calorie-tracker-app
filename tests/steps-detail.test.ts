@@ -31,6 +31,14 @@ describe('steps range windows and buckets', () => {
     expect(sumNullable(merged)).toBe(2300);
     // Nothing returned at all: unavailable, not a flat zero graph.
     expect(mergeBucketValues(skeleton, [])).toEqual(skeleton.map(() => null));
+    // Provider period bucket starting before the window still lands by overlap.
+    const week = bucketSkeleton(stepsRangeWindow('week', new Date(2026, 11, 15, 14, 30)));
+    const aligned = mergeBucketValues(week, [{
+      start: new Date(2026, 11, 8).getTime(),
+      end: new Date(2026, 11, 10).getTime(),
+      value: 477,
+    }]);
+    expect(sumNullable(aligned)).toBe(477);
     expect(sumNullable([null, null])).toBeNull();
   });
 });

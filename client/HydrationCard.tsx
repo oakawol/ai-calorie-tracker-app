@@ -3,7 +3,7 @@ import { Pressable, Text, View } from 'react-native';
 import { Droplets, Plus, Undo2 } from 'lucide-react-native';
 import { foodWaterEstimateMl, waterGoalMl } from '../shared/nutrition';
 import { useNutrition } from '../src/store';
-import { hapticWaterDrop } from '../src/utils/haptics';
+import { hapticStrongSelection, hapticWaterDrop } from '../src/utils/haptics';
 import HydrationLiquid from './HydrationLiquid';
 import { C, Card, s } from './ui';
 
@@ -43,18 +43,18 @@ export default function HydrationCard({ date }: { date?: string }) {
     </View>
     <View style={[s.row, { alignItems: 'flex-end' }]}>
       <Text style={{ color: C.blue, fontSize: 32, fontWeight: '900' }}>{(total / 1000).toFixed(1)}<Text style={{ color: C.muted, fontSize: 15, fontWeight: '700' }}> / {(goal / 1000).toFixed(1)} L</Text></Text>
-      <Text style={s.sub}>{total.toLocaleString()} ml</Text>
+      <Text style={s.sub}>{total.toLocaleString()} ml · {goal > 0 ? Math.round(total / goal * 100) : 0}%</Text>
     </View>
     <HydrationLiquid fraction={goal > 0 ? Math.min(1, total / goal) : 0} />
     <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
       <Pressable accessibilityRole="button" accessibilityLabel={'Add ' + glass + ' ml water'} disabled={busy}
-        onPress={() => void act(async () => { await n.addWater(glass, day); void hapticWaterDrop(); })}
+        onPress={() => void act(async () => { await n.addWater(glass, day); void hapticStrongSelection(); void hapticWaterDrop(); })}
         style={{ flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: C.blue, borderRadius: 999, paddingHorizontal: 18, paddingVertical: 12, opacity: busy ? 0.55 : 1 }}>
         <Plus color={C.onAccent} size={17} strokeWidth={3} />
         <Text style={{ color: C.onAccent, fontSize: 14, fontWeight: '900' }}>{glass} ml</Text>
       </Pressable>
       {!!latest && <Pressable accessibilityRole="button" accessibilityLabel="Undo last water" disabled={busy}
-        onPress={() => void act(() => n.deleteWater(latest.id))}
+        onPress={() => void act(async () => { await n.deleteWater(latest.id); void hapticStrongSelection(); })}
         style={{ flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 12, opacity: busy ? 0.55 : 1 }}>
         <Undo2 color={C.muted} size={16} />
         <Text style={{ color: C.text, fontSize: 13, fontWeight: '800' }}>Undo</Text>

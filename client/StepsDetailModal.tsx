@@ -6,7 +6,7 @@ import {
   type StepsDetail, type StepsRange, type WalkingSession,
 } from '../src/services/healthKit';
 import { localDate, shiftDate } from '../shared/dates';
-import { hapticTabSelect } from '../src/utils/haptics';
+import { hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import { Button, C, Progress, s } from './ui';
 
 const RANGES: { id: StepsRange; label: string }[] = [
@@ -15,6 +15,19 @@ const RANGES: { id: StepsRange; label: string }[] = [
   { id: 'month', label: 'Month' },
 ];
 
+export function friendlySourceName(source: string): string {
+  const lower = source.toLowerCase();
+  if (lower.includes('shealth') || lower.includes('samsung') || lower.includes('com.sec.')) return 'Samsung Health';
+  if (lower.includes('fitness') || lower.includes('google')) return 'Google Fit';
+  if (lower.includes('fitbit')) return 'Fitbit';
+  if (lower.includes('garmin')) return 'Garmin Connect';
+  if (/^[a-z0-9_]+(\.[a-z0-9_]+)+/i.test(source) || /^[a-f0-9]{16,}$/i.test(source)) return 'Connected app';
+  return source;
+}
+function sourceLine(detail: StepsDetail): string {
+  const names = [...new Set(detail.sources.map(friendlySourceName).filter(name => name !== HEALTH_PROVIDER_NAME))];
+  return names.length ? `${names.join(', ')} via ${HEALTH_PROVIDER_NAME}` : HEALTH_PROVIDER_NAME;
+}
 function timeLabel(iso: string): string {
   return new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 }
@@ -48,11 +61,15 @@ function bucketLabel(detail: StepsDetail, index: number): string {
   return dayLabel(bucket.start);
 }
 function axisLabel(detail: StepsDetail, index: number): string {
-  if (detail.range === 'day') return index % 6 === 0 ? bucketLabel(detail, index).replace(' ', '') : '';
-  if (detail.range === 'week') {
-    return new Date(detail.buckets[index]?.start ?? '').toLocaleDateString('en-US', { weekday: 'narrow' });
+  if (detail.range === 'day') {
+    if (index % 4 !== 0) return '';
+    const hour = new Date(detail.buckets[index]?.start ?? '').getHours();
+    return hour === 0 ? '12a' : hour === 12 ? '12p' : hour < 12 ? `${hour}a` : `${hour - 12}p`;
   }
-  return index % 7 === 0 || index === detail.buckets.length - 1
+  if (detail.range === 'week') {
+    return new Date(detail.buckets[index]?.start ?? '').toLocaleDateString('en-US', { weekday: 'short' }).slice(0, 2);
+  }
+  return index % 5 === 0 || index === detail.buckets.length - 1
     ? String(new Date(detail.buckets[index]?.start ?? '').getDate()) : '';
 }
 
@@ -66,7 +83,7 @@ function SessionRow({ session }: { session: WalkingSession }) {
   ].filter(Boolean) as string[];
   return <View style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 16, padding: 13, gap: 4 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-      <Footprints color={C.blue} size={16} />
+      <Footprints color={C.green} size={16} />
       <Text style={{ color: C.text, fontSize: 14, fontWeight: '900', flexShrink: 1 }}>{session.label}</Text>
       {session.kind === 'derived' && <View style={{ backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 }}>
         <Text style={{ color: '#4A2E18', fontSize: 10, fontWeight: '900' }}>DERIVED</Text>
@@ -74,7 +91,7 @@ function SessionRow({ session }: { session: WalkingSession }) {
     </View>
     <Text style={[s.sub, { fontSize: 12 }]}>
       {dayLabel(session.start)} · {timeLabel(session.start)} – {timeLabel(session.end)}
-      {session.source ? ` · ${session.source}` : ''}
+      {session.source ? ` · ${friendlySourceName(session.source)}` : ''}
     </Text>
     <Text style={{ color: C.text, fontSize: 13, fontWeight: '700' }}>{parts.join(' · ')}</Text>
     {session.steps === null && session.distanceMeters === null && (
@@ -124,14 +141,14 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
   const days = range === 'day' ? 1 : range === 'week' ? 7 : 30;
 
   return <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-    <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' }}>
-      <View style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '92%', paddingTop: 20 }}>
+    <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.72)' }}>
+      <View style={{ backgroundColor: C.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderTopWidth: 1.5, borderColor: C.line, maxHeight: '92%', paddingTop: 14, overflow: 'hidden' }}><View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 999, backgroundColor: C.line, marginBottom: 12 }} />
         <View style={[s.row, { paddingHorizontal: 22, paddingBottom: 12 }]}>
           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <Text style={{ color: C.text, fontSize: 20, fontWeight: '900' }}>Steps detail</Text>
-            <Text style={[s.sub, { fontSize: 12 }]}>
+            <Text style={{ color: C.text, fontSize: 21, lineHeight: 27, fontWeight: '900', includeFontPadding: true }}>Steps detail</Text>
+            <Text numberOfLines={2} style={[s.sub, { fontSize: 12, lineHeight: 18 }]}>
               {detail
-                ? `Source ${HEALTH_PROVIDER_NAME}${detail.sources.length ? ` · ${detail.sources.join(', ')}` : ''} · synced ${dayLabel(detail.syncedAt).toLowerCase()} ${timeLabel(detail.syncedAt)}`
+                ? `${sourceLine(detail)} · synced ${dayLabel(detail.syncedAt).toLowerCase()} ${timeLabel(detail.syncedAt)}`
                 : `Real data from ${HEALTH_PROVIDER_NAME} only`}
             </Text>
           </View>
@@ -141,14 +158,14 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
           </Pressable>
         </View>
 
-        <View style={{ flexDirection: 'row', gap: 6, marginHorizontal: 22, backgroundColor: C.cardInner, borderRadius: 14, padding: 4 }}>
+        <View style={{ flexDirection: 'row', gap: 6, marginHorizontal: 22, backgroundColor: C.cardInner, borderRadius: 16, padding: 4, borderWidth: 1, borderColor: C.line }}>
           {RANGES.map(item => {
             const active = range === item.id;
             return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`Show ${item.label.toLowerCase()} steps`}
               accessibilityState={{ selected: active }}
-              onPress={() => { void hapticTabSelect(); setRange(item.id); }}
-              style={{ flex: 1, borderRadius: 10, paddingVertical: 9, alignItems: 'center', backgroundColor: active ? C.blue : 'transparent' }}>
-              <Text style={{ color: active ? '#FFFFFF' : C.muted, fontSize: 13, fontWeight: '900' }}>{item.label}</Text>
+              onPress={() => { if (range !== item.id) void hapticStrongSelection(); setRange(item.id); }}
+              style={{ flex: 1, borderRadius: 12, paddingVertical: 10, alignItems: 'center', backgroundColor: active ? C.coral : 'transparent', borderWidth: 1, borderColor: active ? C.coral : 'transparent' }}>
+              <Text style={{ color: active ? C.onAccent : C.muted, fontSize: 13, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{item.label}</Text>
             </Pressable>;
           })}
         </View>
@@ -156,8 +173,8 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
         <ScrollView contentContainerStyle={{ padding: 22, paddingTop: 16, gap: 14 }}>
           {loading && !detail ? (
             <View style={{ alignItems: 'center', gap: 10, paddingVertical: 28 }}>
-              <ActivityIndicator color={C.blue} />
-              <Text style={s.sub}>{HEALTH_PROVIDER_NAME} se steps la rahe hain…</Text>
+              <ActivityIndicator color={C.coral} />
+              <Text style={s.sub}>Loading steps from {HEALTH_PROVIDER_NAME}…</Text>
             </View>
           ) : error ? (
             <View style={{ gap: 12 }}>
@@ -166,7 +183,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
             </View>
           ) : loaded && !detail ? (
             <Text style={[s.sub, { lineHeight: 20 }]}>
-              {HEALTH_PROVIDER_NAME} connected nahi hai, isliye steps detail nahi dikh raha. Profile me health connect karo, phir real hourly steps aur walking sessions yaha aayenge. Koi number invent nahi hoga.
+              {HEALTH_PROVIDER_NAME} is not connected yet. Connect it in Profile to see real hourly steps and walking sessions here. No numbers are invented.
             </Text>
           ) : detail ? <>
             {loading && <Text style={[s.sub, { fontSize: 12 }]}>Refreshing from {HEALTH_PROVIDER_NAME}…</Text>}
@@ -177,7 +194,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
                   {range === 'day' ? ` / ${stepsGoal.toLocaleString()} goal` : ` steps · ${detail.totalSteps === null ? '—' : Math.round(detail.totalSteps / days).toLocaleString()} per day avg`}
                 </Text>
               </Text>
-              {range === 'day' && detail.totalSteps !== null && <Progress value={detail.totalSteps / Math.max(1, stepsGoal)} color={C.blue} />}
+              {range === 'day' && detail.totalSteps !== null && <Progress value={detail.totalSteps / Math.max(1, stepsGoal)} color={C.green} />}
               <Text style={s.sub}>
                 {[
                   distanceLabel(detail.totalDistanceMeters) ? `Distance ${distanceLabel(detail.totalDistanceMeters)}` : 'Distance unavailable',
@@ -188,10 +205,10 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
 
             {detail.totalSteps === null ? (
               <Text style={[s.sub, { lineHeight: 20 }]}>
-                {HEALTH_PROVIDER_NAME} returned no steps for this range. Yeh permission band hone se bhi ho sakta hai. Profile me health reconnect karke dekho.
+                {HEALTH_PROVIDER_NAME} returned no steps for this range. Check the permission in Profile and reconnect if needed.
               </Text>
             ) : (
-              <View style={{ gap: 6 }}>
+              <View style={{ gap: 8, padding: 14, borderRadius: 18, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner }}>
                 <View accessibilityLabel={`${range === 'day' ? 'Hourly' : 'Daily'} steps graph`}
                   style={{ flexDirection: 'row', alignItems: 'flex-end', gap: range === 'month' ? 2 : 4, height: 118 }}>
                   {detail.buckets.map((bucket, index) => {
@@ -199,12 +216,12 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
                     const isSelected = selected === index;
                     return <Pressable key={bucket.start} accessibilityRole="button"
                       accessibilityLabel={`${bucketLabel(detail, index)}: ${value.toLocaleString()} steps`}
-                      onPress={() => setSelected(isSelected ? null : index)}
+                      onPress={() => { void hapticTabSelect(); setSelected(isSelected ? null : index); }}
                       style={{ flex: 1, height: 118, justifyContent: 'flex-end', alignItems: 'stretch' }}>
                       <View style={{
-                        height: Math.max(3, (value / maxBucket) * 112),
-                        borderRadius: 4,
-                        backgroundColor: value === 0 ? C.line : isSelected ? C.coral : C.blue,
+                        height: value === 0 ? 5 : Math.max(8, (value / maxBucket) * 112),
+                        borderRadius: value === 0 ? 999 : 5,
+                        backgroundColor: value === 0 ? C.line : isSelected ? C.coral : C.green,
                         opacity: selected === null || isSelected ? 1 : 0.45,
                       }} />
                     </Pressable>;
@@ -221,7 +238,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
                 <Text style={[s.sub, { fontSize: 12 }]}>
                   {selectedBucket
                     ? `${bucketLabel(detail, selected ?? 0)} · ${(selectedBucket.steps ?? 0).toLocaleString()} steps${distanceLabel(selectedBucket.distanceMeters) ? ` · ${distanceLabel(selectedBucket.distanceMeters)}` : ''}${selectedBucket.activeCalories !== null ? ` · ${Math.round(selectedBucket.activeCalories)} kcal` : ''}`
-                    : range === 'day' ? 'Har bar ek ghanta hai. Bar tap karo detail ke liye.' : 'Har bar ek din hai. Bar tap karo detail ke liye.'}
+                    : range === 'day' ? 'Each bar is one hour. Tap a bar for detail.' : 'Each bar is one day. Tap a bar for detail.'}
                 </Text>
               </View>
             )}
@@ -229,11 +246,17 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
             <View style={{ gap: 9 }}>
               <Text style={{ color: C.text, fontSize: 16, fontWeight: '900' }}>Walking sessions</Text>
               {detail.sessions.length ? detail.sessions.map(session => <SessionRow key={session.id} session={session} />) : (
-                <Text style={[s.sub, { lineHeight: 19 }]}>Is range me koi walking session record nahi hua.</Text>
+                <View style={{ alignItems: 'center', gap: 7, paddingVertical: 22, paddingHorizontal: 18, borderRadius: 18, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner }}>
+                  <View style={{ width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: C.card, borderWidth: 1, borderColor: C.line }}>
+                    <Footprints color={C.green} size={24} />
+                  </View>
+                  <Text style={{ color: C.text, fontSize: 14, lineHeight: 20, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>No walking sessions yet</Text>
+                  <Text style={[s.sub, { fontSize: 12, lineHeight: 18, textAlign: 'center' }]}>Recorded walks in this range will appear here.</Text>
+                </View>
               )}
               {!!detail.sessions.some(session => session.kind === 'derived') && (
                 <Text style={[s.sub, { fontSize: 12, lineHeight: 17 }]}>
-                  Derived sessions real step records ko jod kar bane hain (5 minute tak ka gap, kam se kam 3 minute ki walk). Yeh recorded workout nahi hai, isliye label laga hai.
+                  Derived sessions join real step records with gaps up to 5 minutes and walks of at least 3 minutes. They are labelled because they are not recorded workouts.
                 </Text>
               )}
             </View>

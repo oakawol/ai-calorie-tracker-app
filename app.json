@@ -46,6 +46,9 @@
         "android.permission.health.WRITE_WEIGHT",
         "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND",
         "android.permission.POST_NOTIFICATIONS"
+      ],
+      "buildArchs": [
+        "arm64-v8a"
       ]
     },
     "web": {
@@ -105,7 +108,8 @@
           "android": {
             "compileSdkVersion": 36,
             "targetSdkVersion": 36,
-            "minSdkVersion": 26
+            "minSdkVersion": 26,
+            "enableBundleCompression": true
           },
           "ios": {
             "deploymentTarget": "15.5"
@@ -123,7 +127,8 @@
           ]
         }
       ],
-      "./plugins/withAppIcons.js"
+      "./plugins/withAppIcons.js",
+      "./plugins/withHealthCategory.js"
     ],
     "experiments": {
       "typedRoutes": true
