@@ -10,7 +10,7 @@ import { smoothWeightTrend } from '../../shared/algorithms';
 import { calculateWeeklySummary, sumMacros } from '../../shared/nutrition';
 import { localDate, shiftDate } from '../../shared/dates';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
-import { hapticGoalCelebration, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
+import { hapticGoalCelebration, hapticStrongSelection } from '../../src/utils/haptics';
 import WeeklyWrappedModal from '../WeeklyWrappedModal';
 import PixelGardenCard from '../PixelGardenCard';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';

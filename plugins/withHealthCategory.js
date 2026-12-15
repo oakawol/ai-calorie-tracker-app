@@ -1,4 +1,4 @@
-const { AndroidConfig, withAndroidManifest, withEntitlementsPlist, withInfoPlist } = require('@expo/config-plugins');
+const { AndroidConfig, withAndroidManifest, withEntitlementsPlist, withGradleProperties, withInfoPlist } = require('@expo/config-plugins');
 
 // Classify the app as health and fitness on both systems.
 // Android: application appCategory health plus Health Connect queries.
@@ -14,6 +14,13 @@ function withHealthCategory(config) {
     if (!hasHealthConnectQuery) {
       manifest.queries.push({ package: [{ $: { 'android:name': 'com.google.android.apps.healthdata' } }] });
     }
+    return cfg;
+  });
+  config = withGradleProperties(config, cfg => {
+    // Ship arm64 only. Modern phones are arm64 and the other three ABIs
+    // added about 72 MB of native libraries nobody installs.
+    cfg.modResults = cfg.modResults.filter(item => !(item.type === 'property' && item.key === 'reactNativeArchitectures'));
+    cfg.modResults.push({ type: 'property', key: 'reactNativeArchitectures', value: 'arm64-v8a' });
     return cfg;
   });
   config = withInfoPlist(config, cfg => {
