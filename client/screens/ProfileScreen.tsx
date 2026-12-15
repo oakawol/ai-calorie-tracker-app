@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, Switch, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
-import { CalendarRange, ChevronRight, Settings as SettingsIcon, TriangleAlert } from 'lucide-react-native';
+import { Bell, CalendarRange, ChartNoAxesCombined, CircleUserRound, ImagePlus, Palette, PencilLine, Settings as SettingsIcon, ShieldCheck, Sparkles, Sprout, Target, TriangleAlert } from 'lucide-react-native';
 import NativeIntegrationsCard from '../NativeIntegrationsCard';
 import PixelAvatar from '../PixelAvatar';
 import ProfileAvatar from '../ProfileAvatar';
 import ProfilePhotoEditor from '../ProfilePhotoEditor';
+import ProfileSection from '../ProfileSection';
 import { COMPANION_SPRITE_ID } from '../../shared/profilePhoto';
 import { IntelligenceSettings } from '../IntelligenceSettings';
 import { THEME_OPTIONS, useAppTheme } from '../../src/theme/ThemeContext';
@@ -104,6 +105,8 @@ export default function ProfileScreen() {
     ['Protein consumed', `${Math.round(n.logs.reduce((sum, log) => sum + log.macros.protein, 0)).toLocaleString()} g`, 'All time from your diary'],
   ];
   const weekStart = shiftDate(localDate(), -6);
+  const themeLabel = THEME_OPTIONS.find((theme) => theme.id === mode)?.label ?? 'Current theme';
+  const hasProfilePhoto = Boolean(n.profile.profilePhotoDataUri || n.profile.profilePhotoUpdatedAt);
 
   const saveJourney = () => void act(async () => {
     const patch: Partial<Profile> = {
@@ -145,23 +148,12 @@ export default function ProfileScreen() {
         </View>
       </Card>
 
-      <Pressable accessibilityLabel="Open weekly report" onPress={() => { void hapticTabSelect(); router.push('/weekly-report' as never); }}>
-        <Card>
-          <View style={s.row}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 }}>
-              <CalendarRange color={C.coral} size={26} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={s.label}>Weekly Report</Text>
-                <Text style={s.sub}>{weekStart} to {localDate()} · summary, nutrition, activity and next week actions</Text>
-              </View>
-            </View>
-            <ChevronRight color={C.muted} size={20} />
-          </View>
-        </Card>
-      </Pressable>
+      <ProfileSection id="weekly-report" title="Weekly Report" summary={`${weekStart} to ${localDate()}`} icon={<CalendarRange color={C.coral} size={22} />}>
+        <Text style={s.sub}>Nutrition, activity, progress and clear actions for next week.</Text>
+        <Button title="Open weekly report" onPress={() => router.push('/weekly-report' as never)} />
+      </ProfileSection>
 
-      <Card>
-        <Text style={s.label}>Current Journey</Text>
+      <ProfileSection id="current-journey" title="Current Journey" summary={`${goalName} · ${Math.round(journeyDone * 100)}% of the way · goal ${goalWeight.toFixed(1)} kg`} icon={<Sprout color={C.coral} size={22} />}>
         <Text style={[s.title, { fontSize: 24 }]}>{goalName}</Text>
         <View style={{ gap: 8 }}>
           <View style={s.row}>
@@ -176,10 +168,9 @@ export default function ProfileScreen() {
           </Text>
         </View>
         <Text style={s.sub}>Daily targets now: {n.goals.calories} kcal · protein {n.goals.protein} g · carbs {n.goals.carbs} g · fat {n.goals.fat} g</Text>
-      </Card>
+      </ProfileSection>
 
-      <Card>
-        <Text style={s.label}>Your stats</Text>
+      <ProfileSection id="your-stats" title="Your stats" summary={`${n.streak.current} day streak · ${n.logs.length} meals logged`} icon={<ChartNoAxesCombined color={C.coral} size={22} />}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
           {stats.map(([label, value, detail]) => (
             <View key={label} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0, backgroundColor: C.cardInner, borderRadius: 14, padding: 14, gap: 3 }}>
@@ -189,10 +180,9 @@ export default function ProfileScreen() {
             </View>
           ))}
         </View>
-      </Card>
+      </ProfileSection>
 
-      <Card>
-        <Text style={s.label}>Edit Current Journey</Text>
+      <ProfileSection id="edit-journey" title="Edit Current Journey" summary={`Protein ${proteinGoal} g · steps ${stepsGoal} · water ${waterGoal} L · sleep ${sleepHours} hours`} icon={<PencilLine color={C.coral} size={22} />}>
         <Button title="Start a new journey" secondary onPress={() => router.push('/onboarding')} />
         <View style={s.row}>
           <View style={{ flex: 1, minWidth: 0 }}>
@@ -223,10 +213,9 @@ export default function ProfileScreen() {
           <Field label="Sleep goal hours" value={sleepHours} onChange={setSleepHours} keyboard />
         </View>
         <Button title="Save journey targets" disabled={busy} onPress={saveJourney} />
-      </Card>
+      </ProfileSection>
 
-      <Card>
-        <Text style={s.label}>Your daily target</Text>
+      <ProfileSection id="daily-target" title="Your daily target" summary={finalTargets ? `${finalTargets.calories.toLocaleString()} kcal · protein ${finalTargets.protein} g · carbs ${finalTargets.carbs} g · fat ${finalTargets.fat} g` : 'Add valid details to calculate your target'} badge={goalDirty ? 'Unsaved' : undefined} icon={<Target color={C.coral} size={22} />}>
         {finalTargets ? <View style={{ gap: 4 }}><Text style={{ color: C.coral, fontSize: 34, fontWeight: '900' }}>{finalTargets.calories.toLocaleString()} kcal</Text><Text style={s.sub}>Protein {finalTargets.protein} g · Carbs {finalTargets.carbs} g · Fat {finalTargets.fat} g · Fiber {finalTargets.fiber ?? 30} g · Water {((finalTargets.waterMl ?? 2500) / 1000).toFixed(1)} L · Steps {(p.dailyStepsGoal ?? 8000).toLocaleString()}</Text></View> : <Text style={s.sub}>Enter valid details to see your daily target.</Text>}
         <Field label="Display name" value={p.displayName} onChange={(displayName) => setP({ ...p, displayName })} />
         <View style={[s.row, { flexWrap: 'wrap' }]}>
@@ -290,14 +279,19 @@ export default function ProfileScreen() {
             }, 'Your goals are updated.')} />
           </View>
         )}
-      </Card>
+      </ProfileSection>
 
-      <ProfilePhotoEditor />
-      <IntelligenceSettings />
-      <NativeIntegrationsCard />
+      <ProfileSection id="profile-photo" title="Profile photo" summary={hasProfilePhoto ? 'Your photo is showing in header, Social and chat' : 'Add your photo or keep your initials'} icon={<ImagePlus color={C.coral} size={22} />}>
+        <ProfilePhotoEditor embedded />
+      </ProfileSection>
+      <ProfileSection id="ai-scanner" title="AI and scanner" summary="Adaptive energy estimate and scanner settings" icon={<Sparkles color={C.coral} size={22} />}>
+        <IntelligenceSettings embedded />
+      </ProfileSection>
+      <ProfileSection id="reminders-health" title="Reminders and health sync" summary="Reminders, health connection, background steps and chat push" icon={<Bell color={C.coral} size={22} />}>
+        <NativeIntegrationsCard embedded />
+      </ProfileSection>
 
-      <Card>
-        <Text style={[s.label, { color: colors.text }]}>Appearance</Text>
+      <ProfileSection id="appearance" title="Appearance" summary={`Current theme: ${themeLabel}`} icon={<Palette color={C.coral} size={22} />}>
         <Text style={[s.sub, { color: colors.muted }]}>Default is Stardew Night. Switch anytime. More choices live in Settings.</Text>
         <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
           {THEME_OPTIONS.map((theme) => (
@@ -306,25 +300,14 @@ export default function ProfileScreen() {
             </Pressable>
           ))}
         </View>
-      </Card>
+      </ProfileSection>
 
-      <Pressable accessibilityLabel="Open settings" onPress={() => { void hapticTabSelect(); router.push('/settings' as never); }}>
-        <Card>
-          <View style={s.row}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 }}>
-              <SettingsIcon color={C.coral} size={24} />
-              <View style={{ flex: 1 }}>
-                <Text style={s.label}>Settings</Text>
-                <Text style={s.sub}>Personal info, app settings, sources, subscription and more</Text>
-              </View>
-            </View>
-            <ChevronRight color={C.muted} size={20} />
-          </View>
-        </Card>
-      </Pressable>
+      <ProfileSection id="settings" title="Settings" summary="Personal info, app settings, sources and subscription" icon={<SettingsIcon color={C.coral} size={22} />}>
+        <Text style={s.sub}>Open the full Settings page for account, sources, app icon and more.</Text>
+        <Button title="Open Settings" onPress={() => router.push('/settings' as never)} />
+      </ProfileSection>
 
-      <Card>
-        <Text style={s.label}>{n.user ? 'Your account' : 'Make your progress go with you'}</Text>
+      <ProfileSection id="account" title="Your account" summary={n.user ? (n.user.email ?? 'Signed in') : 'Local mode · sign in to sync'} icon={<CircleUserRound color={C.coral} size={22} />}>
         <Text style={s.sub}>{n.user ? n.user.email : 'You are in local mode on this device. Sign in with your Oakawol email account to sync with Oracle.'}</Text>
         {n.user ? (
           <Button title="Sign out" secondary onPress={() => void act(n.signOut, 'Signed out.')} />
@@ -334,10 +317,10 @@ export default function ProfileScreen() {
             <Button title="Reset demo data" secondary onPress={() => void act(n.resetDemo, 'Demo restored.')} />
           </>
         )}
-      </Card>
+      </ProfileSection>
 
       {n.authKind === 'oracle' && (<>
-        <Card>
+        <ProfileSection id="privacy-reports" title="Privacy and weekly email" summary={`Weekly PDF email ${weeklyReport === null ? 'checking' : weeklyReport ? 'on' : 'off'} · private meal photos`} icon={<ShieldCheck color={C.coral} size={22} />}>
           <Text style={s.label}>Your private meal photos</Text>
           <Text style={s.sub}>Meal photos you save while signed in are stored privately on the Oakawol server for your account only. Other users cannot open them. Deleting a meal removes its photo when nothing else uses it.</Text>
           <View style={s.row}>
@@ -352,12 +335,8 @@ export default function ProfileScreen() {
               <Text style={{ color: weeklyReport ? '#2E7D32' : C.muted, fontSize: 12, fontWeight: '900' }}>{weeklyReport === null ? 'Loading' : weeklyReport ? 'On' : 'Off'}</Text>
             </View>
           </View>
-        </Card>
-        <Card style={{ borderColor: C.danger, borderWidth: 2, backgroundColor: '#2A1116', shadowColor: C.danger, shadowOpacity: 0.45 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <TriangleAlert color={C.danger} size={26} />
-            <Text style={[s.label, { color: C.danger, fontSize: 19 }]}>Danger zone</Text>
-          </View>
+        </ProfileSection>
+        <ProfileSection id="danger-zone" title="Danger zone" summary="Permanently delete your account and private data" danger icon={<TriangleAlert color={C.danger} size={22} />}>
           <Text style={[s.label, { color: '#FFD7D7' }]}>Delete account</Text>
           <Text style={[s.sub, { color: '#F3C6C6' }]}>This permanently deletes your Oakawol account, diary and private meal photos from the live server. Private backups expire within 14 days. This cannot be undone.</Text>
           {!confirmDelete ? (
@@ -378,9 +357,10 @@ export default function ProfileScreen() {
               <Button title="Keep my account" secondary disabled={busy} onPress={() => { setConfirmDelete(false); setDeleteText(''); }} />
             </>
           )}
-        </Card>
+        </ProfileSection>
       </>)}
       {!!message && <Text accessibilityRole="alert" style={s.sub}>{message}</Text>}
+      <View style={{ height: 64 }} />
     </Page>
   );
 }

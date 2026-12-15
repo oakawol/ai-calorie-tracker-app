@@ -7,9 +7,9 @@ import { useNutrition } from '../src/store';
 import { oracleDeleteProfilePhoto, oracleUploadProfilePhoto } from '../src/lib/oracleAuth';
 import { hapticStrongSelection } from '../src/utils/haptics';
 import ProfileAvatar from './ProfileAvatar';
-import { Button, C, Card, s } from './ui';
+import { C, Card, s } from './ui';
 
-export default function ProfilePhotoEditor({ compact = false }: { compact?: boolean }) {
+export default function ProfilePhotoEditor({ compact = false, embedded = false }: { compact?: boolean; embedded?: boolean }) {
   const n = useNutrition();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -93,8 +93,9 @@ export default function ProfilePhotoEditor({ compact = false }: { compact?: bool
     ]);
   };
 
+  const Wrapper = embedded ? View : Card;
   return (
-    <Card style={{ gap: 13 }}>
+    <Wrapper style={{ gap: 13 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
         <ProfileAvatar
           name={n.profile.displayName}
@@ -126,6 +127,6 @@ export default function ProfilePhotoEditor({ compact = false }: { compact?: bool
         </Pressable>
       )}
       {!!message && <Text accessibilityRole="alert" style={s.sub}>{message}</Text>}
-    </Card>
+    </Wrapper>
   );
 }

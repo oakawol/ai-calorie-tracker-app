@@ -44,7 +44,7 @@ function InnerCard({ children }: { children: React.ReactNode }) {
   return <View style={{ borderWidth: 1, borderColor: C.line, borderRadius: 18, padding: 14, gap: 12, backgroundColor: C.card, minWidth: 0 }}>{children}</View>;
 }
 
-export default function NativeIntegrationsCard() {
+export default function NativeIntegrationsCard({ embedded = false }: { embedded?: boolean }) {
   const n = useNutrition();
   const account = n.user?.id;
   const { width } = useWindowDimensions();
@@ -104,8 +104,9 @@ export default function NativeIntegrationsCard() {
     ? `${new Date(backgroundSteps.lastCheckAt).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}${backgroundSteps.lastSteps !== null ? ` · ${backgroundSteps.lastSteps.toLocaleString()} steps` : ''}`
     : 'Not yet';
 
+  const Wrapper = embedded ? View : Card;
   return (
-    <Card style={{ gap: 14 }}>
+    <Wrapper style={{ gap: 14 }}>
       <View style={{ gap: 4 }}>
         <Text style={s.label}>Reminders and health sync</Text>
         <Text style={s.sub}>Simple controls. Clear status.</Text>
@@ -262,6 +263,6 @@ export default function NativeIntegrationsCard() {
 
       {!!n.healthSyncMessage && <Text style={s.sub}>{n.healthSyncMessage}</Text>}
       {!!message && <Text accessibilityRole="alert" style={s.sub}>{message}</Text>}
-    </Card>
+    </Wrapper>
   );
 }
