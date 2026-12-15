@@ -1,14 +1,40 @@
 import { describe, expect, it } from 'vitest';
 import {
   extractFirstUrl, formatFileSize, isAllowedRoomDocument, isHdRoomImage,
-  mentionedNames, normalizeWaveform, parseQueuedRoomEntries, parseRichTextSegments, roomTickState,
+  applyRoomReceipts, mentionedNames, normalizeWaveform, parseQueuedRoomEntries, parseRichTextSegments, roomTickState,
 } from '../shared/roomChatLogic';
 
 describe('room chat whatsapp parity logic', () => {
   it('maps tick states from queued to delivered to read', () => {
-    expect(roomTickState({ queued: true, delivered: false, read: false })).toBe('queued');
+    expect(roomTickState({ queued: true, delivered: true, read: true })).toBe('queued');
+    expect(roomTickState({ delivered: false, read: false })).toBe('sent');
     expect(roomTickState({ delivered: true, read: false })).toBe('delivered');
     expect(roomTickState({ delivered: true, read: true })).toBe('read');
+  });
+
+  it('keeps offline and server accepted messages single until every recipient device receives them', () => {
+    const messages = [
+      { userId: 'me', createdAt: 100, queued: true, delivered: true, read: true },
+      { userId: 'me', createdAt: 100, delivered: false, read: false },
+    ];
+    const oneReceived = applyRoomReceipts(messages, [
+      { userId: 'me', deliveredAt: 100, readAt: 100 },
+      { userId: 'friend', deliveredAt: 0, readAt: 0 },
+      { userId: 'other', deliveredAt: 100, readAt: 0 },
+    ]);
+    expect(oneReceived.map(message => roomTickState(message))).toEqual(['queued', 'sent']);
+    const allReceived = applyRoomReceipts(messages, [
+      { userId: 'me', deliveredAt: 100, readAt: 100 },
+      { userId: 'friend', deliveredAt: 100, readAt: 0 },
+      { userId: 'other', deliveredAt: 100, readAt: 0 },
+    ]);
+    expect(allReceived.map(message => roomTickState(message))).toEqual(['queued', 'delivered']);
+    const allRead = applyRoomReceipts(messages, [
+      { userId: 'me', deliveredAt: 100, readAt: 100 },
+      { userId: 'friend', deliveredAt: 100, readAt: 100 },
+      { userId: 'other', deliveredAt: 100, readAt: 100 },
+    ]);
+    expect(allRead.map(message => roomTickState(message))).toEqual(['queued', 'read']);
   });
 
   it('marks original and large images as HD only', () => {

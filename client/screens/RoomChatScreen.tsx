@@ -10,7 +10,7 @@ import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
   connectRoomSocket, createRoom, deleteRoomMessage, downloadRoomDocument, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, listRooms,
-  markRoomRead, pinChatRoom, pinRoomMessage, reactToMessage, roomIconDataUri, roomImageBase64, roomImageDataUri, roomImageFileUri, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
+  markRoomDelivered, markRoomRead, pinChatRoom, pinRoomMessage, reactToMessage, roomIconDataUri, roomImageBase64, roomImageDataUri, roomImageFileUri, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
   updateRoomProfile, type ChatRoom, type RoomMediaFilter, type RoomMessage, type RoomMusicState, type RoomSocket, type RoomWallpaperPresetId,
 } from '../../src/lib/roomChat';
 import { registerChatNotifications, setActiveChatRoom } from '../../src/services/chatNotifications';
@@ -35,7 +35,7 @@ import ProfileAvatar from '../ProfileAvatar';
 import { profilePhotoAvatarRef } from '../../shared/profilePhoto';
 import { applyTypingEvent, pruneTypers, typingLabel, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
 import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOICE_RECORDING_HEARTBEAT_MS, type VoiceRecordersByRoom } from '../../shared/voiceRecordingPresence';
-import { formatFileSize, isAllowedRoomDocument, isHdRoomImage, meteringToLevel, normalizeWaveform, parseRichTextSegments, roomTickState, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { formatFileSize, isAllowedRoomDocument, isHdRoomImage, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, roomTickState, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { localDate } from '../../shared/dates';
@@ -972,6 +972,9 @@ export default function RoomChatScreen() {
     const result = await listRooms();
     setRooms(result.rooms);
     setMe(result.me);
+    await Promise.all(result.rooms
+      .filter(room => room.lastMessage && room.lastMessage.userId !== result.me)
+      .map(room => markRoomDelivered(room.id, room.lastMessage!.createdAt).catch(() => undefined)));
   }, [signedIn]);
 
   const openRoom = useCallback(async (room: ChatRoom) => {
@@ -1020,6 +1023,7 @@ export default function RoomChatScreen() {
     refreshRooms().catch(e => setError(e instanceof Error ? e.message : 'Could not load rooms.')).finally(() => setLoading(false));
     const socket = connectRoomSocket(event => {
       if (event.type === 'message') {
+        socketRef.current?.sendDelivered(event.roomId, event.message.createdAt);
         if (activeRoomRef.current === event.roomId) {
           setMessages(current => {
             if (current.some(item => item.id === event.message.id)) return current;
@@ -1047,12 +1051,16 @@ export default function RoomChatScreen() {
       if (event.type === 'recording') {
         setVoiceRecorders(current => applyVoiceRecordingEvent(current, event));
       }
-      if (event.type === 'read' && activeRoomRef.current === event.roomId) {
-        setMessages(current => current.map(item => item.userId !== event.userId && item.createdAt <= event.at
-          ? { ...item, delivered: true, read: true }
-          : item));
+      if ((event.type === 'read' || event.type === 'delivered') && activeRoomRef.current === event.roomId) {
+        if (event.receipts?.length) {
+          setMessages(current => applyRoomReceipts(current, event.receipts!));
+        } else if (event.type === 'delivered') {
+          setMessages(current => current.map(item => !item.queued && item.userId !== event.userId && item.createdAt <= event.at
+            ? { ...item, delivered: true }
+            : item));
+        }
       }
-      if (event.type === 'presence' || event.type === 'read') void refreshRooms().catch(() => undefined);
+      if (event.type === 'presence' || event.type === 'read' || event.type === 'delivered') void refreshRooms().catch(() => undefined);
       if (event.type === 'wallpaper' || event.type === 'room_icon') void refreshRooms().catch(() => undefined);
       if (event.type === 'pins' && activeRoomRef.current === event.roomId) setPinnedIds(event.pinnedMessageIds);
       if (event.type === 'music' && activeRoomRef.current === event.roomId) applyMusic(event.music);
@@ -2244,6 +2252,7 @@ export default function RoomChatScreen() {
                     {own && (() => {
                       const tick = roomTickState(message);
                       if (tick === 'queued') return <Check size={15} color={dm.muted} accessibilityLabel="Queued. It will send when you are back online" />;
+                      if (tick === 'sent') return <Check size={15} color={dm.muted} accessibilityLabel="Sent" />;
                       if (tick === 'read') return <CheckCheck size={15} color={dm.accent} accessibilityLabel="Read" />;
                       return <CheckCheck size={15} color={dm.muted} accessibilityLabel="Delivered" />;
                     })()}

@@ -1163,7 +1163,7 @@ test('chat rooms whatsapp parity document forward mention ticks pin search and s
     method: 'POST', headers: h1,
     body: JSON.stringify({ kind: 'text', text: '@Dost protein plan dekho', clientMessageId: 'local-mention-1' }),
   })).json();
-  assert.equal(mention.message.delivered, true);
+  assert.equal(mention.message.delivered, false);
   assert.equal(mention.message.read, false);
   assert.deepEqual(mention.message.mentions, ['user-2']);
   const deduped = await (await fetch(`${base}/rooms/${room.id}/messages`, {
@@ -1176,6 +1176,16 @@ test('chat rooms whatsapp parity document forward mention ticks pin search and s
   const roomsForTwo = await (await fetch(`${base}/rooms`, { headers: h2 })).json();
   const summary = roomsForTwo.rooms.find(item => item.id === room.id);
   assert.ok(summary.mentionUnread >= 1);
+  const beforeDeliveryAck = await (await fetch(`${base}/rooms/${room.id}/messages`, { headers: h1 })).json();
+  assert.equal(beforeDeliveryAck.messages.find(item => item.id === mention.message.id).delivered, false);
+  const deliveryAck = await (await fetch(`${base}/rooms/${room.id}/delivered`, {
+    method: 'POST', headers: h2, body: JSON.stringify({ at: mention.message.createdAt }),
+  })).json();
+  assert.equal(deliveryAck.ok, true);
+  const afterDeliveryAck = await (await fetch(`${base}/rooms/${room.id}/messages`, { headers: h1 })).json();
+  const deliveredMention = afterDeliveryAck.messages.find(item => item.id === mention.message.id);
+  assert.equal(deliveredMention.delivered, true);
+  assert.equal(deliveredMention.read, false);
   assert.ok(summary.members.some(member => member.userId === 'user-1' && member.lastSeenAt > 0));
 
   const pdf = Buffer.from('%PDF-1.4 fake diet plan bytes for member download test');

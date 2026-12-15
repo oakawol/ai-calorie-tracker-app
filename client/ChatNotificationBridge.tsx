@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import { useNutrition } from '../src/store';
-import { connectRoomSocket, listRooms } from '../src/lib/roomChat';
+import { connectRoomSocket, listRooms, markRoomDelivered, syncRoomDeliveryReceipts } from '../src/lib/roomChat';
 import { syncBackgroundSteps } from '../src/services/backgroundSteps';
 import { registerFestivalIconBackgroundTask, syncFestivalAppIcon } from '../src/services/appIcon';
 import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage, notifyMusicInvite } from '../src/services/chatNotifications';
@@ -41,6 +41,7 @@ export default function ChatNotificationBridge() {
         return;
       }
       if (event.type !== 'message') return;
+      void markRoomDelivered(event.roomId, event.message.createdAt).catch(() => undefined);
       if (pathnameRef.current === '/chat' && getActiveChatRoom() === event.roomId) return;
       void listRooms()
         .then(({ rooms, me }) => {
@@ -48,7 +49,7 @@ export default function ChatNotificationBridge() {
           return notifyChatMessage(room?.name ?? 'Chat', event.message, me);
         })
         .catch(() => notifyChatMessage('Chat', event.message));
-    }, () => undefined);
+    }, live => { if (live) void syncRoomDeliveryReceipts().catch(() => undefined); });
     return () => socket.close();
   }, [signedIn, owner]);
 

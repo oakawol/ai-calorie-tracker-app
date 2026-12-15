@@ -176,6 +176,10 @@ for (const [column, type] of [
 }
 const roomMemberColumns = db.prepare('PRAGMA table_info(room_members)').all().map(row => row.name);
 if (roomMemberColumns.length && !roomMemberColumns.includes('pinned')) db.exec('ALTER TABLE room_members ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
+if (roomMemberColumns.length && !roomMemberColumns.includes('last_delivered_at')) {
+  db.exec('ALTER TABLE room_members ADD COLUMN last_delivered_at INTEGER NOT NULL DEFAULT 0');
+  db.exec('UPDATE room_members SET last_delivered_at = last_read_at WHERE last_read_at > 0');
+}
 const prefColumns = db.prepare('PRAGMA table_info(report_prefs)').all().map(row => row.name);
 if (!prefColumns.includes('last_message_id')) db.exec('ALTER TABLE report_prefs ADD COLUMN last_message_id TEXT');
 const hmac = value => crypto.createHmac('sha256', SECRET).update(value).digest('hex');
@@ -1516,7 +1520,7 @@ function roomMember(roomId, userId) {
   return db.prepare('SELECT * FROM room_members WHERE room_id = ? AND user_id = ?').get(roomId, userId) || null;
 }
 function roomMembers(roomId) {
-  return db.prepare('SELECT user_id, display_name, avatar_id, joined_at, last_read_at, last_seen_at, pinned FROM room_members WHERE room_id = ? ORDER BY joined_at ASC').all(roomId);
+  return db.prepare('SELECT user_id, display_name, avatar_id, joined_at, last_read_at, last_delivered_at, last_seen_at, pinned FROM room_members WHERE room_id = ? ORDER BY joined_at ASC').all(roomId);
 }
 function serializeMember(row, onlineIds) {
   return { userId: row.user_id, displayName: row.display_name, avatarId: profilePhotoRef(row.user_id), joinedAt: row.joined_at, online: onlineIds.has(row.user_id), lastSeenAt: row.last_seen_at || undefined };
@@ -1552,8 +1556,8 @@ function stepsSnapshotText(snapshot) {
 }
 function serializeRoomMessage(row, members) {
   const others = members.filter(member => member.user_id !== row.user_id);
-  const delivered = true;
   const read = others.length > 0 && others.every(member => member.last_read_at >= row.created_at);
+  const delivered = read || (others.length > 0 && others.every(member => Math.max(member.last_delivered_at || 0, member.last_read_at || 0) >= row.created_at));
   let reply = null;
   if (row.reply_to) {
     const target = db.prepare('SELECT id, sender_name, kind, text, deleted FROM room_messages WHERE id = ? AND room_id = ?').get(row.reply_to, row.room_id);
@@ -1670,6 +1674,27 @@ function broadcastToRoom(roomId, payload, exceptUserId = null) {
 function broadcastPresence(roomId) {
   const online = onlineUserIds();
   broadcastToRoom(roomId, { type: 'presence', roomId, members: roomMembers(roomId).map(member => serializeMember(member, online)) });
+}
+function roomReceipts(roomId) {
+  return roomMembers(roomId).map(member => ({
+    userId: member.user_id,
+    deliveredAt: Math.max(member.last_delivered_at || 0, member.last_read_at || 0),
+    readAt: member.last_read_at || 0,
+  }));
+}
+function markRoomDelivered(roomId, userId, at) {
+  const member = roomMember(roomId, userId);
+  if (!member || !Number.isFinite(at) || at <= 0) return null;
+  const latest = db.prepare('SELECT MAX(created_at) AS at FROM room_messages WHERE room_id = ?').get(roomId)?.at || 0;
+  const cleanAt = Math.min(Math.floor(at), latest);
+  if (!cleanAt) return null;
+  const stored = Math.max(member.last_delivered_at || 0, member.last_read_at || 0, cleanAt);
+  if (stored !== (member.last_delivered_at || 0)) {
+    db.prepare('UPDATE room_members SET last_delivered_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?')
+      .run(stored, now(), roomId, userId);
+    broadcastToRoom(roomId, { type: 'delivered', roomId, userId, at: stored, receipts: roomReceipts(roomId) }, userId);
+  }
+  return stored;
 }
 
 // Voice recording presence is only a name and a live flag. Audio never
@@ -2159,6 +2184,9 @@ function handleRoomSocket(req, socket) {
         const member = roomMember(event.roomId, user.id);
         if (member) setVoiceRecording(event.roomId, user.id, member.display_name, event.recording === true, socket);
       }
+      if (event?.type === 'delivered' && typeof event.roomId === 'string') {
+        markRoomDelivered(event.roomId, user.id, Number(event.at));
+      }
       if (event?.type === 'ping') wsSend(socket, { type: 'pong' });
     }
   });
@@ -2313,8 +2341,8 @@ const server = http.createServer(async (req, res) => {
         }
         const room = { id: crypto.randomUUID(), name, invite_code: inviteCode, owner_id: user.id, created_at: now() };
         db.prepare('INSERT INTO rooms (id, name, invite_code, owner_id, created_at) VALUES (?, ?, ?, ?, ?)').run(room.id, room.name, room.invite_code, room.owner_id, room.created_at);
-        db.prepare('INSERT INTO room_members (room_id, user_id, display_name, avatar_id, joined_at, last_read_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-          .run(room.id, user.id, cleanDisplayName(body.displayName, user.email), cleanAvatarId(body.avatarId), now(), now(), now());
+        db.prepare('INSERT INTO room_members (room_id, user_id, display_name, avatar_id, joined_at, last_read_at, last_delivered_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(room.id, user.id, cleanDisplayName(body.displayName, user.email), cleanAvatarId(body.avatarId), now(), now(), now(), now());
         return json(res, 201, { room: roomSummary(room, user.id, online) });
       }
       if (req.method === 'POST' && url.pathname === '/rooms/join') {
@@ -2325,8 +2353,8 @@ const server = http.createServer(async (req, res) => {
         if (!room) return json(res, 404, { error: 'No room was found for that invite code. Check the code and try again.' });
         const alreadyMember = !!roomMember(room.id, user.id);
         if (!alreadyMember) {
-          db.prepare('INSERT INTO room_members (room_id, user_id, display_name, avatar_id, joined_at, last_read_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-            .run(room.id, user.id, cleanDisplayName(body.displayName, user.email), cleanAvatarId(body.avatarId), now(), now(), now());
+          db.prepare('INSERT INTO room_members (room_id, user_id, display_name, avatar_id, joined_at, last_read_at, last_delivered_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(room.id, user.id, cleanDisplayName(body.displayName, user.email), cleanAvatarId(body.avatarId), now(), now(), now(), now());
           broadcastPresence(room.id);
         }
         return json(res, 200, { room: roomSummary(room, user.id, onlineUserIds()), alreadyMember });
@@ -2454,7 +2482,7 @@ const server = http.createServer(async (req, res) => {
           try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
           throw error;
         }
-        db.prepare('UPDATE room_members SET last_read_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, roomId, user.id);
+        db.prepare('UPDATE room_members SET last_read_at = ?, last_delivered_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, row.created_at, roomId, user.id);
         const message = serializeRoomMessage(row, roomMembers(roomId));
         broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
         void sendRoomPush(room, message);
@@ -2533,7 +2561,7 @@ const server = http.createServer(async (req, res) => {
           try { fs.unlinkSync(finalPath); } catch {}
           throw error;
         }
-        db.prepare('UPDATE room_members SET last_read_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, roomId, user.id);
+        db.prepare('UPDATE room_members SET last_read_at = ?, last_delivered_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, row.created_at, roomId, user.id);
         const message = serializeRoomMessage(row, roomMembers(roomId));
         broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
         void sendRoomPush(room, message);
@@ -2601,7 +2629,7 @@ const server = http.createServer(async (req, res) => {
         row.bytes = received;
         db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
           .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status);
-        db.prepare('UPDATE room_members SET last_read_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, roomId, user.id);
+        db.prepare('UPDATE room_members SET last_read_at = ?, last_delivered_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, row.created_at, roomId, user.id);
         const message = serializeRoomMessage(row, roomMembers(roomId));
         broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
         void sendRoomPush(room, message);
@@ -2758,7 +2786,7 @@ const server = http.createServer(async (req, res) => {
         }
         return json(res, 404, { error: 'Music route not found.' });
       }
-      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read|wallpaper|icon|pin-room))?(?:\/([0-9a-f-]{36}))?(?:\/(media|react|thumb|pin|forward))?$/i);
+      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read|delivered|wallpaper|icon|pin-room))?(?:\/([0-9a-f-]{36}))?(?:\/(media|react|thumb|pin|forward))?$/i);
       if (!roomMatch) return json(res, 404, { error: 'Room not found.' });
       const [, roomId, section, messageId, action] = roomMatch;
       const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
@@ -2864,10 +2892,17 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET' && section === 'members' && !messageId) {
         return json(res, 200, { members: roomMembers(roomId).map(row => serializeMember(row, online)), inviteCode: room.invite_code, name: room.name });
       }
+      if (req.method === 'POST' && section === 'delivered' && !messageId) {
+        const body = await readBody(req);
+        const at = markRoomDelivered(roomId, user.id, Number(body.at));
+        if (!at) return json(res, 400, { error: 'That delivery time is not valid.' });
+        return json(res, 200, { ok: true, at, receipts: roomReceipts(roomId) });
+      }
       if (req.method === 'POST' && section === 'read' && !messageId) {
-        db.prepare('UPDATE room_members SET last_read_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(now(), now(), roomId, user.id);
-        broadcastToRoom(roomId, { type: 'read', roomId, userId: user.id, at: now() }, user.id);
-        return json(res, 200, { ok: true });
+        const at = now();
+        db.prepare('UPDATE room_members SET last_read_at = ?, last_delivered_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(at, at, at, roomId, user.id);
+        broadcastToRoom(roomId, { type: 'read', roomId, userId: user.id, at, receipts: roomReceipts(roomId) }, user.id);
+        return json(res, 200, { ok: true, at, receipts: roomReceipts(roomId) });
       }
       if (section === 'messages' && !messageId && req.method === 'GET') {
         const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 50)));
@@ -2980,7 +3015,7 @@ const server = http.createServer(async (req, res) => {
           if (buffer) { try { fs.unlinkSync(roomMediaPath(row.id, mimeType)); } catch {} }
           throw error;
         }
-        db.prepare('UPDATE room_members SET last_read_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, roomId, user.id);
+        db.prepare('UPDATE room_members SET last_read_at = ?, last_delivered_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, row.created_at, roomId, user.id);
         const message = serializeRoomMessage(row, roomMembers(roomId));
         broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
         void sendRoomPush(room, message);
@@ -3073,7 +3108,7 @@ const server = http.createServer(async (req, res) => {
             if (copiedPath) { try { fs.unlinkSync(copiedPath); } catch {} }
             throw error;
           }
-          db.prepare('UPDATE room_members SET last_read_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(copy.created_at, copy.created_at, targetRoomId, user.id);
+          db.prepare('UPDATE room_members SET last_read_at = ?, last_delivered_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(copy.created_at, copy.created_at, copy.created_at, targetRoomId, user.id);
           const message = serializeRoomMessage(copy, roomMembers(targetRoomId));
           broadcastToRoom(targetRoomId, { type: 'message', roomId: targetRoomId, message }, user.id);
           void sendRoomPush(targetRoom, message);

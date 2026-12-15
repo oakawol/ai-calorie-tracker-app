@@ -4,12 +4,34 @@ import { cleanStepsSnapshot, type StepsSnapshot } from './stepsCard';
 export type { FaceLensSpec };
 export type { StepsSnapshot };
 
-export type RoomTickState = 'queued' | 'delivered' | 'read';
+export type RoomTickState = 'queued' | 'sent' | 'delivered' | 'read';
 
 export function roomTickState(message: { queued?: boolean; delivered?: boolean; read?: boolean }): RoomTickState {
   if (message.queued) return 'queued';
   if (message.read) return 'read';
-  return 'delivered';
+  if (message.delivered) return 'delivered';
+  return 'sent';
+}
+
+export interface RoomReceipt {
+  userId: string;
+  deliveredAt: number;
+  readAt: number;
+}
+
+export function applyRoomReceipts<T extends { userId: string; createdAt: number; queued?: boolean; delivered: boolean; read: boolean }>(
+  messages: T[],
+  receipts: RoomReceipt[],
+): T[] {
+  if (!receipts.length) return messages;
+  return messages.map(message => {
+    if (message.queued) return { ...message, delivered: false, read: false };
+    const others = receipts.filter(receipt => receipt.userId !== message.userId);
+    if (!others.length) return { ...message, delivered: false, read: false };
+    const read = others.every(receipt => receipt.readAt >= message.createdAt);
+    const delivered = read || others.every(receipt => Math.max(receipt.deliveredAt, receipt.readAt) >= message.createdAt);
+    return { ...message, delivered, read };
+  });
 }
 
 export function isHdRoomImage(message: { bytes?: number; width?: number; height?: number; original?: boolean }): boolean {

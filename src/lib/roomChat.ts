@@ -166,7 +166,8 @@ export type RoomSocketEvent =
   | { type: 'typing'; roomId: string; userId: string; displayName: string; avatarId?: string; typing: boolean }
   | { type: 'recording'; roomId: string; userId: string; displayName: string; recording: boolean }
   | { type: 'presence'; roomId: string; members: RoomMember[] }
-  | { type: 'read'; roomId: string; userId: string; at: number }
+  | { type: 'read'; roomId: string; userId: string; at: number; receipts?: { userId: string; deliveredAt: number; readAt: number }[] }
+  | { type: 'delivered'; roomId: string; userId: string; at: number; receipts?: { userId: string; deliveredAt: number; readAt: number }[] }
   | { type: 'wallpaper'; roomId: string; wallpaper: RoomWallpaper | null }
   | { type: 'room_icon'; roomId: string; icon: RoomIcon | null }
   | { type: 'pins'; roomId: string; pinnedMessageIds: string[] }
@@ -315,6 +316,18 @@ export async function downloadRoomDocument(roomId: string, message: RoomMessage)
 
 export async function markRoomRead(roomId: string): Promise<void> {
   await post(`/rooms/${roomId}/read`, {});
+}
+
+export async function markRoomDelivered(roomId: string, at: number): Promise<void> {
+  if (!Number.isFinite(at) || at <= 0) return;
+  await post(`/rooms/${roomId}/delivered`, { at: Math.floor(at) });
+}
+
+export async function syncRoomDeliveryReceipts(): Promise<void> {
+  const { rooms, me } = await listRooms();
+  await Promise.all(rooms
+    .filter(room => room.lastMessage && room.lastMessage.userId !== me)
+    .map(room => markRoomDelivered(room.id, room.lastMessage!.createdAt).catch(() => undefined)));
 }
 
 export async function reactToMessage(roomId: string, messageId: string, emoji: string): Promise<RoomMessage> {
@@ -573,6 +586,7 @@ export async function roomVoiceFileUri(roomId: string, message: RoomMessage): Pr
 export interface RoomSocket {
   sendTyping(roomId: string, typing: boolean): void;
   sendRecording(roomId: string, recording: boolean): void;
+  sendDelivered(roomId: string, at: number): void;
   close(): void;
 }
 
@@ -618,6 +632,9 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
     },
     sendRecording(roomId, recording) {
       try { socket?.send(JSON.stringify({ type: 'recording', roomId, recording })); } catch { /* offline */ }
+    },
+    sendDelivered(roomId, at) {
+      try { socket?.send(JSON.stringify({ type: 'delivered', roomId, at: Math.floor(at) })); } catch { /* offline */ }
     },
     close() {
       closed = true;
