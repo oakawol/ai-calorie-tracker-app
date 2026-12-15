@@ -224,7 +224,7 @@ function RoomIconView({ room, fallbackSprite, size }: { room: ChatRoom; fallback
   return <PixelAvatar spriteId={other?.avatarId ?? fallbackSprite} size={size} />;
 }
 
-function SwipeReply({ onReply, onReact, children }: { onReply: () => void; onReact: () => void; children: React.ReactNode }) {
+function SwipeReply({ disabled = false, onReply, onReact, children }: { disabled?: boolean; onReply: () => void; onReact: () => void; children: React.ReactNode }) {
   const translateX = useRef(new Animated.Value(0)).current;
   const triggered = useRef(false);
   const pan = useRef(PanResponder.create({
@@ -243,6 +243,7 @@ function SwipeReply({ onReply, onReact, children }: { onReply: () => void; onRea
       Animated.spring(translateX, { toValue: 0, damping: 18, stiffness: 240, useNativeDriver: true }).start();
     },
   })).current;
+  if (disabled) return <>{children}</>;
   return (
     <Animated.View {...pan.panHandlers} style={{ transform: [{ translateX }] }}>
       {children}
@@ -1964,12 +1965,12 @@ export default function RoomChatScreen() {
                   <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '700', textAlign: 'center' }}>{message.text}</Text>
                 </View>
               ) : (
-              <SwipeReply onReply={() => { setReplyTo(message); setEditing(null); }} onReact={() => setReactionFor(message)}>
+              <SwipeReply disabled={message.deleted} onReply={() => { if (!message.deleted) { setReplyTo(message); setEditing(null); } }} onReact={() => { if (!message.deleted) setReactionFor(message); }}>
               <View style={[styles.bubbleRow, own ? styles.bubbleRowOwn : styles.bubbleRowOther, (message.reactions ?? []).length > 0 ? { marginBottom: 13 } : null]}>
                 {!own && message.kind !== 'voice' && <PixelAvatar spriteId={message.senderAvatar ?? 'male-01'} size={30} />}
                 <Pressable
-                  accessibilityLabel="Message options"
-                  onLongPress={() => setActionFor(message)}
+                  accessibilityLabel={message.deleted ? 'Deleted message' : 'Message options'}
+                  onLongPress={message.deleted ? undefined : () => setActionFor(message)}
                   style={[styles.bubble, (message.kind === 'image' || message.kind === 'video') ? { paddingHorizontal: 6, paddingVertical: 6 } : null, highlightId === message.id ? { borderColor: '#E8B45A', borderWidth: 2.5 } : null, message.mentions?.includes(me) ? { borderColor: '#E8B45A', borderWidth: 2 } : null, own
                     ? { backgroundColor: CHAT_TOKENS.own.bg, borderBottomRightRadius: 5, borderColor: '#C98A4B55', borderWidth: 1 }
                     : { backgroundColor: CHAT_TOKENS.other.bg, borderBottomLeftRadius: 5, borderColor: '#C98A4B66', borderWidth: 1 }]}>
@@ -1994,7 +1995,7 @@ export default function RoomChatScreen() {
                   )}
                   {!own && <Text style={{ color: CHAT_TOKENS.other.name, fontSize: 12, fontWeight: '800', marginBottom: 2 }}>{message.senderName}</Text>}
                   {message.replyTo && (
-                    <Pressable accessibilityLabel="Go to original message" onPress={() => message.replyTo && jumpToMessage(message.replyTo.id)} style={[styles.quote, { backgroundColor: own ? 'rgba(255,255,255,0.13)' : 'rgba(122,79,43,0.13)' }]}>
+                    <Pressable accessibilityLabel="Go to original message" disabled={message.deleted} onPress={() => message.replyTo && jumpToMessage(message.replyTo.id)} style={[styles.quote, { backgroundColor: own ? 'rgba(255,255,255,0.13)' : 'rgba(122,79,43,0.13)' }]}>
                       <View style={{ width: 4, borderRadius: 2, backgroundColor: quoteColor(message.replyTo.senderName) }} />
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Text numberOfLines={1} style={{ color: quoteColor(message.replyTo.senderName), fontSize: 11, fontWeight: '900' }}>{message.replyTo.senderName}</Text>
@@ -2064,7 +2065,7 @@ export default function RoomChatScreen() {
           </Pressable>
         </View>
       )}
-      {reactionFor && (
+      {reactionFor && !reactionFor.deleted && (
         <View style={[styles.emojiRow, { backgroundColor: CHAT_TOKENS.system.bg, borderColor: '#C98A4B', justifyContent: 'center' }]}>
           {REACTIONS.map(emoji => (
             <Pressable key={emoji} accessibilityLabel={`React ${emoji}`} onPress={() => void act(async () => {
@@ -2246,7 +2247,7 @@ export default function RoomChatScreen() {
             <CloseSheetButton onPress={() => setShowAttach(false)} colors={colors} />
           </View>
       </SheetModal>
-      <SheetModal visible={!!actionFor} onClose={() => setActionFor(null)}>
+      <SheetModal visible={!!actionFor && !actionFor.deleted} onClose={() => setActionFor(null)}>
           <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-around' }}>
               {REACTIONS.map(emoji => (
