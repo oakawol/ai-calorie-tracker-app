@@ -6,7 +6,7 @@ import { Check, Flame, Heart, Sprout, TrendingUp } from 'lucide-react-native';
 import type { ActivityLevel, Profile } from '../shared/types';
 import { calculateDailyTargets, calculateMinBurnToday, fiberGoalG, stepsKcal, waterGoalMl } from '../shared/nutrition';
 import { useNutrition } from '../src/store';
-import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
+import { hapticGoalCelebration, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import { THEME_OPTIONS, useAppTheme } from '../src/theme/ThemeContext';
 import { PaceSlider } from '../src/components/PaceSlider';
 import { RoamingCompanion } from '../src/components/RoamingCompanion';
@@ -77,7 +77,7 @@ function UnitToggle({ options, value, onChange, colors }: {
             onPress={() => { void hapticTabSelect(); onChange(option); }}
             style={{ paddingHorizontal: 13, paddingVertical: 6, borderRadius: 999, backgroundColor: active ? colors.coral : 'transparent' }}
           >
-            <Text style={{ color: active ? colors.onAccent : colors.muted, fontSize: 12, fontWeight: '900' }}>{option}</Text>
+            <Text style={{ color: active ? colors.onAccent : colors.muted, fontSize: 12, lineHeight: 17, fontWeight: '900', includeFontPadding: true }}>{option}</Text>
           </Pressable>
         );
       })}
@@ -175,7 +175,7 @@ export default function OnboardingScreen() {
   }
 
   const choose = (action: () => void) => {
-    void hapticGoalCelebration();
+    void hapticStrongSelection();
     action();
     setError('');
   };
@@ -294,7 +294,7 @@ export default function OnboardingScreen() {
               transform: [{ rotate: '-1deg' }],
             }}
           >
-            <Text style={{ color: '#FFF8EC', fontSize: 13, fontWeight: '900', letterSpacing: 0.3 }}>{n.user ? 'Connected' : 'Sign in'}</Text>
+            <Text style={{ color: '#FFF8EC', fontSize: 13, lineHeight: 19, fontWeight: '900', letterSpacing: 0.3, includeFontPadding: true }}>{n.user ? 'Connected' : 'Sign in'}</Text>
           </Pressable>
         </View>
         <View style={{ gap: 8 }}>
@@ -325,14 +325,14 @@ export default function OnboardingScreen() {
         <Page onScrollActivity={() => { lastScrollActivityAt.current = Date.now(); }}>
           <View style={{ width: '100%', maxWidth: 570, alignSelf: 'center', gap: 18 }}>
             <View style={{ gap: 7 }}>
-              <Text style={[s.title, { fontSize: 31, color: colors.text }]}>{TITLES[step]}</Text>
-              <Text style={[s.sub, { color: colors.muted }]}>{SUBTITLES[step]}</Text>
+              <Text maxFontSizeMultiplier={1.25} style={[s.title, { fontSize: windowWidth < 350 ? 28 : 31, lineHeight: windowWidth < 350 ? 37 : 41, paddingTop: 2, color: colors.text, includeFontPadding: true }]}>{TITLES[step]}</Text>
+              <Text maxFontSizeMultiplier={1.35} style={[s.sub, { color: colors.muted, fontSize: 14, lineHeight: 22, includeFontPadding: true }]}>{SUBTITLES[step]}</Text>
             </View>
 
             <Card style={{ backgroundColor: colors.card, borderColor: colors.line }}>
               {step === 0 && (
                 <>
-                  <Text style={[s.label, { fontSize: 14, color: colors.text }]}>Choose your vibe</Text>
+                  <Text style={[s.label, { fontSize: 14, lineHeight: 21, color: colors.text, includeFontPadding: true }]}>Choose your vibe</Text>
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 9 }}>
                     {THEME_OPTIONS.map(theme => {
                       const active = mode === theme.id;
@@ -355,7 +355,7 @@ export default function OnboardingScreen() {
                               <View key={index} style={{ width: 11, height: 11, borderRadius: 3, backgroundColor: dot }} />
                             ))}
                           </View>
-                          <Text style={{ color: theme.colors.text, fontSize: 13, fontWeight: '900' }}>{theme.label}</Text>
+                          <Text style={{ color: theme.colors.text, fontSize: 13, lineHeight: 19, fontWeight: '900', includeFontPadding: true }}>{theme.label}</Text>
                         </Pressable>
                       );
                     })}
@@ -378,9 +378,9 @@ export default function OnboardingScreen() {
                         <Stamp active={active} />
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingRight: 34 }}>
                           <Icon color={active ? colors.coral : colors.muted} size={22} />
-                          <Text style={[s.label, { flex: 1, fontSize: 15, color: colors.text }]}>{title}</Text>
+                          <Text style={[s.label, { flex: 1, fontSize: 15, lineHeight: 22, color: colors.text, includeFontPadding: true }]}>{title}</Text>
                         </View>
-                        <Text style={[s.sub, { fontSize: 12, color: colors.muted }]}>{description}</Text>
+                        <Text style={[s.sub, { fontSize: 12, lineHeight: 19, color: colors.muted, includeFontPadding: true }]}>{description}</Text>
                       </Pressable>
                     );
                   })}
@@ -426,7 +426,7 @@ export default function OnboardingScreen() {
                   <WheelPicker label="Age" value={age} min={18} max={100} unit="years" onChange={setAge} onFocus={() => setCompanionFocus('age')} colors={colors} />
                   <View style={{ gap: 8 }}>
                     <View style={s.row}>
-                      <Text style={[s.label, { fontSize: 14, color: colors.text }]}>Height</Text>
+                      <Text style={[s.label, { fontSize: 14, lineHeight: 21, color: colors.text, includeFontPadding: true }]}>Height</Text>
                       <UnitToggle options={['cm', 'ft/in']} value={heightUnit} onChange={setHeightUnit} colors={colors} />
                     </View>
                     {heightUnit === 'cm' ? (
@@ -447,7 +447,7 @@ export default function OnboardingScreen() {
                   </View>
                   <View style={{ gap: 8 }}>
                     <View style={s.row}>
-                      <Text style={[s.label, { fontSize: 14, color: colors.text }]}>Current weight</Text>
+                      <Text style={[s.label, { fontSize: 14, lineHeight: 21, color: colors.text, includeFontPadding: true }]}>Current weight</Text>
                       <UnitToggle options={['kg', 'lb']} value={weightUnit} onChange={setWeightUnit} colors={colors} />
                     </View>
                     {weightUnit === 'kg' ? (
@@ -492,7 +492,7 @@ export default function OnboardingScreen() {
                     })}
                   </View>
                   <View style={{ gap: 6 }}>
-                    <Text style={[s.label, { fontSize: 14, color: colors.text }]}>Choose your sprite{name.trim() ? `, ${name.trim().split(/\s+/)[0]}` : ''}</Text>
+                    <Text style={[s.label, { fontSize: 14, lineHeight: 21, color: colors.text, includeFontPadding: true }]}>Choose your sprite{name.trim() ? `, ${name.trim().split(/\s+/)[0]}` : ''}</Text>
                     <AvatarCarousel sex={sex} value={avatarId} onChange={id => { setAvatarId(id); setError(''); }} />
                   </View>
                 </>
@@ -521,9 +521,9 @@ export default function OnboardingScreen() {
                           <PixelAvatar spriteId={avatarId} size={64} pose={item.pose} selected={active} bare interactive={false} />
                         </View>
                         <View style={{ flex: 1, gap: 4, paddingRight: 30 }}>
-                          <Text style={[s.label, { fontSize: 15, color: colors.text }]}>{item.title}</Text>
-                          <Text style={[s.sub, { fontSize: 12, color: colors.muted }]}>{item.description}</Text>
-                          <Text style={{ color: colors.coral, fontSize: 11, fontWeight: '900' }}>{item.steps.toLocaleString()} steps a day</Text>
+                          <Text style={[s.label, { fontSize: 15, lineHeight: 22, color: colors.text, includeFontPadding: true }]}>{item.title}</Text>
+                          <Text style={[s.sub, { fontSize: 12, lineHeight: 19, color: colors.muted, includeFontPadding: true }]}>{item.description}</Text>
+                          <Text style={{ color: colors.coral, fontSize: 11, lineHeight: 16, fontWeight: '900', includeFontPadding: true }}>{item.steps.toLocaleString()} steps a day</Text>
                         </View>
                       </Pressable>
                     );
@@ -533,11 +533,11 @@ export default function OnboardingScreen() {
                     <StepsSlider value={dailySteps} onChange={setDailySteps} colors={colors} />
                   </View>
                   <View style={{ gap: 9, padding: 14, borderRadius: 16, borderWidth: 1.5, borderColor: colors.line, backgroundColor: colors.cardInner }}>
-                    <Text style={[s.label, { fontSize: 14, color: colors.text }]}>{HEALTH_PROVIDER_NAME} steps</Text>
-                    <Text style={[s.sub, { fontSize: 12, color: colors.muted }]}>
+                    <Text style={[s.label, { fontSize: 14, lineHeight: 21, color: colors.text, includeFontPadding: true }]}>{HEALTH_PROVIDER_NAME} steps</Text>
+                    <Text style={[s.sub, { fontSize: 12, lineHeight: 19, color: colors.muted, includeFontPadding: true }]}>
                       {healthMessage || `Connect ${HEALTH_PROVIDER_NAME} so your real steps can fill your day.`}
                     </Text>
-                    {healthConnected ? <View accessibilityRole="text" accessibilityLabel={`${HEALTH_PROVIDER_NAME} connected`} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#EAF6EC', borderColor: '#2E7D32', borderWidth: 1.5, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12 }}><Text style={{ color: '#2E7D32', fontSize: 15, fontWeight: '900' }}>✓ Connected</Text><Text style={{ color: '#2E7D32', fontSize: 12, fontWeight: '700' }}>{HEALTH_PROVIDER_NAME}</Text></View> : <Button title={healthBusy ? `Opening ${HEALTH_PROVIDER_NAME}…` : `Connect ${HEALTH_PROVIDER_NAME}`} secondary disabled={healthBusy} onPress={() => { void connectHealth(); }} />}
+                    {healthConnected ? <View accessibilityRole="text" accessibilityLabel={`${HEALTH_PROVIDER_NAME} connected`} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#EAF6EC', borderColor: '#2E7D32', borderWidth: 1.5, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12 }}><Text style={{ color: '#2E7D32', fontSize: 15, lineHeight: 22, fontWeight: '900', includeFontPadding: true }}>✓ Connected</Text><Text style={{ color: '#2E7D32', fontSize: 12, lineHeight: 18, fontWeight: '700', includeFontPadding: true }}>{HEALTH_PROVIDER_NAME}</Text></View> : <Button title={healthBusy ? `Opening ${HEALTH_PROVIDER_NAME}…` : `Connect ${HEALTH_PROVIDER_NAME}`} secondary disabled={healthBusy} onPress={() => { void connectHealth(); }} />}
                   </View>
                 </>
               )}
@@ -619,7 +619,7 @@ export default function OnboardingScreen() {
               opacity: busy ? 0.5 : 1,
             }}
           >
-            <Text style={{ color: '#FFF8EC', fontSize: 13, fontWeight: '900' }}>Back</Text>
+            <Text style={{ color: '#FFF8EC', fontSize: 13, lineHeight: 19, fontWeight: '900', includeFontPadding: true }}>Back</Text>
           </Pressable>
         )}
       </View>

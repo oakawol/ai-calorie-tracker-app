@@ -38,8 +38,8 @@ function sharedStyles(): SharedStyles {
   cachedPalette = colors;
   cachedStyles = {
     page: { padding: 32, paddingTop: 34, gap: 24, paddingBottom: 340, width: '100%', maxWidth: '100%' },
-    eyebrow: { fontSize: 10, fontWeight: '700', letterSpacing: 2, color: colors.muted },
-    title: { fontSize: 34, fontWeight: '700', letterSpacing: -1.3, color: colors.text },
+    eyebrow: { fontSize: 10, lineHeight: 16, fontWeight: '700', letterSpacing: 2, color: colors.muted, includeFontPadding: true },
+    title: { fontSize: 34, lineHeight: 43, fontWeight: '700', letterSpacing: -1.3, color: colors.text, includeFontPadding: true },
     sub: { color: colors.muted, fontSize: 13, lineHeight: 21, flexShrink: 1 },
     card: {
       backgroundColor: colors.card,
@@ -55,7 +55,7 @@ function sharedStyles(): SharedStyles {
       elevation: 8,
     },
     row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-    label: { fontSize: 16, fontWeight: '600', color: colors.text },
+    label: { fontSize: 16, lineHeight: 23, fontWeight: '600', color: colors.text, includeFontPadding: true },
     input: { backgroundColor: colors.cardInner, color: colors.text, borderWidth: 1, borderColor: colors.line, borderRadius: 12, padding: 14, fontSize: 14 },
     button: { backgroundColor: colors.coral, borderRadius: 12, paddingVertical: 13, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
     buttonText: { color: colors.onAccent, fontWeight: '700', fontSize: 13 },

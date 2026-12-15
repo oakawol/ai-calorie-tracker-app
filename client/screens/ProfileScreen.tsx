@@ -7,7 +7,7 @@ import PixelAvatar from '../PixelAvatar';
 import PixelAvatarPicker, { useUserPixelSprite } from '../PixelAvatarPicker';
 import { IntelligenceSettings } from '../IntelligenceSettings';
 import { THEME_OPTIONS, useAppTheme } from '../../src/theme/ThemeContext';
-import { hapticGoalCelebration, hapticTabSelect } from '../../src/utils/haptics';
+import { hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useNutrition } from '../../src/store';
 import { bmi, calculateBmr, calculateDailyTargets, calculateGoals, calculateMinBurnToday } from '../../shared/nutrition';
 import { localDate, shiftDate } from '../../shared/dates';
@@ -202,7 +202,7 @@ export default function ProfileScreen() {
             accessibilityLabel="Dynamic Calories toggle"
             value={dynamicOn}
             onValueChange={(value) => {
-              void hapticGoalCelebration();
+              void hapticStrongSelection();
               void n.updateProfile({ dynamicCalories: value });
               void n.updateAppSettings({ dynamicCalories: value });
             }}
@@ -273,7 +273,7 @@ export default function ProfileScreen() {
         <Text style={s.sub}>Your focus</Text>
         <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
           {(['lose', 'maintain', 'gain'] as const).map((goal) => (
-            <Pressable key={goal} onPress={() => { void hapticTabSelect(); setP({ ...p, goal }); }} style={[s.pill, p.goal === goal && { backgroundColor: C.coral }]}>
+            <Pressable key={goal} onPress={() => { void hapticStrongSelection(); setP({ ...p, goal }); }} style={[s.pill, p.goal === goal && { backgroundColor: C.coral }]}>
               <Text style={[s.pillText, p.goal === goal && { color: C.onAccent }]}>{goal === 'lose' ? 'Lose weight' : goal === 'gain' ? 'Build muscle' : 'Maintain'}</Text>
             </Pressable>
           ))}
@@ -300,7 +300,7 @@ export default function ProfileScreen() {
         <Text style={[s.sub, { color: colors.muted }]}>Default is Stardew Night. Switch anytime. More choices live in Settings.</Text>
         <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
           {THEME_OPTIONS.map((theme) => (
-            <Pressable key={theme.id} onPress={() => { void hapticGoalCelebration(); void setMode(theme.id); void n.updateAppSettings({ theme: theme.id }); }} style={[s.pill, { backgroundColor: mode === theme.id ? colors.coral : colors.cardInner, borderWidth: 1, borderColor: mode === theme.id ? colors.coral : colors.line }]}>
+            <Pressable key={theme.id} onPress={() => { void hapticStrongSelection(); void setMode(theme.id); void n.updateAppSettings({ theme: theme.id }); }} style={[s.pill, { backgroundColor: mode === theme.id ? colors.coral : colors.cardInner, borderWidth: 1, borderColor: mode === theme.id ? colors.coral : colors.line }]}>
               <Text style={[s.pillText, { color: mode === theme.id ? colors.onAccent : colors.text }]}>{theme.label}</Text>
             </Pressable>
           ))}
@@ -346,7 +346,7 @@ export default function ProfileScreen() {
             </View>
             <View style={{ alignItems: 'center', gap: 3 }}>
               <Switch accessibilityLabel="Weekly PDF report email switch" value={weeklyReport === true} disabled={busy || weeklyReport === null}
-                onValueChange={(value) => { void hapticGoalCelebration(); void act(async () => setWeeklyReport(await n.setWeeklyReportEmail(value)), 'Weekly report email setting saved.'); }}
+                onValueChange={(value) => { void hapticStrongSelection(); void act(async () => setWeeklyReport(await n.setWeeklyReportEmail(value)), 'Weekly report email setting saved.'); }}
                 trackColor={{ true: '#2E7D32', false: C.cardInner }} thumbColor={C.text} />
               <Text style={{ color: weeklyReport ? '#2E7D32' : C.muted, fontSize: 12, fontWeight: '900' }}>{weeklyReport === null ? 'Loading' : weeklyReport ? 'On' : 'Off'}</Text>
             </View>

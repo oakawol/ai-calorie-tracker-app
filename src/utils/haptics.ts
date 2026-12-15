@@ -68,6 +68,16 @@ export async function hapticRingTick(): Promise<void> {
 export function hapticGoalCelebration(): Promise<void> {
   return enqueue(() => safely(() => notification(Haptics.NotificationFeedbackType.Success)));
 }
+/** Tagda double pulse for theme, goal and app icon selection. */
+export function hapticStrongSelection(): Promise<void> {
+  return enqueue(async () => {
+    await safely(() => impact(Haptics.ImpactFeedbackStyle.Heavy));
+    await new Promise<void>(resolve => setTimeout(resolve, 75));
+    await safely(() => impact(Haptics.ImpactFeedbackStyle.Rigid));
+    await new Promise<void>(resolve => setTimeout(resolve, 65));
+    await safely(() => notification(Haptics.NotificationFeedbackType.Success));
+  });
+}
 export async function hapticTabSelect(): Promise<void> {
   if (performingPattern || Date.now() - lastSelection < 40 || !active()) return;
   lastSelection = Date.now();

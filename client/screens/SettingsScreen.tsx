@@ -5,7 +5,7 @@ import { router } from 'expo-router';
 import { Check, ChevronDown, ChevronUp, HeartHandshake, Search, Share2 } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import { THEME_OPTIONS, useAppTheme } from '../../src/theme/ThemeContext';
-import { hapticGoalCelebration, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
+import { hapticStrongSelection, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
 import { setRemindersEnabled } from '../../src/services/notifications';
 import PixelAvatar from '../PixelAvatar';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
@@ -30,7 +30,7 @@ function ToggleRow({ label, detail, value, onChange }: { label: string; detail: 
         <Switch
           accessibilityLabel={label}
           value={value}
-          onValueChange={(next) => { void hapticGoalCelebration(); onChange(next); }}
+          onValueChange={(next) => { void hapticStrongSelection(); onChange(next); }}
           trackColor={{ true: '#2E7D32', false: C.cardInner }}
           thumbColor={C.text}
         />
@@ -206,7 +206,7 @@ export default function SettingsScreen() {
               <Text style={s.sub}>Theme</Text>
               <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                 {THEME_OPTIONS.map((theme) => (
-                  <Pressable key={theme.id} accessibilityLabel={`Theme ${theme.label}`} onPress={() => { void hapticGoalCelebration(); void setMode(theme.id); void n.updateAppSettings({ theme: theme.id }); }} style={[s.pill, { flexDirection: 'row', alignItems: 'center', gap: 8 }, mode === theme.id && { backgroundColor: C.coral }]}>
+                  <Pressable key={theme.id} accessibilityLabel={`Theme ${theme.label}`} onPress={() => { void hapticStrongSelection(); void setMode(theme.id); void n.updateAppSettings({ theme: theme.id }); }} style={[s.pill, { flexDirection: 'row', alignItems: 'center', gap: 8 }, mode === theme.id && { backgroundColor: C.coral }]}>
                     <ThemeLogo mode={theme.id} size={28} />
                     <Text style={[s.pillText, mode === theme.id && { color: C.onAccent }]}>{theme.label}</Text>
                   </Pressable>

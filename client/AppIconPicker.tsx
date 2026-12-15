@@ -3,7 +3,7 @@ import { Image, Platform, Pressable, ScrollView, Text, View } from 'react-native
 import { chooseManualAppIcon, getAppIconState, setFestivalAppIconAuto } from '../src/services/appIcon';
 import type { AppIconSlug } from '../src/data/appIcons';
 import { useAppTheme } from '../src/theme/ThemeContext';
-import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
+import { hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 
 const ICONS = [
   ['default', 'Default', require('../assets/app-icons/thumbs/default.png')],
@@ -55,7 +55,7 @@ export default function AppIconPicker() {
       const changed = await chooseManualAppIcon(slug);
       if (!changed) { setMessage('Naya APK ya IPA install karne ke baad icon badlega.'); return; }
       setSelected(slug); setAuto(false);
-      void hapticGoalCelebration();
+      void hapticStrongSelection();
       setMessage(`${label} icon lag gaya. Auto band hai. Home screen par dekho.`);
     } catch {
       setMessage('Icon nahi badla. App dobara khol kar try karo.');

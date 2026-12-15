@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { APP_ICON_SLUGS, festivalForDate } from '../appIcons';
+import { APP_ICON_SLUGS, festivalForDate } from '../src/data/appIcons';
 describe('festival app icons', () => {
   it('has 32 icons and no birthday', () => {
     expect(APP_ICON_SLUGS).toHaveLength(32);
