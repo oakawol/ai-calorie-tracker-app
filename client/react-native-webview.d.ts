@@ -10,6 +10,7 @@ declare module 'react-native-webview' {
 
   export interface WebViewNavigationRequest {
     url: string;
+    isTopFrame: boolean;
   }
 
   export interface WebViewProps {
@@ -20,10 +21,20 @@ declare module 'react-native-webview' {
     allowsInlineMediaPlayback?: boolean;
     mediaPlaybackRequiresUserAction?: boolean;
     allowsFullscreenVideo?: boolean;
+    allowsBackForwardNavigationGestures?: boolean;
+    javaScriptCanOpenWindowsAutomatically?: boolean;
+    setSupportMultipleWindows?: boolean;
+    scrollEnabled?: boolean;
+    nestedScrollEnabled?: boolean;
+    bounces?: boolean;
+    overScrollMode?: 'always' | 'content' | 'never';
     originWhitelist?: string[];
     onMessage?: (event: WebViewMessageEvent) => void;
     onShouldStartLoadWithRequest?: (request: WebViewNavigationRequest) => boolean;
     onError?: () => void;
+    onHttpError?: () => void;
+    onContentProcessDidTerminate?: () => void;
+    onRenderProcessGone?: () => void;
   }
 
   export class WebView extends Component<WebViewProps> {

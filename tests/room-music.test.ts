@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   expectedMusicPositionMs, formatMusicTime, musicClockOffsetMs,
   musicDriftDecision, musicRequestNotice, parseYouTubeVideoId, sanitizeRoomMusicState,
+  musicPlayerWatchdogDecision, queueMusicPlayerCommand, shouldAllowMusicWebViewNavigation,
   shouldApplyMusicCorrection, shouldApplyMusicSync,
 } from '../shared/roomMusic';
 
@@ -77,5 +78,41 @@ describe('room music recovery', () => {
     expect(music?.invite).toBeNull();
     expect(sanitizeRoomMusicState(null, 'room-1')).toBeNull();
     expect(sanitizeRoomMusicState({ roomId: 'other' }, 'room-1')).toBeNull();
+  });
+});
+
+
+describe('music player stuck recovery', () => {
+  const base = {
+    active: true, ready: false, expectedPlaying: true, playerState: null,
+    startedAt: 1000, lastHeartbeatAt: 0, stateChangedAt: 1000, now: 1000, autoRetries: 0,
+  };
+  it('retries once then fails closed when ready never arrives', () => {
+    expect(musicPlayerWatchdogDecision({ ...base, now: 8999 })).toBe('none');
+    expect(musicPlayerWatchdogDecision({ ...base, now: 9000 })).toBe('retry');
+    expect(musicPlayerWatchdogDecision({ ...base, now: 9000, autoRetries: 1 })).toBe('fail');
+  });
+  it('recovers a dead heartbeat and long buffering', () => {
+    expect(musicPlayerWatchdogDecision({ ...base, ready: true, playerState: 1, lastHeartbeatAt: 2000, now: 11000 })).toBe('retry');
+    expect(musicPlayerWatchdogDecision({ ...base, ready: true, playerState: 3, lastHeartbeatAt: 15000, stateChangedAt: 1000, now: 16000 })).toBe('retry');
+  });
+  it('shows tap to play when autoplay is refused', () => {
+    expect(musicPlayerWatchdogDecision({ ...base, ready: true, playerState: 5, lastHeartbeatAt: 4000, stateChangedAt: 1000, now: 3500 })).toBe('tap_to_play');
+    expect(musicPlayerWatchdogDecision({ ...base, ready: true, expectedPlaying: false, playerState: 2, lastHeartbeatAt: 4000, stateChangedAt: 1000, now: 9000 })).toBe('none');
+  });
+  it('keeps only the newest boot command intent', () => {
+    let pending = queueMusicPlayerCommand([], { type: 'load', queueId: 'one', videoId: 'dQw4w9WgXcQ', seconds: 3 });
+    pending = queueMusicPlayerCommand(pending, { type: 'pause' });
+    pending = queueMusicPlayerCommand(pending, { type: 'load', queueId: 'two', videoId: 'dQw4w9WgXcQ', seconds: 0 });
+    expect(pending).toEqual([{ type: 'load', queueId: 'two', videoId: 'dQw4w9WgXcQ', seconds: 0 }]);
+    pending = queueMusicPlayerCommand(pending, { type: 'play' });
+    pending = queueMusicPlayerCommand(pending, { type: 'pause' });
+    expect(pending.map(item => item.type)).toEqual(['load', 'pause']);
+  });
+  it('blocks top frame escape from the embed', () => {
+    expect(shouldAllowMusicWebViewNavigation('about:blank', true)).toBe(true);
+    expect(shouldAllowMusicWebViewNavigation('https://www.youtube.com/watch?v=dQw4w9WgXcQ', true)).toBe(false);
+    expect(shouldAllowMusicWebViewNavigation('https://www.youtube.com/embed/dQw4w9WgXcQ', false)).toBe(true);
+    expect(shouldAllowMusicWebViewNavigation('javascript:alert(1)', false)).toBe(false);
   });
 });

@@ -312,3 +312,80 @@ export function sanitizeRoomMusicState(value: unknown, expectedRoomId = ''): San
     invite,
   };
 }
+
+export const MUSIC_PLAYER_READY_TIMEOUT_MS = 8000;
+export const MUSIC_PLAYER_HEARTBEAT_TIMEOUT_MS = 9000;
+export const MUSIC_PLAYER_BUFFER_TIMEOUT_MS = 15000;
+export const MUSIC_PLAYER_MAX_AUTO_RETRIES = 1;
+
+export type MusicPlayerWatchdogAction = 'none' | 'retry' | 'fail' | 'tap_to_play';
+
+// The player is never allowed to sit behind a loading poster forever.
+// A missing ready event or heartbeat gets one clean remount. After that the
+// WebView is removed and the room gets explicit recovery controls. A ready
+// player that the platform refused to autoplay gets a direct tap target.
+export function musicPlayerWatchdogDecision(input: {
+  active: boolean;
+  ready: boolean;
+  expectedPlaying: boolean;
+  playerState: number | null;
+  startedAt: number;
+  lastHeartbeatAt: number;
+  stateChangedAt: number;
+  now: number;
+  autoRetries: number;
+}): MusicPlayerWatchdogAction {
+  if (!input.active || input.startedAt <= 0) return 'none';
+  const retryOrFail = input.autoRetries < MUSIC_PLAYER_MAX_AUTO_RETRIES ? 'retry' : 'fail';
+  if (!input.ready) {
+    return input.now - input.startedAt >= MUSIC_PLAYER_READY_TIMEOUT_MS ? retryOrFail : 'none';
+  }
+  if (input.lastHeartbeatAt > 0 && input.now - input.lastHeartbeatAt >= MUSIC_PLAYER_HEARTBEAT_TIMEOUT_MS) {
+    return retryOrFail;
+  }
+  if (input.expectedPlaying && input.playerState === 3
+    && input.now - input.stateChangedAt >= MUSIC_PLAYER_BUFFER_TIMEOUT_MS) {
+    return retryOrFail;
+  }
+  if (input.expectedPlaying && (input.playerState === -1 || input.playerState === 2 || input.playerState === 5)
+    && input.now - input.stateChangedAt >= 2500) {
+    return 'tap_to_play';
+  }
+  return 'none';
+}
+
+export interface MusicPlayerCommand {
+  type: 'play' | 'pause' | 'seek' | 'load' | 'cue';
+  seconds?: number;
+  videoId?: string;
+  queueId?: string;
+}
+
+// Commands issued while YouTube is still booting must not vanish. Only the
+// newest load or cue matters. Play and pause collapse to the newest intent.
+export function queueMusicPlayerCommand(
+  pending: MusicPlayerCommand[],
+  command: MusicPlayerCommand,
+): MusicPlayerCommand[] {
+  if (command.type === 'load' || command.type === 'cue') return [command];
+  const withoutTransport = pending.filter(item => item.type !== 'play' && item.type !== 'pause');
+  if (command.type === 'seek') {
+    return [...withoutTransport.filter(item => item.type !== 'seek'), command];
+  }
+  return [...withoutTransport, command];
+}
+
+// The embed may load its own subresources, but a top frame tap must never
+// navigate the chat WebView away to a watch, consent or sign in page.
+export function shouldAllowMusicWebViewNavigation(url: string, isTopFrame: boolean): boolean {
+  if (url === 'about:blank' || url.startsWith('data:')) return true;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  if (!isTopFrame) return true;
+  return parsed.hostname === 'oakawol.online';
+}
