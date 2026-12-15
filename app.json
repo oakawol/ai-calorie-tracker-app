@@ -22,6 +22,16 @@
       "supportsTablet": true,
       "bundleIdentifier": "app.reshape.nutrition",
       "icon": "./assets/icon.png",
+      "splash": {
+        "image": "./assets/splash-icon.png",
+        "resizeMode": "contain",
+        "backgroundColor": "#FFFFFF",
+        "dark": {
+          "image": "./assets/splash-icon.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#000000"
+        }
+      },
       "entitlements": {
         "com.apple.security.application-groups": [
           "group.app.reshape.nutrition.widget"
@@ -30,6 +40,16 @@
     },
     "android": {
       "package": "app.reshape.nutrition",
+      "splash": {
+        "image": "./assets/splash-icon.png",
+        "resizeMode": "contain",
+        "backgroundColor": "#FFFFFF",
+        "dark": {
+          "image": "./assets/splash-icon.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#000000"
+        }
+      },
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundImage": "./assets/adaptive-background.png",
@@ -134,9 +154,9 @@
       "typedRoutes": true
     },
     "splash": {
-      "image": "./assets/splash-logo.png",
+      "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#000000"
+      "backgroundColor": "#FFFFFF"
     },
     "description": "Health and fitness calorie tracker with steps weight sleep nutrition water active calories and body measurements. Health data syncs only to your account and never for ads."
   }

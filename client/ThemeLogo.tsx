@@ -1,18 +1,14 @@
 import React from 'react';
 import { Image, View } from 'react-native';
-import { useAppTheme, type ThemeId } from '../src/theme/ThemeContext';
+import type { ThemeId } from '../src/theme/ThemeContext';
 
-const LOGOS: Record<ThemeId, number> = {
-  pure_dark: require('../assets/logos/logo-black.png'),
-  light: require('../assets/logos/logo-white.png'),
-};
+const ORIGINAL_LOGO = require('../assets/logos/logo-original.png');
 
-export function themeLogoSource(mode: ThemeId): number {
-  return LOGOS[mode] ?? LOGOS.pure_dark;
+export function themeLogoSource(_mode?: ThemeId): number {
+  return ORIGINAL_LOGO;
 }
 
-export default function ThemeLogo({ size = 56, mode }: { size?: number; mode?: ThemeId }) {
-  const theme = useAppTheme();
+export default function ThemeLogo({ size = 56 }: { size?: number; mode?: ThemeId }) {
   const radius = Math.max(6, size * 0.18);
   return (
     <View
@@ -21,14 +17,14 @@ export default function ThemeLogo({ size = 56, mode }: { size?: number; mode?: T
         height: size,
         borderRadius: radius,
         overflow: 'hidden',
-        backgroundColor: theme.isDark ? '#000000' : '#FFFFFF',
+        backgroundColor: '#6C4424',
         borderWidth: Math.max(1, size * 0.025),
-        borderColor: theme.colors.line,
+        borderColor: '#3A2412',
       }}
     >
       <Image
-        source={themeLogoSource(mode ?? theme.mode)}
-        accessibilityLabel="Oakawol apple logo"
+        source={ORIGINAL_LOGO}
+        accessibilityLabel="Oakawol wooden board apple logo"
         style={{ width: '100%', height: '100%' }}
         resizeMode="cover"
       />
