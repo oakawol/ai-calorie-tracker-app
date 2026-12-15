@@ -10,7 +10,7 @@ import { smoothWeightTrend } from '../../shared/algorithms';
 import { calculateWeeklySummary, sumMacros } from '../../shared/nutrition';
 import { localDate, shiftDate } from '../../shared/dates';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
-import { hapticGoalCelebration, hapticTabSelect } from '../../src/utils/haptics';
+import { hapticGoalCelebration, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import WeeklyWrappedModal from '../WeeklyWrappedModal';
 import PixelGardenCard from '../PixelGardenCard';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
@@ -115,9 +115,9 @@ export default function ProgressScreen() {
           ['Your goal', String(n.profile.targetWeight), 'kg'],
           ['Days nourished', String(week.loggedDays), 'this week'],
         ].map(([label, value, unit]) => (
-          <Card key={label} style={{ flexGrow: 1, minWidth: 150 }}>
-            <Text style={s.sub}>{label}</Text>
-            <Text style={{ color: C.text, fontSize: 32, fontWeight: '700' }}>{value} <Text style={s.sub}>{unit}</Text></Text>
+          <Card key={label} style={{ flexGrow: 1, flexBasis: '30%', minWidth: 0, padding: 16, gap: 6 }}>
+            <Text numberOfLines={2} style={[s.sub, { fontSize: 11.5, lineHeight: 16, fontWeight: '800' }]}>{label}</Text>
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ color: C.text, fontSize: 26, lineHeight: 34, fontWeight: '900', includeFontPadding: true }}>{value} <Text style={[s.sub, { fontSize: 11 }]}>{unit}</Text></Text>
           </Card>
         ))}
       </View>
@@ -130,14 +130,14 @@ export default function ProgressScreen() {
           </View>
           <View style={{ flexDirection: 'row', gap: 4 }}>
             {[7, 30, 90].map((days) => (
-              <Pressable key={days} accessibilityLabel={`${days} day trend`} onPress={() => { void hapticTabSelect(); setRange(days); }} style={[s.pill, range === days && { backgroundColor: C.coral }]}>
+              <Pressable key={days} accessibilityLabel={`${days} day trend`} onPress={() => { if (range !== days) void hapticStrongSelection(); setRange(days); }} style={[s.pill, range === days && { backgroundColor: C.coral }]}>
                 <Text style={[s.pillText, range === days && { color: C.onAccent }]}>{days}D</Text>
               </Pressable>
             ))}
           </View>
         </View>
         {data.length ? (
-          <Svg viewBox="0 0 740 240" width="100%" height={260}>
+          <Svg viewBox="0 0 740 240" width="100%" height={210}>
             <Defs>
               <LinearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
                 <Stop offset="0" stopColor={C.coral} stopOpacity={0.2} />
@@ -152,27 +152,36 @@ export default function ProgressScreen() {
             {!!line && <Path d={line} stroke={C.coral} strokeWidth={3} fill="none" />}
             {trendPoints.length > 0 && <Circle cx={trendPoints.at(-1)?.x} cy={trendPoints.at(-1)?.y} r={5} fill={C.coral} />}
           </Svg>
-        ) : <Text style={s.sub}>Log your first weight to start your trend.</Text>}
-        <View style={s.row}><Text style={s.sub}>{rangeStart}</Text><Text style={s.sub}>{today}</Text></View>
+        ) : (
+          <View style={{ alignItems: 'center', gap: 6, paddingVertical: 26, paddingHorizontal: 18, borderRadius: 18, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner }}>
+            <Text style={{ color: C.text, fontSize: 15, lineHeight: 21, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>Your trend starts here</Text>
+            <Text style={[s.sub, { fontSize: 12, lineHeight: 18, textAlign: 'center' }]}>Log your first weight and the chart will grow with you.</Text>
+          </View>
+        )}
+        <View style={s.row}>
+          <Text style={[s.sub, { fontSize: 11 }]}>{new Date(rangeStart + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</Text>
+          <Text style={[s.sub, { fontSize: 11 }]}>{min.toFixed(1)} to {max.toFixed(1)} kg · target {n.profile.targetWeight} kg</Text>
+          <Text style={[s.sub, { fontSize: 11 }]}>Today</Text>
+        </View>
         <Button title="Add weight" secondary onPress={() => setOpen(true)} />
       </Card>
 
       <View style={[s.row, { flexWrap: 'wrap', alignItems: 'stretch' }]}>
-        <Card style={{ flexGrow: 1, minWidth: 240 }}>
+        <Card style={{ flexGrow: 1, flexBasis: '30%', minWidth: 150, padding: 18, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Footprints color={C.green} size={20} /><Text style={s.label}>Steps</Text></View>
-          <Text style={{ color: C.text, fontSize: 30, fontWeight: '800' }}>{steps === null ? '—' : steps.toLocaleString()}</Text>
+          <Text style={{ color: C.text, fontSize: 28, lineHeight: 36, fontWeight: '900', includeFontPadding: true }}>{steps === null ? '—' : steps.toLocaleString()}</Text>
           <Text style={s.sub}>Goal {(n.profile.dailyStepsGoal ?? 8000).toLocaleString()} steps. {stepsNote}</Text>
           {steps !== null && <Progress value={steps / (n.profile.dailyStepsGoal ?? 8000)} color={C.green} />}
         </Card>
-        <Card style={{ flexGrow: 1, minWidth: 240 }}>
+        <Card style={{ flexGrow: 1, flexBasis: '30%', minWidth: 150, padding: 18, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Droplets color={C.blue} size={20} /><Text style={s.label}>Water today</Text></View>
-          <Text style={{ color: C.text, fontSize: 30, fontWeight: '800' }}>{(todayWater / 1000).toFixed(2)} L</Text>
+          <Text style={{ color: C.text, fontSize: 28, lineHeight: 36, fontWeight: '900', includeFontPadding: true }}>{(todayWater / 1000).toFixed(2)} L</Text>
           <Text style={s.sub}>of {(waterGoal / 1000).toFixed(2)} L goal from your water logs.</Text>
           <Progress value={todayWater / waterGoal} color={C.blue} />
         </Card>
-        <Card style={{ flexGrow: 1, minWidth: 240 }}>
+        <Card style={{ flexGrow: 1, flexBasis: '30%', minWidth: 150, padding: 18, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Flame color={C.coral} size={20} /><Text style={s.label}>Streak</Text></View>
-          <Text style={{ color: C.text, fontSize: 30, fontWeight: '800' }}>{n.streak.current} days</Text>
+          <Text style={{ color: C.text, fontSize: 28, lineHeight: 36, fontWeight: '900', includeFontPadding: true }}>{n.streak.current} days</Text>
           <Text style={s.sub}>Longest {n.streak.longest} days · {n.streak.freezes} freezes ready.</Text>
         </Card>
       </View>
@@ -197,7 +206,7 @@ export default function ProgressScreen() {
           const num = (value: string) => value.trim() ? Number(value) : undefined;
           const entry = { date: today, bodyFatPct: num(bodyFat), waistCm: num(waist), chestCm: num(chest), armCm: num(arm), thighCm: num(thigh) };
           if ([entry.bodyFatPct, entry.waistCm, entry.chestCm, entry.armCm, entry.thighCm].every((value) => value === undefined)) { setError('Add at least one body measurement.'); return; }
-          if ([entry.bodyFatPct, entry.waistCm, entry.chestCm, entry.armCm, entry.thighCm].some(value => value !== undefined && (!Number.isFinite(value) || value <= 0 || value > 300))) { setError('Measurements sahi number me likho.'); return; }
+          if ([entry.bodyFatPct, entry.waistCm, entry.chestCm, entry.armCm, entry.thighCm].some(value => value !== undefined && (!Number.isFinite(value) || value <= 0 || value > 300))) { setError('Enter measurements as valid numbers.'); return; }
           if (entry.bodyFatPct !== undefined && (entry.bodyFatPct < 5 || entry.bodyFatPct > 60)) { setError('Body fat should be between 5 and 60 percent.'); return; }
           void n.addBodyLog(entry).then(() => {
             if (entry.bodyFatPct !== undefined) void n.updateProfile({ bodyFatPct: entry.bodyFatPct }).catch(() => undefined);
@@ -261,7 +270,7 @@ export default function ProgressScreen() {
         <Text style={s.sub}>Based on {week.loggedDays} logged days. Missing days are not counted.</Text>
         {([['Protein', week.proteinAdherence, C.green], ['Carbs', week.carbsAdherence, C.blue], ['Fat', week.fatAdherence, C.yellow]] as const).map(([label, value, color]) => (
           <View key={label} style={{ gap: 10 }}>
-            <View style={s.row}><Text style={s.sub}>{label}</Text><Text style={{ color, fontSize: 13 }}>{value}% adherence</Text></View>
+            <View style={s.row}><Text numberOfLines={2} style={[s.sub, { fontSize: 11.5, lineHeight: 16, fontWeight: '800' }]}>{label}</Text><Text style={{ color, fontSize: 13 }}>{value}% adherence</Text></View>
             <Progress value={value / 100} color={color} />
           </View>
         ))}
@@ -269,7 +278,7 @@ export default function ProgressScreen() {
           <Sparkles color={C.coral} size={19} />
           <Text style={s.sub}>Weekly Wrapped is ready from your real last seven days.</Text>
         </View>
-        <Button title="View Weekly Wrapped" secondary onPress={() => { void hapticTabSelect(); setWrappedOpen(true); }} />
+        <Button title="View Weekly Wrapped" secondary onPress={() => { void hapticStrongSelection(); setWrappedOpen(true); }} />
       </Card>
 
       <PixelGardenCard calories={todayMacros.calories} calorieGoal={n.goals.calories} protein={todayMacros.protein} proteinGoal={n.goals.protein} waterMl={todayWater} waterGoalMl={waterGoal} mealsLogged={todayLogs.length} />

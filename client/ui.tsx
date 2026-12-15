@@ -153,7 +153,7 @@ export function Heading({ eyebrow, title, subtitle, action }: { eyebrow: string;
 export function Field({ label, value, onChange, keyboard = false, onFocus, onBlur }: { label: string; value: string; onChange: (v: string) => void; keyboard?: boolean; onFocus?: () => void; onBlur?: () => void }) {
   const { colors } = useAppTheme();
   return (
-    <View style={{ gap: 8, flexGrow: 1 }}>
+    <View style={{ gap: 8, flexGrow: 1, flexBasis: '44%', minWidth: 140 }}>
       <Text style={[s.sub, { fontSize: 12, color: colors.muted }]}>{label}</Text>
       <TextInput
         accessibilityLabel={label}
