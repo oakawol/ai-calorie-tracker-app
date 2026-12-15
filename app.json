@@ -148,7 +148,8 @@
         }
       ],
       "./plugins/withAppIcons.js",
-      "./plugins/withHealthCategory.js"
+      "./plugins/withHealthCategory.js",
+      "./plugins/withPortraitLock.js"
     ],
     "experiments": {
       "typedRoutes": true
