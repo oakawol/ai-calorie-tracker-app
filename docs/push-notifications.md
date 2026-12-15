@@ -1,76 +1,116 @@
-# Chat push notifications setup
+# Closed app chat push setup
 
-## Why closed app alerts do not arrive today
+## Chosen route
 
-The app and server code for chat push is ready. Two native pieces are missing.
+Oracle sends directly to Google FCM for Android and Apple APNs for iOS.
+The app registers native device tokens with `getDevicePushTokenAsync`.
+No EAS project id is required for this route. Expo push remains only as a
+fallback for older Expo tokens if a project id is added later.
 
-1. There is no EAS project id in app config. Without it the phone cannot get an Expo push token, so no token reaches the server.
-2. There are no APNs or FCM credentials registered for this app, and no google-services.json in the repo. Expo Push Service needs those credentials to deliver to Apple and Google.
+Closed or killed app alerts still need native setup and a fresh IPA and APK
+installed over the old app. Do not delete the old app.
 
-Local alerts while the app is open work by OTA. Closed or killed app alerts need the steps below plus a new IPA and APK installed over the old app. Do not delete the old app.
+## Current blocker
 
-## One time setup
+No Expo account, Firebase account, Google Cloud account or Apple credential
+was authenticated in the build environment when this was checked. No
+`google-services.json`, FCM service account, APNs key or push provisioning
+profile was present. The code is ready, but real delivery cannot be claimed
+until the one time account steps below are completed and a killed app test
+passes on real phones.
 
-Run these on a computer signed in to the Expo account that will own the app.
+## Android setup. Free
 
-```bash
-npx eas-cli@latest login
-npx eas-cli@latest init
-```
-
-The init command writes extra.eas.projectId into app config. Commit that change. The project id is public config. It is not a secret.
-
-## Android FCM credentials
-
-1. Open Firebase Console and create or open the project for package app.reshape.nutrition.
-2. Add an Android app with package name app.reshape.nutrition.
-3. Download google-services.json and place it in the repo root.
-4. Add this inside the android section of app config.
-
-```json
-"googleServicesFile": "./google-services.json"
-```
-
-5. In Firebase Project settings then Service accounts, generate a private key JSON for Firebase Cloud Messaging API V1.
-6. Upload that key to EAS credentials for Android push notifications. Never commit the service account key and never paste it in chat.
-
-```bash
-npx eas-cli@latest credentials
-```
-
-Choose Android then Push Notifications then FCM V1 service account key.
-
-## iOS APNs credentials
-
-1. The Apple Developer account that signs the app must have Push Notifications enabled for bundle id app.reshape.nutrition.
-2. Create an APNs Auth Key in Apple Developer Certificates Identifiers and Profiles then Keys. Enable Apple Push Notifications service.
-3. Upload the .p8 key with its Key ID and Team ID to EAS credentials for iOS push notifications. Never commit the .p8 file and never paste it in chat.
+1. Sign in to Firebase Console with the Google account that will own the app.
+2. Create a Firebase project. The Spark plan is enough. FCM sending is free.
+3. Add an Android app with package name `app.reshape.nutrition`.
+4. Download `google-services.json`.
+5. Put that file in the repo root. `app.config.js` adds
+   `android.googleServicesFile` automatically when the file exists.
+   This file contains public app identifiers and may be committed.
+6. In Firebase Project settings then Service accounts, generate a new private
+   key for Firebase Cloud Messaging API V1.
+7. Upload that private JSON through a secure file upload or secure vault.
+   Never paste it in chat and never commit it.
+8. Install it on Oracle outside git with owner only permissions and set one
+   of these server environment values.
 
 ```bash
-npx eas-cli@latest credentials
+FCM_SERVICE_ACCOUNT_FILE=/secure/path/firebase-service-account.json
+# or
+FCM_SERVICE_ACCOUNT_JSON=<secret json value>
+FCM_PROJECT_ID=<firebase project id>
 ```
 
-Choose iOS then Push Notifications then APNs Auth Key.
+The project id can normally be read from the service account JSON.
 
-If a friend certificate signs the IPA, that same Apple team must enable push for the bundle id and provide the APNs key. A signing certificate alone is not enough.
+## iOS setup
 
-## Build and test
+APNs sending has no per message charge. Creating the APNs key and push
+provisioning requires a paid Apple Developer Program account. If a friend
+signs the IPA, that same paid Apple team must provide all of these.
 
-1. Build a fresh IPA and APK with the project id and google-services.json included.
-2. Install over the old app. Do not delete the old app.
-3. Open the app and sign in.
-4. Open Profile then Reminders and health sync then Chat Push.
-5. Tap Enable chat alerts and allow notifications.
-6. Tap Send test alert. It should arrive within a few seconds.
-7. Kill the app fully. Send a message from another account. The alert should arrive and tapping it should open that exact room.
+1. Bundle id `app.reshape.nutrition` with Push Notifications enabled.
+2. Provisioning profile for that bundle id with the push entitlement.
+3. APNs Auth Key `.p8` file.
+4. APNs Key ID.
+5. Apple Team ID.
 
-## What the code already does
+Upload the `.p8` file through a secure file upload or secure vault. Never
+paste it in chat and never commit it. Install it on Oracle outside git with
+owner only permissions and set these server environment values.
 
-- Registers the token on sign in, on app foreground, on token refresh and from the Enable button.
-- Creates the Android chat channel with high importance, sound and vibration.
-- Suppresses the banner when that exact room is already open.
-- Opens the exact room from a notification tap, including cold start.
+```bash
+APNS_KEY_FILE=/secure/path/AuthKey.p8
+APNS_KEY_ID=<key id>
+APNS_TEAM_ID=<team id>
+APNS_BUNDLE_ID=app.reshape.nutrition
+APNS_ENV=production
+```
+
+Use `APNS_ENV=sandbox` only for a development signed build. The production
+IPA must use the production APNs host and production entitlement.
+
+## What the code does
+
+- Requests notification permission from an explicit Enable tap and from chat.
+- Creates the Android `oakawol-chat` channel with high importance, sound and
+  vibration before token registration.
+- Registers the native FCM or APNs token on sign in, foreground, token refresh
+  and Enable.
+- Removes the current token from Oracle on sign out.
+- Stores token type and platform on Oracle.
+- Sends sender, room and message preview with badge, sound, channel and exact
+  room data.
 - Respects per room mute. Mentions still alert in a muted room.
-- Sends high priority payloads with badge count, category and channel.
-- Deletes dead tokens when Expo reports DeviceNotRegistered.
-- Send test alert tests the real server to Expo path without showing any token.
+- Suppresses the banner when that exact room is already open.
+- Opens the exact room from a tap, including cold start.
+- Deletes invalid FCM, APNs and Expo tokens reported by the provider.
+- Health reports only whether direct Android, direct iOS and Expo fallback are
+  configured. It never exposes a token or secret.
+- Send test alert tests the real Oracle to provider path.
+
+## Build and killed app test
+
+1. Add `google-services.json` for Android.
+2. Install FCM and APNs secrets on Oracle and restart the API service.
+3. Confirm health shows `pushConfigured.androidDirect` and
+   `pushConfigured.iosDirect` as true for the platforms being tested.
+4. Build a fresh IPA and APK.
+5. Install over the old app. Do not delete the old app.
+6. Sign in, open Profile then Reminders and health sync then Chat Push.
+7. Tap Enable chat alerts and allow notifications.
+8. Tap Send test alert.
+9. Kill the app fully.
+10. Send a message from another account.
+11. Confirm the alert arrives, then tap it and confirm the exact room opens.
+12. Repeat with the room muted and with a mention in the muted room.
+
+## Cost
+
+- Firebase Cloud Messaging: free.
+- Oracle server: existing server.
+- APNs messages: free.
+- Apple Developer Program: paid yearly unless the signing friend already has
+  a paid account and provides the APNs key and push provisioning.
+- EAS project: not required for the direct route.

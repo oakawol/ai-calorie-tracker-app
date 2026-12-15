@@ -28,3 +28,7 @@ expo-env.d.ts
 /ios/
 *.apk
 *.ipa
+
+*.p8
+*service-account*.json
+firebase-adminsdk*.json

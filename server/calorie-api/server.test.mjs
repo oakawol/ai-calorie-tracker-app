@@ -1577,6 +1577,16 @@ test('chat push token mute and test endpoints work without exposing tokens', asy
     body: JSON.stringify({ token: 'ExponentPushToken[testtoken123]', platform: 'ios' }),
   });
   assert.equal(saved.status, 200);
+  const nativeSaved = await fetch(`${base}/rooms/push-token`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({ token: 'native_android_token_1234567890abcdef', platform: 'android', tokenType: 'native' }),
+  });
+  assert.equal(nativeSaved.status, 200);
+  const nativeRemoved = await fetch(`${base}/rooms/push-token`, {
+    method: 'DELETE', headers: h1,
+    body: JSON.stringify({ token: 'native_android_token_1234567890abcdef', tokenType: 'native' }),
+  });
+  assert.equal(nativeRemoved.status, 200);
   const muted = await (await fetch(`${base}/rooms/${room.id}/mute-room`, {
     method: 'POST', headers: h1, body: JSON.stringify({ muted: true }),
   })).json();

@@ -9,6 +9,7 @@ import { calculateDailyTargets, calculateStreak } from '../shared/algorithms';
 import { sumMacros } from '../shared/nutrition';
 import { hapticDelete, hapticFoodUploaded, hapticGoalCelebration, hapticRingTick } from './utils/haptics';
 import { activateReminderAccount } from './services/notifications';
+import { unregisterChatNotifications } from './services/chatNotifications';
 import { getHealthStatus, flushHealthDeletes, HEALTH_PROVIDER_NAME, readHealthWeights, writeMealToHealth, removeMealFromHealth, writeWeightToHealth } from './services/healthKit';
 import { createDemoLogs, createDemoWeights, DEFAULT_GOALS, DEFAULT_PROFILE } from '../shared/seed';
 import { localDate, parseLocalDate } from '../shared/dates';
@@ -450,6 +451,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async verifyOtp(email, code) { const oracleUser = await verifyEmailOtp(email, code); await loadOracleAccount(oracleUser); },
     async signOut() {
       cancelOracleSync();
+      if (authKind.current === 'oracle') await unregisterChatNotifications().catch(() => undefined);
       if (authKind.current === 'oracle') await oracleLogout();
       await loadGuestAccount();
     },

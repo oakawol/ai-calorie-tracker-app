@@ -10,6 +10,7 @@ let loaded: Promise<Notifications> | undefined;
 let activeRoomId: string | null = null;
 let pendingRoomId: string | null = null;
 let lastRegisteredToken: string | null = null;
+let lastRegisteredTokenType: 'native' | 'expo' | null = null;
 let tokenListenerStarted = false;
 
 export function setActiveChatRoom(roomId: string | null): void {
@@ -112,10 +113,9 @@ async function permissionGranted(module: Notifications, ask: boolean): Promise<b
 }
 
 /**
- * Expo push needs an EAS project id in app config (extra.eas.projectId,
- * normally written by `eas init`). Without it getExpoPushTokenAsync can
- * only throw, so registration is skipped and reported honestly instead.
- * The id is public config, not a secret; APNs/FCM credentials live in EAS.
+ * Native FCM and APNs tokens are the primary route. Oracle sends directly
+ * to Google and Apple, so no EAS project is required. Expo tokens remain
+ * a fallback only when a project id already exists in app config.
  */
 function easProjectId(): string | undefined {
   const extra = Constants.expoConfig?.extra as { eas?: { projectId?: unknown } } | undefined;
@@ -124,18 +124,18 @@ function easProjectId(): string | undefined {
   return typeof easConfig?.projectId === 'string' && easConfig.projectId.length > 0 ? easConfig.projectId : undefined;
 }
 
-export function getChatPushConfigStatus(): { projectIdConfigured: boolean; tokenRegistered: boolean } {
-  return { projectIdConfigured: !!easProjectId(), tokenRegistered: !!lastRegisteredToken };
+export function getChatPushConfigStatus(): { projectIdConfigured: boolean; nativeDirect: boolean; tokenRegistered: boolean } {
+  return { projectIdConfigured: !!easProjectId(), nativeDirect: true, tokenRegistered: !!lastRegisteredToken };
 }
 
 export type ChatPushReason =
   | 'registered' | 'web' | 'permission-denied' | 'no-project-id'
-  | 'no-session' | 'token-error' | 'server-error';
+  | 'no-session' | 'token-error' | 'server-error' | 'native-setup-missing';
 
 /**
  * Asks for notification permission in the Chat context and registers the
- * Expo push token with Oracle when the installed build supports push.
- * Builds without a push project or entitlement simply skip registration.
+ * native FCM or APNs token with Oracle when the installed build supports
+ * push. Expo token registration is only a fallback.
  * Cute local notifications still work while the app is alive, and step
  * milestones work closed-app through backgroundSteps.
  */
@@ -145,23 +145,32 @@ export async function registerChatNotifications(options?: { ask?: boolean }): Pr
     const module = await notifications();
     const permission = await permissionGranted(module, options?.ask !== false);
     if (!permission) return { permission: false, push: false, reason: 'permission-denied' };
-    const projectId = easProjectId();
-    if (!projectId) return { permission: true, push: false, reason: 'no-project-id' };
-    let token: string;
+    let token = '';
+    let tokenType: 'native' | 'expo' = 'native';
     try {
-      token = (await module.getExpoPushTokenAsync({ projectId })).data;
-    } catch {
-      return { permission: true, push: false, reason: 'token-error' };
+      const native = await module.getDevicePushTokenAsync();
+      token = typeof native.data === 'string' ? native.data : '';
+    } catch { /* Native setup may be absent in an older build. */ }
+    if (!token) {
+      const projectId = easProjectId();
+      if (!projectId) return { permission: true, push: false, reason: 'native-setup-missing' };
+      try {
+        token = (await module.getExpoPushTokenAsync({ projectId })).data;
+        tokenType = 'expo';
+      } catch {
+        return { permission: true, push: false, reason: 'token-error' };
+      }
     }
     const session = await oracleSessionToken().catch(() => null);
     if (!token || !session) return { permission: true, push: false, reason: 'no-session' };
     const response = await fetch(`${CALORIE_API_URL}/rooms/push-token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session}` },
-      body: JSON.stringify({ token, platform: Platform.OS }),
+      body: JSON.stringify({ token, platform: Platform.OS, tokenType }),
     }).catch(() => null);
     if (response?.ok) {
       lastRegisteredToken = token;
+      lastRegisteredTokenType = tokenType;
       if (!tokenListenerStarted) {
         tokenListenerStarted = true;
         module.addPushTokenListener(() => { void registerChatNotifications({ ask: false }); });
@@ -172,6 +181,21 @@ export async function registerChatNotifications(options?: { ask?: boolean }): Pr
   } catch {
     return { permission: false, push: false, reason: 'token-error' };
   }
+}
+
+export async function unregisterChatNotifications(): Promise<void> {
+  const token = lastRegisteredToken;
+  const tokenType = lastRegisteredTokenType;
+  lastRegisteredToken = null;
+  lastRegisteredTokenType = null;
+  if (!token) return;
+  const session = await oracleSessionToken().catch(() => null);
+  if (!session) return;
+  await fetch(`${CALORIE_API_URL}/rooms/push-token`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session}` },
+    body: JSON.stringify({ token, tokenType }),
+  }).catch(() => null);
 }
 
 /** Sends a real server push to this account devices. Honest result only. */

@@ -9,6 +9,7 @@ import { execFile } from 'node:child_process';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import { weeklyReportPdf } from './report.mjs';
+import { pushConfigured, sendPushMessages } from './push.mjs';
 import {
   MUSIC_QUEUE_MAX, MUSIC_REACTIONS, applyMusicControl, fetchYouTubeOEmbed,
   fetchYouTubeSearch, musicPositionAt, parseYouTubeVideoId,
@@ -186,6 +187,10 @@ if (roomMemberColumns.length && !roomMemberColumns.includes('last_delivered_at')
 }
 const prefColumns = db.prepare('PRAGMA table_info(report_prefs)').all().map(row => row.name);
 if (!prefColumns.includes('last_message_id')) db.exec('ALTER TABLE report_prefs ADD COLUMN last_message_id TEXT');
+const pushTokenColumns = db.prepare('PRAGMA table_info(push_tokens)').all().map(row => row.name);
+if (pushTokenColumns.length && !pushTokenColumns.includes('token_type')) {
+  db.exec("ALTER TABLE push_tokens ADD COLUMN token_type TEXT NOT NULL DEFAULT 'expo'");
+}
 const hmac = value => crypto.createHmac('sha256', SECRET).update(value).digest('hex');
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 const now = () => Date.now();
@@ -1958,29 +1963,10 @@ async function addMusicSong(room, member, input) {
   return { item };
 }
 
-async function sendExpoPush(messages) {
-  if (!messages.length) return { attempted: 0, accepted: 0 };
-  let accepted = 0;
-  for (let start = 0; start < messages.length; start += 100) {
-    const chunk = messages.slice(start, start + 100);
-    try {
-      const response = await fetch('https://exp.host/--/api/v2/push/send', {
-        method: 'POST',
-        signal: AbortSignal.timeout(10000),
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'Accept-Encoding': 'gzip, deflate' },
-        body: JSON.stringify(chunk),
-      });
-      const payload = await response.json().catch(() => null);
-      const tickets = Array.isArray(payload?.data) ? payload.data : [];
-      tickets.forEach((ticket, index) => {
-        if (ticket?.status === 'ok') accepted += 1;
-        if (ticket?.details?.error === 'DeviceNotRegistered') {
-          db.prepare('DELETE FROM push_tokens WHERE token = ?').run(chunk[index].to);
-        }
-      });
-    } catch { /* push is best effort, realtime and unread still work */ }
-  }
-  return { attempted: messages.length, accepted };
+async function sendPush(messages) {
+  return sendPushMessages(messages, {
+    deleteToken: token => db.prepare('DELETE FROM push_tokens WHERE token = ?').run(token),
+  });
 }
 function unreadBadgeFor(userId) {
   try {
@@ -1994,9 +1980,9 @@ async function sendMusicInvitePush(room, invite, song) {
   const members = roomMembers(room.id).filter(member => member.user_id !== invite.host_user_id && member.muted !== 1);
   const messages = [];
   for (const member of members) {
-    for (const row of db.prepare('SELECT token FROM push_tokens WHERE user_id = ?').all(member.user_id)) {
+    for (const row of db.prepare('SELECT token, platform, token_type FROM push_tokens WHERE user_id = ?').all(member.user_id)) {
       messages.push({
-        to: row.token,
+        to: row.token, platform: row.platform, tokenType: row.token_type || 'expo',
         title: `🎵 ${song.title}`.slice(0, 120),
         body: `${invite.host_name} is requesting that you listen to this song together`,
         sound: 'default', priority: 'high', ttl: 3600, categoryId: 'oakawol-chat',
@@ -2006,7 +1992,7 @@ async function sendMusicInvitePush(room, invite, song) {
       });
     }
   }
-  const result = await sendExpoPush(messages);
+  const result = await sendPush(messages);
   return result.attempted;
 }
 function runFfmpeg(args, timeoutMs = 15 * 60 * 1000) {
@@ -2276,9 +2262,9 @@ async function sendRoomPush(room, message) {
   const preview = message.kind === 'image' ? '📷 Photo sent' : message.kind === 'video' ? '🎬 Video sent' : message.kind === 'voice' ? '🎤 Voice note received' : message.kind === 'document' ? `📄 ${message.fileName || 'Document'} sent` : message.kind === 'steps' ? `👣 ${message.text}` : String(message.text || '').slice(0, 120);
   const messages = [];
   for (const member of members) {
-    for (const row of db.prepare('SELECT token FROM push_tokens WHERE user_id = ?').all(member.user_id)) {
+    for (const row of db.prepare('SELECT token, platform, token_type FROM push_tokens WHERE user_id = ?').all(member.user_id)) {
       messages.push({
-        to: row.token,
+        to: row.token, platform: row.platform, tokenType: row.token_type || 'expo',
         title: mentioned.has(member.user_id) ? `💬 You were mentioned in ${room.name}` : `💬 ${room.name}`,
         body: `${message.senderName || message.sender_name || 'Friend'}: ${preview}`,
         sound: 'default', priority: 'high', ttl: 86400, categoryId: 'oakawol-chat',
@@ -2287,7 +2273,7 @@ async function sendRoomPush(room, message) {
       });
     }
   }
-  await sendExpoPush(messages);
+  await sendPush(messages);
 }
 function roomImageMagicOk(buffer, mimeType) {
   if (mimeType === 'image/jpeg') return buffer.length > 4 && buffer[0] === 0xff && buffer[1] === 0xd8;
@@ -2323,7 +2309,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/secure/gemini-key') return handleGeminiInstall(req, res, url);
     if (url.pathname === '/secure/cohere-key') return handleCohereInstall(req, res, url);
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY), scannerModel: GEMINI_MODEL, scannerProvider: 'google-gemini', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), roomsConfigured: true, roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR) });
+      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY), scannerModel: GEMINI_MODEL, scannerProvider: 'google-gemini', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), roomsConfigured: true, pushConfigured: pushConfigured(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR) });
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/updates/assets/')) return serveUpdateAsset(req, res, url);
@@ -2428,11 +2414,15 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && url.pathname === '/rooms/push-token') {
         const body = await readBody(req);
         const token = typeof body.token === 'string' ? body.token.trim() : '';
-        if (!/^ExponentPushToken\[[A-Za-z0-9_-]+\]$/.test(token) && !/^ExpoPushToken\[[A-Za-z0-9_-]+\]$/.test(token)) {
+        const platform = body.platform === 'ios' || body.platform === 'android' ? body.platform : null;
+        const tokenType = body.tokenType === 'native' ? 'native' : 'expo';
+        const expoToken = /^ExponentPushToken\[[A-Za-z0-9_-]+\]$/.test(token) || /^ExpoPushToken\[[A-Za-z0-9_-]+\]$/.test(token);
+        const nativeToken = platform && token.length >= 32 && token.length <= 4096 && /^[A-Za-z0-9_:.-]+$/.test(token);
+        if ((tokenType === 'expo' && !expoToken) || (tokenType === 'native' && !nativeToken)) {
           return json(res, 400, { error: 'That push token is not valid.' });
         }
-        db.prepare('INSERT INTO push_tokens (token, user_id, platform, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(token) DO UPDATE SET user_id = excluded.user_id, platform = excluded.platform, updated_at = excluded.updated_at')
-          .run(token, user.id, typeof body.platform === 'string' ? body.platform.slice(0, 20) : null, now());
+        db.prepare('INSERT INTO push_tokens (token, user_id, platform, token_type, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(token) DO UPDATE SET user_id = excluded.user_id, platform = excluded.platform, token_type = excluded.token_type, updated_at = excluded.updated_at')
+          .run(token, user.id, platform, tokenType, now());
         return json(res, 200, { ok: true });
       }
       if (req.method === 'DELETE' && url.pathname === '/rooms/push-token') {
@@ -2443,9 +2433,9 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'POST' && url.pathname === '/rooms/push-test') {
         if (!rateLimit(`push-test:${user.id}`, 10, 3600000)) return json(res, 429, { error: 'Too many test alerts. Wait a while.' });
-        const rows = db.prepare('SELECT token FROM push_tokens WHERE user_id = ?').all(user.id);
-        const result = await sendExpoPush(rows.map(row => ({
-          to: row.token, title: '💬 Oakawol chat alerts work',
+        const rows = db.prepare('SELECT token, platform, token_type FROM push_tokens WHERE user_id = ?').all(user.id);
+        const result = await sendPush(rows.map(row => ({
+          to: row.token, platform: row.platform, tokenType: row.token_type || 'expo', title: '💬 Oakawol chat alerts work',
           body: 'You will get a notification when a friend messages you.',
           sound: 'default', priority: 'high', ttl: 3600, categoryId: 'oakawol-chat',
           channelId: 'oakawol-chat', badge: unreadBadgeFor(user.id),

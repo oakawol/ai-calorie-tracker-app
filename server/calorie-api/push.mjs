@@ -1,0 +1,260 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http2 from 'node:http2';
+
+const base64url = value => Buffer.from(value).toString('base64url');
+const jsonBase64url = value => base64url(JSON.stringify(value));
+
+function readSecretFile(filePath) {
+  if (!filePath) return '';
+  try { return fs.readFileSync(filePath, 'utf8').trim(); } catch { return ''; }
+}
+
+function parseServiceAccount(env) {
+  const raw = env.FCM_SERVICE_ACCOUNT_JSON || readSecretFile(env.FCM_SERVICE_ACCOUNT_FILE);
+  if (!raw) return null;
+  try {
+    const account = JSON.parse(raw);
+    if (!account.client_email || !account.private_key) return null;
+    return {
+      clientEmail: account.client_email,
+      privateKey: String(account.private_key).replace(/\\n/g, '\n'),
+      projectId: env.FCM_PROJECT_ID || account.project_id || '',
+      tokenUri: account.token_uri || 'https://oauth2.googleapis.com/token',
+    };
+  } catch { return null; }
+}
+
+export function pushConfigFromEnv(env = process.env) {
+  const fcm = parseServiceAccount(env);
+  const apnsKey = (env.APNS_KEY_P8 || readSecretFile(env.APNS_KEY_FILE)).replace(/\\n/g, '\n');
+  const apns = apnsKey && env.APNS_KEY_ID && env.APNS_TEAM_ID ? {
+    key: apnsKey,
+    keyId: env.APNS_KEY_ID,
+    teamId: env.APNS_TEAM_ID,
+    bundleId: env.APNS_BUNDLE_ID || 'app.reshape.nutrition',
+    host: env.APNS_ENV === 'sandbox' ? 'https://api.sandbox.push.apple.com' : 'https://api.push.apple.com',
+  } : null;
+  return {
+    fcm: fcm?.projectId ? fcm : null,
+    apns,
+    expo: env.EXPO_PUSH_ENABLED !== '0',
+  };
+}
+
+export function pushConfigured(env = process.env) {
+  const config = pushConfigFromEnv(env);
+  return { androidDirect: Boolean(config.fcm), iosDirect: Boolean(config.apns), expoFallback: config.expo };
+}
+
+function signJwt(header, payload, privateKey, algorithm) {
+  const unsigned = `${jsonBase64url(header)}.${jsonBase64url(payload)}`;
+  const signer = crypto.createSign(algorithm === 'ES256' ? 'SHA256' : 'RSA-SHA256');
+  signer.update(unsigned);
+  signer.end();
+  const signature = algorithm === 'ES256'
+    ? signer.sign({ key: privateKey, dsaEncoding: 'ieee-p1363' })
+    : signer.sign(privateKey);
+  return `${unsigned}.${signature.toString('base64url')}`;
+}
+
+let fcmAccess = { token: '', expiresAt: 0, key: '' };
+async function fcmAccessToken(config, fetchImpl) {
+  const cacheKey = `${config.clientEmail}:${config.projectId}`;
+  if (fcmAccess.token && fcmAccess.key === cacheKey && fcmAccess.expiresAt > Date.now() + 60000) return fcmAccess.token;
+  const now = Math.floor(Date.now() / 1000);
+  const assertion = signJwt(
+    { alg: 'RS256', typ: 'JWT' },
+    {
+      iss: config.clientEmail,
+      scope: 'https://www.googleapis.com/auth/firebase.messaging',
+      aud: config.tokenUri,
+      iat: now,
+      exp: now + 3600,
+    },
+    config.privateKey,
+    'RS256',
+  );
+  const response = await fetchImpl(config.tokenUri, {
+    method: 'POST',
+    signal: AbortSignal.timeout(10000),
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion,
+    }),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok || !body.access_token) throw new Error('FCM authentication failed');
+  fcmAccess = {
+    token: body.access_token,
+    expiresAt: Date.now() + Math.max(60, Number(body.expires_in || 3600) - 60) * 1000,
+    key: cacheKey,
+  };
+  return fcmAccess.token;
+}
+
+function stringData(data = {}) {
+  return Object.fromEntries(Object.entries(data)
+    .filter(([, value]) => value !== undefined && value !== null)
+    .map(([key, value]) => [key, String(value)]));
+}
+
+export function fcmPayload(message) {
+  return {
+    message: {
+      token: message.to,
+      notification: { title: message.title, body: message.body },
+      data: stringData(message.data),
+      android: {
+        priority: 'HIGH',
+        ttl: `${Number(message.ttl || 86400)}s`,
+        notification: {
+          channel_id: message.channelId || 'oakawol-chat',
+          sound: 'default',
+          click_action: 'FCM_PLUGIN_ACTIVITY',
+          tag: message.data?.roomId ? `room-${message.data.roomId}` : undefined,
+        },
+      },
+    },
+  };
+}
+
+async function sendFcm(message, config, fetchImpl) {
+  const accessToken = await fcmAccessToken(config, fetchImpl);
+  const response = await fetchImpl(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(config.projectId)}/messages:send`, {
+    method: 'POST',
+    signal: AbortSignal.timeout(10000),
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(fcmPayload(message)),
+  });
+  const body = await response.json().catch(() => ({}));
+  const errorCode = body?.error?.details?.find?.(item => item?.errorCode)?.errorCode || body?.error?.status || '';
+  return {
+    ok: response.ok,
+    invalidToken: ['UNREGISTERED', 'INVALID_ARGUMENT', 'NOT_FOUND'].includes(errorCode) && response.status !== 401,
+  };
+}
+
+let apnsJwt = { token: '', issuedAt: 0, key: '' };
+function apnsAuthorization(config) {
+  const cacheKey = `${config.teamId}:${config.keyId}`;
+  if (apnsJwt.token && apnsJwt.key === cacheKey && Date.now() - apnsJwt.issuedAt < 45 * 60 * 1000) return apnsJwt.token;
+  const token = signJwt(
+    { alg: 'ES256', kid: config.keyId, typ: 'JWT' },
+    { iss: config.teamId, iat: Math.floor(Date.now() / 1000) },
+    config.key,
+    'ES256',
+  );
+  apnsJwt = { token, issuedAt: Date.now(), key: cacheKey };
+  return token;
+}
+
+export function apnsPayload(message) {
+  return {
+    aps: {
+      alert: { title: message.title, body: message.body },
+      sound: 'default',
+      badge: Number(message.badge || 0),
+      category: message.categoryId || 'oakawol-chat',
+      'mutable-content': 1,
+      'thread-id': message.data?.roomId || 'oakawol-chat',
+    },
+    ...stringData(message.data),
+  };
+}
+
+function sendApns(message, config) {
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = result => { if (!settled) { settled = true; resolve(result); } };
+    let client;
+    try { client = http2.connect(config.host); } catch { finish({ ok: false, invalidToken: false }); return; }
+    const timer = setTimeout(() => { try { client.destroy(); } catch {} finish({ ok: false, invalidToken: false }); }, 10000);
+    client.on('error', () => { clearTimeout(timer); finish({ ok: false, invalidToken: false }); });
+    let authorization;
+    try { authorization = apnsAuthorization(config); } catch {
+      clearTimeout(timer);
+      try { client.close(); } catch {}
+      finish({ ok: false, invalidToken: false });
+      return;
+    }
+    const request = client.request({
+      ':method': 'POST',
+      ':path': `/3/device/${encodeURIComponent(message.to)}`,
+      authorization: `bearer ${authorization}`,
+      'apns-topic': config.bundleId,
+      'apns-push-type': 'alert',
+      'apns-priority': '10',
+      'apns-expiration': String(Math.floor(Date.now() / 1000) + Number(message.ttl || 86400)),
+      'content-type': 'application/json',
+    });
+    let status = 0;
+    let responseBody = '';
+    request.setEncoding('utf8');
+    request.on('response', headers => { status = Number(headers[':status'] || 0); });
+    request.on('data', chunk => { responseBody += chunk; });
+    request.on('error', () => { clearTimeout(timer); try { client.close(); } catch {} finish({ ok: false, invalidToken: false }); });
+    request.on('end', () => {
+      clearTimeout(timer);
+      try { client.close(); } catch {}
+      let reason = '';
+      try { reason = JSON.parse(responseBody || '{}').reason || ''; } catch {}
+      finish({
+        ok: status === 200,
+        invalidToken: status === 410 || ['BadDeviceToken', 'DeviceTokenNotForTopic', 'Unregistered'].includes(reason),
+      });
+    });
+    request.end(JSON.stringify(apnsPayload(message)));
+  });
+}
+
+async function sendExpo(messages, fetchImpl, deleteToken) {
+  if (!messages.length) return 0;
+  let accepted = 0;
+  for (let start = 0; start < messages.length; start += 100) {
+    const chunk = messages.slice(start, start + 100);
+    try {
+      const response = await fetchImpl('https://exp.host/--/api/v2/push/send', {
+        method: 'POST',
+        signal: AbortSignal.timeout(10000),
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'Accept-Encoding': 'gzip, deflate' },
+        body: JSON.stringify(chunk.map(({ tokenType, platform, ...message }) => message)),
+      });
+      const payload = await response.json().catch(() => null);
+      const tickets = Array.isArray(payload?.data) ? payload.data : [];
+      tickets.forEach((ticket, index) => {
+        if (ticket?.status === 'ok') accepted += 1;
+        if (ticket?.details?.error === 'DeviceNotRegistered') deleteToken(chunk[index].to);
+      });
+    } catch { /* best effort */ }
+  }
+  return accepted;
+}
+
+export async function sendPushMessages(messages, options = {}) {
+  const config = options.config || pushConfigFromEnv(options.env);
+  const fetchImpl = options.fetchImpl || fetch;
+  const deleteToken = options.deleteToken || (() => undefined);
+  const expoMessages = [];
+  let accepted = 0;
+  const directJobs = [];
+  for (const message of messages) {
+    if (message.tokenType === 'native' && message.platform === 'android' && config.fcm) {
+      directJobs.push(sendFcm(message, config.fcm, fetchImpl).catch(() => ({ ok: false, invalidToken: false })));
+    } else if (message.tokenType === 'native' && message.platform === 'ios' && config.apns) {
+      directJobs.push(sendApns(message, config.apns).catch(() => ({ ok: false, invalidToken: false })));
+    } else if (message.tokenType !== 'native' && config.expo) {
+      expoMessages.push(message);
+    }
+  }
+  const directResults = await Promise.all(directJobs);
+  const directMessages = messages.filter(message => message.tokenType === 'native'
+    && ((message.platform === 'android' && config.fcm) || (message.platform === 'ios' && config.apns)));
+  directResults.forEach((result, index) => {
+    if (result.ok) accepted += 1;
+    if (result.invalidToken) deleteToken(directMessages[index].to);
+  });
+  accepted += await sendExpo(expoMessages, fetchImpl, deleteToken);
+  return { attempted: messages.length, accepted };
+}
