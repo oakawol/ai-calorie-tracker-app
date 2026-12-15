@@ -9,7 +9,7 @@ import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { hapticRingTick, hapticScrollEdge, hapticTabSelect } from '../../src/utils/haptics';
 import { subscribeChatImmersive } from '../../shared/chatImmersive';
-import { navbarShardMotion, nextNavbarAnimation, type NavbarAnimation } from '../../shared/navbarAnimations';
+import { chatTransitionMotion, navbarShardMotion, type NavbarAnimation } from '../../shared/navbarAnimations';
 const TABS = [
   { path: '/', label: 'Home', icon: LayoutDashboard },
   { path: '/log', label: 'Nutrition', icon: Apple },
@@ -28,20 +28,15 @@ export default function TabLayout() {
   const immersiveAnim = useRef(new Animated.Value(0)).current;
   const [immersive, setImmersive] = useState(false);
   const [navbarAnimation, setNavbarAnimation] = useState<NavbarAnimation>('shatter');
-  const navbarAnimationRef = useRef<NavbarAnimation | null>(null);
-  useEffect(() => subscribeChatImmersive(next => {
-    if (next) {
-      const picked = nextNavbarAnimation(navbarAnimationRef.current);
-      navbarAnimationRef.current = picked;
-      setNavbarAnimation(picked);
-    }
+  useEffect(() => subscribeChatImmersive((next, picked) => {
+    setNavbarAnimation(picked);
     setImmersive(next);
     AccessibilityInfo.isReduceMotionEnabled().then(reduced => {
-      const duration = reduced ? 220 : 3000;
+      const duration = reduced ? 160 : 1200;
       Animated.timing(immersiveAnim, { toValue: next ? 1 : 0, duration, easing: Easing.inOut(Easing.cubic), useNativeDriver: false }).start();
-      if (!reduced) [0, 850, 1750, 2600].forEach((delay, index) => setTimeout(() => void hapticScrollEdge(index), delay));
+      if (!reduced) [0, 300, 650, 1050].forEach((delay, index) => setTimeout(() => void hapticScrollEdge(index), delay));
       else void hapticTabSelect();
-    }).catch(() => Animated.timing(immersiveAnim, { toValue: next ? 1 : 0, duration: 3000, easing: Easing.inOut(Easing.cubic), useNativeDriver: false }).start());
+    }).catch(() => Animated.timing(immersiveAnim, { toValue: next ? 1 : 0, duration: 1200, easing: Easing.inOut(Easing.cubic), useNativeDriver: false }).start());
   }), [immersiveAnim]);
   const draggingRef = useRef(false);
   const previewRef = useRef(activeIndex);
@@ -82,6 +77,7 @@ export default function TabLayout() {
     onPanResponderTerminationRequest: () => false,
   });
   if (n.ready && !n.profile.onboardingCompleted && n.syncStatus !== 'error') return <Redirect href="/onboarding" />;
+  const transitionMotion = chatTransitionMotion(navbarAnimation);
   const current = TABS.find(tab => tab.path === cleanPath) ?? TABS[0];
   const navigation = TABS.map((tab, index) => { const active = previewIndex !== null ? previewIndex === index : cleanPath === tab.path; const Icon = tab.icon;
     return <Pressable key={tab.path} accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={tab.label} onPress={() => { if (!active) void hapticTabSelect(); router.navigate(tab.path as never); }}
@@ -101,7 +97,7 @@ export default function TabLayout() {
       <Pressable accessibilityLabel="Open profile" onPress={() => router.navigate('/profile')} style={[styles.profile, { borderTopColor: colors.line }]}><View style={[styles.avatar, { backgroundColor: colors.cardInner }]}><Text style={{ color: colors.coral, fontWeight: '600', fontSize: 12 }}>{n.profile.displayName.slice(0, 2).toUpperCase()}</Text></View><View style={{ flex: 1, gap: 4 }}><Text style={{ color: colors.text, fontSize: 12, fontWeight: '600' }}>{n.user ? n.profile.displayName : 'Your personal space'}</Text><Text style={{ color: colors.muted, fontSize: 10 }}>{n.user ? 'Your account' : 'Local sample diary'}</Text></View><CircleUserRound size={16} color={colors.muted} /></Pressable>
     </View>}
     <View style={{ flex: 1, minWidth: 0, paddingTop: desktop ? 0 : insets.top }}>
-      <Animated.View pointerEvents={immersive ? 'none' : 'auto'} style={[styles.topbar, { borderBottomColor: colors.line, overflow: 'hidden' }, !desktop && { paddingHorizontal: 16, justifyContent: 'space-between', height: immersiveAnim.interpolate({ inputRange: [0, 0.42, 1], outputRange: [58, 18, 0] }), opacity: immersiveAnim.interpolate({ inputRange: [0, 0.32, 0.55, 1], outputRange: [1, 0.55, 0, 0] }), transform: [{ translateY: immersiveAnim.interpolate({ inputRange: [0, 0.45, 1], outputRange: [0, -64, -72] }) }] }]}>
+      <Animated.View pointerEvents={immersive ? 'none' : 'auto'} style={[styles.topbar, { borderBottomColor: colors.line, overflow: 'hidden' }, !desktop && { paddingHorizontal: 16, justifyContent: 'space-between', height: immersiveAnim.interpolate({ inputRange: [0, 0.42, 1], outputRange: [58, 18, 0] }), opacity: immersiveAnim.interpolate({ inputRange: [0, 0.32, 0.55, 1], outputRange: [1, 0.55, 0, 0] }), transform: [{ translateY: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [0, -72 + transitionMotion.translateY * 0.25] }) }, { translateX: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [0, transitionMotion.translateX * 0.45] }) }, { rotate: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: ['0deg', `${transitionMotion.rotate * 0.5}deg`] }) }, { scale: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [1, transitionMotion.scale] }) }] }]}>
         {desktop ? <Text style={{ color: colors.muted, fontSize: 12 }}>My workspace <Text style={{ color: colors.muted }}>  /  </Text><Text style={{ color: colors.text }}>{current.label}</Text></Text> : <><Text accessibilityRole="header" numberOfLines={1} style={{ color: colors.text, fontWeight: '700', letterSpacing: -.5, fontSize: 17 }}>Oakawol<Text style={{ color: colors.coral }}> Calorie Tracker</Text></Text><View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5 }}><Flame color={colors.coral} size={15} /><Text style={{ color: colors.text, fontSize: 13, fontWeight: '900' }}>{n.streak.current}</Text><Text style={{ color: colors.muted, fontSize: 10, fontWeight: '700' }}>{n.streak.current === 1 ? 'day' : 'days'}</Text></View><Pressable accessibilityLabel="Open your profile" onPress={() => router.navigate('/profile' as never)} style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}><PixelAvatar spriteId={spriteId} size={34} bare interactive={false} /></Pressable></View></>}
       </Animated.View>
       {n.error && <View style={{ backgroundColor: colors.cardInner, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}><Text style={{ flex: 1, color: colors.danger, fontSize: 12 }}>{n.error}</Text><Pressable accessibilityLabel="Dismiss error" onPress={n.dismissError}><X size={17} color={colors.danger} /></Pressable></View>}
@@ -127,7 +123,7 @@ export default function TabLayout() {
             ] }} />;
         })}
       </View>}
-      {!desktop && <Animated.View pointerEvents={immersive ? 'none' : 'auto'} {...pillPan.panHandlers} accessibilityLabel="Tab bar. Hold and slide to change tabs." onLayout={event => setBarWidth(event.nativeEvent.layout.width)} style={[styles.mobileBar, { bottom: Math.max(12, insets.bottom), backgroundColor: colors.card, borderColor: colors.line, opacity: immersiveAnim.interpolate({ inputRange: [0, 0.28, 0.52, 1], outputRange: [1, 0.82, 0, 0] }), transform: [{ translateY: immersiveAnim.interpolate({ inputRange: [0, 0.55, 1], outputRange: [0, 18, 120] }) }, { scale: immersiveAnim.interpolate({ inputRange: [0, 0.45, 1], outputRange: [1, 0.985, 0.94] }) }] }]}>
+      {!desktop && <Animated.View pointerEvents={immersive ? 'none' : 'auto'} {...pillPan.panHandlers} accessibilityLabel="Tab bar. Hold and slide to change tabs." onLayout={event => setBarWidth(event.nativeEvent.layout.width)} style={[styles.mobileBar, { bottom: Math.max(12, insets.bottom), backgroundColor: colors.card, borderColor: colors.line, opacity: immersiveAnim.interpolate({ inputRange: [0, 0.28, 0.52, 1], outputRange: [1, 0.82, 0, 0] }), transform: [{ translateY: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 120 - transitionMotion.translateY * 0.3] }) }, { translateX: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [0, -transitionMotion.translateX * 0.55] }) }, { rotate: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: ['0deg', `${-transitionMotion.rotate}deg`] }) }, { scale: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [1, Math.max(0.45, transitionMotion.scale - 0.18)] }) }] }]}>
         {tabWidth > 0 && <Animated.View pointerEvents="none" style={[styles.mobilePill, { backgroundColor: `${colors.coral}24`, borderColor: `${colors.coral}55`, width: tabWidth, transform: [{ translateX: pillX }] }]} />}
         {navigation}
       </Animated.View>}
