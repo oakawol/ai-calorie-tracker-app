@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator, Alert, Animated, AppState, FlatList, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
@@ -36,6 +36,7 @@ import { profilePhotoAvatarRef } from '../../shared/profilePhoto';
 import { applyTypingEvent, pruneTypers, typingLabel, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
 import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOICE_RECORDING_HEARTBEAT_MS, type VoiceRecorderPresence, type VoiceRecordersByRoom } from '../../shared/voiceRecordingPresence';
 import { headerPresenceStatus, memberPresenceLabel } from '../../shared/presenceStatus';
+import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
 import { formatFileSize, isAllowedRoomDocument, isHdRoomImage, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeRoomMessageReceiptState, roomTickState, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
@@ -117,6 +118,34 @@ function RecordingMicPulse({ color = '#E5484D', size = 14 }: { color?: string; s
       }}
     >
       <Mic size={size} color={color} strokeWidth={2.8} />
+    </Animated.View>
+  );
+}
+
+function HeaderPresenceActionSlot({ progress, size, gap, hidden, children }: {
+  progress: Animated.Value;
+  size: number;
+  gap: number;
+  hidden: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <Animated.View
+      pointerEvents={hidden ? 'none' : 'auto'}
+      accessibilityElementsHidden={hidden}
+      importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
+      style={{
+        width: progress.interpolate({ inputRange: [0, 1], outputRange: [0, size] }),
+        height: size,
+        marginRight: progress.interpolate({ inputRange: [0, 1], outputRange: [-gap, 0] }),
+        opacity: progress,
+        overflow: 'hidden',
+        alignItems: 'center',
+        justifyContent: 'center',
+        transform: [{ scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1] }) }],
+      }}
+    >
+      {children}
     </Animated.View>
   );
 }
@@ -1219,6 +1248,18 @@ export default function RoomChatScreen() {
   }, [messages.length, activeRoomId]);
   const activeTyperCount = activeRoomId ? Object.keys(typersByRoom[activeRoomId] ?? {}).length : 0;
   const activeRecorderCount = activeRoomId ? Object.keys(voiceRecorders[activeRoomId] ?? {}).length : 0;
+  const hideHeaderPresenceActions = shouldHideHeaderPresenceActions(activeRecorderCount, activeTyperCount);
+  const headerPresenceActionProgress = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    const animation = Animated.timing(headerPresenceActionProgress, {
+      toValue: hideHeaderPresenceActions ? 0 : 1,
+      duration: HEADER_PRESENCE_ACTION_ANIMATION_MS,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [headerPresenceActionProgress, hideHeaderPresenceActions]);
   useEffect(() => {
     if (!activeTyperCount && !activeRecorderCount) return;
     const timer = setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 60);
@@ -2199,13 +2240,17 @@ export default function RoomChatScreen() {
             </Pressable>
           </>
         )}
-        <Pressable accessibilityLabel="Music party" onPress={() => setMusicExpanded(current => !current)} style={[styles.headerCircle, { width: compactChat ? 42 : 48, height: compactChat ? 42 : 48, borderRadius: compactChat ? 21 : 24, backgroundColor: dm.surfaceStrong }]}>
-          <Music size={compactChat ? 21 : 24} color={music?.currentQueueId ? dm.accent : dm.text} strokeWidth={2.1} />
-        </Pressable>
-        {!compactChat && (
-          <Pressable accessibilityLabel="Search in room" onPress={() => setShowRoomSearch(current => !current)} style={[styles.headerCircle, { width: 48, height: 48, borderRadius: 24, backgroundColor: dm.surfaceStrong }]}>
-            <Search size={24} color={dm.text} strokeWidth={2.1} />
+        <HeaderPresenceActionSlot progress={headerPresenceActionProgress} size={compactChat ? 42 : 48} gap={compactChat ? 7 : 10} hidden={hideHeaderPresenceActions}>
+          <Pressable accessibilityLabel="Music party" onPress={() => setMusicExpanded(current => !current)} style={[styles.headerCircle, { width: compactChat ? 42 : 48, height: compactChat ? 42 : 48, borderRadius: compactChat ? 21 : 24, backgroundColor: dm.surfaceStrong }]}>
+            <Music size={compactChat ? 21 : 24} color={music?.currentQueueId ? dm.accent : dm.text} strokeWidth={2.1} />
           </Pressable>
+        </HeaderPresenceActionSlot>
+        {!compactChat && (
+          <HeaderPresenceActionSlot progress={headerPresenceActionProgress} size={48} gap={10} hidden={hideHeaderPresenceActions}>
+            <Pressable accessibilityLabel="Search in room" onPress={() => setShowRoomSearch(current => !current)} style={[styles.headerCircle, { width: 48, height: 48, borderRadius: 24, backgroundColor: dm.surfaceStrong }]}>
+              <Search size={24} color={dm.text} strokeWidth={2.1} />
+            </Pressable>
+          </HeaderPresenceActionSlot>
         )}
         <Pressable accessibilityLabel="Room options" onPress={() => setShowMembers(true)} style={[styles.headerCircle, { width: compactChat ? 42 : 48, height: compactChat ? 42 : 48, borderRadius: compactChat ? 21 : 24, backgroundColor: dm.surfaceStrong }]}>
           <MoreVertical size={compactChat ? 21 : 24} color={dm.text} strokeWidth={2.1} />
