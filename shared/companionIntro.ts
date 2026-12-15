@@ -11,6 +11,7 @@ export const COMPANION_INTRO_SCENES = [
   'watering',
   'fishing',
   'cooking',
+  'drinking',
 ] as const;
 
 export type CompanionIntroScene = (typeof COMPANION_INTRO_SCENES)[number];

@@ -29,6 +29,7 @@ describe('companion intro scenes', () => {
       'watering',
       'fishing',
       'cooking',
+      'drinking',
     ]);
   });
 
@@ -53,7 +54,7 @@ describe('companion intro scenes', () => {
     expect(isCompanionIntroScene(null)).toBe(false);
     expect(isCompanionIntroScene('unknown')).toBe(false);
     expect(isCompanionIntroScene('fishing')).toBe(true);
-    expect(pickCompanionIntroScene(null, () => 1)).toBe('cooking');
+    expect(pickCompanionIntroScene(null, () => 1)).toBe('drinking');
     expect(pickCompanionIntroScene(null, () => -2)).toBe('sleepWake');
   });
 

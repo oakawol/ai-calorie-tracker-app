@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PIXEL_SPRITES, avatarSpritesForSex, normalizeAvatarSpriteId, pickDefaultSprite } from '../src/data/pixelSprites';
 
-describe('Stardew-style Pixel Avatar', () => {
+describe('generated Pixel Avatar', () => {
   it('deterministically assigns a valid sprite for any user seed', () => {
     const validIds = new Set(PIXEL_SPRITES.map((s) => s.id));
     const a1 = pickDefaultSprite('user-123');
@@ -13,12 +13,12 @@ describe('Stardew-style Pixel Avatar', () => {
     expect(validIds.has(empty)).toBe(true);
   });
 
-  it('provides 6 distinct Stardew-style pixel archetypes', () => {
+  it('provides 6 generated sprites', () => {
     expect(PIXEL_SPRITES).toHaveLength(6);
   });
 });
 
-describe('CraftPix avatar set', () => {
+describe('generated avatar set', () => {
   it('keeps only three sprites per sex', () => {
     expect(avatarSpritesForSex('male')).toHaveLength(3);
     expect(avatarSpritesForSex('female')).toHaveLength(3);
