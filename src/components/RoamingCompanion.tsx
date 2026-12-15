@@ -79,7 +79,7 @@ export function RoamingCompanion({ step, focus, name, rate, goal, spriteId, step
   return (
     <View
       pointerEvents="box-none"
-      style={{ height: 74, justifyContent: 'center', paddingHorizontal: 20, backgroundColor: 'transparent', overflow: 'visible' }}
+      style={{ height: 74, justifyContent: 'center', paddingHorizontal: 0, backgroundColor: 'transparent', overflow: 'visible' }}
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, maxWidth: 570, width: '100%', alignSelf: 'center' }}>
         <Animated.View style={{ transform: [{ translateX: peekShift }] }}>

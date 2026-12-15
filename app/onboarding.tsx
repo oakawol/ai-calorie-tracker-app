@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Check, Flame, Heart, Sprout, TrendingUp } from 'lucide-react-native';
+import { Check, Flame, Heart, HeartPulse, Settings2, Sprout, TrendingUp, Unplug } from 'lucide-react-native';
 import type { ActivityLevel, Profile } from '../shared/types';
 import { calculateDailyTargets, calculateMinBurnToday, fiberGoalG, stepsKcal, waterGoalMl } from '../shared/nutrition';
 import { useNutrition } from '../src/store';
@@ -17,7 +17,7 @@ import { AvatarCarousel, useUserPixelSprite } from '../client/PixelAvatarPicker'
 import PixelAvatar, { avatarSpritesForSex, isAvatarSpriteId, type PixelAvatarPose, type PixelSpriteId } from '../client/PixelAvatar';
 import type { CompanionFocus } from '../shared/companion';
 import { paceNeedsAcknowledgement } from '../shared/pace';
-import { getHealthStatus, HEALTH_PROVIDER_NAME, requestHealthAccess } from '../src/services/healthKit';
+import { getHealthStatus, HEALTH_PROVIDER_NAME, openHealthConnectSettings, requestHealthAccess, setHealthEnabled } from '../src/services/healthKit';
 import { Button, Card, Field, Page, s } from '../client/ui';
 
 const TITLES = ['What brings you here?', 'Set your cozy pace.', 'Tell me about you.', 'Steps & daily rhythm.', 'Your cozy starting plan!'];
@@ -244,6 +244,19 @@ export default function OnboardingScreen() {
     }
   };
 
+  const disconnectHealth = async () => {
+    if (healthBusy) return;
+    setHealthBusy(true);
+    try {
+      const status = await setHealthEnabled(false, n.user?.id);
+      setHealthConnected(status.enabled);
+      setHealthMessage(status.message);
+      void hapticStrongSelection();
+    } catch (reason) {
+      setHealthMessage(reason instanceof Error ? reason.message : `${HEALTH_PROVIDER_NAME} could not be disconnected here.`);
+    } finally { setHealthBusy(false); }
+  };
+
   const pickActivity = (item: typeof ACTIVITIES[number]) => {
     choose(() => {
       const bmrApprox = 10 * weightKg + 6.25 * heightCm - 5 * age + (sex === 'male' ? 5 : -161);
@@ -310,21 +323,20 @@ export default function OnboardingScreen() {
         </View>
       </View>
 
-      <RoamingCompanion
-        step={step}
-        focus={companionFocus}
-        name={name}
-        rate={rate}
-        goal={goal}
-        spriteId={avatarId}
-        steps={dailySteps}
-        lastScrollActivityAt={lastScrollActivityAt}
-      />
-
       <View style={{ flex: 1, backgroundColor: 'transparent' }}>
         <Page onScrollActivity={() => { lastScrollActivityAt.current = Date.now(); }}>
           <View style={{ width: '100%', maxWidth: 570, alignSelf: 'center', gap: 18 }}>
-            <View style={{ gap: 7, backgroundColor: 'transparent', zIndex: 2, elevation: 2 }}>
+            <RoamingCompanion
+              step={step}
+              focus={companionFocus}
+              name={name}
+              rate={rate}
+              goal={goal}
+              spriteId={avatarId}
+              steps={dailySteps}
+              lastScrollActivityAt={lastScrollActivityAt}
+            />
+            <View style={{ gap: 7, backgroundColor: 'transparent' }}>
               <Text maxFontSizeMultiplier={1.25} style={[s.title, { fontSize: windowWidth < 350 ? 28 : 31, lineHeight: windowWidth < 350 ? 37 : 41, paddingTop: 2, color: colors.text, includeFontPadding: true }]}>{TITLES[step]}</Text>
               <Text maxFontSizeMultiplier={1.35} style={[s.sub, { color: colors.muted, fontSize: 14, lineHeight: 22, includeFontPadding: true }]}>{SUBTITLES[step]}</Text>
             </View>
@@ -532,12 +544,43 @@ export default function OnboardingScreen() {
                   <View style={{ marginTop: 4, paddingTop: 14, borderTopWidth: 1, borderColor: colors.line }}>
                     <StepsSlider value={dailySteps} onChange={setDailySteps} colors={colors} />
                   </View>
-                  <View style={{ gap: 9, padding: 14, borderRadius: 16, borderWidth: 1.5, borderColor: colors.line, backgroundColor: colors.cardInner }}>
-                    <Text style={[s.label, { fontSize: 14, lineHeight: 21, color: colors.text, includeFontPadding: true }]}>{HEALTH_PROVIDER_NAME} steps</Text>
-                    <Text style={[s.sub, { fontSize: 12, lineHeight: 19, color: colors.muted, includeFontPadding: true }]}>
-                      {healthMessage || `Connect ${HEALTH_PROVIDER_NAME} so your real steps can fill your day.`}
-                    </Text>
-                    {healthConnected ? <View accessibilityRole="text" accessibilityLabel={`${HEALTH_PROVIDER_NAME} connected`} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#EAF6EC', borderColor: '#2E7D32', borderWidth: 1.5, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12 }}><Text style={{ color: '#2E7D32', fontSize: 15, lineHeight: 22, fontWeight: '900', includeFontPadding: true }}>✓ Connected</Text><Text style={{ color: '#2E7D32', fontSize: 12, lineHeight: 18, fontWeight: '700', includeFontPadding: true }}>{HEALTH_PROVIDER_NAME}</Text></View> : <Button title={healthBusy ? `Opening ${HEALTH_PROVIDER_NAME}…` : `Connect ${HEALTH_PROVIDER_NAME}`} secondary disabled={healthBusy} onPress={() => { void connectHealth(); }} />}
+                  <View style={{ gap: 12, padding: 14, borderRadius: 18, borderWidth: 1.5, borderColor: healthConnected ? '#2E7D3255' : colors.line, backgroundColor: colors.cardInner }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                      <View style={{ width: 52, height: 52, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: Platform.OS === 'android' ? '#E8F5E9' : '#FFF0F3', borderWidth: 1, borderColor: Platform.OS === 'android' ? '#A5D6A7' : '#F8BBD0' }}>
+                        <HeartPulse color={Platform.OS === 'android' ? '#2E7D32' : '#E91E63'} size={30} strokeWidth={2.4} />
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} style={{ color: colors.text, fontSize: 16, lineHeight: 22, fontWeight: '900', includeFontPadding: true }}>{HEALTH_PROVIDER_NAME}</Text>
+                        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} style={{ color: colors.muted, fontSize: 12, lineHeight: 18, fontWeight: '700', includeFontPadding: true }}>{healthConnected ? 'Steps sync is on' : 'Sync your real steps'}</Text>
+                      </View>
+                      {healthConnected && (
+                        <View style={{ flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: '#EAF6EC', borderWidth: 1, borderColor: '#2E7D32' }}>
+                          <Check color="#2E7D32" size={14} strokeWidth={3.4} />
+                          <Text numberOfLines={1} style={{ color: '#2E7D32', fontSize: 12, lineHeight: 17, fontWeight: '900', includeFontPadding: true }}>Connected</Text>
+                        </View>
+                      )}
+                    </View>
+                    {!healthConnected && (
+                      <Text style={[s.sub, { color: colors.muted, fontSize: 12, lineHeight: 19, includeFontPadding: true }]}>
+                        {healthMessage || `Connect ${HEALTH_PROVIDER_NAME} so your real steps can fill your day.`}
+                      </Text>
+                    )}
+                    {healthConnected ? (
+                      <View style={{ flexDirection: 'row', gap: 8 }}>
+                        {Platform.OS === 'android' && (
+                          <Pressable accessibilityRole="button" accessibilityLabel="Manage Health Connect permissions" disabled={healthBusy} onPress={() => { void hapticStrongSelection(); void openHealthConnectSettings().catch(() => setHealthMessage('Health Connect settings could not open here.')); }} style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 12, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 10, paddingVertical: 10 }}>
+                            <Settings2 color={colors.muted} size={16} />
+                            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: colors.text, fontSize: 12.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>Manage</Text>
+                          </Pressable>
+                        )}
+                        <Pressable accessibilityRole="button" accessibilityLabel={`Disconnect ${HEALTH_PROVIDER_NAME}`} disabled={healthBusy} onPress={() => void disconnectHealth()} style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 12, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 10, paddingVertical: 10, opacity: healthBusy ? 0.55 : 1 }}>
+                          <Unplug color={colors.muted} size={16} />
+                          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: colors.text, fontSize: 12.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{healthBusy ? 'Working' : 'Disconnect'}</Text>
+                        </Pressable>
+                      </View>
+                    ) : (
+                      <Button title={healthBusy ? 'Opening' : 'Connect'} secondary disabled={healthBusy} onPress={() => { void connectHealth(); }} />
+                    )}
                   </View>
                 </>
               )}
