@@ -1,52 +1,49 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Image,
+  KeyboardAvoidingView,
   Modal,
   PanResponder,
+  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
   type GestureResponderEvent,
 } from 'react-native';
 import { CameraView, useCameraPermissions, useMicrophonePermissions, type CameraType, type FlashMode } from 'expo-camera';
-import { Camera, Grid3x3, Sparkles, SwitchCamera, Timer, Video, X, Zap, ZapOff } from 'lucide-react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { CAMERA_FILTERS, filterById } from '../shared/cameraFilters';
+import * as ImagePicker from 'expo-image-picker';
+import { VideoView, useVideoPlayer } from 'expo-video';
 import {
-  FACE_LENSES, faceLensById, normalizeFace, smoothFaces,
-  type FaceGeometry, type FaceLensSpec, type FaceLensTrack, type FaceTrackSample,
-} from '../shared/faceLenses';
-import { FaceLensOverlay, type FaceLensOverlayHandle } from './FaceLensOverlay';
-import { loadFaceLensCamera, type FaceLensCameraHandle } from './FaceLensCamera';
+  Camera,
+  Grid3x3,
+  Image as ImageIcon,
+  RotateCcw,
+  Send,
+  Sun,
+  SwitchCamera,
+  Timer,
+  X,
+  Zap,
+  ZapOff,
+} from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 
 export type ChatCameraPhotoResult = {
   uri: string;
   mimeType: string;
-  filterId: string;
-  /** 0 to 1. How strongly the filter should be baked in. */
-  intensity: number;
-  /** Face lens id, 'none' when no lens was chosen. */
-  lensId: string;
-  /** Normalized face geometry at capture time, for the server bake. */
-  lensSpec?: FaceLensSpec;
-  /** Full frame transparent PNG of the lens art, base64. Server bakes it. */
-  lensOverlayBase64?: string;
+  caption: string;
 };
 
 export type ChatCameraVideoResult = {
   uri: string;
   mimeType: string;
   durationMs: number;
-  filterId: string;
-  /** 0 to 1. How strongly the filter should be baked in on the server. */
-  intensity: number;
-  lensId: string;
-  /** Timestamped normalized face geometry. Server moves the overlay. */
-  lensTrack?: FaceLensTrack;
-  /** Full frame transparent PNG of the lens art at record start, base64. */
-  lensOverlayBase64?: string;
+  caption: string;
 };
 
 export type ChatCameraColors = {
@@ -58,6 +55,7 @@ export type ChatCameraColors = {
 
 export type ChatCameraProps = {
   visible: boolean;
+  initialCaption?: string;
   onClose: () => void;
   onPhoto: (result: ChatCameraPhotoResult) => void;
   onVideo: (result: ChatCameraVideoResult) => void;
@@ -66,11 +64,18 @@ export type ChatCameraProps = {
 
 type Mode = 'photo' | 'video';
 type TimerSeconds = 0 | 3 | 10;
+type Preview =
+  | { kind: 'photo'; uri: string; mimeType: string }
+  | { kind: 'video'; uri: string; mimeType: string; durationMs: number };
 
 const FLASH_ORDER: FlashMode[] = ['off', 'on', 'auto'];
 const TIMER_ORDER: TimerSeconds[] = [0, 3, 10];
 const MAX_VIDEO_SECONDS = 60;
-const CHIP_WIDTH = 72;
+const ZOOM_PRESETS = [
+  { label: '.5', zoom: 0 },
+  { label: '1x', zoom: 0.02 },
+  { label: '2', zoom: 0.16 },
+] as const;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -90,7 +95,7 @@ function formatClock(totalSeconds: number): string {
   return `${minutes}:${seconds.toString().padStart(2, '0')}`;
 }
 
-function TopChip({
+function TopControl({
   label,
   active,
   disabled,
@@ -109,231 +114,89 @@ function TopChip({
       accessibilityLabel={label}
       accessibilityState={{ selected: !!active, disabled: !!disabled }}
       disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.topChip,
-        active && styles.topChipActive,
-        disabled && styles.dimmed,
-        pressed && styles.pressed,
-      ]}
+      hitSlop={6}
+      onPress={() => {
+        void hapticTabSelect();
+        onPress();
+      }}
+      style={({ pressed }) => [styles.topControl, disabled && styles.dimmed, pressed && styles.pressed]}
     >
       {children}
-      <Text style={styles.topChipLabel}>{label}</Text>
     </Pressable>
   );
 }
 
-function IntensitySlider({
-  value,
-  accent,
-  textColor,
-  onChange,
-}: {
-  value: number;
-  accent: string;
-  textColor: string;
-  onChange: (next: number) => void;
-}) {
-  const widthRef = useRef(1);
-  const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
-
-  const responder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onPanResponderGrant: (event: GestureResponderEvent) => {
-          onChangeRef.current(Math.min(1, Math.max(0, event.nativeEvent.locationX / widthRef.current)));
-        },
-        onPanResponderMove: (event: GestureResponderEvent) => {
-          onChangeRef.current(Math.min(1, Math.max(0, event.nativeEvent.locationX / widthRef.current)));
-        },
-      }),
-    [],
-  );
-
-  const percent = Math.round(value * 100);
-  return (
-    <View style={styles.sliderRow}>
-      <Text style={[styles.sliderLabel, { color: textColor }]}>Intensity</Text>
-      <View
-        accessibilityRole="adjustable"
-        accessibilityLabel="Filter intensity"
-        accessibilityValue={{ min: 0, max: 100, now: percent, text: `${percent} percent` }}
-        onAccessibilityAction={(event) => {
-          if (event.nativeEvent.actionName === 'increment') onChange(Math.min(1, value + 0.05));
-          if (event.nativeEvent.actionName === 'decrement') onChange(Math.max(0, value - 0.05));
-        }}
-        onLayout={(event) => {
-          widthRef.current = Math.max(1, event.nativeEvent.layout.width);
-        }}
-        style={styles.sliderTrackTouch}
-        {...responder.panHandlers}
-      >
-        <View pointerEvents="none" style={styles.sliderTrack}>
-          <View style={[styles.sliderFill, { width: `${percent}%`, backgroundColor: accent }]} />
-        </View>
-        <View
-          pointerEvents="none"
-          style={[styles.sliderThumb, { left: `${percent}%`, backgroundColor: accent }]}
-        />
-      </View>
-      <Text style={[styles.sliderValue, { color: textColor }]}>{percent}%</Text>
-    </View>
-  );
+function CapturedVideo({ uri }: { uri: string }) {
+  const player = useVideoPlayer(uri, (instance) => {
+    instance.loop = true;
+    instance.play();
+  });
+  return <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="contain" nativeControls />;
 }
 
 /**
- * Full screen chat camera. The live preview shows the colour filter.
- * The captured file itself is untouched here. The result carries filterId
- * and intensity. The server bakes the filter into photo and video.
- * Old lens fields stay in result types only for queued old messages.
+ * Chat camera with the familiar phone camera layout.
+ * Captured media stays untouched until the user confirms it in preview.
  */
-export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatCameraProps) {
+export function ChatCamera({ visible, initialCaption = '', onClose, onPhoto, onVideo, colors }: ChatCameraProps) {
   const insets = useSafeAreaInsets();
-  const accent = colors?.accent ?? '#F5B841';
-  const onAccent = colors?.onAccent ?? '#15100F';
-  const surface = colors?.surface ?? '#171310';
-  const textColor = colors?.text ?? '#FFF7EA';
+  void colors;
 
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [micPermission, requestMicPermission] = useMicrophonePermissions();
 
   const cameraRef = useRef<CameraView>(null);
-  const stripRef = useRef<ScrollView>(null);
   const countdownCancelRef = useRef(false);
   const recordingRef = useRef(false);
   const recordStartRef = useRef(0);
   const pendingCloseRef = useRef(false);
   const suppressVideoRef = useRef(false);
+  const pinchStartDistanceRef = useRef<number | null>(null);
+  const pinchStartZoomRef = useRef(0);
+  const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const shutterFlash = useRef(new Animated.Value(0)).current;
+  const shutterScale = useRef(new Animated.Value(1)).current;
+  const focusScale = useRef(new Animated.Value(1.35)).current;
 
   const [facing, setFacing] = useState<CameraType>('back');
   const [flash, setFlash] = useState<FlashMode>('off');
+  const [hdr, setHdr] = useState(true);
   const [grid, setGrid] = useState(false);
   const [timerSeconds, setTimerSeconds] = useState<TimerSeconds>(0);
   const [mode, setMode] = useState<Mode>('photo');
-  const [filterIndex, setFilterIndex] = useState(0);
-  const [lensIndex, setLensIndex] = useState(0);
-  const [faces, setFaces] = useState<FaceGeometry[]>([]);
-  const [previewSize, setPreviewSize] = useState<{ width: number; height: number } | null>(null);
-  const [intensity, setIntensity] = useState(0.8);
+  const [zoom, setZoom] = useState(0.02);
+  const [availableLenses, setAvailableLenses] = useState<string[]>([]);
+  const [selectedLens, setSelectedLens] = useState<string | undefined>(undefined);
   const [cameraReady, setCameraReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [caption, setCaption] = useState(initialCaption);
+  const [lastCaptureUri, setLastCaptureUri] = useState<string | null>(null);
+  const [focusPoint, setFocusPoint] = useState<{ x: number; y: number } | null>(null);
+  const [exposure, setExposure] = useState(0);
+  const [autofocus, setAutofocus] = useState<'off' | 'on'>('off');
 
-  const filter = CAMERA_FILTERS[filterIndex] ?? filterById('original');
-  const lens = faceLensById('none');
-  const LensCamera = null;
-  const lensTracking = false;
-  const useLensCamera = false;
-
-  const filterRef = useRef(filter);
-  const intensityRef = useRef(intensity);
-  const lensRef = useRef(lens);
-  const facesRef = useRef<FaceGeometry[]>([]);
-  const facesAtRef = useRef(0);
-  const previewSizeRef = useRef(previewSize);
-  const overlayRef = useRef<FaceLensOverlayHandle | null>(null);
-  const lensCameraHandleRef = useRef<FaceLensCameraHandle | null>(null);
-  const trackSamplesRef = useRef<FaceTrackSample[]>([]);
-  const trackTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const videoFinishRef = useRef<((filePath: string) => void) | null>(null);
-  const useLensCameraRef = useRef(false);
-  useEffect(() => {
-    filterRef.current = filter;
-    intensityRef.current = intensity;
-    lensRef.current = lens;
-    previewSizeRef.current = previewSize;
-    useLensCameraRef.current = useLensCamera;
-  }, [filter, intensity, lens, previewSize, useLensCamera]);
-
-  const handleFaces = useCallback((next: FaceGeometry[]) => {
-    facesAtRef.current = Date.now();
-    const smoothed = smoothFaces(facesRef.current, next);
-    facesRef.current = smoothed;
-    setFaces(smoothed);
-    setCameraReady(true);
-  }, []);
-
-  const pickLens = useCallback((index: number) => {
-    const next = FACE_LENSES[index] ?? faceLensById('none');
-    setLensIndex(index);
-    setFaces([]);
-    facesRef.current = [];
-    if (next.kind === 'face' && next.id !== 'none') {
-      // Selfie lenses make sense on the front camera.
-      setFacing((current) => (current === 'back' ? 'front' : current));
-      setCameraReady(false);
-    }
-  }, []);
-
-  /** Normalized spec for the current faces, or undefined without a face. */
-  const currentLensSpec = useCallback((): FaceLensSpec | undefined => {
-    const size = previewSizeRef.current;
-    const chosen = lensRef.current;
-    if (chosen.id === 'none' || !size) return undefined;
-    const fresh = Date.now() - facesAtRef.current < 1500 ? facesRef.current : [];
-    if (chosen.kind === 'face' && fresh.length === 0) return undefined;
-    return {
-      lensId: chosen.id,
-      mirrored: facing === 'front',
-      faces: fresh.map((face) => normalizeFace(face, size.width, size.height)),
-    };
-  }, [facing]);
-
-  /** Render the on-screen lens art to a PNG the server can composite. */
-  const captureOverlayPng = useCallback((): Promise<string | undefined> => {
-    if (lensRef.current.id === 'none' || !overlayRef.current) return Promise.resolve(undefined);
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => resolve(undefined), 900);
-      try {
-        overlayRef.current?.toDataURL((base64) => {
-          clearTimeout(timer);
-          resolve(base64 && base64.length > 100 ? base64 : undefined);
-        });
-      } catch {
-        clearTimeout(timer);
-        resolve(undefined);
-      }
-    });
-  }, []);
-
-  const stepFilter = useCallback((step: number) => {
-    setFilterIndex((current) => (current + step + CAMERA_FILTERS.length) % CAMERA_FILTERS.length);
-  }, []);
-
-  const swipeResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => false,
-        onMoveShouldSetPanResponder: (_event, gesture) =>
-          Math.abs(gesture.dx) > 24 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.5,
-        onPanResponderRelease: (_event, gesture) => {
-          if (gesture.dx <= -40) stepFilter(1);
-          else if (gesture.dx >= 40) stepFilter(-1);
-        },
-      }),
-    [stepFilter],
-  );
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
 
   useEffect(() => {
     if (!visible) return;
-    try {
-      stripRef.current?.scrollTo({ x: Math.max(0, filterIndex * CHIP_WIDTH - CHIP_WIDTH), animated: true });
-    } catch {
-      // The strip is decoration. Never let it break the camera.
-    }
-  }, [filterIndex, visible]);
+    setCaption(initialCaption);
+    setPreview(null);
+    setMessage(null);
+    setFocusPoint(null);
+    setExposure(0);
+  }, [initialCaption, visible]);
 
   useEffect(() => {
     if (!recording) return;
     const id = setInterval(() => {
       setRecordSeconds(Math.floor((Date.now() - recordStartRef.current) / 1000));
-    }, 250);
+    }, 200);
     return () => clearInterval(id);
   }, [recording]);
 
@@ -342,16 +205,20 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
     countdownCancelRef.current = true;
     setCountdown(null);
     setCameraReady(false);
+    setPreview(null);
     if (recordingRef.current) {
       suppressVideoRef.current = true;
       try {
-        if (useLensCameraRef.current) void lensCameraHandleRef.current?.stopVideo();
-        else cameraRef.current?.stopRecording();
+        cameraRef.current?.stopRecording();
       } catch {
-        // Already stopping or unmounted. Nothing to recover.
+        // Already stopping or unmounted.
       }
     }
   }, [visible]);
+
+  useEffect(() => () => {
+    if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+  }, []);
 
   const safeClose = useCallback(() => {
     try {
@@ -362,13 +229,14 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
   }, [onClose]);
 
   const handleClose = useCallback(() => {
+    void hapticButtonPress();
     countdownCancelRef.current = true;
     setCountdown(null);
     if (recordingRef.current) {
       pendingCloseRef.current = true;
+      suppressVideoRef.current = true;
       try {
-        if (useLensCameraRef.current) void lensCameraHandleRef.current?.stopVideo();
-        else cameraRef.current?.stopRecording();
+        cameraRef.current?.stopRecording();
       } catch {
         pendingCloseRef.current = false;
         safeClose();
@@ -381,15 +249,105 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
   const askCameraPermission = useCallback(async () => {
     try {
       const result = await requestCameraPermission();
-      if (!result.granted) {
-        setMessage('Camera abhi band hai. Permission milegi to photo mast banegi.');
-      } else {
-        setMessage(null);
-      }
+      setMessage(result.granted ? null : 'Camera permission milegi to photo aur video banega.');
     } catch {
       setMessage('Permission wala button atak gaya. Ek baar phir try karo.');
     }
   }, [requestCameraPermission]);
+
+  const pulseShutter = useCallback(() => {
+    shutterFlash.setValue(0.82);
+    Animated.timing(shutterFlash, { toValue: 0, duration: 180, useNativeDriver: true }).start();
+    Animated.sequence([
+      Animated.timing(shutterScale, { toValue: 0.9, duration: 70, useNativeDriver: true }),
+      Animated.spring(shutterScale, { toValue: 1, speed: 24, bounciness: 5, useNativeDriver: true }),
+    ]).start();
+  }, [shutterFlash, shutterScale]);
+
+  const showFocus = useCallback((x: number, y: number) => {
+    setFocusPoint({ x, y });
+    setExposure(0);
+    setAutofocus('on');
+    focusScale.setValue(1.35);
+    Animated.spring(focusScale, { toValue: 1, speed: 18, bounciness: 4, useNativeDriver: true }).start();
+    void hapticTabSelect();
+    if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+    focusTimerRef.current = setTimeout(() => {
+      setFocusPoint(null);
+      setAutofocus('off');
+    }, 2600);
+  }, [focusScale]);
+
+  const chooseMode = useCallback((next: Mode) => {
+    if (recordingRef.current || mode === next) return;
+    void hapticTabSelect();
+    setMode(next);
+    setCameraReady(false);
+  }, [mode]);
+
+  const viewfinderResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: (_event, gesture) =>
+          Math.abs(gesture.dx) > 8 || Math.abs(gesture.dy) > 8,
+        onPanResponderGrant: (event: GestureResponderEvent) => {
+          const touches = event.nativeEvent.touches;
+          if (touches.length === 2) {
+            const first = touches[0];
+            const second = touches[1];
+            if (first && second) {
+              pinchStartDistanceRef.current = Math.hypot(first.pageX - second.pageX, first.pageY - second.pageY);
+              pinchStartZoomRef.current = zoomRef.current;
+            }
+          }
+        },
+        onPanResponderMove: (event: GestureResponderEvent) => {
+          const touches = event.nativeEvent.touches;
+          if (touches.length !== 2 || !pinchStartDistanceRef.current) return;
+          const first = touches[0];
+          const second = touches[1];
+          if (!first || !second) return;
+          const distance = Math.hypot(first.pageX - second.pageX, first.pageY - second.pageY);
+          const next = pinchStartZoomRef.current + (distance / pinchStartDistanceRef.current - 1) * 0.28;
+          setZoom(Math.min(0.72, Math.max(0, next)));
+          setSelectedLens(undefined);
+        },
+        onPanResponderRelease: (event: GestureResponderEvent, gesture) => {
+          const wasPinching = pinchStartDistanceRef.current !== null;
+          pinchStartDistanceRef.current = null;
+          if (wasPinching) return;
+          if (Math.abs(gesture.dx) > 72 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.4) {
+            chooseMode(gesture.dx < 0 ? 'video' : 'photo');
+            return;
+          }
+          if (Math.abs(gesture.dx) < 10 && Math.abs(gesture.dy) < 10) {
+            showFocus(event.nativeEvent.locationX, event.nativeEvent.locationY);
+          }
+        },
+        onPanResponderTerminate: () => {
+          pinchStartDistanceRef.current = null;
+        },
+      }),
+    [chooseMode, showFocus],
+  );
+
+  const exposureResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderMove: (_event, gesture) => {
+          setExposure(Math.min(1, Math.max(-1, -gesture.dy / 110)));
+          if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+          focusTimerRef.current = setTimeout(() => {
+            setFocusPoint(null);
+            setAutofocus('off');
+          }, 2600);
+        },
+      }),
+    [],
+  );
 
   const capturePhoto = useCallback(async () => {
     if (countdown !== null) {
@@ -397,7 +355,7 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
       setCountdown(null);
       return;
     }
-    if (busy || recordingRef.current) return;
+    if (busy || recordingRef.current || preview) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -406,168 +364,88 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
         for (let left = timerSeconds; left > 0; left -= 1) {
           if (countdownCancelRef.current) return;
           setCountdown(left);
+          void hapticTabSelect();
           await sleep(1000);
         }
         setCountdown(null);
         if (countdownCancelRef.current) return;
       }
-      const lensSpec = currentLensSpec();
-      const lensOverlayBase64 = lensSpec ? await captureOverlayPng() : undefined;
-      let uri: string;
-      let mimeType = 'image/jpeg';
-      if (useLensCameraRef.current && lensCameraHandleRef.current) {
-        const file = await lensCameraHandleRef.current.takePhoto(flash === 'screen' ? 'off' : flash);
-        uri = file.filePath.startsWith('file://') ? file.filePath : `file://${file.filePath}`;
-      } else {
-        if (!cameraRef.current) {
-          setMessage('Camera abhi taiyaar nahi hai. Ek pal ruko, phir try karo.');
-          return;
-        }
-        const photo = await cameraRef.current.takePictureAsync({ quality: 1 });
-        if (!photo?.uri) {
-          setMessage('Arre, photo nahi bana. Ek baar phir shutter dabao.');
-          return;
-        }
-        uri = photo.uri;
-        mimeType = photo.format === 'png' ? 'image/png' : 'image/jpeg';
+      if (!cameraRef.current) {
+        setMessage('Camera abhi taiyaar nahi hai. Ek pal ruko.');
+        return;
       }
-      try {
-        onPhoto({
-          uri,
-          mimeType,
-          filterId: filterRef.current.id,
-          intensity: intensityRef.current,
-          lensId: lensRef.current.id,
-          lensSpec,
-          lensOverlayBase64,
-        });
-      } catch {
-        setMessage('Photo ban gaya, par bhejne me atak gaya. Phir try karo.');
+      pulseShutter();
+      void hapticStrongSelection();
+      const photo = await cameraRef.current.takePictureAsync({ quality: 1 });
+      if (!photo?.uri) {
+        setMessage('Photo nahi bana. Ek baar phir shutter dabao.');
+        return;
       }
+      setLastCaptureUri(photo.uri);
+      setPreview({
+        kind: 'photo',
+        uri: photo.uri,
+        mimeType: photo.format === 'png' ? 'image/png' : 'image/jpeg',
+      });
     } catch {
-      setMessage('Arre, photo nahi bana. Ek baar phir shutter dabao.');
+      setMessage('Photo nahi bana. Ek baar phir shutter dabao.');
     } finally {
       setCountdown(null);
       setBusy(false);
     }
-  }, [busy, captureOverlayPng, countdown, currentLensSpec, flash, onPhoto, timerSeconds]);
+  }, [busy, countdown, preview, pulseShutter, timerSeconds]);
 
   const stopVideo = useCallback(() => {
+    void hapticStrongSelection();
     try {
-      if (useLensCameraRef.current && lensCameraHandleRef.current) {
-        void lensCameraHandleRef.current.stopVideo();
-      } else {
-        cameraRef.current?.stopRecording();
-      }
+      cameraRef.current?.stopRecording();
     } catch {
       setMessage('Video rukne me atak gaya. Ek baar phir dabao.');
     }
   }, []);
 
   const startVideo = useCallback(async () => {
-    if (busy || recordingRef.current) return;
+    if (busy || recordingRef.current || preview) return;
     setBusy(true);
     setMessage(null);
     try {
-      if (!micPermission?.granted) {
+      let micGranted = !!micPermission?.granted;
+      if (!micGranted) {
         try {
           const result = await requestMicPermission();
-          if (result.granted) {
-            // Let the mute prop flip before recording starts.
-            await sleep(80);
-          } else {
-            setMessage('Mic off hai, video bina awaaz banega.');
-          }
+          micGranted = result.granted;
+          if (micGranted) await sleep(80);
+          else setMessage('Mic off hai, video bina awaaz banega.');
         } catch {
           setMessage('Mic off hai, video bina awaaz banega.');
         }
       }
-      const startedFilter = filterRef.current;
-      const startedIntensity = intensityRef.current;
-      const startedLens = lensRef.current;
-      const startSpec = currentLensSpec();
-      let lensOverlayBase64 = startSpec ? await captureOverlayPng() : undefined;
+      if (!cameraRef.current) {
+        setMessage('Camera abhi taiyaar nahi hai. Ek pal ruko.');
+        return;
+      }
       suppressVideoRef.current = false;
       recordingRef.current = true;
       recordStartRef.current = Date.now();
       setRecordSeconds(0);
       setRecording(true);
-      // Sample face geometry while recording so the server can move the
-      // lens overlay with the face instead of freezing it in place.
-      trackSamplesRef.current = [];
-      if (startedLens.kind === 'face' && startedLens.id !== 'none') {
-        const sample = () => {
-          const size = previewSizeRef.current;
-          if (!size || trackSamplesRef.current.length >= 600) return;
-          const fresh = Date.now() - facesAtRef.current < 700 ? facesRef.current : [];
-          // Face arrived after record start. Grab the overlay art now so
-          // the bake still has something to composite.
-          if (!lensOverlayBase64 && fresh.length > 0) {
-            void captureOverlayPng().then((png) => { lensOverlayBase64 = png; });
-          }
-          trackSamplesRef.current.push({
-            tMs: Date.now() - recordStartRef.current,
-            faces: fresh.map((face) => normalizeFace(face, size.width, size.height)),
-          });
-        };
-        sample();
-        trackTimerRef.current = setInterval(sample, 200);
-      }
-      let videoUri: string | undefined;
-      try {
-        if (useLensCameraRef.current && lensCameraHandleRef.current) {
-          videoUri = await new Promise<string>((resolve, reject) => {
-            videoFinishRef.current = resolve;
-            lensCameraHandleRef.current
-              ?.startVideo(MAX_VIDEO_SECONDS, !!micPermission?.granted)
-              .catch(reject);
-          });
-          if (!videoUri.startsWith('file://')) videoUri = `file://${videoUri}`;
-        } else {
-          if (!cameraRef.current) {
-            setMessage('Camera abhi taiyaar nahi hai. Ek pal ruko, phir try karo.');
-            return;
-          }
-          const video = await cameraRef.current.recordAsync({ maxDuration: MAX_VIDEO_SECONDS });
-          videoUri = video?.uri;
-        }
-      } finally {
-        if (trackTimerRef.current) {
-          clearInterval(trackTimerRef.current);
-          trackTimerRef.current = null;
-        }
-        videoFinishRef.current = null;
-      }
+      void hapticStrongSelection();
+      const video = await cameraRef.current.recordAsync({ maxDuration: MAX_VIDEO_SECONDS });
       const durationMs = Math.max(0, Date.now() - recordStartRef.current);
       if (suppressVideoRef.current) return;
-      if (!videoUri) {
-        setMessage('Arre, video nahi bana. Ek baar phir record karo.');
+      if (!video?.uri) {
+        setMessage('Video nahi bana. Ek baar phir record karo.');
         return;
       }
-      const lensTrack: FaceLensTrack | undefined =
-        startedLens.id !== 'none' && trackSamplesRef.current.length > 0
-          ? { lensId: startedLens.id, mirrored: facing === 'front', samples: trackSamplesRef.current }
-          : startSpec
-            ? { lensId: startedLens.id, mirrored: startSpec.mirrored, samples: [{ tMs: 0, faces: startSpec.faces }] }
-            : undefined;
-      try {
-        onVideo({
-          uri: videoUri,
-          mimeType: videoMimeType(videoUri),
-          durationMs,
-          filterId: startedFilter.id,
-          intensity: startedIntensity,
-          lensId: startedLens.id,
-          lensTrack,
-          lensOverlayBase64,
-        });
-      } catch {
-        setMessage('Video ban gaya, par bhejne me atak gaya. Phir try karo.');
-      }
+      setLastCaptureUri(video.uri);
+      setPreview({
+        kind: 'video',
+        uri: video.uri,
+        mimeType: videoMimeType(video.uri),
+        durationMs,
+      });
     } catch {
-      if (!suppressVideoRef.current) {
-        setMessage('Arre, video nahi bana. Ek baar phir record karo.');
-      }
+      if (!suppressVideoRef.current) setMessage('Video nahi bana. Ek baar phir record karo.');
     } finally {
       recordingRef.current = false;
       setRecording(false);
@@ -577,16 +455,12 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
         safeClose();
       }
     }
-  }, [busy, captureOverlayPng, currentLensSpec, facing, micPermission?.granted, onVideo, requestMicPermission, safeClose]);
+  }, [busy, micPermission?.granted, preview, requestMicPermission, safeClose]);
 
   const onShutter = useCallback(() => {
-    if (mode === 'photo') {
-      void capturePhoto();
-    } else if (recordingRef.current) {
-      stopVideo();
-    } else {
-      void startVideo();
-    }
+    if (mode === 'photo') void capturePhoto();
+    else if (recordingRef.current) stopVideo();
+    else void startVideo();
   }, [capturePhoto, mode, startVideo, stopVideo]);
 
   const cycleFlash = useCallback(() => {
@@ -599,54 +473,113 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
 
   const flipCamera = useCallback(() => {
     if (recordingRef.current) return;
+    void hapticTabSelect();
     setCameraReady(false);
+    setSelectedLens(undefined);
     setFacing((current) => (current === 'back' ? 'front' : 'back'));
   }, []);
 
-  const brightnessOverlay =
-    filter.brightness > 1
-      ? { backgroundColor: '#FFFFFF', opacity: (filter.brightness - 1) * 0.35 * intensity }
-      : filter.brightness < 1
-        ? { backgroundColor: '#000000', opacity: (1 - filter.brightness) * 0.5 * intensity }
-        : null;
+  const chooseZoom = useCallback((label: string, nextZoom: number) => {
+    void hapticTabSelect();
+    if (label === '.5' && facing === 'back' && availableLenses.includes('builtInUltraWideCamera')) {
+      setSelectedLens('builtInUltraWideCamera');
+      setZoom(0);
+      return;
+    }
+    setSelectedLens(undefined);
+    setZoom(nextZoom);
+  }, [availableLenses, facing]);
 
-  const flashLabel = flash === 'on' ? 'Flash On' : flash === 'auto' ? 'Flash Auto' : 'Flash Off';
-  const timerLabel = timerSeconds === 0 ? 'Timer Off' : `Timer ${timerSeconds}s`;
+  const openGallery = useCallback(async () => {
+    if (recordingRef.current || busy) return;
+    void hapticButtonPress();
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        setMessage('Gallery permission milegi to photo ya video chun sakoge.');
+        return;
+      }
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images', 'videos'],
+        quality: 1,
+        preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
+      });
+      const asset = picked.assets?.[0];
+      if (picked.canceled || !asset) return;
+      setLastCaptureUri(asset.uri);
+      if (asset.type === 'video') {
+        setPreview({
+          kind: 'video',
+          uri: asset.uri,
+          mimeType: asset.mimeType ?? videoMimeType(asset.uri),
+          durationMs: asset.duration ?? 0,
+        });
+      } else {
+        setPreview({
+          kind: 'photo',
+          uri: asset.uri,
+          mimeType: asset.mimeType ?? 'image/jpeg',
+        });
+      }
+    } catch {
+      setMessage('Gallery khulne me atak gaya. Ek baar phir try karo.');
+    }
+  }, [busy]);
+
+  const sendPreview = useCallback(() => {
+    if (!preview) return;
+    void hapticStrongSelection();
+    try {
+      if (preview.kind === 'photo') {
+        onPhoto({ uri: preview.uri, mimeType: preview.mimeType, caption: caption.trim() });
+      } else {
+        onVideo({
+          uri: preview.uri,
+          mimeType: preview.mimeType,
+          durationMs: preview.durationMs,
+          caption: caption.trim(),
+        });
+      }
+    } catch {
+      setMessage('Media bhejne me atak gaya. Ek baar phir try karo.');
+    }
+  }, [caption, onPhoto, onVideo, preview]);
+
+  const flashLabel = flash === 'on' ? 'Flash on' : flash === 'auto' ? 'Flash auto' : 'Flash off';
+  const timerLabel = timerSeconds === 0 ? 'Timer off' : `Timer ${timerSeconds} seconds`;
+  const exposureOverlay = exposure === 0
+    ? null
+    : {
+        backgroundColor: exposure > 0 ? '#FFFFFF' : '#000000',
+        opacity: Math.abs(exposure) * 0.16,
+      };
 
   return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      presentationStyle="fullScreen"
-      onRequestClose={handleClose}
-    >
-      <View style={[styles.root, { backgroundColor: '#000000' }]}>
+    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={handleClose}>
+      <View style={styles.root}>
         {!cameraPermission ? (
           <View style={[styles.centerCard, { paddingTop: insets.top + 24 }]}>
-            <ActivityIndicator color={accent} />
-            <Text style={styles.centerTitle}>Camera khul raha hai</Text>
-            <Text style={styles.centerSub}>Bas ek pal.</Text>
+            <ActivityIndicator color="#FFFFFF" />
+            <Text style={styles.centerTitle}>Camera</Text>
           </View>
         ) : !cameraPermission.granted ? (
           <View style={[styles.centerCard, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 }]}>
-            <View style={[styles.permissionIcon, { backgroundColor: accent }]}>
-              <Camera size={34} color={onAccent} />
+            <View style={styles.permissionIcon}>
+              <Camera size={34} color="#000000" />
             </View>
             <Text style={styles.centerTitle}>Camera permission chahiye</Text>
-            <Text style={styles.centerSub}>
-              Photo aur video ke liye camera on karna padega. Jo bhejoge wahi jayega, kuch chupke se nahi.
-            </Text>
+            <Text style={styles.centerSub}>Photo aur video ke liye camera on karna padega.</Text>
             {cameraPermission.canAskAgain ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Camera permission do"
                 onPress={() => void askCameraPermission()}
-                style={({ pressed }) => [styles.permissionButton, { backgroundColor: accent }, pressed && styles.pressed]}
+                style={({ pressed }) => [styles.permissionButton, pressed && styles.pressed]}
               >
-                <Text style={[styles.permissionButtonText, { color: onAccent }]}>Permission do</Text>
+                <Text style={styles.permissionButtonText}>Permission do</Text>
               </Pressable>
             ) : (
-              <Text style={styles.centerSub}>Settings se camera on karo, phir wapas aao. Hum yahin milenge.</Text>
+              <Text style={styles.centerSub}>Settings se camera on karo, phir wapas aao.</Text>
             )}
             {message ? <Text style={styles.centerMessage}>{message}</Text> : null}
             <Pressable
@@ -658,40 +591,89 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
               <Text style={styles.closeText}>Band karo</Text>
             </Pressable>
           </View>
+        ) : preview ? (
+          <KeyboardAvoidingView
+            style={styles.root}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          >
+            <View style={styles.previewMedia}>
+              {preview.kind === 'photo' ? (
+                <Image source={{ uri: preview.uri }} style={StyleSheet.absoluteFill} resizeMode="contain" />
+              ) : (
+                <CapturedVideo uri={preview.uri} />
+              )}
+              <View style={[styles.previewTop, { paddingTop: insets.top + 10 }]}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Retake"
+                  onPress={() => {
+                    void hapticButtonPress();
+                    setPreview(null);
+                    setCameraReady(false);
+                  }}
+                  style={({ pressed }) => [styles.retakeButton, pressed && styles.pressed]}
+                >
+                  <RotateCcw size={18} color="#FFFFFF" />
+                  <Text style={styles.retakeText}>Retake</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Camera band karo"
+                  onPress={handleClose}
+                  style={({ pressed }) => [styles.topControl, pressed && styles.pressed]}
+                >
+                  <X size={21} color="#FFFFFF" />
+                </Pressable>
+              </View>
+            </View>
+            <View style={[styles.captionBar, { paddingBottom: insets.bottom + 14 }]}>
+              {message ? <Text style={styles.previewMessage}>{message}</Text> : null}
+              <View style={styles.captionRow}>
+                <TextInput
+                  accessibilityLabel="Caption"
+                  value={caption}
+                  onChangeText={setCaption}
+                  placeholder="Caption likho"
+                  placeholderTextColor="rgba(255,255,255,0.55)"
+                  selectionColor="#FFD60A"
+                  multiline
+                  maxLength={2000}
+                  style={styles.captionInput}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Send media"
+                  onPress={sendPreview}
+                  style={({ pressed }) => [styles.sendButton, pressed && styles.pressed]}
+                >
+                  <Send size={21} color="#FFFFFF" />
+                </Pressable>
+              </View>
+            </View>
+          </KeyboardAvoidingView>
         ) : (
           <>
-            <View
-              style={styles.preview}
-              onLayout={(event) => {
-                const { width, height } = event.nativeEvent.layout;
-                setPreviewSize((current) =>
-                  current && Math.abs(current.width - width) < 1 && Math.abs(current.height - height) < 1
-                    ? current
-                    : { width, height },
-                );
-              }}
-              {...swipeResponder.panHandlers}
-            >
+            <View style={styles.viewfinder}>
               <CameraView
                 ref={cameraRef}
                 style={StyleSheet.absoluteFill}
                 facing={facing}
                 flash={flash}
+                autofocus={autofocus}
+                zoom={zoom}
+                selectedLens={selectedLens}
                 mode={mode === 'video' ? 'video' : 'picture'}
                 mute={!micPermission?.granted}
                 enableTorch={mode === 'video' && flash === 'on'}
+                videoQuality="1080p"
+                videoStabilizationMode="auto"
+                onAvailableLensesChanged={(event) => setAvailableLenses(event.lenses)}
                 onCameraReady={() => setCameraReady(true)}
                 onMountError={() => setMessage('Camera khulne me atak gaya. Band karke phir kholo.')}
               />
-              <View
-                pointerEvents="none"
-                style={[
-                  StyleSheet.absoluteFill,
-                  { backgroundColor: filter.tint, opacity: filter.tintOpacity * intensity },
-                ]}
-              />
-              {brightnessOverlay ? (
-                <View pointerEvents="none" style={[StyleSheet.absoluteFill, brightnessOverlay]} />
+              <View style={StyleSheet.absoluteFill} {...viewfinderResponder.panHandlers} />
+              {exposureOverlay ? (
+                <View pointerEvents="none" style={[StyleSheet.absoluteFill, exposureOverlay]} />
               ) : null}
               {grid ? (
                 <View pointerEvents="none" style={StyleSheet.absoluteFill}>
@@ -701,31 +683,32 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
                   <View style={[styles.gridLineH, { top: '66.66%' }]} />
                 </View>
               ) : null}
+              <Animated.View pointerEvents="none" style={[styles.shutterFlash, { opacity: shutterFlash }]} />
 
               <View style={[styles.topBar, { paddingTop: insets.top + 10 }]}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Camera band karo"
-                  onPress={handleClose}
-                  style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
-                >
-                  <X size={22} color="#FFFFFF" />
-                </Pressable>
-                <View style={styles.topChips}>
-                  <TopChip label={flashLabel} active={flash !== 'off'} onPress={cycleFlash}>
-                    {flash === 'off' ? <ZapOff size={17} color="#FFFFFF" /> : <Zap size={17} color="#FFFFFF" />}
-                  </TopChip>
-                  <TopChip label="Grid" active={grid} onPress={() => setGrid((current) => !current)}>
-                    <Grid3x3 size={17} color="#FFFFFF" />
-                  </TopChip>
-                  <TopChip label={timerLabel} active={timerSeconds !== 0} disabled={mode === 'video'} onPress={cycleTimer}>
-                    <Timer size={17} color="#FFFFFF" />
-                  </TopChip>
+                <TopControl label="Camera band karo" onPress={handleClose}>
+                  <X size={20} color="#FFFFFF" />
+                </TopControl>
+                <View style={styles.topControls}>
+                  <TopControl label={flashLabel} active={flash !== 'off'} onPress={cycleFlash}>
+                    {flash === 'off' ? <ZapOff size={19} color="#FFFFFF" /> : <Zap size={19} color="#FFD60A" />}
+                    {flash === 'auto' ? <Text style={styles.topTinyLabel}>A</Text> : null}
+                  </TopControl>
+                  <TopControl label={hdr ? 'HDR on' : 'HDR off'} active={hdr} onPress={() => setHdr((current) => !current)}>
+                    <Text style={[styles.hdrText, hdr && styles.hdrTextActive]}>HDR</Text>
+                  </TopControl>
+                  <TopControl label={timerLabel} active={timerSeconds !== 0} disabled={mode === 'video'} onPress={cycleTimer}>
+                    <Timer size={19} color={timerSeconds ? '#FFD60A' : '#FFFFFF'} />
+                    {timerSeconds ? <Text style={styles.topTinyLabel}>{timerSeconds}</Text> : null}
+                  </TopControl>
+                  <TopControl label="Grid" active={grid} onPress={() => setGrid((current) => !current)}>
+                    <Grid3x3 size={19} color={grid ? '#FFD60A' : '#FFFFFF'} />
+                  </TopControl>
                 </View>
               </View>
 
               {recording ? (
-                <View pointerEvents="none" style={[styles.recordBadgeWrap, { top: insets.top + 64 }]}>
+                <View pointerEvents="none" style={[styles.recordBadgeWrap, { top: insets.top + 62 }]}>
                   <View style={styles.recordBadge}>
                     <View style={[styles.recordDot, { opacity: recordSeconds % 2 === 0 ? 1 : 0.35 }]} />
                     <Text style={styles.recordText}>{formatClock(recordSeconds)}</Text>
@@ -739,18 +722,35 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
                 </View>
               ) : null}
 
-              <View pointerEvents="none" style={styles.filterBadge}>
-                <Sparkles size={14} color={accent} />
-                <Text style={styles.filterBadgeText}>
-                  {filter.label} · {Math.round(intensity * 100)}%
-                </Text>
-              </View>
-              <Text pointerEvents="none" style={styles.swipeHint}>
-                Swipe karke filter badlo
-              </Text>
+              {focusPoint ? (
+                <Animated.View
+                  pointerEvents="box-none"
+                  style={[
+                    styles.focusWrap,
+                    {
+                      left: focusPoint.x - 42,
+                      top: focusPoint.y - 42,
+                      transform: [{ scale: focusScale }],
+                    },
+                  ]}
+                >
+                  <View pointerEvents="none" style={styles.focusSquare} />
+                  <View style={styles.exposureControl} {...exposureResponder.panHandlers}>
+                    <Sun size={15} color="#FFD60A" />
+                    <View pointerEvents="none" style={styles.exposureTrack}>
+                      <View
+                        style={[
+                          styles.exposureThumb,
+                          { bottom: `${((exposure + 1) / 2) * 100}%` },
+                        ]}
+                      />
+                    </View>
+                  </View>
+                </Animated.View>
+              ) : null}
             </View>
 
-            <View style={[styles.panel, { backgroundColor: surface, paddingBottom: insets.bottom + 14 }]}>
+            <View style={[styles.bottomPanel, { paddingBottom: insets.bottom + 16 }]}>
               {message ? (
                 <Pressable
                   accessibilityRole="button"
@@ -758,13 +758,37 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
                   onPress={() => setMessage(null)}
                   style={styles.messageBar}
                 >
-                  <Text style={[styles.messageText, { color: textColor }]}>{message}</Text>
-                  <X size={15} color={textColor} />
+                  <Text style={styles.messageText}>{message}</Text>
+                  <X size={15} color="#FFFFFF" />
                 </Pressable>
               ) : null}
 
+              <View style={styles.zoomRow}>
+                {ZOOM_PRESETS.map((preset) => {
+                  const selected = preset.label === '.5'
+                    ? selectedLens === 'builtInUltraWideCamera'
+                    : !selectedLens && Math.abs(zoom - preset.zoom) < 0.035;
+                  return (
+                    <Pressable
+                      key={preset.label}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Zoom ${preset.label}`}
+                      accessibilityState={{ selected }}
+                      onPress={() => chooseZoom(preset.label, preset.zoom)}
+                      style={({ pressed }) => [
+                        styles.zoomButton,
+                        selected && styles.zoomButtonSelected,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <Text style={[styles.zoomText, selected && styles.zoomTextSelected]}>{preset.label}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
               <View style={styles.modeRow}>
-                {(['photo', 'video'] as Mode[]).map((item) => {
+                {(['video', 'photo'] as Mode[]).map((item) => {
                   const selected = mode === item;
                   return (
                     <Pressable
@@ -773,123 +797,71 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
                       accessibilityLabel={item === 'photo' ? 'Photo mode' : 'Video mode'}
                       accessibilityState={{ selected, disabled: recording }}
                       disabled={recording}
-                      onPress={() => setMode(item)}
-                      style={({ pressed }) => [
-                        styles.modeButton,
-                        selected && { backgroundColor: accent },
-                        recording && styles.dimmed,
-                        pressed && styles.pressed,
-                      ]}
+                      hitSlop={8}
+                      onPress={() => chooseMode(item)}
+                      style={({ pressed }) => [styles.modeButton, recording && styles.dimmed, pressed && styles.pressed]}
                     >
-                      {item === 'photo' ? (
-                        <Camera size={16} color={selected ? onAccent : textColor} />
-                      ) : (
-                        <Video size={16} color={selected ? onAccent : textColor} />
-                      )}
-                      <Text style={[styles.modeText, { color: selected ? onAccent : textColor }]}>
-                        {item === 'photo' ? 'Photo' : 'Video'}
+                      <Text style={[styles.modeText, selected && styles.modeTextSelected]}>
+                        {item.toUpperCase()}
                       </Text>
                     </Pressable>
                   );
                 })}
               </View>
-
-              <ScrollView
-                ref={stripRef}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.stripContent}
-              >
-                {CAMERA_FILTERS.map((item, index) => {
-                  const selected = index === filterIndex;
-                  return (
-                    <Pressable
-                      key={item.id}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Filter ${item.label}`}
-                      accessibilityState={{ selected }}
-                      onPress={() => setFilterIndex(index)}
-                      style={({ pressed }) => [styles.filterChip, pressed && styles.pressed]}
-                    >
-                      <View
-                        style={[
-                          styles.swatch,
-                          {
-                            backgroundColor: item.id === 'original' ? '#E8E2D6' : item.tint,
-                            borderColor: selected ? accent : 'rgba(127,127,127,0.35)',
-                            borderWidth: selected ? 3 : 1,
-                          },
-                        ]}
-                      >
-                        {selected ? <Sparkles size={15} color="#FFFFFF" /> : null}
-                      </View>
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.filterChipLabel,
-                          { color: textColor, opacity: selected ? 1 : 0.62, fontWeight: selected ? '800' : '600' },
-                        ]}
-                      >
-                        {item.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-
-              <IntensitySlider value={intensity} accent={accent} textColor={textColor} onChange={setIntensity} />
 
               <View style={styles.shutterRow}>
-                <View style={styles.shutterSide} />
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={
-                    mode === 'photo'
-                      ? countdown !== null
-                        ? 'Timer roko'
-                        : 'Photo lo'
-                      : recording
-                        ? 'Video roko'
-                        : 'Video record karo'
-                  }
-                  accessibilityState={{ disabled: !cameraReady && !recording }}
-                  disabled={!cameraReady && !recording}
-                  onPress={onShutter}
-                  style={({ pressed }) => [
-                    styles.shutterOuter,
-                    { borderColor: recording ? '#FF4D4D' : accent },
-                    !cameraReady && !recording && styles.dimmed,
-                    pressed && styles.shutterPressed,
-                  ]}
+                  accessibilityLabel="Gallery kholo"
+                  accessibilityState={{ disabled: recording }}
+                  disabled={recording}
+                  onPress={() => void openGallery()}
+                  style={({ pressed }) => [styles.galleryButton, recording && styles.dimmed, pressed && styles.pressed]}
                 >
-                  {recording ? (
-                    <View style={styles.stopSquare} />
+                  {lastCaptureUri ? (
+                    <Image source={{ uri: lastCaptureUri }} style={styles.galleryThumb} resizeMode="cover" />
                   ) : (
-                    <View
-                      style={[
-                        styles.shutterInner,
-                        { backgroundColor: mode === 'video' ? '#FF4D4D' : accent },
-                      ]}
-                    />
+                    <ImageIcon size={23} color="#FFFFFF" />
                   )}
                 </Pressable>
-                <View style={styles.shutterSide}>
+
+                <Animated.View style={{ transform: [{ scale: shutterScale }] }}>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="Camera flip karo"
-                    accessibilityState={{ disabled: recording }}
-                    disabled={recording}
-                    onPress={flipCamera}
-                    style={({ pressed }) => [styles.flipButton, recording && styles.dimmed, pressed && styles.pressed]}
+                    accessibilityLabel={
+                      mode === 'photo'
+                        ? countdown !== null ? 'Timer roko' : 'Photo lo'
+                        : recording ? 'Video roko' : 'Video record karo'
+                    }
+                    accessibilityState={{ disabled: !cameraReady && !recording }}
+                    disabled={!cameraReady && !recording}
+                    onPress={onShutter}
+                    style={({ pressed }) => [
+                      styles.shutterOuter,
+                      recording && styles.shutterOuterRecording,
+                      !cameraReady && !recording && styles.dimmed,
+                      pressed && styles.shutterPressed,
+                    ]}
                   >
-                    <SwitchCamera size={24} color={textColor} />
+                    {recording ? (
+                      <View style={styles.stopSquare} />
+                    ) : (
+                      <View style={[styles.shutterInner, mode === 'video' && styles.shutterInnerVideo]} />
+                    )}
                   </Pressable>
-                </View>
-              </View>
+                </Animated.View>
 
-              <Text style={[styles.noteText, { color: textColor }]}>
-                Photo filter pakka lagega. Video filter server par lagega.
-              </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Camera flip karo"
+                  accessibilityState={{ disabled: recording }}
+                  disabled={recording}
+                  onPress={flipCamera}
+                  style={({ pressed }) => [styles.flipButton, recording && styles.dimmed, pressed && styles.pressed]}
+                >
+                  <SwitchCamera size={27} color="#FFFFFF" />
+                </Pressable>
+              </View>
             </View>
           </>
         )}
@@ -899,62 +871,47 @@ export function ChatCamera({ visible, onClose, onPhoto, onVideo, colors }: ChatC
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  preview: { flex: 1, backgroundColor: '#000000', overflow: 'hidden' },
+  root: { flex: 1, backgroundColor: '#000000' },
+  viewfinder: { flex: 1, backgroundColor: '#000000', overflow: 'hidden' },
   topBar: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
   },
-  closeButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+  topControls: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  topControl: {
+    minWidth: 40,
+    height: 40,
+    paddingHorizontal: 9,
+    borderRadius: 20,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.22)',
+    gap: 2,
+    backgroundColor: 'rgba(0,0,0,0.34)',
   },
-  topChips: { flexDirection: 'row', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' },
-  topChip: {
-    minHeight: 42,
-    paddingHorizontal: 11,
-    borderRadius: 21,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.22)',
-  },
-  topChipActive: { backgroundColor: 'rgba(0,0,0,0.72)', borderColor: 'rgba(255,255,255,0.65)' },
-  topChipLabel: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
-  gridLineV: { position: 'absolute', top: 0, bottom: 0, width: 1, backgroundColor: 'rgba(255,255,255,0.35)' },
-  gridLineH: { position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: 'rgba(255,255,255,0.35)' },
-  recordBadgeWrap: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-  },
+  topTinyLabel: { color: '#FFD60A', fontSize: 10, fontWeight: '900' },
+  hdrText: { color: '#FFFFFF', fontSize: 11, fontWeight: '900', letterSpacing: 0.4 },
+  hdrTextActive: { color: '#FFD60A' },
+  gridLineV: { position: 'absolute', top: 0, bottom: 0, width: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.42)' },
+  gridLineH: { position: 'absolute', left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.42)' },
+  shutterFlash: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#FFFFFF' },
+  recordBadgeWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
   recordBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     gap: 7,
     paddingHorizontal: 13,
     paddingVertical: 7,
     borderRadius: 999,
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: 'rgba(0,0,0,0.58)',
   },
-  recordDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: '#FF4D4D' },
+  recordDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: '#FF3B30' },
   recordText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800', fontVariant: ['tabular-nums'] },
   countdownWrap: {
     position: 'absolute',
@@ -967,34 +924,43 @@ const styles = StyleSheet.create({
   },
   countdownText: {
     color: '#FFFFFF',
-    fontSize: 110,
-    fontWeight: '900',
+    fontSize: 112,
+    fontWeight: '300',
     textShadowColor: 'rgba(0,0,0,0.55)',
-    textShadowOffset: { width: 0, height: 4 },
-    textShadowRadius: 18,
+    textShadowOffset: { width: 0, height: 3 },
+    textShadowRadius: 16,
   },
-  filterBadge: {
+  focusWrap: { position: 'absolute', width: 84, height: 84 },
+  focusSquare: {
     position: 'absolute',
-    left: 14,
-    bottom: 34,
-    flexDirection: 'row',
+    left: 6,
+    top: 6,
+    width: 72,
+    height: 72,
+    borderWidth: 1.5,
+    borderColor: '#FFD60A',
+  },
+  exposureControl: {
+    position: 'absolute',
+    right: -24,
+    top: 0,
+    width: 34,
+    height: 84,
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 999,
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    gap: 5,
   },
-  filterBadgeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
-  swipeHint: {
+  exposureTrack: { width: 2, height: 52, borderRadius: 1, backgroundColor: 'rgba(255,214,10,0.45)' },
+  exposureThumb: {
     position: 'absolute',
-    left: 14,
-    bottom: 12,
-    color: 'rgba(255,255,255,0.75)',
-    fontSize: 11,
-    fontWeight: '600',
+    left: -5,
+    width: 12,
+    height: 12,
+    marginBottom: -6,
+    borderRadius: 6,
+    backgroundColor: '#FFD60A',
   },
-  panel: { paddingTop: 12, paddingHorizontal: 16, gap: 12 },
+  bottomPanel: { backgroundColor: '#000000', paddingTop: 10, paddingHorizontal: 22, gap: 13 },
   messageBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1003,90 +969,111 @@ const styles = StyleSheet.create({
     paddingHorizontal: 13,
     paddingVertical: 10,
     borderRadius: 14,
-    backgroundColor: 'rgba(127,127,127,0.18)',
+    backgroundColor: 'rgba(255,255,255,0.13)',
   },
-  messageText: { flex: 1, fontSize: 13, lineHeight: 18, fontWeight: '600' },
-  modeRow: {
-    alignSelf: 'center',
+  messageText: { flex: 1, color: '#FFFFFF', fontSize: 13, lineHeight: 18, fontWeight: '600' },
+  zoomRow: { alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 7 },
+  zoomButton: {
+    minWidth: 38,
+    height: 38,
+    paddingHorizontal: 8,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.16)',
+  },
+  zoomButtonSelected: { backgroundColor: '#FFFFFF' },
+  zoomText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  zoomTextSelected: { color: '#000000' },
+  modeRow: { flexDirection: 'row', alignSelf: 'center', alignItems: 'center', gap: 30 },
+  modeButton: { paddingHorizontal: 4, paddingVertical: 4 },
+  modeText: { color: 'rgba(255,255,255,0.72)', fontSize: 13, fontWeight: '700', letterSpacing: 0.8 },
+  modeTextSelected: { color: '#FFD60A' },
+  shutterRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8 },
+  galleryButton: {
+    width: 48,
+    height: 48,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.55)',
+  },
+  galleryThumb: { width: '100%', height: '100%' },
+  shutterOuter: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    borderWidth: 4,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'transparent',
+  },
+  shutterOuterRecording: { borderColor: '#FFFFFF' },
+  shutterInner: { width: 62, height: 62, borderRadius: 31, backgroundColor: '#FFFFFF' },
+  shutterInnerVideo: { backgroundColor: '#FF3B30' },
+  stopSquare: { width: 29, height: 29, borderRadius: 6, backgroundColor: '#FF3B30' },
+  flipButton: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.16)',
+  },
+  previewMedia: { flex: 1, backgroundColor: '#000000', overflow: 'hidden' },
+  previewTop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    paddingHorizontal: 16,
     flexDirection: 'row',
-    padding: 4,
-    borderRadius: 999,
-    backgroundColor: 'rgba(127,127,127,0.18)',
-    gap: 4,
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
-  modeButton: {
+  retakeButton: {
+    minHeight: 40,
+    paddingHorizontal: 14,
+    borderRadius: 20,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    paddingHorizontal: 20,
-    paddingVertical: 9,
-    borderRadius: 999,
+    backgroundColor: 'rgba(0,0,0,0.42)',
   },
-  modeText: { fontSize: 13, fontWeight: '800' },
-  stripContent: { paddingHorizontal: 2, paddingVertical: 2, gap: 4 },
-  filterChip: { width: CHIP_WIDTH - 4, alignItems: 'center', gap: 6, paddingVertical: 2 },
-  swatch: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+  retakeText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  captionBar: { backgroundColor: '#000000', paddingTop: 12, paddingHorizontal: 16, gap: 10 },
+  previewMessage: { color: '#FFD60A', fontSize: 13, fontWeight: '700', textAlign: 'center' },
+  captionRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 10 },
+  captionInput: {
+    flex: 1,
+    minHeight: 48,
+    maxHeight: 110,
+    paddingHorizontal: 17,
+    paddingVertical: 13,
+    borderRadius: 24,
+    color: '#FFFFFF',
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    fontSize: 16,
+  },
+  sendButton: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: '#0A84FF',
   },
-  filterChipLabel: { fontSize: 10.5, maxWidth: CHIP_WIDTH - 6, textAlign: 'center' },
-  sliderRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  sliderLabel: { fontSize: 12, fontWeight: '800', width: 58 },
-  sliderTrackTouch: { flex: 1, height: 34, justifyContent: 'center' },
-  sliderTrack: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: 'rgba(127,127,127,0.35)',
-    overflow: 'hidden',
-  },
-  sliderFill: { height: '100%', borderRadius: 3 },
-  sliderThumb: {
-    position: 'absolute',
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    marginLeft: -12,
-    borderWidth: 3,
-    borderColor: '#FFFFFF',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.35,
-    shadowRadius: 5,
-    elevation: 4,
-  },
-  sliderValue: { fontSize: 12, fontWeight: '800', width: 40, textAlign: 'right', fontVariant: ['tabular-nums'] },
-  shutterRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  shutterSide: { width: 64, alignItems: 'center' },
-  shutterOuter: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    borderWidth: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(127,127,127,0.12)',
-  },
-  shutterInner: { width: 62, height: 62, borderRadius: 31 },
-  stopSquare: { width: 30, height: 30, borderRadius: 7, backgroundColor: '#FF4D4D' },
-  flipButton: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(127,127,127,0.18)',
-  },
-  noteText: { textAlign: 'center', fontSize: 11.5, fontWeight: '600', opacity: 0.68 },
   centerCard: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 34,
     gap: 14,
-    backgroundColor: '#100D0A',
+    backgroundColor: '#000000',
   },
   permissionIcon: {
     width: 82,
@@ -1094,16 +1081,17 @@ const styles = StyleSheet.create({
     borderRadius: 41,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
     marginBottom: 4,
   },
-  centerTitle: { color: '#FFF7EA', fontSize: 24, fontWeight: '900', textAlign: 'center' },
-  centerSub: { color: 'rgba(255,247,234,0.72)', fontSize: 14, lineHeight: 21, textAlign: 'center' },
-  centerMessage: { color: '#F5B841', fontSize: 13, lineHeight: 19, textAlign: 'center', fontWeight: '700' },
-  permissionButton: { paddingHorizontal: 28, paddingVertical: 15, borderRadius: 999, marginTop: 6 },
-  permissionButtonText: { fontSize: 15, fontWeight: '900' },
-  closeTextButton: { paddingHorizontal: 28, paddingVertical: 13, borderRadius: 999, borderWidth: 1.5, borderColor: '#C98A4B', backgroundColor: 'rgba(243,226,188,0.16)' },
-  closeText: { color: '#FFF7EA', fontSize: 15, fontWeight: '900' },
-  dimmed: { opacity: 0.4 },
+  centerTitle: { color: '#FFFFFF', fontSize: 24, fontWeight: '800', textAlign: 'center' },
+  centerSub: { color: 'rgba(255,255,255,0.68)', fontSize: 14, lineHeight: 21, textAlign: 'center' },
+  centerMessage: { color: '#FFD60A', fontSize: 13, lineHeight: 19, textAlign: 'center', fontWeight: '700' },
+  permissionButton: { paddingHorizontal: 28, paddingVertical: 15, borderRadius: 999, marginTop: 6, backgroundColor: '#FFFFFF' },
+  permissionButtonText: { color: '#000000', fontSize: 15, fontWeight: '800' },
+  closeTextButton: { paddingHorizontal: 28, paddingVertical: 13, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.14)' },
+  closeText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
+  dimmed: { opacity: 0.38 },
   pressed: { opacity: 0.72 },
-  shutterPressed: { transform: [{ scale: 0.94 }] },
+  shutterPressed: { transform: [{ scale: 0.96 }] },
 });

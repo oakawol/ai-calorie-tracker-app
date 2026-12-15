@@ -1536,35 +1536,29 @@ export default function RoomChatScreen() {
     }).catch(() => setError('Wo message abhi load nahi hua.'));
   }, [messages, roomSearch]);
 
-  const sendCameraPhoto = (result: { uri: string; mimeType: string; filterId: string; intensity: number; lensSpec?: import('../../shared/faceLenses').FaceLensSpec; lensOverlayBase64?: string }) => {
+  const sendCameraPhoto = (result: { uri: string; mimeType: string; caption: string }) => {
     setShowCamera(false);
     if (!activeRoom) return;
     void act(async () => {
       const clientId = newClientMessageId();
       const ext = result.mimeType.includes('png') ? 'png' : result.mimeType.includes('webp') ? 'webp' : 'jpg';
-      const lensOverlayUri = result.lensSpec && result.lensOverlayBase64
-        ? await persistQueuedBase64(result.lensOverlayBase64, clientId, 'lens-overlay.png')
-        : undefined;
       await enqueueMessage({
-        clientId, roomId: activeRoom.id, kind: 'image', text: draft.trim(),
+        clientId, roomId: activeRoom.id, kind: 'image', text: result.caption,
         replyTo: replyTo?.id, mimeType: result.mimeType, fileUri: result.uri, fileName: `camera.${ext}`,
-        filter: result.filterId, filterIntensity: result.intensity,
-        lensSpec: result.lensSpec, lensOverlayUri,
         createdAt: Date.now(), attempts: 0,
       });
       setDraft(''); setReplyTo(null);
     });
   };
 
-  const sendCameraVideo = (result: { uri: string; mimeType: string; durationMs: number; filterId: string; intensity: number; lensTrack?: import('../../shared/faceLenses').FaceLensTrack; lensOverlayBase64?: string }) => {
+  const sendCameraVideo = (result: { uri: string; mimeType: string; durationMs: number; caption: string }) => {
     setShowCamera(false);
     if (!activeRoom) return;
     void act(async () => {
       setUploadLabel('Video upload ho raha hai');
       setUploadProgress(0);
       try {
-        const message = await uploadRoomVideo(activeRoom.id, result.uri, result.mimeType, draft.trim(), result.durationMs, replyTo?.id, setUploadProgress,
-          { filter: result.filterId as RoomMediaFilter, filterIntensity: result.intensity, lensTrack: result.lensTrack, lensOverlayBase64: result.lensOverlayBase64 });
+        const message = await uploadRoomVideo(activeRoom.id, result.uri, result.mimeType, result.caption, result.durationMs, replyTo?.id, setUploadProgress);
         setMessages(current => [...current, message]);
         setDraft(''); setReplyTo(null);
         void refreshRooms().catch(() => undefined);
@@ -2351,7 +2345,7 @@ export default function RoomChatScreen() {
             <Paperclip size={22} color={CHAT_TOKENS.input.icon} />
           </Pressable>
           {!draft.trim() && !tinyChat && (
-            <Pressable accessibilityLabel="Camera with filters" onPress={() => setShowCamera(true)} style={[styles.iconButton, { height: 44 }]}>
+            <Pressable accessibilityLabel="Camera" onPress={() => setShowCamera(true)} style={[styles.iconButton, { height: 44 }]}>
               <Camera size={22} color={CHAT_TOKENS.input.icon} />
             </Pressable>
           )}
@@ -2382,13 +2376,13 @@ export default function RoomChatScreen() {
               <ImageIcon size={22} color={colors.coral} /><Text style={{ color: colors.text, fontWeight: '700' }}>Gallery se photo (full HD original 25 MB tak)</Text>
             </Pressable>
             <Pressable onPress={() => { setShowAttach(false); setShowCamera(true); }} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-              <Camera size={22} color={colors.coral} /><Text style={{ color: colors.text, fontWeight: '700' }}>Camera filters ke saath photo video</Text>
+              <Camera size={22} color={colors.coral} /><Text style={{ color: colors.text, fontWeight: '700' }}>Camera se photo ya video</Text>
             </Pressable>
             <Pressable onPress={() => void sendVideo(false)} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
               <Video size={22} color={colors.coral} /><Text style={{ color: colors.text, fontWeight: '700' }}>Gallery se video (20 MB tak as is, bada compress hoga)</Text>
             </Pressable>
             <Pressable onPress={() => { setShowAttach(false); setShowCamera(true); }} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-              <Video size={22} color={colors.coral} /><Text style={{ color: colors.text, fontWeight: '700' }}>Filters ke saath video record karo</Text>
+              <Video size={22} color={colors.coral} /><Text style={{ color: colors.text, fontWeight: '700' }}>Camera se video record karo</Text>
             </Pressable>
             <CloseSheetButton onPress={() => setShowAttach(false)} colors={colors} />
           </View>
@@ -2544,6 +2538,7 @@ export default function RoomChatScreen() {
       </SheetModal>
       <ChatCamera
         visible={showCamera}
+        initialCaption={draft.trim()}
         onClose={() => setShowCamera(false)}
         onPhoto={sendCameraPhoto}
         onVideo={sendCameraVideo}
