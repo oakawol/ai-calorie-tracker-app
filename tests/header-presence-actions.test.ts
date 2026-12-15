@@ -24,8 +24,7 @@ describe('header presence actions', () => {
     expect(roomChat).toContain('accessibilityLabel="Search in room"');
     expect(roomChat).toContain('accessibilityLabel="Back to Social list"');
     expect(roomChat).toContain('accessibilityLabel="Change group icon"');
-    expect(roomChat).toContain('accessibilityLabel="Room members and invite code"');
-    expect(roomChat).toContain('accessibilityLabel="Room options"');
+    expect(roomChat.match(/accessibilityLabel="Open chat profile"/g)).toHaveLength(2);
     expect(roomChat).toContain("pointerEvents={hidden ? 'none' : 'auto'}");
   });
 });

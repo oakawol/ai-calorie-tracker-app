@@ -1598,3 +1598,82 @@ test('chat push token mute and test endpoints work without exposing tokens', asy
   assert.equal(testPush.accepted, 0);
   assert.equal(JSON.stringify(testPush).includes('ExponentPushToken'), false);
 });
+
+test('chat profile nicknames library pagination and icon removal', async t => {
+  const { base } = await startServer(t);
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const h2 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN2}` };
+  const h3 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN3}` };
+  const created = await (await fetch(`${base}/rooms`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ name: 'Profile room', displayName: 'Aviral' }),
+  })).json();
+  const room = created.room;
+  await fetch(`${base}/rooms/join`, {
+    method: 'POST', headers: h2, body: JSON.stringify({ code: room.inviteCode, displayName: 'Dost' }),
+  });
+  const first = await (await fetch(`${base}/rooms/${room.id}/messages`, {
+    method: 'POST', headers: h2, body: JSON.stringify({ kind: 'text', text: 'First https://example.com/one' }),
+  })).json();
+  await fetch(`${base}/rooms/${room.id}/messages`, {
+    method: 'POST', headers: h2, body: JSON.stringify({ kind: 'text', text: 'Second https://example.com/two' }),
+  });
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(300, 3)]);
+  const image = await (await fetch(`${base}/rooms/${room.id}/messages`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({ kind: 'image', mimeType: 'image/png', dataBase64: png.toString('base64'), text: 'Photo' }),
+  })).json();
+  const pdf = Buffer.from('%PDF-1.4 profile library');
+  const doc = await (await fetch(`${base}/rooms/${room.id}/messages/document?name=${encodeURIComponent('plan.pdf')}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/pdf', Authorization: `Bearer ${TOKEN}` },
+    body: pdf,
+  })).json();
+  assert.equal(doc.message.kind, 'document');
+
+  const nickname = await (await fetch(`${base}/rooms/${room.id}/nicknames/user-2`, {
+    method: 'PUT', headers: h1, body: JSON.stringify({ nickname: '  Bestie  ' }),
+  })).json();
+  assert.equal(nickname.members.find(member => member.userId === 'user-2').nickname, 'Bestie');
+  assert.equal((await fetch(`${base}/rooms/${room.id}/nicknames/user-2`, {
+    method: 'PUT', headers: h3, body: JSON.stringify({ nickname: 'Outsider' }),
+  })).status, 404);
+  assert.equal((await fetch(`${base}/rooms/${room.id}/nicknames/user-2`, {
+    method: 'PUT', headers: h1, body: JSON.stringify({ nickname: 'x'.repeat(41) }),
+  })).status, 400);
+  const history = await (await fetch(`${base}/rooms/${room.id}/messages`, { headers: h1 })).json();
+  assert.equal(history.messages.find(message => message.id === first.message.id).senderName, 'Bestie');
+  const rooms = await (await fetch(`${base}/rooms`, { headers: h1 })).json();
+  assert.equal(rooms.rooms[0].members.find(member => member.userId === 'user-2').nickname, 'Bestie');
+
+  const documents = await (await fetch(`${base}/rooms/${room.id}/library?kind=documents`, { headers: h2 })).json();
+  assert.deepEqual(documents.items.map(item => item.id), [doc.message.id]);
+  const media = await (await fetch(`${base}/rooms/${room.id}/library?kind=media`, { headers: h2 })).json();
+  assert.deepEqual(media.items.map(item => item.id), [image.message.id]);
+  const linksPage = await (await fetch(`${base}/rooms/${room.id}/library?kind=links&limit=1`, { headers: h2 })).json();
+  assert.equal(linksPage.items.length, 1);
+  assert.equal(linksPage.hasMore, true);
+  assert.ok(linksPage.nextCursor);
+  const linksNext = await (await fetch(`${base}/rooms/${room.id}/library?kind=links&limit=1&cursor=${encodeURIComponent(linksPage.nextCursor)}`, { headers: h2 })).json();
+  assert.equal(linksNext.items.length, 1);
+  assert.notEqual(linksNext.items[0].id, linksPage.items[0].id);
+  assert.equal((await fetch(`${base}/rooms/${room.id}/library?kind=media`, { headers: h3 })).status, 404);
+  await fetch(`${base}/rooms/${room.id}/messages/${image.message.id}`, { method: 'DELETE', headers: h1 });
+  const mediaAfterDelete = await (await fetch(`${base}/rooms/${room.id}/library?kind=media`, { headers: h2 })).json();
+  assert.equal(mediaAfterDelete.items.length, 0);
+
+  const icon = await (await fetch(`${base}/rooms/${room.id}/icon`, {
+    method: 'PUT', headers: h1, body: JSON.stringify({ kind: 'emoji', value: '🍎' }),
+  })).json();
+  assert.equal(icon.icon.kind, 'emoji');
+  const removed = await (await fetch(`${base}/rooms/${room.id}/icon`, {
+    method: 'PUT', headers: h2, body: JSON.stringify({ kind: 'none' }),
+  })).json();
+  assert.equal(removed.icon, null);
+  assert.equal(removed.room.icon, null);
+  assert.match(removed.message.text, /Bestie changed the group icon/);
+
+  const cleared = await (await fetch(`${base}/rooms/${room.id}/nicknames/user-2`, {
+    method: 'PUT', headers: h1, body: JSON.stringify({ nickname: '' }),
+  })).json();
+  assert.equal(cleared.members.find(member => member.userId === 'user-2').nickname, undefined);
+});

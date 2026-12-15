@@ -12,6 +12,7 @@ export { ROOM_IMAGE_MAX_BYTES } from '../../shared/roomImage';
 export interface RoomMember {
   userId: string;
   displayName: string;
+  nickname?: string;
   avatarId?: string;
   joinedAt: number;
   online: boolean;
@@ -358,21 +359,51 @@ export async function setRoomWallpaperPhoto(roomId: string, mimeType: string, da
   return { wallpaper: body.wallpaper as RoomWallpaper, message: body.message as RoomMessage, room: body.room as ChatRoom };
 }
 
-export interface RoomIconResult { icon: RoomIcon; message: RoomMessage; room: ChatRoom }
+export interface RoomIconResult { icon: RoomIcon | null; message: RoomMessage; room: ChatRoom }
 
 export async function setRoomIconEmoji(roomId: string, value: string): Promise<RoomIconResult> {
   const body = await call(`/rooms/${roomId}/icon`, { method: 'PUT', body: JSON.stringify({ kind: 'emoji', value }) });
-  return { icon: body.icon as RoomIcon, message: body.message as RoomMessage, room: body.room as ChatRoom };
+  return { icon: (body.icon as RoomIcon | null) ?? null, message: body.message as RoomMessage, room: body.room as ChatRoom };
 }
 
 export async function setRoomIconPreset(roomId: string, value: string): Promise<RoomIconResult> {
   const body = await call(`/rooms/${roomId}/icon`, { method: 'PUT', body: JSON.stringify({ kind: 'preset', value }) });
-  return { icon: body.icon as RoomIcon, message: body.message as RoomMessage, room: body.room as ChatRoom };
+  return { icon: (body.icon as RoomIcon | null) ?? null, message: body.message as RoomMessage, room: body.room as ChatRoom };
 }
 
 export async function setRoomIconPhoto(roomId: string, mimeType: string, dataBase64: string): Promise<RoomIconResult> {
   const body = await call(`/rooms/${roomId}/icon`, { method: 'PUT', body: JSON.stringify({ kind: 'photo', mimeType, dataBase64 }) });
-  return { icon: body.icon as RoomIcon, message: body.message as RoomMessage, room: body.room as ChatRoom };
+  return { icon: (body.icon as RoomIcon | null) ?? null, message: body.message as RoomMessage, room: body.room as ChatRoom };
+}
+
+export async function removeRoomIcon(roomId: string): Promise<RoomIconResult> {
+  const body = await call(`/rooms/${roomId}/icon`, { method: 'PUT', body: JSON.stringify({ kind: 'none' }) });
+  return { icon: null, message: body.message as RoomMessage, room: body.room as ChatRoom };
+}
+
+export async function setRoomNickname(roomId: string, userId: string, nickname: string): Promise<{ members: RoomMember[]; room: ChatRoom }> {
+  const body = await call(`/rooms/${roomId}/nicknames/${userId}`, {
+    method: 'PUT',
+    body: JSON.stringify({ nickname }),
+  });
+  return { members: (body.members as RoomMember[]) ?? [], room: body.room as ChatRoom };
+}
+
+export type RoomLibraryKind = 'documents' | 'media' | 'links';
+
+export async function roomLibrary(
+  roomId: string,
+  kind: RoomLibraryKind,
+  cursor?: string | null,
+): Promise<{ items: RoomMessage[]; hasMore: boolean; nextCursor: string | null }> {
+  const query = new URLSearchParams({ kind, limit: '30' });
+  if (cursor) query.set('cursor', cursor);
+  const body = await call(`/rooms/${roomId}/library?${query.toString()}`);
+  return {
+    items: (body.items as RoomMessage[]) ?? [],
+    hasMore: body.hasMore === true,
+    nextCursor: typeof body.nextCursor === 'string' ? body.nextCursor : null,
+  };
 }
 
 export async function pinRoomMessage(

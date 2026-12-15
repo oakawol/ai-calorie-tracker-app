@@ -175,6 +175,7 @@ for (const [column, type] of [
   if (roomColumns.length && !roomColumns.includes(column)) db.exec(`ALTER TABLE rooms ADD COLUMN ${column} ${type}`);
 }
 const roomMemberColumns = db.prepare('PRAGMA table_info(room_members)').all().map(row => row.name);
+if (roomMemberColumns.length && !roomMemberColumns.includes('nickname')) db.exec('ALTER TABLE room_members ADD COLUMN nickname TEXT');
 if (roomMemberColumns.length && !roomMemberColumns.includes('pinned')) db.exec('ALTER TABLE room_members ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
 if (roomMemberColumns.length && !roomMemberColumns.includes('muted')) db.exec('ALTER TABLE room_members ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');
 if (roomMemberColumns.length && !roomMemberColumns.includes('last_delivered_at')) {
@@ -1186,16 +1187,19 @@ function roomMentions(text, members, senderId) {
   if (/@everyone(?![\p{L}\p{N}_])/u.test(lower)) {
     for (const member of members) if (member.user_id !== senderId) ids.push(member.user_id);
   }
-  const sorted = [...members].sort((a, b) => b.display_name.length - a.display_name.length);
+  const sorted = [...members].sort((a, b) => Math.max(b.display_name.length, String(b.nickname || '').length) - Math.max(a.display_name.length, String(a.nickname || '').length));
   for (const member of sorted) {
     if (member.user_id === senderId || ids.includes(member.user_id)) continue;
-    const needle = `@${member.display_name.toLowerCase()}`;
-    let index = lower.indexOf(needle);
     let matched = false;
-    while (index >= 0) {
-      const after = lower[index + needle.length];
-      if (!after || !/[\p{L}\p{N}_]/u.test(after)) { matched = true; break; }
-      index = lower.indexOf(needle, index + 1);
+    for (const name of [member.nickname, member.display_name].filter(Boolean)) {
+      const needle = `@${String(name).toLowerCase()}`;
+      let index = lower.indexOf(needle);
+      while (index >= 0) {
+        const after = lower[index + needle.length];
+        if (!after || !/[\p{L}\p{N}_]/u.test(after)) { matched = true; break; }
+        index = lower.indexOf(needle, index + 1);
+      }
+      if (matched) break;
     }
     if (matched) ids.push(member.user_id);
   }
@@ -1521,10 +1525,13 @@ function roomMember(roomId, userId) {
   return db.prepare('SELECT * FROM room_members WHERE room_id = ? AND user_id = ?').get(roomId, userId) || null;
 }
 function roomMembers(roomId) {
-  return db.prepare('SELECT user_id, display_name, avatar_id, joined_at, last_read_at, last_delivered_at, last_seen_at, pinned, muted FROM room_members WHERE room_id = ? ORDER BY joined_at ASC').all(roomId);
+  return db.prepare('SELECT user_id, display_name, nickname, avatar_id, joined_at, last_read_at, last_delivered_at, last_seen_at, pinned, muted FROM room_members WHERE room_id = ? ORDER BY joined_at ASC').all(roomId);
+}
+function memberName(row) {
+  return String(row?.nickname || '').trim() || row?.display_name || 'Friend';
 }
 function serializeMember(row, onlineIds) {
-  return { userId: row.user_id, displayName: row.display_name, avatarId: profilePhotoRef(row.user_id), joinedAt: row.joined_at, online: onlineIds.has(row.user_id), lastSeenAt: row.last_seen_at || undefined };
+  return { userId: row.user_id, displayName: row.display_name, nickname: String(row.nickname || '').trim() || undefined, avatarId: profilePhotoRef(row.user_id), joinedAt: row.joined_at, online: onlineIds.has(row.user_id), lastSeenAt: row.last_seen_at || undefined };
 }
 function messageReactions(messageId) {
   return db.prepare('SELECT user_id, emoji FROM room_reactions WHERE message_id = ?').all(messageId)
@@ -1561,11 +1568,11 @@ function serializeRoomMessage(row, members) {
   const delivered = read || (others.length > 0 && others.every(member => Math.max(member.last_delivered_at || 0, member.last_read_at || 0) >= row.created_at));
   let reply = null;
   if (row.reply_to) {
-    const target = db.prepare('SELECT id, sender_name, kind, text, deleted FROM room_messages WHERE id = ? AND room_id = ?').get(row.reply_to, row.room_id);
-    if (target) reply = { id: target.id, senderName: target.sender_name, kind: target.kind, text: target.deleted ? '' : target.text.slice(0, 200), deleted: target.deleted === 1 };
+    const target = db.prepare('SELECT id, user_id, sender_name, kind, text, deleted FROM room_messages WHERE id = ? AND room_id = ?').get(row.reply_to, row.room_id);
+    if (target) reply = { id: target.id, senderName: members.some(member => member.user_id === target.user_id) ? memberName(members.find(member => member.user_id === target.user_id)) : target.sender_name, kind: target.kind, text: target.deleted ? '' : target.text.slice(0, 200), deleted: target.deleted === 1 };
   }
   return {
-    id: row.id, roomId: row.room_id, userId: row.user_id, senderName: row.sender_name,
+    id: row.id, roomId: row.room_id, userId: row.user_id, senderName: members.some(member => member.user_id === row.user_id) ? memberName(members.find(member => member.user_id === row.user_id)) : row.sender_name,
     senderAvatar: profilePhotoRef(row.user_id), kind: row.deleted ? 'deleted' : row.kind,
     text: row.deleted ? '' : row.text, replyTo: reply,
     mimeType: row.mime_type || undefined, bytes: row.bytes, durationMs: row.duration_ms,
@@ -1618,7 +1625,7 @@ function removeRoomImageVariants(prefix, roomId, keepPath = null) {
 function insertSystemMessage(roomId, member, text) {
   const row = {
     id: crypto.randomUUID(), room_id: roomId, user_id: member.user_id,
-    sender_name: member.display_name, sender_avatar: member.avatar_id,
+    sender_name: memberName(member), sender_avatar: member.avatar_id,
     kind: 'system', text, reply_to: null, mime_type: null,
     bytes: 0, duration_ms: 0, created_at: now(), edited_at: null, deleted: 0,
     media_status: 'ready',
@@ -1932,7 +1939,7 @@ async function addMusicSong(room, member, input) {
     thumbnail_url: meta.ok ? meta.thumbnailUrl : youtubeThumbnailUrl(videoId),
     author_name: meta.ok ? meta.authorName : '',
     added_by: member.user_id,
-    added_by_name: member.display_name,
+    added_by_name: memberName(member),
     created_at: now(),
   };
   db.prepare('INSERT INTO room_music_queue (id, room_id, video_id, title, thumbnail_url, author_name, added_by, added_by_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -2239,11 +2246,11 @@ function handleRoomSocket(req, socket) {
       lastActivityAt = now();
       if (event?.type === 'typing' && typeof event.roomId === 'string' && roomMember(event.roomId, user.id)) {
         const member = roomMember(event.roomId, user.id);
-        broadcastToRoom(event.roomId, { type: 'typing', roomId: event.roomId, userId: user.id, displayName: member.display_name, avatarId: profilePhotoRef(user.id), typing: event.typing === true }, user.id);
+        broadcastToRoom(event.roomId, { type: 'typing', roomId: event.roomId, userId: user.id, displayName: memberName(member), avatarId: profilePhotoRef(user.id), typing: event.typing === true }, user.id);
       }
       if (event?.type === 'recording' && typeof event.roomId === 'string') {
         const member = roomMember(event.roomId, user.id);
-        if (member) setVoiceRecording(event.roomId, user.id, member.display_name, event.recording === true, socket);
+        if (member) setVoiceRecording(event.roomId, user.id, memberName(member), event.recording === true, socket);
       }
       if (event?.type === 'delivered' && typeof event.roomId === 'string') {
         markRoomDelivered(event.roomId, user.id, Number(event.at));
@@ -2773,7 +2780,7 @@ const server = http.createServer(async (req, res) => {
           }
           const invite = {
             id: crypto.randomUUID(), room_id: musicRoomId, queue_id: song.id,
-            host_user_id: user.id, host_name: member.display_name, created_at: now(),
+            host_user_id: user.id, host_name: memberName(member), created_at: now(),
           };
           db.prepare('INSERT INTO room_music_invites (id, room_id, queue_id, host_user_id, host_name, created_at, superseded) VALUES (?, ?, ?, ?, ?, ?, 0)')
             .run(invite.id, invite.room_id, invite.queue_id, invite.host_user_id, invite.host_name, invite.created_at);
@@ -2807,7 +2814,7 @@ const server = http.createServer(async (req, res) => {
           if (!invite) return json(res, 409, { error: 'That request is no longer current.' });
           if (invite.host_user_id === user.id) return json(res, 400, { error: 'The host does not need to accept their own request.' });
           db.prepare('INSERT INTO room_music_invite_responses (invite_id, user_id, display_name, status, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(invite_id, user_id) DO UPDATE SET display_name = excluded.display_name, status = excluded.status, updated_at = excluded.updated_at')
-            .run(invite.id, user.id, member.display_name, status, now());
+            .run(invite.id, user.id, memberName(member), status, now());
           return json(res, 200, { music: broadcastMusic(room) });
         }
         if (musicSection === 'host' && req.method === 'POST') {
@@ -2855,7 +2862,7 @@ const server = http.createServer(async (req, res) => {
         }
         return json(res, 404, { error: 'Music route not found.' });
       }
-      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read|delivered|wallpaper|icon|pin-room|mute-room))?(?:\/([0-9a-f-]{36}))?(?:\/(media|react|thumb|pin|forward))?$/i);
+      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read|delivered|wallpaper|icon|pin-room|mute-room|library|nicknames))?(?:\/((?!(?:media|react|thumb|pin|forward)(?:\/|$))[A-Za-z0-9_-]{1,80}))?(?:\/(media|react|thumb|pin|forward))?$/i);
       if (!roomMatch) return json(res, 404, { error: 'Room not found.' });
       const [, roomId, section, messageId, action] = roomMatch;
       const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
@@ -2868,7 +2875,7 @@ const server = http.createServer(async (req, res) => {
         if (body.kind === 'preset') {
           if (!ROOM_WALLPAPER_PRESETS.has(body.id)) return json(res, 400, { error: 'That background preset is not valid.' });
           db.prepare('UPDATE rooms SET wallpaper_kind = ?, wallpaper_id = ?, wallpaper_mime = NULL, wallpaper_updated_by = ?, wallpaper_updated_at = ? WHERE id = ?')
-            .run('preset', body.id, member.display_name, updatedAt, roomId);
+            .run('preset', body.id, memberName(member), updatedAt, roomId);
           removeRoomImageVariants('wallpaper', roomId);
         } else if (body.kind === 'photo') {
           const mimeType = ROOM_ASSET_IMAGE_TYPES[body.mimeType] ? body.mimeType : null;
@@ -2880,13 +2887,13 @@ const server = http.createServer(async (req, res) => {
           fs.renameSync(tempPath, finalPath);
           removeRoomImageVariants('wallpaper', roomId, finalPath);
           db.prepare('UPDATE rooms SET wallpaper_kind = ?, wallpaper_id = NULL, wallpaper_mime = ?, wallpaper_updated_by = ?, wallpaper_updated_at = ? WHERE id = ?')
-            .run('photo', mimeType, member.display_name, updatedAt, roomId);
+            .run('photo', mimeType, memberName(member), updatedAt, roomId);
         } else {
           return json(res, 400, { error: 'That background type is not valid.' });
         }
         const updatedRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
         const wallpaper = serializeWallpaper(updatedRoom);
-        const message = insertSystemMessage(roomId, member, `${member.display_name} changed the background`);
+        const message = insertSystemMessage(roomId, member, `${memberName(member)} changed the background`);
         broadcastToRoom(roomId, { type: 'wallpaper', roomId, wallpaper });
         broadcastToRoom(roomId, { type: 'message', roomId, message });
         return json(res, 200, { ok: true, wallpaper, message, room: roomSummary(updatedRoom, user.id, onlineUserIds()) });
@@ -2903,17 +2910,21 @@ const server = http.createServer(async (req, res) => {
         if (!rateLimit(`room-icon:${user.id}`, 60, 3600000)) return json(res, 429, { error: 'Too many icon changes. Please wait a moment.' });
         const body = await readBody(req, Math.ceil(ROOM_ASSET_IMAGE_MAX_BYTES * 1.4) + 65536);
         const updatedAt = now();
-        if (body.kind === 'emoji') {
+        if (body.kind === 'none') {
+          db.prepare('UPDATE rooms SET icon_kind = NULL, icon_value = NULL, icon_mime = NULL, icon_updated_by = ?, icon_updated_at = ? WHERE id = ?')
+            .run(memberName(member), updatedAt, roomId);
+          removeRoomImageVariants('icon', roomId);
+        } else if (body.kind === 'emoji') {
           const value = typeof body.value === 'string' ? body.value.trim() : '';
           if (!value || value.length > 8 || /\s/.test(value)) return json(res, 400, { error: 'Choose one emoji.' });
           db.prepare('UPDATE rooms SET icon_kind = ?, icon_value = ?, icon_mime = NULL, icon_updated_by = ?, icon_updated_at = ? WHERE id = ?')
-            .run('emoji', value, member.display_name, updatedAt, roomId);
+            .run('emoji', value, memberName(member), updatedAt, roomId);
           removeRoomImageVariants('icon', roomId);
         } else if (body.kind === 'preset') {
           const value = typeof body.value === 'string' ? body.value : '';
           if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(value)) return json(res, 400, { error: 'That icon preset is not valid.' });
           db.prepare('UPDATE rooms SET icon_kind = ?, icon_value = ?, icon_mime = NULL, icon_updated_by = ?, icon_updated_at = ? WHERE id = ?')
-            .run('preset', value, member.display_name, updatedAt, roomId);
+            .run('preset', value, memberName(member), updatedAt, roomId);
           removeRoomImageVariants('icon', roomId);
         } else if (body.kind === 'photo') {
           const mimeType = ROOM_ASSET_IMAGE_TYPES[body.mimeType] ? body.mimeType : null;
@@ -2925,13 +2936,13 @@ const server = http.createServer(async (req, res) => {
           fs.renameSync(tempPath, finalPath);
           removeRoomImageVariants('icon', roomId, finalPath);
           db.prepare('UPDATE rooms SET icon_kind = ?, icon_value = NULL, icon_mime = ?, icon_updated_by = ?, icon_updated_at = ? WHERE id = ?')
-            .run('photo', mimeType, member.display_name, updatedAt, roomId);
+            .run('photo', mimeType, memberName(member), updatedAt, roomId);
         } else {
           return json(res, 400, { error: 'That icon type is not valid.' });
         }
         const updatedRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
         const icon = serializeRoomIcon(updatedRoom);
-        const message = insertSystemMessage(roomId, member, `${member.display_name} changed the group icon`);
+        const message = insertSystemMessage(roomId, member, `${memberName(member)} changed the group icon`);
         broadcastToRoom(roomId, { type: 'room_icon', roomId, icon });
         broadcastToRoom(roomId, { type: 'message', roomId, message });
         return json(res, 200, { ok: true, icon, message, room: roomSummary(updatedRoom, user.id, onlineUserIds()) });
@@ -2943,6 +2954,53 @@ const server = http.createServer(async (req, res) => {
         catch { return json(res, 404, { error: 'Group icon photo not found.' }); }
         res.writeHead(200, { 'Content-Type': room.icon_mime, 'Content-Length': buffer.length, 'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff' });
         return res.end(buffer);
+      }
+      if (section === 'nicknames' && messageId && !action && req.method === 'PUT') {
+        if (!rateLimit(`room-nickname:${user.id}`, 120, 3600000)) return json(res, 429, { error: 'Too many nickname changes. Please wait a moment.' });
+        const target = roomMember(roomId, messageId);
+        if (!target) return json(res, 404, { error: 'Member not found.' });
+        const body = await readBody(req);
+        if (typeof body.nickname !== 'string') return json(res, 400, { error: 'That nickname is not valid.' });
+        const nickname = body.nickname.replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim();
+        if (nickname.length > 40) return json(res, 400, { error: 'Nickname must be 40 characters or less.' });
+        db.prepare('UPDATE room_members SET nickname = ? WHERE room_id = ? AND user_id = ?')
+          .run(nickname || null, roomId, messageId);
+        const online = onlineUserIds();
+        const members = roomMembers(roomId).map(row => serializeMember(row, online));
+        broadcastToRoom(roomId, { type: 'presence', roomId, members });
+        return json(res, 200, { ok: true, members, room: roomSummary(room, user.id, online) });
+      }
+      if (section === 'library' && !messageId && !action && req.method === 'GET') {
+        const kind = url.searchParams.get('kind');
+        if (!['documents', 'media', 'links'].includes(kind)) return json(res, 400, { error: 'That library type is not valid.' });
+        const limit = Math.min(60, Math.max(1, Number(url.searchParams.get('limit')) || 30));
+        const cursor = String(url.searchParams.get('cursor') || '');
+        const cursorMatch = cursor.match(/^(\d+):(\d+)$/);
+        const cursorSql = cursorMatch ? ' AND (created_at < ? OR (created_at = ? AND rowid < ?))' : '';
+        const cursorArgs = cursorMatch ? [Number(cursorMatch[1]), Number(cursorMatch[1]), Number(cursorMatch[2])] : [];
+        let where = 'room_id = ? AND deleted = 0';
+        if (kind === 'documents') where += " AND kind = 'document'";
+        if (kind === 'media') where += " AND kind IN ('image', 'video')";
+        if (kind === 'links') where += " AND kind = 'text' AND (link_preview_json IS NOT NULL OR lower(text) LIKE '%http://%' OR lower(text) LIKE '%https://%')";
+        const scanLimit = kind === 'links' ? limit * 4 + 1 : limit + 1;
+        const rows = db.prepare(`SELECT rowid AS library_rowid, * FROM room_messages WHERE ${where}${cursorSql} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+          .all(roomId, ...cursorArgs, scanLimit);
+        const members = roomMembers(roomId);
+        let selected = rows;
+        if (kind === 'links') {
+          selected = rows.filter(row => {
+            const preview = parseJsonColumn(row.link_preview_json);
+            return preview?.url || /https?:\/\/[^\s<>"']+/i.test(row.text || '');
+          });
+        }
+        const pageRows = selected.slice(0, limit);
+        const hasMore = selected.length > limit || rows.length === scanLimit;
+        const cursorRow = hasMore ? (selected.length > limit ? pageRows[pageRows.length - 1] : rows[rows.length - 1]) : null;
+        return json(res, 200, {
+          items: pageRows.map(row => serializeRoomMessage(row, members)),
+          hasMore,
+          nextCursor: cursorRow ? `${cursorRow.created_at}:${cursorRow.library_rowid}` : null,
+        });
       }
       if (section === 'pin-room' && !messageId && !action && req.method === 'POST') {
         const body = await readBody(req);
