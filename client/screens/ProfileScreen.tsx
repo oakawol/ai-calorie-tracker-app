@@ -4,7 +4,9 @@ import { router } from 'expo-router';
 import { CalendarRange, ChevronRight, Settings as SettingsIcon, TriangleAlert } from 'lucide-react-native';
 import NativeIntegrationsCard from '../NativeIntegrationsCard';
 import PixelAvatar from '../PixelAvatar';
-import PixelAvatarPicker, { useUserPixelSprite } from '../PixelAvatarPicker';
+import ProfileAvatar from '../ProfileAvatar';
+import ProfilePhotoEditor from '../ProfilePhotoEditor';
+import { COMPANION_SPRITE_ID } from '../../shared/profilePhoto';
 import { IntelligenceSettings } from '../IntelligenceSettings';
 import { THEME_OPTIONS, useAppTheme } from '../../src/theme/ThemeContext';
 import { hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
@@ -101,7 +103,6 @@ export default function ProfileScreen() {
     ['Calories consumed', `${Math.round(n.logs.reduce((sum, log) => sum + log.macros.calories, 0)).toLocaleString()} kcal`, 'All time from your diary'],
     ['Protein consumed', `${Math.round(n.logs.reduce((sum, log) => sum + log.macros.protein, 0)).toLocaleString()} g`, 'All time from your diary'],
   ];
-  const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
   const weekStart = shiftDate(localDate(), -6);
 
   const saveJourney = () => void act(async () => {
@@ -122,10 +123,10 @@ export default function ProfileScreen() {
 
   return (
     <Page>
-      <Heading eyebrow="BUILT AROUND YOU" title="Profile" subtitle="Your journey, your targets and your cozy companion." />
+      <Heading eyebrow="BUILT AROUND YOU" title="Profile" subtitle="Your photo, journey and targets in one place." />
       <Card>
         <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
-          <PixelAvatar spriteId={spriteId} seed={n.user?.id ?? n.profile.displayName} size={88} />
+          <ProfileAvatar name={n.profile.displayName} userId={n.user?.id} photoUpdatedAt={n.profile.profilePhotoUpdatedAt} localPhotoUri={n.profile.profilePhotoDataUri} size={88} />
           <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
             <Text style={[s.title, { fontSize: 27 }]}>{n.profile.displayName}</Text>
             <Text style={s.sub}>{n.profile.age} years · {n.profile.sex === 'male' ? 'Male' : 'Female'}</Text>
@@ -256,7 +257,7 @@ export default function ProfileScreen() {
             <Pressable key={activity} accessibilityRole="radio" accessibilityState={{ checked: p.activity === activity }} accessibilityLabel={label} onPress={() => { void hapticTabSelect(); setP({ ...p, activity }); }}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 16, borderWidth: p.activity === activity ? 2.5 : 1.5, borderColor: p.activity === activity ? '#8A5A2B' : C.line, backgroundColor: p.activity === activity ? '#FFF1CF' : C.cardInner }}>
               <View style={{ width: 72, height: 72, borderRadius: 16, backgroundColor: p.activity === activity ? '#FFF8EC' : C.card, borderWidth: 1, borderColor: p.activity === activity ? '#D9A441' : C.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-                <PixelAvatar spriteId={spriteId} size={64} pose={pose} selected={p.activity === activity} bare interactive={false} />
+                <PixelAvatar spriteId={COMPANION_SPRITE_ID} size={64} pose={pose} selected={p.activity === activity} bare interactive={false} />
               </View>
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                 <Text style={{ color: p.activity === activity ? '#4A2E18' : C.text, fontSize: 15, fontWeight: '900' }}>{label}</Text>
@@ -291,7 +292,7 @@ export default function ProfileScreen() {
         )}
       </Card>
 
-      <PixelAvatarPicker seed={n.user?.id ?? n.profile.displayName} />
+      <ProfilePhotoEditor />
       <IntelligenceSettings />
       <NativeIntegrationsCard />
 

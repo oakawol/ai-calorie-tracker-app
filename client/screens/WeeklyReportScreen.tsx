@@ -11,7 +11,7 @@ import { getBundledIndianFoods } from '../../src/services/indianFoods';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { hapticGoalCelebration, hapticTabSelect } from '../../src/utils/haptics';
 import PixelAvatar from '../PixelAvatar';
-import { useUserPixelSprite } from '../PixelAvatarPicker';
+import ProfileAvatar from '../ProfileAvatar';
 import PrivateMealPhoto from '../PrivateMealPhoto';
 import { C, s, Page, Card, Heading, Button, Progress } from '../ui';
 
@@ -42,7 +42,6 @@ export default function WeeklyReportScreen() {
   const [feedback, setFeedback] = useState('');
   const [feedbackSaved, setFeedbackSaved] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
-  const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
 
   const weekLogs = n.logs.filter((log) => days.includes(log.date));
   const loggedDays = days.filter((date) => weekLogs.some((log) => log.date === date));
@@ -192,7 +191,7 @@ export default function WeeklyReportScreen() {
       <Heading eyebrow="WEEKLY REPORT" title="Your week in the garden" subtitle={`${days[0]} to ${today} · computed from your real logs`} />
       <Card>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-          <PixelAvatar spriteId={spriteId} seed={n.user?.id ?? n.profile.displayName} size={72} />
+          <ProfileAvatar name={n.profile.displayName} userId={n.user?.id} photoUpdatedAt={n.profile.profilePhotoUpdatedAt} localPhotoUri={n.profile.profilePhotoDataUri} size={72} />
           <View style={{ flex: 1, gap: 3 }}>
             <Text style={s.label}>Harvest check</Text>
             <Text style={s.sub}>{loggedDays.length} nourished days · streak {n.streak.current} days. Your companion kept watch all week.</Text>

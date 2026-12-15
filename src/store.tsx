@@ -12,8 +12,9 @@ import { activateReminderAccount } from './services/notifications';
 import { getHealthStatus, flushHealthDeletes, HEALTH_PROVIDER_NAME, readHealthWeights, writeMealToHealth, removeMealFromHealth, writeWeightToHealth } from './services/healthKit';
 import { createDemoLogs, createDemoWeights, DEFAULT_GOALS, DEFAULT_PROFILE } from '../shared/seed';
 import { localDate, parseLocalDate } from '../shared/dates';
-import { oracleCurrentUser, oracleDeleteAccount, oracleDeletePhoto, oracleLoadDiary, oracleLogout, oracleSaveDiary, oracleSetWeeklyReportPreference, oracleUploadPhoto, oracleWeeklyReportPreference, requestEmailOtp, verifyEmailOtp } from './lib/oracleAuth';
+import { oracleCurrentUser, oracleDeleteAccount, oracleDeletePhoto, oracleLoadDiary, oracleLogout, oracleSaveDiary, oracleSetWeeklyReportPreference, oracleUploadPhoto, oracleUploadProfilePhoto, oracleWeeklyReportPreference, requestEmailOtp, verifyEmailOtp } from './lib/oracleAuth';
 import { hasInlineMealPhoto, inlinePhotoBase64, orphanedPhotoIds } from '../shared/mealPhoto';
+import { migrateProfileAvatar } from '../shared/profilePhoto';
 import { DEFAULT_APP_SETTINGS, emptyExtras, foodSnapshot, type AccountData } from './lib/accountData';
 
 export interface AppUser { id: string; email?: string }
@@ -71,6 +72,7 @@ function readData(raw: string | null): AccountData | null {
       value.appSettings = { ...DEFAULT_APP_SETTINGS, ...(value.appSettings ?? {}) };
       // Existing installations keep their diary; new installs start with guided setup.
       value.profile.onboardingCompleted ??= true;
+      value.profile = migrateProfileAvatar(value.profile);
       return value;
     }
   } catch { /* Start from the bundled data if storage is damaged. */ }
@@ -135,7 +137,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     oracleSyncTimer.current = null;
   };
   async function migrateInlinePhotos(data: AccountData): Promise<{ data: AccountData; failures: number }> {
-    if (!hasInlineMealPhoto(data)) return { data, failures: 0 };
+    if (!hasInlineMealPhoto(data) && !data.profile.profilePhotoDataUri) return { data, failures: 0 };
     const cache = new Map<string, string>();
     let failures = 0;
     const convert = async <T extends Food>(food: T): Promise<T> => {
@@ -159,7 +161,15 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         return { ...photo, image: undefined, photoId };
       } catch { failures += 1; return photo; }
     }));
-    return { data: { ...data, logs, foodHistory, savedFoods, progressPhotos }, failures };
+    let profile = data.profile;
+    const profileBase64 = inlinePhotoBase64(profile.profilePhotoDataUri);
+    if (profileBase64) {
+      try {
+        const profilePhotoUpdatedAt = await oracleUploadProfilePhoto(profileBase64);
+        profile = { ...profile, profilePhotoUpdatedAt, profilePhotoDataUri: undefined };
+      } catch { failures += 1; }
+    }
+    return { data: { ...data, profile, logs, foodHistory, savedFoods, progressPhotos }, failures };
   }
   async function loadOracleAccount(oracleUser: AppUser) {
     cancelOracleSync();
@@ -356,7 +366,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async addBiomarker(log) { await mutate(current => ({ ...current, biomarkers: [...current.biomarkers, { ...log, id: id() }] })); },
     async addProgressPhoto(photo) { await mutate(current => ({ ...current, progressPhotos: [...current.progressPhotos, { ...photo, id: id() }] })); },
     async updateAppSettings(patch) { await mutate(current => ({ ...current, appSettings: { ...current.appSettings, ...patch } })); },
-    async updateProfile(patch) { await mutate(current => { const profile = { ...current.profile, ...patch }; const relevant = ['sex','age','height','weight','targetWeight','activity','goal','weeklyRateKg','bodyFatPct','proteinGoalG','fiberGoalG','waterGoalMl','dailyStepsGoal'].some(key => key in patch); return { ...current, profile, goals: relevant ? calculateDailyTargets(profile) : current.goals }; }); },
+    async updateProfile(patch) { await mutate(current => { const profile = migrateProfileAvatar({ ...current.profile, ...patch }); const relevant = ['sex','age','height','weight','targetWeight','activity','goal','weeklyRateKg','bodyFatPct','proteinGoalG','fiberGoalG','waterGoalMl','dailyStepsGoal'].some(key => key in patch); return { ...current, profile, goals: relevant ? calculateDailyTargets(profile) : current.goals }; }); },
     async uploadMealPhoto(imageBase64) { if (authKind.current !== 'oracle') return null; return oracleUploadPhoto(imageBase64); },
     async weeklyReportEmail() { if (authKind.current !== 'oracle') return false; return oracleWeeklyReportPreference(); },
     async setWeeklyReportEmail(enabled) { if (authKind.current !== 'oracle') throw new Error('Sign in with your Oakawol email account first.'); return oracleSetWeeklyReportPreference(enabled); },
@@ -407,7 +417,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       await value.addFood(combineFoods(routine.name, routine.foods), routine.meal, date);
     },
     async completeOnboarding(profile) {
-      const nextProfile = { ...profile, displayName: profile.displayName.trim() || 'You', onboardingCompleted: true };
+      const nextProfile = migrateProfileAvatar({ ...profile, profilePhotoUpdatedAt: dataRef.current.profile.profilePhotoUpdatedAt, profilePhotoDataUri: dataRef.current.profile.profilePhotoDataUri, displayName: profile.displayName.trim() || 'You', onboardingCompleted: true });
       const goals = calculateDailyTargets(nextProfile);
       const weight: WeightLog = { id: dataRef.current.weights.find(entry => entry.date === localDate())?.id ?? id(), date: localDate(), weight: profile.weight };
       await mutate(current => ({ ...current, profile: nextProfile, goals, weights: current.weights.length ? current.weights : [weight] }));

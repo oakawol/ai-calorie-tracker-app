@@ -8,7 +8,8 @@ import { THEME_OPTIONS, useAppTheme } from '../../src/theme/ThemeContext';
 import { hapticStrongSelection, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
 import { setRemindersEnabled } from '../../src/services/notifications';
 import PixelAvatar from '../PixelAvatar';
-import { useUserPixelSprite } from '../PixelAvatarPicker';
+import ProfileAvatar from '../ProfileAvatar';
+import ProfilePhotoEditor from '../ProfilePhotoEditor';
 import ThemeLogo from '../ThemeLogo';
 import NativeIntegrationsCard from '../NativeIntegrationsCard';
 import { IntelligenceSettings } from '../IntelligenceSettings';
@@ -96,7 +97,6 @@ export default function SettingsScreen() {
   const [heightUnit, setHeightUnit] = useState<'cm' | 'ft'>('cm');
   const [heightInput, setHeightInput] = useState(String(n.profile.height));
   const [bodyFat, setBodyFat] = useState(Math.round(n.profile.bodyFatPct ?? 20));
-  const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
 
   useEffect(() => {
     void AsyncStorage.getItem(LOCAL_KEY).then((raw) => {
@@ -158,12 +158,13 @@ export default function SettingsScreen() {
           {openSection === 'Personal Info' && (
             <>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-                <PixelAvatar spriteId={spriteId} seed={n.user?.id ?? n.profile.displayName} size={64} />
+                <ProfileAvatar name={n.profile.displayName} userId={n.user?.id} photoUpdatedAt={n.profile.profilePhotoUpdatedAt} localPhotoUri={n.profile.profilePhotoDataUri} size={64} />
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={{ color: C.text, fontWeight: '800', fontSize: 17 }}>{n.profile.displayName}</Text>
                   <Text style={s.sub}>{n.user?.email ?? 'Guest on this device'}{n.user ? ' · email verified by sign in' : ''}</Text>
                 </View>
               </View>
+              <ProfilePhotoEditor compact />
               <Field label="Full name" value={name} onChange={setName} />
               <Field label="Email" value={n.user?.email ?? ''} onChange={() => undefined} />
               <Text style={s.sub}>{n.user ? 'Email is verified through your sign in. Changing email is not available in this build.' : 'Sign in to verify an email for sync and weekly reports.'}</Text>
@@ -404,8 +405,8 @@ export default function SettingsScreen() {
               <Text style={s.sub}>AI Chat tries Cohere Command A+ first when its trial key is installed on the Oakawol server. The Cohere trial is noncommercial only. Cloudflare Workers AI Gemma 4 26B is the fallback. Only a compact diary summary is sent. Raw diary rows and photos are not sent.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Food photo scanning</Text>
               <Text style={s.sub}>When you use the server scanner for a food photo, a packet label photo or a voice recording, it is sent to Google Gemini. Numbers are always shown for you to check and edit before saving.</Text>
-              <Text style={{ color: C.text, fontWeight: '800' }}>Avatar sprites</Text>
-              <Text style={s.sub}>Chibi avatar sprites were generated for Oakawol Calorie Tracker and finished by Oakawol.</Text>
+              <Text style={{ color: C.text, fontWeight: '800' }}>Companion and profile photo</Text>
+              <Text style={s.sub}>The companion sprite was generated for Oakawol Calorie Tracker and finished by Oakawol. Your profile photo is stored privately with your account and is shown only to you and members of chat rooms you join.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Food database sources</Text>
               <Text style={s.sub}>Barcode and packaged product data: Open Food Facts contributors. Database licence: Open Database License. Product page: world.openfoodfacts.org. Crowd sourced label data can be wrong or incomplete, so the app shows warnings and lets you correct it.</Text>
               <Text style={s.sub}>Generic food nutrition: U.S. Department of Agriculture, Agricultural Research Service, FoodData Central. Data are public domain under CC0 1.0. Source: fdc.nal.usda.gov.</Text>

@@ -1,0 +1,131 @@
+import React, { useState } from 'react';
+import { Alert, Platform, Pressable, Text, View } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
+import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
+import { Camera, Images, Trash2 } from 'lucide-react-native';
+import { useNutrition } from '../src/store';
+import { oracleDeleteProfilePhoto, oracleUploadProfilePhoto } from '../src/lib/oracleAuth';
+import { hapticStrongSelection } from '../src/utils/haptics';
+import ProfileAvatar from './ProfileAvatar';
+import { Button, C, Card, s } from './ui';
+
+export default function ProfilePhotoEditor({ compact = false }: { compact?: boolean }) {
+  const n = useNutrition();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const hasPhoto = Boolean(n.profile.profilePhotoDataUri || n.profile.profilePhotoUpdatedAt);
+
+  const saveAsset = async (asset: ImagePicker.ImagePickerAsset) => {
+    const side = Math.min(asset.width, asset.height);
+    const cropped = await manipulateAsync(
+      asset.uri,
+      [
+        { crop: { originX: Math.max(0, (asset.width - side) / 2), originY: Math.max(0, (asset.height - side) / 2), width: side, height: side } },
+        { resize: { width: 512, height: 512 } },
+      ],
+      { compress: 0.82, format: SaveFormat.JPEG, base64: true },
+    );
+    if (!cropped.base64) throw new Error('Photo prepare nahi hui. Dusri photo try karo.');
+    if (n.user) {
+      const updatedAt = await oracleUploadProfilePhoto(cropped.base64);
+      await n.updateProfile({ profilePhotoUpdatedAt: updatedAt, profilePhotoDataUri: undefined });
+      setMessage('Profile photo saved to your private account.');
+    } else {
+      await n.updateProfile({
+        profilePhotoUpdatedAt: undefined,
+        profilePhotoDataUri: `data:image/jpeg;base64,${cropped.base64}`,
+      });
+      setMessage('Profile photo saved on this device. Sign in karne par account me sync ho jayegi.');
+    }
+    void hapticStrongSelection();
+  };
+
+  const choose = async (source: 'camera' | 'gallery') => {
+    if (busy) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const permission = source === 'camera'
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) throw new Error(source === 'camera' ? 'Camera permission off hai.' : 'Photo permission off hai.');
+      const options: ImagePicker.ImagePickerOptions = {
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.92,
+      };
+      const result = source === 'camera'
+        ? await ImagePicker.launchCameraAsync(options)
+        : await ImagePicker.launchImageLibraryAsync(options);
+      if (!result.canceled && result.assets[0]) await saveAsset(result.assets[0]);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Profile photo save nahi hui.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    if (busy || !hasPhoto) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      if (n.user && n.profile.profilePhotoUpdatedAt) await oracleDeleteProfilePhoto();
+      await n.updateProfile({ profilePhotoUpdatedAt: undefined, profilePhotoDataUri: undefined });
+      setMessage('Profile photo removed.');
+      void hapticStrongSelection();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Profile photo remove nahi hui.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmRemove = () => {
+    if (Platform.OS === 'web') {
+      void remove();
+      return;
+    }
+    Alert.alert('Remove profile photo?', 'Your initials will show instead.', [
+      { text: 'Keep photo', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: () => void remove() },
+    ]);
+  };
+
+  return (
+    <Card style={{ gap: 13 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+        <ProfileAvatar
+          name={n.profile.displayName}
+          userId={n.user?.id}
+          photoUpdatedAt={n.profile.profilePhotoUpdatedAt}
+          localPhotoUri={n.profile.profilePhotoDataUri}
+          size={compact ? 64 : 78}
+        />
+        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+          <Text style={s.label}>Your profile photo</Text>
+          <Text style={s.sub}>{hasPhoto ? 'Ye photo header, Social aur chat me dikhegi.' : 'Apni photo lagao. Nahi lagayi to naam ke initials dikhenge.'}</Text>
+          <Text style={[s.sub, { fontSize: 11 }]}>{n.user ? 'Private account storage. Chat members ko profile photo dikh sakti hai.' : 'Guest photo is device par rahegi.'}</Text>
+        </View>
+      </View>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 9 }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Take profile photo" disabled={busy} onPress={() => void choose('camera')} style={{ flex: 1, flexBasis: '46%', minWidth: 132, minHeight: 50, borderRadius: 14, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: busy ? 0.55 : 1 }}>
+          <Camera color={C.coral} size={19} />
+          <Text style={{ color: C.text, fontWeight: '900', fontSize: 13 }}>{busy ? 'Saving' : 'Camera'}</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Choose profile photo from gallery" disabled={busy} onPress={() => void choose('gallery')} style={{ flex: 1, flexBasis: '46%', minWidth: 132, minHeight: 50, borderRadius: 14, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: busy ? 0.55 : 1 }}>
+          <Images color={C.coral} size={19} />
+          <Text style={{ color: C.text, fontWeight: '900', fontSize: 13 }}>Gallery</Text>
+        </Pressable>
+      </View>
+      {hasPhoto && (
+        <Pressable accessibilityRole="button" accessibilityLabel="Remove profile photo" disabled={busy} onPress={confirmRemove} style={{ minHeight: 46, borderRadius: 14, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: busy ? 0.55 : 1 }}>
+          <Trash2 color={C.muted} size={17} />
+          <Text style={{ color: C.muted, fontWeight: '900', fontSize: 13 }}>Remove photo</Text>
+        </Pressable>
+      )}
+      {!!message && <Text accessibilityRole="alert" style={s.sub}>{message}</Text>}
+    </Card>
+  );
+}

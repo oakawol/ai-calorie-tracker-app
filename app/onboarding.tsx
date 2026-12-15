@@ -13,8 +13,8 @@ import { RoamingCompanion } from '../src/components/RoamingCompanion';
 import { WheelPicker } from '../src/components/WheelPicker';
 import { StepsSlider } from '../src/components/StepsSlider';
 import { TdeeBreakdown } from '../src/components/TdeeBreakdown';
-import { AvatarCarousel, useUserPixelSprite } from '../client/PixelAvatarPicker';
-import PixelAvatar, { avatarSpritesForSex, isAvatarSpriteId, type PixelAvatarPose, type PixelSpriteId } from '../client/PixelAvatar';
+import PixelAvatar, { type PixelAvatarPose } from '../client/PixelAvatar';
+import { COMPANION_SPRITE_ID } from '../shared/profilePhoto';
 import type { CompanionFocus } from '../shared/companion';
 import { paceNeedsAcknowledgement } from '../shared/pace';
 import { getHealthStatus, HEALTH_PROVIDER_NAME, openHealthConnectSettings, requestHealthAccess, setHealthEnabled } from '../src/services/healthKit';
@@ -24,7 +24,7 @@ const TITLES = ['What brings you here?', 'Set your cozy pace.', 'Tell me about y
 const SUBTITLES = [
   'Start with your focus. You can change it as life changes.',
   'Choose a target and a pace that feels kind.',
-  'Pick your sprite and share the basics.',
+  'Share the basics for your plan.',
   'Choose your daily rhythm and step goal.',
   'A flexible plan for your next chapter.',
 ];
@@ -87,7 +87,6 @@ function UnitToggle({ options, value, onChange, colors }: {
 
 export default function OnboardingScreen() {
   const n = useNutrition();
-  const { chooseSprite } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
   const insets = useSafeAreaInsets();
   const { width: windowWidth } = useWindowDimensions();
   const { mode, colors, setMode } = useAppTheme();
@@ -107,7 +106,7 @@ export default function OnboardingScreen() {
   const [weightKg, setWeightKg] = useState(70);
   const [weightUnit, setWeightUnit] = useState('kg');
   const [sex, setSex] = useState<Profile['sex']>('male');
-  const [avatarId, setAvatarId] = useState<PixelSpriteId>('male-01');
+  const avatarId = COMPANION_SPRITE_ID;
   const [activity, setActivity] = useState<ActivityLevel>(1.45);
   const [dailySteps, setDailySteps] = useState(8000);
   const [activityHint, setActivityHint] = useState('');
@@ -133,7 +132,6 @@ export default function OnboardingScreen() {
       setHeightCm(Math.round(p.height));
       setWeightKg(Math.round(p.weight));
       setSex(p.sex);
-      setAvatarId(isAvatarSpriteId(p.avatarId) && p.avatarId.startsWith(p.sex) ? p.avatarId : avatarSpritesForSex(p.sex)[0]!.id);
       setActivity(p.activity === 1.8 ? 1.625 : p.activity);
       setDailySteps(p.dailyStepsGoal ?? 8000);
     }
@@ -219,7 +217,6 @@ export default function OnboardingScreen() {
     setError('');
     try {
       await n.completeOnboarding(profile);
-      await chooseSprite(avatarId);
       void hapticGoalCelebration();
       router.replace('/');
     } catch (reason) {
@@ -273,7 +270,6 @@ export default function OnboardingScreen() {
   const pickSex = (value: Profile['sex']) => {
     choose(() => {
       setSex(value);
-      if (!avatarId.startsWith(value)) setAvatarId(avatarSpritesForSex(value)[0]!.id);
     });
   };
 
@@ -497,15 +493,11 @@ export default function OnboardingScreen() {
                           }}
                         >
                           <Stamp active={active} />
-                          <PixelAvatar spriteId={avatarSpritesForSex(value)[0]!.id} size={46} bare interactive={false} />
+                          <Text style={{ color: colors.coral, fontSize: 24, lineHeight: 30, fontWeight: '900' }}>{value === 'male' ? 'M' : 'F'}</Text>
                           <Text style={{ color: colors.text, fontSize: 16, fontWeight: '900' }}>{value === 'male' ? 'Male' : 'Female'}</Text>
                         </Pressable>
                       );
                     })}
-                  </View>
-                  <View style={{ gap: 6 }}>
-                    <Text style={[s.label, { fontSize: 14, lineHeight: 21, color: colors.text, includeFontPadding: true }]}>Choose your sprite{name.trim() ? `, ${name.trim().split(/\s+/)[0]}` : ''}</Text>
-                    <AvatarCarousel sex={sex} value={avatarId} onChange={id => { setAvatarId(id); setError(''); }} />
                   </View>
                 </>
               )}

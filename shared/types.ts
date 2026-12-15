@@ -54,7 +54,7 @@ export interface Profile {
   displayName: string; age: number; height: number; weight: number; targetWeight: number;
   sex: 'male' | 'female'; activity: ActivityLevel; goal: 'lose' | 'maintain' | 'gain';
   bodyFatPct?: number; weeklyRateKg?: number; dailyStepsGoal?: number; onboardingCompleted?: boolean;
-  avatarId?: string; dynamicCalories?: boolean; sleepGoalHours?: number; sleepStart?: string; sleepEnd?: string;
+  avatarId?: string; profilePhotoUpdatedAt?: number; profilePhotoDataUri?: string; dynamicCalories?: boolean; sleepGoalHours?: number; sleepStart?: string; sleepEnd?: string;
   waterGoalMl?: number; proteinGoalG?: number; fiberGoalG?: number; startWeight?: number; journeyStartDate?: string;
 }
 export interface ScannerEstimate {

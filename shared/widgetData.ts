@@ -53,7 +53,7 @@ export function buildWidgetSnapshot(input: {
     fiberEaten,
     fiberOver: fiberEaten > fiberGoal,
     theme: input.theme ?? 'stardew_dark',
-    avatarId: input.profile.avatarId ?? 'male-01',
+    avatarId: 'male-01',
     updatedAt: (input.now ?? new Date()).toISOString(),
   };
 }

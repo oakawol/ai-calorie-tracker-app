@@ -303,3 +303,29 @@ export async function oracleTranscribeChatAudio(mimeType: string, audioBase64: s
   }
   return body.transcript;
 }
+
+
+export async function oracleUploadProfilePhoto(rawBase64: string): Promise<number> {
+  let imageBase64: string;
+  try { imageBase64 = stripJpegMetadataBase64(rawBase64); }
+  catch { throw new Error('That profile photo could not be saved. Try another photo.'); }
+  const body = await call('/profile-photo', { method: 'POST', body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64 }) }, true);
+  if (typeof body.updatedAt !== 'number') throw new Error('Your profile photo could not be saved. Please try again.');
+  return body.updatedAt;
+}
+
+export async function oracleDeleteProfilePhoto(): Promise<void> {
+  await call('/profile-photo', { method: 'DELETE' }, true);
+}
+
+export async function oracleDownloadProfilePhotoDataUri(userId: string, updatedAt: number): Promise<string> {
+  const token = await getToken();
+  if (!token) throw new Error('Sign in again.');
+  let response: Response;
+  try {
+    response = await fetch(`${CALORIE_API_URL}/profile-photo/${encodeURIComponent(userId)}?v=${encodeURIComponent(String(updatedAt))}`, { headers: { Authorization: `Bearer ${token}` } });
+  } catch { throw new Error('Could not reach the Oakawol server.'); }
+  if (!response.ok) throw new Error('This profile photo is not available.');
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  return `data:image/jpeg;base64,${bytesToBase64(bytes)}`;
+}

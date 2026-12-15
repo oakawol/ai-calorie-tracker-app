@@ -31,6 +31,7 @@ import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
 import { microSummary } from '../MicronutrientsCard';
 import PixelAvatar from '../PixelAvatar';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
+import ProfileAvatar from '../ProfileAvatar';
 import { Button, C, Card, s } from '../ui';
 
 const SUGGESTIONS = [
@@ -702,11 +703,14 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
                     </View>
                   )}
                   {message.role === 'user' ? (
-                    <View style={{ alignSelf: 'flex-end', maxWidth: compactChat ? '90%' : '86%', minWidth: 0 }}>
-                      <View style={{ backgroundColor: C.coral, borderRadius: 19, borderBottomRightRadius: 6, paddingHorizontal: 15, paddingVertical: 11, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.18, shadowRadius: 6, elevation: 3 }}>
-                        <Text style={{ color: C.onAccent, fontSize: 14, lineHeight: 20, fontWeight: '600' }}>{message.content}</Text>
+                    <View style={{ alignSelf: 'flex-end', maxWidth: compactChat ? '94%' : '90%', minWidth: 0, flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
+                      <View style={{ flexShrink: 1, minWidth: 0 }}>
+                        <View style={{ backgroundColor: C.coral, borderRadius: 19, borderBottomRightRadius: 6, paddingHorizontal: 15, paddingVertical: 11, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.18, shadowRadius: 6, elevation: 3 }}>
+                          <Text style={{ color: C.onAccent, fontSize: 14, lineHeight: 20, fontWeight: '600' }}>{message.content}</Text>
+                        </View>
+                        <Text style={{ color: C.muted, fontSize: 10, textAlign: 'right', marginTop: 3 }}>{timeLabel(message.createdAt)}</Text>
                       </View>
-                      <Text style={{ color: C.muted, fontSize: 10, textAlign: 'right', marginTop: 3 }}>{timeLabel(message.createdAt)}</Text>
+                      <ProfileAvatar name={n.profile.displayName} userId={n.user?.id} photoUpdatedAt={n.profile.profilePhotoUpdatedAt} localPhotoUri={n.profile.profilePhotoDataUri} size={34} />
                     </View>
                   ) : (
                     <View style={{ flexDirection: 'row', gap: 9, alignItems: 'flex-end', maxWidth: '98%', minWidth: 0 }}>
