@@ -14,6 +14,7 @@ import { WheelPicker } from '../src/components/WheelPicker';
 import { StepsSlider } from '../src/components/StepsSlider';
 import { TdeeBreakdown } from '../src/components/TdeeBreakdown';
 import PixelAvatar, { type PixelAvatarPose } from '../client/PixelAvatar';
+import ThemeLogo from '../client/ThemeLogo';
 import { COMPANION_SPRITE_ID } from '../shared/profilePhoto';
 import type { CompanionFocus } from '../shared/companion';
 import { paceNeedsAcknowledgement } from '../shared/pace';
@@ -288,6 +289,7 @@ export default function OnboardingScreen() {
     >
       <View style={{ paddingHorizontal: windowWidth < 350 ? 14 : 18, paddingTop: 10, gap: 12, width: '100%', maxWidth: 610, alignSelf: 'center' }}>
         <View style={[s.row, { flexWrap: 'nowrap', gap: 10 }]}>
+          <View style={{ width: 34, height: 34, flexShrink: 0, flexGrow: 0 }}><ThemeLogo size={34} /></View>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} maxFontSizeMultiplier={1.15} style={{ flex: 1, minWidth: 0, color: colors.text, fontSize: windowWidth < 350 ? 16.5 : 20, lineHeight: 26, fontWeight: '900', letterSpacing: -0.6 }}>
             Oakawol<Text style={{ color: colors.coral }}> Calorie Tracker</Text>
           </Text>
