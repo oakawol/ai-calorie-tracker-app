@@ -631,6 +631,7 @@ export async function roomVoiceFileUri(roomId: string, message: RoomMessage): Pr
 }
 
 export interface RoomSocket {
+  sendPresenceState(foreground: boolean, activeRoomId: string | null): void;
   sendTyping(roomId: string, typing: boolean): void;
   sendRecording(roomId: string, recording: boolean): void;
   sendDelivered(roomId: string, at: number): void;
@@ -645,6 +646,17 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
   let attempts = 0;
   let ready = false;
   const pendingDelivered = new Map<string, number>();
+  let latestPresenceState: { foreground: boolean; activeRoomId: string | null } | null = null;
+  const flushPresenceState = () => {
+    if (!ready || !socket || socket.readyState !== WebSocket.OPEN || !latestPresenceState) return;
+    try {
+      socket.send(JSON.stringify({
+        type: 'presence_state',
+        foreground: latestPresenceState.foreground,
+        activeRoomId: latestPresenceState.activeRoomId,
+      }));
+    } catch { /* reconnect handles it */ }
+  };
   const flushDelivered = () => {
     if (!ready || !socket || socket.readyState !== WebSocket.OPEN) return;
     for (const [roomId, at] of pendingDelivered) {
@@ -668,6 +680,7 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
         if (parsed.type === 'ready') {
           attempts = 0;
           ready = true;
+          flushPresenceState();
           flushDelivered();
           onState(true);
           if (heartbeat) clearInterval(heartbeat);
@@ -697,6 +710,10 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
   void connect();
 
   return {
+    sendPresenceState(foreground, activeRoomId) {
+      latestPresenceState = { foreground, activeRoomId };
+      flushPresenceState();
+    },
     sendTyping(roomId, typing) {
       try { socket?.send(JSON.stringify({ type: 'typing', roomId, typing })); } catch { /* offline */ }
     },

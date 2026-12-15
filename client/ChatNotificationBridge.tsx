@@ -1,11 +1,12 @@
 import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 import { router, usePathname } from 'expo-router';
+import * as Linking from 'expo-linking';
 import { useNutrition } from '../src/store';
 import { connectRoomSocket, listRooms, markRoomDelivered, syncRoomDeliveryReceipts } from '../src/lib/roomChat';
 import { syncBackgroundSteps } from '../src/services/backgroundSteps';
 import { registerFestivalIconBackgroundTask, syncFestivalAppIcon } from '../src/services/appIcon';
-import { addNotificationTapListener, checkStepMilestones, clearChatBadge, getActiveChatRoom, notifyChatMessage, notifyMusicInvite, registerChatNotifications } from '../src/services/chatNotifications';
+import { addNotificationTapListener, checkStepMilestones, clearChatBadge, getActiveChatRoom, notifyChatMessage, notifyMusicInvite, parseChatDeepLink, refreshNtfyCompanionStatus, registerChatNotifications, setPendingChatRoom } from '../src/services/chatNotifications';
 import { getHealthStatus, readHealthSummary } from '../src/services/healthKit';
 import { localDate } from '../shared/dates';
 
@@ -30,12 +31,24 @@ export default function ChatNotificationBridge() {
   useEffect(() => {
     let remove: () => void = () => undefined;
     void addNotificationTapListener(url => router.navigate(url as never)).then(fn => { remove = fn; });
-    return () => remove();
+    const handleDeepLink = (url: string | null) => {
+      const parsed = parseChatDeepLink(url);
+      if (!parsed) return;
+      if (parsed.roomId) setPendingChatRoom(parsed.roomId);
+      router.navigate('/chat' as never);
+    };
+    void Linking.getInitialURL().then(handleDeepLink).catch(() => undefined);
+    const linkSubscription = Linking.addEventListener('url', event => handleDeepLink(event.url));
+    return () => {
+      remove();
+      linkSubscription.remove();
+    };
   }, []);
 
   useEffect(() => {
     if (!signedIn) return;
     void registerChatNotifications({ ask: false }).catch(() => undefined);
+    void refreshNtfyCompanionStatus().catch(() => undefined);
     void clearChatBadge();
     const socket = connectRoomSocket(event => {
       if (event.type === 'music') {
@@ -52,10 +65,29 @@ export default function ChatNotificationBridge() {
         })
         .catch(() => notifyChatMessage('Chat', event.message));
     }, live => { if (live) void syncRoomDeliveryReceipts().catch(() => undefined); });
+    const sendPresenceState = () => {
+      const foreground = AppState.currentState === 'active';
+      socket.sendPresenceState(
+        foreground,
+        foreground && pathnameRef.current === '/chat' ? getActiveChatRoom() : null,
+      );
+    };
+    sendPresenceState();
+    const presenceTimer = setInterval(sendPresenceState, 5000);
     const subscription = AppState.addEventListener('change', state => {
-      if (state === 'active') { void syncRoomDeliveryReceipts().catch(() => undefined); void registerChatNotifications({ ask: false }).catch(() => undefined); }
+      sendPresenceState();
+      if (state === 'active') {
+        void syncRoomDeliveryReceipts().catch(() => undefined);
+        void registerChatNotifications({ ask: false }).catch(() => undefined);
+        void refreshNtfyCompanionStatus().catch(() => undefined);
+      }
     });
-    return () => { subscription.remove(); socket.close(); };
+    return () => {
+      clearInterval(presenceTimer);
+      subscription.remove();
+      socket.sendPresenceState(false, null);
+      socket.close();
+    };
   }, [signedIn, owner]);
 
   // Re-register closed-app step checks once the real account and goal

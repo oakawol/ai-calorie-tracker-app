@@ -1,0 +1,480 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Linking, Platform, Pressable, Switch, Text, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Bell, Check, Copy, LockKeyhole, RefreshCw, Trash2 } from 'lucide-react-native';
+import { useAppTheme } from '../src/theme/ThemeContext';
+import { copyRoomText } from '../src/lib/roomImageActions';
+import {
+  disconnectNtfyCompanion,
+  getChatPushConfigStatus,
+  getNtfyCompanionStatus,
+  registerChatNotifications,
+  rotateNtfyCompanion,
+  sendNtfyTestAlert,
+  sendTestChatPush,
+  setupNtfyCompanion,
+  type NtfyCompanionDetails,
+  type NtfyCompanionStatus,
+} from '../src/services/chatNotifications';
+import { hapticButtonPress, hapticStrongSelection } from '../src/utils/haptics';
+
+const SERVER_URL = 'https://calorie.oakawol.online';
+const APP_STORE_URL = 'https://apps.apple.com/us/app/ntfy/id1625396347';
+type FieldKey = 'server' | 'username' | 'password' | 'topic';
+
+function StepChip({ number, label, color, dark }: { number: number; label: string; color: string; dark: boolean }) {
+  return (
+    <View style={{
+      flex: 1,
+      minWidth: 0,
+      minHeight: 38,
+      borderRadius: 13,
+      borderWidth: 1,
+      borderColor: color,
+      backgroundColor: dark ? '#111111' : '#FFFFFF',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 8,
+      paddingVertical: 7,
+    }}>
+      <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: color, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        <Text style={{ color: '#FFFFFF', fontSize: 11, lineHeight: 14, fontWeight: '900', includeFontPadding: true }}>{number}</Text>
+      </View>
+      <Text maxFontSizeMultiplier={1.12} numberOfLines={2} style={{ flex: 1, minWidth: 0, color: dark ? '#FFFFFF' : '#000000', fontSize: 11, lineHeight: 15, fontWeight: '900', includeFontPadding: true }}>{label}</Text>
+    </View>
+  );
+}
+
+export default function NtfyAlertsCard({ signedIn }: { signedIn: boolean }) {
+  const { colors, isDark } = useAppTheme();
+  const [status, setStatus] = useState<NtfyCompanionStatus | null>(null);
+  const [details, setDetails] = useState<NtfyCompanionDetails | null>(null);
+  const [busy, setBusy] = useState('');
+  const [copied, setCopied] = useState<FieldKey | null>(null);
+  const [testSent, setTestSent] = useState(false);
+  const [message, setMessage] = useState('');
+  const [androidAlerts, setAndroidAlerts] = useState(getChatPushConfigStatus().tokenRegistered);
+
+  const refresh = useCallback(async () => {
+    if (Platform.OS !== 'ios' || !signedIn) return;
+    try {
+      setStatus(await getNtfyCompanionStatus());
+    } catch {
+      setStatus(current => current ?? {
+        configured: false,
+        connected: false,
+        serverUrl: SERVER_URL,
+        createdAt: null,
+        lastTestAt: null,
+      });
+    }
+  }, [signedIn]);
+
+  useEffect(() => {
+    setDetails(null);
+    setCopied(null);
+    setTestSent(false);
+    setMessage('');
+    void refresh();
+  }, [refresh]);
+
+  async function run(key: string, task: () => Promise<void>) {
+    if (busy) return;
+    setBusy(key);
+    setMessage('');
+    try {
+      await task();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function ensureDetails(): Promise<NtfyCompanionDetails> {
+    if (details) return details;
+    const next = await setupNtfyCompanion();
+    setDetails(next);
+    setStatus(next);
+    return next;
+  }
+
+  async function copyField(field: FieldKey) {
+    await run(`copy-${field}`, async () => {
+      const value = field === 'server'
+        ? SERVER_URL
+        : (await ensureDetails())[field];
+      if (!await copyRoomText(value)) throw new Error('Copy is not available in this build.');
+      setCopied(field);
+      void hapticStrongSelection();
+      setMessage(field === 'server' ? 'Server copied.' : 'Private detail copied.');
+    });
+  }
+
+  async function sendTest() {
+    await run('test', async () => {
+      await ensureDetails();
+      await sendNtfyTestAlert();
+      setTestSent(true);
+      setStatus(current => current ? { ...current, connected: true, lastTestAt: Date.now() } : current);
+      setMessage('Test notification sent. Check your screen.');
+      void hapticStrongSelection();
+    });
+  }
+
+  async function rotate() {
+    await run('rotate', async () => {
+      const next = await rotateNtfyCompanion();
+      setDetails(next);
+      setStatus(next);
+      setCopied(null);
+      setTestSent(false);
+      setMessage('New private details are ready. Update the ntfy subscription.');
+    });
+  }
+
+  async function disconnect() {
+    await run('disconnect', async () => {
+      await disconnectNtfyCompanion();
+      setDetails(null);
+      setCopied(null);
+      setTestSent(false);
+      setStatus(current => current ? { ...current, connected: false, lastTestAt: null } : current);
+      setMessage('iPhone companion alerts are disconnected.');
+    });
+  }
+
+  const shell = {
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: isDark ? '#6D28D9' : '#C4B5FD',
+    backgroundColor: isDark ? '#050505' : '#FFFFFF',
+    padding: 16,
+    gap: 14,
+    overflow: 'hidden' as const,
+  };
+
+  if (Platform.OS === 'android') {
+    return (
+      <View style={{ ...shell, borderColor: isDark ? '#2563EB' : '#93C5FD' }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <LinearGradient colors={['#059669', '#10B981']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center' }}>
+            <Bell color="#FFFFFF" size={22} strokeWidth={2.4} />
+          </LinearGradient>
+          <View style={{ flex: 1 }} />
+          <View style={{ borderWidth: 1, borderColor: colors.green, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 }}>
+            <Text style={{ color: colors.green, fontSize: 10, lineHeight: 14, fontWeight: '900', letterSpacing: 0.8 }}>ANDROID</Text>
+          </View>
+        </View>
+        <View style={{ gap: 5 }}>
+          <Text maxFontSizeMultiplier={1.18} style={{ color: colors.text, fontSize: 19, lineHeight: 25, fontWeight: '900', includeFontPadding: true }}>Android chat alerts</Text>
+          <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, fontSize: 13, lineHeight: 20, includeFontPadding: true }}>
+            Proper chat alerts already work on Android. No companion app is needed here.
+          </Text>
+        </View>
+        <View style={{
+          borderWidth: 1,
+          borderColor: colors.green,
+          borderRadius: 18,
+          padding: 14,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 12,
+          backgroundColor: isDark ? '#052E1B' : '#ECFDF5',
+        }}>
+          <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: '#16A34A', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Check color="#FFFFFF" size={22} strokeWidth={3} />
+          </View>
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Text style={{ color: colors.text, fontSize: 15, lineHeight: 21, fontWeight: '900', includeFontPadding: true }}>
+              {androidAlerts ? 'Alerts are on' : 'No companion needed'}
+            </Text>
+            <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 18, includeFontPadding: true }}>
+              Closed app chat alerts come straight from Oakawol.
+            </Text>
+          </View>
+        </View>
+        <View style={{
+          borderWidth: 1,
+          borderColor: colors.line,
+          borderRadius: 18,
+          padding: 14,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 12,
+          backgroundColor: colors.cardInner,
+        }}>
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Text style={{ color: colors.text, fontSize: 14, lineHeight: 20, fontWeight: '900', includeFontPadding: true }}>Chat notifications</Text>
+            <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 18, includeFontPadding: true }}>Family Fitness and all rooms</Text>
+          </View>
+          <Switch
+            accessibilityLabel="Chat notifications"
+            value={androidAlerts}
+            disabled={!!busy}
+            onValueChange={next => {
+              void hapticStrongSelection();
+              if (!next) {
+                setAndroidAlerts(false);
+                setMessage('Use Android Settings to turn Oakawol notifications off.');
+                return;
+              }
+              void run('android-enable', async () => {
+                const result = await registerChatNotifications();
+                setAndroidAlerts(result.push);
+                setMessage(result.push
+                  ? 'Chat alerts are on for this phone.'
+                  : result.reason === 'permission-denied'
+                    ? 'Allow Oakawol notifications in Android Settings, then try again.'
+                    : 'Chat alerts could not register yet. Check internet and try again.');
+              });
+            }}
+            trackColor={{ true: '#16A34A', false: colors.line }}
+            thumbColor="#FFFFFF"
+          />
+        </View>
+        <Text style={{ color: colors.muted, fontSize: 10, lineHeight: 14, fontWeight: '900', letterSpacing: 1 }}>WHAT YOU SEE</Text>
+        <View style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 18, padding: 13, gap: 3, backgroundColor: colors.cardInner }}>
+          <Text style={{ color: colors.text, fontSize: 13, lineHeight: 19, fontWeight: '900', includeFontPadding: true }}>Family Fitness</Text>
+          <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 18, includeFontPadding: true }}>Aarav: Dinner is ready. Come fast!</Text>
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Send test alert"
+          disabled={!!busy}
+          onPress={() => {
+            void hapticButtonPress();
+            void run('android-test', async () => {
+              const result = await sendTestChatPush();
+              setAndroidAlerts(result.accepted > 0);
+              setMessage(result.accepted > 0
+                ? 'Test alert sent. It should arrive in a few seconds.'
+                : result.reason === 'permission-denied'
+                  ? 'Allow Oakawol notifications in Android Settings first.'
+                  : 'Test alert could not be sent yet.');
+            });
+          }}
+          style={({ pressed }) => ({
+            minHeight: 52,
+            borderRadius: 16,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: busy ? colors.cardInner : '#059669',
+            opacity: pressed ? 0.84 : 1,
+            transform: [{ scale: pressed ? 0.985 : 1 }],
+          })}
+        >
+          <Text style={{ color: busy ? colors.muted : '#FFFFFF', fontSize: 14, lineHeight: 20, fontWeight: '900' }}>
+            {busy === 'android-test' ? 'Sending test' : 'Send test alert'}
+          </Text>
+        </Pressable>
+        <Text style={{ color: colors.muted, fontSize: 11, lineHeight: 16, textAlign: 'center', includeFontPadding: true }}>
+          Same Settings look. Same tap to open room.
+        </Text>
+        {!!message && <Text accessibilityRole="alert" style={{ color: colors.text, fontSize: 12, lineHeight: 18, includeFontPadding: true }}>{message}</Text>}
+      </View>
+    );
+  }
+
+  const fields: Array<{ key: FieldKey; label: string; value: string; color: string }> = [
+    { key: 'server', label: 'SERVER URL', value: SERVER_URL, color: colors.blue },
+    { key: 'username', label: 'PRIVATE USERNAME', value: '••••••••••••', color: colors.purple },
+    { key: 'password', label: 'PRIVATE PASSWORD', value: '••••••••••••••••', color: colors.pink },
+    { key: 'topic', label: 'PRIVATE TOPIC', value: '••••••••••••••••', color: colors.orange },
+  ];
+  const progressLabel = testSent ? 'Test ready' : copied ? 'Copy details' : 'Start with step 1';
+
+  return (
+    <View style={shell}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <LinearGradient colors={['#7C3AED', '#DB2777']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center' }}>
+          <Bell color="#FFFFFF" size={22} strokeWidth={2.4} />
+        </LinearGradient>
+        <View style={{ flex: 1 }} />
+        <View style={{ borderWidth: 1, borderColor: colors.blue, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 }}>
+          <Text style={{ color: colors.blue, fontSize: 10, lineHeight: 14, fontWeight: '900', letterSpacing: 0.8 }}>IPHONE ONLY</Text>
+        </View>
+      </View>
+
+      <View style={{ gap: 5 }}>
+        <Text maxFontSizeMultiplier={1.18} style={{ color: colors.text, fontSize: 19, lineHeight: 25, fontWeight: '900', includeFontPadding: true }}>iPhone closed app alerts</Text>
+        <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, fontSize: 13, lineHeight: 20, includeFontPadding: true }}>
+          Get chat alerts even when Oakawol is fully closed. One small companion app does this job.
+        </Text>
+      </View>
+
+      <View style={{ flexDirection: 'row', gap: 7 }}>
+        <StepChip number={1} label="Install ntfy" color="#7C3AED" dark={isDark} />
+        <StepChip number={2} label="Copy details" color="#DB2777" dark={isDark} />
+        <StepChip number={3} label="Send a test" color="#EA580C" dark={isDark} />
+      </View>
+
+      {!signedIn && (
+        <Text style={{ color: colors.orange, fontSize: 13, lineHeight: 20, fontWeight: '800', includeFontPadding: true }}>
+          Sign in first so your private alerts can connect.
+        </Text>
+      )}
+      {signedIn && status && !status.configured && (
+        <Text style={{ color: colors.orange, fontSize: 13, lineHeight: 20, fontWeight: '800', includeFontPadding: true }}>
+          Companion alerts are not switched on yet. Try again shortly.
+        </Text>
+      )}
+
+      <View style={{ gap: 9 }}>
+        {fields.map(field => {
+          const done = copied === field.key;
+          return (
+            <Pressable
+              key={field.key}
+              accessibilityRole="button"
+              accessibilityLabel={`Copy ${field.label.toLowerCase()}`}
+              disabled={!signedIn || !!busy}
+              onPress={() => {
+                void hapticButtonPress();
+                void copyField(field.key);
+              }}
+              style={({ pressed }) => ({
+                minHeight: 58,
+                borderWidth: 1,
+                borderColor: done ? colors.green : colors.line,
+                borderRadius: 16,
+                paddingHorizontal: 13,
+                paddingVertical: 9,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+                backgroundColor: colors.cardInner,
+                opacity: !signedIn ? 0.55 : pressed ? 0.84 : 1,
+              })}
+            >
+              <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: field.color, flexShrink: 0 }} />
+              <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                <Text style={{ color: colors.muted, fontSize: 9, lineHeight: 13, fontWeight: '900', letterSpacing: 0.8 }}>{field.label}</Text>
+                <Text numberOfLines={1} style={{ color: colors.text, fontSize: 12, lineHeight: 18, fontWeight: '800', includeFontPadding: true }}>{field.value}</Text>
+              </View>
+              {done
+                ? <Check color={colors.green} size={19} strokeWidth={3} />
+                : <Copy color={field.color} size={18} strokeWidth={2.2} />}
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <View style={{ borderWidth: 1, borderColor: colors.yellow, borderRadius: 16, padding: 13, gap: 4, backgroundColor: isDark ? '#1C1403' : '#FFFBEB' }}>
+        <Text style={{ color: colors.text, fontSize: 13, lineHeight: 19, fontWeight: '900', includeFontPadding: true }}>Use another server</Text>
+        <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 18, includeFontPadding: true }}>
+          In ntfy tap plus. Turn on Use another server first. Paste the server and private topic. Subscribe and log in when asked with the private username and password.
+        </Text>
+      </View>
+
+      <View style={{ flexDirection: 'row', gap: 9 }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Open App Store"
+          onPress={() => {
+            void hapticButtonPress();
+            void Linking.openURL(APP_STORE_URL).catch(() => setMessage('App Store could not open. Search for ntfy by Philipp Heckel.'));
+          }}
+          style={({ pressed }) => ({ flex: 1, minWidth: 0, borderRadius: 16, overflow: 'hidden', opacity: pressed ? 0.84 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}
+        >
+          <LinearGradient colors={copied ? ['#059669', '#10B981'] : ['#7C3AED', '#DB2777']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ minHeight: 52, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 }}>
+            <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 14, lineHeight: 20, fontWeight: '900' }}>{copied ? 'Copied' : 'Open App Store'}</Text>
+          </LinearGradient>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Send test alert"
+          disabled={!signedIn || !!busy}
+          onPress={() => {
+            void hapticButtonPress();
+            void sendTest();
+          }}
+          style={({ pressed }) => ({
+            flex: 1,
+            minWidth: 0,
+            minHeight: 52,
+            borderRadius: 16,
+            borderWidth: 1,
+            borderColor: testSent ? colors.green : colors.orange,
+            alignItems: 'center',
+            justifyContent: 'center',
+            paddingHorizontal: 10,
+            backgroundColor: isDark ? '#111111' : '#FFFFFF',
+            opacity: !signedIn ? 0.55 : pressed ? 0.84 : 1,
+            transform: [{ scale: pressed ? 0.985 : 1 }],
+          })}
+        >
+          <Text numberOfLines={1} style={{ color: testSent ? colors.green : colors.orange, fontSize: 14, lineHeight: 20, fontWeight: '900' }}>
+            {busy === 'test' ? 'Sending test' : testSent ? 'Test sent' : 'Send test alert'}
+          </Text>
+        </Pressable>
+      </View>
+
+      {testSent && (
+        <View style={{ borderWidth: 1, borderColor: colors.green, borderRadius: 15, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: isDark ? '#052E1B' : '#ECFDF5' }}>
+          <Check color={colors.green} size={18} strokeWidth={3} />
+          <Text style={{ flex: 1, minWidth: 0, color: colors.text, fontSize: 12, lineHeight: 18, fontWeight: '800', includeFontPadding: true }}>
+            Test notification sent. Check your screen.
+          </Text>
+        </View>
+      )}
+
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <LockKeyhole color={colors.orange} size={16} />
+        <Text style={{ flex: 1, minWidth: 0, color: colors.muted, fontSize: 12, lineHeight: 18, includeFontPadding: true }}>
+          Keep these private. Never share them.
+        </Text>
+      </View>
+
+      {(status?.connected || details) && (
+        <View style={{ flexDirection: 'row', gap: 14, flexWrap: 'wrap' }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="New private details"
+            disabled={!!busy}
+            onPress={() => {
+              void hapticButtonPress();
+              void rotate();
+            }}
+            style={{ minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 6 }}
+          >
+            <RefreshCw color={colors.blue} size={16} />
+            <Text style={{ color: colors.blue, fontSize: 12, lineHeight: 18, fontWeight: '900' }}>
+              {busy === 'rotate' ? 'Making new details' : 'New private details'}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Disconnect iPhone companion alerts"
+            disabled={!!busy}
+            onPress={() => {
+              void hapticButtonPress();
+              void disconnect();
+            }}
+            style={{ minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 6 }}
+          >
+            <Trash2 color={colors.red} size={16} />
+            <Text style={{ color: colors.red, fontSize: 12, lineHeight: 18, fontWeight: '900' }}>
+              {busy === 'disconnect' ? 'Disconnecting' : 'Disconnect'}
+            </Text>
+          </Pressable>
+        </View>
+      )}
+
+      <View style={{ gap: 7 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <Text style={{ flex: 1, color: colors.muted, fontSize: 9, lineHeight: 13, fontWeight: '900', letterSpacing: 0.8 }}>SETUP PROGRESS</Text>
+          <Text style={{ color: testSent ? colors.green : colors.orange, fontSize: 11, lineHeight: 16, fontWeight: '900' }}>{progressLabel}</Text>
+        </View>
+        <View style={{ flexDirection: 'row', gap: 6 }}>
+          <View style={{ flex: 1, height: 5, borderRadius: 3, backgroundColor: '#7C3AED' }} />
+          <View style={{ flex: 1, height: 5, borderRadius: 3, backgroundColor: copied || testSent ? '#DB2777' : colors.line }} />
+          <View style={{ flex: 1, height: 5, borderRadius: 3, backgroundColor: testSent ? '#EA580C' : colors.line }} />
+        </View>
+      </View>
+
+      {!!message && <Text accessibilityRole="alert" style={{ color: colors.text, fontSize: 12, lineHeight: 18, includeFontPadding: true }}>{message}</Text>}
+    </View>
+  );
+}

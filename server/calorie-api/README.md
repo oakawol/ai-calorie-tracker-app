@@ -45,3 +45,13 @@ A member can request that everyone listens together. Others get an in room card 
 Song titles and thumbnails come from the official YouTube oEmbed endpoint. The server builds that URL from a validated video id only. Search stays off unless YOUTUBE_API_KEY is set in the server environment. Without that key the app offers paste link only and says so. Never put that key in an app variable.
 
 The in app player needs react native webview in the native binary. Older binaries sent an over the air update show the queue and request card and offer the official YouTube player link instead.
+
+## iPhone companion alerts
+
+Shared signing certificates cannot provide an APNs key. The free companion route uses a private self hosted ntfy server and the official ntfy iPhone app. The public base URL is https://calorie.oakawol.online. The Calorie API talks to ntfy only on the loopback internal URL. Public Caddy routing allows only health and version plus authenticated read access to private Oakawol topics. Admin routes stay off the public route.
+
+Each signed in account gets one random private topic and one ntfy user with read only access to that exact topic. Topic username and password are encrypted in the Calorie database with a key derived from the server secret. Setup details return only to the signed in account over HTTPS with no store caching. A separate publisher account has write only access to the Oakawol topic pattern. The admin token and publisher token live only in the server environment.
+
+Chat alerts respect muted rooms and mention override. A foreground open room suppresses the companion alert. Native iOS push or an Expo iOS token suppresses the companion route to avoid duplicates. Android keeps the direct FCM route and never uses ntfy. Notification tap uses the reshape scheme and opens the exact room after the app deep link handler ships by OTA.
+
+Required server environment values are NTFY_PUBLIC_BASE_URL and NTFY_INTERNAL_BASE_URL and NTFY_ADMIN_TOKEN and NTFY_PUBLISHER_TOKEN. NTFY_CREDENTIAL_SECRET is optional because AUTH_SECRET is used when it is absent. Never commit token values or private topic credentials.

@@ -4,6 +4,9 @@ import { Platform } from 'react-native';
 import { crossedStepMilestones, highestFreshStepMilestone } from '../../shared/stepMilestones';
 import { CALORIE_API_URL, oracleSessionToken } from '../lib/oracleAuth';
 import type { RoomMessage, RoomMusicInvite } from '../lib/roomChat';
+import { parseChatDeepLink } from '../../shared/chatDeepLink';
+
+export { parseChatDeepLink };
 
 type Notifications = typeof import('expo-notifications');
 let loaded: Promise<Notifications> | undefined;
@@ -12,6 +15,7 @@ let pendingRoomId: string | null = null;
 let lastRegisteredToken: string | null = null;
 let lastRegisteredTokenType: 'native' | 'expo' | null = null;
 let tokenListenerStarted = false;
+let ntfyCompanionConnected = false;
 
 export function setActiveChatRoom(roomId: string | null): void {
   activeRoomId = roomId;
@@ -24,6 +28,114 @@ export function consumePendingChatRoom(): string | null {
   const roomId = pendingRoomId;
   pendingRoomId = null;
   return roomId;
+}
+
+export async function refreshNtfyCompanionStatus(): Promise<boolean> {
+  if (Platform.OS !== 'ios') {
+    ntfyCompanionConnected = false;
+    return false;
+  }
+  try {
+    const session = await oracleSessionToken().catch(() => null);
+    if (!session) {
+      ntfyCompanionConnected = false;
+      return false;
+    }
+    const response = await fetch(`${CALORIE_API_URL}/rooms/ntfy/status`, {
+      headers: { Authorization: `Bearer ${session}` },
+    }).catch(() => null);
+    if (!response?.ok) return ntfyCompanionConnected;
+    const body = await response.json().catch(() => ({})) as { connected?: unknown };
+    ntfyCompanionConnected = body.connected === true;
+    return ntfyCompanionConnected;
+  } catch {
+    return ntfyCompanionConnected;
+  }
+}
+
+export function isNtfyCompanionConnected(): boolean {
+  return Platform.OS === 'ios' && ntfyCompanionConnected;
+}
+
+export type NtfyCompanionStatus = {
+  configured: boolean;
+  connected: boolean;
+  serverUrl: string;
+  createdAt: number | null;
+  lastTestAt: number | null;
+};
+
+export type NtfyCompanionDetails = NtfyCompanionStatus & {
+  topic: string;
+  username: string;
+  password: string;
+};
+
+async function ntfyApi(path: string, method: 'GET' | 'POST' | 'DELETE'): Promise<Record<string, unknown>> {
+  const session = await oracleSessionToken().catch(() => null);
+  if (!session) throw new Error('Sign in first so your private alerts can connect.');
+  const response = await fetch(`${CALORIE_API_URL}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${session}`,
+      ...(method === 'GET' ? {} : { 'Content-Type': 'application/json' }),
+    },
+    ...(method === 'GET' ? {} : { body: '{}' }),
+  }).catch(() => null);
+  if (!response) throw new Error('Check your internet and try again.');
+  const body = await response.json().catch(() => ({})) as Record<string, unknown>;
+  if (!response.ok) {
+    throw new Error(typeof body.error === 'string' ? body.error : 'Companion alerts could not update. Try again.');
+  }
+  return body;
+}
+
+function ntfyStatusFromBody(body: Record<string, unknown>): NtfyCompanionStatus {
+  return {
+    configured: body.configured === true,
+    connected: body.connected === true,
+    serverUrl: typeof body.serverUrl === 'string' ? body.serverUrl : 'https://calorie.oakawol.online',
+    createdAt: typeof body.createdAt === 'number' ? body.createdAt : null,
+    lastTestAt: typeof body.lastTestAt === 'number' ? body.lastTestAt : null,
+  };
+}
+
+export async function getNtfyCompanionStatus(): Promise<NtfyCompanionStatus> {
+  const status = ntfyStatusFromBody(await ntfyApi('/rooms/ntfy/status', 'GET'));
+  ntfyCompanionConnected = Platform.OS === 'ios' && status.connected;
+  return status;
+}
+
+async function ntfyDetails(path: string): Promise<NtfyCompanionDetails> {
+  const body = await ntfyApi(path, 'POST');
+  const details = {
+    ...ntfyStatusFromBody(body),
+    topic: typeof body.topic === 'string' ? body.topic : '',
+    username: typeof body.username === 'string' ? body.username : '',
+    password: typeof body.password === 'string' ? body.password : '',
+  };
+  if (!details.topic || !details.username || !details.password) {
+    throw new Error('Private details could not load. Try again.');
+  }
+  ntfyCompanionConnected = Platform.OS === 'ios';
+  return details;
+}
+
+export function setupNtfyCompanion(): Promise<NtfyCompanionDetails> {
+  return ntfyDetails('/rooms/ntfy/setup');
+}
+
+export function rotateNtfyCompanion(): Promise<NtfyCompanionDetails> {
+  return ntfyDetails('/rooms/ntfy/rotate');
+}
+
+export async function sendNtfyTestAlert(): Promise<void> {
+  await ntfyApi('/rooms/ntfy/test', 'POST');
+}
+
+export async function disconnectNtfyCompanion(): Promise<void> {
+  await ntfyApi('/rooms/ntfy', 'DELETE');
+  ntfyCompanionConnected = false;
 }
 
 async function notifications(): Promise<Notifications> {
@@ -220,7 +332,7 @@ export async function clearChatBadge(): Promise<void> {
 }
 
 export async function notifyChatMessage(roomName: string, message: RoomMessage, me?: string): Promise<void> {
-  if (Platform.OS === 'web' || activeRoomId === message.roomId) return;
+  if (Platform.OS === 'web' || activeRoomId === message.roomId || isNtfyCompanionConnected()) return;
   try {
     const module = await notifications();
     if (!await permissionGranted(module, false)) return;
@@ -249,7 +361,7 @@ const seenMusicInvites = new Set<string>();
 // Closed app delivery uses the server push path when a token exists.
 // The in room card works either way once the room is opened.
 export async function notifyMusicInvite(roomId: string, invite: RoomMusicInvite, myUserId?: string): Promise<void> {
-  if (Platform.OS === 'web' || activeRoomId === roomId) return;
+  if (Platform.OS === 'web' || activeRoomId === roomId || isNtfyCompanionConnected()) return;
   if (myUserId && invite.hostUserId === myUserId) return;
   if (myUserId && [...invite.accepted, ...invite.declined].some(person => person.userId === myUserId)) return;
   if (seenMusicInvites.has(invite.id)) return;

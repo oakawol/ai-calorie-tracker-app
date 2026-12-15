@@ -26,3 +26,55 @@ describe('direct closed app chat push', () => {
     expect(firebase.client[0].client_info.mobilesdk_app_id).toBe('1:970171759808:android:b6628bbe1992df1dd50125');
   });
 });
+
+describe('ntfy companion deep link', () => {
+  it('parses exact room links and rejects other schemes', async () => {
+    const { parseChatDeepLink } = await import('../shared/chatDeepLink');
+    const roomId = '11111111-2222-4333-8444-555555555555';
+    expect(parseChatDeepLink(`reshape:///chat?roomId=${roomId}`)).toEqual({ roomId });
+    expect(parseChatDeepLink(`reshape://chat?roomId=${roomId}`)).toEqual({ roomId });
+    expect(parseChatDeepLink('reshape:///chat')).toEqual({ roomId: null });
+    expect(parseChatDeepLink(`https://example.com/chat?roomId=${roomId}`)).toBeNull();
+    expect(parseChatDeepLink('reshape:///profile?roomId=' + roomId)).toBeNull();
+  });
+
+  it('bridge handles links and reports foreground open room', () => {
+    const bridge = readFileSync('client/ChatNotificationBridge.tsx', 'utf8');
+    const socket = readFileSync('src/lib/roomChat.ts', 'utf8');
+    expect(bridge).toContain('Linking.getInitialURL');
+    expect(bridge).toContain("Linking.addEventListener('url'");
+    expect(bridge).toContain('setPendingChatRoom(parsed.roomId)');
+    expect(bridge).toContain('sendPresenceState');
+    expect(socket).toContain("type: 'presence_state'");
+  });
+});
+
+describe('approved ntfy Settings card', () => {
+  it('matches preview copy and keeps private values masked', () => {
+    const card = readFileSync('client/NtfyAlertsCard.tsx', 'utf8');
+    expect(card).toContain('iPhone closed app alerts');
+    expect(card).toContain('Install ntfy');
+    expect(card).toContain('Copy details');
+    expect(card).toContain('Send a test');
+    expect(card).toContain('https://calorie.oakawol.online');
+    expect(card).toContain('PRIVATE USERNAME');
+    expect(card).toContain('PRIVATE PASSWORD');
+    expect(card).toContain('PRIVATE TOPIC');
+    expect(card).toContain('Use another server');
+    expect(card).toContain('Open App Store');
+    expect(card).toContain('Send test alert');
+    expect(card).toContain('New private details');
+    expect(card).toContain('Disconnect');
+    expect(card).not.toContain('{details.password}');
+    expect(card).not.toContain('{details.topic}');
+    expect(card).not.toContain('{details.username}');
+  });
+
+  it('keeps Android on proper alerts with no companion setup', () => {
+    const card = readFileSync('client/NtfyAlertsCard.tsx', 'utf8');
+    expect(card).toContain('Android chat alerts');
+    expect(card).toContain('No companion app is needed here');
+    expect(card).toContain('Same Settings look. Same tap to open room.');
+    expect(card.indexOf("Platform.OS === 'android'")).toBeLessThan(card.indexOf('iPhone closed app alerts'));
+  });
+});

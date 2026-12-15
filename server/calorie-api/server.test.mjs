@@ -1721,3 +1721,112 @@ test('delete for me hides only for current user and undo restores', async t => {
   const afterUndo = await (await fetch(`${base}/rooms/${room.id}/messages`, { headers: h1 })).json();
   assert.equal(afterUndo.messages.some(message => message.id === sent.message.id), true);
 });
+
+test('ntfy companion setup is private and chat alerts respect mute and mention', async t => {
+  const calls = [];
+  const fakeNtfy = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', chunk => { raw += chunk; });
+    req.on('end', () => {
+      calls.push({
+        method: req.method,
+        url: req.url,
+        authorization: req.headers.authorization,
+        body: raw ? JSON.parse(raw) : null,
+      });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+    });
+  });
+  await new Promise(resolve => fakeNtfy.listen(0, '127.0.0.1', resolve));
+  t.after(() => fakeNtfy.close());
+  const fakePort = fakeNtfy.address().port;
+  const adminToken = `tk_${'a'.repeat(29)}`;
+  const publisherToken = `tk_${'b'.repeat(29)}`;
+  const { base, dbPath } = await startServer(t, {
+    NTFY_PUBLIC_BASE_URL: 'https://calorie.oakawol.online',
+    NTFY_INTERNAL_BASE_URL: `http://127.0.0.1:${fakePort}`,
+    NTFY_ADMIN_TOKEN: adminToken,
+    NTFY_PUBLISHER_TOKEN: publisherToken,
+  });
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const h2 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN2}` };
+  const health = await (await fetch(`${base}/health`)).json();
+  assert.equal(health.pushConfigured.ntfyCompanion, true);
+  assert.equal((await fetch(`${base}/rooms/ntfy/setup`, { method: 'POST', body: '{}' })).status, 401);
+
+  const created = await (await fetch(`${base}/rooms`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ name: 'Companion room', displayName: 'Aviral' }),
+  })).json();
+  const room = created.room;
+  await fetch(`${base}/rooms/join`, {
+    method: 'POST', headers: h2, body: JSON.stringify({ code: room.inviteCode, displayName: 'Dost' }),
+  });
+
+  const setupResponse = await fetch(`${base}/rooms/ntfy/setup`, { method: 'POST', headers: h2, body: '{}' });
+  assert.equal(setupResponse.status, 200);
+  assert.match(setupResponse.headers.get('cache-control'), /no-store/);
+  const setup = await setupResponse.json();
+  assert.equal(setup.serverUrl, 'https://calorie.oakawol.online');
+  assert.match(setup.topic, /^oakawol-[A-Za-z0-9_-]{43}$/);
+  assert.match(setup.username, /^oakawol_[a-f0-9]{32}$/);
+  assert.ok(setup.password.length >= 43);
+  assert.equal(calls[0].authorization, `Bearer ${adminToken}`);
+  assert.equal(calls[1].body.permission, 'read-only');
+  assert.equal(calls[1].body.topic, setup.topic);
+
+  const status = await (await fetch(`${base}/rooms/ntfy/status`, { headers: h2 })).json();
+  assert.equal(status.connected, true);
+  assert.equal(JSON.stringify(status).includes(setup.topic), false);
+  assert.equal(JSON.stringify(status).includes(setup.password), false);
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  const stored = db.prepare('SELECT credentials_encrypted FROM ntfy_companions WHERE user_id = ?').get('user-2');
+  db.close();
+  assert.equal(stored.credentials_encrypted.includes(setup.topic), false);
+  assert.equal(stored.credentials_encrypted.includes(setup.username), false);
+  assert.equal(stored.credentials_encrypted.includes(setup.password), false);
+
+  const testAlert = await fetch(`${base}/rooms/ntfy/test`, {
+    method: 'POST', headers: h2, body: JSON.stringify({ roomId: room.id }),
+  });
+  assert.equal(testAlert.status, 200);
+  let publishes = calls.filter(call => call.url === '/' && call.authorization === `Bearer ${publisherToken}`);
+  assert.equal(publishes.length, 1);
+  assert.equal(publishes[0].body.topic, setup.topic);
+  assert.equal(publishes[0].body.click, `reshape:///chat?roomId=${room.id}`);
+
+  await fetch(`${base}/rooms/${room.id}/messages`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ kind: 'text', text: 'Closed app hello' }),
+  });
+  await new Promise(resolve => setTimeout(resolve, 250));
+  publishes = calls.filter(call => call.url === '/' && call.authorization === `Bearer ${publisherToken}`);
+  assert.equal(publishes.length, 2);
+  assert.equal(publishes[1].body.title, '💬 Companion room');
+  assert.equal(publishes[1].body.message, 'Aviral: Closed app hello');
+  assert.equal(publishes[1].body.priority, 4);
+
+  await fetch(`${base}/rooms/${room.id}/mute-room`, {
+    method: 'POST', headers: h2, body: JSON.stringify({ muted: true }),
+  });
+  await fetch(`${base}/rooms/${room.id}/messages`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ kind: 'text', text: 'Muted hello' }),
+  });
+  await new Promise(resolve => setTimeout(resolve, 250));
+  publishes = calls.filter(call => call.url === '/' && call.authorization === `Bearer ${publisherToken}`);
+  assert.equal(publishes.length, 2);
+
+  await fetch(`${base}/rooms/${room.id}/messages`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ kind: 'text', text: '@Dost mention hello' }),
+  });
+  await new Promise(resolve => setTimeout(resolve, 250));
+  publishes = calls.filter(call => call.url === '/' && call.authorization === `Bearer ${publisherToken}`);
+  assert.equal(publishes.length, 3);
+  assert.equal(publishes[2].body.priority, 5);
+  assert.match(publishes[2].body.title, /mentioned/);
+
+  const disconnected = await fetch(`${base}/rooms/ntfy`, { method: 'DELETE', headers: h2 });
+  assert.equal(disconnected.status, 200);
+  assert.ok(calls.some(call => call.method === 'DELETE' && call.url === '/v1/users' && call.body.username === setup.username));
+  const afterDisconnect = await (await fetch(`${base}/rooms/ntfy/status`, { headers: h2 })).json();
+  assert.equal(afterDisconnect.connected, false);
+});

@@ -16,7 +16,7 @@
     "build:ios": "expo export --platform ios --output-dir dist-ios",
     "data:build": "node scripts/build-indian-foods.mjs",
     "ota:publish": "node scripts/publish-ota.mjs",
-    "test:server": "node --test server/calorie-api/server.test.mjs server/calorie-api/room-music.test.mjs server/calorie-api/push.test.mjs"
+    "test:server": "node --test server/calorie-api/server.test.mjs server/calorie-api/room-music.test.mjs server/calorie-api/push.test.mjs server/calorie-api/ntfy.test.mjs"
   },
   "dependencies": {
     "@expo/config-plugins": "~55.0.5",

@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
-import { ArrowDown, ArrowUp, Bell, Check, HeartPulse, MessageCircle, RotateCcw, Smartphone } from 'lucide-react-native';
+import { ArrowDown, ArrowUp, Bell, Check, HeartPulse, RotateCcw, Smartphone } from 'lucide-react-native';
 import { useNutrition } from '../src/store';
 import { getReminderSettings, setRemindersEnabled, type ReminderSettings } from '../src/services/notifications';
 import { getHealthStatus, HEALTH_PROVIDER_NAME, openHealthConnectSettings, requestHealthAccess, setHealthEnabled, type HealthStatus } from '../src/services/healthKit';
 import { hapticTabSelect } from '../src/utils/haptics';
 import { Card, Button, C, s } from './ui';
 import { disableBackgroundSteps, enableBackgroundSteps, getBackgroundStepsStatus, type BackgroundStepsStatus } from '../src/services/backgroundSteps';
-import { getChatPushConfigStatus, registerChatNotifications, sendTestChatPush, sendTestStepNotification } from '../src/services/chatNotifications';
+import { sendTestStepNotification } from '../src/services/chatNotifications';
+import NtfyAlertsCard from './NtfyAlertsCard';
 
 const DEFAULT_PRIORITY = Platform.OS === 'android' ? ['Health Connect', 'Phone'] : ['Apple Health', 'Phone'];
 
@@ -54,7 +55,6 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [backgroundSteps, setBackgroundSteps] = useState<BackgroundStepsStatus | null>(null);
-  const chatPushConfigured = getChatPushConfigStatus().nativeDirect;
 
   async function refreshBackgroundSteps() {
     setBackgroundSteps(await getBackgroundStepsStatus(account).catch(() => null));
@@ -217,45 +217,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
         </InnerCard>
       )}
 
-      <InnerCard>
-        <SectionTitle
-          icon={<MessageCircle color={C.purple} size={19} />}
-          title="Chat Push"
-          pill={<StatusPill label={chatPushConfigured ? 'Direct push' : 'Not ready'} tone={chatPushConfigured ? 'good' : 'warn'} />}
-        />
-        <Text style={s.sub}>
-          {chatPushConfigured
-            ? 'Get chat alerts even when the app is closed. Tap Enable and allow notifications. A build with Firebase or Apple push setup is required.'
-            : 'Closed app chat alerts need a new app build with push setup. Alerts inside the open app still work.'}
-        </Text>
-        <View style={{ flexDirection: compact ? 'column' : 'row', gap: 10 }}>
-          <Button
-            style={{ flex: 1, minWidth: 0 }}
-            title="Enable chat alerts"
-            disabled={busy}
-            onPress={() => void act(async () => {
-              const result = await registerChatNotifications();
-              setMessage(result.push ? 'Chat alerts are on for this phone.'
-                : result.reason === 'permission-denied' ? 'Allow Oakawol notifications in phone Settings, then tap Enable again.'
-                : result.reason === 'native-setup-missing' || result.reason === 'no-project-id' ? 'This build has no Firebase or Apple push setup yet. A new IPA or APK is needed.'
-                : 'Chat alerts could not register. Check internet and try again.');
-            })}
-          />
-          <Button
-            style={{ flex: 1, minWidth: 0 }}
-            title="Send test alert"
-            secondary
-            disabled={busy}
-            onPress={() => void act(async () => {
-              const result = await sendTestChatPush();
-              setMessage(result.accepted > 0 ? 'Test alert sent. It should arrive in a few seconds.'
-                : result.reason === 'native-setup-missing' || result.reason === 'no-project-id' ? 'This build has no Firebase or Apple push setup yet. A new IPA or APK is needed.'
-                : result.reason === 'permission-denied' ? 'Allow Oakawol notifications in phone Settings first.'
-                : 'Test alert could not be sent yet.');
-            })}
-          />
-        </View>
-      </InnerCard>
+      <NtfyAlertsCard signedIn={Boolean(n.user)} />
 
       <InnerCard>
         <SectionTitle

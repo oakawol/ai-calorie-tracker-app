@@ -11,6 +11,11 @@ import net from 'node:net';
 import { weeklyReportPdf } from './report.mjs';
 import { pushConfigured, sendPushMessages } from './push.mjs';
 import {
+  createNtfyCredentials, decryptNtfyCredentials, deleteNtfyUser,
+  encryptNtfyCredentials, ntfyChatClickUrl, ntfyConfigFromEnv,
+  provisionNtfyUser, publishNtfyMessage,
+} from './ntfy.mjs';
+import {
   MUSIC_QUEUE_MAX, MUSIC_REACTIONS, applyMusicControl, fetchYouTubeOEmbed,
   fetchYouTubeSearch, musicPositionAt, parseYouTubeVideoId,
   repairMusicStateAfterRemoval, youtubeThumbnailUrl,
@@ -91,6 +96,7 @@ const UPDATES_DIR = process.env.UPDATES_DIR || './data/updates';
 const UPDATES_CHANNEL = process.env.UPDATES_CHANNEL || 'production';
 const SPRITE_ANIMATIONS_DIR = process.env.SPRITE_ANIMATIONS_DIR || './data/sprite-animations';
 if (!SECRET || SECRET.length < 32) { console.error('AUTH_SECRET missing or too short'); process.exit(1); }
+const NTFY_CONFIG = ntfyConfigFromEnv(process.env);
 
 const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;');
@@ -116,6 +122,7 @@ CREATE TABLE IF NOT EXISTS room_members (room_id TEXT NOT NULL, user_id TEXT NOT
 CREATE TABLE IF NOT EXISTS room_messages (id TEXT PRIMARY KEY, room_id TEXT NOT NULL, user_id TEXT NOT NULL, sender_name TEXT NOT NULL, sender_avatar TEXT, kind TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', reply_to TEXT, mime_type TEXT, bytes INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, edited_at INTEGER, deleted INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS room_messages_room_created ON room_messages(room_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS push_tokens (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, platform TEXT, updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS ntfy_companions (user_id TEXT PRIMARY KEY, credentials_encrypted TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, last_test_at INTEGER);
 CREATE TABLE IF NOT EXISTS room_message_hidden (room_id TEXT NOT NULL, message_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (room_id, message_id, user_id));
 CREATE INDEX IF NOT EXISTS room_message_hidden_user ON room_message_hidden(user_id, room_id);
 CREATE TABLE IF NOT EXISTS room_reactions (message_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, PRIMARY KEY (message_id, user_id));
@@ -1968,6 +1975,110 @@ async function sendPush(messages) {
     deleteToken: token => db.prepare('DELETE FROM push_tokens WHERE token = ?').run(token),
   });
 }
+
+const ntfyCompanionLocks = new Map();
+function withNtfyCompanionLock(userId, task) {
+  const previous = ntfyCompanionLocks.get(userId) || Promise.resolve();
+  const current = previous.catch(() => undefined).then(task);
+  ntfyCompanionLocks.set(userId, current);
+  return current.finally(() => {
+    if (ntfyCompanionLocks.get(userId) === current) ntfyCompanionLocks.delete(userId);
+  });
+}
+function ntfyCompanionRow(userId) {
+  return db.prepare('SELECT user_id, credentials_encrypted, enabled, created_at, updated_at, last_test_at FROM ntfy_companions WHERE user_id = ?').get(userId) || null;
+}
+function ntfyCredentialsForRow(row) {
+  return row ? decryptNtfyCredentials(row.credentials_encrypted, NTFY_CONFIG.credentialSecret) : null;
+}
+function ntfyCompanionStatus(userId) {
+  const row = ntfyCompanionRow(userId);
+  return {
+    configured: NTFY_CONFIG.configured,
+    connected: Boolean(row && row.enabled === 1 && ntfyCredentialsForRow(row)),
+    serverUrl: NTFY_CONFIG.publicBaseUrl || 'https://calorie.oakawol.online',
+    createdAt: row?.created_at || null,
+    lastTestAt: row?.last_test_at || null,
+  };
+}
+async function ensureNtfyCompanion(userId) {
+  if (!NTFY_CONFIG.configured) return null;
+  return withNtfyCompanionLock(userId, async () => {
+    const existingRow = ntfyCompanionRow(userId);
+    const existing = ntfyCredentialsForRow(existingRow);
+    if (existing) {
+      db.prepare('UPDATE ntfy_companions SET enabled = 1, updated_at = ? WHERE user_id = ?').run(now(), userId);
+      return existing;
+    }
+    const credentials = createNtfyCredentials();
+    if (!await provisionNtfyUser(NTFY_CONFIG, credentials)) return null;
+    try {
+      const at = now();
+      db.prepare(`INSERT INTO ntfy_companions (user_id, credentials_encrypted, enabled, created_at, updated_at)
+        VALUES (?, ?, 1, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET credentials_encrypted = excluded.credentials_encrypted, enabled = 1, updated_at = excluded.updated_at`)
+        .run(userId, encryptNtfyCredentials(credentials, NTFY_CONFIG.credentialSecret), at, at);
+      return credentials;
+    } catch {
+      await deleteNtfyUser(NTFY_CONFIG, credentials.username).catch(() => false);
+      return null;
+    }
+  });
+}
+async function rotateNtfyCompanion(userId) {
+  if (!NTFY_CONFIG.configured) return null;
+  return withNtfyCompanionLock(userId, async () => {
+    const old = ntfyCredentialsForRow(ntfyCompanionRow(userId));
+    const credentials = createNtfyCredentials();
+    if (!await provisionNtfyUser(NTFY_CONFIG, credentials)) return null;
+    try {
+      const at = now();
+      db.prepare(`INSERT INTO ntfy_companions (user_id, credentials_encrypted, enabled, created_at, updated_at, last_test_at)
+        VALUES (?, ?, 1, ?, ?, NULL)
+        ON CONFLICT(user_id) DO UPDATE SET credentials_encrypted = excluded.credentials_encrypted, enabled = 1, updated_at = excluded.updated_at, last_test_at = NULL`)
+        .run(userId, encryptNtfyCredentials(credentials, NTFY_CONFIG.credentialSecret), at, at);
+    } catch {
+      await deleteNtfyUser(NTFY_CONFIG, credentials.username).catch(() => false);
+      return null;
+    }
+    if (old) await deleteNtfyUser(NTFY_CONFIG, old.username).catch(() => false);
+    return credentials;
+  });
+}
+async function disconnectNtfyCompanion(userId) {
+  return withNtfyCompanionLock(userId, async () => {
+    const row = ntfyCompanionRow(userId);
+    if (!row) return true;
+    const credentials = ntfyCredentialsForRow(row);
+    if (credentials && NTFY_CONFIG.configured && !await deleteNtfyUser(NTFY_CONFIG, credentials.username)) return false;
+    db.prepare('DELETE FROM ntfy_companions WHERE user_id = ?').run(userId);
+    return true;
+  });
+}
+function hasDeliverableIosPush(userId) {
+  const configured = pushConfigured();
+  const rows = db.prepare("SELECT token_type FROM push_tokens WHERE user_id = ? AND platform = 'ios'").all(userId);
+  return rows.some(row => (configured.iosDirect && row.token_type === 'native')
+    || (configured.expoFallback && row.token_type !== 'native'));
+}
+function isRoomOpenInForeground(userId, roomId) {
+  const cutoff = now() - 15000;
+  for (const socket of roomSockets.get(userId) || []) {
+    const state = socket.oakawolPresenceState;
+    if (state?.foreground && state.activeRoomId === roomId && state.updatedAt >= cutoff) return true;
+  }
+  return false;
+}
+async function sendNtfyCompanion(userId, payload, options = {}) {
+  if (!NTFY_CONFIG.configured) return false;
+  if (!options.force && hasDeliverableIosPush(userId)) return false;
+  if (options.roomId && isRoomOpenInForeground(userId, options.roomId)) return false;
+  const row = ntfyCompanionRow(userId);
+  if (!row || row.enabled !== 1) return false;
+  const credentials = ntfyCredentialsForRow(row);
+  if (!credentials) return false;
+  return publishNtfyMessage(NTFY_CONFIG, credentials.topic, payload);
+}
 function unreadBadgeFor(userId) {
   try {
     return db.prepare(`SELECT COUNT(*) AS count FROM room_messages
@@ -1992,7 +2103,14 @@ async function sendMusicInvitePush(room, invite, song) {
       });
     }
   }
-  const result = await sendPush(messages);
+  const [result] = await Promise.all([
+    sendPush(messages),
+    ...members.map(member => sendNtfyCompanion(member.user_id, {
+      title: `🎵 ${song.title}`.slice(0, 120),
+      body: `${invite.host_name} is requesting that you listen to this song together`,
+      click: ntfyChatClickUrl(room.id),
+    }, { roomId: room.id })),
+  ]);
   return result.attempted;
 }
 function runFfmpeg(args, timeoutMs = 15 * 60 * 1000) {
@@ -2232,6 +2350,15 @@ function handleRoomSocket(req, socket) {
         continue;
       }
       lastActivityAt = now();
+      if (event?.type === 'presence_state') {
+        const activeRoomId = typeof event.activeRoomId === 'string' && roomMember(event.activeRoomId, user.id)
+          ? event.activeRoomId : null;
+        socket.oakawolPresenceState = {
+          foreground: event.foreground === true,
+          activeRoomId,
+          updatedAt: now(),
+        };
+      }
       if (event?.type === 'typing' && typeof event.roomId === 'string' && roomMember(event.roomId, user.id)) {
         const member = roomMember(event.roomId, user.id);
         broadcastToRoom(event.roomId, { type: 'typing', roomId: event.roomId, userId: user.id, displayName: memberName(member), avatarId: profilePhotoRef(user.id), typing: event.typing === true }, user.id);
@@ -2260,6 +2387,9 @@ async function sendRoomPush(room, message) {
     && (member.muted !== 1 || mentioned.has(member.user_id)));
   if (!members.length) return;
   const preview = message.kind === 'image' ? '📷 Photo sent' : message.kind === 'video' ? '🎬 Video sent' : message.kind === 'voice' ? '🎤 Voice note received' : message.kind === 'document' ? `📄 ${message.fileName || 'Document'} sent` : message.kind === 'steps' ? `👣 ${message.text}` : String(message.text || '').slice(0, 120);
+  const companionPreview = message.kind === 'document' ? '📄 Document sent'
+    : message.kind === 'steps' ? '👣 Steps shared'
+    : preview;
   const messages = [];
   for (const member of members) {
     for (const row of db.prepare('SELECT token, platform, token_type FROM push_tokens WHERE user_id = ?').all(member.user_id)) {
@@ -2273,7 +2403,15 @@ async function sendRoomPush(room, message) {
       });
     }
   }
-  await sendPush(messages);
+  await Promise.all([
+    sendPush(messages),
+    ...members.map(member => sendNtfyCompanion(member.user_id, {
+      title: mentioned.has(member.user_id) ? `💬 You were mentioned in ${room.name}` : `💬 ${room.name}`,
+      body: `${message.senderName || message.sender_name || 'Friend'}: ${companionPreview}`,
+      click: ntfyChatClickUrl(room.id),
+      mentioned: mentioned.has(member.user_id),
+    }, { roomId: room.id })),
+  ]);
 }
 function roomImageMagicOk(buffer, mimeType) {
   if (mimeType === 'image/jpeg') return buffer.length > 4 && buffer[0] === 0xff && buffer[1] === 0xd8;
@@ -2309,7 +2447,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/secure/gemini-key') return handleGeminiInstall(req, res, url);
     if (url.pathname === '/secure/cohere-key') return handleCohereInstall(req, res, url);
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY), scannerModel: GEMINI_MODEL, scannerProvider: 'google-gemini', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), roomsConfigured: true, pushConfigured: pushConfigured(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR) });
+      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY), scannerModel: GEMINI_MODEL, scannerProvider: 'google-gemini', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), roomsConfigured: true, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR) });
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/updates/assets/')) return serveUpdateAsset(req, res, url);
@@ -2434,14 +2572,77 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && url.pathname === '/rooms/push-test') {
         if (!rateLimit(`push-test:${user.id}`, 10, 3600000)) return json(res, 429, { error: 'Too many test alerts. Wait a while.' });
         const rows = db.prepare('SELECT token, platform, token_type FROM push_tokens WHERE user_id = ?').all(user.id);
-        const result = await sendPush(rows.map(row => ({
-          to: row.token, platform: row.platform, tokenType: row.token_type || 'expo', title: '💬 Oakawol chat alerts work',
-          body: 'You will get a notification when a friend messages you.',
-          sound: 'default', priority: 'high', ttl: 3600, categoryId: 'oakawol-chat',
-          channelId: 'oakawol-chat', badge: unreadBadgeFor(user.id),
-          data: { url: '/chat' },
-        })));
-        return json(res, 200, { ok: true, attempted: result.attempted, accepted: result.accepted });
+        const [result, ntfyAccepted] = await Promise.all([
+          sendPush(rows.map(row => ({
+            to: row.token, platform: row.platform, tokenType: row.token_type || 'expo', title: '💬 Oakawol chat alerts work',
+            body: 'You will get a notification when a friend messages you.',
+            sound: 'default', priority: 'high', ttl: 3600, categoryId: 'oakawol-chat',
+            channelId: 'oakawol-chat', badge: unreadBadgeFor(user.id),
+            data: { url: '/chat' },
+          }))),
+          sendNtfyCompanion(user.id, {
+            title: '💬 Oakawol chat alerts work',
+            body: 'You will get a notification when a friend messages you.',
+            click: ntfyChatClickUrl(),
+          }),
+        ]);
+        return json(res, 200, { ok: true, attempted: result.attempted, accepted: result.accepted, ntfyAccepted });
+      }
+      if (req.method === 'GET' && url.pathname === '/rooms/ntfy/status') {
+        res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+        return json(res, 200, { ok: true, ...ntfyCompanionStatus(user.id) });
+      }
+      if (req.method === 'POST' && url.pathname === '/rooms/ntfy/setup') {
+        if (!rateLimit(`ntfy-setup:${user.id}`, 20, 3600000)) return json(res, 429, { error: 'Too many setup tries. Wait a while.' });
+        if (!NTFY_CONFIG.configured) return json(res, 503, { error: 'iPhone companion alerts are not switched on yet.', code: 'ntfy_not_configured' });
+        const credentials = await ensureNtfyCompanion(user.id);
+        if (!credentials) return json(res, 502, { error: 'Companion alerts could not be set up. Try again shortly.' });
+        res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+        return json(res, 200, {
+          ok: true,
+          configured: true,
+          connected: true,
+          serverUrl: NTFY_CONFIG.publicBaseUrl,
+          topic: credentials.topic,
+          username: credentials.username,
+          password: credentials.password,
+        });
+      }
+      if (req.method === 'POST' && url.pathname === '/rooms/ntfy/rotate') {
+        if (!rateLimit(`ntfy-rotate:${user.id}`, 5, 3600000)) return json(res, 429, { error: 'Too many new private links. Wait a while.' });
+        if (!NTFY_CONFIG.configured) return json(res, 503, { error: 'iPhone companion alerts are not switched on yet.', code: 'ntfy_not_configured' });
+        const credentials = await rotateNtfyCompanion(user.id);
+        if (!credentials) return json(res, 502, { error: 'A new private link could not be made. Try again shortly.' });
+        res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+        return json(res, 200, {
+          ok: true,
+          configured: true,
+          connected: true,
+          serverUrl: NTFY_CONFIG.publicBaseUrl,
+          topic: credentials.topic,
+          username: credentials.username,
+          password: credentials.password,
+        });
+      }
+      if (req.method === 'POST' && url.pathname === '/rooms/ntfy/test') {
+        if (!rateLimit(`ntfy-test:${user.id}`, 10, 3600000)) return json(res, 429, { error: 'Too many test alerts. Wait a while.' });
+        if (!NTFY_CONFIG.configured) return json(res, 503, { error: 'iPhone companion alerts are not switched on yet.', code: 'ntfy_not_configured' });
+        const body = await readBody(req);
+        const roomId = typeof body.roomId === 'string' && body.roomId ? body.roomId : null;
+        if (roomId && !roomMember(roomId, user.id)) return json(res, 404, { error: 'Room not found.' });
+        const accepted = await sendNtfyCompanion(user.id, {
+          title: '💬 Oakawol chat alerts work',
+          body: 'Tap this alert to open your chat.',
+          click: ntfyChatClickUrl(roomId),
+        }, { force: true });
+        if (!accepted) return json(res, 502, { error: 'The test alert could not be sent. Check the ntfy subscription and try again.' });
+        db.prepare('UPDATE ntfy_companions SET last_test_at = ?, updated_at = ? WHERE user_id = ?').run(now(), now(), user.id);
+        return json(res, 200, { ok: true, accepted: true });
+      }
+      if (req.method === 'DELETE' && url.pathname === '/rooms/ntfy') {
+        if (!rateLimit(`ntfy-disconnect:${user.id}`, 10, 3600000)) return json(res, 429, { error: 'Too many disconnect tries. Wait a while.' });
+        if (!await disconnectNtfyCompanion(user.id)) return json(res, 502, { error: 'Companion alerts could not be disconnected. Try again shortly.' });
+        return json(res, 200, { ok: true, connected: false });
       }
       const lensStashMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})\/lens-stash$/i);
       if (req.method === 'POST' && lensStashMatch) {
@@ -3804,13 +4005,17 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (req.method === 'POST' && url.pathname === '/auth/logout') {
-      if (user) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(user.tokenHash);
+      if (user) {
+        db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(user.tokenHash);
+        db.prepare('UPDATE ntfy_companions SET enabled = 0, updated_at = ? WHERE user_id = ?').run(now(), user.id);
+      }
       return json(res, 200, { ok: true });
     }
     if (req.method === 'DELETE' && url.pathname === '/account') {
       if (!user) return json(res, 401, { error: 'Sign in again.' });
       const photoRows = db.prepare('SELECT id FROM photos WHERE user_id = ?').all(user.id);
       const roomMediaRows = db.prepare('SELECT id, mime_type FROM room_messages WHERE user_id = ? AND mime_type IS NOT NULL').all(user.id);
+      const deletedNtfyCredentials = ntfyCredentialsForRow(ntfyCompanionRow(user.id));
       db.exec('BEGIN IMMEDIATE');
       try {
         db.prepare('DELETE FROM photos WHERE user_id = ?').run(user.id);
@@ -3831,6 +4036,7 @@ const server = http.createServer(async (req, res) => {
         db.prepare('UPDATE room_music_state SET host_user_id = NULL WHERE host_user_id = ?').run(user.id);
         db.prepare('DELETE FROM room_members WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM push_tokens WHERE user_id = ?').run(user.id);
+        db.prepare('DELETE FROM ntfy_companions WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM otp WHERE email = ?').run(user.email);
         db.prepare('DELETE FROM users WHERE id = ?').run(user.id);
@@ -3848,6 +4054,9 @@ const server = http.createServer(async (req, res) => {
       }
       try { fs.unlinkSync(profilePhotoPath(user.id)); } catch {}
       try { fs.rmdirSync(photoDirFor(user.id)); } catch {}
+      if (deletedNtfyCredentials && NTFY_CONFIG.configured) {
+        await deleteNtfyUser(NTFY_CONFIG, deletedNtfyCredentials.username).catch(() => false);
+      }
       return json(res, 200, { ok: true, deletedPhotos: photoRows.length });
     }
     return json(res, 404, { error: 'Not found.' });
