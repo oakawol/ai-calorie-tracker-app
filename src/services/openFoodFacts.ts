@@ -53,11 +53,14 @@ export async function getCachedBarcodeFoods(): Promise<Food[]> {
   return Object.values(cache).sort((a, b) => b.savedAt - a.savedAt).map(entry => entry.food);
 }
 
-async function request(url: string): Promise<Record<string, unknown>> {
+async function request(url: string, externalSignal?: AbortSignal): Promise<Record<string, unknown>> {
   let lastError: Error | null = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
+    const abortFromCaller = () => controller.abort();
+    if (externalSignal?.aborted) controller.abort();
+    else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
     try {
       const response = await fetch(url, {
         signal: controller.signal,
@@ -67,12 +70,14 @@ async function request(url: string): Promise<Record<string, unknown>> {
       lastError = new Error(`Food lookup is temporarily unavailable (${response.status}). Please try again.`);
       if (response.status !== 429 && response.status < 500) throw lastError;
     } catch (error) {
+      if (externalSignal?.aborted) throw new Error('Barcode lookup cancelled.');
       if (error instanceof Error && error.name === 'AbortError') {
         throw new Error('Food lookup timed out. Check your connection and try again.');
       }
       lastError = error instanceof Error ? error : new Error('Food lookup failed.');
       if (!/temporarily unavailable \((429|5\d\d)\)/.test(lastError.message)) throw lastError;
-    } finally { clearTimeout(timeout); }
+    } finally { clearTimeout(timeout); externalSignal?.removeEventListener('abort', abortFromCaller); }
+    if (externalSignal?.aborted) throw new Error('Barcode lookup cancelled.');
     await new Promise(resolve => setTimeout(resolve, 700 * (attempt + 1)));
   }
   throw lastError ?? new Error('Food lookup failed. Please try again.');
@@ -87,7 +92,7 @@ export function validBarcodeChecksum(code: string): boolean {
   return (10 - (sum % 10)) % 10 === check;
 }
 
-export async function searchFoods(query: string): Promise<Food[]> {
+export async function searchFoods(query: string, signal?: AbortSignal): Promise<Food[]> {
   const clean = query.trim();
   if (clean.length < 2) return [];
   const cached = (await getCachedBarcodeFoods()).filter(food =>
@@ -98,7 +103,7 @@ export async function searchFoods(query: string): Promise<Food[]> {
       page_size: '30',
       fields: FIELDS,
     });
-    const data = await request(`${SEARCH_BASE}/search?${params}`);
+    const data = await request(`${SEARCH_BASE}/search?${params}`, signal);
     const hits = Array.isArray(data.hits) ? data.hits : [];
     const india = hits.map(normalizeProduct).filter((food): food is Food => food !== null);
     if (india.length >= 5) return dedupeFoods([...cached, ...india]).slice(0, 30);
@@ -106,24 +111,25 @@ export async function searchFoods(query: string): Promise<Food[]> {
       search_terms: clean, search_simple: '1', action: 'process', json: '1',
       page_size: '30', fields: FIELDS,
     });
-    const global = await request(`${BASE}/cgi/search.pl?${globalParams}`);
+    const global = await request(`${BASE}/cgi/search.pl?${globalParams}`, signal);
     const products = (Array.isArray(global.products) ? global.products : [])
       .map(normalizeProduct).filter((food): food is Food => food !== null);
     return dedupeFoods([...cached, ...india, ...products]).slice(0, 30);
-  } catch {
+  } catch (error) {
+    if (signal?.aborted) throw error;
     if (cached.length) return cached;
     throw new Error('Packaged food search is temporarily unavailable. Your saved barcode foods still work offline.');
   }
 }
 
-export async function getFoodByBarcode(barcode: string): Promise<Food> {
+export async function getFoodByBarcode(barcode: string, signal?: AbortSignal): Promise<Food> {
   const code = barcode.replace(/[\s-]/g, '').trim();
   if (!/^\d{8,14}$/.test(code)) throw new Error('Enter a valid 8–14 digit product barcode.');
   if (!validBarcodeChecksum(code)) throw new Error('Barcode check digit does not match. Scan again or type it carefully.');
   const cache = await readCache();
   const hit = cache[code];
   if (hit && (hit.corrected || Date.now() - hit.savedAt < CACHE_MS)) return hit.food;
-  const data = await request(`${BASE}/api/v2/product/${encodeURIComponent(code)}.json?fields=${FIELDS}`);
+  const data = await request(`${BASE}/api/v2/product/${encodeURIComponent(code)}.json?fields=${FIELDS}`, signal);
   if (data.status !== 1) throw new BarcodeNotFoundError(code);
   const food = normalizeProduct(data.product);
   if (!food) {

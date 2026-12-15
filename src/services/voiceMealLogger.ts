@@ -169,11 +169,14 @@ async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal:
 }
 
 /** Estimates only: the caller must preview and explicitly confirm before logging food. */
-export async function estimateVoiceMeal(input: VoiceMealInput): Promise<ScannerEstimate> {
+export async function estimateVoiceMeal(input: VoiceMealInput, externalSignal?: AbortSignal): Promise<ScannerEstimate> {
   const normalized = normalizeInput(input);
   const { mode, apiKey } = await getScannerCredentials();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const abortFromCaller = () => controller.abort();
+  if (externalSignal?.aborted) controller.abort();
+  else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
   try {
     if (mode === 'byok') {
       if (!apiKey) throw new Error('Add your Google AI Studio key in Profile to estimate a voice meal.');
@@ -186,5 +189,5 @@ export async function estimateVoiceMeal(input: VoiceMealInput): Promise<ScannerE
     const estimate = validateEstimate(data);
     const transcript = cleanTranscript(estimate.transcript ?? normalized.text ?? '');
     return normalized.correction ? { ...estimate, transcript } : assertVoiceEstimateMatches(transcript, estimate);
-  } finally { clearTimeout(timer); }
+  } finally { clearTimeout(timer); externalSignal?.removeEventListener('abort', abortFromCaller); }
 }

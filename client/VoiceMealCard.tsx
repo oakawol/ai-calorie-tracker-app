@@ -5,7 +5,10 @@ import {AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useA
 import {audioUriToPayload, estimateVoiceMeal} from '../src/services/voiceMealLogger';
 import type {Food} from '../shared/types';
 import {Card, Button, s, C} from './ui';
+import {useAiProcessing} from './AiProcessing';
+import {aiJobKey} from '../shared/aiProcessing';
 export default function VoiceMealCard({onPreview}: {onPreview: (food:Food)=>void}) {
+ const aiProcessing=useAiProcessing();
  const recorder=useAudioRecorder(RecordingPresets.HIGH_QUALITY), state=useAudioRecorderState(recorder,150);
  const [text,setText]=useState(''), [busy,setBusy]=useState(false), [error,setError]=useState(''), [uri,setUri]=useState<string|null>(null);
  const focused=useRef(false), recording=useRef(false);
@@ -15,6 +18,22 @@ export default function VoiceMealCard({onPreview}: {onPreview: (food:Food)=>void
  useEffect(()=>{if(!state.isRecording&&recording.current)void stop().catch(()=>{});},[state.isRecording,stop]);
  async function act(fn:()=>Promise<void>){setBusy(true);setError('');try{await fn();}catch(e){if(focused.current)setError(e instanceof Error?e.message:'Please try again.');}finally{if(focused.current)setBusy(false);}}
  async function start(){const permission=await AudioModule.requestRecordingPermissionsAsync();if(!focused.current)return;if(!permission.granted)throw new Error('Microphone access was declined. Type your meal below instead.');try{await setAudioModeAsync({allowsRecording:true,playsInSilentMode:true});await recorder.prepareToRecordAsync();if(!focused.current){await stop();return;}setUri(null);recorder.recordForDuration(60);recording.current=true;}catch(e){await setAudioModeAsync({allowsRecording:false}).catch(()=>{});throw e;}}
- async function analyze(audio:boolean){const estimate=await estimateVoiceMeal(audio?await audioUriToPayload(uri!):{text});if(!focused.current)return;onPreview({id:'voice-'+Date.now(),name:estimate.food_name,serving:estimate.serving_description,source:'ai_scan',transcript:estimate.transcript,macros:{calories:estimate.estimated_calories,protein:estimate.protein_g,carbs:estimate.carbs_g,fat:estimate.fat_g}});}
- return <Card><Text style={s.label}>Tell us about your meal</Text><Text style={s.sub}>Describe foods and quantities in English or Hinglish. Record up to 60 seconds, then choose Analyze audio to send it for an estimate. Review before adding to your diary.</Text><Button title={state.isRecording?'Stop recording':'Record meal'} disabled={busy} onPress={()=>void act(()=>recorder.isRecording?stop():start())}/>{state.isRecording&&<Text style={s.sub}>Recording · {Math.floor(state.durationMillis/1000)} / 60 seconds</Text>}{!!uri&&!state.isRecording&&<Button title="Analyze audio" disabled={busy} onPress={()=>void act(()=>analyze(true))}/>}<TextInput accessibilityLabel="Meal description in English or Hinglish" multiline maxLength={2000} placeholder="I had two rotis, a bowl of dal and some rice…" placeholderTextColor={C.muted} value={text} onChangeText={setText} style={[s.input,{minHeight:100}]}/><Button title="Estimate typed meal" secondary disabled={busy||state.isRecording||!text.trim()} onPress={()=>void act(()=>analyze(false))}/>{busy&&<Text style={s.sub}>Working…</Text>}{!!error&&<Text accessibilityRole="alert" style={s.error}>{error}</Text>}</Card>;
+ function analyze(audio:boolean){
+  const mealText=text.trim();
+  const audioUri=uri;
+  setError('');
+  aiProcessing.startAiJob({
+   key:aiJobKey(audio?'voice-audio':'voice-text',audio?String(audioUri):mealText),
+   title:audio?'Awaaz samajh raha hun':'Meal samajh raha hun',
+   detail:audio?'Recording se khana aur quantity nikal rahe hain.':mealText,
+   statuses:['Hang tight. Loading the macros.',audio?'Tumhari baat sun kar khana pehchan raha hun.':'Quantity aur khana pehchan raha hun.','Calories protein carbs fat nikal rahe hain.','Bas thoda sa aur. Result la raha hun.'],
+   readyLabel:'Voice meal ready hai',
+   resultRoute:'/log',
+   task:async signal=>estimateVoiceMeal(audio?await audioUriToPayload(audioUri!):{text:mealText},signal),
+   onResult:estimate=>onPreview({id:'voice-'+Date.now(),name:estimate.food_name,serving:estimate.serving_description,source:'ai_scan',transcript:estimate.transcript,macros:{calories:estimate.estimated_calories,protein:estimate.protein_g,carbs:estimate.carbs_g,fat:estimate.fat_g}}),
+   onError:error=>setError(error.message),
+   onCancel:()=>setError('AI meal check cancel kar diya.'),
+  });
+ }
+ return <Card><Text style={s.label}>Tell us about your meal</Text><Text style={s.sub}>Describe foods and quantities in English or Hinglish. Record up to 60 seconds, then choose Analyze audio to send it for an estimate. Review before adding to your diary.</Text><Button title={state.isRecording?'Stop recording':'Record meal'} disabled={busy} onPress={()=>void act(()=>recorder.isRecording?stop():start())}/>{state.isRecording&&<Text style={s.sub}>Recording · {Math.floor(state.durationMillis/1000)} / 60 seconds</Text>}{!!uri&&!state.isRecording&&<Button title="Analyze audio" disabled={busy} onPress={()=>analyze(true)}/>}<TextInput accessibilityLabel="Meal description in English or Hinglish" multiline maxLength={2000} placeholder="I had two rotis, a bowl of dal and some rice…" placeholderTextColor={C.muted} value={text} onChangeText={setText} style={[s.input,{minHeight:100}]}/><Button title="Estimate typed meal" secondary disabled={busy||state.isRecording||!text.trim()} onPress={()=>analyze(false)}/>{busy&&<Text style={s.sub}>Working…</Text>}{!!error&&<Text accessibilityRole="alert" style={s.error}>{error}</Text>}</Card>;
 }

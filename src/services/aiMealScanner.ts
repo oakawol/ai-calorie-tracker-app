@@ -204,11 +204,14 @@ async function scanWithOpenAiCompatible(imageBase64: string, mimeType: string, c
   return validateEstimate(estimate);
 }
 
-async function scanPhoto(imageBase64: string, mimeType: string, prompt: string, serverBody: Record<string, unknown>): Promise<ScannerEstimate> {
+async function scanPhoto(imageBase64: string, mimeType: string, prompt: string, serverBody: Record<string, unknown>, externalSignal?: AbortSignal): Promise<ScannerEstimate> {
   validateImage(imageBase64, mimeType);
   const { mode, apiKey, openAiKey, openAiBaseUrl, openAiModel } = await getScannerCredentials();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const abortFromCaller = () => controller.abort();
+  if (externalSignal?.aborted) controller.abort();
+  else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
   try {
     if (mode === 'openai') {
       if (!openAiKey) throw new Error('Add your OpenAI compatible key in Profile to scan meals.');
@@ -226,11 +229,12 @@ async function scanPhoto(imageBase64: string, mimeType: string, prompt: string, 
     return validateEstimate(data);
   } finally {
     clearTimeout(timeout);
+    externalSignal?.removeEventListener('abort', abortFromCaller);
   }
 }
 
-export async function scanMealPhoto(imageBase64: string, mimeType = 'image/jpeg', hint?: string): Promise<ScannerEstimate> {
-  return scanPhoto(imageBase64, mimeType, buildMealPrompt(hint), { hint: cleanMealHint(hint) || undefined });
+export async function scanMealPhoto(imageBase64: string, mimeType = 'image/jpeg', hint?: string, signal?: AbortSignal): Promise<ScannerEstimate> {
+  return scanPhoto(imageBase64, mimeType, buildMealPrompt(hint), { hint: cleanMealHint(hint) || undefined }, signal);
 }
 
 /**
@@ -238,10 +242,10 @@ export async function scanMealPhoto(imageBase64: string, mimeType = 'image/jpeg'
  * have no usable record, or nutrition is incomplete. AI reads the printed
  * nutrition label and the user confirms every number before saving.
  */
-export async function scanBarcodeLabelPhoto(imageBase64: string, barcode: string, mimeType = 'image/jpeg'): Promise<ScannerEstimate> {
+export async function scanBarcodeLabelPhoto(imageBase64: string, barcode: string, mimeType = 'image/jpeg', signal?: AbortSignal): Promise<ScannerEstimate> {
   const code = barcode.replace(/[^0-9]/g, '').slice(0, 14);
   return scanPhoto(imageBase64, mimeType, buildLabelPrompt(code), {
     kind: 'label', barcode: code,
     hint: 'Read this packaged food nutrition label exactly. Barcode ' + code + '. Return product name and nutrition for one serving from the label.',
-  });
+  }, signal);
 }

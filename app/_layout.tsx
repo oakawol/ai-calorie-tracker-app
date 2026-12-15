@@ -13,6 +13,7 @@ import ReminderPrompt from '../client/ReminderPrompt';
 import UpdatePill from '../client/UpdatePill';
 import WidgetSync from '../client/WidgetSync';
 import ChatNotificationBridge from '../client/ChatNotificationBridge';
+import { AiProcessingProvider } from '../client/AiProcessing';
 import { hapticGoalCelebration, hapticWheelTick } from '../src/utils/haptics';
 import './global.css';
 // Side effect only: defines the Android background step task and the
@@ -163,7 +164,7 @@ function SplashOverlay() {
 function RootNavigatorInner() {
   const { isDark, colors } = useAppTheme();
   return (
-    <>
+    <AiProcessingProvider>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg }, animation: 'fade' }} />
       <GlobalCompanion />
@@ -172,7 +173,7 @@ function RootNavigatorInner() {
       <WidgetSync />
       <UpdatePill />
       <SplashOverlay />
-    </>
+    </AiProcessingProvider>
   );
 }
 

@@ -1,0 +1,577 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Easing, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
+import Reanimated, {
+  cancelAnimation,
+  Easing as ReanimatedEasing,
+  useAnimatedProps,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from 'react-native-reanimated';
+import { AlertCircle, Check, Sparkles, X } from 'lucide-react-native';
+import { router } from 'expo-router';
+import {
+  aiStatusAt,
+  backgroundAiJobs,
+  findDuplicateAiJob,
+  foregroundAiJob,
+  type AiJobSnapshot,
+} from '../shared/aiProcessing';
+import { useAppTheme } from '../src/theme/ThemeContext';
+import { hapticButtonPress, hapticDelete, hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
+
+export interface AiJobOptions<T> {
+  key: string;
+  title: string;
+  detail?: string;
+  statuses?: string[];
+  readyLabel?: string;
+  showAfterMs?: number;
+  resultRoute?: string;
+  task: (signal: AbortSignal) => Promise<T>;
+  onResult: (result: T) => void | Promise<void>;
+  onError?: (error: Error) => void;
+  onCancel?: () => void;
+}
+
+interface AiProcessingContextValue {
+  startAiJob: <T>(options: AiJobOptions<T>) => boolean;
+  isAiJobActive: (key: string) => boolean;
+}
+
+interface InternalJob extends AiJobSnapshot {
+  controller: AbortController;
+  result?: unknown;
+  onResult: (result: never) => void | Promise<void>;
+  onError?: (error: Error) => void;
+  onCancel?: () => void;
+  cancelled: boolean;
+  consumed: boolean;
+  errorReported: boolean;
+  resultRoute?: string;
+  showTimer?: ReturnType<typeof setTimeout>;
+}
+
+const AiProcessingContext = createContext<AiProcessingContextValue>({
+  startAiJob: () => false,
+  isAiJobActive: () => false,
+});
+
+export function useAiProcessing(): AiProcessingContextValue {
+  return useContext(AiProcessingContext);
+}
+
+const AnimatedPath = Reanimated.createAnimatedComponent(Path);
+
+function blobPath(phase: number, scale: number): string {
+  'worklet';
+  const points: { x: number; y: number }[] = [];
+  const count = 72;
+  for (let index = 0; index < count; index += 1) {
+    const angle = (index / count) * Math.PI * 2;
+    const radius = scale * (
+      82
+      + Math.sin(angle * 3 + phase) * 10
+      + Math.sin(angle * 5 - phase * 1.35) * 5.5
+      + Math.cos(angle * 2 + phase * 0.72) * 7
+    );
+    points.push({
+      x: 120 + Math.cos(angle) * radius,
+      y: 120 + Math.sin(angle) * radius * 0.94,
+    });
+  }
+  const first = points[0]!;
+  const last = points[count - 1]!;
+  let path = `M ${((first.x + last.x) / 2).toFixed(2)} ${((first.y + last.y) / 2).toFixed(2)}`;
+  for (let index = 0; index < count; index += 1) {
+    const point = points[index]!;
+    const next = points[(index + 1) % count]!;
+    path += ` Q ${point.x.toFixed(2)} ${point.y.toFixed(2)} ${((point.x + next.x) / 2).toFixed(2)} ${((point.y + next.y) / 2).toFixed(2)}`;
+  }
+  return `${path} Z`;
+}
+
+function AiBlob({ size, danger = false }: { size: number; danger?: boolean }) {
+  const { colors } = useAppTheme();
+  const reducedMotion = useReducedMotion();
+  const phase = useSharedValue(0.8);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      cancelAnimation(phase);
+      phase.value = 0.8;
+      return;
+    }
+    phase.value = withRepeat(
+      withTiming(Math.PI * 2 + 0.8, { duration: 5200, easing: ReanimatedEasing.linear }),
+      -1,
+      false,
+    );
+    return () => cancelAnimation(phase);
+  }, [phase, reducedMotion]);
+
+  const outer = useAnimatedProps(() => ({ d: blobPath(phase.value, 1.08) }));
+  const middle = useAnimatedProps(() => ({ d: blobPath(phase.value + 0.55, 1.02) }));
+  const main = useAnimatedProps(() => ({ d: blobPath(phase.value + 1.05, 0.97) }));
+  const inner = useAnimatedProps(() => ({ d: blobPath(phase.value + 1.65, 0.9) }));
+
+  return (
+    <View
+      accessibilityLabel={danger ? 'AI processing stopped' : 'AI is processing'}
+      accessibilityRole="progressbar"
+      style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}
+    >
+      <Svg width={size} height={size} viewBox="0 0 240 240">
+        <Defs>
+          <LinearGradient id="oakawolAiBlob" x1="0" y1="0" x2="1" y2="1">
+            <Stop offset="0" stopColor={danger ? colors.danger : colors.blue} />
+            <Stop offset="0.48" stopColor={danger ? colors.coral : colors.green} />
+            <Stop offset="1" stopColor={danger ? colors.yellow : colors.coral} />
+          </LinearGradient>
+        </Defs>
+        <AnimatedPath animatedProps={outer} fill="none" stroke={danger ? colors.danger : colors.blue} strokeWidth={9} opacity={0.13} />
+        <AnimatedPath animatedProps={middle} fill="none" stroke={danger ? colors.coral : colors.green} strokeWidth={6} opacity={0.2} />
+        <AnimatedPath animatedProps={main} fill={colors.cardInner} fillOpacity={0.42} stroke="url(#oakawolAiBlob)" strokeWidth={3.2} />
+        <AnimatedPath animatedProps={inner} fill="none" stroke={danger ? colors.danger : colors.coral} strokeWidth={1.4} opacity={0.5} />
+      </Svg>
+      <View pointerEvents="none" style={{ position: 'absolute' }}>
+        {danger
+          ? <AlertCircle color={colors.danger} size={34} strokeWidth={2.2} />
+          : <Sparkles color={colors.coral} size={32} strokeWidth={2.1} />}
+      </View>
+    </View>
+  );
+}
+
+function AiSheet({
+  job,
+  onBackground,
+  onCancel,
+  onClose,
+}: {
+  job: AiJobSnapshot;
+  onBackground: () => void;
+  onCancel: () => void;
+  onClose: () => void;
+}) {
+  const { colors, isDark } = useAppTheme();
+  const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
+  const reducedMotion = useReducedMotion();
+  const [now, setNow] = useState(Date.now());
+  const entrance = useRef(new Animated.Value(0)).current;
+  const compact = width < 360;
+  const blobSize = Math.min(compact ? 196 : 228, Math.max(168, height * 0.3));
+
+  useEffect(() => {
+    entrance.setValue(0);
+    Animated.timing(entrance, {
+      toValue: 1,
+      duration: reducedMotion ? 120 : 360,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [entrance, job.id, reducedMotion]);
+
+  useEffect(() => {
+    if (job.status !== 'processing') return;
+    const timer = setInterval(() => setNow(Date.now()), 650);
+    return () => clearInterval(timer);
+  }, [job.status]);
+
+  const status = job.status === 'error'
+    ? 'AI could not finish this one.'
+    : aiStatusAt(job.statuses, now - job.createdAt);
+  const translateY = entrance.interpolate({ inputRange: [0, 1], outputRange: [reducedMotion ? 0 : 42, 0] });
+
+  return (
+    <View
+      accessibilityViewIsModal
+      style={{
+        position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 940, elevation: 940,
+        backgroundColor: isDark ? 'rgba(0,0,0,0.58)' : 'rgba(43,33,24,0.42)',
+        justifyContent: 'flex-end', alignItems: 'center',
+        paddingHorizontal: compact ? 8 : 14,
+        paddingTop: insets.top + 12,
+        paddingBottom: Math.max(10, insets.bottom + 8),
+      }}
+    >
+      <Animated.View
+        style={{
+          width: '100%', maxWidth: 540, maxHeight: '100%',
+          opacity: entrance,
+          transform: [{ translateY }],
+          backgroundColor: colors.cardInner,
+          borderColor: colors.line,
+          borderWidth: 1.5,
+          borderRadius: 34,
+          paddingHorizontal: compact ? 18 : 26,
+          paddingTop: 18,
+          paddingBottom: compact ? 18 : 24,
+          gap: compact ? 10 : 14,
+          alignItems: 'center',
+          shadowColor: '#000',
+          shadowOffset: { width: 0, height: 18 },
+          shadowOpacity: isDark ? 0.48 : 0.22,
+          shadowRadius: 30,
+          elevation: 18,
+        }}
+      >
+        <View style={{ width: '100%', minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Text maxFontSizeMultiplier={1.2} style={{ color: colors.text, fontSize: width < 400 ? 19 : 22, lineHeight: width < 400 ? 25 : 29, fontWeight: '900', includeFontPadding: true }}>
+              {job.title}
+            </Text>
+            {!!job.detail && (
+              <Text numberOfLines={2} maxFontSizeMultiplier={1.25} style={{ color: colors.muted, fontSize: 12.5, lineHeight: 18, fontWeight: '600', includeFontPadding: true }}>
+                {job.detail}
+              </Text>
+            )}
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={job.status === 'processing' ? 'Cancel AI processing' : 'Close AI result'}
+            onPress={job.status === 'processing' ? onCancel : onClose}
+            style={({ pressed }) => ({
+              width: 42, height: 42, borderRadius: 999, flexShrink: 0,
+              alignItems: 'center', justifyContent: 'center',
+              backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1,
+              opacity: pressed ? 0.72 : 1,
+            })}
+          >
+            <X color={colors.text} size={21} strokeWidth={2.5} />
+          </Pressable>
+        </View>
+
+        <AiBlob size={blobSize} danger={job.status === 'error'} />
+
+        <View accessibilityLiveRegion="polite" style={{ width: '100%', alignItems: 'center', gap: 6, paddingHorizontal: 4 }}>
+          <Text
+            maxFontSizeMultiplier={1.25}
+            style={{ color: colors.text, fontSize: compact ? 16 : 18, lineHeight: compact ? 22 : 25, fontWeight: '800', textAlign: 'center', includeFontPadding: true }}
+          >
+            {status}
+          </Text>
+          {job.status === 'error' && !!job.error && (
+            <Text maxFontSizeMultiplier={1.3} style={{ color: colors.muted, fontSize: 13, lineHeight: 19, textAlign: 'center', includeFontPadding: true }}>
+              {job.error}
+            </Text>
+          )}
+          {job.status === 'processing' && (
+            <Text maxFontSizeMultiplier={1.3} style={{ color: colors.muted, fontSize: 12.5, lineHeight: 18, textAlign: 'center', includeFontPadding: true }}>
+              Background me bhej do, result ready hote hi pill aa jayega.
+            </Text>
+          )}
+        </View>
+
+        {job.status === 'processing' ? (
+          <View style={{ width: '100%', gap: 8 }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Process in Background"
+              onPress={onBackground}
+              style={({ pressed }) => ({
+                minHeight: 56, borderRadius: 999, alignItems: 'center', justifyContent: 'center',
+                paddingHorizontal: 20, backgroundColor: colors.coral,
+                opacity: pressed ? 0.82 : 1,
+              })}
+            >
+              <Text maxFontSizeMultiplier={1.2} style={{ color: colors.onAccent, fontSize: 16, lineHeight: 22, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>
+                Process in Background
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Cancel processing"
+              onPress={onCancel}
+              style={({ pressed }) => ({
+                minHeight: 44, borderRadius: 999, alignItems: 'center', justifyContent: 'center',
+                paddingHorizontal: 18, opacity: pressed ? 0.65 : 1,
+              })}
+            >
+              <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, fontSize: 14, lineHeight: 20, fontWeight: '800', includeFontPadding: true }}>
+                Cancel
+              </Text>
+            </Pressable>
+          </View>
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+            onPress={onClose}
+            style={({ pressed }) => ({
+              width: '100%', minHeight: 54, borderRadius: 999, alignItems: 'center', justifyContent: 'center',
+              paddingHorizontal: 20, backgroundColor: colors.coral, opacity: pressed ? 0.82 : 1,
+            })}
+          >
+            <Text maxFontSizeMultiplier={1.2} style={{ color: colors.onAccent, fontSize: 16, lineHeight: 22, fontWeight: '900', includeFontPadding: true }}>
+              Close
+            </Text>
+          </Pressable>
+        )}
+      </Animated.View>
+    </View>
+  );
+}
+
+function AiPill({ job, onPress }: { job: AiJobSnapshot; onPress: () => void }) {
+  const { colors, isDark } = useAppTheme();
+  const ready = job.status === 'ready';
+  const error = job.status === 'error';
+  const label = ready ? job.readyLabel : error ? 'AI could not finish. Tap to see.' : `${job.title} AI working hai. Tap to open.`;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityLiveRegion="polite"
+      onPress={onPress}
+      style={({ pressed }) => ({
+        minHeight: 52, maxWidth: 430, alignSelf: 'center',
+        flexDirection: 'row', alignItems: 'center', gap: 10,
+        paddingLeft: 9, paddingRight: 16, paddingVertical: 8,
+        borderRadius: 999,
+        backgroundColor: colors.cardInner,
+        borderColor: ready ? colors.green : error ? colors.danger : colors.line,
+        borderWidth: 1.5,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 10 },
+        shadowOpacity: isDark ? 0.42 : 0.2,
+        shadowRadius: 20,
+        elevation: 14,
+        opacity: pressed ? 0.82 : 1,
+      })}
+    >
+      <View style={{
+        width: 36, height: 36, borderRadius: 999, flexShrink: 0,
+        alignItems: 'center', justifyContent: 'center',
+        backgroundColor: ready ? colors.green : error ? colors.danger : colors.cardInner,
+        borderColor: colors.line, borderWidth: 1,
+      }}>
+        {ready
+          ? <Check color={colors.onAccent} size={19} strokeWidth={3} />
+          : error
+            ? <AlertCircle color="#FFFFFF" size={19} strokeWidth={2.5} />
+            : <Sparkles color={colors.coral} size={18} strokeWidth={2.4} />}
+      </View>
+      <View style={{ flexShrink: 1, minWidth: 0 }}>
+        <Text numberOfLines={1} maxFontSizeMultiplier={1.2} style={{ color: colors.text, fontSize: 13.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>
+          {ready ? job.readyLabel : error ? 'AI could not finish' : job.title}
+        </Text>
+        <Text numberOfLines={1} maxFontSizeMultiplier={1.2} style={{ color: colors.muted, fontSize: 11.5, lineHeight: 16, fontWeight: '700', includeFontPadding: true }}>
+          {ready ? 'Tap karke result kholo' : error ? 'Tap karke wajah dekho' : 'Background me chal raha hai'}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
+
+export function AiProcessingProvider({ children }: { children: React.ReactNode }) {
+  const insets = useSafeAreaInsets();
+  const jobsRef = useRef(new Map<string, InternalJob>());
+  const [jobs, setJobs] = useState<AiJobSnapshot[]>([]);
+
+  const sync = useCallback(() => {
+    setJobs([...jobsRef.current.values()].map(job => ({
+      id: job.id,
+      key: job.key,
+      title: job.title,
+      detail: job.detail,
+      statuses: job.statuses,
+      readyLabel: job.readyLabel,
+      status: job.status,
+      foreground: job.foreground,
+      error: job.error,
+      createdAt: job.createdAt,
+    })));
+  }, []);
+
+  const removeJob = useCallback((id: string) => {
+    const job = jobsRef.current.get(id);
+    if (job?.showTimer) clearTimeout(job.showTimer);
+    jobsRef.current.delete(id);
+    sync();
+  }, [sync]);
+
+  const deliverResult = useCallback((job: InternalJob, fromPill = false) => {
+    if (job.cancelled || job.consumed) return;
+    job.consumed = true;
+    const result = job.result;
+    removeJob(job.id);
+    if (fromPill && job.resultRoute) {
+      try { router.navigate(job.resultRoute as never); } catch { /* Result still opens in place. */ }
+    }
+    void Promise.resolve(job.onResult(result as never)).catch(error => {
+      const message = error instanceof Error ? error.message : 'Result khul nahi paya. Dobara try karo.';
+      const failed: InternalJob = {
+        ...job,
+        id: `${job.id}-open-error`,
+        status: 'error',
+        foreground: true,
+        error: message,
+        controller: new AbortController(),
+        cancelled: false,
+        consumed: false,
+        errorReported: true,
+      };
+      jobsRef.current.forEach(item => { item.foreground = false; });
+      jobsRef.current.set(failed.id, failed);
+      sync();
+    });
+  }, [removeJob, sync]);
+
+  const openJob = useCallback((id: string) => {
+    const job = jobsRef.current.get(id);
+    if (!job) return;
+    void hapticTabSelect();
+    if (job.status === 'ready') {
+      deliverResult(job, true);
+      return;
+    }
+    if (job.showTimer) clearTimeout(job.showTimer);
+    jobsRef.current.forEach(item => { item.foreground = item.id === id; });
+    sync();
+  }, [deliverResult, sync]);
+
+  const startAiJob = useCallback(<T,>(options: AiJobOptions<T>): boolean => {
+    const duplicateSnapshot = findDuplicateAiJob([...jobsRef.current.values()], options.key);
+    if (duplicateSnapshot && duplicateSnapshot.status !== 'error') {
+      openJob(duplicateSnapshot.id);
+      return false;
+    }
+    if (duplicateSnapshot) removeJob(duplicateSnapshot.id);
+
+    const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
+    const job: InternalJob = {
+      id,
+      key: options.key,
+      title: options.title,
+      detail: options.detail,
+      statuses: options.statuses?.length ? options.statuses : ['Hang tight. Loading the macros.'],
+      readyLabel: options.readyLabel ?? 'AI result ready hai',
+      status: 'processing',
+      foreground: !options.showAfterMs,
+      createdAt: Date.now(),
+      controller: new AbortController(),
+      onResult: options.onResult as InternalJob['onResult'],
+      onError: options.onError,
+      onCancel: options.onCancel,
+      cancelled: false,
+      consumed: false,
+      errorReported: false,
+      resultRoute: options.resultRoute,
+    };
+
+    if (job.foreground) {
+      jobsRef.current.forEach(item => { item.foreground = false; });
+    }
+    jobsRef.current.set(id, job);
+    sync();
+
+    if (options.showAfterMs) {
+      job.showTimer = setTimeout(() => {
+        const current = jobsRef.current.get(id);
+        if (!current || current.cancelled || current.status !== 'processing') return;
+        jobsRef.current.forEach(item => { item.foreground = item.id === id; });
+        sync();
+        void hapticTabSelect();
+      }, options.showAfterMs);
+    }
+
+    void Promise.resolve()
+      .then(() => options.task(job.controller.signal))
+      .then(result => {
+        const current = jobsRef.current.get(id);
+        if (!current || current.cancelled || current.consumed) return;
+        current.result = result;
+        current.status = 'ready';
+        if (current.showTimer) clearTimeout(current.showTimer);
+        void hapticGoalCelebration();
+        if (current.foreground) deliverResult(current);
+        else sync();
+      })
+      .catch(error => {
+        const current = jobsRef.current.get(id);
+        if (!current || current.cancelled || current.consumed) return;
+        const failure = error instanceof Error ? error : new Error('AI processing nahi ho paya. Dobara try karo.');
+        current.status = 'error';
+        current.error = failure.message;
+        if (current.showTimer) clearTimeout(current.showTimer);
+        // A delayed sheet that never appeared should not suddenly block the
+        // screen on error. Its pill carries the failure instead.
+        if (options.showAfterMs && !current.foreground) current.foreground = false;
+        sync();
+        if (!current.errorReported) {
+          current.errorReported = true;
+          try { current.onError?.(failure); } catch { /* Sheet still shows the error. */ }
+        }
+      });
+    return true;
+  }, [deliverResult, openJob, removeJob, sync]);
+
+  const isAiJobActive = useCallback((key: string) => (
+    [...jobsRef.current.values()].some(job => job.key === key && job.status === 'processing')
+  ), []);
+
+  const backgroundJob = useCallback((id: string) => {
+    const job = jobsRef.current.get(id);
+    if (!job) return;
+    void hapticButtonPress();
+    job.foreground = false;
+    sync();
+  }, [sync]);
+
+  const cancelJob = useCallback((id: string) => {
+    const job = jobsRef.current.get(id);
+    if (!job) return;
+    void hapticDelete();
+    job.cancelled = true;
+    job.controller.abort();
+    removeJob(id);
+    try { job.onCancel?.(); } catch { /* Cancellation is already complete. */ }
+  }, [removeJob]);
+
+  useEffect(() => () => {
+    jobsRef.current.forEach(job => {
+      if (job.showTimer) clearTimeout(job.showTimer);
+      job.cancelled = true;
+      job.controller.abort();
+    });
+    jobsRef.current.clear();
+  }, []);
+
+  const value = useMemo(() => ({ startAiJob, isAiJobActive }), [isAiJobActive, startAiJob]);
+  const foreground = foregroundAiJob(jobs);
+  const background = backgroundAiJobs(jobs);
+
+  return (
+    <AiProcessingContext.Provider value={value}>
+      {children}
+      {!!background.length && (
+        <View
+          pointerEvents="box-none"
+          style={{
+            position: 'absolute', left: 14, right: 14,
+            bottom: Math.max(176, insets.bottom + 164),
+            zIndex: 930, elevation: 930,
+            gap: 8, alignItems: 'center',
+          }}
+        >
+          {background.slice(-3).map(job => (
+            <AiPill key={job.id} job={job} onPress={() => openJob(job.id)} />
+          ))}
+        </View>
+      )}
+      {!!foreground && (
+        <AiSheet
+          job={foreground}
+          onBackground={() => backgroundJob(foreground.id)}
+          onCancel={() => cancelJob(foreground.id)}
+          onClose={() => removeJob(foreground.id)}
+        />
+      )}
+    </AiProcessingContext.Provider>
+  );
+}

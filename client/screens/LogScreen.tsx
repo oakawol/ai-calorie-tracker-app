@@ -14,6 +14,8 @@ import { waterTotalMl } from '../HydrationCard';
 import MicronutrientsCard, { microSummary } from '../MicronutrientsCard';
 import PrivateMealPhoto from '../PrivateMealPhoto';
 import VoiceMealCard from '../VoiceMealCard';
+import { useAiProcessing } from '../AiProcessing';
+import { aiJobKey } from '../../shared/aiProcessing';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { combineFoods } from '../../shared/foodHistory';
 import { fiberGoalG, foodWaterEstimateMl, scaleMacros, sumMacros, waterGoalMl } from '../../shared/nutrition';
@@ -110,6 +112,7 @@ type Unit = 'serving' | 'gram' | 'piece' | 'katori';
 export default function LogScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutrition();
+  const aiProcessing = useAiProcessing();
   const { width: windowWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = windowWidth < 430;
@@ -301,66 +304,103 @@ export default function LogScreen() {
     if (latch.current) return;
     latch.current = true;
     setMissingBarcode('');
-    void run(async () => {
-      try {
-        const item = await getFoodByBarcode(code);
+    setMessage('');
+    aiProcessing.startAiJob({
+      key: aiJobKey('barcode', code),
+      title: 'Barcode check ho raha hai',
+      detail: code,
+      statuses: [
+        'Hang tight. Product dhoondh raha hun.',
+        'Label ke macros check ho rahe hain.',
+        'Bas thoda sa aur. Numbers la raha hun.',
+      ],
+      readyLabel: 'Barcode product ready hai',
+      resultRoute: '/log',
+      task: signal => getFoodByBarcode(code, signal),
+      onResult: item => {
         openPreview(item);
         setMessage('Barcode product found. Check label numbers before saving.');
-      } catch (error) {
+      },
+      onError: error => {
         if (error instanceof BarcodeNotFoundError) {
           setMissingBarcode(error.code);
           setBarcode(error.code);
         }
-        throw error;
-      }
+        setMessage(error.message);
+      },
+      onCancel: () => setMessage('Barcode check cancel kar diya.'),
     });
   };
 
-  const analyzePhoto = async (base64: string, dataUri: string) => {
-    setPendingPhoto({ base64, dataUri });
-    // AI label reading is the last barcode fallback. It runs only after the
-    // saved list and Open Food Facts had no usable record for this barcode.
-    const estimate = missingBarcode
-      ? await scanBarcodeLabelPhoto(base64, missingBarcode)
-      : await scanMealPhoto(base64, 'image/jpeg', aiHint);
-    const macros = { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g };
-    const servingGrams = estimate.serving_grams && estimate.serving_grams > 0 ? estimate.serving_grams : undefined;
-    const per100 = servingGrams ? 100 / servingGrams : undefined;
-    const round1 = (value: number) => Math.round(value * 10) / 10;
-    const missingNutrients = missingBarcode ? [
-      ...(estimate.fiber_g === undefined ? ['fiber'] : []),
-      ...(estimate.sugar_g === undefined ? ['sugar'] : []),
-      ...(estimate.sodium_mg === undefined ? ['sodium'] : []),
-      ...(estimate.saturated_fat_g === undefined ? ['saturated fat'] : []),
-    ] : [];
-    openPreview({
-      id: missingBarcode ? 'off-' + missingBarcode : 'ai-' + Date.now(),
-      name: estimate.food_name, serving: estimate.serving_description,
-      source: missingBarcode ? 'barcode' : 'ai_scan', image: dataUri,
-      ...(estimate.brand ? { brand: estimate.brand } : {}),
-      ...(estimate.quantity ? { quantity: estimate.quantity } : {}),
-      ...(servingGrams ? { servingGrams } : {}),
-      ...(estimate.fiber_g !== undefined ? { fiber: estimate.fiber_g } : {}),
-      ...(estimate.sugar_g !== undefined ? { sugar: estimate.sugar_g } : {}),
-      ...(estimate.sodium_mg !== undefined ? { sodiumMg: estimate.sodium_mg } : {}),
-      ...(estimate.saturated_fat_g !== undefined ? { saturatedFat: estimate.saturated_fat_g } : {}),
-      ...(missingBarcode ? { barcode: missingBarcode, category: 'Packaged food', sourceName: 'AI read your packet label' } : {}),
-      ...(missingNutrients.length ? { missingNutrients } : {}),
-      ...(per100 ? { nutritionPer100g: {
-        calories: Math.round(macros.calories * per100),
-        protein: round1(macros.protein * per100),
-        carbs: round1(macros.carbs * per100),
-        fat: round1(macros.fat * per100),
-        ...(estimate.fiber_g !== undefined ? { fiber: round1(estimate.fiber_g * per100) } : {}),
-        ...(estimate.sugar_g !== undefined ? { sugar: round1(estimate.sugar_g * per100) } : {}),
-        ...(estimate.sodium_mg !== undefined ? { sodiumMg: Math.round(estimate.sodium_mg * per100) } : {}),
-        ...(estimate.saturated_fat_g !== undefined ? { saturatedFat: round1(estimate.saturated_fat_g * per100) } : {}),
-      } } : {}),
-      macros,
+  const analyzePhoto = (base64: string, dataUri: string) => {
+    const barcodeCode = missingBarcode;
+    const hint = aiHint;
+    setMessage('');
+    aiProcessing.startAiJob({
+      key: aiJobKey(barcodeCode ? 'barcode-label' : 'food-photo', barcodeCode || `${base64.length}:${base64.slice(0, 24)}:${base64.slice(-24)}`),
+      title: barcodeCode ? 'Packet label padh raha hun' : 'Khana samajh raha hun',
+      detail: barcodeCode ? `Barcode ${barcodeCode}` : 'Photo se portion aur macros nikal rahe hain.',
+      statuses: barcodeCode ? [
+        'Hang tight. Label ke numbers padh raha hun.',
+        'Serving aur macros match ho rahe hain.',
+        'Bas thoda sa aur. Printed numbers la raha hun.',
+      ] : [
+        'Hang tight. Loading the macros.',
+        'Plate me kya kya hai, pehchan raha hun.',
+        'Portion aur calories ka hisaab lag raha hai.',
+        'Bas thoda sa aur. Protein carbs fat la raha hun.',
+      ],
+      readyLabel: barcodeCode ? 'Label result ready hai' : 'Meal macros ready hain',
+      resultRoute: '/log',
+      // AI label reading is the last barcode fallback. It runs only after the
+      // saved list and Open Food Facts had no usable record for this barcode.
+      task: signal => barcodeCode
+        ? scanBarcodeLabelPhoto(base64, barcodeCode, 'image/jpeg', signal)
+        : scanMealPhoto(base64, 'image/jpeg', hint, signal),
+      onResult: estimate => {
+        const macros = { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g };
+        const servingGrams = estimate.serving_grams && estimate.serving_grams > 0 ? estimate.serving_grams : undefined;
+        const per100 = servingGrams ? 100 / servingGrams : undefined;
+        const round1 = (value: number) => Math.round(value * 10) / 10;
+        const missingNutrients = barcodeCode ? [
+          ...(estimate.fiber_g === undefined ? ['fiber'] : []),
+          ...(estimate.sugar_g === undefined ? ['sugar'] : []),
+          ...(estimate.sodium_mg === undefined ? ['sodium'] : []),
+          ...(estimate.saturated_fat_g === undefined ? ['saturated fat'] : []),
+        ] : [];
+        setPendingPhoto({ base64, dataUri });
+        openPreview({
+          id: barcodeCode ? 'off-' + barcodeCode : 'ai-' + Date.now(),
+          name: estimate.food_name, serving: estimate.serving_description,
+          source: barcodeCode ? 'barcode' : 'ai_scan', image: dataUri,
+          ...(estimate.brand ? { brand: estimate.brand } : {}),
+          ...(estimate.quantity ? { quantity: estimate.quantity } : {}),
+          ...(servingGrams ? { servingGrams } : {}),
+          ...(estimate.fiber_g !== undefined ? { fiber: estimate.fiber_g } : {}),
+          ...(estimate.sugar_g !== undefined ? { sugar: estimate.sugar_g } : {}),
+          ...(estimate.sodium_mg !== undefined ? { sodiumMg: estimate.sodium_mg } : {}),
+          ...(estimate.saturated_fat_g !== undefined ? { saturatedFat: estimate.saturated_fat_g } : {}),
+          ...(barcodeCode ? { barcode: barcodeCode, category: 'Packaged food', sourceName: 'AI read your packet label' } : {}),
+          ...(missingNutrients.length ? { missingNutrients } : {}),
+          ...(per100 ? { nutritionPer100g: {
+            calories: Math.round(macros.calories * per100),
+            protein: round1(macros.protein * per100),
+            carbs: round1(macros.carbs * per100),
+            fat: round1(macros.fat * per100),
+            ...(estimate.fiber_g !== undefined ? { fiber: round1(estimate.fiber_g * per100) } : {}),
+            ...(estimate.sugar_g !== undefined ? { sugar: round1(estimate.sugar_g * per100) } : {}),
+            ...(estimate.sodium_mg !== undefined ? { sodiumMg: Math.round(estimate.sodium_mg * per100) } : {}),
+            ...(estimate.saturated_fat_g !== undefined ? { saturatedFat: round1(estimate.saturated_fat_g * per100) } : {}),
+          } } : {}),
+          macros,
+        });
+        setMessage(barcodeCode
+          ? 'AI read the packet label · ' + estimate.confidence + ' confidence. Check every number against the packet, then save. This barcode will be remembered on this phone.'
+          : 'AI estimate · ' + estimate.confidence + ' confidence. Check quantity before saving.');
+      },
+      onError: error => setMessage(error.message),
+      onCancel: () => setMessage('AI photo check cancel kar diya.'),
     });
-    setMessage(missingBarcode
-      ? 'AI read the packet label · ' + estimate.confidence + ' confidence. Check every number against the packet, then save. This barcode will be remembered on this phone.'
-      : 'AI estimate · ' + estimate.confidence + ' confidence. Check quantity before saving.');
   };
   const pickGallery = () => {
     if (Platform.OS !== 'web') {
@@ -372,7 +412,7 @@ export default function LogScreen() {
         const asset = picked.canceled ? undefined : picked.assets[0];
         if (!asset) return;
         const base64 = await preparePhotoBase64(asset.uri, asset.width, asset.height);
-        await analyzePhoto(base64, 'data:image/jpeg;base64,' + base64);
+        analyzePhoto(base64, 'data:image/jpeg;base64,' + base64);
       });
       return;
     }
@@ -392,7 +432,7 @@ export default function LogScreen() {
           reader.readAsDataURL(file);
         });
         const base64 = await preparePhotoBase64(dataUri);
-        await analyzePhoto(base64, 'data:image/jpeg;base64,' + base64);
+        analyzePhoto(base64, 'data:image/jpeg;base64,' + base64);
       });
     };
     input.click();
@@ -512,16 +552,48 @@ export default function LogScreen() {
         <Text style={s.sub}>Recent and saved come first. {indianFoods.length.toLocaleString()} foods are saved in the app. Spelling mistakes are okay.</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
           <Button style={{ flex: 1, minWidth: 0 }} title="Search India packaged foods" secondary disabled={busy || query.trim().length < 2}
-            onPress={() => void run(async () => { const found = await searchFoods(query); setResults(found); if (!found.length) setMessage('No packaged products found. Try another name.'); })} />
+            onPress={() => {
+              const searchText = query.trim();
+              setMessage('');
+              aiProcessing.startAiJob({
+                key: aiJobKey('packaged-search', searchText),
+                title: 'Packaged food dhoondh raha hun',
+                detail: searchText,
+                statuses: ['Hang tight. India ke products check ho rahe hain.', 'Label macros match ho rahe hain.', 'Bas thoda sa aur.'],
+                readyLabel: 'Packaged food results ready hain',
+                resultRoute: '/log',
+                task: signal => searchFoods(searchText, signal),
+                onResult: found => { setResults(found); if (!found.length) setMessage('No packaged products found. Try another name.'); },
+                onError: error => setMessage(error.message),
+                onCancel: () => setMessage('Packaged food search cancel kar diya.'),
+              });
+            }} />
           <Button style={{ flex: 1, minWidth: 0 }} title="Enter manually" secondary onPress={() => setMode('QuickAdd')} />
         </View>
       </Card>
       {normalizedQuery ? <>
-        <Pressable accessibilityRole="button" accessibilityLabel={'AI log ' + query} disabled={busy}
-          onPress={() => void run(async () => {
-            const estimate = await estimateVoiceMeal({ text: query });
-            openPreview({ id: 'ai-text-' + Date.now(), name: estimate.food_name, serving: estimate.serving_description, transcript: estimate.transcript, source: 'ai_scan', macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } });
-          })}>
+        <Pressable accessibilityRole="button" accessibilityLabel={'AI log ' + query}
+          onPress={() => {
+            const mealText = query.trim();
+            setMessage('');
+            aiProcessing.startAiJob({
+              key: aiJobKey('food-text', mealText),
+              title: 'Meal samajh raha hun',
+              detail: mealText,
+              statuses: [
+                'Hang tight. Loading the macros.',
+                'Quantity aur khana pehchan raha hun.',
+                'Calories protein carbs fat nikal rahe hain.',
+                'Bas thoda sa aur. Result la raha hun.',
+              ],
+              readyLabel: 'Meal macros ready hain',
+              resultRoute: '/log',
+              task: signal => estimateVoiceMeal({ text: mealText }, signal),
+              onResult: estimate => openPreview({ id: 'ai-text-' + Date.now(), name: estimate.food_name, serving: estimate.serving_description, transcript: estimate.transcript, source: 'ai_scan', macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } }),
+              onError: error => setMessage(error.message),
+              onCancel: () => setMessage('AI meal check cancel kar diya.'),
+            });
+          }}>
           <Card style={{ backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2 }}>
             <View style={s.row}>
               <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
@@ -680,7 +752,7 @@ export default function LogScreen() {
           const photo = await camera.current?.takePictureAsync({ quality: 0.85 });
           if (!photo?.uri) throw new Error('Unable to capture photo. Try again.');
           const base64 = await preparePhotoBase64(photo.uri, photo.width, photo.height);
-          await analyzePhoto(base64, 'data:image/jpeg;base64,' + base64);
+          analyzePhoto(base64, 'data:image/jpeg;base64,' + base64);
         })} />
         <Text style={s.sub}>Use your Gemini key from Profile settings, or sign in to use the configured server scanner. Nutrition is an estimate. Signed in meal photos save privately to your account only. Guests keep them on this device.</Text>
       </>}
@@ -847,15 +919,29 @@ export default function LogScreen() {
               <Text style={s.sub}>What AI heard. Fix it if wrong, then check again.</Text>
               <TextInput accessibilityLabel="Voice transcript" multiline maxLength={2000} value={editTranscript} onChangeText={setEditTranscript}
                 style={[s.input, { minHeight: 64, backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
-              <Button title="Check transcript again" secondary disabled={busy || !editTranscript.trim()} onPress={() => void run(async () => {
+              <Button title="Check transcript again" secondary disabled={busy || !editTranscript.trim()} onPress={() => {
                 if (!food) return;
-                const estimate = await estimateVoiceMeal({ text: editTranscript.trim() });
-                const corrected: Food = { ...food, name: estimate.food_name, serving: estimate.serving_description, transcript: estimate.transcript, macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } };
-                setFood(corrected); setEditName(corrected.name); setEditTranscript(estimate.transcript ?? editTranscript);
-                setBaseMacros(corrected.macros); setUnit('serving'); setQty(1); setCookingStyle('normal');
-                syncInputs(corrected.macros, 1, 'normal');
-                setMessage('Checked from your transcript. Confirm the numbers before saving.');
-              })} />
+                const snapshot = food;
+                const transcriptText = editTranscript.trim();
+                setFood(null);
+                setMessage('');
+                aiProcessing.startAiJob({
+                  key: aiJobKey('voice-transcript', transcriptText),
+                  title: 'Transcript check ho raha hai',
+                  detail: transcriptText,
+                  statuses: ['Hang tight. Loading the macros.', 'Sune hue khane ko dobara samajh raha hun.', 'Bas thoda sa aur. Numbers la raha hun.'],
+                  readyLabel: 'Transcript result ready hai',
+                  resultRoute: '/log',
+                  task: signal => estimateVoiceMeal({ text: transcriptText }, signal),
+                  onResult: estimate => {
+                    const corrected: Food = { ...snapshot, name: estimate.food_name, serving: estimate.serving_description, transcript: estimate.transcript, macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } };
+                    openPreview(corrected);
+                    setMessage('Checked from your transcript. Confirm the numbers before saving.');
+                  },
+                  onError: error => { setFood(snapshot); setMessage(error.message); },
+                  onCancel: () => { setFood(snapshot); setMessage('Transcript check cancel kar diya.'); },
+                });
+              }} />
             </View>}
             {!!food && (food.nutritionPer100g || food.fiber !== undefined || food.sugar !== undefined || food.sodiumMg !== undefined || food.saturatedFat !== undefined || food.sourceName) && <View style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 16, padding: 13, gap: 7 }}>
               {!!food.nutritionPer100g && <Text style={[s.sub, { color: C.text, fontWeight: '700', fontSize: 12.5, lineHeight: 19 }]}>Per 100 g: {food.nutritionPer100g.calories} kcal · Protein {food.nutritionPer100g.protein} g · Carbs {food.nutritionPer100g.carbs} g · Fat {food.nutritionPer100g.fat} g{food.nutritionPer100g.fiber !== undefined ? ' · Fiber ' + food.nutritionPer100g.fiber + ' g' : ''}{food.nutritionPer100g.sugar !== undefined ? ' · Sugar ' + food.nutritionPer100g.sugar + ' g' : ''}{food.nutritionPer100g.sodiumMg !== undefined ? ' · Sodium ' + food.nutritionPer100g.sodiumMg + ' mg' : ''}{food.nutritionPer100g.saturatedFat !== undefined ? ' · Saturated fat ' + food.nutritionPer100g.saturatedFat + ' g' : ''}</Text>}
@@ -909,22 +995,34 @@ export default function LogScreen() {
                 <TextInput accessibilityLabel="AI correction" placeholder="Example: only half eaten, no ghee" placeholderTextColor={C.muted}
                   value={correction} onChangeText={setCorrection}
                   style={[s.input, { flex: compact ? undefined : 1, minWidth: 0, backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
-                <Button style={compact ? { width: '100%' } : undefined} title="AI fix" secondary disabled={busy || !correction.trim()} onPress={() => void run(async () => {
+                <Button style={compact ? { width: '100%' } : undefined} title="AI fix" secondary disabled={busy || !correction.trim()} onPress={() => {
                   if (!food) return;
-                  const estimate = pendingPhoto
-                    ? await scanMealPhoto(pendingPhoto.base64, 'image/jpeg', correction)
-                    : await estimateVoiceMeal({ correction: true, text: 'Correct this food estimate. Current food: ' + editName + ', serving: ' + food.serving + '. Correction: ' + correction + '. Return the corrected total for one serving.' });
-                  const corrected: Food = { ...food, name: estimate.food_name, serving: estimate.serving_description, macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } };
-                  setFood(corrected);
-                  setEditName(corrected.name);
-                  setBaseMacros(corrected.macros);
-                  setUnit('serving');
-                  setQty(1);
-                  setCookingStyle('normal');
-                  syncInputs(corrected.macros, 1, 'normal');
-                  setCorrection('');
-                  setMessage('AI corrected it. Check the numbers before saving.');
-                })} />
+                  const snapshot = food;
+                  const correctionText = correction.trim();
+                  const photo = pendingPhoto;
+                  const currentName = editName;
+                  setFood(null);
+                  setMessage('');
+                  aiProcessing.startAiJob({
+                    key: aiJobKey('food-correction', `${snapshot.id}:${correctionText}`),
+                    title: 'AI correction kar raha hai',
+                    detail: correctionText,
+                    statuses: ['Hang tight. Loading the macros.', 'Tumhari correction ke hisaab se numbers badal raha hun.', 'Bas thoda sa aur. Corrected result la raha hun.'],
+                    readyLabel: 'AI correction ready hai',
+                    resultRoute: '/log',
+                    task: signal => photo
+                      ? scanMealPhoto(photo.base64, 'image/jpeg', correctionText, signal)
+                      : estimateVoiceMeal({ correction: true, text: 'Correct this food estimate. Current food: ' + currentName + ', serving: ' + snapshot.serving + '. Correction: ' + correctionText + '. Return the corrected total for one serving.' }, signal),
+                    onResult: estimate => {
+                      const corrected: Food = { ...snapshot, name: estimate.food_name, serving: estimate.serving_description, macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } };
+                      openPreview(corrected);
+                      setCorrection('');
+                      setMessage('AI corrected it. Check the numbers before saving.');
+                    },
+                    onError: error => { setFood(snapshot); setMessage(error.message); },
+                    onCancel: () => { setFood(snapshot); setMessage('AI correction cancel kar diya.'); },
+                  });
+                }} />
               </View>
             </View>
             {mealSelector}

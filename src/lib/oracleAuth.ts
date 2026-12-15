@@ -34,11 +34,15 @@ async function call(path: string, init: RequestInit = {}, auth = false, timeoutM
   let response: Response;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try { response = await fetch(`${CALORIE_API_URL}${path}`, { ...init, headers, signal: init.signal ?? controller.signal }); }
+  const abortFromCaller = () => controller.abort();
+  if (init.signal?.aborted) controller.abort();
+  else init.signal?.addEventListener('abort', abortFromCaller, { once: true });
+  try { response = await fetch(`${CALORIE_API_URL}${path}`, { ...init, headers, signal: controller.signal }); }
   catch {
+    if (init.signal?.aborted) throw new Error('AI processing cancelled.');
     if (controller.signal.aborted) throw new Error('AI jawab dene me zyada time le raha hai. Phir se bhejo dabao. Tumhara message dobara nahi banega.');
     throw new Error('Oakawol server tak message nahi pahuncha. Internet check karke Phir se bhejo dabao.');
-  } finally { clearTimeout(timer); }
+  } finally { clearTimeout(timer); init.signal?.removeEventListener('abort', abortFromCaller); }
   let body: Record<string, unknown> = {};
   try { body = await response.json() as Record<string, unknown>; } catch { /* empty */ }
   if (!response.ok) { const error = new Error(typeof body.error === 'string' ? body.error : 'Request failed. Please try again.') as Error & { status?: number }; error.status = response.status; throw error; }
@@ -208,6 +212,7 @@ export interface OracleSendChatOptions {
   conversationId?: string | null;
   mode?: ChatMode;
   image?: ChatImageInput;
+  signal?: AbortSignal;
 }
 export interface OracleSendChatResult {
   reply: string;
@@ -275,6 +280,7 @@ export async function oracleSendChat(
   const body = await call('/chat', {
     method: 'POST',
     body: JSON.stringify(payload),
+    signal: options.signal,
   }, true, 90000);
   if (typeof body.reply !== 'string' || !body.reply.trim()) throw new Error('AI se khaali jawab aaya. Phir se bhejo dabao. Tumhara message dobara nahi banega.');
   const conversation = (body.conversation as ChatConversation | undefined) ?? null;
@@ -293,10 +299,11 @@ export async function oracleSendChat(
     duplicate: body.duplicate === true ? true : undefined,
   };
 }
-export async function oracleTranscribeChatAudio(mimeType: string, audioBase64: string): Promise<string> {
+export async function oracleTranscribeChatAudio(mimeType: string, audioBase64: string, signal?: AbortSignal): Promise<string> {
   const body = await call('/chat/transcribe', {
     method: 'POST',
     body: JSON.stringify({ mimeType, audioBase64 }),
+    signal,
   }, true, 90000);
   if (typeof body.transcript !== 'string' || !body.transcript.trim()) {
     throw new Error('Kuch suna nahi gaya. Phir se bolo.');

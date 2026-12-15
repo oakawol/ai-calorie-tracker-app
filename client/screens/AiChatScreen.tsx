@@ -32,6 +32,8 @@ import { microSummary } from '../MicronutrientsCard';
 import PixelAvatar from '../PixelAvatar';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 import ProfileAvatar from '../ProfileAvatar';
+import { useAiProcessing } from '../AiProcessing';
+import { aiJobKey } from '../../shared/aiProcessing';
 import { Button, C, Card, s } from '../ui';
 
 const SUGGESTIONS = [
@@ -80,6 +82,7 @@ function trimNumber(value: number): string {
 export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutrition();
+  const aiProcessing = useAiProcessing();
   const today = localDate();
   const owner = n.user?.id;
   const signedIn = n.authKind === 'oracle' && !!n.user;
@@ -426,42 +429,73 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
     };
     if (!retry) setMessages(current => mergeChatMessages(current, [optimistic]));
     scrollToEnd();
-    try {
-      const result = await oracleSendChat(pending.content, context, activeId ?? 'new', pending.clientMessageId, {
-        conversationId: activeId ?? undefined,
-        mode,
-        image: photo ? { mimeType: photo.mimeType, dataBase64: photo.base64 } : undefined,
-      });
-      if (result.conversationId) {
-        if (!activeId) {
-          const local = localMessagesRef.current.get('local-new') ?? [];
-          if (local.length) {
-            localMessagesRef.current.set(result.conversationId, mergeChatMessages(localMessagesRef.current.get(result.conversationId) ?? [], local));
-            localMessagesRef.current.delete('local-new');
-          }
-        }
-        setActiveId(result.conversationId);
-      }
-      if (typeof result.smartAvailable === 'boolean') setSmartAvailable(result.smartAvailable);
-      if (mode === 'smart' && result.smartAvailable === false) {
-        setVoiceNote('Smart mode abhi on nahi hai, Fast mode se jawab diya hai 🐣');
-      }
-      const incoming = result.messages.length ? result.messages : [
-        { ...optimistic, id: `server-${pending.clientMessageId}` },
-        { id: `local-reply-${pending.clientMessageId}`, clientMessageId: `${pending.clientMessageId}:reply`, role: 'assistant' as const, content: result.reply, createdAt: Date.now() },
-      ];
-      setMessages(current => mergeChatMessages(current, incoming));
-      setPhoto(null);
-      setFailedSend(null);
-      void refreshConversations().catch(() => undefined);
-    } catch (sendError) {
-      setError(sendError instanceof Error ? sendError.message : 'AI Chat jawab nahi de paya. Phir se bhejo dabao.');
-      setFailedSend(pending);
-    } finally {
+    const conversationId = activeId;
+    const chatContext = context;
+    const chatMode = mode;
+    const attachedPhoto = photo;
+    const finishSend = () => {
       sendingRef.current = false;
       setBusy(false);
       scrollToEnd();
-    }
+    };
+    aiProcessing.startAiJob({
+      key: aiJobKey('ai-chat', pending.clientMessageId),
+      title: attachedPhoto ? 'Photo samajh raha hun' : 'AI jawab soch raha hai',
+      detail: pending.content,
+      statuses: attachedPhoto ? [
+        'Hang tight. Photo ke macros dekh raha hun.',
+        'Plate aur portion samajh raha hun.',
+        'Bas thoda sa aur. Jawab la raha hun.',
+      ] : [
+        'Hang tight. Tumhara jawab bana raha hun.',
+        'Diary aur goal dekh kar soch raha hun.',
+        'Bas thoda sa aur. Jawab la raha hun.',
+      ],
+      readyLabel: 'AI jawab ready hai',
+      showAfterMs: attachedPhoto ? 1800 : 3200,
+      resultRoute: '/ai-chat',
+      task: signal => oracleSendChat(pending.content, chatContext, conversationId ?? 'new', pending.clientMessageId, {
+        conversationId: conversationId ?? undefined,
+        mode: chatMode,
+        image: attachedPhoto ? { mimeType: attachedPhoto.mimeType, dataBase64: attachedPhoto.base64 } : undefined,
+        signal,
+      }),
+      onResult: result => {
+        if (result.conversationId) {
+          if (!conversationId) {
+            const local = localMessagesRef.current.get('local-new') ?? [];
+            if (local.length) {
+              localMessagesRef.current.set(result.conversationId, mergeChatMessages(localMessagesRef.current.get(result.conversationId) ?? [], local));
+              localMessagesRef.current.delete('local-new');
+            }
+          }
+          setActiveId(result.conversationId);
+        }
+        if (typeof result.smartAvailable === 'boolean') setSmartAvailable(result.smartAvailable);
+        if (chatMode === 'smart' && result.smartAvailable === false) {
+          setVoiceNote('Smart mode abhi on nahi hai, Fast mode se jawab diya hai 🐣');
+        }
+        const incoming = result.messages.length ? result.messages : [
+          { ...optimistic, id: `server-${pending.clientMessageId}` },
+          { id: `local-reply-${pending.clientMessageId}`, clientMessageId: `${pending.clientMessageId}:reply`, role: 'assistant' as const, content: result.reply, createdAt: Date.now() },
+        ];
+        setMessages(current => mergeChatMessages(current, incoming));
+        setPhoto(null);
+        setFailedSend(null);
+        finishSend();
+        void refreshConversations().catch(() => undefined);
+      },
+      onError: sendError => {
+        setError(sendError.message || 'AI Chat jawab nahi de paya. Phir se bhejo dabao.');
+        setFailedSend(pending);
+        finishSend();
+      },
+      onCancel: () => {
+        setError('AI jawab cancel kar diya. Phir se bhejo dabao.');
+        setFailedSend(pending);
+        finishSend();
+      },
+    });
   }
 
   async function attachPhoto(fromCamera: boolean) {
@@ -490,10 +524,33 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         try { if (recorder.isRecording) await recorder.stop(); } catch { /* ignore */ }
         await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
         if (!recorder.uri) { setError('Awaaz record nahi hui 🐣'); return; }
+        const recordedUri = recorder.uri;
         setBusy(true);
-        const payload = await audioUriToPayload(recorder.uri);
-        const transcript = await oracleTranscribeChatAudio(payload.mimeType, payload.audioBase64);
-        if (transcript) setDraft(current => `${current} ${transcript}`.trim().slice(0, 1000));
+        aiProcessing.startAiJob({
+          key: aiJobKey('ai-chat-dictation', recordedUri),
+          title: 'Awaaz likh raha hun',
+          detail: 'Recording ko words me badal raha hun.',
+          statuses: ['Hang tight. Tumhari baat sun raha hun.', 'Words saaf karke likh raha hun.', 'Bas thoda sa aur.'],
+          readyLabel: 'Dictation ready hai',
+          showAfterMs: 2200,
+          resultRoute: '/ai-chat',
+          task: async signal => {
+            const payload = await audioUriToPayload(recordedUri);
+            return oracleTranscribeChatAudio(payload.mimeType, payload.audioBase64, signal);
+          },
+          onResult: transcript => {
+            if (transcript) setDraft(current => `${current} ${transcript}`.trim().slice(0, 1000));
+            setBusy(false);
+          },
+          onError: () => {
+            setError('Dictation nahi chala 🐣 Type karke bhejo.');
+            setBusy(false);
+          },
+          onCancel: () => {
+            setError('Dictation cancel kar diya.');
+            setBusy(false);
+          },
+        });
         return;
       }
       const permission = await AudioModule.requestRecordingPermissionsAsync();
