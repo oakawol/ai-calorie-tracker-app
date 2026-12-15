@@ -51,7 +51,7 @@ export default function ProfileSection({ id, title, summary, icon, badge, danger
         gap: 0,
         padding: 0,
         overflow: 'hidden',
-        ...(danger ? { borderColor: colors.danger, borderWidth: 1.5, backgroundColor: '#2A1116' } : null),
+        ...(danger ? { borderColor: colors.danger, borderWidth: 1.5, backgroundColor: colors.dangerSurface } : null),
       }}
     >
       <Pressable
@@ -79,7 +79,7 @@ export default function ProfileSection({ id, title, summary, icon, badge, danger
             borderRadius: 15,
             alignItems: 'center',
             justifyContent: 'center',
-            backgroundColor: danger ? '#3A151C' : `${accent}22`,
+            backgroundColor: danger ? colors.dangerSurfaceInner : `${accent}22`,
             borderWidth: 1,
             borderColor: danger ? colors.danger : accent,
           }}
@@ -104,7 +104,7 @@ export default function ProfileSection({ id, title, summary, icon, badge, danger
           <Text
             numberOfLines={2}
             maxFontSizeMultiplier={1.2}
-            style={{ color: danger ? '#F3C6C6' : colors.muted, fontSize: 12.5, lineHeight: 18, includeFontPadding: true }}
+            style={{ color: danger ? colors.danger : colors.muted, fontSize: 12.5, lineHeight: 18, includeFontPadding: true }}
           >
             {summary}
           </Text>
@@ -147,7 +147,7 @@ export default function ProfileSection({ id, title, summary, icon, badge, danger
             paddingBottom: 17,
             gap: 14,
             borderTopWidth: 1,
-            borderTopColor: danger ? '#5B2430' : colors.line,
+            borderTopColor: danger ? colors.danger : colors.line,
           }}
         >
           {children}

@@ -9,7 +9,6 @@ import ProfilePhotoEditor from '../ProfilePhotoEditor';
 import ProfileSection from '../ProfileSection';
 import { COMPANION_SPRITE_ID } from '../../shared/profilePhoto';
 import { IntelligenceSettings } from '../IntelligenceSettings';
-import { useAppTheme } from '../../src/theme/ThemeContext';
 import { hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useNutrition } from '../../src/store';
 import { bmi, calculateBmr, calculateDailyTargets, calculateGoals, calculateMinBurnToday } from '../../shared/nutrition';
@@ -23,7 +22,6 @@ const sameGoalProfile = (a: Profile, b: Profile) => GOAL_FIELDS.every((field) =>
 
 export default function ProfileScreen() {
   const n = useNutrition();
-  const { colors } = useAppTheme();
   const [p, setP] = useState<Profile>(n.profile);
   const [savedGoalProfile, setSavedGoalProfile] = useState<Profile>(n.profile);
   const goalDirty = !sameGoalProfile(p, savedGoalProfile);
@@ -147,12 +145,12 @@ export default function ProfileScreen() {
         </View>
       </Card>
 
-      <ProfileSection id="weekly-report" title="Weekly Report" summary={`${weekStart} to ${localDate()}`} icon={<CalendarRange color={C.coral} size={22} />}>
+      <ProfileSection id="weekly-report" title="Weekly Report" summary={`${weekStart} to ${localDate()}`} icon={<CalendarRange color={C.orange} size={22} />}>
         <Text style={s.sub}>Nutrition, activity, progress and clear actions for next week.</Text>
         <Button title="Open weekly report" onPress={() => router.push('/weekly-report' as never)} />
       </ProfileSection>
 
-      <ProfileSection id="current-journey" title="Current Journey" summary={`${goalName} · ${Math.round(journeyDone * 100)}% of the way · goal ${goalWeight.toFixed(1)} kg`} icon={<Sprout color={C.coral} size={22} />}>
+      <ProfileSection id="current-journey" title="Current Journey" summary={`${goalName} · ${Math.round(journeyDone * 100)}% of the way · goal ${goalWeight.toFixed(1)} kg`} icon={<Sprout color={C.green} size={22} />}>
         <Text style={[s.title, { fontSize: 24 }]}>{goalName}</Text>
         <View style={{ gap: 8 }}>
           <View style={s.row}>
@@ -169,10 +167,10 @@ export default function ProfileScreen() {
         <Text style={s.sub}>Daily targets now: {n.goals.calories} kcal · protein {n.goals.protein} g · carbs {n.goals.carbs} g · fat {n.goals.fat} g</Text>
       </ProfileSection>
 
-      <ProfileSection id="your-stats" title="Your stats" summary={`${n.streak.current} day streak · ${n.logs.length} meals logged`} icon={<ChartNoAxesCombined color={C.coral} size={22} />}>
+      <ProfileSection id="your-stats" title="Your stats" summary={`${n.streak.current} day streak · ${n.logs.length} meals logged`} icon={<ChartNoAxesCombined color={C.blue} size={22} />}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
           {stats.map(([label, value, detail]) => (
-            <View key={label} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0, backgroundColor: C.cardInner, borderRadius: 14, padding: 14, gap: 3 }}>
+            <View key={label} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, borderRadius: 14, padding: 14, gap: 3 }}>
               <Text style={{ color: C.text, fontSize: 20, fontWeight: '800' }}>{value}</Text>
               <Text style={{ color: C.text, fontSize: 12, fontWeight: '700' }}>{label}</Text>
               <Text style={[s.sub, { fontSize: 11 }]}>{detail}</Text>
@@ -181,7 +179,7 @@ export default function ProfileScreen() {
         </View>
       </ProfileSection>
 
-      <ProfileSection id="edit-journey" title="Edit Current Journey" summary={`Protein ${proteinGoal} g · steps ${stepsGoal} · water ${waterGoal} L · sleep ${sleepHours} hours`} icon={<PencilLine color={C.coral} size={22} />}>
+      <ProfileSection id="edit-journey" title="Edit Current Journey" summary={`Protein ${proteinGoal} g · steps ${stepsGoal} · water ${waterGoal} L · sleep ${sleepHours} hours`} icon={<PencilLine color={C.purple} size={22} />}>
         <Button title="Start a new journey" secondary onPress={() => router.push('/onboarding')} />
         <View style={s.row}>
           <View style={{ flex: 1, minWidth: 0 }}>
@@ -196,8 +194,9 @@ export default function ProfileScreen() {
               void n.updateProfile({ dynamicCalories: value });
               void n.updateAppSettings({ dynamicCalories: value });
             }}
-            trackColor={{ true: C.coral, false: C.cardInner }}
-            thumbColor={C.text}
+            trackColor={{ true: C.green, false: C.line }}
+            thumbColor="#FFFFFF"
+            ios_backgroundColor={C.line}
           />
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
@@ -214,7 +213,7 @@ export default function ProfileScreen() {
         <Button title="Save journey targets" disabled={busy} onPress={saveJourney} />
       </ProfileSection>
 
-      <ProfileSection id="daily-target" title="Your daily target" summary={finalTargets ? `${finalTargets.calories.toLocaleString()} kcal · protein ${finalTargets.protein} g · carbs ${finalTargets.carbs} g · fat ${finalTargets.fat} g` : 'Add valid details to calculate your target'} badge={goalDirty ? 'Unsaved' : undefined} icon={<Target color={C.coral} size={22} />}>
+      <ProfileSection id="daily-target" title="Your daily target" summary={finalTargets ? `${finalTargets.calories.toLocaleString()} kcal · protein ${finalTargets.protein} g · carbs ${finalTargets.carbs} g · fat ${finalTargets.fat} g` : 'Add valid details to calculate your target'} badge={goalDirty ? 'Unsaved' : undefined} icon={<Target color={C.pink} size={22} />}>
         {finalTargets ? <View style={{ gap: 4 }}><Text style={{ color: C.coral, fontSize: 34, fontWeight: '900' }}>{finalTargets.calories.toLocaleString()} kcal</Text><Text style={s.sub}>Protein {finalTargets.protein} g · Carbs {finalTargets.carbs} g · Fat {finalTargets.fat} g · Fiber {finalTargets.fiber ?? 30} g · Water {((finalTargets.waterMl ?? 2500) / 1000).toFixed(1)} L · Steps {(p.dailyStepsGoal ?? 8000).toLocaleString()}</Text></View> : <Text style={s.sub}>Enter valid details to see your daily target.</Text>}
         <Field label="Display name" value={p.displayName} onChange={(displayName) => setP({ ...p, displayName })} />
         <View style={[s.row, { flexWrap: 'wrap' }]}>
@@ -234,7 +233,7 @@ export default function ProfileScreen() {
         
         <View style={{ flexDirection: 'row', gap: 8 }}>
           {(['male', 'female'] as const).map((sex) => (
-            <Pressable key={sex} onPress={() => { void hapticTabSelect(); setP({ ...p, sex }); }} style={[s.pill, p.sex === sex && { backgroundColor: C.coral }]}>
+            <Pressable key={sex} onPress={() => { void hapticTabSelect(); setP({ ...p, sex }); }} style={[s.pill, p.sex === sex && { backgroundColor: C.coral, borderColor: C.coral }]}>
               <Text style={[s.pillText, p.sex === sex && { color: C.onAccent }]}>{sex === 'male' ? 'Male' : 'Female'}</Text>
             </Pressable>
           ))}
@@ -262,7 +261,7 @@ export default function ProfileScreen() {
         <Text style={s.sub}>Your focus</Text>
         <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
           {(['lose', 'maintain', 'gain'] as const).map((goal) => (
-            <Pressable key={goal} onPress={() => { void hapticStrongSelection(); setP({ ...p, goal }); }} style={[s.pill, p.goal === goal && { backgroundColor: C.coral }]}>
+            <Pressable key={goal} onPress={() => { void hapticStrongSelection(); setP({ ...p, goal }); }} style={[s.pill, p.goal === goal && { backgroundColor: C.coral, borderColor: C.coral }]}>
               <Text style={[s.pillText, p.goal === goal && { color: C.onAccent }]}>{goal === 'lose' ? 'Lose weight' : goal === 'gain' ? 'Build muscle' : 'Maintain'}</Text>
             </Pressable>
           ))}
@@ -270,7 +269,7 @@ export default function ProfileScreen() {
         <Button title={showCalculation ? 'Hide calculation detail' : 'See calculation detail'} secondary onPress={() => setShowCalculation(value => !value)} />
         {showCalculation && minBurn && <TdeeBreakdown value={minBurn} />}
         {goalDirty && (
-          <View style={{ backgroundColor: C.cardInner, borderColor: '#737373', borderWidth: 1.5, borderRadius: 16, padding: 10, gap: 8 }}>
+          <View style={{ backgroundColor: C.cardInner, borderColor: C.yellow, borderWidth: 1.5, borderRadius: 16, padding: 10, gap: 8 }}>
             <Text style={s.sub}>You changed your goal settings. Save to use the new daily target.</Text>
             <Button title="Save my daily target" disabled={busy} onPress={() => void act(async () => {
               await n.updateGoals(calculateGoals(p), p);
@@ -280,22 +279,22 @@ export default function ProfileScreen() {
         )}
       </ProfileSection>
 
-      <ProfileSection id="profile-photo" title="Profile photo" summary={hasProfilePhoto ? 'Your photo is showing in header, Social and chat' : 'Add your photo or keep your initials'} icon={<ImagePlus color={C.coral} size={22} />}>
+      <ProfileSection id="profile-photo" title="Profile photo" summary={hasProfilePhoto ? 'Your photo is showing in header, Social and chat' : 'Add your photo or keep your initials'} icon={<ImagePlus color={C.periwinkle} size={22} />}>
         <ProfilePhotoEditor embedded />
       </ProfileSection>
-      <ProfileSection id="ai-scanner" title="AI and scanner" summary="Adaptive energy estimate and scanner settings" icon={<Sparkles color={C.coral} size={22} />}>
+      <ProfileSection id="ai-scanner" title="AI and scanner" summary="Adaptive energy estimate and scanner settings" icon={<Sparkles color={C.lavender} size={22} />}>
         <IntelligenceSettings embedded />
       </ProfileSection>
-      <ProfileSection id="reminders-health" title="Reminders and health sync" summary="Reminders, health connection, background steps and chat push" icon={<Bell color={C.coral} size={22} />}>
+      <ProfileSection id="reminders-health" title="Reminders and health sync" summary="Reminders, health connection, background steps and chat push" icon={<Bell color={C.yellow} size={22} />}>
         <NativeIntegrationsCard embedded />
       </ProfileSection>
 
-      <ProfileSection id="settings" title="Settings" summary="Personal info, app settings, sources and subscription" icon={<SettingsIcon color={C.coral} size={22} />}>
+      <ProfileSection id="settings" title="Settings" summary="Personal info, app settings, sources and subscription" icon={<SettingsIcon color={C.blue} size={22} />}>
         <Text style={s.sub}>Open the full Settings page for account, sources, app icon and more.</Text>
         <Button title="Open Settings" onPress={() => router.push('/settings' as never)} />
       </ProfileSection>
 
-      <ProfileSection id="account" title="Your account" summary={n.user ? (n.user.email ?? 'Signed in') : 'Local mode · sign in to sync'} icon={<CircleUserRound color={C.coral} size={22} />}>
+      <ProfileSection id="account" title="Your account" summary={n.user ? (n.user.email ?? 'Signed in') : 'Local mode · sign in to sync'} icon={<CircleUserRound color={C.green} size={22} />}>
         <Text style={s.sub}>{n.user ? n.user.email : 'You are in local mode on this device. Sign in with your Oakawol email account to sync with Oracle.'}</Text>
         {n.user ? (
           <Button title="Sign out" secondary onPress={() => void act(n.signOut, 'Signed out.')} />
@@ -308,7 +307,7 @@ export default function ProfileScreen() {
       </ProfileSection>
 
       {n.authKind === 'oracle' && (<>
-        <ProfileSection id="privacy-reports" title="Privacy and weekly email" summary={`Weekly PDF email ${weeklyReport === null ? 'checking' : weeklyReport ? 'on' : 'off'} · private meal photos`} icon={<ShieldCheck color={C.coral} size={22} />}>
+        <ProfileSection id="privacy-reports" title="Privacy and weekly email" summary={`Weekly PDF email ${weeklyReport === null ? 'checking' : weeklyReport ? 'on' : 'off'} · private meal photos`} icon={<ShieldCheck color={C.periwinkle} size={22} />}>
           <Text style={s.label}>Your private meal photos</Text>
           <Text style={s.sub}>Meal photos you save while signed in are stored privately on the Oakawol server for your account only. Other users cannot open them. Deleting a meal removes its photo when nothing else uses it.</Text>
           <View style={s.row}>
@@ -319,35 +318,35 @@ export default function ProfileScreen() {
             <View style={{ alignItems: 'center', gap: 3 }}>
               <Switch accessibilityLabel="Weekly PDF report email switch" value={weeklyReport === true} disabled={busy || weeklyReport === null}
                 onValueChange={(value) => { void hapticStrongSelection(); void act(async () => setWeeklyReport(await n.setWeeklyReportEmail(value)), 'Weekly report email setting saved.'); }}
-                trackColor={{ true: '#2E7D32', false: C.cardInner }} thumbColor={C.text} />
-              <Text style={{ color: weeklyReport ? '#2E7D32' : C.muted, fontSize: 12, fontWeight: '900' }}>{weeklyReport === null ? 'Loading' : weeklyReport ? 'On' : 'Off'}</Text>
+                trackColor={{ true: C.green, false: C.line }} thumbColor="#FFFFFF" ios_backgroundColor={C.line} />
+              <Text style={{ color: weeklyReport ? C.green : C.muted, fontSize: 12, fontWeight: '900' }}>{weeklyReport === null ? 'Loading' : weeklyReport ? 'On' : 'Off'}</Text>
             </View>
           </View>
         </ProfileSection>
         <ProfileSection id="danger-zone" title="Danger zone" summary="Permanently delete your account and private data" danger icon={<TriangleAlert color={C.danger} size={22} />}>
-          <Text style={[s.label, { color: '#FFD7D7' }]}>Delete account</Text>
-          <Text style={[s.sub, { color: '#F3C6C6' }]}>This permanently deletes your Oakawol account, diary and private meal photos from the live server. Private backups expire within 14 days. This cannot be undone.</Text>
+          <Text style={[s.label, { color: C.danger }]}>Delete account</Text>
+          <Text style={[s.sub, { color: C.text }]}>This permanently deletes your Oakawol account, diary and private meal photos from the live server. Private backups expire within 14 days. This cannot be undone.</Text>
           {!confirmDelete ? (
             <Pressable accessibilityRole="button" accessibilityLabel="Delete my account" disabled={busy} onPress={() => setConfirmDelete(true)}
               style={{ backgroundColor: C.danger, borderRadius: 12, paddingVertical: 14, alignItems: 'center' }}>
-              <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '900' }}>Delete my account</Text>
+              <Text style={{ color: C.onDanger, fontSize: 14, fontWeight: '900' }}>Delete my account</Text>
             </Pressable>
           ) : (
             <>
-              <Text style={[s.sub, { color: '#FFD7D7', fontWeight: '800' }]}>Type DELETE to confirm. This cannot be undone.</Text>
+              <Text style={[s.sub, { color: C.danger, fontWeight: '800' }]}>Type DELETE to confirm. This cannot be undone.</Text>
               <TextInput accessibilityLabel="Type DELETE to confirm account deletion" value={deleteText} onChangeText={setDeleteText} autoCapitalize="characters" autoCorrect={false}
-                placeholder="DELETE" placeholderTextColor={C.muted} style={[s.input, { borderColor: C.danger, color: '#FFFFFF', backgroundColor: '#1A0B0F' }]} />
+                placeholder="DELETE" placeholderTextColor={C.muted} style={[s.input, { borderColor: C.danger, color: C.text, backgroundColor: C.dangerSurfaceInner }]} selectionColor={C.danger} cursorColor={C.danger} />
               <Pressable accessibilityRole="button" accessibilityLabel="Permanently delete my account" disabled={busy || deleteText !== 'DELETE'}
                 onPress={() => void act(async () => { await n.deleteAccount(); setConfirmDelete(false); setDeleteText(''); }, 'Your account and private photos were deleted.')}
-                style={{ backgroundColor: deleteText === 'DELETE' ? C.danger : C.cardInner, borderRadius: 12, paddingVertical: 14, alignItems: 'center', opacity: deleteText === 'DELETE' ? 1 : 0.55 }}>
-                <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '900' }}>Permanently delete my account</Text>
+                style={{ backgroundColor: deleteText === 'DELETE' ? C.danger : C.dangerSurfaceInner, borderWidth: 1, borderColor: C.danger, borderRadius: 12, paddingVertical: 14, alignItems: 'center' }}>
+                <Text style={{ color: deleteText === 'DELETE' ? C.onDanger : C.muted, fontSize: 14, fontWeight: '900' }}>Permanently delete my account</Text>
               </Pressable>
               <Button title="Keep my account" secondary disabled={busy} onPress={() => { setConfirmDelete(false); setDeleteText(''); }} />
             </>
           )}
         </ProfileSection>
       </>)}
-      {!!message && <Text accessibilityRole="alert" style={s.sub}>{message}</Text>}
+      {!!message && <View style={{ backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.green, borderRadius: 14, padding: 12 }}><Text accessibilityRole="alert" style={[s.sub, { color: C.text }]}>{message}</Text></View>}
       <View style={{ height: 64 }} />
     </Page>
   );

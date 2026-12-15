@@ -24,6 +24,9 @@ export interface AppPalette {
   periwinkle: string;
   pink: string;
   danger: string;
+  dangerSurface: string;
+  dangerSurfaceInner: string;
+  onDanger: string;
   onAccent: string;
 }
 
@@ -54,6 +57,9 @@ export const PURE_BLACK_PALETTE: AppPalette = {
   periwinkle: '#9DB4FF',
   pink: '#FF7EB6',
   danger: '#FF8A7A',
+  dangerSurface: '#2A1116',
+  dangerSurfaceInner: '#3A151C',
+  onDanger: '#2A0505',
   onAccent: '#000000',
 };
 
@@ -76,6 +82,9 @@ export const PURE_WHITE_PALETTE: AppPalette = {
   periwinkle: '#4F6BED',
   pink: '#DB2777',
   danger: '#B42318',
+  dangerSurface: '#FFF1F0',
+  dangerSurfaceInner: '#FFE4E0',
+  onDanger: '#FFFFFF',
   onAccent: '#FFFFFF',
 };
 

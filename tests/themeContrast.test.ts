@@ -35,3 +35,14 @@ describe('system theme selection', () => {
     expect(themeForSystemScheme(null)).toBe('pure_dark');
   });
 });
+
+describe('Profile danger controls stay readable', () => {
+  it('danger text and button text contrast in both themes', () => {
+    for (const theme of SYSTEM_THEMES) {
+      expect(ratio(theme.colors.danger, theme.colors.dangerSurface), theme.id + ' danger label').toBeGreaterThan(4.5);
+      expect(ratio(theme.colors.text, theme.colors.dangerSurfaceInner), theme.id + ' danger input').toBeGreaterThan(7);
+      expect(ratio(theme.colors.onDanger, theme.colors.danger), theme.id + ' danger button').toBeGreaterThan(4.5);
+      expect(ratio(theme.colors.muted, theme.colors.dangerSurfaceInner), theme.id + ' danger disabled').toBeGreaterThan(3.2);
+    }
+  });
+});

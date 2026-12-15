@@ -14,7 +14,7 @@ const DEFAULT_PRIORITY = Platform.OS === 'android' ? ['Health Connect', 'Phone']
 function StatusPill({ label, tone = 'neutral' }: { label: string; tone?: 'good' | 'warn' | 'neutral' }) {
   const color = tone === 'good' ? C.green : tone === 'warn' ? C.yellow : C.muted;
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 0, borderWidth: 1, borderColor: color, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5, backgroundColor: C.cardInner }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 0, borderWidth: 1, borderColor: color, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5, backgroundColor: `${color}22` }}>
       {tone === 'good' && <Check color={color} size={13} strokeWidth={3} />}
       <Text maxFontSizeMultiplier={1.15} style={{ color, fontSize: 11, lineHeight: 15, fontWeight: '900', includeFontPadding: true }}>{label}</Text>
     </View>
@@ -41,7 +41,7 @@ function StatusRow({ label, value, good }: { label: string; value: string; good?
 }
 
 function InnerCard({ children }: { children: React.ReactNode }) {
-  return <View style={{ borderWidth: 1, borderColor: C.line, borderRadius: 18, padding: 14, gap: 12, backgroundColor: C.card, minWidth: 0 }}>{children}</View>;
+  return <View style={{ borderWidth: 1, borderColor: C.line, borderRadius: 18, padding: 14, gap: 12, backgroundColor: C.cardInner, minWidth: 0 }}>{children}</View>;
 }
 
 export default function NativeIntegrationsCard({ embedded = false }: { embedded?: boolean }) {
@@ -114,7 +114,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
 
       <InnerCard>
         <SectionTitle
-          icon={<Bell color={C.coral} size={19} />}
+          icon={<Bell color={C.yellow} size={19} />}
           title="Meal and water reminders"
           pill={<StatusPill label={reminders?.enabled ? 'On' : 'Off'} tone={reminders?.enabled ? 'good' : 'neutral'} />}
         />
@@ -135,7 +135,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
 
       <InnerCard>
         <SectionTitle
-          icon={<HeartPulse color={C.coral} size={20} />}
+          icon={<HeartPulse color={C.red} size={20} />}
           title={HEALTH_PROVIDER_NAME}
           pill={<StatusPill label={health?.enabled ? 'Connected' : health ? 'Not connected' : 'Checking'} tone={health?.enabled ? 'good' : 'neutral'} />}
         />
@@ -159,7 +159,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
       {(Platform.OS === 'android' || Platform.OS === 'ios') && (
         <InnerCard>
           <SectionTitle
-            icon={<Smartphone color={C.coral} size={19} />}
+            icon={<Smartphone color={C.blue} size={19} />}
             title="Background Steps"
             pill={<StatusPill label={backgroundSteps === null ? 'Checking' : backgroundOn ? 'On' : 'Off'} tone={backgroundOn ? 'good' : 'neutral'} />}
           />
@@ -219,7 +219,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
 
       <InnerCard>
         <SectionTitle
-          icon={<MessageCircle color={C.coral} size={19} />}
+          icon={<MessageCircle color={C.purple} size={19} />}
           title="Chat Push"
           pill={<StatusPill label={chatPushConfigured ? 'Ready' : 'Not ready'} tone={chatPushConfigured ? 'good' : 'warn'} />}
         />
@@ -232,7 +232,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
 
       <InnerCard>
         <SectionTitle
-          icon={<Smartphone color={C.coral} size={19} />}
+          icon={<Smartphone color={C.green} size={19} />}
           title="Track with phone"
           pill={<StatusPill label="Not enabled" tone="warn" />}
         />
@@ -247,22 +247,22 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
         {priority.map((source, index) => (
           <View key={source} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.cardInner, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10 }}>
             <Text style={{ color: C.text, fontWeight: '800', flex: 1, minWidth: 0 }}>{index + 1}. {source}</Text>
-            <Pressable accessibilityLabel={`Move ${source} up`} disabled={index === 0} onPress={() => move(index, -1)} style={{ opacity: index === 0 ? 0.3 : 1, width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
+            <Pressable accessibilityLabel={`Move ${source} up`} disabled={index === 0} onPress={() => move(index, -1)} style={{ opacity: index === 0 ? 0.45 : 1, width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' }}>
               <ArrowUp color={C.muted} size={18} />
             </Pressable>
-            <Pressable accessibilityLabel={`Move ${source} down`} disabled={index === priority.length - 1} onPress={() => move(index, 1)} style={{ opacity: index === priority.length - 1 ? 0.3 : 1, width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
+            <Pressable accessibilityLabel={`Move ${source} down`} disabled={index === priority.length - 1} onPress={() => move(index, 1)} style={{ opacity: index === priority.length - 1 ? 0.45 : 1, width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' }}>
               <ArrowDown color={C.muted} size={18} />
             </Pressable>
           </View>
         ))}
         <Pressable accessibilityLabel="Reset health source priority" onPress={() => { void hapticTabSelect(); void n.updateAppSettings({ healthSourcePriority: DEFAULT_PRIORITY }); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 }}>
-          <RotateCcw color={C.coral} size={16} />
-          <Text style={{ color: C.coral, fontWeight: '800' }}>Reset priority order</Text>
+          <RotateCcw color={C.blue} size={16} />
+          <Text style={{ color: C.blue, fontWeight: '800' }}>Reset priority order</Text>
         </Pressable>
       </View>
 
       {!!n.healthSyncMessage && <Text style={s.sub}>{n.healthSyncMessage}</Text>}
-      {!!message && <Text accessibilityRole="alert" style={s.sub}>{message}</Text>}
+      {!!message && <Text accessibilityRole="alert" style={[s.sub, { color: C.text }]}>{message}</Text>}
     </Wrapper>
   );
 }

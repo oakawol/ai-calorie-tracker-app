@@ -35,3 +35,19 @@ describe('Profile collapsed sections', () => {
     expect(section).not.toContain('AsyncStorage');
   });
 });
+
+describe('Profile buttons in black and white themes', () => {
+  it('uses theme aware danger and selected states', () => {
+    const profile = readFileSync('client/screens/ProfileScreen.tsx', 'utf8');
+    const section = readFileSync('client/ProfileSection.tsx', 'utf8');
+    const ui = readFileSync('client/ui.tsx', 'utf8');
+    expect(section).toContain('colors.dangerSurface');
+    expect(section).not.toContain('#2A1116');
+    expect(profile).toContain('C.dangerSurfaceInner');
+    expect(profile).toContain('C.onDanger');
+    expect(profile).not.toContain('#FFD7D7');
+    expect(profile).not.toContain('#1A0B0F');
+    expect(ui).toContain('disabled ? colors.muted');
+    expect(ui).toContain('borderColor: disabled ? colors.line');
+  });
+});
