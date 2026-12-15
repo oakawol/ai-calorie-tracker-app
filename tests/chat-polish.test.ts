@@ -28,9 +28,10 @@ describe('Instagram DM chat polish', () => {
     expect(roomChat).toContain('Music party');
   });
 
-  it('uses reply labels vertical lines and bubble free emoji', () => {
-    expect(roomChat).toContain("'You replied'");
-    expect(roomChat).toContain('width: 3, borderRadius: 2, backgroundColor: dm.surfaceStrong');
+  it('uses integrated reply quote strip and bubble free emoji', () => {
+    expect(roomChat).toContain('borderLeftWidth: 4');
+    expect(roomChat).toContain("message.replyTo.userId === me ? 'You'");
+    expect(roomChat).not.toContain("'You replied'");
     expect(roomChat).toContain("isEmojiOnly(message.text) && !message.deleted ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' }");
     expect(roomChat).not.toContain("borderBottomRightRadius: 5");
     expect(roomChat).toContain('<Ban size={15}');

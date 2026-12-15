@@ -55,11 +55,11 @@ describe('chat steps card', () => {
     expect(sheet).toContain("flex: 1, minWidth: 0");
   });
 
-  it('animates count ring footprints shimmer glow bar and goal confetti', () => {
+  it('animates count ring shimmer glow bar and goal confetti', () => {
     expect(card).toContain('useAnimatedReaction');
     expect(card).toContain('setDisplaySteps');
     expect(card).toContain('AnimatedCircle');
-    expect(card).toContain('FootprintStep');
+    expect(card).not.toContain('FootprintStep');
     expect(card).toContain('shimmerStyle');
     expect(card).toContain('glowProps');
     expect(card).toContain('barStyle');
