@@ -10,6 +10,37 @@ const safely = async (action: () => Promise<void>) => {
   if (!active()) return;
   try { await action(); } catch { /* Haptics must never interrupt saving or navigation. */ }
 };
+const androidImpact = (style: Haptics.ImpactFeedbackStyle) => {
+  switch (style) {
+    case Haptics.ImpactFeedbackStyle.Heavy:
+    case Haptics.ImpactFeedbackStyle.Rigid:
+      return Haptics.AndroidHaptics.Long_Press;
+    case Haptics.ImpactFeedbackStyle.Medium:
+      return Haptics.AndroidHaptics.Context_Click;
+    default:
+      return Haptics.AndroidHaptics.Keyboard_Tap;
+  }
+};
+const impact = async (style: Haptics.ImpactFeedbackStyle) => {
+  if (Platform.OS !== 'android') return Haptics.impactAsync(style);
+  try { await Haptics.performAndroidHapticsAsync(androidImpact(style)); }
+  catch { await Haptics.impactAsync(style); }
+};
+const notification = async (type: Haptics.NotificationFeedbackType) => {
+  if (Platform.OS !== 'android') return Haptics.notificationAsync(type);
+  const androidType = type === Haptics.NotificationFeedbackType.Success
+    ? Haptics.AndroidHaptics.Confirm
+    : type === Haptics.NotificationFeedbackType.Error
+      ? Haptics.AndroidHaptics.Reject
+      : Haptics.AndroidHaptics.Long_Press;
+  try { await Haptics.performAndroidHapticsAsync(androidType); }
+  catch { await Haptics.notificationAsync(type); }
+};
+const selection = async () => {
+  if (Platform.OS !== 'android') return Haptics.selectionAsync();
+  try { await Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Segment_Tick); }
+  catch { await Haptics.selectionAsync(); }
+};
 function enqueue(action: () => Promise<void>): Promise<void> {
   const pending = patterns.catch(() => {}).then(async () => {
     if (!active()) return;
@@ -23,50 +54,52 @@ function enqueue(action: () => Promise<void>): Promise<void> {
 /** Signature tak-tak: fire only after a food log has been saved successfully. */
 export function hapticFoodUploaded(): Promise<void> {
   return enqueue(async () => {
-    await safely(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium));
+    await safely(() => impact(Haptics.ImpactFeedbackStyle.Medium));
     await new Promise<void>(resolve => setTimeout(resolve, 90));
-    await safely(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy));
+    await safely(() => impact(Haptics.ImpactFeedbackStyle.Heavy));
   });
 }
 /** Throttle gesture ticks to avoid overwhelming the Taptic Engine. */
 export async function hapticRingTick(): Promise<void> {
   if (performingPattern || Date.now() - lastTick < 45 || !active()) return;
   lastTick = Date.now();
-  await safely(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light));
+  await safely(() => impact(Haptics.ImpactFeedbackStyle.Light));
 }
 export function hapticGoalCelebration(): Promise<void> {
-  return enqueue(() => safely(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)));
+  return enqueue(() => safely(() => notification(Haptics.NotificationFeedbackType.Success)));
 }
 export async function hapticTabSelect(): Promise<void> {
   if (performingPattern || Date.now() - lastSelection < 40 || !active()) return;
   lastSelection = Date.now();
-  await safely(() => Haptics.selectionAsync());
+  await safely(() => selection());
 }
 export function hapticDelete(): Promise<void> {
-  return enqueue(() => safely(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning)));
+  return enqueue(() => safely(() => notification(Haptics.NotificationFeedbackType.Warning)));
 }
 /** Crisp light-to-medium double ripple when logging hydration. */
 export function hapticWaterDrop(): Promise<void> {
   return enqueue(async () => {
-    await safely(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light));
+    await safely(() => impact(Haptics.ImpactFeedbackStyle.Light));
     await new Promise<void>(resolve => setTimeout(resolve, 60));
-    await safely(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium));
+    await safely(() => impact(Haptics.ImpactFeedbackStyle.Medium));
   });
 }
 /** Triple celebratory burst for 7/14/30-day streak milestones. */
 export function hapticStreakMilestone(): Promise<void> {
   return enqueue(async () => {
-    await safely(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium));
+    await safely(() => impact(Haptics.ImpactFeedbackStyle.Medium));
     await new Promise<void>(resolve => setTimeout(resolve, 80));
-    await safely(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium));
+    await safely(() => impact(Haptics.ImpactFeedbackStyle.Medium));
     await new Promise<void>(resolve => setTimeout(resolve, 80));
-    await safely(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success));
+    await safely(() => notification(Haptics.NotificationFeedbackType.Success));
   });
 }
 /** Subtle tap for primary CTA buttons. */
+let lastButtonPress = -Infinity;
 export async function hapticButtonPress(): Promise<void> {
-  if (performingPattern || !active()) return;
-  await safely(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Soft));
+  if (performingPattern || Date.now() - lastButtonPress < 90 || !active()) return;
+  lastButtonPress = Date.now();
+  await safely(() => impact(Haptics.ImpactFeedbackStyle.Soft));
 }
 
 let lastWheelTick = -Infinity;
@@ -74,7 +107,7 @@ let lastWheelTick = -Infinity;
 export async function hapticWheelTick(): Promise<void> {
   if (performingPattern || Date.now() - lastWheelTick < 35 || !active()) return;
   lastWheelTick = Date.now();
-  await safely(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium));
+  await safely(() => impact(Haptics.ImpactFeedbackStyle.Medium));
 }
 
 let lastScrollEdge = -Infinity;
@@ -86,18 +119,18 @@ export async function hapticScrollEdge(strength: number): Promise<void> {
     : strength === 2 ? Haptics.ImpactFeedbackStyle.Medium
     : strength === 1 ? Haptics.ImpactFeedbackStyle.Light
     : Haptics.ImpactFeedbackStyle.Soft;
-  await safely(() => Haptics.impactAsync(style));
+  await safely(() => impact(style));
   if (strength >= 3) {
     await new Promise<void>(resolve => setTimeout(resolve, 55));
-    await safely(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium));
+    await safely(() => impact(Haptics.ImpactFeedbackStyle.Medium));
   }
 }
 
 /** Bright double tap for the companion noticing the user return. */
 export function hapticCompanionAlert(): Promise<void> {
   return enqueue(async () => {
-    await safely(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium));
+    await safely(() => impact(Haptics.ImpactFeedbackStyle.Medium));
     await new Promise<void>(resolve => setTimeout(resolve, 75));
-    await safely(() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy));
+    await safely(() => impact(Haptics.ImpactFeedbackStyle.Heavy));
   });
 }

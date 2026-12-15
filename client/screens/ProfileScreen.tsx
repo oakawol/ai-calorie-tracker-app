@@ -346,7 +346,7 @@ export default function ProfileScreen() {
             </View>
             <View style={{ alignItems: 'center', gap: 3 }}>
               <Switch accessibilityLabel="Weekly PDF report email switch" value={weeklyReport === true} disabled={busy || weeklyReport === null}
-                onValueChange={(value) => void act(async () => setWeeklyReport(await n.setWeeklyReportEmail(value)), 'Weekly report email setting saved.')}
+                onValueChange={(value) => { void hapticGoalCelebration(); void act(async () => setWeeklyReport(await n.setWeeklyReportEmail(value)), 'Weekly report email setting saved.'); }}
                 trackColor={{ true: '#2E7D32', false: C.cardInner }} thumbColor={C.text} />
               <Text style={{ color: weeklyReport ? '#2E7D32' : C.muted, fontSize: 12, fontWeight: '900' }}>{weeklyReport === null ? 'Loading' : weeklyReport ? 'On' : 'Off'}</Text>
             </View>

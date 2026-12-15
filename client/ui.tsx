@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, Pressable, TextInput, ScrollView, useWindowDimensions, type TextStyle, type ViewStyle } from 'react-native';
 import { getCurrentPalette, useAppTheme, type AppPalette } from '../src/theme/ThemeContext';
 import { useScrollEdgeHaptics } from '../src/utils/scrollEdgeHaptics';
+import { hapticButtonPress } from '../src/utils/haptics';
 
 export const C: AppPalette = new Proxy({} as AppPalette, {
   get: (_target, property) => getCurrentPalette()[property as keyof AppPalette],
@@ -123,7 +124,7 @@ export function Button({ title, onPress, secondary = false, disabled = false }: 
       accessibilityRole="button"
       accessibilityLabel={title}
       disabled={disabled}
-      onPress={onPress}
+      onPress={() => { void hapticButtonPress(); onPress(); }}
       style={[
         s.button,
         { backgroundColor: secondary ? colors.cardInner : colors.coral },

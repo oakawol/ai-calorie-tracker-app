@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check, Flame, Heart, Sprout, TrendingUp } from 'lucide-react-native';
@@ -89,6 +89,7 @@ export default function OnboardingScreen() {
   const n = useNutrition();
   const { chooseSprite } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
   const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
   const { mode, colors, setMode } = useAppTheme();
   const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -278,7 +279,7 @@ export default function OnboardingScreen() {
     >
       <View style={{ paddingHorizontal: 20, paddingTop: 10, gap: 12, width: '100%', maxWidth: 610, alignSelf: 'center' }}>
         <View style={[s.row, { flexWrap: 'nowrap', gap: 10 }]}>
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} maxFontSizeMultiplier={1.15} style={{ flex: 1, minWidth: 0, color: colors.text, fontSize: 20, lineHeight: 26, fontWeight: '900', letterSpacing: -0.6 }}>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} maxFontSizeMultiplier={1.15} style={{ flex: 1, minWidth: 0, color: colors.text, fontSize: windowWidth < 350 ? 16.5 : 20, lineHeight: 26, fontWeight: '900', letterSpacing: -0.6 }}>
             Oakawol<Text style={{ color: colors.coral }}> Calorie Tracker</Text>
           </Text>
           <Pressable
@@ -287,7 +288,7 @@ export default function OnboardingScreen() {
             onPress={() => { void hapticTabSelect(); router.push('/auth'); }}
             style={{
               flexShrink: 0,
-              paddingHorizontal: 15, paddingVertical: 8, borderRadius: 9,
+              paddingHorizontal: windowWidth < 350 ? 11 : 15, paddingVertical: 8, borderRadius: 9,
               backgroundColor: '#8A5A2B', borderWidth: 2, borderColor: '#5B3A1E',
               shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.3, shadowRadius: 4, elevation: 4,
               transform: [{ rotate: '-1deg' }],

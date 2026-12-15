@@ -1801,7 +1801,7 @@ export default function RoomChatScreen() {
               <RoomIconView room={activeRoom} fallbackSprite={spriteId} size={36} />
             </Pressable>
             <Pressable accessibilityLabel="Room members and invite code" onPress={() => setShowMembers(true)} style={{ flex: 1, minWidth: 0 }}>
-              <Text numberOfLines={1} style={{ color: colors.text, fontSize: 17, fontWeight: '800' }}>{activeRoom.name}</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={{ color: colors.text, fontSize: 17, lineHeight: 22, fontWeight: '800' }}>{activeRoom.name}</Text>
               <Text numberOfLines={1} style={{ color: typingName ? colors.green : colors.muted, fontSize: 12 }}>
                 {typingName
                   ? `${typingName} typing…`
@@ -1951,7 +1951,7 @@ export default function RoomChatScreen() {
                 </View>
               ) : (
               <SwipeReply onReply={() => { setReplyTo(message); setEditing(null); }} onReact={() => setReactionFor(message)}>
-              <View style={[styles.bubbleRow, own ? styles.bubbleRowOwn : styles.bubbleRowOther, message.reactions.length > 0 ? { marginBottom: 13 } : null]}>
+              <View style={[styles.bubbleRow, own ? styles.bubbleRowOwn : styles.bubbleRowOther, (message.reactions ?? []).length > 0 ? { marginBottom: 13 } : null]}>
                 {!own && message.kind !== 'voice' && <PixelAvatar spriteId={message.senderAvatar ?? 'male-01'} size={30} />}
                 <Pressable
                   accessibilityLabel="Message options"
@@ -2015,9 +2015,9 @@ export default function RoomChatScreen() {
                       <LinkPreviewCard message={message} own={own} />
                     </View>
                   )}
-                  {message.reactions.length > 0 && (
+                  {(message.reactions ?? []).length > 0 && (
                     <View style={[styles.reactionChip, { backgroundColor: colors.cardInner, borderColor: '#C98A4B', left: 10 }]}>
-                      <Text style={{ fontSize: 12 }}>{message.reactions.map(r => r.emoji).join(' ')}{message.reactions.length > 1 ? ` ${message.reactions.length}` : ''}</Text>
+                      <Text style={{ fontSize: 12 }}>{(message.reactions ?? []).map(r => r.emoji).join(' ')}{(message.reactions ?? []).length > 1 ? ` ${(message.reactions ?? []).length}` : ''}</Text>
                     </View>
                   )}
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-end', marginTop: 3 }}>
@@ -2175,7 +2175,7 @@ export default function RoomChatScreen() {
             placeholder="Message likho"
             placeholderTextColor={CHAT_TOKENS.input.placeholder}
             selectionColor={colors.coral}
-            style={{ flex: 1, color: CHAT_TOKENS.input.text, ...CHAT_INPUT_STYLE }}
+            style={{ flex: 1, minWidth: 0, color: CHAT_TOKENS.input.text, ...CHAT_INPUT_STYLE }}
             onChangeText={value => {
               setDraft(value);
               socketRef.current?.sendTyping(activeRoom.id, value.trim().length > 0);
@@ -2491,7 +2491,7 @@ const styles = StyleSheet.create({
   primaryButton: { borderRadius: 999, paddingVertical: 15, alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.22, shadowRadius: 9, elevation: 5 },
   ghostButton: { alignItems: 'center', paddingVertical: 8 },
   roomHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 10, borderBottomWidth: 1, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.18, shadowRadius: 9, elevation: 6 },
-  iconButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
+  iconButton: { width: 37, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
   dayChip: { alignSelf: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 5, marginVertical: 11, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.16, shadowRadius: 5, elevation: 2 },
   loadOlder: { alignSelf: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7, marginBottom: 10 },
   bubbleRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 7, marginVertical: 3 },
