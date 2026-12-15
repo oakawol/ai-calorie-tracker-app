@@ -1,6 +1,8 @@
 export const VOICE_PLAYBACK_RATES = [1, 1.5, 2] as const;
 export type VoicePlaybackRate = (typeof VOICE_PLAYBACK_RATES)[number];
 export const VOICE_PLAYBACK_RATE_STORAGE_KEY = 'oakawol.voicePlaybackRate.v1';
+export const VOICE_PLAYBACK_RATES_BY_MESSAGE_STORAGE_KEY = 'oakawol.voicePlaybackRatesByMessage.v1';
+const MAX_STORED_VOICE_RATES = 500;
 
 export type VoiceRateStorage = {
   getItem: (key: string) => Promise<string | null>;
@@ -38,6 +40,84 @@ export async function saveVoicePlaybackRate(storage: VoiceRateStorage, rate: Voi
   } catch {
     return;
   }
+}
+
+export type VoicePlaybackRatesByMessage = Record<string, VoicePlaybackRate>;
+
+const sessionVoicePlaybackRates: VoicePlaybackRatesByMessage = {};
+
+function cleanMessageId(messageId: unknown): string {
+  return typeof messageId === 'string' ? messageId.trim() : '';
+}
+
+function pruneVoicePlaybackRates(rates: VoicePlaybackRatesByMessage): VoicePlaybackRatesByMessage {
+  const entries = Object.entries(rates).filter(([messageId, rate]) => cleanMessageId(messageId) && rate !== 1);
+  return Object.fromEntries(entries.slice(-MAX_STORED_VOICE_RATES)) as VoicePlaybackRatesByMessage;
+}
+
+export function normalizeVoicePlaybackRatesByMessage(value: unknown): VoicePlaybackRatesByMessage {
+  let parsed = value;
+  if (typeof value === 'string') {
+    try { parsed = JSON.parse(value); } catch { return {}; }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+  const rates: VoicePlaybackRatesByMessage = {};
+  for (const [messageId, rate] of Object.entries(parsed)) {
+    const id = cleanMessageId(messageId);
+    const normalized = normalizeVoicePlaybackRate(rate);
+    if (id && normalized !== 1) rates[id] = normalized;
+  }
+  return pruneVoicePlaybackRates(rates);
+}
+
+export function getSessionVoicePlaybackRate(messageId: string): VoicePlaybackRate {
+  return sessionVoicePlaybackRates[cleanMessageId(messageId)] ?? 1;
+}
+
+export function setSessionVoicePlaybackRate(messageId: string, rate: VoicePlaybackRate): VoicePlaybackRate {
+  const id = cleanMessageId(messageId);
+  const normalized = normalizeVoicePlaybackRate(rate);
+  if (!id) return normalized;
+  if (normalized === 1) delete sessionVoicePlaybackRates[id];
+  else sessionVoicePlaybackRates[id] = normalized;
+  const pruned = pruneVoicePlaybackRates(sessionVoicePlaybackRates);
+  for (const key of Object.keys(sessionVoicePlaybackRates)) delete sessionVoicePlaybackRates[key];
+  Object.assign(sessionVoicePlaybackRates, pruned);
+  return normalized;
+}
+
+export async function loadVoicePlaybackRateForMessage(storage: VoiceRateStorage, messageId: string): Promise<VoicePlaybackRate> {
+  const id = cleanMessageId(messageId);
+  if (!id) return 1;
+  try {
+    const stored = normalizeVoicePlaybackRatesByMessage(await storage.getItem(VOICE_PLAYBACK_RATES_BY_MESSAGE_STORAGE_KEY));
+    const merged = pruneVoicePlaybackRates({ ...stored, ...sessionVoicePlaybackRates });
+    for (const key of Object.keys(sessionVoicePlaybackRates)) delete sessionVoicePlaybackRates[key];
+    Object.assign(sessionVoicePlaybackRates, merged);
+  } catch {
+    return getSessionVoicePlaybackRate(id);
+  }
+  return getSessionVoicePlaybackRate(id);
+}
+
+export async function saveVoicePlaybackRateForMessage(storage: VoiceRateStorage, messageId: string, rate: VoicePlaybackRate): Promise<void> {
+  const id = cleanMessageId(messageId);
+  if (!id) return;
+  setSessionVoicePlaybackRate(id, rate);
+  try {
+    const stored = normalizeVoicePlaybackRatesByMessage(await storage.getItem(VOICE_PLAYBACK_RATES_BY_MESSAGE_STORAGE_KEY));
+    const merged = pruneVoicePlaybackRates({ ...stored, ...sessionVoicePlaybackRates });
+    if (normalizeVoicePlaybackRate(rate) === 1) delete merged[id];
+    for (const key of Object.keys(sessionVoicePlaybackRates)) delete sessionVoicePlaybackRates[key];
+    Object.assign(sessionVoicePlaybackRates, merged);
+    await storage.setItem(VOICE_PLAYBACK_RATES_BY_MESSAGE_STORAGE_KEY, JSON.stringify(merged));
+  } catch {
+    return;
+  }
+}
+
+export function resetSessionVoicePlaybackRates(): void {
+  for (const key of Object.keys(sessionVoicePlaybackRates)) delete sessionVoicePlaybackRates[key];
 }
 
 export function applyVoicePlaybackRate(player: VoiceRatePlayer | null | undefined, rate: VoicePlaybackRate): boolean {

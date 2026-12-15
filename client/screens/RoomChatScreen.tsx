@@ -19,7 +19,7 @@ import { chatComposerBottomMargin } from '../../shared/chatKeyboard';
 import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { dmChatTheme } from '../../shared/chatContrast';
 import { liveRecordingBars, LIVE_RECORDING_BAR_COUNT, smoothVoiceAmplitude, smoothVoiceProgress } from '../../shared/voiceWaveform';
-import { applyVoicePlaybackRate, loadVoicePlaybackRate, nextVoicePlaybackRate, saveVoicePlaybackRate, voicePlaybackProgress, type VoicePlaybackRate } from '../../shared/voicePlaybackRate';
+import { applyVoicePlaybackRate, getSessionVoicePlaybackRate, loadVoicePlaybackRateForMessage, nextVoicePlaybackRate, saveVoicePlaybackRateForMessage, setSessionVoicePlaybackRate, voicePlaybackProgress, type VoicePlaybackRate } from '../../shared/voicePlaybackRate';
 import { hapticButtonPress, hapticTabSelect } from '../../src/utils/haptics';
 import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
 import ChatTransition from '../ChatTransition';
@@ -490,11 +490,6 @@ type VoicePlayerHandle = {
   addListener?: (event: string, cb: (status: { playing?: boolean; currentTime?: number; duration?: number; playbackRate?: number; didJustFinish?: boolean }) => void) => { remove: () => void };
 };
 
-const voiceRateListeners = new Set<(rate: VoicePlaybackRate) => void>();
-function broadcastVoiceRate(rate: VoicePlaybackRate) {
-  voiceRateListeners.forEach(listener => listener(rate));
-}
-
 async function createVoicePlayer(uri: string, onStatus: (status: { playing?: boolean; currentTime?: number; duration?: number; playbackRate?: number; didJustFinish?: boolean }) => void): Promise<{ player: VoicePlayerHandle; sub: { remove: () => void } | null }> {
   const audio = await import('expo-audio').catch(() => null);
   if (!audio || typeof audio.createAudioPlayer !== 'function') throw new Error('unavailable');
@@ -510,11 +505,11 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri }: { roomId: 
   const { width: windowWidth } = useWindowDimensions();
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [speed, setSpeed] = useState<VoicePlaybackRate>(1);
+  const [speed, setSpeed] = useState<VoicePlaybackRate>(() => getSessionVoicePlaybackRate(message.id));
   const [error, setError] = useState('');
   const playerRef = useRef<VoicePlayerHandle | null>(null);
   const subRef = useRef<{ remove: () => void } | null>(null);
-  const speedRef = useRef<VoicePlaybackRate>(1);
+  const speedRef = useRef<VoicePlaybackRate>(getSessionVoicePlaybackRate(message.id));
   const rateFixesRef = useRef(0);
   const rateTouchedRef = useRef(false);
   const creatingRef = useRef<Promise<VoicePlayerHandle> | null>(null);
@@ -536,18 +531,19 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri }: { roomId: 
 
   useEffect(() => {
     let alive = true;
-    const adopt = (rate: VoicePlaybackRate) => {
-      rateTouchedRef.current = true;
-      if (rate === speedRef.current) return;
+    rateTouchedRef.current = false;
+    const sessionRate = getSessionVoicePlaybackRate(message.id);
+    speedRef.current = sessionRate;
+    setSpeed(sessionRate);
+    void loadVoicePlaybackRateForMessage(AsyncStorage, message.id).then(rate => {
+      if (!alive || rateTouchedRef.current || rate === speedRef.current) return;
       speedRef.current = rate;
       rateFixesRef.current = 0;
       setSpeed(rate);
       applyVoicePlaybackRate(playerRef.current, rate);
-    };
-    voiceRateListeners.add(adopt);
-    void loadVoicePlaybackRate(AsyncStorage).then(rate => { if (alive && !rateTouchedRef.current) adopt(rate); });
-    return () => { alive = false; voiceRateListeners.delete(adopt); };
-  }, []);
+    });
+    return () => { alive = false; };
+  }, [message.id]);
 
   const ensurePlayer = async (): Promise<VoicePlayerHandle> => {
     if (playerRef.current) return playerRef.current;
@@ -630,8 +626,8 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri }: { roomId: 
           rateFixesRef.current = 0;
           setSpeed(next);
           applyVoicePlaybackRate(playerRef.current, next);
-          void saveVoicePlaybackRate(AsyncStorage, next);
-          broadcastVoiceRate(next);
+          setSessionVoicePlaybackRate(message.id, next);
+          void saveVoicePlaybackRateForMessage(AsyncStorage, message.id, next);
         }}
           style={[styles.speedChip, { borderColor: 'transparent', backgroundColor: own ? 'rgba(255,255,255,0.16)' : dm.surface }]}>
           <Text style={{ color: own ? dm.ownText : dm.otherText, fontSize: 10.5, lineHeight: 14, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{speed}x</Text>
