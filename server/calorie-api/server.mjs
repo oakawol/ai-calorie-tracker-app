@@ -1615,7 +1615,7 @@ function serializeRoomMessage(row, members) {
   let reply = null;
   if (row.reply_to) {
     const target = db.prepare('SELECT id, user_id, sender_name, kind, text, deleted FROM room_messages WHERE id = ? AND room_id = ?').get(row.reply_to, row.room_id);
-    if (target) reply = { id: target.id, senderName: members.some(member => member.user_id === target.user_id) ? memberName(members.find(member => member.user_id === target.user_id)) : target.sender_name, kind: target.kind, text: target.deleted ? '' : target.text.slice(0, 200), deleted: target.deleted === 1 };
+    if (target) reply = { id: target.id, userId: target.user_id, senderName: members.some(member => member.user_id === target.user_id) ? memberName(members.find(member => member.user_id === target.user_id)) : target.sender_name, kind: target.kind, text: target.deleted ? '' : target.text.slice(0, 200), deleted: target.deleted === 1 };
   }
   return {
     id: row.id, roomId: row.room_id, userId: row.user_id, senderName: members.some(member => member.user_id === row.user_id) ? memberName(members.find(member => member.user_id === row.user_id)) : row.sender_name,

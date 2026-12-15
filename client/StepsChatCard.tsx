@@ -18,40 +18,15 @@ import Reanimated, {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
-import { Check, Flame, Footprints, Route, Sparkles, Target } from 'lucide-react-native';
+import { Check, Footprints, Sparkles, Target } from 'lucide-react-native';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { stepsPercent, stepsProgress, stepsRemaining, type StepsSnapshot } from '../shared/stepsCard';
 
 const AnimatedCircle = Reanimated.createAnimatedComponent(Circle);
-const RING_SIZE = 118;
-const RING_RADIUS = 48;
+const RING_SIZE = 104;
+const RING_RADIUS = 45;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 const CONFETTI_COLORS = ['#FF8A3D', '#FF4D6D', '#8B5CF6', '#38BDF8', '#34D399', '#FACC15'];
-
-function FootprintStep({ index, progress, color, reducedMotion }: {
-  index: number;
-  progress: SharedValue<number>;
-  color: string;
-  reducedMotion: boolean;
-}) {
-  const style = useAnimatedStyle(() => {
-    const start = index / 8;
-    const local = Math.max(0, Math.min(1, (progress.value - start) * 7));
-    return {
-      opacity: reducedMotion ? 0.9 : 0.18 + local * 0.82,
-      transform: [
-        { translateY: reducedMotion ? 0 : (1 - local) * 7 },
-        { rotate: `${index % 2 === 0 ? -18 : 18}deg` },
-        { scale: reducedMotion ? 1 : 0.72 + local * 0.38 },
-      ],
-    };
-  });
-  return (
-    <Reanimated.View style={[{ marginTop: index % 2 === 0 ? 0 : 10 }, style]}>
-      <Footprints size={17} color={color} fill={color} strokeWidth={2.2} />
-    </Reanimated.View>
-  );
-}
 
 function ConfettiPiece({ index, burst, reducedMotion }: {
   index: number;
@@ -100,10 +75,11 @@ function ConfettiPiece({ index, burst, reducedMotion }: {
   );
 }
 
-export default function StepsChatCard({ snapshot, messageId, senderName }: {
+export default function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }: {
   snapshot: StepsSnapshot;
   messageId: string;
   senderName: string;
+  maxWidthRatio?: number;
 }) {
   const { colors, isDark } = useAppTheme();
   const { width } = useWindowDimensions();
@@ -112,7 +88,7 @@ export default function StepsChatCard({ snapshot, messageId, senderName }: {
   const percent = stepsPercent(snapshot);
   const remaining = stepsRemaining(snapshot);
   const goalDone = snapshot.steps >= snapshot.goal;
-  const cardWidth = Math.max(248, Math.min(296, width - 92));
+  const cardWidth = Math.max(232, Math.min(320, (width - 28) * maxWidthRatio));
   const gradientId = useMemo(() => `stepsRing${messageId.replace(/[^a-zA-Z0-9]/g, '').slice(-18)}`, [messageId]);
   const progress = useSharedValue(reducedMotion ? ratio : 0);
   const entrance = useSharedValue(reducedMotion ? 1 : 0);
@@ -207,16 +183,15 @@ export default function StepsChatCard({ snapshot, messageId, senderName }: {
   const date = new Date(`${snapshot.date}T12:00:00`);
   const dateLabel = date.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
   const timeLabel = new Date(snapshot.capturedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  const footprintColors = [colors.orange, colors.coral, colors.purple, colors.blue, colors.green, colors.yellow, colors.peach, colors.red];
 
   return (
     <Reanimated.View
       accessibilityLabel={`${senderName} shared ${snapshot.steps.toLocaleString()} steps of ${snapshot.goal.toLocaleString()} goal. ${percent} percent complete. ${snapshot.distanceKm.toFixed(2)} kilometres. ${snapshot.burnKcal.toLocaleString()} kilocalories burned. ${dateLabel} at ${timeLabel}.`}
       style={[{
         width: cardWidth,
-        borderRadius: 26,
+        borderRadius: 22,
         overflow: 'hidden',
-        backgroundColor: colors.card,
+        backgroundColor: isDark ? '#15151B' : '#FFFFFF',
         borderWidth: 1.5,
         borderColor: goalDone ? colors.green : colors.coral,
         shadowColor: goalDone ? colors.green : colors.coral,
@@ -232,13 +207,13 @@ export default function StepsChatCard({ snapshot, messageId, senderName }: {
         <ConfettiPiece key={index} index={index} burst={burst} reducedMotion={reducedMotion} />
       ))}
 
-      <View style={{ padding: 15, gap: 12 }}>
+      <View style={{ paddingHorizontal: 14, paddingTop: 13, paddingBottom: 11 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-          <View style={{ width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coral }}>
-            <Footprints size={22} color="#FFFFFF" fill="#FFFFFF" strokeWidth={2.2} />
+          <View style={{ width: 34, height: 34, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coral }}>
+            <Footprints size={19} color="#FFFFFF" fill="#FFFFFF" strokeWidth={2.2} />
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={{ color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '900' }}>My steps today</Text>
+            <Text numberOfLines={1} style={{ color: colors.text, fontSize: 16.5, lineHeight: 21, fontWeight: '900' }}>My steps today</Text>
             <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={{ color: colors.muted, fontSize: 11.5, lineHeight: 16, fontWeight: '700' }}>
               {dateLabel} · {timeLabel}
             </Text>
@@ -249,7 +224,7 @@ export default function StepsChatCard({ snapshot, messageId, senderName }: {
           </Reanimated.View>
         </View>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 13 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 13, marginTop: 12 }}>
           <View style={{ width: RING_SIZE, height: RING_SIZE, alignItems: 'center', justifyContent: 'center' }}>
             <Svg width={RING_SIZE} height={RING_SIZE} viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`} style={{ position: 'absolute' }}>
               <Defs>
@@ -260,23 +235,22 @@ export default function StepsChatCard({ snapshot, messageId, senderName }: {
                   <Stop offset="1" stopColor={colors.blue} />
                 </LinearGradient>
               </Defs>
-              <Circle cx={59} cy={59} r={RING_RADIUS} fill="none" stroke={colors.cardInner} strokeWidth={11} />
-              <G transform="rotate(-90 59 59)">
-                <AnimatedCircle cx={59} cy={59} r={RING_RADIUS} fill="none" stroke={goalDone ? colors.green : colors.coral} strokeWidth={17} strokeLinecap="round" strokeDasharray={String(RING_CIRCUMFERENCE)} animatedProps={glowProps} />
-                <AnimatedCircle cx={59} cy={59} r={RING_RADIUS} fill="none" stroke={`url(#${gradientId})`} strokeWidth={11} strokeLinecap="round" strokeDasharray={String(RING_CIRCUMFERENCE)} animatedProps={ringProps} />
+              <Circle cx={52} cy={52} r={RING_RADIUS} fill="none" stroke={colors.cardInner} strokeWidth={10} />
+              <G transform="rotate(-90 52 52)">
+                <AnimatedCircle cx={52} cy={52} r={RING_RADIUS} fill="none" stroke={goalDone ? colors.green : colors.coral} strokeWidth={17} strokeLinecap="round" strokeDasharray={String(RING_CIRCUMFERENCE)} animatedProps={glowProps} />
+                <AnimatedCircle cx={52} cy={52} r={RING_RADIUS} fill="none" stroke={`url(#${gradientId})`} strokeWidth={10} strokeLinecap="round" strokeDasharray={String(RING_CIRCUMFERENCE)} animatedProps={ringProps} />
               </G>
             </Svg>
-            <Footprints size={19} color={colors.coral} fill={colors.coral} />
-            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ color: colors.coral, fontSize: 25, lineHeight: 30, fontWeight: '900', fontVariant: ['tabular-nums'], includeFontPadding: true }}>
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ color: colors.coral, fontSize: 25, lineHeight: 28, fontWeight: '900', fontVariant: ['tabular-nums'], includeFontPadding: true }}>
               {displaySteps.toLocaleString()}
             </Text>
             <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 10.5, lineHeight: 14, fontWeight: '800' }}>
-              of {snapshot.goal.toLocaleString()}
+              of {snapshot.goal.toLocaleString()} steps
             </Text>
           </View>
 
           <View style={{ flex: 1, minWidth: 0, gap: 8 }}>
-            <View style={{ borderRadius: 15, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: colors.cardInner }}>
+            <View style={{ borderRadius: 15, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: isDark ? '#20202A' : '#F5F5F8' }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
                 <Target size={14} color={colors.green} strokeWidth={2.7} />
                 <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 10, fontWeight: '900', letterSpacing: 0.7 }}>GOAL</Text>
@@ -286,48 +260,36 @@ export default function StepsChatCard({ snapshot, messageId, senderName }: {
               </Text>
             </View>
             <View style={{ flexDirection: 'row', gap: 7 }}>
-              <View style={{ flex: 1, minWidth: 0, borderRadius: 15, paddingHorizontal: 9, paddingVertical: 8, backgroundColor: colors.cardInner }}>
-                <Route size={15} color={colors.blue} strokeWidth={2.6} />
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ color: colors.blue, fontSize: 14, lineHeight: 19, fontWeight: '900', marginTop: 3 }}>
-                  {snapshot.distanceKm.toFixed(2)} km
+              <View style={{ flex: 1, minWidth: 0, borderRadius: 15, paddingHorizontal: 9, paddingVertical: 8, backgroundColor: isDark ? '#20202A' : '#F5F5F8' }}>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: colors.muted, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.8 }}>DISTANCE</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ color: colors.blue, fontSize: 15.5, lineHeight: 20, fontWeight: '900', marginTop: 2, fontVariant: ['tabular-nums'] }}>
+                  {snapshot.distanceKm.toFixed(1)} km
                 </Text>
-                <Text style={{ color: colors.muted, fontSize: 9.5, fontWeight: '800' }}>DISTANCE</Text>
               </View>
-              <View style={{ flex: 1, minWidth: 0, borderRadius: 15, paddingHorizontal: 9, paddingVertical: 8, backgroundColor: colors.cardInner }}>
-                <Flame size={15} color={colors.orange} fill={colors.orange} />
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ color: colors.orange, fontSize: 14, lineHeight: 19, fontWeight: '900', marginTop: 3 }}>
+              <View style={{ flex: 1, minWidth: 0, borderRadius: 15, paddingHorizontal: 9, paddingVertical: 8, backgroundColor: isDark ? '#20202A' : '#F5F5F8' }}>
+                <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.8 }}>BURN</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ color: colors.orange, fontSize: 15.5, lineHeight: 20, fontWeight: '900', marginTop: 2, fontVariant: ['tabular-nums'] }}>
                   {snapshot.burnKcal.toLocaleString()} kcal
                 </Text>
-                <Text style={{ color: colors.muted, fontSize: 9.5, fontWeight: '800' }}>BURN</Text>
               </View>
             </View>
           </View>
         </View>
 
-        <View>
-          <View style={{ height: 13, borderRadius: 999, overflow: 'hidden', backgroundColor: colors.cardInner, borderWidth: 1, borderColor: colors.line }}>
-            <Reanimated.View style={[{ height: '100%', borderRadius: 999, overflow: 'hidden', flexDirection: 'row' }, barStyle]}>
-              {[colors.orange, colors.coral, colors.purple, colors.blue, colors.green].map(color => (
-                <View key={color} style={{ flex: 1, backgroundColor: color }} />
-              ))}
-            </Reanimated.View>
-          </View>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 5 }}>
-            {[0, 25, 50, 75, 100].map(mark => (
-              <Text key={mark} style={{ color: percent >= mark ? colors.text : colors.muted, fontSize: 9.5, fontWeight: '900' }}>{mark}%</Text>
+        <View style={{ height: 7, borderRadius: 999, overflow: 'hidden', backgroundColor: isDark ? 'rgba(255,255,255,0.11)' : 'rgba(0,0,0,0.07)', marginTop: 12 }}>
+          <Reanimated.View style={[{ height: '100%', borderRadius: 999, overflow: 'hidden', flexDirection: 'row' }, barStyle]}>
+            {[colors.blue, colors.purple, colors.orange].map(color => (
+              <View key={color} style={{ flex: 1, backgroundColor: color }} />
             ))}
-          </View>
+          </Reanimated.View>
         </View>
-
-        <View style={{ minHeight: 34, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', paddingHorizontal: 4 }}>
-          {footprintColors.map((color, index) => (
-            <FootprintStep key={`${color}-${index}`} index={index} progress={progress} color={color} reducedMotion={reducedMotion} />
-          ))}
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 7 }}>
+          <Text style={{ color: colors.muted, fontSize: 10.5, fontWeight: '700' }}>0%</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ flex: 1, color: colors.muted, fontSize: 10.5, lineHeight: 15, fontWeight: '700', textAlign: 'center' }}>
+            Real steps from {snapshot.source}
+          </Text>
+          <Text style={{ color: colors.muted, fontSize: 10.5, fontWeight: '700' }}>100%</Text>
         </View>
-
-        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: colors.muted, fontSize: 10.5, lineHeight: 15, fontWeight: '700', textAlign: 'center' }}>
-          Real steps from {snapshot.source}
-        </Text>
       </View>
     </Reanimated.View>
   );

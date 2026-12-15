@@ -2454,7 +2454,7 @@ export default function RoomChatScreen() {
             <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>View older messages</Text>
           </Pressable>
         ) : null}
-        renderItem={({ item }) => {
+        renderItem={({ item, index }) => {
           if (item.kind === 'stack') {
             const group = item.messages;
             const latest = group[group.length - 1] as RoomMessage;
@@ -2490,6 +2490,16 @@ export default function RoomChatScreen() {
           }
           const message = item.message;
           const own = message.userId === me;
+          const prevItem = displayItems[index - 1];
+          const nextItem = displayItems[index + 1];
+          const prevMessage = prevItem?.kind === 'message' ? prevItem.message : null;
+          const nextMessage = nextItem?.kind === 'message' ? nextItem.message : null;
+          const firstOfRun = !prevMessage || prevMessage.userId !== message.userId || prevMessage.kind === 'system';
+          const lastOfRun = !nextMessage || nextMessage.userId !== message.userId || nextMessage.kind === 'system';
+          const showGroupName = !own && activeRoom.memberCount > 2 && firstOfRun && message.kind !== 'voice';
+          const hasReply = !!message.replyTo && !message.deleted;
+          const bareMedia = !hasReply && (message.kind === 'image' || message.kind === 'video' || message.kind === 'steps');
+          const hasReactions = (message.reactions ?? []).length > 0;
           const day = dayLabel(message.createdAt);
           const showDay = day !== lastDay;
           lastDay = day;
@@ -2505,38 +2515,43 @@ export default function RoomChatScreen() {
                   <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : colors.muted, fontSize: 11.5, lineHeight: 16, fontWeight: '800', textAlign: 'center' }}>{message.text}</Text>
                 </View>
               ) : (
+              <>
+              {showGroupName && (
+                <Text numberOfLines={1} style={{ marginLeft: 36, marginTop: 8, marginBottom: 4, color: '#A855F7', fontSize: 12, lineHeight: 16, fontWeight: '800' }}>
+                  {message.senderName}
+                </Text>
+              )}
               <MessageSwipe disabled={message.deleted} iconColor={dm.text} iconBackground={dm.surfaceStrong} onReply={() => { if (!message.deleted) { setReplyTo(message); setEditing(null); } }} onReact={() => { if (!message.deleted) setReactionFor(message); }}>
-              <View style={[styles.bubbleRow, own ? styles.bubbleRowOwn : styles.bubbleRowOther, (message.reactions ?? []).length > 0 ? { marginBottom: 13 } : null]}>
-                {!own && message.kind !== 'voice' && <ProfileAvatar name={message.senderName} userId={message.userId} avatarRef={message.senderAvatar} size={28} />}
-                <View style={{ maxWidth: '84%', minWidth: 0, alignItems: own ? 'flex-end' : 'flex-start' }}>
-                {!!message.replyTo && !message.deleted && (
-                  <>
-                    <View style={{ alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : 'transparent', borderRadius: 999, paddingHorizontal: showWallpaperPhoto ? 10 : 4, paddingVertical: showWallpaperPhoto ? 3 : 0, marginBottom: 5 }}>
-                      <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.muted, fontSize: 12.5, lineHeight: 17, fontWeight: showWallpaperPhoto ? '700' : '400' }}>
-                        {own ? 'You replied' : `${message.senderName} replied`}
-                      </Text>
-                    </View>
-                    <Pressable accessibilityLabel="Go to original message" onPress={() => message.replyTo && jumpToMessage(message.replyTo.id)} style={{ flexDirection: own ? 'row-reverse' : 'row', alignItems: 'stretch', gap: 8, maxWidth: '100%', marginBottom: 6 }}>
-                      <View style={{ width: 3, borderRadius: 2, backgroundColor: dm.surfaceStrong }} />
-                      <View style={{ backgroundColor: dm.surface, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8, maxWidth: 250 }}>
-                        <Text numberOfLines={1} style={{ color: dm.muted, fontSize: 11, fontWeight: '800', marginBottom: 1 }}>{message.replyTo.senderName}</Text>
-                        <Text numberOfLines={2} style={{ color: dm.muted, fontSize: 13, lineHeight: 18 }}>
-                          {message.replyTo.deleted ? 'Message deleted' : message.replyTo.kind === 'image' ? 'Photo' : message.replyTo.kind === 'voice' ? 'Voice note' : message.replyTo.kind === 'video' ? 'Video' : message.replyTo.kind === 'document' ? 'Document' : message.replyTo.kind === 'steps' ? message.replyTo.text || 'Steps today' : message.replyTo.text}
-                        </Text>
-                      </View>
-                    </Pressable>
-                  </>
+              <View style={[styles.bubbleRow, own ? styles.bubbleRowOwn : styles.bubbleRowOther, hasReactions ? { marginBottom: 8 } : null]}>
+                {!own && message.kind !== 'voice' && (
+                  <View style={{ width: 28, height: 28, flexShrink: 0, marginBottom: (hasReactions ? 17 : 3) + (showWallpaperPhoto ? 22 : 15) }}>
+                    {lastOfRun && <ProfileAvatar name={message.senderName} userId={message.userId} avatarRef={message.senderAvatar} size={28} />}
+                  </View>
                 )}
+                <View style={{ maxWidth: '84%', minWidth: 0, alignItems: own ? 'flex-end' : 'flex-start' }}>
                 <Pressable
                   accessibilityLabel={message.deleted ? 'Deleted message' : 'Message options'}
                   onLongPress={message.deleted ? undefined : () => { void hapticTabSelect(); setActionFor(message); }}
-                  style={[styles.bubble, { maxWidth: '100%' }, (message.kind === 'image' || message.kind === 'video' || message.kind === 'steps') ? { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: 'transparent' } : message.kind === 'voice' ? { paddingHorizontal: 10, paddingVertical: 8 } : isEmojiOnly(message.text) && !message.deleted ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' } : null, highlightId === message.id || message.mentions?.includes(me) ? { borderColor: dm.accent, borderWidth: 2 } : null, own
-                    ? { backgroundColor: isEmojiOnly(message.text) && !message.deleted || message.kind === 'image' || message.kind === 'video' || message.kind === 'steps' ? 'transparent' : dm.own, borderColor: 'transparent', borderWidth: 0 }
-                    : { backgroundColor: isEmojiOnly(message.text) && !message.deleted || message.kind === 'image' || message.kind === 'video' || message.kind === 'steps' ? 'transparent' : dm.other, borderColor: 'transparent', borderWidth: 0 }]}>
+                  style={[styles.bubble, { maxWidth: '100%' }, own ? { borderBottomRightRadius: 7 } : { borderBottomLeftRadius: 7 }, bareMedia ? { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: 'transparent' } : hasReply ? { paddingHorizontal: 7, paddingVertical: 7 } : message.kind === 'voice' ? { paddingHorizontal: 10, paddingVertical: 8 } : isEmojiOnly(message.text) && !message.deleted ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' } : null, highlightId === message.id || message.mentions?.includes(me) ? { borderColor: dm.accent, borderWidth: 2 } : null, own
+                    ? { backgroundColor: bareMedia || (!hasReply && isEmojiOnly(message.text) && !message.deleted) ? 'transparent' : dm.own, borderColor: 'transparent', borderWidth: 0 }
+                    : { backgroundColor: bareMedia || (!hasReply && isEmojiOnly(message.text) && !message.deleted) ? 'transparent' : dm.other, borderColor: 'transparent', borderWidth: 0 }]}>
                   {!!message.forwarded && !message.deleted && (
                     <Text style={{ color: own ? dm.ownMeta : dm.otherMeta, fontSize: 11, fontStyle: 'italic', fontWeight: '700', marginBottom: 3 }}>↪ Forwarded</Text>
                   )}
-                  {!own && message.kind !== 'voice' && <Text numberOfLines={1} style={{ color: dm.muted, fontSize: 11.5, lineHeight: 15, fontWeight: '700', marginBottom: 3, paddingHorizontal: 4 }}>{message.senderName}</Text>}
+                  {hasReply && message.replyTo && (
+                    <Pressable
+                      accessibilityLabel="Go to original message"
+                      onPress={() => message.replyTo && jumpToMessage(message.replyTo.id)}
+                      style={{ borderLeftWidth: 4, borderLeftColor: '#A855F7', backgroundColor: own ? 'rgba(255,255,255,0.14)' : dm.surface, borderRadius: 13, paddingHorizontal: 10, paddingVertical: 7, marginBottom: 7, minWidth: 180 }}
+                    >
+                      <Text numberOfLines={1} style={{ color: own ? '#E9D5FF' : '#A855F7', fontSize: 12.5, lineHeight: 17, fontWeight: '800' }}>
+                        {message.replyTo.userId === me ? 'You' : message.replyTo.senderName}
+                      </Text>
+                      <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: own ? dm.ownMeta : dm.muted, fontSize: 12.5, lineHeight: 17, marginTop: 1 }}>
+                        {replyCardSummary({ kind: message.replyTo.kind, text: message.replyTo.text, senderName: message.replyTo.senderName, deleted: message.replyTo.deleted }).text}
+                      </Text>
+                    </Pressable>
+                  )}
                   {message.deleted ? (
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, paddingVertical: 1 }}>
                       <Ban size={15} color={own ? dm.ownMeta : dm.otherMeta} strokeWidth={2.4} />
@@ -2555,25 +2570,25 @@ export default function RoomChatScreen() {
                   ) : message.kind === 'voice' ? (
                     <VoiceBubble roomId={activeRoom.id} message={message} own={own} colors={colors} localPhotoUri={own ? n.profile.profilePhotoDataUri : undefined} />
                   ) : message.kind === 'steps' && message.steps ? (
-                    <StepsChatCard snapshot={message.steps} messageId={message.id} senderName={message.senderName} />
+                    <StepsChatCard snapshot={message.steps} messageId={message.id} senderName={message.senderName} maxWidthRatio={hasReply ? 0.74 : 0.82} />
                   ) : message.kind === 'document' ? (
                     <View>
                       <DocumentBubble roomId={activeRoom.id} message={message} own={own} colors={colors} onLongPress={() => { if (!message.deleted) { void hapticTabSelect(); setActionFor(message); } }} />
                       {!!message.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={activeRoom.members.map(member => memberDisplayName(member))} fontSize={chatFontSize} /></View>}
                     </View>
                   ) : (
-                    <View>
-                      <RichMessageText text={message.text} own={own} memberNames={activeRoom.members.map(member => memberDisplayName(member))} big={isEmojiOnly(message.text)} fontSize={chatFontSize} />
+                    <View style={hasReply ? { paddingHorizontal: 6, paddingBottom: 3 } : undefined}>
+                      <RichMessageText text={message.text} own={own} memberNames={activeRoom.members.map(member => memberDisplayName(member))} big={!hasReply && isEmojiOnly(message.text)} fontSize={chatFontSize} />
                       <LinkPreviewCard message={message} own={own} />
                     </View>
                   )}
                   {(message.reactions ?? []).length > 0 && (
-                    <View style={[styles.reactionChip, { backgroundColor: colors.cardInner, borderColor: dm.line, left: 10 }]}>
-                      <Text style={{ fontSize: 12 }}>{(message.reactions ?? []).map(r => r.emoji).join(' ')}{(message.reactions ?? []).length > 1 ? ` ${(message.reactions ?? []).length}` : ''}</Text>
+                    <View style={[styles.reactionChip, { backgroundColor: dm.surface, borderColor: dm.line, left: 16 }]}>
+                      <Text style={{ fontSize: 12.5, color: dm.text }}>{(message.reactions ?? []).map(r => r.emoji).join(' ')}{(message.reactions ?? []).length > 1 ? ` ${(message.reactions ?? []).length}` : ''}</Text>
                     </View>
                   )}
                   </Pressable>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, alignSelf: own ? 'flex-end' : 'flex-start', marginTop: 3, minHeight: showWallpaperPhoto ? 22 : 15, paddingHorizontal: showWallpaperPhoto ? 9 : 4, paddingVertical: showWallpaperPhoto ? 3 : 0, borderRadius: 999, backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : 'transparent' }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, alignSelf: own ? 'flex-end' : 'flex-start', marginTop: hasReactions ? 17 : 3, minHeight: showWallpaperPhoto ? 22 : 15, paddingHorizontal: showWallpaperPhoto ? 9 : 4, paddingVertical: showWallpaperPhoto ? 3 : 0, borderRadius: 999, backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : 'transparent' }}>
                     {pinnedIds.includes(message.id) && <Text style={{ fontSize: 10 }}>📌</Text>}
                     {!!message.editedAt && !message.deleted && <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.muted, fontSize: 10 }}>edited</Text>}
                     <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.muted, fontSize: 10, lineHeight: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{timeLabel(message.createdAt)}</Text>
@@ -2589,6 +2604,7 @@ export default function RoomChatScreen() {
                 </View>
               </View>
               </MessageSwipe>
+              </>
               )}
             </View>
           );
@@ -3031,9 +3047,9 @@ const styles = StyleSheet.create({
   bubbleRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginVertical: 4 },
   bubbleRowOwn: { justifyContent: 'flex-end' },
   bubbleRowOther: { justifyContent: 'flex-start' },
-  bubble: { maxWidth: '100%', minWidth: 0, flexShrink: 1, borderRadius: 22, paddingHorizontal: 14, paddingVertical: 10 },
+  bubble: { maxWidth: '100%', minWidth: 0, flexShrink: 1, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 9 },
   quote: { flexDirection: 'row', gap: 8, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8, marginBottom: 6 },
-  reactionChip: { position: 'absolute', bottom: -11, zIndex: 3, elevation: 4, borderWidth: 0, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 },
+  reactionChip: { position: 'absolute', bottom: -13, zIndex: 3, elevation: 4, borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8 },
   imageBox: { width: 236, maxWidth: '100%', aspectRatio: 1, borderRadius: 22, backgroundColor: '#111111' },
   voicePlay: { width: 34, height: 34, borderRadius: 17, flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
   speedChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3, minWidth: 36, alignItems: 'center', flexShrink: 0 },
@@ -3050,7 +3066,7 @@ const styles = StyleSheet.create({
   memberRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
   headerIcon: { width: 40, height: 40, borderRadius: 20, flexShrink: 0, borderWidth: 0, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   pinnedBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 8, borderBottomWidth: 0 },
-  systemChip: { alignSelf: 'center', borderWidth: 0, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6, marginVertical: 7, maxWidth: '88%' },
+  systemChip: { alignSelf: 'center', borderWidth: 1, borderColor: 'transparent', borderRadius: 999, paddingHorizontal: 13, paddingVertical: 6, marginVertical: 6, maxWidth: '88%' },
   iconChoice: { width: 52, height: 52, borderRadius: 26, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   wallpaperSwatch: { width: 92, height: 92, borderRadius: 16, borderWidth: 2, alignItems: 'center', justifyContent: 'center', gap: 6, padding: 6 },
   fullImageWrap: { flex: 1, backgroundColor: '#000000', alignItems: 'center', justifyContent: 'center', padding: 14 },
