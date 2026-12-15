@@ -8,7 +8,6 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NutritionProvider } from '../src/store';
 import { ThemeProvider, useAppTheme } from '../src/theme/ThemeContext';
 import { GlobalCompanion } from '../src/components/GlobalCompanion';
-import { CompanionIntroProvider, useCompanionIntroGate } from '../src/components/CompanionIntro';
 import ThemeLogo from '../client/ThemeLogo';
 import ReminderPrompt from '../client/ReminderPrompt';
 import UpdatePill from '../client/UpdatePill';
@@ -40,7 +39,7 @@ const FIREFLIES = [
   { left: '88%', top: '78%' },
 ] as const;
 
-function SplashOverlay({ onFinished }: { onFinished: () => void }) {
+function SplashOverlay() {
   const { colors } = useAppTheme();
   const [visible, setVisible] = useState(true);
   const fade = useRef(new Animated.Value(1)).current;
@@ -84,7 +83,6 @@ function SplashOverlay({ onFinished }: { onFinished: () => void }) {
         Animated.timing(fade, { toValue: 0, duration: 320, easing: Easing.inOut(Easing.quad), useNativeDriver: true }).start(() => {
           if (!cancelled) {
             setVisible(false);
-            onFinished();
           }
         });
       }, Math.max(0, duration - 320)));
@@ -99,7 +97,7 @@ function SplashOverlay({ onFinished }: { onFinished: () => void }) {
       timers.forEach(clearTimeout);
       loops.forEach(loop => loop.stop());
     };
-  }, [drift, fade, logo, onFinished, stars, subtitle, title]);
+  }, [drift, fade, logo, stars, subtitle, title]);
 
   if (!visible) return null;
 
@@ -164,7 +162,6 @@ function SplashOverlay({ onFinished }: { onFinished: () => void }) {
 
 function RootNavigatorInner() {
   const { isDark, colors } = useAppTheme();
-  const { markSplashDone } = useCompanionIntroGate();
   return (
     <>
       <StatusBar style={isDark ? 'light' : 'dark'} />
@@ -174,17 +171,13 @@ function RootNavigatorInner() {
       <ChatNotificationBridge />
       <WidgetSync />
       <UpdatePill />
-      <SplashOverlay onFinished={markSplashDone} />
+      <SplashOverlay />
     </>
   );
 }
 
 function RootNavigator() {
-  return (
-    <CompanionIntroProvider>
-      <RootNavigatorInner />
-    </CompanionIntroProvider>
-  );
+  return <RootNavigatorInner />;
 }
 
 export default function RootLayout() {

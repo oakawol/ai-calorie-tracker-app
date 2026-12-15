@@ -21,7 +21,6 @@ import ThemeLogo from '../ThemeLogo';
 import FestivalHomeDecoration from '../FestivalHomeDecoration';
 import WeeklyCoachCard from '../WeeklyCoachCard';
 import CalorieRing from '../../src/components/CalorieRing';
-import { CompanionIntro } from '../../src/components/CompanionIntro';
 import { getHealthStatus, readHealthSummary, type HealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { useNutrition } from '../../src/store';
 import { hapticGoalCelebration, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
@@ -205,7 +204,6 @@ export default function TodayScreen() {
         {!!cuteNightLine && <Text numberOfLines={2} style={[s.sub, { fontSize: 12.5, lineHeight: 17 }]}>{cuteNightLine}</Text>}
       </View>
       <FestivalHomeDecoration />
-      <CompanionIntro />
       <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={health?.activeCalories ?? burn?.steps ?? null}
         distanceKm={steps === null ? null : stepsDistanceKm(steps, n.profile.height)} spriteId={avatarId} onPress={() => setStepsOpen(true)} />
       <Card style={{ alignItems: 'center', gap: 10 }}>

@@ -5,14 +5,10 @@ import {
   realisticSpriteAsset,
   realisticSpriteAssetUrl,
 } from '../shared/realisticSpriteAnimation';
-import { COMPANION_INTRO_SCENES } from '../shared/companionIntro';
 
 describe('realistic sprite animation assets', () => {
-  it('covers every companion scene plus alert for all six sprites', () => {
+  it('covers every activity for all six sprites', () => {
     expect(REALISTIC_SPRITE_ACTIVITIES).toHaveLength(31);
-    for (const scene of COMPANION_INTRO_SCENES) {
-      expect(REALISTIC_SPRITE_ACTIVITIES).toContain(scene);
-    }
     for (const sprite of ['male-01', 'male-02', 'male-03', 'female-01', 'female-02', 'female-03']) {
       for (const activity of REALISTIC_SPRITE_ACTIVITIES) {
         const asset = realisticSpriteAsset(sprite, activity);
