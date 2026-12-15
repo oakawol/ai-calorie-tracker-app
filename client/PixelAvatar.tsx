@@ -51,7 +51,11 @@ export {
 export type PixelAvatarPose = 'idle' | 'sitting' | 'standing' | 'walking' | 'running';
 export type PixelAvatarActivity =
   | 'sleeping' | 'stretching' | 'laptop' | 'gaming' | 'eating' | 'waving'
-  | 'reading' | 'watering' | 'fishing' | 'cooking' | 'drinking' | 'alert';
+  | 'reading' | 'watering' | 'fishing' | 'cooking' | 'drinking' | 'alert'
+  | 'brushing' | 'bathing' | 'yoga' | 'running' | 'cycling' | 'dumbbell'
+  | 'painting' | 'singing' | 'dancing' | 'football' | 'basketball'
+  | 'skateboarding' | 'knitting' | 'baking' | 'dishes' | 'sweeping'
+  | 'guitar' | 'photography';
 
 interface PixelAvatarProps {
   spriteId?: PixelSpriteId | string;
@@ -77,19 +81,22 @@ const SPRITE_SHEETS: Record<AvatarSpriteId, ImageSourcePropType> = {
   'female-03': require('../assets/sprites/female-03.webp'),
 };
 
-// Generated atlases use four columns. The first twelve cells are sleeping,
-// stretching, laptop, gaming, eating, waving, reading, watering, fishing,
-// cooking, drinking and alert. The first male and female atlases then carry
-// four real frames each for sleeping, laptop, eating and alert.
+// Generated atlases use four columns and thirty activity cells. The first
+// male and female atlases then carry four real frames each for sleeping,
+// laptop, eating and alert.
 const ACTIVITY_CELL: Record<PixelAvatarActivity, number> = {
   sleeping: 0, stretching: 1, laptop: 2, gaming: 3, eating: 4, waving: 5,
   reading: 6, watering: 7, fishing: 8, cooking: 9, drinking: 10, alert: 11,
+  brushing: 12, bathing: 13, yoga: 14, running: 15, cycling: 16,
+  dumbbell: 17, painting: 18, singing: 19, dancing: 20, football: 21,
+  basketball: 22, skateboarding: 23, knitting: 24, baking: 25, dishes: 26,
+  sweeping: 27, guitar: 28, photography: 29,
 };
 const REAL_FRAME_ROW: Partial<Record<PixelAvatarActivity, number>> = {
-  sleeping: 3, laptop: 4, eating: 5, alert: 6,
+  sleeping: 8, laptop: 9, eating: 10, alert: 11,
 };
 const POSE_ACTIVITY: Record<PixelAvatarPose, PixelAvatarActivity> = {
-  idle: 'waving', standing: 'waving', sitting: 'laptop', walking: 'gaming', running: 'alert',
+  idle: 'waving', standing: 'waving', sitting: 'laptop', walking: 'football', running: 'running',
 };
 const FRAME_MS: Partial<Record<PixelAvatarActivity, number>> = {
   sleeping: 430, laptop: 185, eating: 245, alert: 175,
@@ -97,7 +104,11 @@ const FRAME_MS: Partial<Record<PixelAvatarActivity, number>> = {
 const MOTION_MS: Record<PixelAvatarActivity, number> = {
   sleeping: 1500, stretching: 1250, laptop: 520, gaming: 560, eating: 760,
   waving: 720, reading: 1350, watering: 1050, fishing: 1250, cooking: 680,
-  drinking: 1150, alert: 620,
+  drinking: 1150, alert: 620, brushing: 480, bathing: 1050, yoga: 1600,
+  running: 420, cycling: 620, dumbbell: 780, painting: 900, singing: 760,
+  dancing: 520, football: 560, basketball: 620, skateboarding: 700,
+  knitting: 980, baking: 860, dishes: 640, sweeping: 760, guitar: 680,
+  photography: 900,
 };
 
 function activityMotion(activity: PixelAvatarActivity, realFrames: boolean) {
@@ -119,6 +130,24 @@ function activityMotion(activity: PixelAvatarActivity, realFrames: boolean) {
     case 'cooking': return { lift: [0, -1.8, 0], rotate: [-1.7, 1.7, -1.7], scaleY: [1, 1.01, 1] };
     case 'drinking': return { lift: [0, -1.2, 0], rotate: [-2.2, 0.4, -2.2], scaleY: [1, 1.012, 1] };
     case 'alert': return { lift: [0, -11, 0], rotate: [-1.5, 1.5, -1.5], scaleY: [0.985, 1.025, 0.985] };
+    case 'brushing': return { lift: [0, -1.2, 0], rotate: [-1.8, 1.8, -1.8], scaleY: [1, 1.008, 1] };
+    case 'bathing': return { lift: [0, -2.2, 0], rotate: [-1.2, 1.2, -1.2], scaleY: [1, 1.014, 1] };
+    case 'yoga': return { lift: [0, -1, 0], rotate: [-0.5, 0.5, -0.5], scaleY: [1, 1.025, 1] };
+    case 'running': return { lift: [0, -6, 0], rotate: [-2.4, 2.4, -2.4], scaleY: [0.99, 1.02, 0.99] };
+    case 'cycling': return { lift: [0, -2.4, 0], rotate: [-1.6, 1.6, -1.6], scaleY: [1, 1.012, 1] };
+    case 'dumbbell': return { lift: [0, -2, 0], rotate: [-1.4, 1.4, -1.4], scaleY: [0.985, 1.03, 0.985] };
+    case 'painting': return { lift: [0, -1.4, 0], rotate: [-1.8, 1.2, -1.8], scaleY: [1, 1.008, 1] };
+    case 'singing': return { lift: [0, -3, 0], rotate: [-2, 2, -2], scaleY: [1, 1.018, 1] };
+    case 'dancing': return { lift: [0, -7, 0], rotate: [-3.2, 3.2, -3.2], scaleY: [0.99, 1.025, 0.99] };
+    case 'football': return { lift: [0, -4, 0], rotate: [-2, 2, -2], scaleY: [1, 1.015, 1] };
+    case 'basketball': return { lift: [0, -5, 0], rotate: [-1.6, 1.6, -1.6], scaleY: [0.99, 1.02, 0.99] };
+    case 'skateboarding': return { lift: [0, -3.4, 0], rotate: [-2.6, 2.6, -2.6], scaleY: [1, 1.012, 1] };
+    case 'knitting': return { lift: [0, -1.2, 0], rotate: [-0.9, 0.9, -0.9], scaleY: [1, 1.01, 1] };
+    case 'baking': return { lift: [0, -1.8, 0], rotate: [-1.5, 1.5, -1.5], scaleY: [1, 1.01, 1] };
+    case 'dishes': return { lift: [0, -1.5, 0], rotate: [-1.9, 1.9, -1.9], scaleY: [1, 1.008, 1] };
+    case 'sweeping': return { lift: [0, -1.6, 0], rotate: [-2.4, 2.4, -2.4], scaleY: [1, 1.01, 1] };
+    case 'guitar': return { lift: [0, -2.2, 0], rotate: [-1.7, 1.7, -1.7], scaleY: [1, 1.012, 1] };
+    case 'photography': return { lift: [0, -1.4, 0], rotate: [-1, 1, -1], scaleY: [1, 1.01, 1] };
   }
 }
 
@@ -132,7 +161,7 @@ function PhotoPixelAvatar({
   const frames = realRow === undefined
     ? [ACTIVITY_CELL[activity]]
     : [0, 1, 2, 3, 2, 1].map(column => realRow * 4 + column);
-  const rows = hasRealFrames ? 7 : 3;
+  const rows = hasRealFrames ? 12 : 8;
   const [frameIndex, setFrameIndex] = useState(0);
   const scale = useSharedValue(1);
   const progress = useSharedValue(0);

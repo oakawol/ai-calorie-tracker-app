@@ -30,7 +30,26 @@ describe('companion intro scenes', () => {
       'fishing',
       'cooking',
       'drinking',
+      'brushing',
+      'bathing',
+      'yoga',
+      'running',
+      'cycling',
+      'dumbbell',
+      'painting',
+      'singing',
+      'dancing',
+      'football',
+      'basketball',
+      'skateboarding',
+      'knitting',
+      'baking',
+      'dishes',
+      'sweeping',
+      'guitar',
+      'photography',
     ]);
+    expect(COMPANION_INTRO_SCENES).toHaveLength(30);
   });
 
   it('never repeats the previous scene right away', () => {
@@ -54,7 +73,7 @@ describe('companion intro scenes', () => {
     expect(isCompanionIntroScene(null)).toBe(false);
     expect(isCompanionIntroScene('unknown')).toBe(false);
     expect(isCompanionIntroScene('fishing')).toBe(true);
-    expect(pickCompanionIntroScene(null, () => 1)).toBe('drinking');
+    expect(pickCompanionIntroScene(null, () => 1)).toBe('photography');
     expect(pickCompanionIntroScene(null, () => -2)).toBe('sleepWake');
   });
 
