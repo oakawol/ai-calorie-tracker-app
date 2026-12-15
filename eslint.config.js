@@ -16,5 +16,5 @@ module.exports = defineConfig([
       },
     },
   },
-  { ignores: ['dist/**', 'dist-ios/**', 'server/supabase/functions/**', 'supabase/functions/**', '.expo/**', 'playwright-report/**', 'reshape-ios/**', '.scaffold-backup/**', 'android/**', 'ios/**'] },
+  { ignores: ['dist/**', 'dist-ios/**', '.expo/**', 'playwright-report/**', 'reshape-ios/**', '.scaffold-backup/**', 'android/**', 'ios/**'] },
 ]);

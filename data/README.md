@@ -34,15 +34,10 @@ Primary background references, verified reachable on December 13, 2026:
 
 For production nutrition claims, replace or independently review estimates using verified recipe weights, cooked yield and licensed analytical ingredient data. Prefer a packaged product label for barcode items. Users can adjust servings or use Quick Add for their recipe.
 
-## Generate and validate the SQL seed
+## Validate the catalogue
 
 ```sh
 node scripts/build-indian-foods.mjs
-node scripts/build-indian-foods.mjs --check
 ```
 
-The generator rejects missing fields, duplicate names/IDs, invalid aliases, negative/nonfinite values, impossible macronutrient mass, fibre greater than total carbohydrate, implausible energy density, and calories inconsistent with the macro approximation. It checks at least 525 entries and produces deterministic SQL. `--check` also fails if JSON and SQL differ.
-
-Apply `supabase/schema.sql` first, then `supabase/indian_foods_seed.sql`, using an administrator database connection. The seed is transactional and re-runnable: known IDs are updated with `ON CONFLICT`, while additional administrator-owned rows are preserved. It creates name/category/alias indexes and a read-only RLS policy for `anon` and `authenticated`; the app receives no food catalogue write grant. The service role/database owner manages catalogue revisions.
-
-The existing profile, food-log and weight-log ownership policies remain defined in `supabase/schema.sql`. Catalogue SQL does not modify those tables.
+The validator rejects missing fields and duplicate names and duplicate IDs and invalid aliases and negative values and impossible macronutrient mass and fibre greater than total carbohydrate and implausible energy density and calories inconsistent with the macro approximation. The complete catalogue ships inside the app and works offline.

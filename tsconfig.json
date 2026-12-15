@@ -24,8 +24,6 @@
   ],
   "exclude": [
     "node_modules",
-    "supabase/functions",
-    "server/supabase/functions",
     "dist",
     "dist-ios",
     ".scaffold-backup"
