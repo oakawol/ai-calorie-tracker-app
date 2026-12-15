@@ -4,6 +4,7 @@ import {
   AccessibilityInfo,
   Animated,
   Easing,
+  Image,
   Pressable,
   Text,
   useWindowDimensions,
@@ -19,6 +20,9 @@ import { useNutrition } from '../store';
 import { useAppTheme } from '../theme/ThemeContext';
 import { firstNameFrom } from '../../shared/name';
 import { hapticCompanionAlert } from '../utils/haptics';
+import { festivalForDate } from '../data/appIcons';
+import { localDate } from '../../shared/dates';
+import { festivalSpriteSource } from '../../client/FestivalSprite';
 import {
   companionIntroDurationMs,
   createCompanionIntroSessionGate,
@@ -127,6 +131,8 @@ export function CompanionIntro() {
   const { colors } = useAppTheme();
   const { width: windowWidth } = useWindowDimensions();
   const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
+  const festival = festivalForDate(localDate());
+  const festivalDress = festival ? festivalSpriteSource(festival.slug, spriteId) : null;
   const firstName = firstNameFrom(n.profile.displayName);
   const eligible = pathname === '/';
 
@@ -175,7 +181,7 @@ export function CompanionIntro() {
       toValue: 0,
       duration: reducedMotionRef.current ? 180 : 450,
       easing: Easing.inOut(Easing.cubic),
-      useNativeDriver: false,
+      useNativeDriver: true,
     }).start(() => {
       phase.stopAnimation();
       osc.stopAnimation();
@@ -223,7 +229,7 @@ export function CompanionIntro() {
       toValue: 1,
       duration: reducedMotion ? 180 : 450,
       easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
+      useNativeDriver: true,
     }).start();
     alert.setValue(0);
     setStage('activity');
@@ -313,17 +319,13 @@ export function CompanionIntro() {
       : stage === 'wake'
         ? 'stretching'
         : scene;
-  const stripHeight = shell.interpolate({ inputRange: [0, 1], outputRange: [0, 188] });
-  const stripMargin = shell.interpolate({ inputRange: [0, 1], outputRange: [-12, 0] });
-  const cardShift = shell.interpolate({ inputRange: [0, 1], outputRange: [-10, 0] });
+  const cardShift = shell.interpolate({ inputRange: [0, 1], outputRange: [14, 0] });
 
   return (
     <Animated.View
       pointerEvents="box-none"
       style={{
-        height: stripHeight,
-        marginTop: stripMargin,
-        marginBottom: stripMargin,
+        height: 188,
         opacity: shell,
         overflow: 'hidden',
         transform: [{ translateY: cardShift }],
@@ -381,19 +383,23 @@ export function CompanionIntro() {
               position: 'absolute', left: 18, bottom: 18, width: 132, height: 132,
             }}
           >
-            <RealisticCompanionSprite
-              spriteId={spriteId}
-              activity={realisticActivity}
-              fallbackActivity={spriteActivity}
-              size={132}
-              animated={!reducedMotion}
-            />
+            {festivalDress ? (
+              <Image source={festivalDress} resizeMode="contain" style={{ width: 132, height: 132 }} />
+            ) : (
+              <RealisticCompanionSprite
+                spriteId={spriteId}
+                activity={realisticActivity}
+                fallbackActivity={spriteActivity}
+                size={132}
+                animated={!reducedMotion}
+              />
+            )}
           </Animated.View>
           {sleeping ? null : <Sparkle osc={osc} style={{ left: 16, top: 18 }} />}
           </View>
         </View>
         <View style={{
-          width: windowWidth < 360 ? 82 : 104,
+          width: windowWidth < 350 ? 78 : windowWidth < 430 ? 92 : 104,
           borderRadius: 17,
           backgroundColor: 'rgba(255,243,214,0.14)',
           borderWidth: 1,
@@ -405,8 +411,9 @@ export function CompanionIntro() {
         }}>
           <Text style={{
             color: colors.text,
-            fontSize: 15,
+            fontSize: windowWidth < 350 ? 13.5 : 15,
             lineHeight: 19,
+            includeFontPadding: true,
             fontWeight: '900',
             textAlign: 'center',
           }}>

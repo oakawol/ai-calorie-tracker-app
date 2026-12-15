@@ -1,8 +1,11 @@
 import React from 'react';
-import { Image, Text, View } from 'react-native';
+import { Image, Text, useWindowDimensions, View } from 'react-native';
 import { festivalForDate } from '../src/data/appIcons';
 import { localDate } from '../shared/dates';
 import { useAppTheme } from '../src/theme/ThemeContext';
+import { useNutrition } from '../src/store';
+import { useUserPixelSprite } from './PixelAvatarPicker';
+import { festivalSpriteSource } from './FestivalSprite';
 const THUMBS: Record<string, number> = {
   diwali: require('../assets/app-icons/thumbs/diwali.png'), holi: require('../assets/app-icons/thumbs/holi.png'),
   eid: require('../assets/app-icons/thumbs/eid.png'), christmas: require('../assets/app-icons/thumbs/christmas.png'),
@@ -19,16 +22,20 @@ const THUMBS: Record<string, number> = {
 };
 export default function FestivalHomeDecoration({ date = localDate() }: { date?: string }) {
   const { colors } = useAppTheme();
+  const { width } = useWindowDimensions();
+  const n = useNutrition();
+  const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
   const festival = festivalForDate(date);
+  const dress = festival ? festivalSpriteSource(festival.slug, spriteId) : null;
   if (!festival) return null;
   return (
-    <View accessibilityLabel={`${festival.name} decoration`} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: colors.coral, backgroundColor: colors.card, borderRadius: 20, padding: 10 }}>
-      <Image source={THUMBS[festival.slug]} style={{ width: 52, height: 52, borderRadius: 14 }} />
+    <View accessibilityLabel={`${festival.name} decoration`} style={{ flexDirection: 'row', alignItems: 'center', gap: width < 350 ? 9 : 12, borderWidth: 1, borderColor: colors.coral, backgroundColor: colors.card, borderRadius: 20, padding: 10 }}>
+      <Image source={dress ?? THUMBS[festival.slug]} resizeMode="contain" style={{ width: dress ? 62 : 52, height: dress ? 62 : 52, borderRadius: 14, flexShrink: 0 }} />
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text numberOfLines={1} style={{ color: colors.text, fontSize: 15, lineHeight: 20, fontWeight: '900' }}>{festival.name}</Text>
+        <Text style={{ color: colors.text, fontSize: 15, lineHeight: 20, fontWeight: '900', includeFontPadding: true }}>{festival.name}</Text>
         <Text numberOfLines={2} style={{ color: colors.muted, fontSize: 12.5, lineHeight: 17 }}>{festival.greeting}</Text>
       </View>
-      <Text style={{ color: colors.coral, fontSize: 18, lineHeight: 22 }}>✦ ✦ ✦</Text>
+      {width >= 350 && <Text style={{ color: colors.coral, fontSize: 16, lineHeight: 20 }}>✦ ✦</Text>}
     </View>
   );
 }
