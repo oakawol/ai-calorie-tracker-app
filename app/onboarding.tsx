@@ -298,23 +298,23 @@ export default function OnboardingScreen() {
             style={{
               flexShrink: 0,
               paddingHorizontal: windowWidth < 350 ? 11 : 15, paddingVertical: 8, borderRadius: 9,
-              backgroundColor: colors.coral, borderWidth: 2, borderColor: colors.orange,
-              shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.3, shadowRadius: 4, elevation: 4,
+              backgroundColor: n.user ? colors.green : colors.coral, borderWidth: 2, borderColor: n.user ? colors.green : colors.orange,
+              shadowColor: n.user ? colors.green : '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.3, shadowRadius: 4, elevation: 4,
               transform: [{ rotate: '-1deg' }],
             }}
           >
             <Text style={{ color: colors.onAccent, fontSize: 13, lineHeight: 19, fontWeight: '900', letterSpacing: 0.3, includeFontPadding: true }}>{n.user ? 'Connected' : 'Sign in'}</Text>
           </Pressable>
         </View>
-        <View style={{ gap: 8 }}>
+        <View style={{ gap: 10, paddingBottom: 10 }}>
           <View style={s.row}>
             <Text style={[s.eyebrow, { color: colors.muted }]}>A PLAN THAT FITS YOUR LIFE</Text>
             <Text style={[s.sub, { color: colors.muted, fontWeight: '800' }]}>{step + 1} of 5</Text>
           </View>
           <View style={{ flexDirection: 'row', gap: 6 }}>
-            {TITLES.map((_, index) => (
-              <View key={index} style={{ flex: 1, height: 5, borderRadius: 5, backgroundColor: index <= step ? colors.coral : colors.cardInner }} />
-            ))}
+            {TITLES.map((_, index) => { const segmentColors = [colors.orange, colors.blue, colors.purple, colors.green, colors.pink]; return (
+              <View key={index} style={{ flex: 1, height: 6, borderRadius: 6, borderWidth: 1, borderColor: index <= step ? segmentColors[index] : colors.line, backgroundColor: index <= step ? segmentColors[index] : colors.cardInner }} />
+            ); })}
           </View>
         </View>
       </View>
@@ -508,7 +508,7 @@ export default function OnboardingScreen() {
                   <View style={{ marginTop: 4, paddingTop: 14, borderTopWidth: 1, borderColor: colors.line }}>
                     <StepsSlider value={dailySteps} onChange={setDailySteps} colors={colors} />
                   </View>
-                  <View style={{ gap: 12, padding: windowWidth < 380 ? 14 : 16, borderRadius: 18, borderWidth: 1.5, borderColor: healthConnected ? '#2E7D3255' : colors.line, backgroundColor: colors.cardInner }}>
+                  <View style={{ gap: 12, padding: windowWidth < 380 ? 14 : 16, borderRadius: 18, borderWidth: 1.5, borderColor: healthConnected ? colors.green : colors.line, backgroundColor: colors.cardInner }}>
                     <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}>
                       <View style={{ width: 52, height: 52, flexShrink: 0, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: Platform.OS === 'android' ? '#E8F5E9' : '#FFF0F3', borderWidth: 1, borderColor: Platform.OS === 'android' ? '#A5D6A7' : '#F8BBD0' }}>
                         <HeartPulse color={Platform.OS === 'android' ? '#2E7D32' : '#E91E63'} size={30} strokeWidth={2.4} />
@@ -519,9 +519,9 @@ export default function OnboardingScreen() {
                       </View>
                     </View>
                     {healthConnected && (
-                      <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 7, backgroundColor: '#EAF6EC', borderWidth: 1, borderColor: '#2E7D32' }}>
-                        <Check color="#2E7D32" size={15} strokeWidth={3.4} />
-                        <Text style={{ color: '#2E7D32', fontSize: 12.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>Connected</Text>
+                      <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 7, backgroundColor: `${colors.green}26`, borderWidth: 1, borderColor: colors.green }}>
+                        <Check color={colors.green} size={15} strokeWidth={3.4} />
+                        <Text style={{ color: colors.green, fontSize: 12.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>Connected</Text>
                       </View>
                     )}
                     {!healthConnected && (
@@ -554,7 +554,7 @@ export default function OnboardingScreen() {
                   <View style={{ gap: 4 }}>
                     <View style={{ minWidth: 0, gap: 3 }}>
                       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                        <Flame color={colors.coral} size={20} />
+                        <Flame color={colors.orange} fill={colors.orange} size={20} />
                         <Text maxFontSizeMultiplier={1.2} style={[s.label, { flex: 1, minWidth: 0, lineHeight: 23, color: colors.text }]}>Your daily starting target</Text>
                       </View>
                       <Text style={[s.sub, { color: colors.muted, fontSize: 12 }]}>
@@ -568,9 +568,9 @@ export default function OnboardingScreen() {
                       adjustsFontSizeToFit
                       minimumFontScale={0.68}
                       maxFontSizeMultiplier={1.12}
-                      style={{ color: colors.coral, fontSize: windowWidth < 380 ? 42 : 48, lineHeight: windowWidth < 380 ? 52 : 60, fontWeight: '900', letterSpacing: -1.8, includeFontPadding: false }}
+                      style={{ color: colors.blue, fontSize: windowWidth < 380 ? 42 : 48, lineHeight: windowWidth < 380 ? 52 : 60, fontWeight: '900', letterSpacing: -1.8, includeFontPadding: false }}
                     >
-                      {targets.calories.toLocaleString()}
+                      {targets.calories.toLocaleString().slice(0, Math.ceil(targets.calories.toLocaleString().length / 2))}<Text style={{ color: colors.orange }}>{targets.calories.toLocaleString().slice(Math.ceil(targets.calories.toLocaleString().length / 2))}</Text>
                     </Text>
                     <Text maxFontSizeMultiplier={1.2} style={[s.sub, { color: colors.muted, fontSize: 15, lineHeight: 22 }]}>kcal</Text>
                   </View>
@@ -580,11 +580,11 @@ export default function OnboardingScreen() {
                       ['Carbs', `${targets.carbs} g`, colors.blue],
                       ['Fat', `${targets.fat} g`, colors.yellow],
                       ['Fiber', `${targets.fiber ?? fiberGoalG(profile)} g`, colors.green],
-                      ['Water', `${((targets.waterMl ?? waterGoalMl(profile)) / 1000).toFixed(1)} L`, colors.blue],
+                      ['Water', `${((targets.waterMl ?? waterGoalMl(profile)) / 1000).toFixed(1)} L`, colors.bg === '#000000' ? '#7DD3FC' : '#0284C7'],
                     ] as const).map(([label, value, color]) => (
-                      <View key={label} style={{ flexGrow: 1, flexBasis: '30%', minWidth: 0, gap: 3, paddingHorizontal: 10, paddingVertical: 10, borderRadius: 14, backgroundColor: colors.cardInner, borderWidth: 1, borderColor: colors.line }}>
+                      <View key={label} style={{ flexGrow: 1, flexBasis: '30%', minWidth: 0, gap: 3, paddingHorizontal: 10, paddingVertical: 10, borderRadius: 14, backgroundColor: colors.cardInner, borderWidth: 1, borderColor: `${color}88` }}>
                         <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={1.15} style={{ color, fontSize: windowWidth < 380 ? 19 : 22, lineHeight: 27, fontWeight: '900', includeFontPadding: false }}>{value}</Text>
-                        <Text style={[s.sub, { color: colors.muted }]}>{label}</Text>
+                        <Text style={[s.sub, { color, fontWeight: '800' }]}>{label}</Text>
                       </View>
                     ))}
                   </View>
@@ -611,6 +611,7 @@ export default function OnboardingScreen() {
           title={busy ? 'Saving your plan…' : step === 4 ? 'Start my journey' : 'Continue'}
           disabled={busy || (step === 4 && !targets)}
           onPress={() => { if (step === 4) void finish(); else next(); }}
+          style={step === 4 ? { backgroundColor: colors.green, borderColor: colors.green, shadowColor: colors.green, shadowOpacity: 0.45, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 6 } : undefined}
         />
         {step > 0 && (
           <Pressable
@@ -620,12 +621,12 @@ export default function OnboardingScreen() {
             onPress={() => { void hapticTabSelect(); setCompanionFocus('none'); setError(''); setStep(value => value - 1); }}
             style={{
               alignSelf: 'center', paddingHorizontal: 22, paddingVertical: 8, borderRadius: 9,
-              backgroundColor: colors.coral, borderWidth: 2, borderColor: colors.orange,
-              shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.28, shadowRadius: 4, elevation: 4,
+              backgroundColor: colors.card, borderWidth: 2, borderColor: colors.orange,
+              shadowColor: colors.orange, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.28, shadowRadius: 4, elevation: 4,
               opacity: busy ? 0.5 : 1,
             }}
           >
-            <Text style={{ color: colors.onAccent, fontSize: 13, lineHeight: 19, fontWeight: '900', includeFontPadding: true }}>Back</Text>
+            <Text style={{ color: colors.text, fontSize: 13, lineHeight: 19, fontWeight: '900', includeFontPadding: true }}>Back</Text>
           </Pressable>
         )}
       </View>
