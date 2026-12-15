@@ -4,6 +4,7 @@ import { ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
+import { LinearGradient } from 'expo-linear-gradient';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import { Ban, Camera, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreVertical, Music, Copy, Pause, Play, Share2, Square, Video, Plus, Search, Send, Smile, Trash2, Users, X, Footprints } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
@@ -166,18 +167,18 @@ function LiveRecordingWaveform({ samples, paused }: { samples: number[]; paused:
   return (
     <View
       accessibilityLabel={paused ? 'Voice recording paused' : 'Live voice recording waveform'}
-      style={{ flex: 1, minWidth: 0, height: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2.5, overflow: 'hidden' }}
+      style={{ flex: 1, minWidth: 0, height: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2, overflow: 'hidden' }}
     >
       {animatedBars.map((value, index) => (
         <Animated.View
           key={index}
           style={{
             width: 3,
-            height: 34,
+            height: 30,
             borderRadius: 2,
             backgroundColor: '#FFFFFF',
-            opacity: paused ? 0.42 : 0.48 + (index / Math.max(1, LIVE_RECORDING_BAR_COUNT - 1)) * 0.52,
-            transform: [{ scaleY: value.interpolate({ inputRange: [0, 1], outputRange: [0.12, 1] }) }],
+            opacity: paused ? 0.55 : 1,
+            transform: [{ scaleY: value.interpolate({ inputRange: [0, 1], outputRange: [0.14, 1] }) }],
           }}
         />
       ))}
@@ -2178,6 +2179,7 @@ export default function RoomChatScreen() {
     );
   }
 
+  const activeRecorders = Object.values(voiceRecorders[activeRoom.id] ?? {});
   let lastDay = '';
   return (
     <ChatTransition leaving={leavingChat} onExited={() => { setActiveRoomId(null); setLeavingChat(false); void refreshRooms().catch(() => undefined); }}>
@@ -2203,7 +2205,11 @@ export default function RoomChatScreen() {
               <View style={{ width: compactChat ? 36 : 40, height: compactChat ? 36 : 40, borderRadius: compactChat ? 18 : 20, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: dm.surfaceStrong }}>
                 <RoomIconView room={activeRoom} fallbackName={activeRoom.members.find(member => member.userId !== me)?.displayName ?? activeRoom.name} fallbackUserId={activeRoom.members.find(member => member.userId !== me)?.userId} fallbackAvatarRef={activeRoom.members.find(member => member.userId !== me)?.avatarId} size={compactChat ? 36 : 40} />
               </View>
-              {activeRoom.memberCount === 2 && activeRoom.members.some(member => member.userId !== me && member.online) && (
+              {activeRecorders.length ? (
+                <View style={{ position: 'absolute', right: -7, bottom: -7 }}>
+                  <RecordingMicPulse size={14} />
+                </View>
+              ) : activeRoom.memberCount === 2 && activeRoom.members.some(member => member.userId !== me && member.online) && (
                 <View accessibilityLabel="Active now" style={{ position: 'absolute', right: -1, bottom: -1, width: 13, height: 13, borderRadius: 7, borderWidth: 2, borderColor: dm.bg, backgroundColor: dm.online }} />
               )}
             </Pressable>
@@ -2213,21 +2219,19 @@ export default function RoomChatScreen() {
                 <ChevronRight size={17} color={dm.text} strokeWidth={2.4} />
               </View>
               {(() => {
-                const activeRecorders = Object.values(voiceRecorders[activeRoom.id] ?? {});
                 const status = headerPresenceStatus({
                   members: activeRoom.members,
                   memberCount: activeRoom.memberCount,
                   me,
-                  recordingLabel: activeRecorders.length ? voiceRecordingLabel(activeRecorders) : undefined,
+                  recordingLabel: activeRecorders.length ? 'recording audio...' : undefined,
                   typingLabel: Object.keys(typersByRoom[activeRoom.id] ?? {}).length
                     ? typingLabel(Object.values(typersByRoom[activeRoom.id] ?? {}))
                     : undefined,
                 });
                 return (
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 }}>
-                    {status.kind === 'recording' && <RecordingMicPulse size={11} />}
                     {status.showOnlineDot && <View accessibilityLabel="Active now" style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dm.online }} />}
-                    <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? dm.danger : dm.muted, fontSize: 12.5, lineHeight: 17, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '700' : '400', includeFontPadding: true }}>
+                    <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? '#FF453A' : dm.muted, fontSize: 12.5, lineHeight: 17, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '400', includeFontPadding: true }}>
                       {status.label}
                     </Text>
                   </View>
@@ -2556,31 +2560,32 @@ export default function RoomChatScreen() {
         </View>
       ) : recording ? (
         <View style={{ marginHorizontal: 10, marginBottom: composerBottom }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, backgroundColor: dm.accent, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 10, minHeight: 62, shadowColor: dm.accent, shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.28, shadowRadius: 12, elevation: 6 }}>
-            <Pressable accessibilityLabel="Stop and preview voice note" disabled={busy} onPress={() => { void hapticButtonPress(); void stopRecordingToPreview(); }} style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.18)', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              <Square size={17} color="#FFFFFF" fill="#FFFFFF" />
-            </Pressable>
-            <View style={{ flexShrink: 0 }}>
-              <RecordingMicPulse color="#FFFFFF" size={15} />
-            </View>
+          <LinearGradient
+            colors={['#5B21D6', '#7C3AED', '#9333EA']}
+            start={{ x: 0, y: 0.5 }}
+            end={{ x: 1, y: 0.5 }}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 9, borderRadius: 999, paddingHorizontal: 15, paddingVertical: 10, minHeight: 62, shadowColor: '#7C3AED', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.28, shadowRadius: 12, elevation: 6 }}
+          >
+            <View accessibilityLabel={recordPaused ? 'Recording paused' : 'Recording'} style={{ width: 11, height: 11, borderRadius: 6, backgroundColor: '#FF453A', flexShrink: 0, opacity: recordPaused ? 0.45 : 1 }} />
+            <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '800', fontVariant: ['tabular-nums'], minWidth: 42, flexShrink: 0 }}>{durationLabel(recordElapsedMs)}</Text>
             <LiveRecordingWaveform samples={recordSamples} paused={recordPaused} />
-            <View style={{ flexShrink: 0, minWidth: 48, alignItems: 'center', borderRadius: 999, backgroundColor: 'rgba(0,0,0,0.16)', paddingHorizontal: 8, paddingVertical: 5 }}>
-              <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{durationLabel(recordElapsedMs)}</Text>
-            </View>
-          </View>
+            <Pressable accessibilityLabel="Stop and preview voice note" disabled={busy} onPress={() => { void hapticButtonPress(); void stopRecordingToPreview(); }} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <View style={{ width: 19, height: 19, borderRadius: 5, backgroundColor: '#FFFFFF' }} />
+            </Pressable>
+          </LinearGradient>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingTop: 10 }}>
-            <Pressable accessibilityLabel="Cancel voice note" onPress={() => void cancelRecording()} style={{ minWidth: 64, height: 46, borderRadius: 999, backgroundColor: dm.surface, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5, paddingHorizontal: 12 }}>
-              <Trash2 size={20} color="#E5484D" strokeWidth={2} />
-              <Text style={{ color: '#E5484D', fontSize: 13, fontWeight: '800' }}>Cancel</Text>
+            <Pressable accessibilityLabel="Cancel voice note" onPress={() => { void hapticButtonPress(); void cancelRecording(); }} style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: dm.surfaceStrong, borderWidth: 1, borderColor: dm.line, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <Trash2 size={23} color="#FF453A" strokeWidth={2} />
             </Pressable>
-            <Pressable accessibilityLabel={recordPaused ? 'Resume recording' : 'Pause recording'} onPress={toggleRecordingPause} style={{ minWidth: 82, height: 46, borderRadius: 999, backgroundColor: dm.surface, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, paddingHorizontal: 13 }}>
-              {recordPaused ? <Mic size={20} color={dm.text} strokeWidth={2.2} /> : <Pause size={20} color={dm.text} fill={dm.text} />}
-              <Text style={{ color: dm.text, fontSize: 13, fontWeight: '800' }}>{recordPaused ? 'Resume' : 'Pause'}</Text>
-            </Pressable>
-            <Pressable accessibilityLabel="Send voice note" disabled={busy} onPress={() => { void hapticButtonPress(); void stopRecordingToPreview(true); }} style={{ minWidth: 82, height: 46, borderRadius: 999, backgroundColor: dm.accent, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, paddingHorizontal: 14, opacity: busy ? 0.55 : 1 }}>
-              <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '800' }}>Send</Text>
-              <Send size={19} color="#FFFFFF" fill="#FFFFFF" />
-            </Pressable>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Pressable accessibilityLabel={recordPaused ? 'Resume recording' : 'Pause recording'} onPress={() => { void hapticButtonPress(); toggleRecordingPause(); }} style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: dm.surfaceStrong, borderWidth: 1, borderColor: dm.line, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                {recordPaused ? <Play size={24} color={dm.text} fill={dm.text} /> : <Pause size={24} color={dm.text} fill={dm.text} />}
+              </Pressable>
+              <Pressable accessibilityLabel="Send voice note" disabled={busy} onPress={() => { void hapticButtonPress(); void stopRecordingToPreview(true); }} style={{ minWidth: 104, height: 52, borderRadius: 999, backgroundColor: '#7C3AED', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, paddingHorizontal: 18, opacity: busy ? 0.55 : 1 }}>
+                <Send size={21} color="#FFFFFF" fill="#FFFFFF" />
+                <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '800' }}>Send</Text>
+              </Pressable>
+            </View>
           </View>
         </View>
       ) : (

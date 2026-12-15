@@ -38,7 +38,8 @@ describe('voice recording presence', () => {
     expect(roomSocket).toContain('sendRecording(roomId: string, recording: boolean)');
     expect(roomChat).toContain('VOICE_RECORDING_HEARTBEAT_MS');
     expect(roomChat).toContain('RecordingMicPulse');
-    expect(roomChat).toContain('voiceRecordingLabel(activeRecorders)');
+    expect(roomChat).toContain("recordingLabel: activeRecorders.length ? 'recording audio...' : undefined");
+    expect(roomChat).toContain('<RecordingMicPulse size={14} />');
     expect(roomChat).toContain('voiceRecordingLabel(roomRecorders)');
     expect(roomChat).toContain('<RecordingBubble recorders={shownRecorders} members={members} colors={colors} />');
     expect(roomChat).toContain('<LiveRecordingWaveform samples={recordSamples} paused={recordPaused} />');
@@ -47,5 +48,27 @@ describe('voice recording presence', () => {
     expect(roomChat).not.toContain('[0.25, 0.35, 0.3, 0.45');
     expect(server).toContain("event?.type === 'recording'");
     expect(server).toContain('clearVoiceRecordingForSocket(socket)');
+  });
+});
+
+describe('approved voice waveform preview layout', () => {
+  it('keeps the purple pill and controls in preview order', () => {
+    const pill = roomChat.indexOf("colors={['#5B21D6', '#7C3AED', '#9333EA']}");
+    const timer = roomChat.indexOf('durationLabel(recordElapsedMs)', pill);
+    const waveform = roomChat.indexOf('<LiveRecordingWaveform samples={recordSamples} paused={recordPaused} />', pill);
+    const stop = roomChat.indexOf('Stop and preview voice note', pill);
+    const trash = roomChat.indexOf('Cancel voice note', pill);
+    const pause = roomChat.indexOf("recordPaused ? 'Resume recording' : 'Pause recording'", pill);
+    const send = roomChat.indexOf('Send voice note', pill);
+    expect(pill).toBeGreaterThan(-1);
+    expect(timer).toBeGreaterThan(pill);
+    expect(waveform).toBeGreaterThan(timer);
+    expect(stop).toBeGreaterThan(waveform);
+    expect(trash).toBeGreaterThan(stop);
+    expect(pause).toBeGreaterThan(trash);
+    expect(send).toBeGreaterThan(pause);
+    expect(roomChat).not.toContain('>Cancel</Text>');
+    expect(roomChat).not.toContain('>Pause</Text>');
+    expect(roomChat).not.toContain('>Resume</Text>');
   });
 });

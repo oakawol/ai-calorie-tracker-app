@@ -16,7 +16,7 @@ export function smoothVoiceAmplitude(current: number, playing: boolean, deltaMs:
 }
 
 
-export const LIVE_RECORDING_BAR_COUNT = 28;
+export const LIVE_RECORDING_BAR_COUNT = 24;
 
 // The newest real microphone sample is always the rightmost bar. Older
 // samples scroll left as recording continues. Empty space stays quiet.
