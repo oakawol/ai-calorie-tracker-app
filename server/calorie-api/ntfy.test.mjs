@@ -9,6 +9,8 @@ import {
   ntfyConfigFromEnv,
   provisionNtfyUser,
   publishNtfyMessage,
+  repairNtfyUser,
+  verifyNtfyReadAccess,
 } from './ntfy.mjs';
 
 const env = {
@@ -45,15 +47,17 @@ test('ntfy provisioning grants read only exact topic and rolls back on failure',
   const calls = [];
   const ok = await provisionNtfyUser(config, credentials, {
     fetchImpl: async (url, init) => {
-      calls.push({ url, init, body: JSON.parse(init.body) });
+      calls.push({ url, init, body: init.body ? JSON.parse(init.body) : null });
       return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0) };
     },
   });
   assert.equal(ok, true);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
   assert.equal(calls[0].url, 'http://127.0.0.1:2586/v1/users');
   assert.equal(calls[1].body.permission, 'read-only');
   assert.equal(calls[1].body.topic, credentials.topic);
+  assert.equal(calls[2].init.method, 'GET');
+  assert.ok(calls[2].url.includes(`/${credentials.topic}/json?poll=1`));
 
   const rollbackCalls = [];
   const failed = await provisionNtfyUser(config, credentials, {
@@ -94,6 +98,28 @@ test('ntfy publish uses publisher token exact room click and mention priority', 
   assert.equal(sent.body.click, `reshape:///chat?roomId=${roomId}`);
   assert.equal(sent.body.actions[0].url, sent.body.click);
   assert.equal(ntfyChatClickUrl('not a room'), 'reshape:///chat');
+});
+
+test('ntfy repair recreates missing read access with same credentials', async () => {
+  const config = ntfyConfigFromEnv(env);
+  const credentials = createNtfyCredentials();
+  let polls = 0;
+  const methods = [];
+  const ok = await repairNtfyUser(config, credentials, {
+    fetchImpl: async (url, init) => {
+      methods.push(init.method || 'POST');
+      if ((init.method || 'POST') === 'GET') {
+        polls += 1;
+        return { ok: polls > 1, status: polls > 1 ? 200 : 403, arrayBuffer: async () => new ArrayBuffer(0) };
+      }
+      return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0) };
+    },
+  });
+  assert.equal(ok, true);
+  assert.deepEqual(methods, ['GET', 'DELETE', 'POST', 'PUT', 'GET']);
+  assert.equal(await verifyNtfyReadAccess(config, credentials, {
+    fetchImpl: async () => ({ ok: false, status: 401, arrayBuffer: async () => new ArrayBuffer(0) }),
+  }), false);
 });
 
 test('ntfy delete treats missing user as already removed', async () => {

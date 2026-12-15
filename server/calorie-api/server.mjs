@@ -14,7 +14,7 @@ import { FCM_UPLOAD_MAX_BYTES, consumeFcmUploadAttempt, fcmUploadTokenValid, ins
 import {
   createNtfyCredentials, decryptNtfyCredentials, deleteNtfyUser,
   encryptNtfyCredentials, ntfyChatClickUrl, ntfyConfigFromEnv,
-  provisionNtfyUser, publishNtfyMessage,
+  provisionNtfyUser, publishNtfyMessage, repairNtfyUser,
 } from './ntfy.mjs';
 import {
   MUSIC_QUEUE_MAX, MUSIC_REACTIONS, applyMusicControl, fetchYouTubeOEmbed,
@@ -2039,6 +2039,7 @@ async function ensureNtfyCompanion(userId) {
     const existingRow = ntfyCompanionRow(userId);
     const existing = ntfyCredentialsForRow(existingRow);
     if (existing) {
+      await repairNtfyUser(NTFY_CONFIG, existing).catch(() => false);
       db.prepare('UPDATE ntfy_companions SET enabled = 1, updated_at = ? WHERE user_id = ?').run(now(), userId);
       return existing;
     }

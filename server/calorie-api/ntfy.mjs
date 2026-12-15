@@ -133,6 +133,24 @@ async function ntfyRequest(config, path, options = {}) {
   return response;
 }
 
+export async function verifyNtfyReadAccess(config, credentials, options = {}) {
+  if (!config?.configured || !validNtfyCredentials(credentials)) return false;
+  const fetchImpl = options.fetchImpl || fetch;
+  try {
+    const response = await fetchImpl(`${config.internalBaseUrl}/${credentials.topic}/json?poll=1&since=1s`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(10000),
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${credentials.username}:${credentials.password}`).toString('base64')}`,
+      },
+    });
+    await response.arrayBuffer().catch(() => undefined);
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function provisionNtfyUser(config, credentials, options = {}) {
   if (!config?.configured || !validNtfyCredentials(credentials)) return false;
   let userCreated = false;
@@ -158,6 +176,10 @@ export async function provisionNtfyUser(config, credentials, options = {}) {
       await deleteNtfyUser(config, credentials.username, options).catch(() => false);
       return false;
     }
+    if (!await verifyNtfyReadAccess(config, credentials, options)) {
+      await deleteNtfyUser(config, credentials.username, options).catch(() => false);
+      return false;
+    }
     return true;
   } catch {
     if (userCreated) await deleteNtfyUser(config, credentials.username, options).catch(() => false);
@@ -178,6 +200,13 @@ export async function deleteNtfyUser(config, username, options = {}) {
   } catch {
     return false;
   }
+}
+
+export async function repairNtfyUser(config, credentials, options = {}) {
+  if (!config?.configured || !validNtfyCredentials(credentials)) return false;
+  if (await verifyNtfyReadAccess(config, credentials, options)) return true;
+  await deleteNtfyUser(config, credentials.username, options).catch(() => false);
+  return provisionNtfyUser(config, credentials, options);
 }
 
 export function ntfyChatClickUrl(roomId) {
