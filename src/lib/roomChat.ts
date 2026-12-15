@@ -1,9 +1,9 @@
 import { CALORIE_API_URL, oracleSessionToken } from './oracleAuth';
 import type { FaceLensSpec, FaceLensTrack } from '../../shared/faceLenses';
-
-export type { FaceLensSpec, FaceLensTrack };
 import { roomImageExtension } from '../../shared/roomImage';
 import { sanitizeRoomMusicState } from '../../shared/roomMusic';
+
+export type { FaceLensSpec, FaceLensTrack };
 
 export { ROOM_IMAGE_MAX_BYTES } from '../../shared/roomImage';
 

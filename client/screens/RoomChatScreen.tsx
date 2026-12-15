@@ -2013,6 +2013,7 @@ export default function RoomChatScreen() {
       <RoomMusicParty
         roomId={activeRoom.id}
         me={me}
+        memberCount={activeRoom.memberCount}
         music={music}
         onMusic={setMusic}
         expanded={musicExpanded}

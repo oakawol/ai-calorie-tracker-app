@@ -4,12 +4,12 @@ import { ChevronDown, ChevronUp, ExternalLink, Music, Pause, Play, SkipForward, 
 import { useAppTheme } from '../src/theme/ThemeContext';
 import {
   addRoomMusicSong, claimRoomMusicHost, controlRoomMusic, reactRoomMusic,
-  removeRoomMusicSong, requestRoomMusic, respondRoomMusicInvite, searchRoomMusic,
+  removeRoomMusicSong, requestRoomMusic, resetRoomMusic, respondRoomMusicInvite, searchRoomMusic,
   type RoomMusicSearchResult, type RoomMusicState,
 } from '../src/lib/roomChat';
 import {
   expectedMusicPositionMs, formatMusicTime, musicClockOffsetMs, musicDriftDecision,
-  parseYouTubeVideoId, shouldApplyMusicCorrection, shouldApplyMusicSync,
+  musicRequestNotice, parseYouTubeVideoId, shouldApplyMusicCorrection, shouldApplyMusicSync,
 } from '../shared/roomMusic';
 
 const MUSIC_REACTIONS = ['❤️', '🔥', '😂', '👍', '😮', '🎉'];
@@ -67,11 +67,12 @@ window.__musicCmd = function(cmd){
 </script></body></html>`;
 }
 
-export default function RoomMusicParty({
-  roomId, me, music, onMusic, expanded, onExpandedChange,
+function RoomMusicPartyInner({
+  roomId, me, memberCount, music, onMusic, expanded, onExpandedChange,
 }: {
   roomId: string;
   me: string;
+  memberCount: number;
   music: RoomMusicState | null;
   onMusic: (music: RoomMusicState) => void;
   expanded: boolean;
@@ -83,6 +84,9 @@ export default function RoomMusicParty({
   const [searchResults, setSearchResults] = useState<RoomMusicSearchResult[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [playerActive, setPlayerActive] = useState(false);
+  const [activationNonce, setActivationNonce] = useState(0);
   const [joinedOpen, setJoinedOpen] = useState(false);
   const [webViewModule, setWebViewModule] = useState<WebViewModule | null>(null);
   const [webViewMissing, setWebViewMissing] = useState(false);
@@ -130,6 +134,9 @@ export default function RoomMusicParty({
 
   useEffect(() => {
     setJoinedOpen(false);
+    setPlayerActive(false);
+    setNotice('');
+    setError('');
     loadedQueueIdRef.current = null;
     endedSentRef.current = null;
     playerReadyRef.current = false;
@@ -145,10 +152,10 @@ export default function RoomMusicParty({
   }, [music]);
 
   useEffect(() => {
-    if (!current) return undefined;
+    if (!current || !expanded) return undefined;
     const timer = setInterval(() => setTick(value => value + 1), 1000);
     return () => clearInterval(timer);
-  }, [current]);
+  }, [current, expanded]);
 
   useEffect(() => {
     if (Platform.OS === 'web' || webViewModule || webViewMissing) return;
@@ -358,10 +365,10 @@ export default function RoomMusicParty({
   const durationMs = durationRef.current;
   const progress = durationMs > 0 ? Math.min(1, positionMs / durationMs) : 0;
   const WebView = webViewModule?.WebView;
-  const showPlayer = Boolean(current && joined && (Platform.OS === 'web' || WebView));
+  const showPlayer = Boolean(expanded && playerActive && current && joined && (Platform.OS === 'web' || WebView));
   const startSeconds = Math.floor(positionMs / 1000);
-  if (current && (!initialPlayerRef.current || initialPlayerRef.current.roomId !== roomId)) {
-    initialPlayerRef.current = { roomId, videoId: current.videoId, startSeconds };
+  if (current && playerActive && (!initialPlayerRef.current || initialPlayerRef.current.roomId !== `${roomId}:${activationNonce}`)) {
+    initialPlayerRef.current = { roomId: `${roomId}:${activationNonce}`, videoId: current.videoId, startSeconds };
   }
   const initialPlayer = initialPlayerRef.current;
   const playerSourceKey = initialPlayer ? `${initialPlayer.roomId}|${initialPlayer.videoId}|${initialPlayer.startSeconds}` : '';
@@ -376,21 +383,126 @@ export default function RoomMusicParty({
     ? `https://www.youtube.com/embed/${initialPlayer.videoId}?enablejsapi=1&playsinline=1&rel=0&controls=1&start=${initialPlayer.startSeconds}&origin=${encodeURIComponent(window.location.origin)}`
     : '';
 
+  const setExpanded = (next: boolean) => {
+    if (!next) setPlayerActive(false);
+    onExpandedChange(next);
+  };
+
+  const openPlayer = () => {
+    setPlayerError('');
+    setPosterVisible(true);
+    playerReadyRef.current = false;
+    loadedQueueIdRef.current = null;
+    initialPlayerRef.current = null;
+    setActivationNonce(value => value + 1);
+    setPlayerActive(true);
+    onExpandedChange(true);
+  };
+
+  const resetMusic = () => act(async () => {
+    const next = await resetRoomMusic(roomId);
+    setPlayerActive(false);
+    setPlayerError('');
+    setNotice(next.notice || 'Music reset ho gaya. Chat aur queue safe hain.');
+    onMusic(next);
+  });
+
+  const requestSong = async (payload: { input?: string; queueId?: string }) => {
+    const result = await requestRoomMusic(roomId, payload);
+    onMusic(result.music);
+    setNotice(result.notice || musicRequestNotice(result.recipientCount) || '');
+    openPlayer();
+  };
+
   const addSong = (request: boolean, value?: string) => act(async () => {
     const text = (value ?? input).trim();
     if (!parseYouTubeVideoId(text)) {
       setError('Sahi YouTube link ya video id paste karo.');
       return;
     }
+    setNotice('');
     if (request) {
-      const result = await requestRoomMusic(roomId, { input: text });
-      onMusic(result.music);
+      await requestSong({ input: text });
     } else {
       onMusic(await addRoomMusicSong(roomId, text));
     }
     setInput('');
     setSearchResults([]);
   });
+
+  const canReset = Boolean(canControl || memberCount <= 1 || !music.hostUserId);
+  const visibleNotice = notice || music.notice || '';
+
+  if (!expanded) {
+    return (
+      <View style={{ marginHorizontal: 10, marginBottom: 6, borderWidth: 1.5, borderColor: '#C98A4B', borderRadius: 18, backgroundColor: colors.card, overflow: 'hidden', padding: 10, gap: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          {current?.thumbnailUrl ? (
+            <Image source={{ uri: current.thumbnailUrl }} style={{ width: 64, height: 38, borderRadius: 9 }} resizeMode="cover" />
+          ) : (
+            <View style={{ width: 64, height: 38, borderRadius: 9, backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
+              <Music size={20} color={colors.coral} />
+            </View>
+          )}
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text numberOfLines={1} style={{ color: colors.text, fontWeight: '900', fontSize: 13 }}>
+              {current ? current.title : 'Music party'}
+            </Text>
+            <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 11 }}>
+              {current ? (music.status === 'playing' ? 'Gana laga hai. Player kholne ke liye tap karo.' : 'Gana ready hai.') : `${music.queue.length} song queue me hain`}
+            </Text>
+          </View>
+          <Pressable
+            accessibilityLabel={current ? 'Open music player' : 'Open music queue'}
+            onPress={current ? openPlayer : () => onExpandedChange(true)}
+            style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: colors.green, alignItems: 'center', justifyContent: 'center' }}>
+            <Play size={18} color="#10231A" />
+          </Pressable>
+          {current && canReset ? (
+            <Pressable
+              accessibilityLabel="Reset stuck music"
+              disabled={busy}
+              onPress={resetMusic}
+              style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' }}>
+              <X size={18} color={colors.text} />
+            </Pressable>
+          ) : null}
+        </View>
+        {invite && !isInviteHost && myInviteStatus !== 'accepted' ? (
+          <View style={{ gap: 7 }}>
+            <Text style={{ color: colors.text, fontSize: 13 }}>
+              {`${invite.hostName} is requesting that you listen to this song together`}
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Pressable
+                accessibilityLabel="Accept music request"
+                disabled={busy}
+                onPress={() => void act(async () => {
+                  onMusic(await respondRoomMusicInvite(roomId, invite.id, 'accepted'));
+                  openPlayer();
+                })}
+                style={{ backgroundColor: colors.green, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 8 }}>
+                <Text style={{ color: '#10231A', fontWeight: '900' }}>Accept</Text>
+              </Pressable>
+              {myInviteStatus !== 'declined' ? (
+                <Pressable
+                  accessibilityLabel="Decline music request"
+                  disabled={busy}
+                  onPress={() => void act(async () => {
+                    onMusic(await respondRoomMusicInvite(roomId, invite.id, 'declined'));
+                  })}
+                  style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 8 }}>
+                  <Text style={{ color: colors.text, fontWeight: '800' }}>Decline</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
+        {!!visibleNotice && <Text style={{ color: colors.muted, fontSize: 12 }}>{visibleNotice}</Text>}
+        {!!error && <Text accessibilityRole="alert" style={{ color: colors.danger, fontSize: 12 }}>{error}</Text>}
+      </View>
+    );
+  }
 
   return (
     <View style={{ marginHorizontal: 10, marginBottom: 6, borderWidth: 1.5, borderColor: '#C98A4B', borderRadius: 18, backgroundColor: colors.card, overflow: 'hidden' }}>
@@ -399,7 +511,7 @@ export default function RoomMusicParty({
           <View style={{ width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000', borderRadius: 14, overflow: 'hidden' }}>
             {Platform.OS === 'web' ? (
               React.createElement('iframe', {
-                key: `room-music-${roomId}`,
+                key: `room-music-${roomId}-${current.id}-${activationNonce}`,
                 ref: iframeRef,
                 title: current.title,
                 src: iframeSrc,
@@ -416,7 +528,7 @@ export default function RoomMusicParty({
               })
             ) : WebView ? (
               <WebView
-                key={`room-music-${roomId}`}
+                key={`room-music-${roomId}-${current.id}-${activationNonce}`}
                 ref={webViewRef as never}
                 style={{ flex: 1 }}
                 source={playerSource ?? { html: '<html><body style="margin:0;background:#000"></body></html>', baseUrl: 'https://oakawol.online' }}
@@ -441,11 +553,22 @@ export default function RoomMusicParty({
             ) : null}
           </View>
         ) : current?.thumbnailUrl ? (
-          <Image
-            source={{ uri: current.thumbnailUrl }}
-            style={{ width: '100%', aspectRatio: 16 / 9, borderRadius: 14 }}
-            resizeMode="cover"
-          />
+          <View style={{ width: '100%', aspectRatio: 16 / 9, borderRadius: 14, overflow: 'hidden', backgroundColor: '#000' }}>
+            <Image
+              source={{ uri: current.thumbnailUrl }}
+              style={{ width: '100%', height: '100%', opacity: 0.86 }}
+              resizeMode="cover"
+            />
+            {joined ? (
+              <Pressable
+                accessibilityLabel="Open music player"
+                onPress={openPlayer}
+                style={{ position: 'absolute', alignSelf: 'center', top: '38%', flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.green, borderRadius: 999, paddingHorizontal: 18, paddingVertical: 11 }}>
+                <Play size={18} color="#10231A" />
+                <Text style={{ color: '#10231A', fontWeight: '900' }}>Player kholo</Text>
+              </Pressable>
+            ) : null}
+          </View>
         ) : (
           <View style={{ width: '100%', aspectRatio: 16 / 9, borderRadius: 14, backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
             <Music size={30} color={colors.coral} />
@@ -465,7 +588,7 @@ export default function RoomMusicParty({
             </View>
             <Pressable
               accessibilityLabel={expanded ? 'Music band karo' : 'Music queue kholo'}
-              onPress={() => onExpandedChange(!expanded)}
+              onPress={() => setExpanded(!expanded)}
               style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
               {expanded ? <ChevronDown size={20} color={colors.text} /> : <ChevronUp size={20} color={colors.text} />}
             </Pressable>
@@ -579,6 +702,7 @@ export default function RoomMusicParty({
                       accessibilityLabel={music.status === 'playing' ? 'Pause music for room' : 'Play music for room'}
                       disabled={busy}
                       onPress={() => void act(async () => {
+                        if (music.status !== 'playing') openPlayer();
                         onMusic(await controlRoomMusic(roomId, { type: music.status === 'playing' ? 'pause' : 'play' }));
                       })}
                       style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: colors.green, alignItems: 'center', justifyContent: 'center' }}>
@@ -616,7 +740,22 @@ export default function RoomMusicParty({
               </View>
             </View>
           ) : null}
-          {!!playerError && <Text style={{ color: colors.danger, fontSize: 12 }}>{playerError}</Text>}
+          {!!visibleNotice && <Text style={{ color: colors.muted, fontSize: 12 }}>{visibleNotice}</Text>}
+          {!!playerError && (
+            <View style={{ gap: 7 }}>
+              <Text style={{ color: colors.danger, fontSize: 12 }}>{playerError}</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                <Pressable accessibilityLabel="Retry music player" onPress={openPlayer} style={{ backgroundColor: colors.green, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 }}>
+                  <Text style={{ color: '#10231A', fontWeight: '900', fontSize: 12 }}>Fir try karo</Text>
+                </Pressable>
+                {canReset ? (
+                  <Pressable accessibilityLabel="Reset stuck music" disabled={busy} onPress={resetMusic} style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 }}>
+                    <Text style={{ color: colors.text, fontWeight: '900', fontSize: 12 }}>Music reset karo</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+          )}
           {!!error && <Text accessibilityRole="alert" style={{ color: colors.danger, fontSize: 12 }}>{error}</Text>}
         </View>
       </View>
@@ -775,6 +914,7 @@ export default function RoomMusicParty({
                       accessibilityLabel={`Play ${song.title} now`}
                       disabled={busy}
                       onPress={() => void act(async () => {
+                        openPlayer();
                         onMusic(await controlRoomMusic(roomId, { type: 'play_item', queueId: song.id }));
                       })}
                       style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: colors.green, alignItems: 'center', justifyContent: 'center' }}>
@@ -785,8 +925,7 @@ export default function RoomMusicParty({
                     accessibilityLabel={`Request everyone for ${song.title}`}
                     disabled={busy}
                     onPress={() => void act(async () => {
-                      const result = await requestRoomMusic(roomId, { queueId: song.id });
-                      onMusic(result.music);
+                      await requestSong({ queueId: song.id });
                     })}
                     style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 }}>
                     <Text style={{ color: colors.text, fontWeight: '800', fontSize: 11 }}>Bulao</Text>
@@ -806,9 +945,18 @@ export default function RoomMusicParty({
               );
             })}
           </View>
+          {canReset && (current || invite) ? (
+            <Pressable
+              accessibilityLabel="Reset stuck music"
+              disabled={busy}
+              onPress={resetMusic}
+              style={{ alignSelf: 'center', paddingVertical: 9, paddingHorizontal: 18, borderRadius: 999, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.cardInner }}>
+              <Text style={{ color: colors.text, fontWeight: '900', fontSize: 12 }}>Music reset karo</Text>
+            </Pressable>
+          ) : null}
           <Pressable
             accessibilityLabel="Close music party"
-            onPress={() => onExpandedChange(false)}
+            onPress={() => setExpanded(false)}
             style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'center', paddingVertical: 10, paddingHorizontal: 22, borderRadius: 999, borderWidth: 1.5, borderColor: '#C98A4B', backgroundColor: colors.cardInner }}>
             <X size={16} color={colors.text} />
             <Text style={{ color: colors.text, fontWeight: '900' }}>Band karo</Text>
@@ -816,5 +964,86 @@ export default function RoomMusicParty({
         </ScrollView>
       ) : null}
     </View>
+  );
+}
+
+
+type RoomMusicPartyProps = {
+  roomId: string;
+  me: string;
+  memberCount: number;
+  music: RoomMusicState | null;
+  onMusic: (music: RoomMusicState) => void;
+  expanded: boolean;
+  onExpandedChange: (expanded: boolean) => void;
+};
+
+class RoomMusicErrorBoundary extends React.Component<
+  RoomMusicPartyProps & { children: React.ReactNode },
+  { failed: boolean; busy: boolean; message: string; resetNonce: number }
+> {
+  state = { failed: false, busy: false, message: '', resetNonce: 0 };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch() {
+    // The room stays usable. The fallback below offers a safe music reset.
+  }
+
+  reset = async () => {
+    if (this.state.busy) return;
+    this.setState({ busy: true, message: '' });
+    try {
+      const music = await resetRoomMusic(this.props.roomId);
+      this.props.onMusic(music);
+      this.setState(state => ({ failed: false, busy: false, message: '', resetNonce: state.resetNonce + 1 }));
+      this.props.onExpandedChange(true);
+    } catch (error) {
+      this.setState({
+        busy: false,
+        message: error instanceof Error ? error.message : 'Music reset nahi hua. Room fir bhi safe hai.',
+      });
+    }
+  };
+
+  render() {
+    if (!this.state.failed) {
+      return <React.Fragment key={this.state.resetNonce}>{this.props.children}</React.Fragment>;
+    }
+    return (
+      <View style={{ marginHorizontal: 10, marginBottom: 6, borderWidth: 1.5, borderColor: '#C98A4B', borderRadius: 18, backgroundColor: '#FFF8E7', padding: 14, gap: 9 }}>
+        <Text style={{ color: '#3B2A1A', fontWeight: '900', fontSize: 15 }}>Music player atak gaya</Text>
+        <Text style={{ color: '#6B563E', fontSize: 13 }}>Room aur messages safe hain. Music reset karke fir try karo.</Text>
+        {!!this.state.message && <Text style={{ color: '#B3261E', fontSize: 12 }}>{this.state.message}</Text>}
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          <Pressable
+            accessibilityLabel="Reset stuck music"
+            disabled={this.state.busy}
+            onPress={() => void this.reset()}
+            style={{ backgroundColor: '#7BC47F', borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9 }}>
+            <Text style={{ color: '#10231A', fontWeight: '900' }}>Music reset karo</Text>
+          </Pressable>
+          <Pressable
+            accessibilityLabel="Close music party"
+            onPress={() => {
+              this.setState(state => ({ failed: false, resetNonce: state.resetNonce + 1 }));
+              this.props.onExpandedChange(false);
+            }}
+            style={{ borderWidth: 1, borderColor: '#C98A4B', borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9 }}>
+            <Text style={{ color: '#3B2A1A', fontWeight: '900' }}>Band karo</Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
+}
+
+export default function RoomMusicParty(props: RoomMusicPartyProps) {
+  return (
+    <RoomMusicErrorBoundary {...props}>
+      <RoomMusicPartyInner {...props} />
+    </RoomMusicErrorBoundary>
   );
 }
