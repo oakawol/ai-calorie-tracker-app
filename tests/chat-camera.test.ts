@@ -14,9 +14,9 @@ describe('chat camera', () => {
   });
 
   it('uses native camera controls and gestures', () => {
-    expect(camera).toContain('HDR');
-    expect(camera).toContain('Timer');
-    expect(camera).toContain('Grid');
+    expect(camera).toContain('Message');
+    expect(camera).not.toContain('Boomerang');
+    expect(camera).not.toContain('Hands-free');
     expect(camera).toContain('pinchStartDistanceRef');
     expect(camera).toContain('showFocus');
     expect(camera).toContain('exposureResponder');
@@ -31,5 +31,16 @@ describe('chat camera', () => {
     expect(camera).toContain('Send media');
     expect(camera).toContain("takePictureAsync({ quality: 1 })");
     expect(camera).toContain('videoQuality="1080p"');
+  });
+});
+
+
+describe('Instagram style chat camera modes', () => {
+  it('shows message strip and left creation modes without filters', () => {
+    expect(camera).toContain('Message');
+    for (const label of ['Create', 'Boomerang', 'Layout', 'Hands-free']) expect(camera).not.toContain(`>${label}<`);
+    expect(camera).not.toContain('Camera filters');
+    expect(camera).toContain('marginHorizontal: 10');
+    expect(camera).toContain('borderRadius: 30');
   });
 });

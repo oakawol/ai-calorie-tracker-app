@@ -2537,6 +2537,7 @@ export default function RoomChatScreen() {
       <ChatCamera
         visible={showCamera}
         initialCaption={draft.trim()}
+        roomName={activeRoom?.name ?? 'room'}
         onClose={() => setShowCamera(false)}
         onPhoto={sendCameraPhoto}
         onVideo={sendCameraVideo}
