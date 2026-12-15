@@ -8,9 +8,9 @@ describe('daily steps slider', () => {
     expect(snapSteps(99999)).toBe(16000);
   });
   it('labels difficulty', () => {
-    expect(stepsDifficulty(6000)).toBe('Easy');
-    expect(stepsDifficulty(8000)).toBe('Moderate');
-    expect(stepsDifficulty(12000)).toBe('Hard');
-    expect(stepsDifficulty(14000)).toBe('Very hard');
+    expect(stepsDifficulty(6000)).toBe('Gentle');
+    expect(stepsDifficulty(8000)).toBe('Steady');
+    expect(stepsDifficulty(12000)).toBe('Active');
+    expect(stepsDifficulty(14000)).toBe('Very Active');
   });
 });

@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { Check } from 'lucide-react-native';
-import { hapticGoalCelebration } from '../src/utils/haptics';
+import { hapticStrongSelection } from '../src/utils/haptics';
 import { useNutrition } from '../src/store';
 import PixelAvatar, {
   avatarSpritesForSex,
@@ -48,7 +48,7 @@ export function useUserPixelSprite(_seed: string, preferredId?: string) {
     setSpriteId(id);
     listeners.forEach(listener => listener(id));
     await AsyncStorage.setItem(STORAGE_KEY, id).catch(() => undefined);
-    void hapticGoalCelebration();
+    void hapticStrongSelection();
   };
 
   return { spriteId, chooseSprite };
@@ -94,7 +94,7 @@ export function AvatarCarousel({ sex, value, onChange }: {
     if (scroll) scrollToIndex(clamped, true);
     if (clamped !== lastIndex.current || sprite.id !== value) {
       lastIndex.current = clamped;
-      void hapticGoalCelebration();
+      void hapticStrongSelection();
       onChange(sprite.id);
     }
   };

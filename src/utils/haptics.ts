@@ -78,6 +78,15 @@ export function hapticStrongSelection(): Promise<void> {
     await safely(() => notification(Haptics.NotificationFeedbackType.Success));
   });
 }
+let lastStrongSnap = -Infinity;
+/** Immediate tagda snap for sliders. Throttled so dragging stays crisp. */
+export async function hapticStrongSnap(): Promise<void> {
+  if (!active() || Date.now() - lastStrongSnap < 90) return;
+  lastStrongSnap = Date.now();
+  await safely(() => impact(Haptics.ImpactFeedbackStyle.Heavy));
+  await new Promise<void>(resolve => setTimeout(resolve, 45));
+  await safely(() => impact(Haptics.ImpactFeedbackStyle.Rigid));
+}
 export async function hapticTabSelect(): Promise<void> {
   if (performingPattern || Date.now() - lastSelection < 40 || !active()) return;
   lastSelection = Date.now();

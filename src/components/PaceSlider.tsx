@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { PanResponder, Pressable, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
 import { AlertTriangle, Check } from 'lucide-react-native';
 import { PACE_CAUTION, PACE_MAX, PACE_MIN, paceDifficulty, paceWarning, snapPace } from '../../shared/pace';
-import { hapticDelete, hapticGoalCelebration, hapticRingTick, hapticStrongSelection, hapticTabSelect } from '../utils/haptics';
+import { hapticDelete, hapticGoalCelebration, hapticStrongSelection, hapticStrongSnap, hapticTabSelect } from '../utils/haptics';
 import { s } from '../../client/ui';
 
 type Goal = 'lose' | 'maintain' | 'gain';
@@ -60,7 +60,7 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
     if (clamped < PACE_CAUTION) onAcknowledgedChange(false);
     if (crossedVeryHard || crossedCaution) void hapticDelete();
     else if (strong || crossedSection) void hapticStrongSelection();
-    else void hapticRingTick();
+    else void hapticStrongSnap();
   };
 
   const setFromX = (x: number) => {

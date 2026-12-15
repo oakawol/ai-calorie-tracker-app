@@ -74,7 +74,7 @@ function UnitToggle({ options, value, onChange, colors }: {
             accessibilityRole="radio"
             accessibilityLabel={`Unit ${option}`}
             accessibilityState={{ checked: active }}
-            onPress={() => { void hapticTabSelect(); onChange(option); }}
+            onPress={() => { void hapticStrongSelection(); onChange(option); }}
             style={{ paddingHorizontal: 13, paddingVertical: 6, borderRadius: 999, backgroundColor: active ? colors.coral : 'transparent' }}
           >
             <Text style={{ color: active ? colors.onAccent : colors.muted, fontSize: 12, lineHeight: 17, fontWeight: '900', includeFontPadding: true }}>{option}</Text>
