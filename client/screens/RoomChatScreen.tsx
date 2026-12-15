@@ -163,7 +163,7 @@ function RecordingBubble({ recorders, members, colors }: { recorders: VoiceRecor
   return (
     <View
       accessibilityLabel={voiceRecordingLabel(recorders)}
-      style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'flex-end', gap: 7, marginTop: 8, marginLeft: 2, maxWidth: '88%' }}
+      style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'flex-end', gap: 8, maxWidth: '100%', minWidth: 0 }}
     >
       <View style={{ width: 34, height: 34 }}>
         <View style={{ width: 32, height: 32, borderRadius: 16, overflow: 'hidden', backgroundColor: dm.surfaceStrong, alignItems: 'center', justifyContent: 'center' }}>
@@ -173,7 +173,7 @@ function RecordingBubble({ recorders, members, colors }: { recorders: VoiceRecor
           <RecordingMicPulse size={11} />
         </View>
       </View>
-      <View style={{ minWidth: 0, backgroundColor: dm.other, borderRadius: 22, borderBottomLeftRadius: 8, paddingHorizontal: 13, paddingVertical: 9 }}>
+      <View style={{ flexShrink: 1, minWidth: 0, maxWidth: 320, backgroundColor: dm.other, borderRadius: 22, borderBottomLeftRadius: 8, paddingHorizontal: 13, paddingVertical: 9 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, minWidth: 0 }}>
           <RecordingMicPulse size={13} />
           <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: '#E5484D', fontSize: 13, lineHeight: 18, fontWeight: '800' }}>
@@ -222,9 +222,9 @@ function TypingBubble({ typers, colors }: { typers: TyperPresence[]; colors: Ret
         alignSelf: 'flex-start',
         flexDirection: 'row',
         alignItems: 'flex-end',
-        gap: 7,
-        marginTop: 8,
-        marginLeft: 2,
+        gap: 8,
+        maxWidth: '100%',
+        minWidth: 0,
         opacity: anim,
         transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
       }}
@@ -232,7 +232,7 @@ function TypingBubble({ typers, colors }: { typers: TyperPresence[]; colors: Ret
       <View style={{ width: 32, height: 32, borderRadius: 16, overflow: 'hidden', backgroundColor: dm.surfaceStrong, borderWidth: 0, borderColor: dm.line, alignItems: 'center', justifyContent: 'center' }}>
         <ProfileAvatar name={first.displayName} userId={first.userId} avatarRef={first.avatarId} size={30} />
       </View>
-      <View style={{ backgroundColor: dm.other, borderColor: dm.line, borderWidth: 0, borderRadius: 22, borderBottomLeftRadius: 22, paddingHorizontal: 12, paddingVertical: 8, maxWidth: 250 }}>
+      <View style={{ flexShrink: 1, minWidth: 0, backgroundColor: dm.other, borderColor: dm.line, borderWidth: 0, borderRadius: 22, borderBottomLeftRadius: 8, paddingHorizontal: 13, paddingVertical: 9, maxWidth: 320 }}>
         <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 11, fontWeight: '800', marginBottom: 3 }}>
           {shown.length === 1 ? first.displayName : typingLabel(shown).replace(' typing…', '')}
         </Text>
@@ -243,6 +243,50 @@ function TypingBubble({ typers, colors }: { typers: TyperPresence[]; colors: Ret
         </View>
       </View>
     </Animated.View>
+  );
+}
+
+function ChatPresenceLane({ recorders, typers, members, colors }: {
+  recorders: VoiceRecorderPresence[];
+  typers: TyperPresence[];
+  members: ChatRoom['members'];
+  colors: ReturnType<typeof useAppTheme>['colors'];
+}) {
+  const { height } = useWindowDimensions();
+  const compact = height < 520;
+  const active = recorders.length > 0 || typers.length > 0;
+  const [shown, setShown] = useState(active);
+  const lastRecorders = useRef(recorders);
+  if (recorders.length) lastRecorders.current = recorders;
+  useEffect(() => {
+    if (active) {
+      setShown(true);
+      return;
+    }
+    const timer = setTimeout(() => setShown(false), 220);
+    return () => clearTimeout(timer);
+  }, [active]);
+  if (!shown) return null;
+  const shownRecorders = recorders.length ? recorders : active ? [] : lastRecorders.current;
+  const shownTypers = typers.length ? typers : [];
+  return (
+    <View
+      pointerEvents="none"
+      style={{
+        alignSelf: 'stretch',
+        minHeight: compact ? 60 : 68,
+        justifyContent: 'flex-end',
+        paddingHorizontal: 14,
+        paddingTop: compact ? 8 : 10,
+        paddingBottom: compact ? 8 : 10,
+      }}
+    >
+      {shownRecorders.length ? (
+        <RecordingBubble recorders={shownRecorders} members={members} colors={colors} />
+      ) : (
+        <TypingBubble typers={shownTypers} colors={colors} />
+      )}
+    </View>
   );
 }
 
@@ -2178,7 +2222,7 @@ export default function RoomChatScreen() {
         ref={listRef}
         data={displayItems}
         keyExtractor={item => item.kind === 'stack' ? item.key : item.message.id}
-        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 18 }}
+        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 12 }}
         onScrollToIndexFailed={info => { listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: true }); }}
         ListHeaderComponent={hasMore && !roomSearch ? (
           <Pressable accessibilityLabel="Load older messages" onPress={() => void act(async () => {
@@ -2191,9 +2235,6 @@ export default function RoomChatScreen() {
             <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>View older messages</Text>
           </Pressable>
         ) : null}
-        ListFooterComponent={Object.keys(voiceRecorders[activeRoom.id] ?? {}).length
-          ? <RecordingBubble recorders={Object.values(voiceRecorders[activeRoom.id] ?? {})} members={activeRoom.members} colors={colors} />
-          : <TypingBubble typers={Object.values(typersByRoom[activeRoom.id] ?? {})} colors={colors} />}
         renderItem={({ item }) => {
           if (item.kind === 'stack') {
             const group = item.messages;
@@ -2407,6 +2448,12 @@ export default function RoomChatScreen() {
           </View>
         </View>
       )}
+      <ChatPresenceLane
+        recorders={Object.values(voiceRecorders[activeRoom.id] ?? {})}
+        typers={Object.values(typersByRoom[activeRoom.id] ?? {})}
+        members={activeRoom.members}
+        colors={colors}
+      />
       {voicePreview ? (
         <View style={{ marginBottom: composerBottom }}>
           <VoicePreviewBar
