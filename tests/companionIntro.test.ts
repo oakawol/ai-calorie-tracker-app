@@ -52,11 +52,11 @@ describe('companion intro scenes', () => {
     expect(pickCompanionIntroScene(null, () => -2)).toBe('sleepWake');
   });
 
-  it('plays for about two seconds and stays brief with reduced motion', () => {
-    expect(COMPANION_INTRO_MS).toBe(2200);
+  it('plays for five seconds with or without reduced motion', () => {
+    expect(COMPANION_INTRO_MS).toBe(5000);
     expect(companionIntroDurationMs(false)).toBe(COMPANION_INTRO_MS);
     expect(companionIntroDurationMs(true)).toBe(COMPANION_INTRO_REDUCED_MS);
-    expect(COMPANION_INTRO_REDUCED_MS).toBeLessThan(COMPANION_INTRO_MS);
+    expect(COMPANION_INTRO_REDUCED_MS).toBe(5000);
   });
 
   it('replays only after a long foreground gap', () => {

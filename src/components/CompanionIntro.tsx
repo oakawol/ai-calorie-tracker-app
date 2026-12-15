@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   AccessibilityInfo,
@@ -7,6 +7,7 @@ import {
   Easing,
   Pressable,
   Text,
+  useWindowDimensions,
   View,
   type ViewStyle,
 } from 'react-native';
@@ -23,10 +24,6 @@ import {
   shouldReplayCompanionIntro,
   type CompanionIntroScene,
 } from '../../shared/companionIntro';
-import {
-  COMPANION_LANE_BOTTOM_PX,
-  isCompanionEligibleRoute,
-} from '../../shared/companionVisibility';
 
 const LAST_SCENE_KEY = 'reshape.companion.intro.lastScene.v1';
 const CAPTIONS: Record<CompanionIntroScene, string> = {
@@ -42,6 +39,31 @@ const CAPTIONS: Record<CompanionIntroScene, string> = {
   fishing: 'Gone fishing',
   cooking: 'Cooking something cozy',
 };
+
+type CompanionIntroGate = {
+  splashDone: boolean;
+  markSplashDone: () => void;
+};
+
+const CompanionIntroGateContext = createContext<CompanionIntroGate>({
+  splashDone: false,
+  markSplashDone: () => undefined,
+});
+
+export function CompanionIntroProvider({ children }: { children: React.ReactNode }) {
+  const [splashDone, setSplashDone] = useState(false);
+  const markSplashDone = useCallback(() => setSplashDone(true), []);
+  const value = useMemo(() => ({ splashDone, markSplashDone }), [markSplashDone, splashDone]);
+  return (
+    <CompanionIntroGateContext.Provider value={value}>
+      {children}
+    </CompanionIntroGateContext.Provider>
+  );
+}
+
+export function useCompanionIntroGate() {
+  return useContext(CompanionIntroGateContext);
+}
 
 type Anim = Animated.Value;
 type Spin = Animated.AnimatedInterpolation<string>;
@@ -553,21 +575,24 @@ function SceneProps({ scene, phase, osc }: { scene: CompanionIntroScene; phase: 
   );
 }
 
-// Left side scene on app open. It plays once for about two seconds and then
+// Home scene below the greeting. It plays once for five seconds and then
 // leaves fully. A long foreground return may play a fresh scene. Plain
-// navigation never starts it. Only the small card takes touches.
-export function CompanionIntro({ splashDone }: { splashDone: boolean }) {
+// navigation never starts it. Only the strip itself takes touches.
+export function CompanionIntro() {
+  const { splashDone } = useCompanionIntroGate();
   const pathname = usePathname();
   const n = useNutrition();
   const { colors } = useAppTheme();
+  const { width: windowWidth } = useWindowDimensions();
   const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
   const firstName = firstNameFrom(n.profile.displayName);
-  const eligible = isCompanionEligibleRoute(pathname);
+  const eligible = pathname === '/';
 
   const [scene, setScene] = useState<CompanionIntroScene | null>(null);
   const [reducedMotion, setReducedMotion] = useState(false);
   const phase = useRef(new Animated.Value(0)).current;
   const osc = useRef(new Animated.Value(0)).current;
+  const shell = useRef(new Animated.Value(0)).current;
   const showingRef = useRef(false);
   const initialPendingRef = useRef(true);
   const backgroundedAtRef = useRef<number | null>(null);
@@ -597,11 +622,19 @@ export function CompanionIntro({ splashDone }: { splashDone: boolean }) {
   const hide = useCallback(() => {
     if (hideTimer.current) clearTimeout(hideTimer.current);
     hideTimer.current = null;
+    if (!showingRef.current) return;
     showingRef.current = false;
-    phase.stopAnimation();
-    osc.stopAnimation();
-    setScene(null);
-  }, [osc, phase]);
+    Animated.timing(shell, {
+      toValue: 0,
+      duration: reducedMotionRef.current ? 180 : 450,
+      easing: Easing.inOut(Easing.cubic),
+      useNativeDriver: false,
+    }).start(() => {
+      phase.stopAnimation();
+      osc.stopAnimation();
+      setScene(null);
+    });
+  }, [osc, phase, shell]);
 
   const show = useCallback(() => {
     if (showingRef.current) return;
@@ -646,34 +679,41 @@ export function CompanionIntro({ splashDone }: { splashDone: boolean }) {
 
   useEffect(() => {
     if (!scene) return;
+    shell.setValue(0);
+    Animated.timing(shell, {
+      toValue: 1,
+      duration: reducedMotion ? 180 : 450,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+    const visibleMs = companionIntroDurationMs(reducedMotion);
+    const exitMs = reducedMotion ? 180 : 450;
+    hideTimer.current = setTimeout(hide, Math.max(0, visibleMs - exitMs));
     if (reducedMotion) {
       phase.setValue(0.55);
       osc.setValue(0.5);
-    } else {
-      phase.setValue(0);
-      osc.setValue(0);
-      Animated.timing(phase, {
-        toValue: 1,
-        duration: companionIntroDurationMs(false),
-        easing: Easing.linear,
-        useNativeDriver: true,
-      }).start();
-      const loop = Animated.loop(Animated.sequence([
-        Animated.timing(osc, { toValue: 1, duration: 430, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-        Animated.timing(osc, { toValue: 0, duration: 430, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-      ]));
-      loop.start();
-      hideTimer.current = setTimeout(hide, companionIntroDurationMs(false));
       return () => {
-        loop.stop();
         if (hideTimer.current) clearTimeout(hideTimer.current);
       };
     }
-    hideTimer.current = setTimeout(hide, companionIntroDurationMs(true));
+    phase.setValue(0);
+    osc.setValue(0);
+    Animated.timing(phase, {
+      toValue: 1,
+      duration: visibleMs,
+      easing: Easing.linear,
+      useNativeDriver: true,
+    }).start();
+    const loop = Animated.loop(Animated.sequence([
+      Animated.timing(osc, { toValue: 1, duration: 430, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      Animated.timing(osc, { toValue: 0, duration: 430, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+    ]));
+    loop.start();
     return () => {
+      loop.stop();
       if (hideTimer.current) clearTimeout(hideTimer.current);
     };
-  }, [hide, osc, phase, reducedMotion, scene]);
+  }, [hide, osc, phase, reducedMotion, scene, shell]);
 
   useEffect(() => () => {
     if (hideTimer.current) clearTimeout(hideTimer.current);
@@ -690,97 +730,112 @@ export function CompanionIntro({ splashDone }: { splashDone: boolean }) {
     : scene === 'sleepStay'
       ? osc.interpolate({ inputRange: [0, 0.5, 1], outputRange: ['-7deg', '-5.5deg', '-7deg'] })
       : '0deg';
-  const cardOpacity = reducedMotion
-    ? 1
-    : phase.interpolate({ inputRange: [0, 0.1, 0.82, 1], outputRange: [0, 1, 1, 0] });
-  const cardShift = reducedMotion
-    ? 0
-    : phase.interpolate({ inputRange: [0, 0.12, 0.82, 1], outputRange: [-26, 0, 0, -30] });
+  const stripHeight = shell.interpolate({ inputRange: [0, 1], outputRange: [0, 188] });
+  const stripMargin = shell.interpolate({ inputRange: [0, 1], outputRange: [-12, 0] });
+  const cardShift = shell.interpolate({ inputRange: [0, 1], outputRange: [-10, 0] });
 
   return (
-    <View
+    <Animated.View
       pointerEvents="box-none"
       style={{
-        position: 'absolute', left: 0, right: 0, top: 0, bottom: 0,
-        zIndex: 60, elevation: 60,
+        height: stripHeight,
+        marginTop: stripMargin,
+        marginBottom: stripMargin,
+        opacity: shell,
+        overflow: 'hidden',
+        transform: [{ translateY: cardShift }],
       }}
     >
-      <Animated.View
-        pointerEvents="box-none"
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${caption}. Tap to skip`}
+        onPress={hide}
         style={{
-          position: 'absolute',
-          left: 8,
-          bottom: COMPANION_LANE_BOTTOM_PX,
-          opacity: cardOpacity,
-          transform: [{ translateX: cardShift }],
+          height: 188,
+          width: '100%',
+          borderRadius: 24,
+          backgroundColor: colors.card,
+          borderWidth: 2,
+          borderColor: '#8A5A2B',
+          padding: 8,
+          flexDirection: 'row',
+          alignItems: 'stretch',
+          gap: 8,
+          shadowColor: '#000',
+          shadowOffset: { width: 0, height: 6 },
+          shadowOpacity: 0.22,
+          shadowRadius: 10,
+          elevation: 7,
         }}
       >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${caption}. Tap to skip`}
-          onPress={hide}
-          style={{
-            width: 226,
-            borderRadius: 24,
-            backgroundColor: colors.card,
-            borderWidth: 2,
-            borderColor: '#8A5A2B',
-            padding: 8,
-            shadowColor: '#000',
-            shadowOffset: { width: 0, height: 6 },
-            shadowOpacity: 0.3,
-            shadowRadius: 10,
-            elevation: 9,
-          }}
-        >
+        <View style={{
+          flex: 1,
+          minWidth: 0,
+          borderRadius: 17,
+          backgroundColor: '#FFF3D6',
+          overflow: 'hidden',
+        }}>
           <View style={{
-            height: 162,
-            borderRadius: 17,
-            backgroundColor: '#FFF3D6',
-            overflow: 'hidden',
+            position: 'absolute',
+            left: 0,
+            bottom: 0,
+            width: 220,
+            height: 172,
+            transformOrigin: '0% 100%',
+            transform: [{ scale: Math.max(0.78, Math.min(1, (windowWidth - 142) / 220)) }],
           }}>
-            <View style={{
-              position: 'absolute', left: 18, top: 16, width: 104, height: 104,
-              borderRadius: 999, backgroundColor: 'rgba(245,184,65,0.22)',
-            }} />
-            <View style={{
-              position: 'absolute', left: 10, right: 10, bottom: 12, height: 22,
-              borderRadius: 999, backgroundColor: 'rgba(138,90,43,0.18)',
-            }} />
-            <Animated.View
-              pointerEvents="none"
-              style={{
-                position: 'absolute', left: 12, bottom: 24, width: 120, height: 120,
-                transformOrigin: '50% 100%',
-                transform: [{ rotate: spriteTilt }],
-              }}
-            >
-              <PixelAvatar
-                spriteId={spriteId}
-                seed={firstName || 'reshape buddy'}
-                size={120}
-                pose={scene === 'laptop' ? 'sitting' : 'standing'}
-                breathing={false}
-                bare
-                interactive={false}
-              />
-            </Animated.View>
-            <SceneProps scene={scene} phase={phase} osc={osc} />
-            {sleeping ? null : <Sparkle osc={osc} style={{ left: 16, top: 18 }} />}
+          <View style={{
+            position: 'absolute', left: 18, top: 16, width: 104, height: 104,
+            borderRadius: 999, backgroundColor: 'rgba(245,184,65,0.22)',
+          }} />
+          <View style={{
+            position: 'absolute', left: 10, right: 10, bottom: 12, height: 22,
+            borderRadius: 999, backgroundColor: 'rgba(138,90,43,0.18)',
+          }} />
+          <Animated.View
+            pointerEvents="none"
+            style={{
+              position: 'absolute', left: 12, bottom: 24, width: 120, height: 120,
+              transformOrigin: '50% 100%',
+              transform: [{ rotate: spriteTilt }],
+            }}
+          >
+            <PixelAvatar
+              spriteId={spriteId}
+              seed={firstName || 'reshape buddy'}
+              size={120}
+              pose={scene === 'laptop' ? 'sitting' : 'standing'}
+              breathing={false}
+              bare
+              interactive={false}
+            />
+          </Animated.View>
+          <SceneProps scene={scene} phase={phase} osc={osc} />
+          {sleeping ? null : <Sparkle osc={osc} style={{ left: 16, top: 18 }} />}
           </View>
+        </View>
+        <View style={{
+          width: windowWidth < 360 ? 68 : 86,
+          borderRadius: 17,
+          backgroundColor: 'rgba(255,243,214,0.14)',
+          borderWidth: 1,
+          borderColor: 'rgba(138,90,43,0.35)',
+          alignItems: 'center',
+          justifyContent: 'center',
+          paddingHorizontal: 8,
+          gap: 8,
+        }}>
           <Text style={{
             color: colors.text,
-            fontSize: 13,
+            fontSize: 14,
             lineHeight: 18,
             fontWeight: '900',
             textAlign: 'center',
-            paddingTop: 7,
-            paddingBottom: 3,
           }}>
             {caption}
           </Text>
-        </Pressable>
-      </Animated.View>
-    </View>
+        </View>
+      </Pressable>
+    </Animated.View>
   );
 }

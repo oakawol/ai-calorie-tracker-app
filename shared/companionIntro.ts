@@ -15,8 +15,8 @@ export const COMPANION_INTRO_SCENES = [
 
 export type CompanionIntroScene = (typeof COMPANION_INTRO_SCENES)[number];
 
-export const COMPANION_INTRO_MS = 2200;
-export const COMPANION_INTRO_REDUCED_MS = 900;
+export const COMPANION_INTRO_MS = 5000;
+export const COMPANION_INTRO_REDUCED_MS = 5000;
 export const COMPANION_FOREGROUND_GAP_MS = 5 * 60 * 1000;
 
 export function isCompanionIntroScene(value: string | null | undefined): value is CompanionIntroScene {

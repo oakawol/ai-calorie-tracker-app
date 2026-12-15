@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -8,7 +8,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NutritionProvider } from '../src/store';
 import { ThemeProvider, useAppTheme } from '../src/theme/ThemeContext';
 import { GlobalCompanion } from '../src/components/GlobalCompanion';
-import { CompanionIntro } from '../src/components/CompanionIntro';
+import { CompanionIntroProvider, useCompanionIntroGate } from '../src/components/CompanionIntro';
 import ThemeLogo from '../client/ThemeLogo';
 import ReminderPrompt from '../client/ReminderPrompt';
 import UpdatePill from '../client/UpdatePill';
@@ -162,10 +162,9 @@ function SplashOverlay({ onFinished }: { onFinished: () => void }) {
   );
 }
 
-function RootNavigator() {
+function RootNavigatorInner() {
   const { isDark, colors } = useAppTheme();
-  const [splashDone, setSplashDone] = useState(false);
-  const finishSplash = useCallback(() => setSplashDone(true), []);
+  const { markSplashDone } = useCompanionIntroGate();
   return (
     <>
       <StatusBar style={isDark ? 'light' : 'dark'} />
@@ -175,9 +174,16 @@ function RootNavigator() {
       <ChatNotificationBridge />
       <WidgetSync />
       <UpdatePill />
-      <SplashOverlay onFinished={finishSplash} />
-      <CompanionIntro splashDone={splashDone} />
+      <SplashOverlay onFinished={markSplashDone} />
     </>
+  );
+}
+
+function RootNavigator() {
+  return (
+    <CompanionIntroProvider>
+      <RootNavigatorInner />
+    </CompanionIntroProvider>
   );
 }
 

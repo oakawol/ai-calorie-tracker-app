@@ -19,6 +19,7 @@ import StepsDetailModal from '../StepsDetailModal';
 import ThemeLogo from '../ThemeLogo';
 import WeeklyCoachCard from '../WeeklyCoachCard';
 import CalorieRing from '../../src/components/CalorieRing';
+import { CompanionIntro } from '../../src/components/CompanionIntro';
 import { getHealthStatus, readHealthSummary, type HealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { useNutrition } from '../../src/store';
 import { hapticGoalCelebration, hapticTabSelect } from '../../src/utils/haptics';
@@ -104,12 +105,12 @@ function StepsPremiumCard({ steps, goal, burnKcal, distanceKm, spriteId, onPress
 
       <View style={{ flexDirection: 'row', gap: 8 }}>
         {([
-          ['Burn', burnKcal === null ? '—' : Math.round(burnKcal).toLocaleString() + ' kcal'],
-          ['Distance', distanceKm === null ? '—' : distanceKm.toFixed(1) + ' km'],
-          ['Bache', steps === null ? '—' : Math.max(0, goal - steps).toLocaleString() + ' steps'],
-        ] as [string, string][]).map(([label, value]) => <View key={label} style={{ flex: 1, minWidth: 0, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: 'rgba(255,248,230,0.72)', borderWidth: 1, borderColor: 'rgba(138,90,43,0.38)' }}>
-          <Text style={{ color: '#8A6A45', fontSize: 9.5, fontWeight: '900', letterSpacing: 0.8 }}>{label.toUpperCase()}</Text>
-          <Text numberOfLines={1} style={{ color: '#2E1D10', fontSize: 13.5, fontWeight: '900', marginTop: 2 }}>{value}</Text>
+          ['Burn', burnKcal === null ? '—' : Math.round(burnKcal).toLocaleString() + ' kcal', 0.88],
+          ['Distance', distanceKm === null ? '—' : distanceKm.toFixed(1) + ' km', 0.98],
+          ['Bache', steps === null ? '—' : Math.max(0, goal - steps).toLocaleString() + ' steps', 1.3],
+        ] as [string, string, number][]).map(([label, value, flex]) => <View key={label} style={{ flex, minWidth: 0, borderRadius: 14, paddingHorizontal: 8, paddingVertical: 8, backgroundColor: 'rgba(255,248,230,0.72)', borderWidth: 1, borderColor: 'rgba(138,90,43,0.38)' }}>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: '#8A6A45', fontSize: 9.5, fontWeight: '900', letterSpacing: 0.8 }}>{label.toUpperCase()}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ color: '#2E1D10', fontSize: 13.5, fontWeight: '900', marginTop: 2 }}>{value}</Text>
         </View>)}
       </View>
       {steps === null && <Text style={{ color: '#6B4423', fontSize: 12, fontWeight: '700' }}>{HEALTH_PROVIDER_NAME} connect karo. Detail ke liye tap karo.</Text>}
@@ -195,6 +196,7 @@ export default function TodayScreen() {
         <Text numberOfLines={2} style={{ color: C.text, fontSize: 23, lineHeight: 28, fontWeight: '900', letterSpacing: -0.5 }}>{greeting}</Text>
         {!!cuteNightLine && <Text numberOfLines={2} style={[s.sub, { fontSize: 12.5, lineHeight: 17 }]}>{cuteNightLine}</Text>}
       </View>
+      <CompanionIntro />
       <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={health?.activeCalories ?? burn?.steps ?? null}
         distanceKm={steps === null ? null : stepsDistanceKm(steps, n.profile.height)} spriteId={avatarId} onPress={() => setStepsOpen(true)} />
       <Card style={{ alignItems: 'center', gap: 10 }}>
