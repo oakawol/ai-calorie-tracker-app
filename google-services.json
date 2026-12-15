@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "970171759808",
+    "project_id": "oakawol-calorie-tracker",
+    "storage_bucket": "oakawol-calorie-tracker.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:970171759808:android:b6628bbe1992df1dd50125",
+        "android_client_info": {
+          "package_name": "app.reshape.nutrition"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDRbL4WKoTVO8VkKBdY7Fow2m3VHPuzH2o"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

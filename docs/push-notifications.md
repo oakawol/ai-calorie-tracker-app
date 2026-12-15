@@ -12,12 +12,21 @@ installed over the old app. Do not delete the old app.
 
 ## Current blocker
 
-No Expo account, Firebase account, Google Cloud account or Apple credential
-was authenticated in the build environment when this was checked. No
-`google-services.json`, FCM service account, APNs key or push provisioning
-profile was present. The code is ready, but real delivery cannot be claimed
-until the one time account steps below are completed and a killed app test
-passes on real phones.
+The Firebase project `oakawol-calorie-tracker` is ready on the free Spark
+plan. Its Android app uses package name `app.reshape.nutrition`. Cloud
+Messaging API V1 is enabled. The public `google-services.json` file is now
+in the repo root and `app.config.js` uses it automatically.
+
+The FCM service account private key is still missing. It must arrive through
+a one time secure upload page. Never paste it in chat and never commit it.
+The upload page must use a hashed one time token with a short expiry and an
+attempt limit. It must validate the JSON and project id before saving the
+file outside git with owner only permissions. It must then set
+`FCM_SERVICE_ACCOUNT_FILE` and restart the API service. A public upload
+endpoint without that protection must not be used.
+
+Real Android delivery still needs that private key plus a fresh APK and a
+killed app test on a real phone.
 
 ## Android setup. Free
 

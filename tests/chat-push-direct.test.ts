@@ -17,4 +17,12 @@ describe('direct closed app chat push', () => {
     expect(config).toContain("'aps-environment'");
     expect(config).toContain("'remote-notification'");
   });
+
+  it('uses the Firebase Android app for this package', () => {
+    const firebase = JSON.parse(readFileSync('google-services.json', 'utf8'));
+    expect(firebase.project_info.project_id).toBe('oakawol-calorie-tracker');
+    expect(firebase.client).toHaveLength(1);
+    expect(firebase.client[0].client_info.android_client_info.package_name).toBe('app.reshape.nutrition');
+    expect(firebase.client[0].client_info.mobilesdk_app_id).toBe('1:970171759808:android:b6628bbe1992df1dd50125');
+  });
 });
