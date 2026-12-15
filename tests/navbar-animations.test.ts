@@ -1,47 +1,51 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { NAVBAR_ANIMATIONS, chatContainerMotion, headerNavbarMotion, navbarShardMotion, nextNavbarAnimation } from '../shared/navbarAnimations';
-describe('chat transition animations', () => {
-  it('has fifty unique variants and every one is reachable', () => {
-    expect(NAVBAR_ANIMATIONS).toHaveLength(50);
-    expect(new Set(NAVBAR_ANIMATIONS).size).toBe(50);
-    const reached = new Set<string>();
-    for (let i = 0; i < 49; i += 1) reached.add(nextNavbarAnimation('shatter', () => (i + 0.5) / 49));
-    expect(reached.size).toBe(49);
-    expect(nextNavbarAnimation(null, () => 0)).toBe('shatter');
+import { CHAT_CHROME_ANIMATION, chatContainerMotion, navbarShardMotion } from '../shared/navbarAnimations';
+
+describe('original chat chrome animation', () => {
+  it('uses one fixed three second animation', () => {
+    expect(CHAT_CHROME_ANIMATION).toEqual({
+      durationMs: 3000,
+      reducedDurationMs: 220,
+      headerTranslateY: -72,
+      navbarTranslateY: 120,
+      navbarScale: 0.94,
+      shardCount: 30,
+    });
+    expect(navbarShardMotion(0)).toEqual(navbarShardMotion(0));
+    expect(navbarShardMotion(7).dy).toBeGreaterThan(0);
   });
-  it('never repeats immediately', () => {
-    for (const item of NAVBAR_ANIMATIONS) {
-      for (const value of [0, 0.25, 0.5, 0.75, 0.999]) expect(nextNavbarAnimation(item, () => value)).not.toBe(item);
-    }
-  });
-  it('keeps the chat container completely still for every variant', () => {
-    for (const item of NAVBAR_ANIMATIONS) {
-      expect(chatContainerMotion(item)).toEqual({
-        transform: 'none', translateX: 0, translateY: 0, scale: 1,
-        rotate: 0, rotateX: 0, rotateY: 0, skewX: 0, opacity: 1,
-      });
-    }
+
+  it('keeps the whole chat completely still', () => {
+    expect(chatContainerMotion()).toEqual({
+      transform: 'none', translateX: 0, translateY: 0, scale: 1, rotate: 0, opacity: 1,
+    });
     const source = readFileSync('client/ChatTransition.tsx', 'utf8');
     expect(source).not.toContain('Animated.View');
     expect(source).not.toContain('transform');
-    expect(source).not.toContain('navbarShardMotion');
+    expect(source).toContain('CHAT_CHROME_ANIMATION.durationMs');
   });
-  it('gives every variant distinct header and navbar motion', () => {
-    const headers = NAVBAR_ANIMATIONS.map(item => JSON.stringify(headerNavbarMotion(item).header));
-    const navbars = NAVBAR_ANIMATIONS.map(item => JSON.stringify(headerNavbarMotion(item).navbar));
-    const pairs = NAVBAR_ANIMATIONS.map(item => JSON.stringify(headerNavbarMotion(item)));
-    const shards = NAVBAR_ANIMATIONS.map(item => JSON.stringify([0, 7, 15, 37].map(i => navbarShardMotion(item, i))));
-    expect(new Set(headers).size).toBe(50);
-    expect(new Set(navbars).size).toBe(50);
-    expect(new Set(pairs).size).toBe(50);
-    expect(new Set(shards).size).toBe(50);
+
+  it('has no random or saved animation choice', () => {
+    const immersive = readFileSync('shared/chatImmersive.ts', 'utf8');
+    const layout = readFileSync('app/(tabs)/_layout.tsx', 'utf8');
+    const motion = readFileSync('shared/navbarAnimations.ts', 'utf8');
+    for (const source of [immersive, layout, motion]) {
+      expect(source).not.toContain('NAVBAR_ANIMATIONS');
+      expect(source).not.toContain('nextNavbarAnimation');
+      expect(source).not.toContain('lastAnimation');
+      expect(source).not.toContain('Math.random');
+    }
+    expect(immersive).not.toContain('AsyncStorage');
   });
-  it('reserves header space so chat layout cannot move', () => {
-    const source = readFileSync('app/(tabs)/_layout.tsx', 'utf8');
-    expect(source).toContain("height: desktop ? 72 : 58");
-    expect(source).not.toContain('outputRange: [58, 18, 0]');
-    expect(source).toContain('chromeMotion.header');
-    expect(source).toContain('chromeMotion.navbar');
+
+  it('moves only the header upward and breaks only the navbar downward', () => {
+    const layout = readFileSync('app/(tabs)/_layout.tsx', 'utf8');
+    expect(layout).toContain('height: desktop ? 72 : 58');
+    expect(layout).toContain('CHAT_CHROME_ANIMATION.headerTranslateY');
+    expect(layout).toContain('CHAT_CHROME_ANIMATION.navbarTranslateY');
+    expect(layout).toContain('navbarShardMotion(i)');
+    expect(layout).not.toContain('navbarShardMotion(navbarAnimation');
+    expect(layout).not.toContain('chromeMotion');
   });
 });

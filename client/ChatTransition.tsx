@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { AccessibilityInfo, View } from 'react-native';
+import { CHAT_CHROME_ANIMATION } from '../shared/navbarAnimations';
 
 // The chat itself is deliberately not animated. Only the app header and
 // bottom navbar in the tab layout move. This wrapper only waits for that
@@ -16,8 +17,8 @@ export default function ChatTransition({ leaving, onExited, children }: { leavin
       onExited?.();
     };
     AccessibilityInfo.isReduceMotionEnabled()
-      .then(reduced => { if (alive) timer = setTimeout(finish, reduced ? 140 : 1000); })
-      .catch(() => { if (alive) timer = setTimeout(finish, 1000); });
+      .then(reduced => { if (alive) timer = setTimeout(finish, reduced ? CHAT_CHROME_ANIMATION.reducedDurationMs : CHAT_CHROME_ANIMATION.durationMs); })
+      .catch(() => { if (alive) timer = setTimeout(finish, CHAT_CHROME_ANIMATION.durationMs); });
     return () => { alive = false; if (timer) clearTimeout(timer); };
   }, [leaving, onExited]);
   return <View style={{ flex: 1 }}>{children}</View>;
