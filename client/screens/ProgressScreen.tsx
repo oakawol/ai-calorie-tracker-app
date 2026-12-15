@@ -34,8 +34,6 @@ export default function ProgressScreen() {
   const [chest, setChest] = useState('');
   const [arm, setArm] = useState('');
   const [thigh, setThigh] = useState('');
-  const [biomarkerName, setBiomarkerName] = useState('');
-  const [biomarkerValue, setBiomarkerValue] = useState('');
   const [steps, setSteps] = useState<number | null>(null);
   const [stepsNote, setStepsNote] = useState(`Checking ${HEALTH_PROVIDER_NAME} for today steps.`);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -210,26 +208,6 @@ export default function ProgressScreen() {
             if (entry.bodyFatPct !== undefined) void n.updateProfile({ bodyFatPct: entry.bodyFatPct }).catch(() => undefined);
             setBodyFat(''); setWaist(''); setChest(''); setArm(''); setThigh(''); setError('');
           }).catch((saveError) => setError(saveError instanceof Error ? saveError.message : 'Could not save body log.'));
-        }} />
-      </Card>
-
-      <Card>
-        <Text style={s.label}>Biomarkers</Text>
-        {n.biomarkers.length === 0 && <Text style={s.sub}>No biomarkers yet. Add lab values like HbA1c or vitamin D with the value from your report. We store only what you type.</Text>}
-        {[...n.biomarkers].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8).map((item) => (
-          <View key={item.id} style={[s.row, { flexWrap: 'wrap', alignItems: 'flex-start' }]}>
-            <Text style={{ flex: 1, minWidth: 110, color: C.text, fontWeight: '700', lineHeight: 20, includeFontPadding: true }}>{item.name}</Text>
-            <Text style={[s.sub, { flexShrink: 1 }]}>{item.value} · {item.date}</Text>
-          </View>
-        ))}
-        <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}>
-          <Field label="Biomarker name" value={biomarkerName} onChange={setBiomarkerName} />
-          <Field label="Value with unit" value={biomarkerValue} onChange={setBiomarkerValue} />
-        </View>
-        <Button title="Add biomarker" secondary onPress={() => {
-          if (!biomarkerName.trim() || !biomarkerValue.trim()) { setError('Add a biomarker name and value.'); return; }
-          void n.addBiomarker({ date: today, name: biomarkerName.trim(), value: biomarkerValue.trim() })
-            .then(() => { setBiomarkerName(''); setBiomarkerValue(''); setError(''); }).catch((saveError) => setError(saveError instanceof Error ? saveError.message : 'Could not save biomarker.'));
         }} />
       </Card>
 
