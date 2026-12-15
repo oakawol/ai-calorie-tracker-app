@@ -17,6 +17,6 @@ describe('Settings integrations layout', () => {
     const ui = readFileSync('client/ui.tsx', 'utf8');
     expect(settings).toContain('<Page safeArea>');
     expect(ui).toContain('paddingTop: safeArea ? insets.top : 0');
-    expect(ui).toContain('Math.max(184, insets.bottom + 160)');
+    expect(ui).toContain('Math.max(220, insets.bottom + 196)');
   });
 });

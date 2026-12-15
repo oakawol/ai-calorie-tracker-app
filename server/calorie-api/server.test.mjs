@@ -505,6 +505,12 @@ test('chat rooms create join message media react and member only access', async 
   assert.equal((await fetch(`${base}/rooms/${room.id}/messages/${image.message.id}/media`, { headers: h3 })).status, 404);
   const voice = await (await fetch(`${base}/rooms/${room.id}/messages`, { method: 'POST', headers: h1, body: JSON.stringify({ kind: 'voice', mimeType: 'audio/m4a', dataBase64: Buffer.alloc(400, 5).toString('base64'), durationMs: 4200 }) })).json();
   assert.equal(voice.message.durationMs, 4200);
+  const stepsSnapshot = { steps: 8432, goal: 8000, distanceKm: 6.23, burnKcal: 401, date: '2026-12-16', capturedAt: Date.now(), source: 'Apple Health' };
+  const steps = await (await fetch(`${base}/rooms/${room.id}/messages`, { method: 'POST', headers: h1, body: JSON.stringify({ kind: 'steps', steps: stepsSnapshot, text: 'fake text' }) })).json();
+  assert.equal(steps.message.kind, 'steps');
+  assert.deepEqual(steps.message.steps, stepsSnapshot);
+  assert.equal(steps.message.text, 'My steps today: 8,432 of 8,000 steps');
+  assert.equal((await fetch(`${base}/rooms/${room.id}/messages`, { method: 'POST', headers: h1, body: JSON.stringify({ kind: 'steps', steps: { ...stepsSnapshot, steps: -1 } }) })).status, 400);
   const reacted = await (await fetch(`${base}/rooms/${room.id}/messages/${text.message.id}/react`, { method: 'POST', headers: h2, body: JSON.stringify({ emoji: '❤️' }) })).json();
   assert.equal(reacted.message.reactions.length, 1);
   const roomsForTwo = await (await fetch(`${base}/rooms`, { headers: h2 })).json();
@@ -518,7 +524,8 @@ test('chat rooms create join message media react and member only access', async 
   const deleted = await (await fetch(`${base}/rooms/${room.id}/messages/${voice.message.id}`, { method: 'DELETE', headers: h1 })).json();
   assert.equal(deleted.message.deleted, true);
   const history = await (await fetch(`${base}/rooms/${room.id}/messages`, { headers: h2 })).json();
-  assert.equal(history.messages.length, 4);
+  assert.equal(history.messages.length, 5);
+  assert.deepEqual(history.messages.find(message => message.kind === 'steps').steps, stepsSnapshot);
 });
 
 test('chat rooms realtime socket delivers message and typing', async t => {

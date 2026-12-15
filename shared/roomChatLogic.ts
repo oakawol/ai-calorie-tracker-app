@@ -1,6 +1,8 @@
 import { cleanFaceLensSpec, type FaceLensSpec } from './faceLenses';
+import { cleanStepsSnapshot, type StepsSnapshot } from './stepsCard';
 
 export type { FaceLensSpec };
+export type { StepsSnapshot };
 
 export type RoomTickState = 'queued' | 'delivered' | 'read';
 
@@ -115,7 +117,7 @@ export function formatFileSize(bytes: number): string {
 export interface QueuedRoomEntry {
   clientId: string;
   roomId: string;
-  kind: 'text' | 'image' | 'voice' | 'document';
+  kind: 'text' | 'image' | 'voice' | 'document' | 'steps';
   text: string;
   replyTo?: string;
   mimeType?: string;
@@ -131,6 +133,7 @@ export interface QueuedRoomEntry {
   filterIntensity?: number;
   lensSpec?: FaceLensSpec;
   lensOverlayUri?: string;
+  steps?: StepsSnapshot;
   createdAt: number;
   attempts: number;
 }
@@ -146,8 +149,9 @@ export function parseQueuedRoomEntries(raw: string | null): QueuedRoomEntry[] {
       if (!item || typeof item !== 'object') continue;
       const entry = item as Partial<QueuedRoomEntry>;
       if (typeof entry.clientId !== 'string' || typeof entry.roomId !== 'string') continue;
-      if (!['text', 'image', 'voice', 'document'].includes(String(entry.kind))) continue;
+      if (!['text', 'image', 'voice', 'document', 'steps'].includes(String(entry.kind))) continue;
       if (seen.has(entry.clientId)) continue;
+      if (entry.kind === 'steps' && !cleanStepsSnapshot(entry.steps)) continue;
       seen.add(entry.clientId);
       entries.push({
         clientId: entry.clientId,
@@ -168,6 +172,7 @@ export function parseQueuedRoomEntries(raw: string | null): QueuedRoomEntry[] {
         filterIntensity: typeof entry.filterIntensity === 'number' ? entry.filterIntensity : undefined,
         lensSpec: cleanFaceLensSpec(entry.lensSpec) ?? undefined,
         lensOverlayUri: typeof entry.lensOverlayUri === 'string' ? entry.lensOverlayUri : undefined,
+        steps: cleanStepsSnapshot(entry.steps) ?? undefined,
         createdAt: typeof entry.createdAt === 'number' ? entry.createdAt : Date.now(),
         attempts: typeof entry.attempts === 'number' ? entry.attempts : 0,
       });

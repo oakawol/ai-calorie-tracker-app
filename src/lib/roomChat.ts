@@ -2,8 +2,10 @@ import { CALORIE_API_URL, oracleSessionToken } from './oracleAuth';
 import type { FaceLensSpec, FaceLensTrack } from '../../shared/faceLenses';
 import { roomImageExtension } from '../../shared/roomImage';
 import { sanitizeRoomMusicState } from '../../shared/roomMusic';
+import type { StepsSnapshot } from '../../shared/stepsCard';
 
 export type { FaceLensSpec, FaceLensTrack };
+export type { StepsSnapshot };
 
 export { ROOM_IMAGE_MAX_BYTES } from '../../shared/roomImage';
 
@@ -55,7 +57,7 @@ export interface RoomMessage {
   userId: string;
   senderName: string;
   senderAvatar?: string;
-  kind: 'text' | 'image' | 'voice' | 'video' | 'document' | 'deleted' | 'system';
+  kind: 'text' | 'image' | 'voice' | 'video' | 'document' | 'steps' | 'deleted' | 'system';
   text: string;
   replyTo: { id: string; senderName: string; kind: string; text: string; deleted: boolean } | null;
   mimeType?: string;
@@ -77,6 +79,7 @@ export interface RoomMessage {
   mentions?: string[];
   linkPreview?: RoomLinkPreview;
   waveform?: number[];
+  steps?: StepsSnapshot;
   queued?: boolean;
   localUri?: string;
 }
@@ -242,7 +245,7 @@ export async function roomMessages(roomId: string, before?: number, search?: str
 
 export async function sendRoomMessage(
   roomId: string,
-  payload: { kind: 'text' | 'image' | 'voice'; text?: string; replyTo?: string; mimeType?: string; dataBase64?: string; durationMs?: number; filter?: RoomMediaFilter; filterIntensity?: number; lensSpec?: FaceLensSpec; lensOverlayBase64?: string; clientMessageId?: string; waveform?: number[]; width?: number; height?: number; original?: boolean },
+  payload: { kind: 'text' | 'image' | 'voice' | 'steps'; steps?: StepsSnapshot; text?: string; replyTo?: string; mimeType?: string; dataBase64?: string; durationMs?: number; filter?: RoomMediaFilter; filterIntensity?: number; lensSpec?: FaceLensSpec; lensOverlayBase64?: string; clientMessageId?: string; waveform?: number[]; width?: number; height?: number; original?: boolean },
 ): Promise<RoomMessage> {
   const body = await post(`/rooms/${roomId}/messages`, payload);
   return body.message as RoomMessage;

@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
-import { Ban, Camera, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreVertical, Music, Copy, Pause, Play, Share2, Square, Video, Plus, Search, Send, Smile, Trash2, Users, X } from 'lucide-react-native';
+import { Ban, Camera, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreVertical, Music, Copy, Pause, Play, Share2, Square, Video, Plus, Search, Send, Smile, Trash2, Users, X, Footprints } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
@@ -36,6 +36,12 @@ import { profilePhotoAvatarRef } from '../../shared/profilePhoto';
 import { applyTypingEvent, pruneTypers, typingLabel, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
 import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOICE_RECORDING_HEARTBEAT_MS, type VoiceRecordersByRoom } from '../../shared/voiceRecordingPresence';
 import { formatFileSize, isAllowedRoomDocument, isHdRoomImage, meteringToLevel, normalizeWaveform, parseRichTextSegments, roomTickState, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import StepsChatCard from '../StepsChatCard';
+import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
+import { localDate } from '../../shared/dates';
+import { stepsDistanceKm } from '../../shared/insights';
+import { stepsKcal } from '../../shared/nutrition';
+import { stepsSnapshotText } from '../../shared/stepsCard';
 import { loadRoomQueue, newClientMessageId, persistQueuedBase64, persistQueuedFile, queuedFileBase64, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
 
 function isEmojiOnly(text: string): boolean {
@@ -82,6 +88,7 @@ function previewText(message: RoomMessage | null, me: string): string {
   if (message.kind === 'voice') return `${who}🎤 Voice note`;
   if (message.kind === 'video') return `${who}🎬 ${message.text || 'Video'}`;
   if (message.kind === 'document') return `${who}📄 ${message.fileName || 'Document'}`;
+  if (message.kind === 'steps') return `${who}👣 ${message.text || 'Steps today'}`;
   return `${who}${message.text}`;
 }
 function RecordingMicPulse({ color = '#E5484D', size = 14 }: { color?: string; size?: number }) {
@@ -1106,6 +1113,7 @@ export default function RoomChatScreen() {
       original: entry.original,
       clientMessageId: entry.clientId,
       waveform: entry.waveform,
+      steps: entry.steps,
       queued: true,
       localUri: entry.fileUri,
     };
@@ -1128,6 +1136,12 @@ export default function RoomChatScreen() {
           if (entry.kind === 'text') {
             message = await sendRoomMessage(entry.roomId, {
               kind: 'text', text: entry.text, replyTo: entry.replyTo, clientMessageId: entry.clientId,
+            });
+          } else if (entry.kind === 'steps') {
+            if (!entry.steps) throw new Error('Steps could not be read. Please try again.');
+            message = await sendRoomMessage(entry.roomId, {
+              kind: 'steps', text: entry.text, steps: entry.steps,
+              replyTo: entry.replyTo, clientMessageId: entry.clientId,
             });
           } else if (entry.kind === 'document') {
             if (!entry.fileUri) throw new Error('Document file not found.');
@@ -1288,25 +1302,33 @@ export default function RoomChatScreen() {
     setShowEmoji(false);
   });
 
-  const sendImage = async (fromCamera: boolean) => {
+  const sendGalleryMedia = async () => {
     setShowAttach(false);
     if (!activeRoom) return;
     await act(async () => {
-      const permission = fromCamera
-        ? await ImagePicker.requestCameraPermissionsAsync()
-        : await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) throw new Error(fromCamera ? 'Camera permission was not granted.' : 'Photo permission was not granted.');
-      // Quality stays at maximum and iOS keeps the current file form.
-      // That avoids transcoding the original photo before upload.
-      const picked = fromCamera
-        ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1 })
-        : await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: ['images'],
-          quality: 1,
-          preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
-        });
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) throw new Error('Photo permission was not granted.');
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images', 'videos'],
+        quality: 1,
+        preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
+      });
       const asset = picked.canceled ? null : picked.assets[0];
       if (!asset?.uri) return;
+      if (asset.type === 'video') {
+        if ((asset.fileSize ?? 0) > 200 * 1024 * 1024) throw new Error('This video is larger than 200 MB. Please send a smaller video.');
+        if ((asset.duration ?? 0) > 10 * 60 * 1000) throw new Error('This video is longer than 10 minutes.');
+        const mimeType = asset.mimeType && asset.mimeType.startsWith('video/') ? asset.mimeType : 'video/mp4';
+        setUploadLabel('Uploading video');
+        setUploadProgress(0);
+        try {
+          const message = await uploadRoomVideo(activeRoom.id, asset.uri, mimeType, draft.trim(), asset.duration ?? 0, replyTo?.id, setUploadProgress);
+          setMessages(current => [...current, message]);
+          setDraft(''); setReplyTo(null);
+          void refreshRooms().catch(() => undefined);
+        } finally { setUploadProgress(null); }
+        return;
+      }
       if ((asset.fileSize ?? 0) > ROOM_IMAGE_MAX_BYTES) throw new Error('This photo is larger than 25 MB. Please send a smaller photo.');
       const mimeType = roomImageMimeType(asset.mimeType, asset.uri);
       if (!mimeType) throw new Error('This photo format is not supported. Please send a JPEG, PNG, WebP, GIF, HEIC or AVIF photo.');
@@ -1322,30 +1344,34 @@ export default function RoomChatScreen() {
     });
   };
 
-  const sendVideo = async (fromCamera: boolean) => {
+  const sendCurrentSteps = async () => {
     setShowAttach(false);
     if (!activeRoom) return;
     await act(async () => {
-      const permission = fromCamera
-        ? await ImagePicker.requestCameraPermissionsAsync()
-        : await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) throw new Error(fromCamera ? 'Camera permission was not granted.' : 'Photo permission was not granted.');
-      const picked = fromCamera
-        ? await ImagePicker.launchCameraAsync({ mediaTypes: ['videos'], videoMaxDuration: 600, quality: 0.8 })
-        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['videos'], quality: 0.8 });
-      const asset = picked.canceled ? null : picked.assets[0];
-      if (!asset?.uri) return;
-      if ((asset.fileSize ?? 0) > 200 * 1024 * 1024) throw new Error('This video is larger than 200 MB. Please send a smaller video.');
-      if ((asset.duration ?? 0) > 10 * 60 * 1000) throw new Error('This video is longer than 10 minutes.');
-      const mimeType = asset.mimeType && asset.mimeType.startsWith('video/') ? asset.mimeType : 'video/mp4';
-      setUploadLabel('Uploading video');
-      setUploadProgress(0);
-      try {
-        const message = await uploadRoomVideo(activeRoom.id, asset.uri, mimeType, draft.trim(), asset.duration ?? 0, replyTo?.id, setUploadProgress);
-        setMessages(current => [...current, message]);
-        setDraft(''); setReplyTo(null);
-        void refreshRooms().catch(() => undefined);
-      } finally { setUploadProgress(null); }
+      const owner = n.user?.id;
+      const status = await getHealthStatus(owner);
+      if (!status.enabled) throw new Error(`Connect ${HEALTH_PROVIDER_NAME} first so your real steps can be sent.`);
+      const date = localDate();
+      const summary = await readHealthSummary(date, owner);
+      if (summary.steps === null) throw new Error(`Today steps are not available from ${HEALTH_PROVIDER_NAME} yet.`);
+      const steps = Math.max(0, Math.round(summary.steps));
+      const goal = Math.max(100, Math.round(n.profile.dailyStepsGoal ?? 10000));
+      const snapshot = {
+        steps,
+        goal,
+        distanceKm: stepsDistanceKm(steps, n.profile.height),
+        burnKcal: Math.max(0, Math.round(summary.activeCalories ?? stepsKcal(steps, n.profile.weight))),
+        date,
+        capturedAt: Date.now(),
+        source: HEALTH_PROVIDER_NAME,
+      };
+      await enqueueMessage({
+        clientId: newClientMessageId(), roomId: activeRoom.id, kind: 'steps',
+        text: stepsSnapshotText(snapshot), steps: snapshot, replyTo: replyTo?.id,
+        createdAt: Date.now(), attempts: 0,
+      });
+      setReplyTo(null);
+      void hapticButtonPress();
     });
   };
 
@@ -2032,6 +2058,7 @@ export default function RoomChatScreen() {
             : pinnedMessage.kind === 'voice' ? '🎤 Voice note'
               : pinnedMessage.kind === 'video' ? '🎬 Video'
                 : pinnedMessage.kind === 'document' ? `📄 ${pinnedMessage.fileName || 'Document'}`
+                  : pinnedMessage.kind === 'steps' ? `👣 ${pinnedMessage.text || 'Steps today'}`
                   : pinnedMessage.text
           : 'Pinned message';
         return (
@@ -2158,7 +2185,7 @@ export default function RoomChatScreen() {
                       <View style={{ backgroundColor: dm.surface, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8, maxWidth: 250 }}>
                         <Text numberOfLines={1} style={{ color: dm.muted, fontSize: 11, fontWeight: '800', marginBottom: 1 }}>{message.replyTo.senderName}</Text>
                         <Text numberOfLines={2} style={{ color: dm.muted, fontSize: 13, lineHeight: 18 }}>
-                          {message.replyTo.deleted ? 'Message deleted' : message.replyTo.kind === 'image' ? 'Photo' : message.replyTo.kind === 'voice' ? 'Voice note' : message.replyTo.kind === 'video' ? 'Video' : message.replyTo.kind === 'document' ? 'Document' : message.replyTo.text}
+                          {message.replyTo.deleted ? 'Message deleted' : message.replyTo.kind === 'image' ? 'Photo' : message.replyTo.kind === 'voice' ? 'Voice note' : message.replyTo.kind === 'video' ? 'Video' : message.replyTo.kind === 'document' ? 'Document' : message.replyTo.kind === 'steps' ? message.replyTo.text || 'Steps today' : message.replyTo.text}
                         </Text>
                       </View>
                     </Pressable>
@@ -2167,9 +2194,9 @@ export default function RoomChatScreen() {
                 <Pressable
                   accessibilityLabel={message.deleted ? 'Deleted message' : 'Message options'}
                   onLongPress={message.deleted ? undefined : () => setActionFor(message)}
-                  style={[styles.bubble, { maxWidth: '100%' }, (message.kind === 'image' || message.kind === 'video') ? { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: 'transparent' } : message.kind === 'voice' ? { paddingHorizontal: 10, paddingVertical: 8 } : isEmojiOnly(message.text) && !message.deleted ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' } : null, highlightId === message.id || message.mentions?.includes(me) ? { borderColor: dm.accent, borderWidth: 2 } : null, own
-                    ? { backgroundColor: isEmojiOnly(message.text) && !message.deleted || message.kind === 'image' || message.kind === 'video' ? 'transparent' : dm.own, borderColor: 'transparent', borderWidth: 0 }
-                    : { backgroundColor: isEmojiOnly(message.text) && !message.deleted || message.kind === 'image' || message.kind === 'video' ? 'transparent' : dm.other, borderColor: 'transparent', borderWidth: 0 }]}>
+                  style={[styles.bubble, { maxWidth: '100%' }, (message.kind === 'image' || message.kind === 'video' || message.kind === 'steps') ? { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: 'transparent' } : message.kind === 'voice' ? { paddingHorizontal: 10, paddingVertical: 8 } : isEmojiOnly(message.text) && !message.deleted ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' } : null, highlightId === message.id || message.mentions?.includes(me) ? { borderColor: dm.accent, borderWidth: 2 } : null, own
+                    ? { backgroundColor: isEmojiOnly(message.text) && !message.deleted || message.kind === 'image' || message.kind === 'video' || message.kind === 'steps' ? 'transparent' : dm.own, borderColor: 'transparent', borderWidth: 0 }
+                    : { backgroundColor: isEmojiOnly(message.text) && !message.deleted || message.kind === 'image' || message.kind === 'video' || message.kind === 'steps' ? 'transparent' : dm.other, borderColor: 'transparent', borderWidth: 0 }]}>
                   {!!message.forwarded && !message.deleted && (
                     <Text style={{ color: own ? dm.ownMeta : dm.otherMeta, fontSize: 11, fontStyle: 'italic', fontWeight: '700', marginBottom: 3 }}>↪ Forwarded</Text>
                   )}
@@ -2191,6 +2218,8 @@ export default function RoomChatScreen() {
                     </View>
                   ) : message.kind === 'voice' ? (
                     <VoiceBubble roomId={activeRoom.id} message={message} own={own} colors={colors} localPhotoUri={own ? n.profile.profilePhotoDataUri : undefined} />
+                  ) : message.kind === 'steps' && message.steps ? (
+                    <StepsChatCard snapshot={message.steps} messageId={message.id} senderName={message.senderName} />
                   ) : message.kind === 'document' ? (
                     <View>
                       <DocumentBubble roomId={activeRoom.id} message={message} own={own} colors={colors} onLongPress={() => setActionFor(message)} />
@@ -2231,7 +2260,7 @@ export default function RoomChatScreen() {
         <View style={[styles.replyBar, { backgroundColor: colors.card, borderColor: colors.line }]}>
           <View style={{ flex: 1 }}>
             <Text style={{ color: dm.accent, fontSize: 12, fontWeight: '800' }}>{editing ? 'Edit message' : `Reply to ${replyTo?.senderName}`}</Text>
-            <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12 }}>{editing?.text ?? (replyTo?.kind === 'image' ? '📷 Photo' : replyTo?.kind === 'voice' ? '🎤 Voice note' : replyTo?.kind === 'document' ? `📄 ${replyTo.fileName || 'Document'}` : replyTo?.text)}</Text>
+            <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12 }}>{editing?.text ?? (replyTo?.kind === 'image' ? '📷 Photo' : replyTo?.kind === 'voice' ? '🎤 Voice note' : replyTo?.kind === 'document' ? `📄 ${replyTo.fileName || 'Document'}` : replyTo?.kind === 'steps' ? `👣 ${replyTo.text || 'Steps today'}` : replyTo?.text)}</Text>
           </View>
           <Pressable accessibilityLabel="Cancel reply or edit" onPress={() => { setReplyTo(null); setEditing(null); setDraft(''); }}>
             <X size={18} color={colors.muted} />
@@ -2374,7 +2403,7 @@ export default function RoomChatScreen() {
               <Pressable accessibilityLabel="Record voice note" disabled={busy} onPress={() => void startRecording()} style={[styles.iconButton, styles.composerIcon]}>
                 <Mic size={25} color={dm.icon} strokeWidth={2.1} />
               </Pressable>
-              <Pressable accessibilityLabel="Gallery" onPress={() => void sendImage(false)} style={[styles.iconButton, styles.composerIcon]}>
+              <Pressable accessibilityLabel="Gallery" onPress={() => void sendGalleryMedia()} style={[styles.iconButton, styles.composerIcon]}>
                 <ImageIcon size={25} color={dm.icon} strokeWidth={2.1} />
               </Pressable>
               <Pressable accessibilityLabel="Stickers and emoji" onPress={() => setShowEmoji(current => !current)} style={[styles.iconButton, styles.composerIcon]}>
@@ -2395,21 +2424,33 @@ export default function RoomChatScreen() {
       <SheetModal visible={showAttach} onClose={() => setShowAttach(false)}>
           <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
             <Text style={[styles.sheetTitle, { color: colors.text }]}>Send something</Text>
-            <Text style={{ color: colors.muted, fontSize: 13 }}>To add a caption, write it in the message box first and it will go with the photo.</Text>
-            <Pressable onPress={() => void sendDocument()} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-              <FileText size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Send a document (up to 25 MB)</Text>
+            <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 19 }}>Write a caption in the message box first if you want one with your photo or video.</Text>
+            <Pressable accessibilityLabel="Document" onPress={() => void sendDocument()} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
+              <View style={{ width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.blue }}>
+                <FileText size={22} color="#FFFFFF" />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '800' }}>Document</Text>
+                <Text numberOfLines={2} style={{ color: colors.muted, fontSize: 12.5, lineHeight: 17 }}>PDF and files up to 25 MB</Text>
+              </View>
             </Pressable>
-            <Pressable onPress={() => void sendImage(false)} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-              <ImageIcon size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Photo from gallery (full HD original, up to 25 MB)</Text>
+            <Pressable accessibilityLabel="Photo or video from gallery" onPress={() => void sendGalleryMedia()} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
+              <View style={{ width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.green }}>
+                <ImageIcon size={22} color="#FFFFFF" />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text numberOfLines={2} style={{ color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '800' }}>Photo or video from gallery</Text>
+                <Text numberOfLines={2} style={{ color: colors.muted, fontSize: 12.5, lineHeight: 17 }}>Original photo. Video up to 20 MB as sent.</Text>
+              </View>
             </Pressable>
-            <Pressable onPress={() => { setShowAttach(false); setShowCamera(true); }} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-              <Camera size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Photo or video from camera</Text>
-            </Pressable>
-            <Pressable onPress={() => void sendVideo(false)} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-              <Video size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Video from gallery (up to 20 MB as is, larger videos will be compressed)</Text>
-            </Pressable>
-            <Pressable onPress={() => { setShowAttach(false); setShowCamera(true); }} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-              <Video size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Record a video with the camera</Text>
+            <Pressable accessibilityLabel="Send my current steps" onPress={() => void sendCurrentSteps()} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
+              <View style={{ width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coral }}>
+                <Footprints size={23} color="#FFFFFF" fill="#FFFFFF" />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text numberOfLines={2} style={{ color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '800' }}>Send my current steps</Text>
+                <Text numberOfLines={2} style={{ color: colors.muted, fontSize: 12.5, lineHeight: 17 }}>Animated card with today goal and progress</Text>
+              </View>
             </Pressable>
             <CloseSheetButton onPress={() => setShowAttach(false)} colors={colors} />
           </View>
@@ -2656,7 +2697,7 @@ const styles = StyleSheet.create({
   emojiButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 2, marginHorizontal: 10, marginBottom: 118, borderWidth: 0, borderRadius: 999, paddingHorizontal: 5, paddingVertical: 5 },
   roundButton: { width: 42, height: 42, borderRadius: 21, flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
-  attachRow: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 14, paddingHorizontal: 15, paddingVertical: 14 },
+  attachRow: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 13, minWidth: 0, overflow: 'hidden' },
   memberRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
   headerIcon: { width: 40, height: 40, borderRadius: 20, flexShrink: 0, borderWidth: 0, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   pinnedBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 8, borderBottomWidth: 0 },

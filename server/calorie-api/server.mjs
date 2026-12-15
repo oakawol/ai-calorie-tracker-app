@@ -157,7 +157,7 @@ for (const [column, type] of [
   ['media_name', 'TEXT'], ['media_width', 'INTEGER'], ['media_height', 'INTEGER'],
   ['media_original', 'INTEGER NOT NULL DEFAULT 0'], ['forwarded', 'INTEGER NOT NULL DEFAULT 0'],
   ['client_message_id', 'TEXT'], ['mentions_json', 'TEXT'],
-  ['link_preview_json', 'TEXT'], ['waveform_json', 'TEXT'],
+  ['link_preview_json', 'TEXT'], ['waveform_json', 'TEXT'], ['steps_json', 'TEXT'],
 ]) {
   if (roomMessageColumns.length && !roomMessageColumns.includes(column)) db.exec(`ALTER TABLE room_messages ADD COLUMN ${column} ${type}`);
 }
@@ -1525,6 +1525,31 @@ function messageReactions(messageId) {
   return db.prepare('SELECT user_id, emoji FROM room_reactions WHERE message_id = ?').all(messageId)
     .map(row => ({ userId: row.user_id, emoji: row.emoji }));
 }
+function cleanStepsSnapshot(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const number = field => typeof value[field] === 'number' && Number.isFinite(value[field]) ? value[field] : null;
+  const steps = number('steps');
+  const goal = number('goal');
+  const distanceKm = number('distanceKm');
+  const burnKcal = number('burnKcal');
+  const capturedAt = number('capturedAt');
+  if ([steps, goal, distanceKm, burnKcal, capturedAt].some(item => item === null)) return null;
+  if (steps < 0 || steps > 250000 || goal < 100 || goal > 100000) return null;
+  if (distanceKm < 0 || distanceKm > 500 || burnKcal < 0 || burnKcal > 10000) return null;
+  if (capturedAt < 946684800000 || capturedAt > Date.now() + 86400000) return null;
+  const date = typeof value.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.date) ? value.date : '';
+  if (!date) return null;
+  const source = typeof value.source === 'string' ? value.source.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
+  return {
+    steps: Math.round(steps), goal: Math.round(goal),
+    distanceKm: Math.round(distanceKm * 100) / 100,
+    burnKcal: Math.round(burnKcal), date,
+    capturedAt: Math.round(capturedAt), source: source || 'Health app',
+  };
+}
+function stepsSnapshotText(snapshot) {
+  return `My steps today: ${snapshot.steps.toLocaleString('en-IN')} of ${snapshot.goal.toLocaleString('en-IN')} steps`;
+}
 function serializeRoomMessage(row, members) {
   const others = members.filter(member => member.user_id !== row.user_id);
   const delivered = true;
@@ -1548,6 +1573,7 @@ function serializeRoomMessage(row, members) {
     mentions: parseJsonColumn(row.mentions_json) || [],
     linkPreview: row.deleted ? undefined : parseJsonColumn(row.link_preview_json),
     waveform: parseJsonColumn(row.waveform_json),
+    steps: row.deleted ? undefined : cleanStepsSnapshot(parseJsonColumn(row.steps_json)) || undefined,
   };
 }
 function serializeWallpaper(room) {
@@ -2150,7 +2176,7 @@ async function sendRoomPush(room, message) {
     }
   }
   if (!tokens.length) return;
-  const preview = message.kind === 'image' ? '📷 Photo sent' : message.kind === 'video' ? '🎬 Video sent' : message.kind === 'voice' ? '🎤 Voice note received' : message.kind === 'document' ? `📄 ${message.fileName || 'Document'} sent` : message.text.slice(0, 120);
+  const preview = message.kind === 'image' ? '📷 Photo sent' : message.kind === 'video' ? '🎬 Video sent' : message.kind === 'voice' ? '🎤 Voice note received' : message.kind === 'document' ? `📄 ${message.fileName || 'Document'} sent` : message.kind === 'steps' ? `👣 ${message.text}` : message.text.slice(0, 120);
   const mentioned = new Set(message.mentions || []);
   try {
     const response = await fetch('https://exp.host/--/api/v2/push/send', {
@@ -2872,10 +2898,13 @@ const server = http.createServer(async (req, res) => {
       if (section === 'messages' && !messageId && req.method === 'POST') {
         if (!rateLimit(`room-message:${user.id}`, 120, 60000)) return json(res, 429, { error: 'Too many messages too quickly. Please wait a minute.' });
         const body = await readBody(req, Math.ceil((ROOM_IMAGE_MAX_BYTES + ROOM_LENS_OVERLAY_MAX_BYTES) * 1.4) + 65536);
-        const kind = ['text', 'image', 'voice'].includes(body.kind) ? body.kind : null;
+        const kind = ['text', 'image', 'voice', 'steps'].includes(body.kind) ? body.kind : null;
         if (!kind) return json(res, 400, { error: 'That message type is not valid.' });
         const text = typeof body.text === 'string' ? body.text.replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS) : '';
         if (kind === 'text' && !text) return json(res, 400, { error: 'Write a message first.' });
+        const stepsSnapshot = kind === 'steps' ? cleanStepsSnapshot(body.steps) : null;
+        if (kind === 'steps' && !stepsSnapshot) return json(res, 400, { error: 'Those steps could not be read. Please try again.' });
+        const messageText = kind === 'steps' ? stepsSnapshotText(stepsSnapshot) : text;
         const clientMessageId = cleanClientMessageId(body.clientMessageId);
         if (clientMessageId) {
           const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
@@ -2901,15 +2930,15 @@ const server = http.createServer(async (req, res) => {
           if (!buffer) return json(res, 400, { error: 'The voice note must be under 5 minutes.' });
         }
         const membersNow = roomMembers(roomId);
-        const mentions = roomMentions(text, membersNow, user.id);
+        const mentions = roomMentions(messageText, membersNow, user.id);
         const linkPreview = kind === 'text' && rateLimit(`room-link-preview:${user.id}`, 60, 3600000)
-          ? await fetchLinkPreview(text).catch(() => null)
+          ? await fetchLinkPreview(messageText).catch(() => null)
           : null;
         const waveform = kind === 'voice' ? cleanWaveform(body.waveform) : null;
         const row = {
           id: crypto.randomUUID(), room_id: roomId, user_id: user.id,
           sender_name: member.display_name, sender_avatar: member.avatar_id,
-          kind, text, reply_to: replyTo, mime_type: mimeType,
+          kind, text: messageText, reply_to: replyTo, mime_type: mimeType,
           bytes: buffer ? buffer.length : 0, duration_ms: durationMs,
           created_at: now(), edited_at: null, deleted: 0, media_status: 'ready',
           media_name: null,
@@ -2920,6 +2949,7 @@ const server = http.createServer(async (req, res) => {
           mentions_json: JSON.stringify(mentions),
           link_preview_json: linkPreview ? JSON.stringify(linkPreview) : null,
           waveform_json: waveform ? JSON.stringify(waveform) : null,
+          steps_json: stepsSnapshot ? JSON.stringify(stepsSnapshot) : null,
         };
         if (buffer) {
           const finalPath = roomMediaPath(row.id, mimeType);
@@ -2944,8 +2974,8 @@ const server = http.createServer(async (req, res) => {
           }
         }
         try {
-          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, waveform_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_name, row.media_width, row.media_height, row.media_original, row.forwarded, row.client_message_id, row.mentions_json, row.link_preview_json, row.waveform_json);
+          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, waveform_json, steps_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_name, row.media_width, row.media_height, row.media_original, row.forwarded, row.client_message_id, row.mentions_json, row.link_preview_json, row.waveform_json, row.steps_json);
         } catch (error) {
           if (buffer) { try { fs.unlinkSync(roomMediaPath(row.id, mimeType)); } catch {} }
           throw error;
@@ -3037,8 +3067,8 @@ const server = http.createServer(async (req, res) => {
             try { fs.copyFileSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`), path.join(CHAT_MEDIA_DIR, `${copy.id}.thumb.jpg`)); } catch {}
           }
           try {
-            db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, waveform_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-              .run(copy.id, copy.room_id, copy.user_id, copy.sender_name, copy.sender_avatar, copy.kind, copy.text, copy.reply_to, copy.mime_type, copy.bytes, copy.duration_ms, copy.created_at, copy.edited_at, copy.deleted, copy.media_status || 'ready', copy.media_name || null, copy.media_width || null, copy.media_height || null, copy.media_original || 0, copy.forwarded, copy.client_message_id, copy.mentions_json, copy.link_preview_json || null, copy.waveform_json || null);
+            db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, waveform_json, steps_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+              .run(copy.id, copy.room_id, copy.user_id, copy.sender_name, copy.sender_avatar, copy.kind, copy.text, copy.reply_to, copy.mime_type, copy.bytes, copy.duration_ms, copy.created_at, copy.edited_at, copy.deleted, copy.media_status || 'ready', copy.media_name || null, copy.media_width || null, copy.media_height || null, copy.media_original || 0, copy.forwarded, copy.client_message_id, copy.mentions_json, copy.link_preview_json || null, copy.waveform_json || null, copy.steps_json || null);
           } catch (error) {
             if (copiedPath) { try { fs.unlinkSync(copiedPath); } catch {} }
             throw error;
@@ -3079,10 +3109,10 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'DELETE' && !action) {
           const wasPinned = db.prepare('SELECT message_id FROM room_pins WHERE room_id = ? AND message_id = ?').get(roomId, messageId);
           if (wasPinned) db.prepare('DELETE FROM room_pins WHERE room_id = ? AND message_id = ?').run(roomId, messageId);
-          db.prepare('UPDATE room_messages SET deleted = 1, text = ?, mentions_json = NULL, link_preview_json = NULL WHERE id = ?').run('', messageId);
+          db.prepare('UPDATE room_messages SET deleted = 1, text = ?, mentions_json = NULL, link_preview_json = NULL, steps_json = NULL WHERE id = ?').run('', messageId);
           if (row.mime_type) { try { fs.unlinkSync(roomMediaPath(row.id, row.mime_type)); } catch {} }
           try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
-          const message = serializeRoomMessage({ ...row, deleted: 1, text: '' }, roomMembers(roomId));
+          const message = serializeRoomMessage({ ...row, deleted: 1, text: '', steps_json: null }, roomMembers(roomId));
           if (wasPinned) broadcastToRoom(roomId, { type: 'pins', roomId, pinnedMessageIds: pinnedMessageIds(roomId) });
           broadcastToRoom(roomId, { type: 'message_update', roomId, message });
           return json(res, 200, { message });
