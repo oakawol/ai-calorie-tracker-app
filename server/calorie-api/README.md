@@ -55,3 +55,14 @@ Each signed in account gets one random private topic and one ntfy user with read
 Chat alerts respect muted rooms and mention override. A foreground open room suppresses the companion alert. Native iOS push or an Expo iOS token suppresses the companion route to avoid duplicates. Android keeps the direct FCM route and never uses ntfy. Notification tap uses the reshape scheme and opens the exact room after the app deep link handler ships by OTA.
 
 Required server environment values are NTFY_PUBLIC_BASE_URL and NTFY_INTERNAL_BASE_URL and NTFY_ADMIN_TOKEN and NTFY_PUBLISHER_TOKEN. NTFY_CREDENTIAL_SECRET is optional because AUTH_SECRET is used when it is absent. Never commit token values or private topic credentials.
+
+## Firebase private key upload
+
+The FCM service account private JSON is installed only through the one time
+secure page at /secure/fcm-key with a server generated token. The token file
+holds only a hash with a short expiry and an attempt limit. The upload is
+size limited and validated for the oakawol-calorie-tracker project before it
+is saved outside git with owner only permissions. The installer sets
+FCM_SERVICE_ACCOUNT_FILE and FCM_PROJECT_ID in the server env file and the
+service restarts so health reports androidDirect true. Never ask for the
+private key in chat and never commit it.

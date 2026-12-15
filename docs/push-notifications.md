@@ -18,12 +18,12 @@ Messaging API V1 is enabled. The public `google-services.json` file is now
 in the repo root and `app.config.js` uses it automatically.
 
 The FCM service account private key is still missing. It must arrive through
-a one time secure upload page. Never paste it in chat and never commit it.
-The upload page must use a hashed one time token with a short expiry and an
-attempt limit. It must validate the JSON and project id before saving the
-file outside git with owner only permissions. It must then set
-`FCM_SERVICE_ACCOUNT_FILE` and restart the API service. A public upload
-endpoint without that protection must not be used.
+the one time secure upload page at `/calorie-api/secure/fcm-key` with a
+server generated token. Never paste it in chat and never commit it. The
+page uses a hashed one time token with a short expiry and an attempt limit.
+It validates the JSON and project id before saving the file outside git
+with owner only permissions. It then sets `FCM_SERVICE_ACCOUNT_FILE` and
+restarts the API service so health can report `androidDirect` true.
 
 Real Android delivery still needs that private key plus a fresh APK and a
 killed app test on a real phone.

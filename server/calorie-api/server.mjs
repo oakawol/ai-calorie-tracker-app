@@ -10,6 +10,7 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import { weeklyReportPdf } from './report.mjs';
 import { pushConfigured, sendPushMessages } from './push.mjs';
+import { FCM_UPLOAD_MAX_BYTES, consumeFcmUploadAttempt, fcmUploadTokenValid, installFcmServiceAccount } from './fcm-upload.mjs';
 import {
   createNtfyCredentials, decryptNtfyCredentials, deleteNtfyUser,
   encryptNtfyCredentials, ntfyChatClickUrl, ntfyConfigFromEnv,
@@ -73,6 +74,8 @@ const COHERE_MONTHLY_CALL_LIMIT = Number(process.env.COHERE_MONTHLY_CALL_LIMIT |
 const COHERE_USER_MONTHLY_CALL_LIMIT = Number(process.env.COHERE_USER_MONTHLY_CALL_LIMIT || 200);
 const COHERE_INSTALL_TOKEN_FILE = process.env.COHERE_INSTALL_TOKEN_FILE || './data/.cohere-install-token.json';
 const GEMINI_INSTALL_TOKEN_FILE = process.env.GEMINI_INSTALL_TOKEN_FILE || './data/.gemini-install-token.json';
+const FCM_INSTALL_TOKEN_FILE = process.env.FCM_INSTALL_TOKEN_FILE || './data/.fcm-install-token.json';
+const FCM_SERVICE_ACCOUNT_TARGET = process.env.FCM_SERVICE_ACCOUNT_FILE || './data/secrets/firebase-service-account.json';
 // Self hosted Expo Updates. Layout under UPDATES_DIR:
 //   production/<runtimeVersion>/<ios|android>/manifest.json
 //   assets/<updateId>/<file>   (immutable, content addressed by update id)
@@ -1120,6 +1123,35 @@ async function handleCohereInstall(req, res, url) {
   fs.chmodSync(ENV_FILE, 0o600);
   fs.rmSync(COHERE_INSTALL_TOKEN_FILE, { force: true });
   htmlPage(res, 200, 'Key installed', '<h1>Done</h1><p>Cohere key installed on the Oakawol server. AI Chat is switching on now.</p>');
+  setTimeout(() => process.exit(0), 500);
+}
+async function handleFcmInstall(req, res, url) {
+  const token = url.searchParams.get('token') || '';
+  if (req.method === 'GET') {
+    if (!fcmUploadTokenValid(token, FCM_INSTALL_TOKEN_FILE)) return htmlPage(res, 410, 'Link expired', '<h1>Link expired</h1><p>This one time link is no longer valid. Ask for a fresh secure link.</p>');
+    return htmlPage(res, 200, 'Install Firebase key', `<h1>Firebase private key</h1><p>Firebase Console me project <b>Oakawol Calorie Tracker</b> kholo. Fir <b>Project settings</b> then <b>Service accounts</b> then <b>Generate new private key</b> dabao. Jo JSON file download ho wahi yahan upload karo.</p><p><b>Private key chat me mat bhejo.</b> Ye file seedha Oakawol server par jayegi. Link one time hai aur thodi der me expire ho jayega.</p><input type="file" id="keyFile" accept=".json,application/json" required><button id="upload" type="button">Upload to server</button><p id="status"></p><script>
+const statusEl = document.getElementById('status');
+document.getElementById('upload').addEventListener('click', async () => {
+  const file = document.getElementById('keyFile').files[0];
+  if (!file) { statusEl.textContent = 'Pehle JSON file choose karo.'; return; }
+  if (file.size > ${FCM_UPLOAD_MAX_BYTES}) { statusEl.textContent = 'File bahut badi hai. Sahi private key JSON choose karo.'; return; }
+  statusEl.textContent = 'Upload ho raha hai...';
+  try {
+    const response = await fetch(location.pathname + location.search, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: await file.arrayBuffer() });
+    const data = await response.json().catch(() => ({}));
+    statusEl.textContent = response.ok ? 'Done. Firebase key server par lag gayi. Android alerts switch on ho rahe hain.' : (data.error || 'Upload fail ho gaya. Fresh secure link mango.');
+  } catch { statusEl.textContent = 'Upload fail ho gaya. Internet check karke fir try karo.'; }
+});
+</script>`);
+  }
+  if (req.method !== 'POST') return htmlPage(res, 405, 'Not allowed', '<h1>Not allowed</h1>');
+  if (!consumeFcmUploadAttempt(token, FCM_INSTALL_TOKEN_FILE)) return json(res, 410, { error: 'This one time link is no longer valid. Ask for a fresh secure link.' });
+  const chunks = []; let size = 0;
+  for await (const chunk of req) { size += chunk.length; if (size > FCM_UPLOAD_MAX_BYTES) return json(res, 413, { error: 'File is too large.' }); chunks.push(chunk); }
+  const result = installFcmServiceAccount(Buffer.concat(chunks), { targetFile: FCM_SERVICE_ACCOUNT_TARGET, envFile: ENV_FILE });
+  if (!result.ok) return json(res, 400, { error: result.error });
+  fs.rmSync(FCM_INSTALL_TOKEN_FILE, { force: true });
+  json(res, 200, { ok: true });
   setTimeout(() => process.exit(0), 500);
 }
 function htmlPage(res, status, title, body) {
@@ -2446,6 +2478,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (url.pathname === '/secure/gemini-key') return handleGeminiInstall(req, res, url);
     if (url.pathname === '/secure/cohere-key') return handleCohereInstall(req, res, url);
+    if (url.pathname === '/secure/fcm-key') return handleFcmInstall(req, res, url);
     if (req.method === 'GET' && url.pathname === '/health') {
       return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY), scannerModel: GEMINI_MODEL, scannerProvider: 'google-gemini', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), roomsConfigured: true, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR) });
     }
