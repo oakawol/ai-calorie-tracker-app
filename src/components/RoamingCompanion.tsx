@@ -72,7 +72,7 @@ export function RoamingCompanion({ step, focus, name, rate, goal, spriteId, step
   useEffect(() => {
     Animated.parallel([
       Animated.timing(bubbleOpacity, { toValue: peeking ? 0 : 1, duration: 260, useNativeDriver: true }),
-      Animated.spring(peekShift, { toValue: peeking ? -30 : 0, damping: 14, stiffness: 140, useNativeDriver: true }),
+      Animated.spring(peekShift, { toValue: peeking ? -6 : 0, damping: 14, stiffness: 140, useNativeDriver: true }),
     ]).start();
   }, [bubbleOpacity, peekShift, peeking]);
 
@@ -95,7 +95,7 @@ export function RoamingCompanion({ step, focus, name, rate, goal, spriteId, step
           >
             <PixelAvatar spriteId={spriteId} seed={firstName || 'oakawol buddy'} size={52} interactive={false} />
             {peeking && (
-              <View style={{ position: 'absolute', top: 0, right: -2, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1.5, borderRadius: 999, paddingHorizontal: 5, paddingVertical: 1 }}>
+              <View style={{ position: 'absolute', top: 0, right: 0, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1.5, borderRadius: 999, paddingHorizontal: 5, paddingVertical: 1 }}>
                 <Text style={{ color: '#4A2E18', fontSize: 10, fontWeight: '900' }}>…</Text>
               </View>
             )}

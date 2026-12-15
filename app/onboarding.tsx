@@ -277,8 +277,8 @@ export default function OnboardingScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <View style={{ paddingHorizontal: 20, paddingTop: 10, gap: 12, width: '100%', maxWidth: 610, alignSelf: 'center' }}>
-        <View style={[s.row, { flexWrap: 'wrap' }]}>
-          <Text style={{ color: colors.text, fontSize: 20, fontWeight: '900', letterSpacing: -0.6 }}>
+        <View style={[s.row, { flexWrap: 'nowrap', gap: 10 }]}>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} maxFontSizeMultiplier={1.15} style={{ flex: 1, minWidth: 0, color: colors.text, fontSize: 20, lineHeight: 26, fontWeight: '900', letterSpacing: -0.6 }}>
             Oakawol<Text style={{ color: colors.coral }}> Calorie Tracker</Text>
           </Text>
           <Pressable
@@ -286,6 +286,7 @@ export default function OnboardingScreen() {
             accessibilityLabel={n.user ? 'Connected' : 'Sign in'}
             onPress={() => { void hapticTabSelect(); router.push('/auth'); }}
             style={{
+              flexShrink: 0,
               paddingHorizontal: 15, paddingVertical: 8, borderRadius: 9,
               backgroundColor: '#8A5A2B', borderWidth: 2, borderColor: '#5B3A1E',
               shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.3, shadowRadius: 4, elevation: 4,
@@ -547,16 +548,25 @@ export default function OnboardingScreen() {
                     <View style={{ flex: 1, gap: 3 }}>
                       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
                         <Flame color={colors.coral} size={20} />
-                        <Text style={[s.label, { color: colors.text }]}>Your daily starting target</Text>
+                        <Text maxFontSizeMultiplier={1.2} style={[s.label, { flex: 1, minWidth: 0, lineHeight: 23, color: colors.text }]}>Your daily starting target</Text>
                       </View>
                       <Text style={[s.sub, { color: colors.muted, fontSize: 12 }]}>
                         {name.trim()} · {goal === 'lose' ? 'Lose weight' : goal === 'gain' ? 'Gain weight' : 'Maintain weight'} · {profile.targetWeight} kg target · {dailySteps.toLocaleString()} steps a day
                       </Text>
                     </View>
                   </View>
-                  <Text style={{ color: colors.coral, fontSize: 48, fontWeight: '900', letterSpacing: -1.8 }}>
-                    {targets.calories.toLocaleString()}<Text style={[s.sub, { color: colors.muted }]}> kcal</Text>
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 8, paddingTop: 4, paddingBottom: 2 }}>
+                    <Text
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.68}
+                      maxFontSizeMultiplier={1.12}
+                      style={{ color: colors.coral, fontSize: 48, lineHeight: 60, fontWeight: '900', letterSpacing: -1.8, includeFontPadding: false }}
+                    >
+                      {targets.calories.toLocaleString()}
+                    </Text>
+                    <Text maxFontSizeMultiplier={1.2} style={[s.sub, { color: colors.muted, fontSize: 15, lineHeight: 22 }]}>kcal</Text>
+                  </View>
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
                     {([
                       ['Protein', `${targets.protein} g`, colors.green],
@@ -566,7 +576,7 @@ export default function OnboardingScreen() {
                       ['Water', `${((targets.waterMl ?? waterGoalMl(profile)) / 1000).toFixed(1)} L`, colors.blue],
                     ] as const).map(([label, value, color]) => (
                       <View key={label} style={{ gap: 5, minWidth: 82 }}>
-                        <Text style={{ color, fontSize: 24, fontWeight: '900' }}>{value}</Text>
+                        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={1.15} style={{ color, fontSize: 24, lineHeight: 31, fontWeight: '900', includeFontPadding: false }}>{value}</Text>
                         <Text style={[s.sub, { color: colors.muted }]}>{label}</Text>
                       </View>
                     ))}
