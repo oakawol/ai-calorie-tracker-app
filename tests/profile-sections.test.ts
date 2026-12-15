@@ -14,7 +14,6 @@ describe('Profile collapsed sections', () => {
       'profile-photo',
       'ai-scanner',
       'reminders-health',
-      'appearance',
       'settings',
       'account',
       'privacy-reports',
@@ -22,6 +21,7 @@ describe('Profile collapsed sections', () => {
     ]) {
       expect(profile).toContain(`id="${id}"`);
     }
+    expect(profile).not.toContain('id="appearance"');
     expect(profile).toContain('<View style={{ height: 64 }} />');
   });
 
