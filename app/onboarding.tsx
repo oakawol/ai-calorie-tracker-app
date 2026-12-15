@@ -290,7 +290,7 @@ export default function OnboardingScreen() {
       style={{ flex: 1, backgroundColor: colors.bg, paddingTop: insets.top }}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <View style={{ paddingHorizontal: 20, paddingTop: 10, gap: 12, width: '100%', maxWidth: 610, alignSelf: 'center' }}>
+      <View style={{ paddingHorizontal: windowWidth < 350 ? 14 : 18, paddingTop: 10, gap: 12, width: '100%', maxWidth: 610, alignSelf: 'center' }}>
         <View style={[s.row, { flexWrap: 'nowrap', gap: 10 }]}>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} maxFontSizeMultiplier={1.15} style={{ flex: 1, minWidth: 0, color: colors.text, fontSize: windowWidth < 350 ? 16.5 : 20, lineHeight: 26, fontWeight: '900', letterSpacing: -0.6 }}>
             Oakawol<Text style={{ color: colors.coral }}> Calorie Tracker</Text>
@@ -356,7 +356,7 @@ export default function OnboardingScreen() {
                           accessibilityState={{ checked: active }}
                           onPress={() => choose(() => { void setMode(theme.id); })}
                           style={{
-                            flexGrow: 1, flexBasis: '46%', minHeight: 72, borderRadius: 15, padding: 13, gap: 7,
+                            flexGrow: 1, flexBasis: '46%', minWidth: 0, minHeight: 72, borderRadius: 15, padding: 13, gap: 7,
                             borderWidth: active ? 2.5 : 1.5, borderColor: active ? '#8A5A2B' : colors.line,
                             backgroundColor: theme.colors.bg,
                           }}
@@ -385,7 +385,7 @@ export default function OnboardingScreen() {
                         accessibilityLabel={title}
                         accessibilityState={{ checked: active }}
                         onPress={() => choose(() => { setGoal(value); setPaceAcknowledged(false); if (value === 'gain') setRate(0.25); })}
-                        style={{ borderRadius: 16, padding: 17, borderWidth: active ? 2.5 : 1.5, borderColor: active ? '#8A5A2B' : colors.line, backgroundColor: active ? `${colors.coral}14` : colors.cardInner, gap: 8 }}
+                        style={{ borderRadius: 16, padding: windowWidth < 380 ? 14 : 17, borderWidth: active ? 2.5 : 1.5, borderColor: active ? '#8A5A2B' : colors.line, backgroundColor: active ? `${colors.coral}14` : colors.cardInner, gap: 8 }}
                       >
                         <Stamp active={active} />
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingRight: 34 }}>
@@ -522,17 +522,17 @@ export default function OnboardingScreen() {
                         accessibilityState={{ checked: active }}
                         onPress={() => pickActivity(item)}
                         style={{
-                          padding: 14, borderRadius: 16, borderWidth: active ? 2.5 : 1.5,
+                          padding: windowWidth < 380 ? 12 : 14, borderRadius: 16, borderWidth: active ? 2.5 : 1.5,
                           borderColor: active ? '#8A5A2B' : colors.line,
                           backgroundColor: active ? `${colors.coral}14` : colors.cardInner,
-                          flexDirection: 'row', alignItems: 'center', gap: 13,
+                          flexDirection: 'row', alignItems: 'center', gap: windowWidth < 380 ? 10 : 13,
                         }}
                       >
                         <Stamp active={active} />
-                        <View style={{ width: 72, height: 72, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-                          <PixelAvatar spriteId={avatarId} size={64} pose={item.pose} selected={active} bare interactive={false} />
+                        <View style={{ width: windowWidth < 380 ? 58 : 72, height: windowWidth < 380 ? 58 : 72, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+                          <PixelAvatar spriteId={avatarId} size={windowWidth < 380 ? 52 : 64} pose={item.pose} selected={active} bare interactive={false} />
                         </View>
-                        <View style={{ flex: 1, gap: 4, paddingRight: 30 }}>
+                        <View style={{ flex: 1, gap: 4, paddingRight: 24 }}>
                           <Text style={[s.label, { fontSize: 15, lineHeight: 22, color: colors.text, includeFontPadding: true }]}>{item.title}</Text>
                           <Text style={[s.sub, { fontSize: 12, lineHeight: 19, color: colors.muted, includeFontPadding: true }]}>{item.description}</Text>
                           <Text style={{ color: colors.coral, fontSize: 11, lineHeight: 16, fontWeight: '900', includeFontPadding: true }}>{item.steps.toLocaleString()} steps a day</Text>
@@ -544,38 +544,38 @@ export default function OnboardingScreen() {
                   <View style={{ marginTop: 4, paddingTop: 14, borderTopWidth: 1, borderColor: colors.line }}>
                     <StepsSlider value={dailySteps} onChange={setDailySteps} colors={colors} />
                   </View>
-                  <View style={{ gap: 12, padding: 14, borderRadius: 18, borderWidth: 1.5, borderColor: healthConnected ? '#2E7D3255' : colors.line, backgroundColor: colors.cardInner }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                      <View style={{ width: 52, height: 52, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: Platform.OS === 'android' ? '#E8F5E9' : '#FFF0F3', borderWidth: 1, borderColor: Platform.OS === 'android' ? '#A5D6A7' : '#F8BBD0' }}>
+                  <View style={{ gap: 12, padding: windowWidth < 380 ? 14 : 16, borderRadius: 18, borderWidth: 1.5, borderColor: healthConnected ? '#2E7D3255' : colors.line, backgroundColor: colors.cardInner }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}>
+                      <View style={{ width: 52, height: 52, flexShrink: 0, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: Platform.OS === 'android' ? '#E8F5E9' : '#FFF0F3', borderWidth: 1, borderColor: Platform.OS === 'android' ? '#A5D6A7' : '#F8BBD0' }}>
                         <HeartPulse color={Platform.OS === 'android' ? '#2E7D32' : '#E91E63'} size={30} strokeWidth={2.4} />
                       </View>
-                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} style={{ color: colors.text, fontSize: 16, lineHeight: 22, fontWeight: '900', includeFontPadding: true }}>{HEALTH_PROVIDER_NAME}</Text>
-                        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} style={{ color: colors.muted, fontSize: 12, lineHeight: 18, fontWeight: '700', includeFontPadding: true }}>{healthConnected ? 'Steps sync is on' : 'Sync your real steps'}</Text>
+                      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                        <Text maxFontSizeMultiplier={1.2} style={{ color: colors.text, fontSize: 17, lineHeight: 23, fontWeight: '900', includeFontPadding: true }}>{HEALTH_PROVIDER_NAME}</Text>
+                        <Text maxFontSizeMultiplier={1.3} style={{ color: colors.muted, fontSize: 13, lineHeight: 19, fontWeight: '700', includeFontPadding: true }}>{healthConnected ? 'Steps sync is on. Your real steps can fill your day.' : 'Sync your real steps, weight and sleep.'}</Text>
                       </View>
-                      {healthConnected && (
-                        <View style={{ flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: '#EAF6EC', borderWidth: 1, borderColor: '#2E7D32' }}>
-                          <Check color="#2E7D32" size={14} strokeWidth={3.4} />
-                          <Text numberOfLines={1} style={{ color: '#2E7D32', fontSize: 12, lineHeight: 17, fontWeight: '900', includeFontPadding: true }}>Connected</Text>
-                        </View>
-                      )}
                     </View>
+                    {healthConnected && (
+                      <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 7, backgroundColor: '#EAF6EC', borderWidth: 1, borderColor: '#2E7D32' }}>
+                        <Check color="#2E7D32" size={15} strokeWidth={3.4} />
+                        <Text style={{ color: '#2E7D32', fontSize: 12.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>Connected</Text>
+                      </View>
+                    )}
                     {!healthConnected && (
-                      <Text style={[s.sub, { color: colors.muted, fontSize: 12, lineHeight: 19, includeFontPadding: true }]}>
+                      <Text style={[s.sub, { color: colors.muted, fontSize: 12.5, lineHeight: 19, includeFontPadding: true }]}>
                         {healthMessage || `Connect ${HEALTH_PROVIDER_NAME} so your real steps can fill your day.`}
                       </Text>
                     )}
                     {healthConnected ? (
-                      <View style={{ flexDirection: 'row', gap: 8 }}>
+                      <View style={{ flexDirection: 'row', gap: 9 }}>
                         {Platform.OS === 'android' && (
-                          <Pressable accessibilityRole="button" accessibilityLabel="Manage Health Connect permissions" disabled={healthBusy} onPress={() => { void hapticStrongSelection(); void openHealthConnectSettings().catch(() => setHealthMessage('Health Connect settings could not open here.')); }} style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 12, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 10, paddingVertical: 10 }}>
+                          <Pressable accessibilityRole="button" accessibilityLabel="Manage Health Connect permissions" disabled={healthBusy} onPress={() => { void hapticStrongSelection(); void openHealthConnectSettings().catch(() => setHealthMessage('Health Connect settings could not open here.')); }} style={{ flex: 1, minWidth: 0, minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 13, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.card, paddingHorizontal: 8, paddingVertical: 10 }}>
                             <Settings2 color={colors.muted} size={16} />
-                            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: colors.text, fontSize: 12.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>Manage</Text>
+                            <Text style={{ color: colors.text, fontSize: 13, lineHeight: 19, fontWeight: '900', includeFontPadding: true }}>Manage</Text>
                           </Pressable>
                         )}
-                        <Pressable accessibilityRole="button" accessibilityLabel={`Disconnect ${HEALTH_PROVIDER_NAME}`} disabled={healthBusy} onPress={() => void disconnectHealth()} style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 12, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 10, paddingVertical: 10, opacity: healthBusy ? 0.55 : 1 }}>
+                        <Pressable accessibilityRole="button" accessibilityLabel={`Disconnect ${HEALTH_PROVIDER_NAME}`} disabled={healthBusy} onPress={() => void disconnectHealth()} style={{ flex: 1, minWidth: 0, minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 13, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.card, paddingHorizontal: 8, paddingVertical: 10, opacity: healthBusy ? 0.55 : 1 }}>
                           <Unplug color={colors.muted} size={16} />
-                          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: colors.text, fontSize: 12.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{healthBusy ? 'Working' : 'Disconnect'}</Text>
+                          <Text style={{ color: colors.text, fontSize: 13, lineHeight: 19, fontWeight: '900', includeFontPadding: true }}>{healthBusy ? 'Working' : 'Disconnect'}</Text>
                         </Pressable>
                       </View>
                     ) : (
@@ -587,9 +587,8 @@ export default function OnboardingScreen() {
 
               {step === 4 && targets && minBurn && (
                 <>
-                  <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
-                    <PixelAvatar spriteId={avatarId} size={58} selected bare interactive={false} />
-                    <View style={{ flex: 1, gap: 3 }}>
+                  <View style={{ gap: 4 }}>
+                    <View style={{ minWidth: 0, gap: 3 }}>
                       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
                         <Flame color={colors.coral} size={20} />
                         <Text maxFontSizeMultiplier={1.2} style={[s.label, { flex: 1, minWidth: 0, lineHeight: 23, color: colors.text }]}>Your daily starting target</Text>
@@ -605,13 +604,13 @@ export default function OnboardingScreen() {
                       adjustsFontSizeToFit
                       minimumFontScale={0.68}
                       maxFontSizeMultiplier={1.12}
-                      style={{ color: colors.coral, fontSize: 48, lineHeight: 60, fontWeight: '900', letterSpacing: -1.8, includeFontPadding: false }}
+                      style={{ color: colors.coral, fontSize: windowWidth < 380 ? 42 : 48, lineHeight: windowWidth < 380 ? 52 : 60, fontWeight: '900', letterSpacing: -1.8, includeFontPadding: false }}
                     >
                       {targets.calories.toLocaleString()}
                     </Text>
                     <Text maxFontSizeMultiplier={1.2} style={[s.sub, { color: colors.muted, fontSize: 15, lineHeight: 22 }]}>kcal</Text>
                   </View>
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 9 }}>
                     {([
                       ['Protein', `${targets.protein} g`, colors.green],
                       ['Carbs', `${targets.carbs} g`, colors.blue],
@@ -619,8 +618,8 @@ export default function OnboardingScreen() {
                       ['Fiber', `${targets.fiber ?? fiberGoalG(profile)} g`, colors.green],
                       ['Water', `${((targets.waterMl ?? waterGoalMl(profile)) / 1000).toFixed(1)} L`, colors.blue],
                     ] as const).map(([label, value, color]) => (
-                      <View key={label} style={{ gap: 5, minWidth: 82 }}>
-                        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={1.15} style={{ color, fontSize: 24, lineHeight: 31, fontWeight: '900', includeFontPadding: false }}>{value}</Text>
+                      <View key={label} style={{ flexGrow: 1, flexBasis: '30%', minWidth: 0, gap: 3, paddingHorizontal: 10, paddingVertical: 10, borderRadius: 14, backgroundColor: colors.cardInner, borderWidth: 1, borderColor: colors.line }}>
+                        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={1.15} style={{ color, fontSize: windowWidth < 380 ? 19 : 22, lineHeight: 27, fontWeight: '900', includeFontPadding: false }}>{value}</Text>
                         <Text style={[s.sub, { color: colors.muted }]}>{label}</Text>
                       </View>
                     ))}
@@ -639,7 +638,7 @@ export default function OnboardingScreen() {
 
       <View
         style={{
-          paddingHorizontal: 20, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 12) + 8,
+          paddingHorizontal: windowWidth < 350 ? 14 : 18, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 12) + 8,
           backgroundColor: colors.bg, borderTopWidth: 1, borderColor: colors.line, gap: 9,
           width: '100%', maxWidth: 610, alignSelf: 'center',
         }}
