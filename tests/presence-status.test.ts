@@ -13,12 +13,12 @@ describe('last seen label', () => {
 
   it('names the weekday inside the past week', () => {
     // 13 Dec 2026 is a Sunday in local time.
-    expect(lastSeenLabel(at(2026, 11, 13, 21, 30), now)).toMatch(/^Last seen Sunday at /);
+    expect(lastSeenLabel(at(2026, 11, 13, 21, 30), now)).toMatch(/^Last seen Sunday, 13 Dec at /);
   });
 
   it('shows the date for older and the year for another year', () => {
-    expect(lastSeenLabel(at(2026, 10, 20, 9, 15), now)).toMatch(/^Last seen 20 Nov at /);
-    expect(lastSeenLabel(at(2025, 10, 20, 9, 15), now)).toMatch(/^Last seen 20 Nov 2025 at /);
+    expect(lastSeenLabel(at(2026, 10, 20, 9, 15), now)).toMatch(/^Last seen Friday, 20 Nov at /);
+    expect(lastSeenLabel(at(2025, 10, 20, 9, 15), now)).toMatch(/^Last seen Thursday, 20 Nov 2025 at /);
   });
 
   it('never invents a time when nothing is stored', () => {

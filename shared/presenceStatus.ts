@@ -29,15 +29,12 @@ export function lastSeenLabel(at?: number, now = Date.now()): string {
   const dayGap = Math.round((startOfDay(today) - startOfDay(date)) / 86400000);
   if (dayGap <= 0) return `Last seen today at ${time}`;
   if (dayGap === 1) return `Last seen yesterday at ${time}`;
-  if (dayGap < 7) {
-    const weekday = date.toLocaleDateString('en-IN', { weekday: 'long' });
-    return `Last seen ${weekday} at ${time}`;
-  }
+  const weekday = date.toLocaleDateString('en-IN', { weekday: 'long' });
   const sameYear = date.getFullYear() === today.getFullYear();
   const day = date.toLocaleDateString('en-IN', sameYear
     ? { day: 'numeric', month: 'short' }
     : { day: 'numeric', month: 'short', year: 'numeric' });
-  return `Last seen ${day} at ${time}`;
+  return `Last seen ${weekday}, ${day} at ${time}`;
 }
 
 export function memberPresenceLabel(member: PresenceMember, now = Date.now()): string {
