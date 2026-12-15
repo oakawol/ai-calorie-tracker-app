@@ -60,7 +60,7 @@ function sharedStyles(): SharedStyles {
     input: { backgroundColor: colors.cardInner, color: colors.text, borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, minHeight: 48, fontSize: 15, lineHeight: 21, includeFontPadding: true },
     button: { backgroundColor: colors.coral, borderRadius: 14, minHeight: 50, paddingVertical: 12, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minWidth: 0, flexShrink: 1 },
     buttonText: { color: colors.onAccent, fontWeight: '800', fontSize: 14, lineHeight: 20, includeFontPadding: true },
-    pill: { paddingHorizontal: 13, paddingVertical: 9, borderRadius: 10, backgroundColor: colors.cardInner },
+    pill: { paddingHorizontal: 13, paddingVertical: 9, borderRadius: 10, backgroundColor: colors.cardInner, borderWidth: 1, borderColor: colors.line },
     pillText: { color: colors.muted, fontSize: 12, fontWeight: '600' },
     error: { color: colors.danger, fontSize: 13, lineHeight: 20 },
   };
@@ -86,7 +86,7 @@ export function Page({ children, onScrollActivity, footer, safeArea = false }: {
     <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: safeArea ? insets.top : 0 }}>
       <ScrollView
         style={{ backgroundColor: colors.bg }}
-        contentContainerStyle={[s.page, width < 700 && { paddingHorizontal: width < 350 ? 14 : width < 400 ? 16 : 18, paddingTop: 16, gap: width < 350 ? 14 : 16, paddingBottom: safeArea ? Math.max(184, insets.bottom + 160) : footer ? 184 : 176 }]}
+        contentContainerStyle={[s.page, width < 700 && { paddingHorizontal: width < 350 ? 14 : width < 400 ? 16 : 18, paddingTop: 20, gap: width < 350 ? 14 : 16, paddingBottom: safeArea ? Math.max(220, insets.bottom + 196) : footer ? 220 : 212 }]}
         onScroll={onScroll}
         scrollEventThrottle={8}
         bounces
@@ -100,7 +100,7 @@ export function Page({ children, onScrollActivity, footer, safeArea = false }: {
 }
 
 export function Card({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
-  const { colors, mode } = useAppTheme();
+  const { colors } = useAppTheme();
   const { width } = useWindowDimensions();
   return (
     <View
@@ -128,14 +128,19 @@ export function Button({ title, onPress, secondary = false, disabled = false, st
       accessibilityLabel={title}
       disabled={disabled}
       onPress={() => { void hapticButtonPress(); onPress(); }}
-      style={[
+      style={({ pressed }) => [
         s.button,
-        { backgroundColor: secondary ? colors.cardInner : colors.coral },
-        disabled && { opacity: 0.5 },
+        {
+          backgroundColor: disabled ? colors.cardInner : secondary ? colors.cardInner : colors.coral,
+          borderWidth: 1,
+          borderColor: disabled ? colors.line : secondary ? colors.line : colors.coral,
+          opacity: pressed && !disabled ? 0.82 : 1,
+          transform: [{ scale: pressed && !disabled ? 0.985 : 1 }],
+        },
         style,
       ]}
     >
-      <Text style={[s.buttonText, { color: secondary ? colors.text : colors.onAccent, textAlign: 'center', flexShrink: 1 }]}>{title}</Text>
+      <Text style={[s.buttonText, { color: disabled ? colors.muted : secondary ? colors.text : colors.onAccent, textAlign: 'center', flexShrink: 1 }]}>{title}</Text>
     </Pressable>
   );
 }
@@ -170,6 +175,8 @@ export function Field({ label, value, onChange, keyboard = false, onFocus, onBlu
         keyboardType={keyboard ? 'decimal-pad' : 'default'}
         style={[s.input, { backgroundColor: colors.cardInner, color: colors.text, borderColor: colors.line, minWidth: 0 }]}
         placeholderTextColor={colors.muted}
+        selectionColor={colors.coral}
+        cursorColor={colors.coral}
       />
     </View>
   );

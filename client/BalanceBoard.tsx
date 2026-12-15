@@ -4,7 +4,7 @@ import Svg, { Circle, G } from 'react-native-svg';
 import { Activity, Leaf } from 'lucide-react-native';
 import { C, Card, s } from './ui';
 
-export function ScoreRing({ label, score, color, size: requestedSize = 92, note }: { label: string; score: number; color: string; size?: number; note?: string }) {
+export function ScoreRing({ label, score, color, size: requestedSize = 92, note, icon }: { label: string; score: number; color: string; size?: number; note?: string; icon?: React.ReactNode }) {
   const { width } = useWindowDimensions();
   const size = Math.min(requestedSize, width < 350 ? 72 : width < 430 ? 82 : requestedSize);
   const safe = Math.max(0, Math.min(100, Math.round(score)));
@@ -21,7 +21,7 @@ export function ScoreRing({ label, score, color, size: requestedSize = 92, note 
       </Svg>
       <Text style={{ color: C.text, fontSize: size > 100 ? 30 : size < 78 ? 21 : 24, lineHeight: size < 78 ? 27 : 31, includeFontPadding: true, fontWeight: '900' }}>{safe}</Text>
     </View>
-    <Text style={{ color: C.text, fontSize: 13, fontWeight: '800', textAlign: 'center' }}>{label}</Text>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>{icon}<Text style={{ color: C.text, fontSize: 13, fontWeight: '800', textAlign: 'center' }}>{label}</Text></View>
     {!!note && <Text style={[s.sub, { fontSize: 11, lineHeight: 15, textAlign: 'center' }]}>{note}</Text>}
   </View>;
 }
@@ -39,13 +39,13 @@ export default function BalanceBoard({ nutrition, activity, nutritionNote, activ
         <Text style={{ color: C.text, fontSize: 15, fontWeight: '800' }}>Nutrition and Activity</Text>
       </View>
       <View style={{ flexDirection: 'row', gap: 6 }}>
-        <Leaf color={C.green} size={17} />
-        <Activity color={C.blue} size={17} />
+        <Leaf color={C.orange} size={17} />
+        <Activity color={C.red} size={17} />
       </View>
     </View>
     <View style={{ flexDirection: 'row', gap: 8 }}>
-      <ScoreRing label="Nutrition" score={nutrition} color={C.green} size={84} note={nutritionNote} />
-      <ScoreRing label="Activity" score={activity} color={C.blue} size={84} note={activityNote} />
+      <ScoreRing label="Nutrition" score={nutrition} color={C.orange} size={84} note={nutritionNote} />
+      <ScoreRing label="Activity" score={activity} color={C.red} size={84} note={activityNote} />
     </View>
   </Card>;
 }

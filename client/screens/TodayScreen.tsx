@@ -5,8 +5,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import Svg, { Circle, G } from 'react-native-svg';
 import {
-  Activity, BedDouble, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp,
-  Flame, Footprints, Gift, ListChecks, MoonStar, Plus, Sparkles,
+  Activity, Apple, BedDouble, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp,
+  Flame, Footprints, MoonStar, Gift, ListChecks, Plus, Sparkles,
 } from 'lucide-react-native';
 import BalanceBoard, { ScoreRing } from '../BalanceBoard';
 import FloatingAdd from '../FloatingAdd';
@@ -82,7 +82,7 @@ function StepsPremiumCard({ steps, goal, burnKcal, distanceKm, spriteId, onPress
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Footprints color={C.text} size={17} />
+            <Footprints color={C.red} size={17} />
             <Text style={{ color: C.muted, fontSize: compact ? 10 : 11, lineHeight: 15, fontWeight: '900', letterSpacing: compact ? 0.9 : 1.4, includeFontPadding: true }}>TODAY’S STEPS</Text>
           </View>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.12} style={{ color: C.text, fontSize: compact ? 23 : 27, lineHeight: compact ? 29 : 32, includeFontPadding: true, fontWeight: '900', letterSpacing: -0.7 }}>
@@ -204,13 +204,13 @@ export default function TodayScreen() {
       <FestivalHomeDecoration />
       <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={health?.activeCalories ?? burn?.steps ?? null}
         distanceKm={steps === null ? null : stepsDistanceKm(steps, n.profile.height)} spriteId={avatarId} onPress={() => setStepsOpen(true)} />
-      <Card style={{ alignItems: 'center', gap: 10 }}>
-        <Text style={[s.eyebrow, { alignSelf: 'flex-start' }]}>TODAY CALORIES</Text>
+      <Card style={{ alignItems: 'center', gap: 10, paddingTop: 20 }}>
+        <Text style={[s.eyebrow, { alignSelf: 'flex-start', color: C.blue, lineHeight: 18 }]}>TODAY CALORIES</Text>
         <CalorieRing consumed={total.calories} goal={goal.calories} dateKey={today} />
         <View style={{ width: '100%', flexDirection: 'row', gap: 8 }}>
-          {([['Eaten', Math.round(total.calories).toLocaleString() + ' kcal', C.text], ['Target', goal.calories.toLocaleString() + ' kcal', C.text], [left >= 0 ? 'Left' : 'Over', Math.abs(left).toLocaleString() + ' kcal', left >= 0 ? C.green : C.danger]] as const).map(([label, value, color]) => (
+          {([['Eaten', Math.round(total.calories).toLocaleString() + ' kcal', C.blue], ['Target', goal.calories.toLocaleString() + ' kcal', C.orange], [left >= 0 ? 'Left' : 'Over', Math.abs(left).toLocaleString() + ' kcal', left >= 0 ? C.green : C.danger]] as const).map(([label, value, color]) => (
             <View key={label} style={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 2, paddingVertical: 8, paddingHorizontal: 4, borderRadius: 13, backgroundColor: C.cardInner }}>
-              <Text numberOfLines={1} style={[s.sub, { fontSize: 11, lineHeight: 15 }]}>{label}</Text>
+              <Text numberOfLines={1} style={[s.sub, { fontSize: 11, lineHeight: 15, color, fontWeight: '800' }]}>{label}</Text>
               <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={{ color, fontSize: 13, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{value}</Text>
             </View>
           ))}
@@ -225,9 +225,9 @@ export default function TodayScreen() {
           <Sparkles color={C.yellow} size={19} />
         </View>
         <View style={{ flexDirection: 'row', gap: 6 }}>
-          <ScoreRing label="Nutrition" score={scores.nutrition} color={C.orange} note={entries.length ? 'Food quality and targets' : 'Log food to start'} />
-          <ScoreRing label="Activity" score={scores.activity} color={C.red} note={steps === null ? 'Connect health for steps' : 'Real steps today'} />
-          <ScoreRing label="Recovery" score={scores.recovery} color={C.purple} note={sleepHours === null ? 'Water so far. Sleep not logged' : 'Sleep and water'} />
+          <ScoreRing label="Nutrition" score={scores.nutrition} color={C.orange} icon={<Apple color={C.orange} size={16} />} note={entries.length ? 'Food quality and targets' : 'Log food to start'} />
+          <ScoreRing label="Activity" score={scores.activity} color={C.red} icon={<Activity color={C.red} size={16} />} note={steps === null ? 'Connect health for steps' : 'Real steps today'} />
+          <ScoreRing label="Recovery" score={scores.recovery} color={C.purple} icon={<MoonStar color={C.purple} size={16} />} note={sleepHours === null ? 'Water so far. Sleep not logged' : 'Sleep and water'} />
         </View>
       </Card>
 

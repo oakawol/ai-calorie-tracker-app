@@ -31,7 +31,7 @@ export default function FloatingAdd() {
   return <>
     <Pressable accessibilityRole="button" accessibilityLabel="Add food" accessibilityState={{ expanded: open }}
       onPress={() => { void hapticButtonPress(); setOpen(true); }}
-      style={{ position: 'absolute', right: compact ? 14 : 18, bottom: Math.max(96, insets.bottom + 86), zIndex: 90, width: compact ? 58 : 62, height: compact ? 58 : 62, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.coral, borderWidth: 1, borderColor: C.orange, shadowColor: C.orange, shadowOpacity: 0.45, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 6 }}>
+      style={{ position: 'absolute', right: compact ? 14 : 18, bottom: Math.max(112, insets.bottom + 102), zIndex: 90, width: compact ? 58 : 62, height: compact ? 58 : 62, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.coral, borderWidth: 1, borderColor: C.orange, shadowColor: C.orange, shadowOpacity: 0.45, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 6 }}>
       <Plus color={C.onAccent} size={30} strokeWidth={2.8} />
     </Pressable>
     <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
