@@ -350,7 +350,7 @@ function VoiceBubble({ roomId, message, own, colors }: { roomId: string; message
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
         <View style={{ width: 42, height: 42 }}>
           <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: '#F3E2BC', borderWidth: 1.5, borderColor: '#C98A4B', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-            <PixelAvatar spriteId={message.senderAvatar ?? 'male-01'} size={38} />
+            <PixelAvatar spriteId={message.senderAvatar ?? 'male-01'} size={38} breathing={false} interactive={false} />
           </View>
           <View style={{ position: 'absolute', right: -2, bottom: -2, width: 18, height: 18, borderRadius: 9, backgroundColor: colors.green, borderWidth: 2, borderColor: own ? CHAT_TOKENS.own.bg : CHAT_TOKENS.other.bg, alignItems: 'center', justifyContent: 'center' }}>
             <Mic size={10} color="#10231A" />
@@ -2039,15 +2039,15 @@ export default function RoomChatScreen() {
             <Trash2 size={19} color="#fff" />
           </Pressable>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-              <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: recordPaused ? '#C98A4B' : '#FF4D4D' }} />
-              <Text style={{ color: CHAT_TOKENS.input.text, fontWeight: '900' }}>{durationLabel(recordElapsedMs)}</Text>
-              <Text numberOfLines={1} style={{ color: CHAT_TOKENS.input.placeholder, fontSize: 11, flex: 1 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <View style={{ width: 10, height: 10, flexShrink: 0, borderRadius: 5, backgroundColor: recordPaused ? '#C98A4B' : '#FF4D4D' }} />
+              <Text numberOfLines={1} style={{ width: 48, flexShrink: 0, color: CHAT_TOKENS.input.text, fontWeight: '900', fontVariant: ['tabular-nums'] }}>{durationLabel(recordElapsedMs)}</Text>
+              <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: CHAT_TOKENS.input.placeholder, fontSize: 11, flex: 1, minWidth: 0 }}>
                 {recordPaused ? 'Paused hai. Resume karke aage bolo' : recordElapsedMs > 270000 ? `${durationLabel(300000 - recordElapsedMs)} bacha hai` : 'Recording… max 5:00'}
               </Text>
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, height: 22, overflow: 'hidden', marginTop: 2 }}>
-              {normalizeWaveform(recordSamples.slice(-36), 28).map((level, i) => (
+              {[0.35, 0.62, 0.45, 0.8, 0.55, 0.92, 0.48, 0.7, 0.4, 0.84, 0.58, 0.66, 0.38, 0.76, 0.52, 0.88, 0.44, 0.64, 0.36, 0.78, 0.56, 0.68, 0.42, 0.82, 0.5, 0.6, 0.4, 0.72].map((level, i) => (
                 <View key={i} style={{ width: 3, height: 5 + Math.round(level * 15), borderRadius: 2, backgroundColor: recordPaused ? 'rgba(107,79,51,0.45)' : '#E86A4A' }} />
               ))}
             </View>
