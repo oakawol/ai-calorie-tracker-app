@@ -14,11 +14,9 @@ import HydrationCard, { waterTotalMl } from '../HydrationCard';
 import { LowChips, microSummary } from '../MicronutrientsCard';
 import PixelAvatar from '../PixelAvatar';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
-import PixelGardenCard from '../PixelGardenCard';
 import StepsDetailModal from '../StepsDetailModal';
 import ThemeLogo from '../ThemeLogo';
 import FestivalHomeDecoration from '../FestivalHomeDecoration';
-import WeeklyCoachCard from '../WeeklyCoachCard';
 import CalorieRing from '../../src/components/CalorieRing';
 import { getHealthStatus, readHealthSummary, type HealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { useNutrition } from '../../src/store';
@@ -387,11 +385,6 @@ export default function TodayScreen() {
           <Text style={[s.sub, { fontSize: 12 }]}>{id === 'resources' ? 'Simple honest tips' : 'Streak and freezes'}</Text>
         </Pressable>)}
       </View>
-
-      <WeeklyCoachCard />
-
-      <PixelGardenCard calories={total.calories} calorieGoal={goal.calories} protein={total.protein} proteinGoal={goal.protein}
-        waterMl={waterTotal} waterGoalMl={waterGoal} mealsLogged={entries.length} />
 
       <Pressable accessibilityRole="button" accessibilityLabel="Open Nutrition meals" onPress={() => go('/log')}>
         <Card>
