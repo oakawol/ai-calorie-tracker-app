@@ -21,8 +21,8 @@ describe('Instagram DM chat polish', () => {
   it('keeps circular header actions and active status readable', () => {
     expect(roomChat).toContain('styles.headerCircle');
     expect(roomChat).toContain('Active now');
-    expect(roomChat).toContain('seen today ${time}');
-    expect(roomChat).toContain('lastSeenLabel(other?.lastSeenAt, compactChat)');
+    expect(roomChat).toContain('headerPresenceStatus({');
+    expect(roomChat).toContain('backgroundColor: dm.online');
     expect(roomChat).toContain('Chat background');
     expect(roomChat).toContain('Search messages');
     expect(roomChat).toContain('Music party');

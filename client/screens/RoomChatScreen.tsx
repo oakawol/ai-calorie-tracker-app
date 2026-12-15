@@ -35,6 +35,7 @@ import ProfileAvatar from '../ProfileAvatar';
 import { profilePhotoAvatarRef } from '../../shared/profilePhoto';
 import { applyTypingEvent, pruneTypers, typingLabel, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
 import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOICE_RECORDING_HEARTBEAT_MS, type VoiceRecordersByRoom } from '../../shared/voiceRecordingPresence';
+import { headerPresenceStatus, memberPresenceLabel } from '../../shared/presenceStatus';
 import { formatFileSize, isAllowedRoomDocument, isHdRoomImage, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, roomTickState, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
@@ -181,16 +182,6 @@ function TypingBubble({ typers, colors }: { typers: TyperPresence[]; colors: Ret
 function durationLabel(ms: number): string {
   const total = Math.max(0, Math.round(ms / 1000));
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
-}
-function lastSeenLabel(at?: number, compact = false): string {
-  if (!at) return 'offline';
-  const date = new Date(at);
-  const today = new Date();
-  const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  if (date.toDateString() === today.toDateString()) return compact ? `seen today ${time}` : `last seen today ${time}`;
-  const yesterday = new Date(today); yesterday.setDate(today.getDate() - 1);
-  if (date.toDateString() === yesterday.toDateString()) return compact ? `seen yesterday ${time}` : `last seen yesterday ${time}`;
-  return `${compact ? 'seen' : 'last seen'} ${date.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${time}`;
 }
 function RichMessageText({ text, own, memberNames, big }: { text: string; own: boolean; memberNames: string[]; big?: boolean }) {
   const dm = dmChatTheme(useColorScheme());
@@ -1060,7 +1051,12 @@ export default function RoomChatScreen() {
             : item));
         }
       }
-      if (event.type === 'presence' || event.type === 'read' || event.type === 'delivered') void refreshRooms().catch(() => undefined);
+      if (event.type === 'presence') {
+        setRooms(current => current.map(room => room.id === event.roomId
+          ? { ...room, members: event.members, memberCount: event.members.length }
+          : room));
+      }
+      if (event.type === 'read' || event.type === 'delivered') void refreshRooms().catch(() => undefined);
       if (event.type === 'wallpaper' || event.type === 'room_icon') void refreshRooms().catch(() => undefined);
       if (event.type === 'pins' && activeRoomRef.current === event.roomId) setPinnedIds(event.pinnedMessageIds);
       if (event.type === 'music' && activeRoomRef.current === event.roomId) applyMusic(event.music);
@@ -1727,7 +1723,6 @@ export default function RoomChatScreen() {
   }, [visibleMessages]);
   const sharedWallpaper = activeRoom?.wallpaper ?? null;
   const showWallpaperPhoto = sharedWallpaper?.kind === 'photo' && !!wallpaperPhotoUri;
-  const onlineCount = activeRoom?.members.filter(member => member.online).length ?? 0;
 
   if (!signedIn) {
     const openSignIn = () => {
@@ -1866,7 +1861,7 @@ export default function RoomChatScreen() {
                 style={[styles.roomRow, { backgroundColor: colors.card, borderColor: 'transparent' }]}>
                 <View style={[styles.roomAvatar, { backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
                   <RoomIconView room={room} fallbackName={other?.displayName ?? room.name} fallbackUserId={other?.userId} fallbackAvatarRef={other?.avatarId} size={44} />
-                  {room.members.some(member => member.online && member.userId !== me) && <View style={[styles.onlineDot, { backgroundColor: dm.accent, borderColor: colors.bg }]} />}
+                  {room.members.some(member => member.online && member.userId !== me) && <View accessibilityLabel="Active now" style={[styles.onlineDot, { backgroundColor: dm.online, borderColor: colors.bg }]} />}
                 </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -2008,8 +2003,13 @@ export default function RoomChatScreen() {
           </View>
         ) : (
           <>
-            <Pressable accessibilityLabel="Change group icon" onPress={() => setShowIcon(true)} style={{ width: compactChat ? 36 : 40, height: compactChat ? 36 : 40, borderRadius: compactChat ? 18 : 20, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: dm.surfaceStrong }}>
-              <RoomIconView room={activeRoom} fallbackName={activeRoom.members.find(member => member.userId !== me)?.displayName ?? activeRoom.name} fallbackUserId={activeRoom.members.find(member => member.userId !== me)?.userId} fallbackAvatarRef={activeRoom.members.find(member => member.userId !== me)?.avatarId} size={compactChat ? 36 : 40} />
+            <Pressable accessibilityLabel="Change group icon" onPress={() => setShowIcon(true)} style={{ width: compactChat ? 36 : 40, height: compactChat ? 36 : 40, alignItems: 'center', justifyContent: 'center' }}>
+              <View style={{ width: compactChat ? 36 : 40, height: compactChat ? 36 : 40, borderRadius: compactChat ? 18 : 20, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: dm.surfaceStrong }}>
+                <RoomIconView room={activeRoom} fallbackName={activeRoom.members.find(member => member.userId !== me)?.displayName ?? activeRoom.name} fallbackUserId={activeRoom.members.find(member => member.userId !== me)?.userId} fallbackAvatarRef={activeRoom.members.find(member => member.userId !== me)?.avatarId} size={compactChat ? 36 : 40} />
+              </View>
+              {activeRoom.memberCount === 2 && activeRoom.members.some(member => member.userId !== me && member.online) && (
+                <View accessibilityLabel="Active now" style={{ position: 'absolute', right: -1, bottom: -1, width: 13, height: 13, borderRadius: 7, borderWidth: 2, borderColor: dm.bg, backgroundColor: dm.online }} />
+              )}
             </Pressable>
             <Pressable accessibilityLabel="Room members and invite code" onPress={() => setShowMembers(true)} style={{ flex: 1, minWidth: 0 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 0 }}>
@@ -2018,27 +2018,23 @@ export default function RoomChatScreen() {
               </View>
               {(() => {
                 const activeRecorders = Object.values(voiceRecorders[activeRoom.id] ?? {});
-                if (activeRecorders.length) {
-                  return (
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 }}>
-                      <RecordingMicPulse size={11} />
-                      <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: dm.danger, fontSize: 12.5, lineHeight: 17, fontWeight: '700' }}>{voiceRecordingLabel(activeRecorders)}</Text>
-                    </View>
-                  );
-                }
+                const status = headerPresenceStatus({
+                  members: activeRoom.members,
+                  memberCount: activeRoom.memberCount,
+                  me,
+                  recordingLabel: activeRecorders.length ? voiceRecordingLabel(activeRecorders) : undefined,
+                  typingLabel: Object.keys(typersByRoom[activeRoom.id] ?? {}).length
+                    ? typingLabel(Object.values(typersByRoom[activeRoom.id] ?? {}))
+                    : undefined,
+                });
                 return (
-                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} style={{ color: dm.muted, fontSize: 13, lineHeight: 18, includeFontPadding: true }}>
-                    {Object.keys(typersByRoom[activeRoom.id] ?? {}).length
-                      ? typingLabel(Object.values(typersByRoom[activeRoom.id] ?? {}))
-                      : onlineCount > 1
-                        ? `${activeRoom.memberCount} members · ${onlineCount} active`
-                        : activeRoom.memberCount === 2
-                          ? (() => {
-                              const other = activeRoom.members.find(member => member.userId !== me);
-                              return other?.online ? 'Active now' : lastSeenLabel(other?.lastSeenAt, compactChat);
-                            })()
-                          : `${activeRoom.memberCount} members`}
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                    {status.kind === 'recording' && <RecordingMicPulse size={11} />}
+                    {status.showOnlineDot && <View accessibilityLabel="Active now" style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dm.online }} />}
+                    <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? dm.danger : dm.muted, fontSize: 12.5, lineHeight: 17, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '700' : '400', includeFontPadding: true }}>
+                      {status.label}
+                    </Text>
+                  </View>
                 );
               })()}
             </Pressable>
@@ -2326,7 +2322,7 @@ export default function RoomChatScreen() {
             >
               <ProfileAvatar name={member.displayName} userId={member.userId} avatarRef={member.avatarId} localPhotoUri={member.userId === me ? n.profile.profilePhotoDataUri : undefined} size={30} />
               <Text style={{ color: colors.text, fontWeight: '800' }}>@{member.displayName}</Text>
-              <Text style={{ color: member.online ? colors.green : colors.muted, fontSize: 11 }}>{member.online ? 'online' : 'offline'}</Text>
+              <Text style={{ color: member.online ? colors.green : colors.muted, fontSize: 11 }}>{memberPresenceLabel(member)}</Text>
             </Pressable>
           ))}
         </View>
@@ -2555,7 +2551,7 @@ export default function RoomChatScreen() {
                   <ProfileAvatar name={member.displayName} userId={member.userId} avatarRef={member.avatarId} localPhotoUri={member.userId === me ? n.profile.profilePhotoDataUri : undefined} size={36} />
                   <View style={{ flex: 1 }}>
                     <Text style={{ color: colors.text, fontWeight: '700' }}>{member.displayName}{member.userId === me ? ' (You)' : ''}</Text>
-                    <Text style={{ color: member.online ? colors.green : colors.muted, fontSize: 12 }}>{member.online ? 'online' : lastSeenLabel(member.lastSeenAt)}</Text>
+                    <Text style={{ color: member.online ? colors.green : colors.muted, fontSize: 12 }}>{memberPresenceLabel(member)}</Text>
                   </View>
                 </View>
               ))}

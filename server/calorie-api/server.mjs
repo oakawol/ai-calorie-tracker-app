@@ -1675,6 +1675,11 @@ function broadcastPresence(roomId) {
   const online = onlineUserIds();
   broadcastToRoom(roomId, { type: 'presence', roomId, members: roomMembers(roomId).map(member => serializeMember(member, online)) });
 }
+// Last seen only ever moves forward. Disconnect writes the final value
+// so a long online session never shows the old sign in time.
+function touchLastSeen(userId, at = now()) {
+  db.prepare('UPDATE room_members SET last_seen_at = MAX(last_seen_at, ?) WHERE user_id = ?').run(at, userId);
+}
 function roomReceipts(roomId) {
   return roomMembers(roomId).map(member => ({
     userId: member.user_id,
@@ -2121,15 +2126,25 @@ function handleRoomSocket(req, socket) {
   socket.setNoDelay(true);
   let user = null;
   let buffer = Buffer.alloc(0);
-  const pingTimer = setInterval(() => { if (!socket.destroyed) { try { socket.write(Buffer.from([0x89, 0])); } catch {} } }, 30000);
+  let lastActivityAt = now();
+  let lastSeenWrittenAt = 0;
+  const pingTimer = setInterval(() => {
+    if (socket.destroyed) return;
+    // A phone that vanished without closing must not stay Active now.
+    // Client heartbeat is 25 seconds so 75 seconds means truly gone.
+    if (user && now() - lastActivityAt > 75000) { socket.destroy(); return; }
+    try { socket.write(Buffer.from([0x89, 0])); } catch {}
+  }, 30000);
   const cleanup = () => {
     clearInterval(pingTimer);
     clearVoiceRecordingForSocket(socket);
     if (!user) return;
-    const sockets = roomSockets.get(user.id);
-    if (sockets) { sockets.delete(socket); if (!sockets.size) roomSockets.delete(user.id); }
-    const rooms = db.prepare('SELECT room_id FROM room_members WHERE user_id = ?').all(user.id);
+    const goneUserId = user.id;
+    const sockets = roomSockets.get(goneUserId);
+    if (sockets) { sockets.delete(socket); if (!sockets.size) roomSockets.delete(goneUserId); }
+    const rooms = db.prepare('SELECT room_id FROM room_members WHERE user_id = ?').all(goneUserId);
     user = null;
+    if (!roomSockets.has(goneUserId)) touchLastSeen(goneUserId, lastActivityAt);
     for (const row of rooms) broadcastPresence(row.room_id);
   };
   socket.on('close', cleanup);
@@ -2154,6 +2169,7 @@ function handleRoomSocket(req, socket) {
       if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
       if (opcode === 0x8) { try { socket.write(Buffer.from([0x88, 0])); } catch {} socket.end(); return; }
       if (opcode === 0x9) { try { socket.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); } catch {} continue; }
+      if (opcode === 0xa) { lastActivityAt = now(); continue; }
       if (opcode !== 0x1) continue;
       let event;
       try { event = JSON.parse(payload.toString()); } catch { continue; }
@@ -2164,7 +2180,9 @@ function handleRoomSocket(req, socket) {
         user = { id: row.id, email: row.email };
         if (!roomSockets.has(user.id)) roomSockets.set(user.id, new Set());
         roomSockets.get(user.id).add(socket);
-        db.prepare('UPDATE room_members SET last_seen_at = ? WHERE user_id = ?').run(now(), user.id);
+        lastActivityAt = now();
+        lastSeenWrittenAt = lastActivityAt;
+        touchLastSeen(user.id, lastActivityAt);
         wsSend(socket, { type: 'ready', userId: user.id });
         for (const room of db.prepare('SELECT room_id FROM room_members WHERE user_id = ?').all(user.id)) {
           broadcastPresence(room.room_id);
@@ -2176,6 +2194,7 @@ function handleRoomSocket(req, socket) {
         }
         continue;
       }
+      lastActivityAt = now();
       if (event?.type === 'typing' && typeof event.roomId === 'string' && roomMember(event.roomId, user.id)) {
         const member = roomMember(event.roomId, user.id);
         broadcastToRoom(event.roomId, { type: 'typing', roomId: event.roomId, userId: user.id, displayName: member.display_name, avatarId: profilePhotoRef(user.id), typing: event.typing === true }, user.id);
@@ -2187,7 +2206,13 @@ function handleRoomSocket(req, socket) {
       if (event?.type === 'delivered' && typeof event.roomId === 'string') {
         markRoomDelivered(event.roomId, user.id, Number(event.at));
       }
-      if (event?.type === 'ping') wsSend(socket, { type: 'pong' });
+      if (event?.type === 'ping') {
+        if (lastActivityAt - lastSeenWrittenAt >= 20000) {
+          lastSeenWrittenAt = lastActivityAt;
+          touchLastSeen(user.id, lastActivityAt);
+        }
+        wsSend(socket, { type: 'pong' });
+      }
     }
   });
 }
@@ -2324,7 +2349,7 @@ const server = http.createServer(async (req, res) => {
       if (!user) return json(res, 401, { error: 'Sign in with your Oakawol email account to use chat rooms.', code: 'rooms_sign_in_required' });
       const online = onlineUserIds();
       if (req.method === 'GET' && url.pathname === '/rooms') {
-        db.prepare('UPDATE room_members SET last_seen_at = ? WHERE user_id = ?').run(now(), user.id);
+        touchLastSeen(user.id);
         const rooms = db.prepare(`SELECT rooms.* FROM rooms JOIN room_members ON room_members.room_id = rooms.id
           WHERE room_members.user_id = ? ORDER BY room_members.pinned DESC, COALESCE((SELECT MAX(created_at) FROM room_messages WHERE room_id = rooms.id), rooms.created_at) DESC`).all(user.id);
         return json(res, 200, { rooms: rooms.map(room => roomSummary(room, user.id, online)), me: { userId: user.id } });

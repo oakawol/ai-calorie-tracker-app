@@ -594,6 +594,7 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
   let closed = false;
   let socket: WebSocket | null = null;
   let retry: ReturnType<typeof setTimeout> | null = null;
+  let heartbeat: ReturnType<typeof setInterval> | null = null;
   let attempts = 0;
 
   const connect = async () => {
@@ -606,7 +607,14 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
     socket.onmessage = event => {
       try {
         const parsed = JSON.parse(String(event.data)) as RoomSocketEvent;
-        if (parsed.type === 'ready') { attempts = 0; onState(true); }
+        if (parsed.type === 'ready') {
+          attempts = 0;
+          onState(true);
+          if (heartbeat) clearInterval(heartbeat);
+          heartbeat = setInterval(() => {
+            try { socket?.send(JSON.stringify({ type: 'ping' })); } catch { /* reconnect handles it */ }
+          }, 25000);
+        }
         if (parsed.type === 'music') {
           const music = sanitizeRoomMusicState(parsed.music, parsed.roomId);
           if (!music) return;
@@ -618,6 +626,7 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
     };
     socket.onerror = () => { try { socket?.close(); } catch { /* already closed */ } };
     socket.onclose = () => {
+      if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
       onState(false);
       if (closed) return;
       attempts += 1;
@@ -638,6 +647,7 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
     },
     close() {
       closed = true;
+      if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
       if (retry) clearTimeout(retry);
       try { socket?.close(); } catch { /* already closed */ }
     },

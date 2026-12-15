@@ -582,6 +582,43 @@ test('chat rooms voice recording presence start stop and disconnect', async t =>
   assert.ok(one.events.some(event => event.type === 'recording' && event.displayName === 'Dost' && event.recording === false));
 });
 
+test('chat presence last seen updates on heartbeat and disconnect', async t => {
+  const { base, dbPath } = await startServer(t);
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const h2 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN2}` };
+  const created = await (await fetch(`${base}/rooms`, { method: 'POST', headers: h1, body: JSON.stringify({ name: 'Presence room', displayName: 'Aviral' }) })).json();
+  await fetch(`${base}/rooms/join`, { method: 'POST', headers: h2, body: JSON.stringify({ code: created.room.inviteCode, displayName: 'Cutie' }) });
+  const connect = async token => {
+    const events = [];
+    const ws = new WebSocket(`${base.replace('http', 'ws')}/rooms/socket`);
+    t.after(() => { try { ws.close(); } catch {} });
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+    ws.onmessage = event => events.push(JSON.parse(event.data));
+    ws.send(JSON.stringify({ type: 'auth', token }));
+    await new Promise(resolve => setTimeout(resolve, 250));
+    return { ws, events };
+  };
+  const one = await connect(TOKEN);
+  const two = await connect(TOKEN2);
+  const onlineEvent = [...one.events].reverse().find(event => event.type === 'presence');
+  assert.ok(onlineEvent.members.find(member => member.userId === 'user-2').online);
+  // Pretend the stored value is old. A heartbeat must move it forward.
+  const db = new DatabaseSync(dbPath);
+  db.prepare('UPDATE room_members SET last_seen_at = 1000 WHERE user_id = ?').run('user-2');
+  db.close();
+  two.ws.send(JSON.stringify({ type: 'ping' }));
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.ok(two.events.some(event => event.type === 'pong'));
+  const beforeClose = Date.now();
+  two.ws.close();
+  await new Promise(resolve => setTimeout(resolve, 400));
+  const offlineEvent = [...one.events].reverse().find(event => event.type === 'presence');
+  const cutie = offlineEvent.members.find(member => member.userId === 'user-2');
+  assert.equal(cutie.online, false);
+  assert.ok(cutie.lastSeenAt >= beforeClose - 1000);
+  assert.ok(cutie.lastSeenAt <= Date.now());
+});
+
 test('chat rooms wallpaper icon pins and pin room ordering', async t => {
   const { base } = await startServer(t);
   const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
