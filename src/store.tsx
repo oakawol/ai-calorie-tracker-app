@@ -50,6 +50,9 @@ interface NutritionContext extends AccountData {
 const Context = createContext<NutritionContext | null>(null);
 const GUEST_KEY = '@reshape/guest/v1';
 const accountKey = (id: string) => `@reshape/account/${id}/v1`;
+const LAST_ORACLE_USER_KEY = '@reshape/lastOracleUser/v1';
+const GUEST_CLAIMED_KEY = '@reshape/guestClaimedBy/v1';
+const dirtyKey = (id: string) => `@reshape/account/${id}/dirty/v1`;
 const createDemo = (): AccountData => { const logs = createDemoLogs(); return { logs, weights: createDemoWeights(), goals: { ...DEFAULT_GOALS }, profile: { ...DEFAULT_PROFILE, onboardingCompleted: true }, completedDays: [], foodHistory: buildFoodHistory(logs), savedFoods: [], waterLogs: [], coachCheckins: [], ...emptyExtras() }; };
 const emptyAccount = (): AccountData => ({ logs: [], weights: [], goals: { ...DEFAULT_GOALS }, profile: { ...DEFAULT_PROFILE, onboardingCompleted: false }, completedDays: [], foodHistory: [], savedFoods: [], waterLogs: [], coachCheckins: [], ...emptyExtras() });
 const id = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
@@ -79,12 +82,16 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [selectedDate, setSelectedDate] = useState(localDate());
   const [today, setToday] = useState(localDate());
+  const todayRef = useRef(today);
   const [user, setUser] = useState<AppUser | null>(null);
   const userRef = useRef<AppUser | null>(null);
   const authKind = useRef<'guest' | 'oracle'>('guest');
   const [authKindState, setAuthKindState] = useState<'guest' | 'oracle'>('guest');
   const setAuthKind = (kind: 'guest' | 'oracle') => { authKind.current = kind; setAuthKindState(kind); };
   const oracleSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const oracleSyncSeq = useRef(0);
+  const diaryLoadedRef = useRef(false);
+  const diaryUpdatedAtRef = useRef<number | null>(null);
   const [syncStatus, setSyncStatus] = useState<NutritionContext['syncStatus']>('local');
   const [error, setError] = useState<string | null>(null);
   const [healthSyncMessage, setHealthSyncMessage] = useState<string | null>(null);
@@ -101,16 +108,31 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     persistQueue.current = pending; await pending;
   };
   const scheduleOracleSync = (next: AccountData) => {
-    if (authKind.current !== 'oracle') return;
+    if (authKind.current !== 'oracle' || !userRef.current) return;
+    const owner = userRef.current.id;
+    const seq = ++oracleSyncSeq.current;
+    setSyncStatus('syncing');
+    void AsyncStorage.setItem(dirtyKey(owner), String(Date.now())).catch(() => undefined);
     if (oracleSyncTimer.current) clearTimeout(oracleSyncTimer.current);
     oracleSyncTimer.current = setTimeout(() => {
       void (async () => {
+        if (seq !== oracleSyncSeq.current || userRef.current?.id !== owner) return;
         const migrated = await migrateInlinePhotos(next);
         if (migrated.failures > 0) throw new Error('photo upload failed');
-        if (migrated.data !== next) { await persist(migrated.data, userRef.current ? accountKey(userRef.current.id) : GUEST_KEY); apply(migrated.data); }
-        await oracleSaveDiary(migrated.data);
-      })().then(() => setSyncStatus('synced')).catch(() => setSyncStatus('error'));
+        if (seq !== oracleSyncSeq.current || userRef.current?.id !== owner) return;
+        if (migrated.data !== next) { await persist(migrated.data, accountKey(owner)); if (userRef.current?.id === owner) apply(migrated.data); }
+        diaryUpdatedAtRef.current = await oracleSaveDiary(migrated.data, diaryUpdatedAtRef.current);
+        if (seq === oracleSyncSeq.current && userRef.current?.id === owner) {
+          await AsyncStorage.removeItem(dirtyKey(owner)).catch(() => undefined);
+          setSyncStatus('synced');
+        }
+      })().catch(() => { if (seq === oracleSyncSeq.current && userRef.current?.id === owner) setSyncStatus('error'); });
     }, 800);
+  };
+  const cancelOracleSync = () => {
+    oracleSyncSeq.current += 1;
+    if (oracleSyncTimer.current) clearTimeout(oracleSyncTimer.current);
+    oracleSyncTimer.current = null;
   };
   async function migrateInlinePhotos(data: AccountData): Promise<{ data: AccountData; failures: number }> {
     if (!hasInlineMealPhoto(data)) return { data, failures: 0 };
@@ -128,21 +150,47 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     const logs = await Promise.all(data.logs.map(convert));
     const foodHistory = await Promise.all(data.foodHistory.map(convert));
     const savedFoods = await Promise.all(data.savedFoods.map(async routine => ({ ...routine, foods: await Promise.all(routine.foods.map(convert)) })));
-    return { data: { ...data, logs, foodHistory, savedFoods }, failures };
+    const progressPhotos = await Promise.all((data.progressPhotos ?? []).map(async photo => {
+      const base64 = inlinePhotoBase64(photo.image);
+      if (!base64 || photo.photoId) return photo;
+      try {
+        let photoId = cache.get(base64);
+        if (!photoId) { photoId = await oracleUploadPhoto(base64); cache.set(base64, photoId); }
+        return { ...photo, image: undefined, photoId };
+      } catch { failures += 1; return photo; }
+    }));
+    return { data: { ...data, logs, foodHistory, savedFoods, progressPhotos }, failures };
   }
   async function loadOracleAccount(oracleUser: AppUser) {
+    cancelOracleSync();
+    diaryLoadedRef.current = false;
     const turn = ++revision.current;
+    void AsyncStorage.setItem(LAST_ORACLE_USER_KEY, JSON.stringify(oracleUser)).catch(() => undefined);
     setAuthKind('oracle');
     userRef.current = oracleUser; setUser(oracleUser); setReady(false); setError(null); setHealthSyncMessage(null);
     void activateReminderAccount(oracleUser.id).catch(() => {});
     try {
       const cached = readData(await AsyncStorage.getItem(accountKey(oracleUser.id)));
-      if (cached) apply(cached);
+      if (cached) { apply(cached); diaryLoadedRef.current = true; }
       setSyncStatus('syncing');
-      const remote = await oracleLoadDiary<AccountData>();
+      const remoteResult = await oracleLoadDiary<AccountData>();
+      const remote = remoteResult.data;
+      diaryUpdatedAtRef.current = remoteResult.updatedAt;
       if (turn !== revision.current) return;
       const parsed = remote ? readData(JSON.stringify(remote)) : null;
-      const source = parsed ?? cached ?? readData(await AsyncStorage.getItem(GUEST_KEY));
+      if (remote && !parsed) {
+        setSyncStatus('error');
+        setError('Cloud diary format samajh nahi aaya. Data safe rakhne ke liye overwrite nahi kiya. App update karke phir try karo.');
+        return;
+      }
+      const dirty = Boolean(await AsyncStorage.getItem(dirtyKey(oracleUser.id)).catch(() => null));
+      let guest: AccountData | null = null;
+      if (!parsed && !cached) {
+        const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null);
+        if (!claimedBy || claimedBy === oracleUser.id) guest = readData(await AsyncStorage.getItem(GUEST_KEY));
+      }
+      const source = dirty && cached ? cached : parsed ?? cached ?? guest;
+      if (source && guest && source === guest) void AsyncStorage.setItem(GUEST_CLAIMED_KEY, oracleUser.id).catch(() => undefined);
       if (source) {
         const migrated = await migrateInlinePhotos(source);
         if (turn !== revision.current) return;
@@ -150,7 +198,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         if (turn !== revision.current) return;
         apply(migrated.data);
         if (migrated.failures > 0) { setSyncStatus('error'); setError('Your diary is on this device. A meal photo could not upload to your private Oakawol storage yet.'); return; }
-        await oracleSaveDiary(migrated.data);
+        diaryUpdatedAtRef.current = await oracleSaveDiary(migrated.data, dirty && cached ? null : diaryUpdatedAtRef.current);
+        await AsyncStorage.removeItem(dirtyKey(oracleUser.id)).catch(() => undefined);
+        diaryLoadedRef.current = true;
       }
       if (turn === revision.current) setSyncStatus('synced');
     } catch {
@@ -158,6 +208,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     } finally { if (turn === revision.current) setReady(true); }
   }
   async function loadGuestAccount() {
+    cancelOracleSync();
     const turn = ++revision.current;
     setAuthKind('guest');
     userRef.current = null; setUser(null); setReady(false); setError(null);
@@ -165,25 +216,39 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       const cached = readData(await AsyncStorage.getItem(GUEST_KEY));
       if (turn !== revision.current) return;
       if (cached) apply(cached); else { apply(emptyAccount()); await persist(dataRef.current, GUEST_KEY); }
+      diaryLoadedRef.current = true;
       setSyncStatus('local');
     } finally { if (turn === revision.current) setReady(true); }
   }
   useEffect(() => {
     let active = true;
     void (async () => {
-      const oracleUser = await oracleCurrentUser();
+      let oracleUser: AppUser | null = null;
+      try { oracleUser = await oracleCurrentUser(); }
+      catch {
+        const saved = await AsyncStorage.getItem(LAST_ORACLE_USER_KEY).catch(() => null);
+        try { oracleUser = saved ? JSON.parse(saved) as AppUser : null; } catch { oracleUser = null; }
+      }
       if (!active) return;
-      if (oracleUser) await loadOracleAccount(oracleUser);
+      if (oracleUser?.id) await loadOracleAccount(oracleUser);
       else await loadGuestAccount();
     })();
+    const rollDate = () => {
+      const next = localDate();
+      if (next !== todayRef.current) {
+        setSelectedDate(current => current === todayRef.current ? next : current);
+        todayRef.current = next;
+        setToday(next);
+      }
+    };
     const listener = AppState.addEventListener('change', state => {
-      if (state === 'active') { setToday(localDate()); setForegroundTick(tick => tick + 1); }
+      if (state === 'active') { rollDate(); setForegroundTick(tick => tick + 1); }
     });
-    const calendarTimer = setInterval(() => setToday(localDate()), 30000);
+    const calendarTimer = setInterval(rollDate, 30000);
     return () => { active = false; listener.remove(); clearInterval(calendarTimer); };
   }, []);
   async function mutate(change: (current: AccountData) => AccountData) {
-    if (!ready) throw new Error('Your diary is still loading. Please try again in a moment.');
+    if (!ready || !diaryLoadedRef.current) throw new Error('Your diary is still loading. Please try again in a moment.');
     const owner = userRef.current?.id; const turn = revision.current;
     const pending = mutationQueue.current.catch(() => {}).then(async () => {
       try {
@@ -192,7 +257,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         const before = dataRef.current; const next = change(before);
         await persist(next, owner ? accountKey(owner) : GUEST_KEY);
         if (turn !== revision.current) return;
-        apply(next); setError(null); setSyncStatus(owner ? 'synced' : 'local'); scheduleOracleSync(next);
+        apply(next); setError(null); setSyncStatus(owner ? 'syncing' : 'local'); scheduleOracleSync(next);
         return { before, next };
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Could not save. Please try again.';
@@ -291,7 +356,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async addBiomarker(log) { await mutate(current => ({ ...current, biomarkers: [...current.biomarkers, { ...log, id: id() }] })); },
     async addProgressPhoto(photo) { await mutate(current => ({ ...current, progressPhotos: [...current.progressPhotos, { ...photo, id: id() }] })); },
     async updateAppSettings(patch) { await mutate(current => ({ ...current, appSettings: { ...current.appSettings, ...patch } })); },
-    async updateProfile(patch) { await mutate(current => { const profile = { ...current.profile, ...patch }; return { ...current, profile, goals: calculateDailyTargets(profile) }; }); },
+    async updateProfile(patch) { await mutate(current => { const profile = { ...current.profile, ...patch }; const relevant = ['sex','age','height','weight','targetWeight','activity','goal','weeklyRateKg','bodyFatPct','proteinGoalG','fiberGoalG','waterGoalMl','dailyStepsGoal'].some(key => key in patch); return { ...current, profile, goals: relevant ? calculateDailyTargets(profile) : current.goals }; }); },
     async uploadMealPhoto(imageBase64) { if (authKind.current !== 'oracle') return null; return oracleUploadPhoto(imageBase64); },
     async weeklyReportEmail() { if (authKind.current !== 'oracle') return false; return oracleWeeklyReportPreference(); },
     async setWeeklyReportEmail(enabled) { if (authKind.current !== 'oracle') throw new Error('Sign in with your Oakawol email account first.'); return oracleSetWeeklyReportPreference(enabled); },
@@ -336,7 +401,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       const result = await mutate(current => ({ ...current, savedFoods: current.savedFoods.filter(food => food.id !== routineId) }));
       if (result) { cleanupOrphanPhotos(result.before, result.next); void hapticDelete(); }
     },
-    async addSavedFood(routineId, date = localDate()) {
+    async addSavedFood(routineId, date = selectedDate) {
       const routine = dataRef.current.savedFoods.find(food => food.id === routineId);
       if (!routine) throw new Error('This routine is no longer saved.');
       await value.addFood(combineFoods(routine.name, routine.foods), routine.meal, date);
@@ -357,7 +422,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       parseLocalDate(date);
       if (!Number.isFinite(weight) || weight < 30 || weight > 400) throw new Error('Enter a weight between 30 and 400 kg.');
       const log: WeightLog = { id: dataRef.current.weights.find(w => w.date === date)?.id ?? id(), date, weight };
-      const result = await mutate(current => ({ ...current, weights: [...current.weights.filter(w => w.date !== date), log].sort((a,b) => a.date.localeCompare(b.date)) }));
+      const result = await mutate(current => { const weights = [...current.weights.filter(w => w.date !== date), log].sort((a,b) => a.date.localeCompare(b.date)); const latest = weights[weights.length - 1]; const profile = latest ? { ...current.profile, weight: latest.weight } : current.profile; return { ...current, weights, profile, goals: latest ? calculateDailyTargets(profile) : current.goals }; });
       if (!result) throw new Error('Weight save nahi ho paya. Phir se try karo.');
       { const owner = userRef.current?.id; void healthWrite(() => writeWeightToHealth(log, owner), owner); }
       return log;
@@ -374,6 +439,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async requestOtp(email) { await requestEmailOtp(email); },
     async verifyOtp(email, code) { const oracleUser = await verifyEmailOtp(email, code); await loadOracleAccount(oracleUser); },
     async signOut() {
+      cancelOracleSync();
       if (authKind.current === 'oracle') await oracleLogout();
       await loadGuestAccount();
     },

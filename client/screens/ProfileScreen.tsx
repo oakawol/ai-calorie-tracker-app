@@ -87,7 +87,7 @@ export default function ProfileScreen() {
   const startWeight = n.profile.startWeight ?? [...n.weights].sort((a, b) => a.date.localeCompare(b.date))[0]?.weight ?? n.profile.weight;
   const goalWeight = n.profile.targetWeight;
   const journeyTotal = Math.abs(startWeight - goalWeight);
-  const journeyDone = journeyTotal > 0 ? Math.min(1, Math.max(0, Math.abs(startWeight - latestWeight) / journeyTotal)) : 0;
+  const journeyDone = journeyTotal > 0 ? Math.min(1, Math.max(0, (startWeight - latestWeight) / (startWeight - goalWeight))) : 0;
   const weeklyRate = n.profile.weeklyRateKg ?? 0.5;
   const remainingKg = Math.abs(latestWeight - goalWeight);
   const expectedGoalDate = weeklyRate > 0 && remainingKg > 0.05

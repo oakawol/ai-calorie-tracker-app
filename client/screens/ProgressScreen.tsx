@@ -197,9 +197,10 @@ export default function ProgressScreen() {
           const num = (value: string) => value.trim() ? Number(value) : undefined;
           const entry = { date: today, bodyFatPct: num(bodyFat), waistCm: num(waist), chestCm: num(chest), armCm: num(arm), thighCm: num(thigh) };
           if ([entry.bodyFatPct, entry.waistCm, entry.chestCm, entry.armCm, entry.thighCm].every((value) => value === undefined)) { setError('Add at least one body measurement.'); return; }
-          if (entry.bodyFatPct !== undefined && (entry.bodyFatPct < 3 || entry.bodyFatPct > 70)) { setError('Body fat should be between 3 and 70 percent.'); return; }
+          if ([entry.bodyFatPct, entry.waistCm, entry.chestCm, entry.armCm, entry.thighCm].some(value => value !== undefined && (!Number.isFinite(value) || value <= 0 || value > 300))) { setError('Measurements sahi number me likho.'); return; }
+          if (entry.bodyFatPct !== undefined && (entry.bodyFatPct < 5 || entry.bodyFatPct > 60)) { setError('Body fat should be between 5 and 60 percent.'); return; }
           void n.addBodyLog(entry).then(() => {
-            if (entry.bodyFatPct !== undefined) void n.updateProfile({ bodyFatPct: entry.bodyFatPct });
+            if (entry.bodyFatPct !== undefined) void n.updateProfile({ bodyFatPct: entry.bodyFatPct }).catch(() => undefined);
             setBodyFat(''); setWaist(''); setChest(''); setArm(''); setThigh(''); setError('');
           }).catch((saveError) => setError(saveError instanceof Error ? saveError.message : 'Could not save body log.'));
         }} />
@@ -221,7 +222,7 @@ export default function ProgressScreen() {
         <Button title="Add biomarker" secondary onPress={() => {
           if (!biomarkerName.trim() || !biomarkerValue.trim()) { setError('Add a biomarker name and value.'); return; }
           void n.addBiomarker({ date: today, name: biomarkerName.trim(), value: biomarkerValue.trim() })
-            .then(() => { setBiomarkerName(''); setBiomarkerValue(''); setError(''); });
+            .then(() => { setBiomarkerName(''); setBiomarkerValue(''); setError(''); }).catch((saveError) => setError(saveError instanceof Error ? saveError.message : 'Could not save biomarker.'));
         }} />
       </Card>
 

@@ -182,10 +182,10 @@ export default function LogScreen() {
 
   const multiplier = food ? (unit === 'gram' ? qty / foodBaseGrams(food) : qty) : 1;
   const effectiveCookingStyle: CookingStyle = isPackagedFood(food) ? 'normal' : cookingStyle;
-  const scaled = food ? applyCookingStyle(scaleMacros(baseMacros, Math.max(0.01, multiplier)), effectiveCookingStyle) : null;
+  const scaled = food ? applyCookingStyle(scaleMacros(baseMacros, Math.max(0.01, multiplier)), effectiveCookingStyle, Math.max(0.01, multiplier)) : null;
 
   const syncInputs = (base: Macros, mult: number, style: CookingStyle) => {
-    const values = applyCookingStyle(scaleMacros(base, Math.max(0.01, mult)), isPackagedFood(food) ? 'normal' : style);
+    const values = applyCookingStyle(scaleMacros(base, Math.max(0.01, mult)), isPackagedFood(food) ? 'normal' : style, Math.max(0.01, mult));
     setMacroInputs({
       calories: String(Math.round(values.calories)),
       protein: String(Math.round(values.protein * 10) / 10),
@@ -234,7 +234,7 @@ export default function LogScreen() {
     const value = Number(text);
     if (!text.trim() || !Number.isFinite(value) || value < 0) return;
     const option = COOKING_STYLE_OPTIONS.find(o => o.id === effectiveCookingStyle);
-    const delta = key === 'calories' ? option?.calorieDelta ?? 0 : key === 'fat' ? option?.fatDeltaG ?? 0 : 0;
+    const delta = (key === 'calories' ? option?.calorieDelta ?? 0 : key === 'fat' ? option?.fatDeltaG ?? 0 : 0) * Math.max(0.01, multiplier);
     setBaseMacros(prev => ({ ...prev, [key]: Math.max(0, (value - delta) / Math.max(0.01, multiplier)) }));
   };
 

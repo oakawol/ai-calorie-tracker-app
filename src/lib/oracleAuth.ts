@@ -18,7 +18,7 @@ async function getToken(): Promise<string | null> {
 async function setToken(token: string | null): Promise<void> {
   if (Platform.OS === 'web') {
     webToken = token;
-    try { token ? window.localStorage.setItem(TOKEN_KEY, token) : window.localStorage.removeItem(TOKEN_KEY); } catch { /* memory only */ }
+    try { if (token) window.localStorage.setItem(TOKEN_KEY, token); else window.localStorage.removeItem(TOKEN_KEY); } catch { /* memory only */ }
     return;
   }
   if (token) await SecureStore.setItemAsync(TOKEN_KEY, token, OPTIONS);
@@ -41,7 +41,7 @@ async function call(path: string, init: RequestInit = {}, auth = false, timeoutM
   } finally { clearTimeout(timer); }
   let body: Record<string, unknown> = {};
   try { body = await response.json() as Record<string, unknown>; } catch { /* empty */ }
-  if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : 'Request failed. Please try again.');
+  if (!response.ok) { const error = new Error(typeof body.error === 'string' ? body.error : 'Request failed. Please try again.') as Error & { status?: number }; error.status = response.status; throw error; }
   return body;
 }
 export async function oracleSessionToken(): Promise<string | null> {
@@ -62,14 +62,18 @@ export async function oracleCurrentUser(): Promise<OracleUser | null> {
   try {
     const body = await call('/me', {}, true);
     return body.user as OracleUser;
-  } catch { await setToken(null); return null; }
+  } catch (error) {
+    if ((error as { status?: number })?.status === 401) { await setToken(null); return null; }
+    throw error;
+  }
 }
-export async function oracleLoadDiary<T>(): Promise<T | null> {
+export async function oracleLoadDiary<T>(): Promise<{ data: T | null; updatedAt: number | null }> {
   const body = await call('/diary', {}, true);
-  return (body.data as T | null) ?? null;
+  return { data: (body.data as T | null) ?? null, updatedAt: typeof body.updatedAt === 'number' ? body.updatedAt : null };
 }
-export async function oracleSaveDiary(data: unknown): Promise<void> {
-  await call('/diary', { method: 'PUT', body: JSON.stringify({ data }) }, true);
+export async function oracleSaveDiary(data: unknown, baseUpdatedAt?: number | null): Promise<number | null> {
+  const body = await call('/diary', { method: 'PUT', body: JSON.stringify({ data, baseUpdatedAt: baseUpdatedAt ?? null }) }, true);
+  return typeof body.updatedAt === 'number' ? body.updatedAt : null;
 }
 export async function oracleLogout(): Promise<void> {
   try { await call('/auth/logout', { method: 'POST', body: '{}' }, true); } catch { /* clear locally anyway */ }
@@ -135,7 +139,7 @@ export async function oracleSetWeeklyReportPreference(enabled: boolean): Promise
 }
 
 export async function oracleGenerateFoodSprite(name: string): Promise<string> {
-  const body = await call('/food-sprite', { method: 'POST', body: JSON.stringify({ name }) }, true);
+  const body = await call('/food-sprite', { method: 'POST', body: JSON.stringify({ name }) }, true, 75000);
   if (typeof body.key !== 'string' || !/^[a-f0-9]{64}$/.test(body.key)) throw new Error('Cute food image is not available.');
   return body.key;
 }

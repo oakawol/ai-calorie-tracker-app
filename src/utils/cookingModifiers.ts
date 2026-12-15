@@ -20,12 +20,12 @@ export const COOKING_STYLE_OPTIONS: CookingStyleOption[] = [
 /**
  * Adjusts macro estimates for cooking oil, butter, or ghee without mutating the base food.
  */
-export function applyCookingStyle(base: Macros, style: CookingStyle): Macros {
+export function applyCookingStyle(base: Macros, style: CookingStyle, multiplier = 1): Macros {
   const option = COOKING_STYLE_OPTIONS.find((o) => o.id === style) ?? COOKING_STYLE_OPTIONS[1]!;
   return {
-    calories: Math.max(0, Math.round(base.calories + option.calorieDelta)),
+    calories: Math.max(0, Math.round(base.calories + option.calorieDelta * multiplier)),
     protein: base.protein,
     carbs: base.carbs,
-    fat: Math.max(0, Math.round((base.fat + option.fatDeltaG) * 10) / 10),
+    fat: Math.max(0, Math.round((base.fat + option.fatDeltaG * multiplier) * 10) / 10),
   };
 }

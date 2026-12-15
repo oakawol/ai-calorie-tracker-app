@@ -19,7 +19,7 @@ export function foodHistoryKey(food: Food): string {
 }
 function snapshot(food: Food): Food {
   return { id: foodHistoryKey(food), foodId: food.foodId, name: food.name.trim(), brand: food.brand, serving: food.serving,
-    source: food.source, image: food.image, photoId: food.photoId, macros: { ...food.macros } };
+    source: food.source, image: food.image, photoId: food.photoId, waterMl: food.waterMl, favorite: food.favorite, generatedSpriteKey: food.generatedSpriteKey, category: food.category, barcode: food.barcode, quantity: food.quantity, servingGrams: food.servingGrams, nutritionPer100g: food.nutritionPer100g ? { ...food.nutritionPer100g } : undefined, fiber: food.fiber, sugar: food.sugar, sodiumMg: food.sodiumMg, saturatedFat: food.saturatedFat, sourceName: food.sourceName, sourceUrl: food.sourceUrl, completeness: food.completeness, missingNutrients: food.missingNutrients ? [...food.missingNutrients] : undefined, nutritionWarnings: food.nutritionWarnings ? [...food.nutritionWarnings] : undefined, macros: { ...food.macros } };
 }
 function timestamp(value: string): number {
   const time = Date.parse(value);

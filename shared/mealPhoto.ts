@@ -1,4 +1,4 @@
-import type { Food } from './types';
+import type { Food, ProgressPhoto } from './types';
 
 export const MEAL_PHOTO_MAX_SIDE = 1280;
 export const MEAL_PHOTO_JPEG_QUALITY = 0.72;
@@ -21,6 +21,7 @@ export interface PhotoCollections {
   logs: readonly Food[];
   foodHistory: readonly Food[];
   savedFoods: readonly { foods: readonly Food[] }[];
+  progressPhotos?: readonly ProgressPhoto[];
 }
 
 export function referencedPhotoIds(data: PhotoCollections): Set<string> {
@@ -29,6 +30,7 @@ export function referencedPhotoIds(data: PhotoCollections): Set<string> {
   data.logs.forEach(add);
   data.foodHistory.forEach(add);
   data.savedFoods.forEach(routine => routine.foods.forEach(add));
+  data.progressPhotos?.forEach(photo => { if (photo.photoId) ids.add(photo.photoId); });
   return ids;
 }
 
@@ -39,7 +41,7 @@ export function orphanedPhotoIds(before: PhotoCollections, after: PhotoCollectio
 
 export function hasInlineMealPhoto(data: PhotoCollections): boolean {
   const check = (food: Food) => inlinePhotoBase64(food.image) !== null;
-  return data.logs.some(check) || data.foodHistory.some(check) || data.savedFoods.some(r => r.foods.some(check));
+  return data.logs.some(check) || data.foodHistory.some(check) || data.savedFoods.some(r => r.foods.some(check)) || (data.progressPhotos?.some(photo => inlinePhotoBase64(photo.image) !== null) ?? false);
 }
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';

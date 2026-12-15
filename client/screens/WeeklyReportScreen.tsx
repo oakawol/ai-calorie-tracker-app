@@ -60,7 +60,7 @@ export default function WeeklyReportScreen() {
   const latestWeight = sortedWeights.at(-1)?.weight ?? n.profile.weight;
   const goalWeight = n.profile.targetWeight;
   const journeyPercent = Math.abs(startWeight - goalWeight) > 0
-    ? Math.min(100, Math.max(0, Math.round((Math.abs(startWeight - latestWeight) / Math.abs(startWeight - goalWeight)) * 100)))
+    ? Math.min(100, Math.max(0, Math.round(((startWeight - latestWeight) / (startWeight - goalWeight)) * 100)))
     : 100;
   let maintenance: number | null = null;
   try { maintenance = calculateTdee(n.profile); } catch { maintenance = null; }
