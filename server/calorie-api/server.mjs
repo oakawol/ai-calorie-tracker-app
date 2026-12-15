@@ -115,6 +115,8 @@ CREATE TABLE IF NOT EXISTS room_members (room_id TEXT NOT NULL, user_id TEXT NOT
 CREATE TABLE IF NOT EXISTS room_messages (id TEXT PRIMARY KEY, room_id TEXT NOT NULL, user_id TEXT NOT NULL, sender_name TEXT NOT NULL, sender_avatar TEXT, kind TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', reply_to TEXT, mime_type TEXT, bytes INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, edited_at INTEGER, deleted INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS room_messages_room_created ON room_messages(room_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS push_tokens (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, platform TEXT, updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS room_message_hidden (room_id TEXT NOT NULL, message_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (room_id, message_id, user_id));
+CREATE INDEX IF NOT EXISTS room_message_hidden_user ON room_message_hidden(user_id, room_id);
 CREATE TABLE IF NOT EXISTS room_reactions (message_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, PRIMARY KEY (message_id, user_id));
 CREATE TABLE IF NOT EXISTS room_pins (room_id TEXT NOT NULL, message_id TEXT NOT NULL, pinned_by TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (room_id, message_id));
 CREATE TABLE IF NOT EXISTS room_music_queue (id TEXT PRIMARY KEY, room_id TEXT NOT NULL, video_id TEXT NOT NULL, title TEXT NOT NULL, thumbnail_url TEXT, author_name TEXT NOT NULL DEFAULT '', added_by TEXT NOT NULL, added_by_name TEXT NOT NULL, created_at INTEGER NOT NULL);
@@ -1347,7 +1349,7 @@ async function fetchLinkPreview(text) {
   }
   return null;
 }
-const ROOM_REACTIONS = new Set(['❤️', '😂', '👍', '😮', '😢', '🙏']);
+const ROOM_REACTIONS = new Set(['❤️', '😂', '😮', '😢', '😡', '👍', '🙏', '🔥', '👏', '🎉', '💪', '🥗', '🍎', '☕', '🤔', '😴', '🥹', '🫶']);
 const ROOM_WALLPAPER_PRESETS = new Set(['farm-night', 'parchment', 'matcha', 'midnight', 'sunset']);
 // Photo and video filter bake. Only these ids may reach ffmpeg. Each entry
 // is the full strength look. Intensity 0..1 interpolates every value back
@@ -1604,8 +1606,8 @@ function serializeRoomIcon(room) {
   if (room.icon_updated_at) icon.updatedAt = room.icon_updated_at;
   return icon;
 }
-function pinnedMessageIds(roomId) {
-  return db.prepare('SELECT message_id FROM room_pins WHERE room_id = ? ORDER BY created_at ASC, rowid ASC').all(roomId)
+function pinnedMessageIds(roomId, userId = null) {
+  return db.prepare(`SELECT message_id FROM room_pins WHERE room_id = ? ${userId ? 'AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_pins.room_id AND room_message_hidden.message_id = room_pins.message_id AND room_message_hidden.user_id = ?)' : ''} ORDER BY created_at ASC, rowid ASC`).all(...(userId ? [roomId, userId] : [roomId]))
     .map(row => row.message_id);
 }
 function roomWallpaperPath(roomId, mimeType) {
@@ -1637,11 +1639,11 @@ function insertSystemMessage(roomId, member, text) {
 function roomSummary(room, userId, onlineIds) {
   const members = roomMembers(room.id);
   const me = members.find(member => member.user_id === userId);
-  const last = db.prepare('SELECT * FROM room_messages WHERE room_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1').get(room.id);
-  const unread = db.prepare('SELECT COUNT(*) AS count FROM room_messages WHERE room_id = ? AND user_id != ? AND created_at > ? AND deleted = 0')
-    .get(room.id, userId, me?.last_read_at ?? 0).count;
-  const mentionUnread = db.prepare('SELECT COUNT(*) AS count FROM room_messages WHERE room_id = ? AND user_id != ? AND created_at > ? AND deleted = 0 AND mentions_json LIKE ?')
-    .get(room.id, userId, me?.last_read_at ?? 0, `%"${userId}"%`).count;
+  const last = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) ORDER BY created_at DESC, rowid DESC LIMIT 1').get(room.id, userId);
+  const unread = db.prepare('SELECT COUNT(*) AS count FROM room_messages WHERE room_id = ? AND user_id != ? AND created_at > ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)')
+    .get(room.id, userId, me?.last_read_at ?? 0, userId).count;
+  const mentionUnread = db.prepare('SELECT COUNT(*) AS count FROM room_messages WHERE room_id = ? AND user_id != ? AND created_at > ? AND deleted = 0 AND mentions_json LIKE ? AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)')
+    .get(room.id, userId, me?.last_read_at ?? 0, `%"${userId}"%`, userId).count;
   return {
     id: room.id, name: room.name, inviteCode: room.invite_code, ownerId: room.owner_id,
     createdAt: room.created_at, memberCount: members.length,
@@ -1651,8 +1653,8 @@ function roomSummary(room, userId, onlineIds) {
     icon: serializeRoomIcon(room),
     pinned: me?.pinned === 1,
     muted: me?.muted === 1,
-    pinnedMessageIds: pinnedMessageIds(room.id),
-    pinnedMessages: pinnedMessageIds(room.id).slice(-10).map(id => {
+    pinnedMessageIds: pinnedMessageIds(room.id, userId),
+    pinnedMessages: pinnedMessageIds(room.id, userId).slice(-10).map(id => {
       const row = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(id, room.id);
       return row ? serializeRoomMessage(row, members) : null;
     }).filter(Boolean),
@@ -2862,7 +2864,7 @@ const server = http.createServer(async (req, res) => {
         }
         return json(res, 404, { error: 'Music route not found.' });
       }
-      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read|delivered|wallpaper|icon|pin-room|mute-room|library|nicknames))?(?:\/((?!(?:media|react|thumb|pin|forward)(?:\/|$))[A-Za-z0-9_-]{1,80}))?(?:\/(media|react|thumb|pin|forward))?$/i);
+      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read|delivered|wallpaper|icon|pin-room|mute-room|library|nicknames))?(?:\/((?!(?:media|react|thumb|pin|forward|delete-for-me|undo-delete-for-me)(?:\/|$))[A-Za-z0-9_-]{1,80}))?(?:\/(media|react|thumb|pin|forward|delete-for-me|undo-delete-for-me))?$/i);
       if (!roomMatch) return json(res, 404, { error: 'Room not found.' });
       const [, roomId, section, messageId, action] = roomMatch;
       const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
@@ -2978,13 +2980,13 @@ const server = http.createServer(async (req, res) => {
         const cursorMatch = cursor.match(/^(\d+):(\d+)$/);
         const cursorSql = cursorMatch ? ' AND (created_at < ? OR (created_at = ? AND rowid < ?))' : '';
         const cursorArgs = cursorMatch ? [Number(cursorMatch[1]), Number(cursorMatch[1]), Number(cursorMatch[2])] : [];
-        let where = 'room_id = ? AND deleted = 0';
+        let where = 'room_id = ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)';
         if (kind === 'documents') where += " AND kind = 'document'";
         if (kind === 'media') where += " AND kind IN ('image', 'video')";
         if (kind === 'links') where += " AND kind = 'text' AND (link_preview_json IS NOT NULL OR lower(text) LIKE '%http://%' OR lower(text) LIKE '%https://%')";
         const scanLimit = kind === 'links' ? limit * 4 + 1 : limit + 1;
         const rows = db.prepare(`SELECT rowid AS library_rowid, * FROM room_messages WHERE ${where}${cursorSql} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
-          .all(roomId, ...cursorArgs, scanLimit);
+          .all(roomId, user.id, ...cursorArgs, scanLimit);
         const members = roomMembers(roomId);
         let selected = rows;
         if (kind === 'links') {
@@ -3044,24 +3046,24 @@ const server = http.createServer(async (req, res) => {
         if (/^[0-9a-f-]{36}$/i.test(around)) {
           const target = db.prepare('SELECT rowid, created_at FROM room_messages WHERE id = ? AND room_id = ?').get(around, roomId);
           if (!target) return json(res, 404, { error: 'Message not found.' });
-          const beforeRows = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND (created_at < ? OR (created_at = ? AND rowid <= ?)) ORDER BY created_at DESC, rowid DESC LIMIT 50').all(roomId, target.created_at, target.created_at, target.rowid);
-          const afterRows = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND (created_at > ? OR (created_at = ? AND rowid > ?)) ORDER BY created_at ASC, rowid ASC LIMIT 20').all(roomId, target.created_at, target.created_at, target.rowid);
+          const beforeRows = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) AND (created_at < ? OR (created_at = ? AND rowid <= ?)) ORDER BY created_at DESC, rowid DESC LIMIT 50').all(roomId, user.id, target.created_at, target.created_at, target.rowid);
+          const afterRows = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) AND (created_at > ? OR (created_at = ? AND rowid > ?)) ORDER BY created_at ASC, rowid ASC LIMIT 20').all(roomId, user.id, target.created_at, target.created_at, target.rowid);
           const membersAround = roomMembers(roomId);
           return json(res, 200, {
             messages: [...beforeRows.reverse(), ...afterRows].map(row => serializeRoomMessage(row, membersAround)),
             hasMore: beforeRows.length === 50,
-            pinnedMessageIds: pinnedMessageIds(roomId),
+            pinnedMessageIds: pinnedMessageIds(roomId, user.id),
           });
         }
         const query = String(url.searchParams.get('q') || '').trim().slice(0, 100);
         const like = `%${query.replace(/[\\%_]/g, value => `\\${value}`)}%`;
         const rows = query
-          ? db.prepare("SELECT * FROM room_messages WHERE room_id = ? AND deleted = 0 AND (text LIKE ? ESCAPE '\\' OR sender_name LIKE ? ESCAPE '\\' OR media_name LIKE ? ESCAPE '\\') ORDER BY created_at DESC, rowid DESC LIMIT ?").all(roomId, like, like, like, limit)
+          ? db.prepare("SELECT * FROM room_messages WHERE room_id = ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) AND (text LIKE ? ESCAPE '\\' OR sender_name LIKE ? ESCAPE '\\' OR media_name LIKE ? ESCAPE '\\') ORDER BY created_at DESC, rowid DESC LIMIT ?").all(roomId, user.id, like, like, like, limit)
           : before > 0
-            ? db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?').all(roomId, before, limit)
-            : db.prepare('SELECT * FROM room_messages WHERE room_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?').all(roomId, limit);
+            ? db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?').all(roomId, user.id, before, limit)
+            : db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) ORDER BY created_at DESC, rowid DESC LIMIT ?').all(roomId, user.id, limit);
         const members = roomMembers(roomId);
-        return json(res, 200, { messages: rows.reverse().map(row => serializeRoomMessage(row, members)), hasMore: rows.length === limit, pinnedMessageIds: pinnedMessageIds(roomId) });
+        return json(res, 200, { messages: rows.reverse().map(row => serializeRoomMessage(row, members)), hasMore: rows.length === limit, pinnedMessageIds: pinnedMessageIds(roomId, user.id) });
       }
       if (section === 'messages' && !messageId && req.method === 'POST') {
         if (!rateLimit(`room-message:${user.id}`, 120, 60000)) return json(res, 429, { error: 'Too many messages too quickly. Please wait a minute.' });
@@ -3272,6 +3274,22 @@ const server = http.createServer(async (req, res) => {
           const message = serializeRoomMessage(row, roomMembers(roomId));
           broadcastToRoom(roomId, { type: 'message_update', roomId, message });
           return json(res, 200, { message });
+        }
+        if (req.method === 'POST' && (action === 'delete-for-me' || action === 'undo-delete-for-me')) {
+          if (row.deleted || row.kind === 'system') return json(res, 400, { error: 'This message cannot be deleted for you.' });
+          if (action === 'delete-for-me') {
+            db.prepare('INSERT OR IGNORE INTO room_message_hidden (room_id, message_id, user_id, created_at) VALUES (?, ?, ?, ?)')
+              .run(roomId, messageId, user.id, now());
+          } else {
+            db.prepare('DELETE FROM room_message_hidden WHERE room_id = ? AND message_id = ? AND user_id = ?')
+              .run(roomId, messageId, user.id);
+          }
+          const hidden = action === 'delete-for-me';
+          const message = serializeRoomMessage(row, roomMembers(roomId));
+          for (const socket of roomSockets.get(user.id) || []) {
+            wsSend(socket, { type: 'message_hidden', roomId, messageId, hidden, message: hidden ? undefined : message });
+          }
+          return json(res, 200, { ok: true, hidden, message: hidden ? undefined : message });
         }
         if (row.user_id !== user.id) return json(res, 403, { error: 'You can only edit your own message.' });
         if (req.method === 'DELETE' && !action) {

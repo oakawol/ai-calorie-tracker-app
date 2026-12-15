@@ -165,6 +165,7 @@ export type RoomSocketEvent =
   | { type: 'ready'; userId: string }
   | { type: 'message'; roomId: string; message: RoomMessage }
   | { type: 'message_update'; roomId: string; message: RoomMessage }
+  | { type: 'message_hidden'; roomId: string; messageId: string; hidden: boolean; message?: RoomMessage }
   | { type: 'typing'; roomId: string; userId: string; displayName: string; avatarId?: string; typing: boolean }
   | { type: 'recording'; roomId: string; userId: string; displayName: string; recording: boolean }
   | { type: 'presence'; roomId: string; members: RoomMember[] }
@@ -345,6 +346,15 @@ export async function editRoomMessage(roomId: string, messageId: string, text: s
 export async function deleteRoomMessage(roomId: string, messageId: string): Promise<RoomMessage> {
   const body = await call(`/rooms/${roomId}/messages/${messageId}`, { method: 'DELETE' });
   return body.message as RoomMessage;
+}
+
+export async function deleteRoomMessageForMe(roomId: string, messageId: string): Promise<void> {
+  await post(`/rooms/${roomId}/messages/${messageId}/delete-for-me`, {});
+}
+
+export async function undoDeleteRoomMessageForMe(roomId: string, messageId: string): Promise<RoomMessage | null> {
+  const body = await post(`/rooms/${roomId}/messages/${messageId}/undo-delete-for-me`, {});
+  return (body.message as RoomMessage | undefined) ?? null;
 }
 
 export interface RoomWallpaperResult { wallpaper: RoomWallpaper; message: RoomMessage; room: ChatRoom }

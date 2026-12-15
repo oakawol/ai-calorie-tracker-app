@@ -1677,3 +1677,37 @@ test('chat profile nicknames library pagination and icon removal', async t => {
   })).json();
   assert.equal(cleared.members.find(member => member.userId === 'user-2').nickname, undefined);
 });
+
+test('delete for me hides only for current user and undo restores', async t => {
+  const { base } = await startServer(t);
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const h2 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN2}` };
+  const created = await (await fetch(`${base}/rooms`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ name: 'Hidden room', displayName: 'Aviral' }),
+  })).json();
+  const room = created.room;
+  await fetch(`${base}/rooms/join`, {
+    method: 'POST', headers: h2, body: JSON.stringify({ code: room.inviteCode, displayName: 'Dost' }),
+  });
+  const sent = await (await fetch(`${base}/rooms/${room.id}/messages`, {
+    method: 'POST', headers: h2, body: JSON.stringify({ kind: 'text', text: 'Hide only for Aviral' }),
+  })).json();
+  const hidden = await (await fetch(`${base}/rooms/${room.id}/messages/${sent.message.id}/delete-for-me`, {
+    method: 'POST', headers: h1, body: '{}',
+  })).json();
+  assert.equal(hidden.hidden, true);
+  const mine = await (await fetch(`${base}/rooms/${room.id}/messages`, { headers: h1 })).json();
+  const theirs = await (await fetch(`${base}/rooms/${room.id}/messages`, { headers: h2 })).json();
+  assert.equal(mine.messages.some(message => message.id === sent.message.id), false);
+  assert.equal(theirs.messages.some(message => message.id === sent.message.id), true);
+  assert.equal(mine.messages.some(message => /deleted for/i.test(message.text)), false);
+  const rooms = await (await fetch(`${base}/rooms`, { headers: h1 })).json();
+  assert.notEqual(rooms.rooms[0].lastMessage?.id, sent.message.id);
+  const restored = await (await fetch(`${base}/rooms/${room.id}/messages/${sent.message.id}/undo-delete-for-me`, {
+    method: 'POST', headers: h1, body: '{}',
+  })).json();
+  assert.equal(restored.hidden, false);
+  assert.equal(restored.message.id, sent.message.id);
+  const afterUndo = await (await fetch(`${base}/rooms/${room.id}/messages`, { headers: h1 })).json();
+  assert.equal(afterUndo.messages.some(message => message.id === sent.message.id), true);
+});
