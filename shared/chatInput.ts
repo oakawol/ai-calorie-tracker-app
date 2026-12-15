@@ -1,11 +1,11 @@
 export const CHAT_INPUT_STYLE = {
   fontSize: 16,
   lineHeight: 22,
-  minHeight: 44,
-  maxHeight: 110,
-  paddingTop: 11,
-  paddingBottom: 11,
+  minHeight: 42,
+  maxHeight: 104,
+  paddingTop: 9,
+  paddingBottom: 9,
   paddingHorizontal: 4,
-  textAlignVertical: 'top',
-  includeFontPadding: false,
+  textAlignVertical: 'center',
+  includeFontPadding: true,
 } as const;

@@ -10,7 +10,7 @@ describe('original chat chrome animation', () => {
       headerTranslateY: -72,
       navbarTranslateY: 120,
       navbarScale: 0.94,
-      shardCount: 30,
+      shardCount: 18,
     });
     expect(navbarShardMotion(0)).toEqual(navbarShardMotion(0));
     expect(navbarShardMotion(7).dy).toBeGreaterThan(0);
@@ -45,6 +45,8 @@ describe('original chat chrome animation', () => {
     expect(layout).toContain('CHAT_CHROME_ANIMATION.headerTranslateY');
     expect(layout).toContain('CHAT_CHROME_ANIMATION.navbarTranslateY');
     expect(layout).toContain('navbarShardMotion(i)');
+    expect(layout).toContain('subscribeChatFullBleed');
+    expect(layout).toContain('marginTop: !desktop && fullBleed');
     expect(layout).not.toContain('navbarShardMotion(navbarAnimation');
     expect(layout).not.toContain('chromeMotion');
   });

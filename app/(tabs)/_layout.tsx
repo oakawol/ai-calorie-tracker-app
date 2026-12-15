@@ -8,7 +8,7 @@ import { useUserPixelSprite } from '../../client/PixelAvatarPicker';
 import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { hapticRingTick, hapticScrollEdge, hapticTabSelect } from '../../src/utils/haptics';
-import { subscribeChatImmersive } from '../../shared/chatImmersive';
+import { subscribeChatFullBleed, subscribeChatImmersive } from '../../shared/chatImmersive';
 import { CHAT_CHROME_ANIMATION, navbarShardMotion } from '../../shared/navbarAnimations';
 const TABS = [
   { path: '/', label: 'Home', icon: LayoutDashboard },
@@ -16,6 +16,20 @@ const TABS = [
   { path: '/chat', label: 'Social', icon: MessagesSquare },
   { path: '/progress', label: 'Progress', icon: ChartNoAxesCombined },
 ] as const;
+const NAVBAR_CRACKS = [
+  { left: '8%', top: 18, width: 54, rotate: '18deg' },
+  { left: '24%', top: 34, width: 66, rotate: '-24deg' },
+  { left: '43%', top: 14, width: 58, rotate: '31deg' },
+  { left: '59%', top: 38, width: 72, rotate: '-16deg' },
+  { left: '76%', top: 20, width: 56, rotate: '24deg' },
+] as const;
+const NAVBAR_SHARDS = Array.from({ length: CHAT_CHROME_ANIMATION.shardCount }, (_, i) => ({
+  motion: navbarShardMotion(i),
+  left: ((i * 37) % 94) + '%',
+  width: 12 + ((i * 13) % 28),
+  height: 7 + ((i * 11) % 17),
+  bottom: 8 + ((i * 17) % 42),
+}));
 export default function TabLayout() {
   const { width } = useWindowDimensions(); const desktop = width >= 900;
   const insets = useSafeAreaInsets(); const pathname = usePathname(); const n = useNutrition(); const { colors } = useAppTheme();
@@ -27,6 +41,8 @@ export default function TabLayout() {
   const pillX = useRef(new Animated.Value(0)).current;
   const immersiveAnim = useRef(new Animated.Value(0)).current;
   const [immersive, setImmersive] = useState(false);
+  const [fullBleed, setFullBleed] = useState(false);
+  useEffect(() => subscribeChatFullBleed(setFullBleed), []);
   const immersiveSeenRef = useRef<boolean | null>(null);
   useEffect(() => {
     let timers: ReturnType<typeof setTimeout>[] = [];
@@ -115,30 +131,24 @@ export default function TabLayout() {
       <Pressable accessibilityLabel="Open profile" onPress={() => router.navigate('/profile')} style={[styles.profile, { borderTopColor: colors.line }]}><View style={[styles.avatar, { backgroundColor: colors.cardInner }]}><Text style={{ color: colors.coral, fontWeight: '600', fontSize: 12 }}>{n.profile.displayName.slice(0, 2).toUpperCase()}</Text></View><View style={{ flex: 1, gap: 4 }}><Text style={{ color: colors.text, fontSize: 12, fontWeight: '600' }}>{n.user ? n.profile.displayName : 'Your personal space'}</Text><Text style={{ color: colors.muted, fontSize: 10 }}>{n.user ? 'Your account' : 'Local sample diary'}</Text></View><CircleUserRound size={16} color={colors.muted} /></Pressable>
     </View>}
     <View style={{ flex: 1, minWidth: 0, paddingTop: desktop ? 0 : insets.top }}>
-      <View style={{ height: desktop ? 72 : 58, overflow: 'hidden' }}>
+      <View style={{ height: desktop ? 72 : 58, overflow: 'hidden', zIndex: 20, elevation: 20, backgroundColor: colors.bg }}>
       <Animated.View pointerEvents={immersive ? 'none' : 'auto'} style={[styles.topbar, { borderBottomColor: colors.line, height: '100%', overflow: 'hidden' }, !desktop && { paddingHorizontal: 16, justifyContent: 'space-between', opacity: immersiveAnim.interpolate({ inputRange: [0, 0.32, 0.55, 1], outputRange: [1, 0.55, 0, 0] }), transform: [{ translateY: immersiveAnim.interpolate({ inputRange: [0, 0.45, 1], outputRange: [0, -64, CHAT_CHROME_ANIMATION.headerTranslateY] }) }] }]}>
         {desktop ? <Text style={{ color: colors.muted, fontSize: 12 }}>My workspace <Text style={{ color: colors.muted }}>  /  </Text><Text style={{ color: colors.text }}>{current.label}</Text></Text> : <><Text accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} maxFontSizeMultiplier={1.15} style={{ flex: 1, minWidth: 0, color: colors.text, fontWeight: '700', letterSpacing: -.5, fontSize: width < 350 ? 14.5 : 17, lineHeight: 23 }}>Oakawol<Text style={{ color: colors.coral }}> Calorie Tracker</Text></Text><View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5 }}><Flame color={colors.coral} size={15} /><Text style={{ color: colors.text, fontSize: 13, fontWeight: '900' }}>{n.streak.current}</Text><Text style={{ color: colors.muted, fontSize: 10, fontWeight: '700' }}>{n.streak.current === 1 ? 'day' : 'days'}</Text></View><Pressable accessibilityLabel="Open your profile" onPress={() => router.navigate('/profile' as never)} style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}><PixelAvatar spriteId={spriteId} size={34} bare interactive={false} /></Pressable></View></>}
       </Animated.View>
       </View>
       {n.error && <View style={{ backgroundColor: colors.cardInner, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}><Text style={{ flex: 1, color: colors.danger, fontSize: 12 }}>{n.error}</Text><Pressable accessibilityLabel="Dismiss error" onPress={n.dismissError}><X size={17} color={colors.danger} /></Pressable></View>}
-      <View style={{ flex: 1, width: '100%', maxWidth: 1320, alignSelf: 'center', minHeight: 0 }}>
+      <View style={{ flex: 1, width: '100%', maxWidth: 1320, alignSelf: 'center', minHeight: 0, minWidth: 0, marginTop: !desktop && fullBleed ? -(58 + insets.top) : 0 }}>
         {n.ready ? <Slot /> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 15 }}><ActivityIndicator color={colors.coral} /><Text style={{ color: colors.muted, fontSize: 13 }}>Getting your diary ready…</Text></View>}
       </View>
       {!desktop && <View pointerEvents="none" style={{ position: 'absolute', left: 16, right: 16, bottom: Math.max(12, insets.bottom), height: 72, overflow: 'hidden', zIndex: 30 }}>
-        {[
-          { left: '8%', top: 18, width: 54, rotate: '18deg' },
-          { left: '24%', top: 34, width: 66, rotate: '-24deg' },
-          { left: '43%', top: 14, width: 58, rotate: '31deg' },
-          { left: '59%', top: 38, width: 72, rotate: '-16deg' },
-          { left: '76%', top: 20, width: 56, rotate: '24deg' },
-        ].map((crack, i) => <Animated.View key={`crack-${i}`} style={{ position: 'absolute', left: crack.left as `${number}%`, top: crack.top, width: crack.width, height: 2, borderRadius: 2, backgroundColor: '#5B3418', opacity: immersiveAnim.interpolate({ inputRange: [0, 0.16, 0.3, 0.52, 1], outputRange: [0, 0, 0.9, 0, 0] }), transform: [{ rotate: crack.rotate }] }} />)}
-        {Array.from({ length: CHAT_CHROME_ANIMATION.shardCount }, (_, i) => {
-          const motion = navbarShardMotion(i);
+        {NAVBAR_CRACKS.map((crack, i) => <Animated.View key={`crack-${i}`} style={{ position: 'absolute', left: crack.left as `${number}%`, top: crack.top, width: crack.width, height: 2, borderRadius: 2, backgroundColor: '#5B3418', opacity: immersiveAnim.interpolate({ inputRange: [0, 0.16, 0.3, 0.52, 1], outputRange: [0, 0, 0.9, 0, 0] }), transform: [{ rotate: crack.rotate }] }} />)}
+        {NAVBAR_SHARDS.map((shard, i) => {
+          const motion = shard.motion;
           const start = motion.start;
-          const left = ((i * 37) % 94) + '%';
-          const shardWidth = 12 + ((i * 13) % 28);
-          const shardHeight = 7 + ((i * 11) % 17);
-          return <Animated.View key={i} style={{ position: 'absolute', left: left as `${number}%`, bottom: 8 + ((i * 17) % 42), width: shardWidth, height: shardHeight,
+          const left = shard.left;
+          const shardWidth = shard.width;
+          const shardHeight = shard.height;
+          return <Animated.View key={i} style={{ position: 'absolute', left: left as `${number}%`, bottom: shard.bottom, width: shardWidth, height: shardHeight,
             borderRadius: 4, borderWidth: 1, borderColor: i % 3 ? '#C98A4B' : colors.coral,
             backgroundColor: i % 4 === 0 ? '#8A5A2B' : i % 4 === 1 ? colors.card : i % 4 === 2 ? '#F3E2BC' : colors.cardInner,
             opacity: immersiveAnim.interpolate({ inputRange: [0, start, start + 0.12, 0.92, 1], outputRange: [0, 0, 0.96, 0.72, 0] }),

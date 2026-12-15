@@ -9,7 +9,7 @@ import { parseChatAction, scaleChatFood, waterTotalMlForDay, type ChatAction } f
 import { buildChatContext } from '../../shared/chatContext';
 import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
 import { chatComposerBottomPadding, chatKeyboardBehavior } from '../../shared/chatKeyboard';
-import { setChatImmersive } from '../../shared/chatImmersive';
+import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { mergeChatMessages, parseChatMarkdown } from '../../shared/chatText';
 import { localDate } from '../../shared/dates';
 import { sumMacros } from '../../shared/nutrition';
@@ -24,6 +24,7 @@ import { pasteClipboardText } from '../../src/lib/roomChat';
 import { getHealthStatus, readHealthSummary } from '../../src/services/healthKit';
 import { getBundledIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
 import { audioUriToPayload } from '../../src/services/voiceMealLogger';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNutrition } from '../../src/store';
 import { hapticButtonPress, hapticDelete, hapticTabSelect } from '../../src/utils/haptics';
 import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
@@ -83,6 +84,9 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   const signedIn = n.authKind === 'oracle' && !!n.user;
   const { spriteId } = useUserPixelSprite(owner ?? n.profile.displayName, n.profile.avatarId);
   const { width: windowWidth } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const compactChat = windowWidth < 380;
+  const tinyChat = windowWidth < 350;
   const [conversations, setConversations] = useState<ChatConversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -116,7 +120,8 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
 
   useFocusEffect(useCallback(() => {
     setChatImmersive(true);
-    return () => setChatImmersive(false);
+    setChatFullBleed(true);
+    return () => { setChatImmersive(false); setChatFullBleed(false); };
   }, []));
 
   useEffect(() => {
@@ -597,24 +602,24 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: C.bg }} behavior={chatKeyboardBehavior(Platform.OS)}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: C.card, borderBottomColor: C.line, borderBottomWidth: 1 }}>
-        <Pressable accessibilityLabel="Back to Social" onPress={() => onBack ? onBack() : router.navigate('/chat' as never)} style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: compactChat ? 6 : 12, paddingTop: insets.top + 8, paddingBottom: 10, gap: compactChat ? 2 : 8, backgroundColor: C.card, borderBottomColor: C.line, borderBottomWidth: 1 }}>
+        <Pressable accessibilityLabel="Back to Social" onPress={() => onBack ? onBack() : router.navigate('/chat' as never)} style={{ width: compactChat ? 36 : 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
           <ArrowLeft size={22} color={C.text} />
         </Pressable>
-        <Pressable accessibilityLabel="Open chat list" onPress={() => setDrawer(true)} style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+        <Pressable accessibilityLabel="Open chat list" onPress={() => setDrawer(true)} style={{ width: compactChat ? 36 : 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
           <Menu size={22} color={C.text} />
         </Pressable>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ color: C.text, fontSize: 17, fontWeight: '900' }}>{activeConversation?.title ?? 'AI Chat'}</Text>
           <Text style={{ color: C.muted, fontSize: 11 }}>Tumhara cozy coach ✨</Text>
         </View>
-        <Pressable accessibilityLabel="New chat" onPress={() => void newChat()} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: C.coral, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 9 }}>
+        <Pressable accessibilityLabel="New chat" onPress={() => void newChat()} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: C.coral, borderRadius: 999, paddingHorizontal: compactChat ? 10 : 13, paddingVertical: 9, flexShrink: 0 }}>
           <Plus size={16} color={C.onAccent} />
           <Text style={{ color: C.onAccent, fontWeight: '800', fontSize: 12 }}>New</Text>
         </Pressable>
       </View>
 
-      <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 14, paddingTop: 10 }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 12, paddingTop: 10 }}>
         {([
           { id: 'fast' as const, label: 'Fast', icon: Zap },
           { id: 'smart' as const, label: 'Smart', icon: Sparkles },
@@ -637,10 +642,10 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       <ScrollView
         ref={scrollRef}
         style={{ flex: 1, backgroundColor: C.bg }}
-        contentContainerStyle={{ padding: 16, paddingBottom: 20, gap: 12 }}
+        contentContainerStyle={{ paddingHorizontal: compactChat ? 12 : 16, paddingTop: 14, paddingBottom: 20, gap: 12 }}
         keyboardShouldPersistTaps="handled"
         onScroll={edgeScroll}
-        scrollEventThrottle={16}
+        scrollEventThrottle={8}
         bounces
         onContentSizeChange={() => { if (messages.length) scrollToEnd(); }}
       >
@@ -664,7 +669,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
                     <Text style={[s.label, { lineHeight: 24 }]}>Namaste{firstName ? ` ${firstName}` : ''}!</Text>
                     <Text style={s.sub}>Main tumhara aaj ka khana, protein, fiber, water, weight, steps, sleep, recovery aur streak dekh sakta hun. Water, khana, weight aur steps goal yahin bol kar add kar sakte ho. Kuch bhi poochho, photo bhi bhej sakte ho.</Text>
                   </View>
-                  <Sparkles color={C.coral} size={24} />
+                  {!tinyChat && <Sparkles color={C.coral} size={24} />}
                 </View>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                   {SUGGESTIONS.map(suggestion => (
@@ -697,18 +702,18 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
                     </View>
                   )}
                   {message.role === 'user' ? (
-                    <View style={{ alignSelf: 'flex-end', maxWidth: '86%' }}>
+                    <View style={{ alignSelf: 'flex-end', maxWidth: compactChat ? '90%' : '86%', minWidth: 0 }}>
                       <View style={{ backgroundColor: C.coral, borderRadius: 19, borderBottomRightRadius: 6, paddingHorizontal: 15, paddingVertical: 11, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.18, shadowRadius: 6, elevation: 3 }}>
                         <Text style={{ color: C.onAccent, fontSize: 14, lineHeight: 20, fontWeight: '600' }}>{message.content}</Text>
                       </View>
                       <Text style={{ color: C.muted, fontSize: 10, textAlign: 'right', marginTop: 3 }}>{timeLabel(message.createdAt)}</Text>
                     </View>
                   ) : (
-                    <View style={{ flexDirection: 'row', gap: 9, alignItems: 'flex-end', maxWidth: '94%' }}>
+                    <View style={{ flexDirection: 'row', gap: 9, alignItems: 'flex-end', maxWidth: '98%', minWidth: 0 }}>
                       <View style={{ backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1.5, borderRadius: 14, padding: 3 }}>
                         <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={38} pose="idle" />
                       </View>
-                      <View style={{ flex: 1 }}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
                         <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 19, borderBottomLeftRadius: 6, paddingHorizontal: 15, paddingVertical: 11, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.14, shadowRadius: 6, elevation: 3 }}>
                           <Text style={{ color: C.text, fontSize: 14, lineHeight: 21 }}>
                             {parseChatMarkdown(message.content).map((segment, index) => (
@@ -748,7 +753,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       </ScrollView>
 
       {signedIn && (
-        <View style={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: chatComposerBottomPadding(keyboardOpen), backgroundColor: C.bg }}>
+        <View style={{ paddingHorizontal: compactChat ? 8 : 12, paddingTop: 8, paddingBottom: keyboardOpen ? chatComposerBottomPadding(true) : Math.max(14, insets.bottom + 8), backgroundColor: C.bg }}>
           {!!voiceNote && <Text style={{ color: C.muted, fontSize: 11, textAlign: 'center', marginBottom: 6 }}>{voiceNote}</Text>}
           {!!photo && (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
@@ -777,20 +782,20 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
               maxLength={1000}
               editable={!busy}
               selectionColor={C.coral}
-              style={{ flex: 1, minWidth: 0, color: C.text, ...CHAT_INPUT_STYLE }}
+              style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: C.text, ...CHAT_INPUT_STYLE }}
             />
-            <Pressable accessibilityLabel="Paste message" onPress={() => void pasteClipboardText().then(text => { if (text) { setDraft(current => (current ? current + ' ' + text : text).slice(0, 1000)); } else setVoiceNote('Clipboard khaali hai 🐣'); })}
-              style={{ width: 36, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+            {!tinyChat && <Pressable accessibilityLabel="Paste message" onPress={() => void pasteClipboardText().then(text => { if (text) { setDraft(current => (current ? current + ' ' + text : text).slice(0, 1000)); } else setVoiceNote('Clipboard khaali hai 🐣'); })}
+              style={{ width: 36, height: 44, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
               <Copy size={19} color={C.muted} />
-            </Pressable>
+            </Pressable>}
             <Pressable accessibilityLabel={recording ? 'Stop dictation' : 'Dictate message'} onPress={() => void toggleDictation()}
               style={{ width: 40, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: recording ? C.danger : 'transparent' }}>
               {recording ? <Square size={17} color="#fff" /> : <Mic size={21} color={C.muted} />}
             </Pressable>
-            <Pressable accessibilityLabel="Voice conversation" onPress={() => void speakLastReply()}
-              style={{ width: 40, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+            {!tinyChat && <Pressable accessibilityLabel="Voice conversation" onPress={() => void speakLastReply()}
+              style={{ width: 40, height: 44, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
               <Volume2 size={21} color={C.muted} />
-            </Pressable>
+            </Pressable>}
             <Pressable accessibilityLabel="Send message" disabled={busy || (!draft.trim() && !photo)} onPress={() => void send(draft)}
               style={{ backgroundColor: C.coral, borderRadius: 999, width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: busy || (!draft.trim() && !photo) ? 0.45 : 1 }}>
               <Send color={C.onAccent} size={18} />
@@ -806,7 +811,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
 
       <Modal visible={drawer} transparent animationType="none" onRequestClose={() => setDrawer(false)}>
         <View style={{ flex: 1, flexDirection: 'row' }}>
-          <Animated.View style={{ width: '82%', maxWidth: 340, backgroundColor: C.card, borderRightColor: C.line, borderRightWidth: 1, padding: 18, gap: 12, transform: [{ translateX: drawerAnim.interpolate({ inputRange: [0, 1], outputRange: [-340, 0] }) }] }}>
+          <Animated.View style={{ width: '84%', maxWidth: 320, paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16, backgroundColor: C.card, borderRightColor: C.line, borderRightWidth: 1, padding: 18, gap: 12, transform: [{ translateX: drawerAnim.interpolate({ inputRange: [0, 1], outputRange: [-330, 0] }) }] }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Text style={{ color: C.text, fontSize: 20, fontWeight: '900', flex: 1 }}>Chats</Text>
               <Pressable accessibilityLabel="New chat from drawer" onPress={() => void newChat()} style={{ backgroundColor: C.coral, borderRadius: 999, padding: 9 }}>
@@ -821,7 +826,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
               <TextInput accessibilityLabel="Search chats" value={drawerSearch} onChangeText={setDrawerSearch} placeholder="Chat search karo"
                 placeholderTextColor={C.muted} style={{ flex: 1, color: C.text, fontSize: 14 }} />
             </View>
-            <ScrollView onScroll={drawerScroll} scrollEventThrottle={16} bounces contentContainerStyle={{ gap: 8, paddingBottom: 30 }}>
+            <ScrollView onScroll={drawerScroll} scrollEventThrottle={8} bounces contentContainerStyle={{ gap: 8, paddingBottom: 30 }}>
               {visibleConversations.length === 0 && <Text style={s.sub}>Abhi koi chat nahi hai. New dabakar shuru karo 🐣</Text>}
               {visibleConversations.map(conversation => (
                 <Pressable key={conversation.id} accessibilityLabel={`Open chat ${conversation.title}`}
@@ -846,7 +851,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       <Modal visible={!!menuFor} transparent animationType="slide" onRequestClose={() => setMenuFor(null)}>
         <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' }} behavior={chatKeyboardBehavior(Platform.OS)}>
           <Pressable accessibilityLabel="Close chat options" onPress={() => setMenuFor(null)} style={{ flex: 1 }} />
-          <View style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 22, gap: 13, paddingBottom: 34 }}>
+          <View style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '92%', paddingHorizontal: 18, paddingTop: 20, gap: 13, paddingBottom: Math.max(24, insets.bottom + 16) }}>
             <Text style={{ color: C.text, fontSize: 19, fontWeight: '900' }}>Chat ka naam badlo</Text>
             <TextInput accessibilityLabel="Chat title" value={renameText} onChangeText={setRenameText} maxLength={80}
               placeholder="Chat ka naam" placeholderTextColor={C.muted}

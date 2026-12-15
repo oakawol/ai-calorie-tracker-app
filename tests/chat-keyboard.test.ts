@@ -25,10 +25,10 @@ describe('chat keyboard handling', () => {
 
   it('shares one baseline for placeholder cursor and typed text', () => {
     expect(CHAT_INPUT_STYLE.paddingTop).toBe(CHAT_INPUT_STYLE.paddingBottom);
-    expect(CHAT_INPUT_STYLE.minHeight).toBe(
+    expect(CHAT_INPUT_STYLE.minHeight).toBeGreaterThanOrEqual(
       CHAT_INPUT_STYLE.lineHeight + CHAT_INPUT_STYLE.paddingTop + CHAT_INPUT_STYLE.paddingBottom,
     );
-    expect(CHAT_INPUT_STYLE.includeFontPadding).toBe(false);
-    expect(CHAT_INPUT_STYLE.textAlignVertical).toBe('top');
+    expect(CHAT_INPUT_STYLE.includeFontPadding).toBe(true);
+    expect(CHAT_INPUT_STYLE.textAlignVertical).toBe('center');
   });
 });

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator, Alert, Animated, AppState, FlatList, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, AppState, FlatList, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
@@ -15,7 +16,7 @@ import {
 import { registerChatNotifications, setActiveChatRoom } from '../../src/services/chatNotifications';
 import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
 import { chatComposerBottomMargin } from '../../shared/chatKeyboard';
-import { setChatImmersive } from '../../shared/chatImmersive';
+import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { CHAT_TOKENS } from '../../shared/chatContrast';
 import { smoothVoiceAmplitude, smoothVoiceProgress } from '../../shared/voiceWaveform';
 import { applyVoicePlaybackRate, loadVoicePlaybackRate, nextVoicePlaybackRate, saveVoicePlaybackRate, voicePlaybackProgress, type VoicePlaybackRate } from '../../shared/voicePlaybackRate';
@@ -380,7 +381,7 @@ function VoiceBubble({ roomId, message, own, colors }: { roomId: string; message
   };
 
   return (
-    <View style={{ width: 252, maxWidth: '100%' }}>
+    <View style={{ width: 238, maxWidth: '100%', minWidth: 0 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
         <View style={{ width: 42, height: 42 }}>
           <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: '#F3E2BC', borderWidth: 1.5, borderColor: '#C98A4B', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
@@ -516,7 +517,7 @@ function DocumentBubble({ roomId, message, own, colors, onLongPress }: { roomId:
     }
   };
   return (
-    <Pressable accessibilityLabel={`Download document ${message.fileName || ''}`} onPress={() => void open()} onLongPress={onLongPress} style={{ width: 238, maxWidth: '100%' }}>
+    <Pressable accessibilityLabel={`Download document ${message.fileName || ''}`} onPress={() => void open()} onLongPress={onLongPress} style={{ width: 228, maxWidth: '100%', minWidth: 0 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
         <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: own ? 'rgba(255,255,255,0.16)' : '#F3E2BC', borderWidth: 1.5, borderColor: '#C98A4B', alignItems: 'center', justifyContent: 'center' }}>
           <FileText size={23} color={own ? '#FFE29A' : colors.coral} />
@@ -763,6 +764,11 @@ export default function RoomChatScreen() {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const { width: windowWidth } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const compactChat = windowWidth < 380;
+  const tinyChat = windowWidth < 350;
+  const composerBottom = keyboardOpen ? keyboardHeight + 12 : Math.max(14, insets.bottom + 8);
 
   useEffect(() => {
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', event => {
@@ -800,8 +806,8 @@ export default function RoomChatScreen() {
       if (latest) setAiPreview({ text: latest.lastMessage ?? latest.title, time: latest.updatedAt });
     }).catch(() => undefined);
   }, [signedIn, activeRoomId, showAiChat]);
-  useEffect(() => { activeRoomRef.current = activeRoomId; setActiveChatRoom(activeRoomId); setChatImmersive(!!activeRoomId); }, [activeRoomId]);
-  useEffect(() => () => setChatImmersive(false), []);
+  useEffect(() => { activeRoomRef.current = activeRoomId; setActiveChatRoom(activeRoomId); setChatImmersive(!!activeRoomId); setChatFullBleed(!!activeRoomId || showAiChat); }, [activeRoomId, showAiChat]);
+  useEffect(() => () => { setChatImmersive(false); setChatFullBleed(false); }, []);
 
   useEffect(() => {
     void AsyncStorage.getItem(wallpaperKey).then(saved => {
@@ -907,7 +913,7 @@ export default function RoomChatScreen() {
       if (event.type === 'music' && activeRoomRef.current === event.roomId) applyMusic(event.music);
     }, liveNow => { setLive(liveNow); if (liveNow) void flushQueueRef.current(); });
     socketRef.current = socket;
-    return () => { socket.close(); socketRef.current = null; setChatImmersive(false); setActiveChatRoom(null); };
+    return () => { socket.close(); socketRef.current = null; setChatImmersive(false); setChatFullBleed(false); setActiveChatRoom(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signedIn]));
 
@@ -1537,7 +1543,7 @@ export default function RoomChatScreen() {
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          {Array.from({ length: 26 }, (_, i) => (
+          {Array.from({ length: 16 }, (_, i) => (
             <View key={i} style={{ position: 'absolute', left: `${(i * 41) % 100}%`, top: `${(i * 59) % 100}%`, width: i % 5 === 0 ? 4 : 2.5, height: i % 5 === 0 ? 4 : 2.5, borderRadius: 2, backgroundColor: '#E8B45A', opacity: 0.35 }} />
           ))}
         </View>
@@ -1599,7 +1605,7 @@ export default function RoomChatScreen() {
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          {Array.from({ length: 26 }, (_, i) => (
+          {Array.from({ length: 16 }, (_, i) => (
             <View key={i} style={{ position: 'absolute', left: `${(i * 41) % 100}%`, top: `${(i * 59) % 100}%`, width: i % 5 === 0 ? 4 : 2.5, height: i % 5 === 0 ? 4 : 2.5, borderRadius: 2, backgroundColor: '#E8B45A', opacity: 0.35 }} />
           ))}
         </View>
@@ -1638,8 +1644,12 @@ export default function RoomChatScreen() {
         {loading && !rooms.length ? <ActivityIndicator color={colors.coral} style={{ marginTop: 30 }} /> : null}
         <FlatList
           onScroll={roomListScroll}
-          scrollEventThrottle={16}
+          scrollEventThrottle={8}
           bounces
+          initialNumToRender={12}
+          maxToRenderPerBatch={8}
+          windowSize={7}
+          removeClippedSubviews={Platform.OS === 'android'}
           data={visibleRooms}
           keyExtractor={room => room.id}
           contentContainerStyle={{ paddingBottom: 110 }}
@@ -1776,12 +1786,12 @@ export default function RoomChatScreen() {
       {showWallpaperPhoto && <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(10,6,14,0.58)' }]} />}
       {!showWallpaperPhoto && (
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          {Array.from({ length: 40 }, (_, i) => (
+          {Array.from({ length: 22 }, (_, i) => (
             <View key={i} style={{ position: 'absolute', left: `${(i * 37) % 100}%`, top: `${(i * 53) % 100}%`, width: 7, height: 7, borderRadius: 4, backgroundColor: preset.dot, opacity: 0.55 }} />
           ))}
         </View>
       )}
-      <View style={[styles.roomHeader, { backgroundColor: colors.card, borderBottomColor: colors.line }]}>
+      <View style={[styles.roomHeader, { backgroundColor: colors.card, borderBottomColor: colors.line, paddingTop: insets.top + 8, paddingHorizontal: compactChat ? 6 : 10, gap: compactChat ? 2 : 6 }]}>
         <Pressable accessibilityLabel="Back to Social list" onPress={() => { setChatImmersive(false); setLeavingChat(true); }} style={styles.iconButton}>
           <ArrowLeft size={22} color={colors.text} />
         </Pressable>
@@ -1790,7 +1800,7 @@ export default function RoomChatScreen() {
             <Search size={15} color={CHAT_TOKENS.input.icon} />
             <TextInput accessibilityLabel="Search messages in room" autoFocus value={roomSearch} onChangeText={setRoomSearch}
               placeholder="Message search karo" placeholderTextColor={CHAT_TOKENS.input.placeholder}
-              style={{ flex: 1, color: CHAT_TOKENS.input.text, fontSize: 14 }} />
+              style={{ flex: 1, flexBasis: 0, minWidth: 0, color: CHAT_TOKENS.input.text, fontSize: 14, lineHeight: 20, includeFontPadding: true }} />
             <Pressable accessibilityLabel="Close search" onPress={() => { setRoomSearch(''); setShowRoomSearch(false); }}>
               <X size={17} color={CHAT_TOKENS.input.icon} />
             </Pressable>
@@ -1823,12 +1833,12 @@ export default function RoomChatScreen() {
         <Pressable accessibilityLabel="Search in room" onPress={() => setShowRoomSearch(current => !current)} style={styles.iconButton}>
           <Search size={21} color={colors.text} />
         </Pressable>
-        <Pressable accessibilityLabel="Chat background" onPress={() => setShowWallpaper(true)} style={styles.iconButton}>
+        {!tinyChat && <Pressable accessibilityLabel="Chat background" onPress={() => setShowWallpaper(true)} style={styles.iconButton}>
           <ImageIcon size={21} color={colors.text} />
-        </Pressable>
-        <Pressable accessibilityLabel="Copy room invite code" onPress={() => void copyInviteCode()} style={styles.iconButton}>
+        </Pressable>}
+        {!tinyChat && <Pressable accessibilityLabel="Copy room invite code" onPress={() => void copyInviteCode()} style={styles.iconButton}>
           <Copy size={20} color={colors.text} />
-        </Pressable>
+        </Pressable>}
         <Pressable accessibilityLabel="Room options" onPress={() => setShowMembers(true)} style={styles.iconButton}>
           <MoreVertical size={21} color={colors.text} />
         </Pressable>
@@ -1881,8 +1891,12 @@ export default function RoomChatScreen() {
       {loading && !messages.length ? <ActivityIndicator color={colors.coral} style={{ marginTop: 24 }} /> : null}
       <FlatList
         onScroll={messageScroll}
-        scrollEventThrottle={16}
+        scrollEventThrottle={8}
         bounces
+        initialNumToRender={16}
+        maxToRenderPerBatch={10}
+        windowSize={9}
+        removeClippedSubviews={Platform.OS === 'android'}
         ref={listRef}
         data={displayItems}
         keyExtractor={item => item.kind === 'stack' ? item.key : item.message.id}
@@ -2116,7 +2130,7 @@ export default function RoomChatScreen() {
         </View>
       )}
       {voicePreview ? (
-        <View style={{ marginBottom: keyboardOpen ? keyboardHeight + chatComposerBottomMargin(true, true) : chatComposerBottomMargin(false, true) }}>
+        <View style={{ marginBottom: composerBottom }}>
           <VoicePreviewBar
             uri={voicePreview.uri}
             durationMs={voicePreview.durationMs}
@@ -2128,7 +2142,7 @@ export default function RoomChatScreen() {
           />
         </View>
       ) : recording ? (
-        <View style={[styles.composer, { backgroundColor: CHAT_TOKENS.input.bg, borderColor: '#C98A4B', marginBottom: keyboardOpen ? keyboardHeight + chatComposerBottomMargin(true, true) : chatComposerBottomMargin(false, true) }]}>
+        <View style={[styles.composer, { backgroundColor: CHAT_TOKENS.input.bg, borderColor: '#C98A4B', marginBottom: composerBottom }]}>
           <Pressable accessibilityLabel="Cancel voice note" onPress={() => void cancelRecording()} style={[styles.roundButton, { backgroundColor: colors.danger }]}>
             <Trash2 size={19} color="#fff" />
           </Pressable>
@@ -2163,7 +2177,7 @@ export default function RoomChatScreen() {
           </Pressable>
         </View>
       ) : (
-        <View style={[styles.composer, { backgroundColor: CHAT_TOKENS.input.bg, borderColor: '#C98A4B', marginBottom: keyboardOpen ? keyboardHeight + chatComposerBottomMargin(true, true) : chatComposerBottomMargin(false, true) }]}>
+        <View style={[styles.composer, { backgroundColor: CHAT_TOKENS.input.bg, borderColor: '#C98A4B', marginBottom: composerBottom }]}>
           <Pressable accessibilityLabel="Emoji" onPress={() => setShowEmoji(current => !current)} style={[styles.iconButton, { height: 44 }]}>
             <Smile size={23} color={CHAT_TOKENS.input.icon} />
           </Pressable>
@@ -2172,10 +2186,10 @@ export default function RoomChatScreen() {
             value={draft}
             multiline
             maxLength={2000}
-            placeholder="Message likho"
+            placeholder={tinyChat ? 'Message…' : 'Message likho'}
             placeholderTextColor={CHAT_TOKENS.input.placeholder}
             selectionColor={colors.coral}
-            style={{ flex: 1, minWidth: 0, color: CHAT_TOKENS.input.text, ...CHAT_INPUT_STYLE }}
+            style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: CHAT_TOKENS.input.text, ...CHAT_INPUT_STYLE }}
             onChangeText={value => {
               setDraft(value);
               socketRef.current?.sendTyping(activeRoom.id, value.trim().length > 0);
@@ -2183,13 +2197,13 @@ export default function RoomChatScreen() {
               typingTimer.current = setTimeout(() => socketRef.current?.sendTyping(activeRoom.id, false), 2500);
             }}
           />
-          <Pressable accessibilityLabel="Paste message" onPress={() => void pasteClipboardText().then(text => { if (text) { setDraft(current => (current ? current + ' ' + text : text).slice(0, 2000)); void hapticButtonPress(); } else showToast('Clipboard khaali hai 🐣'); })} style={[styles.iconButton, { height: 44 }]}>
+          {!tinyChat && <Pressable accessibilityLabel="Paste message" onPress={() => void pasteClipboardText().then(text => { if (text) { setDraft(current => (current ? current + ' ' + text : text).slice(0, 2000)); void hapticButtonPress(); } else showToast('Clipboard khaali hai 🐣'); })} style={[styles.iconButton, { height: 44 }]}>
             <Copy size={20} color={CHAT_TOKENS.input.icon} />
-          </Pressable>
+          </Pressable>}
           <Pressable accessibilityLabel="Attach photo video or document" onPress={() => setShowAttach(true)} style={[styles.iconButton, { height: 44 }]}>
             <Paperclip size={22} color={CHAT_TOKENS.input.icon} />
           </Pressable>
-          {!draft.trim() && (
+          {!draft.trim() && !tinyChat && (
             <Pressable accessibilityLabel="Camera with filters" onPress={() => setShowCamera(true)} style={[styles.iconButton, { height: 44 }]}>
               <Camera size={22} color={CHAT_TOKENS.input.icon} />
             </Pressable>
@@ -2485,34 +2499,34 @@ const styles = StyleSheet.create({
   onlineDot: { position: 'absolute', right: 1, bottom: 2, width: 13, height: 13, borderRadius: 7, borderWidth: 2 },
   unreadBadge: { minWidth: 21, height: 21, borderRadius: 11, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
   modalWrap: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' },
-  sheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, borderWidth: 1, borderBottomWidth: 0, padding: 24, paddingTop: 34, gap: 15, paddingBottom: 36, shadowColor: '#000', shadowOffset: { width: 0, height: -6 }, shadowOpacity: 0.28, shadowRadius: 18, elevation: 14 },
+  sheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, borderWidth: 1, borderBottomWidth: 0, maxHeight: '92%', paddingHorizontal: 18, paddingTop: 24, gap: 14, paddingBottom: 28, shadowColor: '#000', shadowOffset: { width: 0, height: -6 }, shadowOpacity: 0.28, shadowRadius: 18, elevation: 14 },
   sheetTitle: { fontSize: 21, fontWeight: '900', letterSpacing: -0.3 },
   input: { borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 14, fontSize: 16 },
   primaryButton: { borderRadius: 999, paddingVertical: 15, alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.22, shadowRadius: 9, elevation: 5 },
   ghostButton: { alignItems: 'center', paddingVertical: 8 },
   roomHeader: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 10, borderBottomWidth: 1, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.18, shadowRadius: 9, elevation: 6 },
-  iconButton: { width: 37, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
+  iconButton: { width: 35, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
   dayChip: { alignSelf: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 5, marginVertical: 11, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.16, shadowRadius: 5, elevation: 2 },
   loadOlder: { alignSelf: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7, marginBottom: 10 },
   bubbleRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 7, marginVertical: 3 },
   bubbleRowOwn: { justifyContent: 'flex-end' },
   bubbleRowOther: { justifyContent: 'flex-start' },
-  bubble: { maxWidth: '78%', borderRadius: 19, paddingHorizontal: 13, paddingVertical: 9, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.2, shadowRadius: 6, elevation: 3 },
+  bubble: { maxWidth: '84%', minWidth: 0, flexShrink: 1, borderRadius: 19, paddingHorizontal: 13, paddingVertical: 9, shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.2, shadowRadius: 6, elevation: 3 },
   quote: { flexDirection: 'row', gap: 8, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6, marginBottom: 6 },
   reactionChip: { position: 'absolute', bottom: -11, zIndex: 3, elevation: 4, borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.22, shadowRadius: 4 },
-  imageBox: { width: 230, height: 230, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.25)' },
+  imageBox: { width: 220, maxWidth: '100%', aspectRatio: 1, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.25)' },
   voicePlay: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
   speedChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4, minWidth: 38, alignItems: 'center', flexShrink: 0 },
   replyBar: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 10, marginBottom: 6, borderWidth: 1, borderRadius: 14, paddingHorizontal: 13, paddingVertical: 9 },
   emojiRow: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: 10, marginBottom: 6, borderWidth: 1, borderRadius: 16, padding: 8 },
   emojiButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 4, marginHorizontal: 12, marginBottom: 118, borderWidth: 1.5, borderRadius: 28, paddingHorizontal: 7, paddingVertical: 7, shadowColor: '#000', shadowOffset: { width: 0, height: 7 }, shadowOpacity: 0.3, shadowRadius: 14, elevation: 10 },
+  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 3, marginHorizontal: 10, marginBottom: 118, borderWidth: 1.5, borderRadius: 28, paddingHorizontal: 7, paddingVertical: 7, shadowColor: '#000', shadowOffset: { width: 0, height: 7 }, shadowOpacity: 0.3, shadowRadius: 14, elevation: 10 },
   roundButton: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   attachRow: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 14, paddingHorizontal: 15, paddingVertical: 14 },
   memberRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
   headerIcon: { width: 44, height: 44, borderRadius: 22, borderWidth: 2, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   pinnedBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 7, borderBottomWidth: 1 },
-  systemChip: { alignSelf: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 6, marginVertical: 7, maxWidth: '88%' },
+  systemChip: { alignSelf: 'center', borderWidth: 1, borderRadius: 18, paddingHorizontal: 13, paddingVertical: 7, marginVertical: 7, maxWidth: '92%' },
   iconChoice: { width: 52, height: 52, borderRadius: 26, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   wallpaperSwatch: { width: 92, height: 92, borderRadius: 16, borderWidth: 2, alignItems: 'center', justifyContent: 'center', gap: 6, padding: 6 },
   fullImageWrap: { flex: 1, backgroundColor: 'rgba(0,0,0,0.94)', alignItems: 'center', justifyContent: 'center', padding: 14 },

@@ -4,7 +4,7 @@ export const CHAT_CHROME_ANIMATION = {
   headerTranslateY: -72,
   navbarTranslateY: 120,
   navbarScale: 0.94,
-  shardCount: 30,
+  shardCount: 18,
 } as const;
 
 export interface NavbarShardMotion {
