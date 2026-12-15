@@ -35,22 +35,33 @@ export function navbarShardMotion(animation: NavbarAnimation, i: number): Navbar
   ][family]!;
   return { ...base, start: 0.04 + stagger };
 }
-export interface ChatTransitionMotion {
+export interface ChromeMotionPart {
   translateX: number; translateY: number; scale: number; rotate: number;
-  rotateX: number; rotateY: number; skewX: number; opacityFrom: number;
+  rotateX: number; rotateY: number; skewX: number; fadeStart: number;
 }
-export function chatTransitionMotion(animation: NavbarAnimation): ChatTransitionMotion {
-  const idx = NAVBAR_ANIMATIONS.indexOf(animation);
-  const angle = idx * 137.5 * Math.PI / 180;
-  const distance = 70 + (idx % 7) * 28;
+export interface HeaderNavbarMotion { header: ChromeMotionPart; navbar: ChromeMotionPart }
+function chromePart(idx: number, salt: number, direction: number): ChromeMotionPart {
+  const angle = (idx * 137.5 + salt * 61) * Math.PI / 180;
+  const distance = 78 + ((idx + salt * 3) % 7) * 24;
   return {
     translateX: Math.round(Math.cos(angle) * distance),
-    translateY: Math.round(Math.sin(angle) * distance * 0.8),
-    scale: 0.72 + (idx % 9) * 0.055,
-    rotate: ((idx * 29) % 61) - 30,
-    rotateX: idx % 3 === 0 ? ((idx * 17) % 71) - 35 : 0,
-    rotateY: idx % 3 === 1 ? ((idx * 19) % 81) - 40 : 0,
-    skewX: idx % 4 === 2 ? ((idx * 13) % 31) - 15 : 0,
-    opacityFrom: (idx % 5) * 0.08,
+    translateY: Math.round(direction * (58 + Math.abs(Math.sin(angle)) * 72) + ((idx + salt) % 5) * 7),
+    scale: 0.58 + ((idx + salt * 2) % 9) * 0.055,
+    rotate: ((idx * 29 + salt * 17) % 73) - 36,
+    rotateX: (idx + salt) % 3 === 0 ? ((idx * 17 + salt * 11) % 79) - 39 : 0,
+    rotateY: (idx + salt) % 3 === 1 ? ((idx * 19 + salt * 13) % 89) - 44 : 0,
+    skewX: (idx + salt) % 4 === 2 ? ((idx * 13 + salt * 7) % 37) - 18 : 0,
+    fadeStart: 0.12 + ((idx + salt * 4) % 8) * 0.045,
   };
+}
+export function headerNavbarMotion(animation: NavbarAnimation): HeaderNavbarMotion {
+  const idx = NAVBAR_ANIMATIONS.indexOf(animation);
+  return { header: chromePart(idx, 1, -1), navbar: chromePart(idx, 7, 1) };
+}
+export interface ChatContainerMotion {
+  transform: 'none'; translateX: 0; translateY: 0; scale: 1;
+  rotate: 0; rotateX: 0; rotateY: 0; skewX: 0; opacity: 1;
+}
+export function chatContainerMotion(_animation: NavbarAnimation): ChatContainerMotion {
+  return { transform: 'none', translateX: 0, translateY: 0, scale: 1, rotate: 0, rotateX: 0, rotateY: 0, skewX: 0, opacity: 1 };
 }
