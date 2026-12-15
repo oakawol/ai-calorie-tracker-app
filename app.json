@@ -32,7 +32,8 @@
       "package": "app.reshape.nutrition",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#6C4424"
+        "backgroundImage": "./assets/adaptive-background.png",
+        "backgroundColor": "#C98A4B"
       },
       "permissions": [
         "android.permission.health.READ_STEPS",
@@ -121,7 +122,8 @@
             "photo"
           ]
         }
-      ]
+      ],
+      "./plugins/withAppIcons.js"
     ],
     "experiments": {
       "typedRoutes": true

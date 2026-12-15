@@ -13,6 +13,7 @@ import ThemeLogo from '../ThemeLogo';
 import NativeIntegrationsCard from '../NativeIntegrationsCard';
 import { IntelligenceSettings } from '../IntelligenceSettings';
 import { AppUpdateCard } from '../AppUpdateCard';
+import AppIconPicker from '../AppIconPicker';
 import { C, s, Page, Card, Heading, Button, Field } from '../ui';
 
 const HOME_NUTRIENTS = ['Protein', 'Fiber', 'Carbs', 'Fat', 'Sugar', 'Sodium', 'Iron', 'Calcium', 'Vitamin C', 'Vitamin D', 'Potassium', 'Magnesium'];
@@ -211,6 +212,7 @@ export default function SettingsScreen() {
                   </Pressable>
                 ))}
               </View>
+              <AppIconPicker />
               <ChoiceRow label="Language" options={['English', 'Hindi', 'Hinglish']} value={settings.language} onChange={(language) => void n.updateAppSettings({ language })} />
               <Text style={s.sub}>Language choice is saved. Full Hindi translation is still being added screen by screen.</Text>
               <ChoiceRow label="Unit system" options={['Metric', 'Imperial']} value={settings.unitSystem === 'metric' ? 'Metric' : 'Imperial'} onChange={(value) => void n.updateAppSettings({ unitSystem: value === 'Metric' ? 'metric' : 'imperial' })} />
