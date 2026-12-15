@@ -23,3 +23,27 @@ export function contrastRatio(foreground: string, background: string): number {
   const [light, dark] = a >= b ? [a, b] : [b, a];
   return (light + 0.05) / (dark + 0.05);
 }
+
+export const DM_CHAT_DARK = {
+  bg: '#000000', surface: '#171717', surfaceStrong: '#262626', line: 'rgba(255,255,255,0.12)',
+  text: '#FFFFFF', muted: '#A8A8A8', accent: '#6C4CF1', accentText: '#FFFFFF',
+  own: '#6C4CF1', ownText: '#FFFFFF', ownMeta: '#E7E1FF',
+  other: '#262626', otherText: '#FFFFFF', otherMeta: '#C7C7C7',
+  input: '#171717', inputText: '#FFFFFF', placeholder: '#A8A8A8', icon: '#FFFFFF',
+  system: '#171717', systemText: '#D6D6D6', online: '#22C55E', danger: '#FF453A',
+} as const;
+
+export const DM_CHAT_LIGHT = {
+  bg: '#FFFFFF', surface: '#F5F5F5', surfaceStrong: '#EFEFEF', line: 'rgba(0,0,0,0.10)',
+  text: '#000000', muted: '#737373', accent: '#6C4CF1', accentText: '#FFFFFF',
+  own: '#6C4CF1', ownText: '#FFFFFF', ownMeta: '#E7E1FF',
+  other: '#EFEFEF', otherText: '#000000', otherMeta: '#595959',
+  input: '#F5F5F5', inputText: '#000000', placeholder: '#737373', icon: '#000000',
+  system: '#F5F5F5', systemText: '#404040', online: '#16A34A', danger: '#D92D20',
+} as const;
+
+export type DmChatTheme = typeof DM_CHAT_DARK | typeof DM_CHAT_LIGHT;
+
+export function dmChatTheme(scheme: string | null | undefined): DmChatTheme {
+  return scheme === 'light' ? DM_CHAT_LIGHT : DM_CHAT_DARK;
+}

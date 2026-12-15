@@ -1,30 +1,63 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { DM_CHAT_DARK, DM_CHAT_LIGHT, contrastRatio, dmChatTheme } from '../shared/chatContrast';
 
 const roomChat = readFileSync('client/screens/RoomChatScreen.tsx', 'utf8');
 
-describe('chat screenshot polish', () => {
-  it('keeps the room header readable by moving secondary actions into options', () => {
+describe('Instagram DM chat polish', () => {
+  it('uses pure black and white system themes with purple own bubbles', () => {
+    expect(dmChatTheme('dark')).toBe(DM_CHAT_DARK);
+    expect(dmChatTheme('light')).toBe(DM_CHAT_LIGHT);
+    expect(DM_CHAT_DARK.bg).toBe('#000000');
+    expect(DM_CHAT_LIGHT.bg).toBe('#FFFFFF');
+    expect(DM_CHAT_DARK.own).toBe('#6C4CF1');
+    expect(DM_CHAT_LIGHT.own).toBe('#6C4CF1');
+    expect(contrastRatio(DM_CHAT_DARK.ownText, DM_CHAT_DARK.own)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(DM_CHAT_DARK.otherText, DM_CHAT_DARK.other)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(DM_CHAT_LIGHT.otherText, DM_CHAT_LIGHT.other)).toBeGreaterThanOrEqual(4.5);
+    expect(roomChat).toContain('dmChatTheme(useColorScheme())');
+  });
+
+  it('keeps circular header actions and active status readable', () => {
+    expect(roomChat).toContain('styles.headerCircle');
+    expect(roomChat).toContain('Active now');
     expect(roomChat).toContain('seen today ${time}');
     expect(roomChat).toContain('lastSeenLabel(other?.lastSeenAt, compactChat)');
-    expect(roomChat).toContain('adjustsFontSizeToFit minimumFontScale={0.82}');
-    expect(roomChat).not.toContain('accessibilityLabel="Copy room invite code"');
     expect(roomChat).toContain('Chat background badlo');
+    expect(roomChat).toContain('Messages search karo');
+    expect(roomChat).toContain('Music party');
   });
 
-  it('uses profile photos in compact voice bubbles', () => {
-    expect(roomChat).toContain('localPhotoUri={own ? n.profile.profilePhotoDataUri : undefined}');
-    expect(roomChat).toContain('Math.max(196, Math.min(230, windowWidth - 118))');
-    expect(roomChat).toContain('normalizeWaveform(message.waveform, 24)');
-    expect(roomChat).not.toContain('width: 238');
-  });
-
-  it('keeps deleted system emoji and composer spacing compact', () => {
+  it('uses reply labels vertical lines and bubble free emoji', () => {
+    expect(roomChat).toContain("'You replied'");
+    expect(roomChat).toContain('width: 3, borderRadius: 2, backgroundColor: dm.surfaceStrong');
+    expect(roomChat).toContain("isEmojiOnly(message.text) && !message.deleted ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' }");
+    expect(roomChat).not.toContain("borderBottomRightRadius: 5");
     expect(roomChat).toContain('<Ban size={15}');
-    expect(roomChat).not.toContain('🚫 Ye message delete ho gaya');
-    expect(roomChat).toContain("maxWidth: '88%'");
-    expect(roomChat).toContain('emojiCount === 3 ? 40');
+  });
+
+  it('uses profile photos in voice bubbles and full width purple recording', () => {
+    expect(roomChat).toContain('localPhotoUri={own ? n.profile.profilePhotoDataUri : undefined}');
+    expect(roomChat).toContain('Math.max(210, Math.min(258, windowWidth - 104))');
+    expect(roomChat).toContain('normalizeWaveform(message.waveform, 24)');
+    expect(roomChat).toContain('stopRecordingToPreview(true)');
+    expect(roomChat).toContain('accessibilityLabel="Cancel voice note"');
+    expect(roomChat).toContain('accessibilityLabel="Send voice note"');
+  });
+
+  it('uses Instagram composer order', () => {
+    const camera = roomChat.indexOf('accessibilityLabel="Camera"');
+    const input = roomChat.indexOf('placeholder="Message..."');
+    const mic = roomChat.indexOf('accessibilityLabel="Record voice note"');
+    const gallery = roomChat.indexOf('accessibilityLabel="Gallery"');
+    const sticker = roomChat.indexOf('accessibilityLabel="Stickers and emoji"');
+    const plus = roomChat.indexOf('accessibilityLabel="More attachments"');
+    expect(camera).toBeGreaterThan(-1);
+    expect(camera).toBeLessThan(input);
+    expect(input).toBeLessThan(mic);
+    expect(mic).toBeLessThan(gallery);
+    expect(gallery).toBeLessThan(sticker);
+    expect(sticker).toBeLessThan(plus);
     expect(roomChat).not.toContain('accessibilityLabel="Paste message"');
-    expect(roomChat).toContain('composerIcon: { width: 36, height: 42 }');
   });
 });
