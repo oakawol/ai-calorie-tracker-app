@@ -20,11 +20,16 @@ export function paceWarning(goal: 'lose' | 'maintain' | 'gain', rate: number): s
   return `Gaining around ${rate.toFixed(2).replace(/0$/, '')} kg a week is a fast pace. Much of the extra gain may be body fat rather than muscle, and eating far above your needs can feel uncomfortable. A slower pace is usually easier to sustain.`;
 }
 
-export type PaceDifficulty = 'Easy' | 'Moderate' | 'Hard' | 'Very hard';
+export type PaceDifficulty = 'Gentle' | 'Steady' | 'Fast' | 'Very Fast' | 'Lean Bulk' | 'Steady Bulk' | 'Fast Bulk';
 
-export function paceDifficulty(rate: number): PaceDifficulty {
-  if (rate <= 0.35) return 'Easy';
-  if (rate <= 0.6) return 'Moderate';
-  if (rate <= 0.85) return 'Hard';
-  return 'Very hard';
+export function paceDifficulty(rate: number, goal: 'lose' | 'maintain' | 'gain' = 'lose'): PaceDifficulty {
+  if (goal === 'gain') {
+    if (rate <= 0.25) return 'Lean Bulk';
+    if (rate <= 0.5) return 'Steady Bulk';
+    return 'Fast Bulk';
+  }
+  if (rate <= 0.35) return 'Gentle';
+  if (rate <= 0.6) return 'Steady';
+  if (rate <= 0.85) return 'Fast';
+  return 'Very Fast';
 }

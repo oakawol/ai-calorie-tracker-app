@@ -9,10 +9,13 @@ describe('onboarding pace slider', () => {
     expect(snapPace(2)).toBe(1);
   });
   it('labels difficulty under the slider', () => {
-    expect(paceDifficulty(0.25)).toBe('Easy');
-    expect(paceDifficulty(0.5)).toBe('Moderate');
-    expect(paceDifficulty(0.75)).toBe('Hard');
-    expect(paceDifficulty(1)).toBe('Very hard');
+    expect(paceDifficulty(0.25)).toBe('Gentle');
+    expect(paceDifficulty(0.5)).toBe('Steady');
+    expect(paceDifficulty(0.75)).toBe('Fast');
+    expect(paceDifficulty(1)).toBe('Very Fast');
+    expect(paceDifficulty(0.2, 'gain')).toBe('Lean Bulk');
+    expect(paceDifficulty(0.4, 'gain')).toBe('Steady Bulk');
+    expect(paceDifficulty(0.7, 'gain')).toBe('Fast Bulk');
   });
   it('requires a check only for a fast pace', () => {
     expect(paceNeedsAcknowledgement('lose', 0.7)).toBe(false);

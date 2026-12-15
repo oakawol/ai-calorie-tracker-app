@@ -1,17 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { PanResponder, Pressable, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
 import { AlertTriangle, Check } from 'lucide-react-native';
-import { PACE_CAUTION, PACE_MAX, PACE_MIN, paceDifficulty, paceWarning } from '../../shared/pace';
-import { hapticDelete, hapticGoalCelebration, hapticRingTick, hapticTabSelect } from '../utils/haptics';
+import { PACE_CAUTION, PACE_MAX, PACE_MIN, paceDifficulty, paceWarning, snapPace } from '../../shared/pace';
+import { hapticDelete, hapticGoalCelebration, hapticRingTick, hapticStrongSelection, hapticTabSelect } from '../utils/haptics';
 import { s } from '../../client/ui';
 
 type Goal = 'lose' | 'maintain' | 'gain';
 
-const CHIPS = [
-  { label: 'Easy', range: '0.1 to 0.35', target: 0.25, color: '#22C55E' },
-  { label: 'Moderate', range: '0.4 to 0.6', target: 0.5, color: '#84CC16' },
-  { label: 'Hard', range: '0.65 to 0.85', target: 0.75, color: '#F59E0B' },
-  { label: 'Very hard', range: '0.9 to 1', target: 0.95, color: '#EF4444' },
+const LOSE_CHIPS = [
+  { label: 'Gentle', range: '0.10 to 0.35', target: 0.25, color: '#22C55E' },
+  { label: 'Steady', range: '0.40 to 0.60', target: 0.5, color: '#84CC16' },
+  { label: 'Fast', range: '0.65 to 0.85', target: 0.75, color: '#F59E0B' },
+  { label: 'Very Fast', range: '0.90 to 1.00', target: 0.95, color: '#EF4444' },
+] as const;
+const GAIN_CHIPS = [
+  { label: 'Lean Bulk', range: '0.10 to 0.25', target: 0.2, color: '#22C55E' },
+  { label: 'Steady Bulk', range: '0.30 to 0.50', target: 0.4, color: '#84CC16' },
+  { label: 'Fast Bulk', range: '0.55 to 1.00', target: 0.7, color: '#F59E0B' },
 ] as const;
 
 function paceColor(rate: number): string {
@@ -35,7 +40,8 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
   const animation = useRef<ReturnType<typeof setInterval> | null>(null);
   const warning = paceWarning(goal, rate);
   const color = paceColor(rate);
-  const paceLabel = paceDifficulty(rate);
+  const paceLabel = paceDifficulty(rate, goal);
+  const chips = goal === 'gain' ? GAIN_CHIPS : LOSE_CHIPS;
   const fraction = (rate - PACE_MIN) / (PACE_MAX - PACE_MIN);
   const dailyChange = Math.round(rate * 1100);
 
@@ -44,14 +50,16 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
   }, []);
 
   const applyRate = (next: number, strong = false) => {
-    const clamped = Math.round(Math.min(PACE_MAX, Math.max(PACE_MIN, next)) * 100) / 100;
+    const clamped = snapPace(next);
     if (clamped === rateRef.current) return;
     const crossedVeryHard = rateRef.current < 0.9 && clamped >= 0.9;
     const crossedCaution = rateRef.current < PACE_CAUTION && clamped >= PACE_CAUTION;
+    const crossedSection = paceDifficulty(rateRef.current, goal) !== paceDifficulty(clamped, goal);
     rateRef.current = clamped;
     onRateChange(clamped);
     if (clamped < PACE_CAUTION) onAcknowledgedChange(false);
-    if (crossedVeryHard || crossedCaution || strong) void hapticDelete();
+    if (crossedVeryHard || crossedCaution) void hapticDelete();
+    else if (strong || crossedSection) void hapticStrongSelection();
     else void hapticRingTick();
   };
 
@@ -68,14 +76,14 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
     onMoveShouldSetPanResponder: () => true,
     onPanResponderGrant: setFromEvent,
     onPanResponderMove: setFromEvent,
-    onPanResponderRelease: () => { void hapticTabSelect(); },
+    onPanResponderRelease: () => { void hapticStrongSelection(); },
     onPanResponderTerminate: () => { void hapticTabSelect(); },
     onPanResponderTerminationRequest: () => false,
   });
 
   const animateTo = (target: number) => {
     if (animation.current) clearInterval(animation.current);
-    void hapticGoalCelebration();
+    void hapticStrongSelection();
     const start = rateRef.current;
     const startedAt = Date.now();
     animation.current = setInterval(() => {
@@ -97,8 +105,8 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
       <View style={s.row}>
         <Text style={[s.label, { fontSize: 14, color: colors.text }]}>Weekly rate</Text>
         <View style={{ alignItems: 'flex-end', gap: 2 }}>
-          <Text style={{ color, fontSize: 22, fontWeight: '900' }}>{rate.toFixed(2).replace(/0$/, '')} kg / week</Text>
-          <Text style={{ color, fontSize: 11, fontWeight: '900', letterSpacing: 0.8 }}>{paceLabel.toUpperCase()}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color, fontSize: 22, lineHeight: 30, fontWeight: '900', includeFontPadding: true }}>{rate.toFixed(2).replace(/0$/, '')} kg / week</Text>
+          <Text numberOfLines={1} style={{ color, fontSize: 11, lineHeight: 16, fontWeight: '900', letterSpacing: 0.8, includeFontPadding: true }}>{paceLabel.toUpperCase()}</Text>
         </View>
       </View>
 
@@ -120,8 +128,8 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
         <View pointerEvents="none" style={{ position: 'absolute', left: `${fraction * 100}%`, marginLeft: -17, width: 34, height: 34, borderRadius: 17, backgroundColor: color, borderWidth: 4, borderColor: '#FFF8EC', shadowColor: '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.35, shadowRadius: 6, elevation: 6 }} />
       </View>
 
-      <View style={{ flexDirection: 'row', gap: 6 }}>
-        {CHIPS.map(chip => {
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {chips.map(chip => {
           const active = paceLabel === chip.label;
           return (
             <Pressable
@@ -130,17 +138,17 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
               accessibilityLabel={`${chip.label} pace`}
               accessibilityState={{ checked: active }}
               onPress={() => animateTo(chip.target)}
-              style={{ flex: 1, alignItems: 'center', gap: 2, paddingVertical: 9, paddingHorizontal: 2, borderRadius: 12, borderWidth: active ? 2 : 1, borderColor: active ? chip.color : colors.line, backgroundColor: active ? `${chip.color}26` : colors.cardInner }}
+              style={{ flexGrow: 1, flexBasis: goal === 'gain' ? '30%' : '46%', minWidth: 0, alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: 11, paddingHorizontal: 6, borderRadius: 14, borderWidth: active ? 2 : 1, borderColor: active ? chip.color : colors.line, backgroundColor: active ? `${chip.color}26` : colors.cardInner }}
             >
-              <Text style={{ color: active ? chip.color : colors.muted, fontSize: 11, fontWeight: '900', textAlign: 'center' }}>{chip.label}</Text>
-              <Text style={{ color: colors.muted, fontSize: 9, fontWeight: '700', textAlign: 'center' }}>{chip.range} kg</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.15} style={{ width: '100%', color: active ? chip.color : colors.muted, fontSize: 12.5, lineHeight: 18, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>{chip.label}</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.1} style={{ width: '100%', color: colors.muted, fontSize: 10, lineHeight: 15, fontWeight: '700', textAlign: 'center', includeFontPadding: true }}>{chip.range} kg</Text>
             </Pressable>
           );
         })}
       </View>
 
       <View style={{ padding: 13, borderRadius: 14, backgroundColor: `${color}1A`, borderWidth: 1, borderColor: `${color}66`, alignItems: 'center', gap: 2 }}>
-        <Text style={{ color, fontSize: 20, fontWeight: '900' }}>
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} maxFontSizeMultiplier={1.15} style={{ width: '100%', color, fontSize: 20, lineHeight: 28, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>
           {goal === 'gain' ? `About ${dailyChange.toLocaleString()} kcal surplus a day` : `About ${dailyChange.toLocaleString()} kcal deficit a day`}
         </Text>
         <Text style={{ color: colors.muted, fontSize: 11, fontWeight: '700' }}>From your pace only. Your full target comes later.</Text>
