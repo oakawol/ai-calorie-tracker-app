@@ -1010,6 +1010,12 @@ function serveUpdateManifest(req, res) {
   }
   return json(res, 406, { error: 'Accept must allow multipart/mixed or application/expo+json.' });
 }
+function pipeFile(res, filePath, options) {
+  const stream = fs.createReadStream(filePath, options);
+  stream.on('error', () => { if (!res.headersSent) json(res, 404, { error: 'File not found.' }); else res.destroy(); });
+  res.on('close', () => stream.destroy());
+  return stream.pipe(res);
+}
 function serveUpdateAsset(req, res, url) {
   const match = url.pathname.match(/^\/updates\/assets\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/([A-Za-z0-9][A-Za-z0-9._-]*)$/i);
   if (!match || match[2].includes('..')) return json(res, 404, { error: 'Update asset not found.' });
@@ -1023,7 +1029,7 @@ function serveUpdateAsset(req, res, url) {
     'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff',
   });
   if (req.method === 'HEAD') return res.end();
-  return fs.createReadStream(filePath).pipe(res);
+  return pipeFile(res, filePath);
 }
 function updatesPublished() {
   const published = {};
@@ -1161,11 +1167,14 @@ function roomMentions(text, members, senderId) {
   for (const member of sorted) {
     if (member.user_id === senderId || ids.includes(member.user_id)) continue;
     const needle = `@${member.display_name.toLowerCase()}`;
-    const index = lower.indexOf(needle);
-    if (index < 0) continue;
-    const after = lower[index + needle.length];
-    if (after && /[\p{L}\p{N}_]/u.test(after)) continue;
-    ids.push(member.user_id);
+    let index = lower.indexOf(needle);
+    let matched = false;
+    while (index >= 0) {
+      const after = lower[index + needle.length];
+      if (!after || !/[\p{L}\p{N}_]/u.test(after)) { matched = true; break; }
+      index = lower.indexOf(needle, index + 1);
+    }
+    if (matched) ids.push(member.user_id);
   }
   return ids;
 }
@@ -1740,6 +1749,7 @@ function musicPayload(room) {
     serverNow,
     hostUserId: state.hostUserId,
     hostName: hostMember?.display_name || null,
+    hostOnline: state.hostUserId ? onlineUserIds().has(state.hostUserId) : false,
     ownerId: room.owner_id,
     version: row.version || 0,
     searchConfigured: Boolean(YOUTUBE_API_KEY),
@@ -2137,7 +2147,7 @@ const server = http.createServer(async (req, res) => {
       const email = String(body.email || '').trim().toLowerCase();
       const code = String(body.code || '').trim();
       if (!validEmail(email) || !/^\d{6}$/.test(code)) return json(res, 400, { error: 'Enter the 6 digit code from your email.' });
-      if (!rateLimit(`verify-ip:${ip}`, 30, 900000)) return json(res, 429, { error: 'Too many attempts. Wait a few minutes.' });
+      if (!rateLimit(`verify-ip:${ip}`, 30, 900000) || !rateLimit(`verify-email:${email}`, 20, 900000)) return json(res, 429, { error: 'Too many attempts. Wait a few minutes.' });
       const row = db.prepare('SELECT code_hash, expires_at, attempts FROM otp WHERE email = ?').get(email);
       if (!row || row.expires_at < now()) return json(res, 400, { error: 'That code expired. Request a new one.' });
       if (row.attempts >= 5) { db.prepare('DELETE FROM otp WHERE email = ?').run(email); return json(res, 429, { error: 'Too many wrong codes. Request a new one.' }); }
@@ -2605,7 +2615,7 @@ const server = http.createServer(async (req, res) => {
           const state = musicStateShape(musicStateRow(musicRoomId));
           const type = typeof body.type === 'string' ? body.type : '';
           const hostOffline = !state.hostUserId || !onlineUserIds().has(state.hostUserId);
-          const allowed = canControlMusic(room, state, user.id) || (type === 'ended' && hostOffline);
+          const allowed = canControlMusic(room, state, user.id) || type === 'ended';
           if (!allowed) return json(res, 403, { error: 'Sirf host playback control kar sakta hai.' });
           if (!rateLimit(`room-music-control:${user.id}`, 240, 60000)) return json(res, 429, { error: 'Bahut tez controls ho gaye.' });
           const queueIds = musicQueueRows(musicRoomId).map(row => row.id);
@@ -2898,14 +2908,14 @@ const server = http.createServer(async (req, res) => {
               'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff',
               ...(row.kind === 'document' && row.media_name ? { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(row.media_name)}` } : {}),
             });
-            return fs.createReadStream(filePath, { start, end }).pipe(res);
+            return pipeFile(res, filePath, { start, end });
           }
           res.writeHead(200, {
             'Content-Type': row.mime_type, 'Content-Length': stat.size, 'Accept-Ranges': 'bytes',
             'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff',
             ...(row.kind === 'document' && row.media_name ? { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(row.media_name)}` } : {}),
           });
-          return fs.createReadStream(filePath).pipe(res);
+          return pipeFile(res, filePath);
         }
 
         if (req.method === 'POST' && action === 'forward') {
@@ -2953,6 +2963,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 201, { message });
         }
         if (req.method === 'POST' && action === 'pin') {
+          if (row.deleted || row.kind === 'system') return json(res, 400, { error: 'Ye message pin nahi hoga.' });
           const body = await readBody(req);
           if (typeof body.pinned !== 'boolean') return json(res, 400, { error: 'Pin value sahi nahi hai.' });
           if (body.pinned) {
@@ -2967,6 +2978,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, { ok: true, pinned: body.pinned, pinnedMessageIds: pins, message });
         }
         if (req.method === 'POST' && action === 'react') {
+          if (row.deleted || row.kind === 'system') return json(res, 400, { error: 'Ye message par reaction nahi hoga.' });
           const body = await readBody(req);
           const emoji = typeof body.emoji === 'string' ? body.emoji : '';
           if (emoji && !ROOM_REACTIONS.has(emoji)) return json(res, 400, { error: 'Reaction sahi nahi hai.' });
@@ -3366,9 +3378,14 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req, 2 * 1024 * 1024);
       if (!body.data || typeof body.data !== 'object' || Array.isArray(body.data)) return json(res, 400, { error: 'Invalid diary data.' });
       if (containsInlinePhoto(body.data)) return json(res, 400, { error: 'Upload meal photos separately before syncing the diary.', code: 'photo_upload_required' });
+      const existing = db.prepare('SELECT updated_at FROM diary WHERE user_id = ?').get(user.id);
+      if (existing && typeof body.baseUpdatedAt === 'number' && body.baseUpdatedAt !== existing.updated_at) {
+        return json(res, 409, { error: 'Diary doosri jagah update ho gaya hai. App reopen karke sync karo.', code: 'diary_conflict', updatedAt: existing.updated_at });
+      }
+      const updatedAt = now();
       db.prepare('INSERT INTO diary (user_id, json, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at')
-        .run(user.id, JSON.stringify(body.data), now());
-      return json(res, 200, { ok: true });
+        .run(user.id, JSON.stringify(body.data), updatedAt);
+      return json(res, 200, { ok: true, updatedAt });
     }
 
     if (url.pathname === '/photos' && req.method === 'GET') {
@@ -3487,7 +3504,8 @@ const server = http.createServer(async (req, res) => {
     return json(res, 404, { error: 'Not found.' });
   } catch (error) {
     if (error?.message === 'too large') return json(res, 413, { error: 'Request too large.' });
-    return json(res, 400, { error: 'Request could not be processed.' });
+    console.error('request failed', req.method, url.pathname, error?.name || 'Error', String(error?.message || '').slice(0, 200));
+    return json(res, 500, { error: 'Server me kuch gadbad ho gayi. Thodi der baad phir try karo.' });
   }
 });
 server.on('upgrade', (req, socket) => {
@@ -3495,4 +3513,5 @@ server.on('upgrade', (req, socket) => {
   if (url.pathname === '/rooms/socket') return handleRoomSocket(req, socket);
   socket.destroy();
 });
+try { db.prepare("UPDATE room_messages SET media_status = 'failed' WHERE media_status = 'processing'").run(); } catch {}
 server.listen(PORT, '127.0.0.1', () => console.log(`calorie api on ${PORT} emailConfigured=${emailConfigured}`));

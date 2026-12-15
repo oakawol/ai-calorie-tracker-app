@@ -741,6 +741,14 @@ export default function RoomChatScreen() {
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const busyRef = useRef(false);
   const activeRoomRef = useRef<string | null>(null);
+  const openRoomTokenRef = useRef(0);
+  const musicRef = useRef<RoomMusicState | null>(null);
+  const applyMusic = useCallback((next: RoomMusicState) => {
+    const current = musicRef.current;
+    if (current && current.roomId === next.roomId && next.version < current.version) return;
+    musicRef.current = next;
+    setMusic(next);
+  }, []);
   const listRef = useRef<FlatList<ChatDisplayItem>>(null);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true });
@@ -815,16 +823,6 @@ export default function RoomChatScreen() {
     return () => { alive = false; };
   }, [activeRoom?.id, activeRoom?.wallpaper?.kind, activeRoom?.wallpaper?.updatedAt]);
 
-  const migratedRoomsRef = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    if (!activeRoom || activeRoom.wallpaper || wallpaper.kind !== 'preset') return;
-    if (migratedRoomsRef.current.has(activeRoom.id)) return;
-    migratedRoomsRef.current.add(activeRoom.id);
-    void setRoomWallpaperPreset(activeRoom.id, wallpaper.id as RoomWallpaperPresetId)
-      .then(result => setRooms(current => current.map(room => room.id === activeRoom.id ? result.room : room)))
-      .catch(() => undefined);
-  }, [activeRoom, wallpaper]);
-
   const refreshRooms = useCallback(async () => {
     if (!signedIn) return;
     const result = await listRooms();
@@ -833,6 +831,8 @@ export default function RoomChatScreen() {
   }, [signedIn]);
 
   const openRoom = useCallback(async (room: ChatRoom) => {
+    const token = ++openRoomTokenRef.current;
+    activeRoomRef.current = room.id;
     setActiveRoomId(room.id);
     setMessages([]);
     setReplyTo(null);
@@ -842,21 +842,27 @@ export default function RoomChatScreen() {
     setError('');
     setMusic(null);
     setMusicExpanded(false);
-    roomMusicState(room.id).then(setMusic).catch(() => setMusic(null));
+    musicRef.current = null;
+    roomMusicState(room.id).then(next => { if (openRoomTokenRef.current === token) applyMusic(next); }).catch(() => { if (openRoomTokenRef.current === token) { musicRef.current = null; setMusic(null); } });
     try {
       const result = await roomMessages(room.id);
+      if (openRoomTokenRef.current !== token) return;
       const queuedHere = queueRef.current
         .filter(entry => entry.roomId === room.id && !result.messages.some(item => item.clientMessageId === entry.clientId))
         .map(entry => queuedToMessage(entry));
-      setMessages([...result.messages, ...queuedHere]);
+      setMessages(current => {
+        const fetchedIds = new Set(result.messages.map(item => item.id));
+        const socketOnly = current.filter(item => !item.queued && !fetchedIds.has(item.id));
+        return [...result.messages, ...socketOnly, ...queuedHere].sort((a, b) => a.createdAt - b.createdAt);
+      });
       setHasMore(result.hasMore);
       setPinnedIds(result.pinnedMessageIds ?? room.pinnedMessageIds ?? []);
       await markRoomRead(room.id).catch(() => undefined);
       setRooms(current => current.map(item => item.id === room.id ? { ...item, unread: 0, mentionUnread: 0 } : item));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Room khul nahi paya.');
-    } finally { setLoading(false); }
-  }, []);
+      if (openRoomTokenRef.current === token) setError(e instanceof Error ? e.message : 'Room khul nahi paya.');
+    } finally { if (openRoomTokenRef.current === token) setLoading(false); }
+  }, [applyMusic]);
 
   useFocusEffect(useCallback(() => {
     if (!signedIn) return;
@@ -898,10 +904,10 @@ export default function RoomChatScreen() {
       if (event.type === 'presence' || event.type === 'read') void refreshRooms().catch(() => undefined);
       if (event.type === 'wallpaper' || event.type === 'room_icon') void refreshRooms().catch(() => undefined);
       if (event.type === 'pins' && activeRoomRef.current === event.roomId) setPinnedIds(event.pinnedMessageIds);
-      if (event.type === 'music' && activeRoomRef.current === event.roomId) setMusic(event.music);
+      if (event.type === 'music' && activeRoomRef.current === event.roomId) applyMusic(event.music);
     }, liveNow => { setLive(liveNow); if (liveNow) void flushQueueRef.current(); });
     socketRef.current = socket;
-    return () => { socket.close(); socketRef.current = null; };
+    return () => { socket.close(); socketRef.current = null; setChatImmersive(false); setActiveChatRoom(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signedIn]));
 
@@ -1535,7 +1541,7 @@ export default function RoomChatScreen() {
     );
   }
 
-  if (showAiChat) return <ChatTransition leaving={leavingChat} onExited={() => { setShowAiChat(false); setLeavingChat(false); }}><AiChatScreen onBack={() => setLeavingChat(true)} /></ChatTransition>;
+  if (showAiChat) return <ChatTransition leaving={leavingChat} onExited={() => { setShowAiChat(false); setLeavingChat(false); }}><AiChatScreen onBack={() => { setChatImmersive(false); setLeavingChat(true); }} /></ChatTransition>;
 
   if (!activeRoom) {
     return (
@@ -1724,7 +1730,7 @@ export default function RoomChatScreen() {
         </View>
       )}
       <View style={[styles.roomHeader, { backgroundColor: colors.card, borderBottomColor: colors.line }]}>
-        <Pressable accessibilityLabel="Back to Social list" onPress={() => setLeavingChat(true)} style={styles.iconButton}>
+        <Pressable accessibilityLabel="Back to Social list" onPress={() => { setChatImmersive(false); setLeavingChat(true); }} style={styles.iconButton}>
           <ArrowLeft size={22} color={colors.text} />
         </Pressable>
         {showRoomSearch ? (
@@ -2015,7 +2021,7 @@ export default function RoomChatScreen() {
         me={me}
         memberCount={activeRoom.memberCount}
         music={music}
-        onMusic={setMusic}
+        onMusic={applyMusic}
         expanded={musicExpanded}
         onExpandedChange={setMusicExpanded}
       />

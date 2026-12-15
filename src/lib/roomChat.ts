@@ -140,6 +140,7 @@ export interface RoomMusicState {
   serverNow: number;
   hostUserId: string | null;
   hostName: string | null;
+  hostOnline: boolean;
   ownerId: string;
   version: number;
   searchConfigured: boolean;
@@ -383,6 +384,7 @@ function safeMusic(value: unknown, roomId: string): RoomMusicState {
     serverNow: Date.now(),
     hostUserId: null,
     hostName: null,
+    hostOnline: false,
     ownerId: '',
     version: 0,
     searchConfigured: false,

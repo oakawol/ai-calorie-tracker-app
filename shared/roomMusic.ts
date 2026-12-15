@@ -172,6 +172,7 @@ export interface SanitizedRoomMusicState {
   serverNow: number;
   hostUserId: string | null;
   hostName: string | null;
+  hostOnline: boolean;
   ownerId: string;
   version: number;
   searchConfigured: boolean;
@@ -302,6 +303,7 @@ export function sanitizeRoomMusicState(value: unknown, expectedRoomId = ''): San
     serverNow,
     hostUserId: cleanText(raw.hostUserId, '', 100) || null,
     hostName: cleanText(raw.hostName, '', 80) || null,
+    hostOnline: raw.hostOnline === true,
     ownerId: cleanText(raw.ownerId, '', 100),
     version: Math.max(0, Math.floor(cleanNumber(raw.version))),
     searchConfigured: raw.searchConfigured === true,

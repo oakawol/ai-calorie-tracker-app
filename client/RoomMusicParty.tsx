@@ -158,6 +158,17 @@ function RoomMusicPartyInner({
   }, [current, expanded]);
 
   useEffect(() => {
+    if (!playerActive || !expanded || !current) return undefined;
+    const timer = setTimeout(() => {
+      if (!playerReadyRef.current) {
+        setPlayerError('Player load hone me atak gaya. Fir try karo ya music reset karo. Chat safe hai.');
+        setPosterVisible(false);
+      }
+    }, 12000);
+    return () => clearTimeout(timer);
+  }, [activationNonce, current, expanded, playerActive]);
+
+  useEffect(() => {
     if (Platform.OS === 'web' || webViewModule || webViewMissing) return;
     if (!nativeWebViewPresent()) {
       setWebViewMissing(true);
@@ -230,6 +241,7 @@ function RoomMusicPartyInner({
     }
     if (payload.kind === 'ready') {
       playerReadyRef.current = true;
+      setPlayerError('');
       const state = musicRef.current;
       const song = state?.queue.find(item => item.id === state.currentQueueId) ?? null;
       if (song && loadedQueueIdRef.current !== song.id) {
@@ -430,7 +442,7 @@ function RoomMusicPartyInner({
     setSearchResults([]);
   });
 
-  const canReset = Boolean(canControl || memberCount <= 1 || !music.hostUserId);
+  const canReset = Boolean(canControl || memberCount <= 1 || !music.hostUserId || !music.hostOnline);
   const visibleNotice = notice || music.notice || '';
 
   if (!expanded) {
@@ -511,7 +523,7 @@ function RoomMusicPartyInner({
           <View style={{ width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000', borderRadius: 14, overflow: 'hidden' }}>
             {Platform.OS === 'web' ? (
               React.createElement('iframe', {
-                key: `room-music-${roomId}-${current.id}-${activationNonce}`,
+                key: `room-music-${roomId}-${activationNonce}`,
                 ref: iframeRef,
                 title: current.title,
                 src: iframeSrc,
@@ -528,7 +540,7 @@ function RoomMusicPartyInner({
               })
             ) : WebView ? (
               <WebView
-                key={`room-music-${roomId}-${current.id}-${activationNonce}`}
+                key={`room-music-${roomId}-${activationNonce}`}
                 ref={webViewRef as never}
                 style={{ flex: 1 }}
                 source={playerSource ?? { html: '<html><body style="margin:0;background:#000"></body></html>', baseUrl: 'https://oakawol.online' }}
@@ -610,6 +622,7 @@ function RoomMusicPartyInner({
                   disabled={busy}
                   onPress={() => void act(async () => {
                     onMusic(await respondRoomMusicInvite(roomId, invite.id, 'accepted'));
+                    openPlayer();
                   })}
                   style={{ backgroundColor: colors.green, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 8 }}>
                   <Text style={{ color: '#10231A', fontWeight: '900' }}>Accept</Text>
@@ -999,7 +1012,7 @@ class RoomMusicErrorBoundary extends React.Component<
       const music = await resetRoomMusic(this.props.roomId);
       this.props.onMusic(music);
       this.setState(state => ({ failed: false, busy: false, message: '', resetNonce: state.resetNonce + 1 }));
-      this.props.onExpandedChange(true);
+      this.props.onExpandedChange(false);
     } catch (error) {
       this.setState({
         busy: false,
@@ -1042,7 +1055,7 @@ class RoomMusicErrorBoundary extends React.Component<
 
 export default function RoomMusicParty(props: RoomMusicPartyProps) {
   return (
-    <RoomMusicErrorBoundary {...props}>
+    <RoomMusicErrorBoundary key={props.roomId} {...props}>
       <RoomMusicPartyInner {...props} />
     </RoomMusicErrorBoundary>
   );
