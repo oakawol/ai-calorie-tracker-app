@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { CHAT_CHROME_ANIMATION, chatContainerMotion, navbarShardMotion } from '../shared/navbarAnimations';
 
 describe('original chat chrome animation', () => {
-  it('uses one fixed one point five second animation', () => {
+  it('uses one fixed one second animation', () => {
     expect(CHAT_CHROME_ANIMATION).toEqual({
-      durationMs: 1500,
+      durationMs: 1000,
       reducedDurationMs: 220,
       headerTranslateY: -72,
       navbarTranslateY: 120,
