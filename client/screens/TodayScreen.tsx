@@ -17,6 +17,7 @@ import { useUserPixelSprite } from '../PixelAvatarPicker';
 import PixelGardenCard from '../PixelGardenCard';
 import StepsDetailModal from '../StepsDetailModal';
 import ThemeLogo from '../ThemeLogo';
+import FestivalHomeDecoration from '../FestivalHomeDecoration';
 import WeeklyCoachCard from '../WeeklyCoachCard';
 import CalorieRing from '../../src/components/CalorieRing';
 import { CompanionIntro } from '../../src/components/CompanionIntro';
@@ -196,6 +197,7 @@ export default function TodayScreen() {
         <Text numberOfLines={2} style={{ color: C.text, fontSize: 23, lineHeight: 28, fontWeight: '900', letterSpacing: -0.5 }}>{greeting}</Text>
         {!!cuteNightLine && <Text numberOfLines={2} style={[s.sub, { fontSize: 12.5, lineHeight: 17 }]}>{cuteNightLine}</Text>}
       </View>
+      <FestivalHomeDecoration />
       <CompanionIntro />
       <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={health?.activeCalories ?? burn?.steps ?? null}
         distanceKm={steps === null ? null : stepsDistanceKm(steps, n.profile.height)} spriteId={avatarId} onPress={() => setStepsOpen(true)} />

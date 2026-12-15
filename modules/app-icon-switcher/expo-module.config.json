@@ -1,1 +1,1 @@
-{"android":{"modules":["app.oakawol.icon.AppIconSwitcherModule"]},"platforms":["android"]}
+{"android":{"modules":["app.oakawol.icon.AppIconSwitcherModule"]},"apple":{"modules":["AppIconSwitcherModule"]},"platforms":["apple","android"]}

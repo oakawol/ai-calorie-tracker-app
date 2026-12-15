@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Image, Platform, Pressable, ScrollView, Text, View } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { requireOptionalNativeModule } from 'expo-modules-core';
+import { chooseManualAppIcon, getAppIconState, setFestivalAppIconAuto } from '../src/services/appIcon';
+import type { AppIconSlug } from '../src/data/appIcons';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 
@@ -22,40 +22,61 @@ const ICONS = [
   ['janmashtami', 'Janmashtami', require('../assets/app-icons/thumbs/janmashtami.png')],
   ['navratri', 'Navratri', require('../assets/app-icons/thumbs/navratri.png')],
   ['halloween', 'Halloween', require('../assets/app-icons/thumbs/halloween.png')],
-  ['birthday', 'Birthday', require('../assets/app-icons/thumbs/birthday.png')],
   ['mango-summer', 'Mango', require('../assets/app-icons/thumbs/mango-summer.png')],
   ['monsoon', 'Monsoon', require('../assets/app-icons/thumbs/monsoon.png')],
   ['winter', 'Winter', require('../assets/app-icons/thumbs/winter.png')],
+  ['makar-sankranti', 'Sankranti', require('../assets/app-icons/thumbs/makar-sankranti.png')],
+  ['lohri', 'Lohri', require('../assets/app-icons/thumbs/lohri.png')],
+  ['pongal', 'Pongal', require('../assets/app-icons/thumbs/pongal.png')],
+  ['basant-panchami', 'Basant', require('../assets/app-icons/thumbs/basant-panchami.png')],
+  ['maha-shivratri', 'Shivratri', require('../assets/app-icons/thumbs/maha-shivratri.png')],
+  ['ram-navami', 'Ram Navami', require('../assets/app-icons/thumbs/ram-navami.png')],
+  ['hanuman-jayanti', 'Hanuman', require('../assets/app-icons/thumbs/hanuman-jayanti.png')],
+  ['ganesh-chaturthi', 'Ganesh', require('../assets/app-icons/thumbs/ganesh-chaturthi.png')],
+  ['durga-puja', 'Durga Puja', require('../assets/app-icons/thumbs/durga-puja.png')],
+  ['dussehra', 'Dussehra', require('../assets/app-icons/thumbs/dussehra.png')],
+  ['valentine', 'Valentine', require('../assets/app-icons/thumbs/valentine.png')],
+  ['ramadan', 'Ramadan', require('../assets/app-icons/thumbs/ramadan.png')],
+  ['eid-al-adha', 'Eid al Adha', require('../assets/app-icons/thumbs/eid-al-adha.png')],
 ] as const;
-
-type NativeIconSwitcher = { setIcon: (slug: string) => Promise<string> };
 
 export default function AppIconPicker() {
   const { colors } = useAppTheme();
-  const [selected, setSelected] = useState('default');
+  const [selected, setSelected] = useState<AppIconSlug>('default');
+  const [auto, setAuto] = useState(true);
   const [message, setMessage] = useState('');
   React.useEffect(() => {
-    AsyncStorage.getItem('@oakawol/app-icon/v1').then(value => { if (value) setSelected(value); }).catch(() => undefined);
+    getAppIconState().then(state => { setSelected(state.current); setAuto(state.auto); }).catch(() => undefined);
   }, []);
-  if (Platform.OS !== 'android') return null;
-  const choose = async (slug: string, label: string) => {
+  if (Platform.OS === 'web') return null;
+  const choose = async (slug: AppIconSlug, label: string) => {
     void hapticTabSelect();
-    const native = requireOptionalNativeModule<NativeIconSwitcher>('AppIconSwitcher');
-    if (!native) { setMessage('Naya APK install karne ke baad icon badlega.'); return; }
     try {
-      await native.setIcon(slug);
-      setSelected(slug);
-      await AsyncStorage.setItem('@oakawol/app-icon/v1', slug);
+      const changed = await chooseManualAppIcon(slug);
+      if (!changed) { setMessage('Naya APK ya IPA install karne ke baad icon badlega.'); return; }
+      setSelected(slug); setAuto(false);
       void hapticGoalCelebration();
-      setMessage(`${label} icon lag gaya. Home screen par dekho.`);
+      setMessage(`${label} icon lag gaya. Auto band hai. Home screen par dekho.`);
     } catch {
       setMessage('Icon nahi badla. App dobara khol kar try karo.');
     }
+  };
+  const toggleAuto = async () => {
+    void hapticTabSelect();
+    const next = !auto;
+    try {
+      const slug = await setFestivalAppIconAuto(next);
+      setAuto(next); setSelected(slug);
+      setMessage(next ? 'Auto on hai. Tyohar par icon khud badlega aur baad me purana icon wapas aayega.' : 'Auto band hai. Chuna hua icon rahega.');
+    } catch { setMessage('Auto setting save nahi hui. Dobara try karo.'); }
   };
   return (
     <View style={{ gap: 10 }}>
       <Text style={{ color: colors.text, fontSize: 16, lineHeight: 22, fontWeight: '900' }}>App icon</Text>
       <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 19 }}>Tyohar ke hisaab se home screen icon badlo. Ek hi app rahega.</Text>
+      <Pressable accessibilityRole="switch" accessibilityLabel="Auto festival app icon" accessibilityState={{ checked: auto }} onPress={() => void toggleAuto()} style={{ alignSelf: 'flex-start', borderWidth: 1, borderColor: auto ? colors.coral : colors.line, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 }}>
+        <Text style={{ color: auto ? colors.coral : colors.muted, fontSize: 13, lineHeight: 18, fontWeight: '900' }}>{auto ? 'Auto festival icon ON' : 'Auto festival icon OFF'}</Text>
+      </Pressable>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingVertical: 4 }}>
         {ICONS.map(([slug, label, source]) => (
           <Pressable key={slug} accessibilityRole="button" accessibilityLabel={`${label} app icon`} accessibilityState={{ selected: selected === slug }}

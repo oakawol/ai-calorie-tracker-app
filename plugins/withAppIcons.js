@@ -1,12 +1,9 @@
-const { withAndroidManifest, withDangerousMod } = require('expo/config-plugins');
+const { withAndroidManifest, withDangerousMod, withInfoPlist, withXcodeProject } = require('expo/config-plugins');
 const fs = require('fs');
 const path = require('path');
 
 const ICONS = [
-  'default', 'theme-midnight-farm', 'theme-stardew-night', 'theme-parchment-day',
-  'theme-matcha-forest', 'diwali', 'holi', 'eid', 'christmas', 'new-year',
-  'independence-day', 'republic-day', 'raksha-bandhan', 'janmashtami', 'navratri',
-  'halloween', 'birthday', 'mango-summer', 'monsoon', 'winter',
+  'default', 'theme-midnight-farm', 'theme-stardew-night', 'theme-parchment-day', 'theme-matcha-forest', 'diwali', 'holi', 'eid', 'christmas', 'new-year', 'independence-day', 'republic-day', 'raksha-bandhan', 'janmashtami', 'navratri', 'halloween', 'mango-summer', 'monsoon', 'winter', 'makar-sankranti', 'lohri', 'pongal', 'basant-panchami', 'maha-shivratri', 'ram-navami', 'hanuman-jayanti', 'ganesh-chaturthi', 'durga-puja', 'dussehra', 'valentine', 'ramadan', 'eid-al-adha',
 ];
 const aliasName = slug => `.icon.${slug.replace(/-/g, '_')}`;
 const resourceName = slug => `@mipmap/ic_launcher_${slug.replace(/-/g, '_')}`;
@@ -44,6 +41,44 @@ function withAppIcons(config) {
         category: [{ $: { 'android:name': 'android.intent.category.LAUNCHER' } }],
       }],
     }));
+    return cfg;
+  });
+
+  config = withDangerousMod(config, ['ios', async cfg => {
+    const source = path.join(cfg.modRequest.projectRoot, 'plugins', 'app-icons-ios');
+    const projectName = cfg.modRequest.projectName;
+    const target = path.join(cfg.modRequest.platformProjectRoot, projectName, 'Images.xcassets');
+    fs.mkdirSync(target, { recursive: true });
+    fs.cpSync(source, target, { recursive: true });
+    return cfg;
+  }]);
+  config = withInfoPlist(config, cfg => {
+    const alternate = {};
+    for (const slug of ICONS.filter(item => item !== 'default')) {
+      alternate[slug] = { CFBundleIconFiles: [slug], UIPrerenderedIcon: false };
+    }
+    cfg.modResults.CFBundleIcons = {
+      ...(cfg.modResults.CFBundleIcons || {}),
+      CFBundleAlternateIcons: alternate,
+    };
+    if (cfg.modResults['CFBundleIcons~ipad']) {
+      cfg.modResults['CFBundleIcons~ipad'] = {
+        ...cfg.modResults['CFBundleIcons~ipad'],
+        CFBundleAlternateIcons: alternate,
+      };
+    }
+    return cfg;
+  });
+  config = withXcodeProject(config, cfg => {
+    const alternate = ICONS.filter(item => item !== 'default').join(' ');
+    const configurations = cfg.modResults.pbxXCBuildConfigurationSection();
+    for (const key of Object.keys(configurations)) {
+      const item = configurations[key];
+      if (!item || typeof item !== 'object' || !item.buildSettings) continue;
+      if (!item.buildSettings.ASSETCATALOG_COMPILER_APPICON_NAME) continue;
+      item.buildSettings.ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = `"${alternate}"`;
+      item.buildSettings.ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = 'YES';
+    }
     return cfg;
   });
   return config;

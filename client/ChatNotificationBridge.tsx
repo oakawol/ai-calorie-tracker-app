@@ -4,6 +4,7 @@ import { router, usePathname } from 'expo-router';
 import { useNutrition } from '../src/store';
 import { connectRoomSocket, listRooms } from '../src/lib/roomChat';
 import { syncBackgroundSteps } from '../src/services/backgroundSteps';
+import { registerFestivalIconBackgroundTask, syncFestivalAppIcon } from '../src/services/appIcon';
 import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage, notifyMusicInvite } from '../src/services/chatNotifications';
 import { getHealthStatus, readHealthSummary } from '../src/services/healthKit';
 import { localDate } from '../shared/dates';
@@ -56,6 +57,12 @@ export default function ChatNotificationBridge() {
   useEffect(() => {
     if (!n.ready) return;
     void syncBackgroundSteps(stepsGoal, owner);
+    void syncFestivalAppIcon().catch(() => undefined);
+    void registerFestivalIconBackgroundTask();
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') void syncFestivalAppIcon().catch(() => undefined);
+    });
+    return () => subscription.remove();
   }, [n.ready, owner, stepsGoal]);
 
   useEffect(() => {
