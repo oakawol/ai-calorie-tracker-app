@@ -1,5 +1,5 @@
 export const CHAT_CHROME_ANIMATION = {
-  durationMs: 1000,
+  durationMs: 1500,
   reducedDurationMs: 220,
   headerTranslateY: -72,
   navbarTranslateY: 120,
