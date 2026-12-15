@@ -1,4 +1,4 @@
-// Short companion scenes for app open and long foreground returns.
+// Short companion scenes for app open.
 export const COMPANION_INTRO_SCENES = [
   'sleepWake',
   'sleepStay',
@@ -36,7 +36,25 @@ export type CompanionIntroScene = (typeof COMPANION_INTRO_SCENES)[number];
 
 export const COMPANION_INTRO_MS = 5000;
 export const COMPANION_INTRO_REDUCED_MS = 5000;
-export const COMPANION_FOREGROUND_GAP_MS = 5 * 60 * 1000;
+
+export type CompanionIntroSessionGate = {
+  claim: () => boolean;
+  hasClaimed: () => boolean;
+};
+
+// One gate lives for one JavaScript app session. Tab navigation and screen
+// remounts reuse it. A cold start creates a fresh gate and may play again.
+export function createCompanionIntroSessionGate(): CompanionIntroSessionGate {
+  let claimed = false;
+  return {
+    claim: () => {
+      if (claimed) return false;
+      claimed = true;
+      return true;
+    },
+    hasClaimed: () => claimed,
+  };
+}
 
 export function isCompanionIntroScene(value: string | null | undefined): value is CompanionIntroScene {
   return value !== null && value !== undefined
@@ -55,14 +73,6 @@ export function pickCompanionIntroScene(
 
 export function companionIntroDurationMs(reducedMotion: boolean): number {
   return reducedMotion ? COMPANION_INTRO_REDUCED_MS : COMPANION_INTRO_MS;
-}
-
-// Only a long time away earns another scene. Quick app switches stay quiet.
-export function shouldReplayCompanionIntro(
-  backgroundedAt: number | null,
-  now: number,
-): boolean {
-  return backgroundedAt !== null && now - backgroundedAt >= COMPANION_FOREGROUND_GAP_MS;
 }
 
 export type CompanionReturnLinePeriod = 'any' | 'morning' | 'afternoon' | 'evening' | 'night';

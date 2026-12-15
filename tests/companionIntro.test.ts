@@ -1,18 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
-  COMPANION_FOREGROUND_GAP_MS,
   COMPANION_INTRO_MS,
   COMPANION_INTRO_REDUCED_MS,
   COMPANION_INTRO_SCENES,
   COMPANION_RETURN_LINES,
   companionIntroDurationMs,
   companionReturnLinePeriod,
+  createCompanionIntroSessionGate,
   formatCompanionReturnLine,
   isCompanionIntroScene,
   isCompanionReturnLine,
   pickCompanionIntroScene,
   pickCompanionReturnLine,
-  shouldReplayCompanionIntro,
 } from '../shared/companionIntro';
 
 describe('companion intro scenes', () => {
@@ -115,10 +114,21 @@ describe('companion intro scenes', () => {
     expect(COMPANION_INTRO_REDUCED_MS).toBe(5000);
   });
 
-  it('replays only after a long foreground gap', () => {
-    const away = 1000000;
-    expect(shouldReplayCompanionIntro(null, away)).toBe(false);
-    expect(shouldReplayCompanionIntro(away, away + COMPANION_FOREGROUND_GAP_MS - 1)).toBe(false);
-    expect(shouldReplayCompanionIntro(away, away + COMPANION_FOREGROUND_GAP_MS)).toBe(true);
+  it('claims the intro only once for one app session', () => {
+    const gate = createCompanionIntroSessionGate();
+    expect(gate.hasClaimed()).toBe(false);
+    expect(gate.claim()).toBe(true);
+    expect(gate.hasClaimed()).toBe(true);
+    // Home remounts and tab returns reuse this same gate.
+    expect(gate.claim()).toBe(false);
+    expect(gate.claim()).toBe(false);
+  });
+
+  it('allows a fresh gate after a cold start', () => {
+    const firstSession = createCompanionIntroSessionGate();
+    expect(firstSession.claim()).toBe(true);
+    const nextSession = createCompanionIntroSessionGate();
+    expect(nextSession.hasClaimed()).toBe(false);
+    expect(nextSession.claim()).toBe(true);
   });
 });

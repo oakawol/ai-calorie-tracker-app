@@ -3,7 +3,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   AccessibilityInfo,
   Animated,
-  AppState,
   Easing,
   Pressable,
   Text,
@@ -20,17 +19,20 @@ import { firstNameFrom } from '../../shared/name';
 import { hapticCompanionAlert } from '../utils/haptics';
 import {
   companionIntroDurationMs,
+  createCompanionIntroSessionGate,
   formatCompanionReturnLine,
   isCompanionIntroScene,
   isCompanionReturnLine,
   pickCompanionIntroScene,
   pickCompanionReturnLine,
-  shouldReplayCompanionIntro,
   type CompanionIntroScene,
 } from '../../shared/companionIntro';
 
 const LAST_SCENE_KEY = 'reshape.companion.intro.lastScene.v1';
 const LAST_LINE_KEY = 'reshape.companion.intro.lastLine.v1';
+// Module state survives tab navigation and Home remounts in this app session.
+// It is intentionally not persisted, so a cold start can play the intro again.
+const companionIntroSessionGate = createCompanionIntroSessionGate();
 const CAPTIONS: Record<CompanionIntroScene, string> = {
   sleepWake: 'Time to wake up',
   sleepStay: 'Still sleepy',
@@ -113,9 +115,9 @@ function Sparkle({ osc, style }: { osc: Anim; style: ViewStyle }) {
 }
 
 
-// Home scene below the greeting. It plays once for five seconds and then
-// leaves fully. A long foreground return may play a fresh scene. Plain
-// navigation never starts it. Only the strip itself takes touches.
+// Home scene below the greeting. It plays once per app session for five
+// seconds and then leaves fully. Returning to Home never replays it. Only
+// the strip itself takes touches.
 export function CompanionIntro() {
   const { splashDone } = useCompanionIntroGate();
   const pathname = usePathname();
@@ -135,8 +137,6 @@ export function CompanionIntro() {
   const shell = useRef(new Animated.Value(0)).current;
   const alert = useRef(new Animated.Value(0)).current;
   const showingRef = useRef(false);
-  const initialPendingRef = useRef(true);
-  const backgroundedAtRef = useRef<number | null>(null);
   const lastSceneRef = useRef<CompanionIntroScene | null>(null);
   const lastLineRef = useRef<string | null>(null);
   const lastSceneLoadedRef = useRef<Promise<void> | null>(null);
@@ -205,27 +205,13 @@ export function CompanionIntro() {
   }, [firstName]);
 
   useEffect(() => {
-    if (!splashDone || !n.ready || !eligible || !initialPendingRef.current) return;
+    if (!splashDone || !n.ready || !eligible || companionIntroSessionGate.hasClaimed()) return;
     const timer = setTimeout(() => {
-      initialPendingRef.current = false;
-      show();
+      // Claim at play time. Leaving Home before this timer does not spend
+      // the one session play. Returning after it cannot replay the intro.
+      if (companionIntroSessionGate.claim()) show();
     }, 280);
     return () => clearTimeout(timer);
-  }, [eligible, n.ready, show, splashDone]);
-
-  useEffect(() => {
-    const subscription = AppState.addEventListener('change', state => {
-      if (state === 'background' || state === 'inactive') {
-        if (backgroundedAtRef.current === null) backgroundedAtRef.current = Date.now();
-        return;
-      }
-      if (state !== 'active') return;
-      const awaySince = backgroundedAtRef.current;
-      backgroundedAtRef.current = null;
-      if (!splashDone || !n.ready || !eligible) return;
-      if (shouldReplayCompanionIntro(awaySince, Date.now())) show();
-    });
-    return () => subscription.remove();
   }, [eligible, n.ready, show, splashDone]);
 
   useEffect(() => {
