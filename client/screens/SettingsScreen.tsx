@@ -22,7 +22,7 @@ const LOCAL_KEY = 'oakawol.settings.local.v1';
 function ToggleRow({ label, detail, value, onChange }: { label: string; detail: string; value: boolean; onChange: (value: boolean) => void }) {
   return (
     <View style={s.row}>
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={{ color: C.text, fontWeight: '700' }}>{label}</Text>
         <Text style={s.sub}>{detail}</Text>
       </View>
@@ -128,7 +128,7 @@ export default function SettingsScreen() {
       onPress={() => { void hapticTabSelect(); setOpenSection(openSection === title ? '' : title); }}
       style={s.row}
     >
-      <Text style={s.label}>{title}</Text>
+      <Text style={[s.label, { flex: 1, minWidth: 0 }]}>{title}</Text>
       {openSection === title ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
     </Pressable>
   );
@@ -146,7 +146,7 @@ export default function SettingsScreen() {
           placeholderTextColor={C.muted}
           value={search}
           onChangeText={setSearch}
-          style={{ flex: 1, color: C.text, paddingVertical: 14, fontSize: 15 }}
+          style={{ flex: 1, flexBasis: 0, minWidth: 0, color: C.text, paddingVertical: 14, fontSize: 15, lineHeight: 21, includeFontPadding: true }}
         />
       </View>
       {!!message && <Text accessibilityRole="alert" style={s.sub}>{message}</Text>}
@@ -159,7 +159,7 @@ export default function SettingsScreen() {
             <>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
                 <PixelAvatar spriteId={spriteId} seed={n.user?.id ?? n.profile.displayName} size={64} />
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={{ color: C.text, fontWeight: '800', fontSize: 17 }}>{n.profile.displayName}</Text>
                   <Text style={s.sub}>{n.user?.email ?? 'Guest on this device'}{n.user ? ' · email verified by sign in' : ''}</Text>
                 </View>
@@ -427,7 +427,7 @@ export default function SettingsScreen() {
             <>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
                 <ThemeLogo size={64} />
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={{ color: C.text, fontWeight: '800', fontSize: 17 }}>Oakawol Calorie Tracker</Text>
                   <Text style={s.sub}>A cozy pixel companion for food, training, water, sleep and steady progress.</Text>
                 </View>

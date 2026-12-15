@@ -167,16 +167,17 @@ function PhotoPixelAvatar({
   const progress = useSharedValue(0);
   const motion = activityMotion(activity, realRow !== undefined);
   const live = animated && breathing;
+  const frameLive = live && size >= 44;
 
   useEffect(() => {
     setFrameIndex(0);
-    if (!live || frames.length < 2) return;
+    if (!frameLive || frames.length < 2) return;
     const timer = setInterval(
       () => setFrameIndex(value => (value + 1) % frames.length),
       FRAME_MS[activity] ?? 240,
     );
     return () => clearInterval(timer);
-  }, [activity, frames.length, live, spriteId]);
+  }, [activity, frameLive, frames.length, spriteId]);
 
   useEffect(() => {
     cancelAnimation(progress);
@@ -266,7 +267,9 @@ function PhotoPixelAvatar({
   );
 }
 
-export default function PixelAvatar(props: PixelAvatarProps) {
+const PixelAvatar = React.memo(function PixelAvatar(props: PixelAvatarProps) {
   const normalized = normalizeAvatarSpriteId(props.spriteId) ?? 'male-01';
   return <PhotoPixelAvatar {...props} spriteId={normalized} />;
-}
+});
+
+export default PixelAvatar;

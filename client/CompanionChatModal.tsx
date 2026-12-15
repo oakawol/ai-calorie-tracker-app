@@ -63,13 +63,15 @@ export default function CompanionChatModal({ visible, onClose, seed, spriteId, c
             borderTopRightRadius: 28,
             borderBottomLeftRadius: 0,
             borderBottomRightRadius: 0,
-            maxHeight: '80%',
-            padding: 20,
+            maxHeight: '88%',
+            paddingHorizontal: 16,
+            paddingTop: 18,
+            paddingBottom: 24,
             gap: 14,
           }}
         >
           <View style={[s.row, { justifyContent: 'space-between' }]}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <PixelAvatar spriteId={spriteId} seed={seed} size={42} />
               <View>
                 <Text style={{ color: colors.text, fontSize: 16, fontWeight: '700' }}>
@@ -134,7 +136,7 @@ export default function CompanionChatModal({ visible, onClose, seed, spriteId, c
               value={input}
               onChangeText={setInput}
               onSubmitEditing={() => void send(input)}
-              style={[s.input, { flex: 1, backgroundColor: colors.cardInner, color: colors.text, borderColor: colors.line }]}
+              style={[s.input, { flex: 1, flexBasis: 0, minWidth: 0, backgroundColor: colors.cardInner, color: colors.text, borderColor: colors.line }]}
             />
             <Pressable
               accessibilityLabel="Send message"

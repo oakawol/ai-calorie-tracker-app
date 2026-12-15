@@ -1,12 +1,13 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, PanResponder, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, PanResponder, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
   Camera, Check, ChevronLeft, Clock, Heart, Images, Minus, Plus, ScanBarcode, Search, Sparkles, Timer, Trash2, X, Zap,
 } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import FloatingAdd from '../FloatingAdd';
 import { FoodLibrary } from '../FoodLibrary';
 import { waterTotalMl } from '../HydrationCard';
@@ -62,11 +63,11 @@ function isPackagedFood(food: Food | null): boolean {
 
 function StampChip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
   return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} onPress={() => { void hapticTabSelect(); onPress(); }}
-    style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: selected ? '#FFF1CF' : C.cardInner, borderColor: selected ? '#8A5A2B' : C.line, borderWidth: selected ? 2 : 1, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 9 }}>
+    style={{ maxWidth: '100%', minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: selected ? '#FFF1CF' : C.cardInner, borderColor: selected ? '#8A5A2B' : C.line, borderWidth: selected ? 2 : 1, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 9 }}>
     {selected && <View style={{ width: 17, height: 17, borderRadius: 5, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-7deg' }] }}>
       <Check color="#8A5A2B" size={11} strokeWidth={3.6} />
     </View>}
-    <Text style={{ color: selected ? '#4A2E18' : C.muted, fontSize: 12, fontWeight: '800' }}>{label}</Text>
+    <Text style={{ flexShrink: 1, color: selected ? '#4A2E18' : C.muted, fontSize: 12, lineHeight: 17, fontWeight: '800', includeFontPadding: true }}>{label}</Text>
   </Pressable>;
 }
 
@@ -109,6 +110,10 @@ type Unit = 'serving' | 'gram' | 'piece' | 'katori';
 export default function LogScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutrition();
+  const { width: windowWidth } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const compact = windowWidth < 430;
+  const tiny = windowWidth < 350;
   const params = useLocalSearchParams<{ meal?: string; mode?: string; t?: string }>();
   const today = localDate();
   const [mode, setMode] = useState<AddMode | null>(null);
@@ -437,15 +442,15 @@ export default function LogScreen() {
   };
   const heartButton = (item: Food) => (
     <Pressable accessibilityRole="button" accessibilityLabel={isLiked(item) ? `Unlike ${item.name}` : `Like and save ${item.name}`}
-      onPress={() => void toggleLike(item)} style={{ padding: 8 }}>
+      onPress={() => void toggleLike(item)} style={{ padding: 6, flexShrink: 0 }}>
       <Heart size={22} color={isLiked(item) ? '#FF4D6D' : C.muted} fill={isLiked(item) ? '#FF4D6D' : 'transparent'} />
     </Pressable>
   );
 
   const foodRow = (item: Food, note?: string) => <Pressable key={item.id + item.name} accessibilityRole="button" accessibilityLabel={'Preview ' + item.name} onPress={() => openPreview(item)} onLongPress={() => void toggleLike(item)}>
-    <Card style={{ padding: 16 }}>
-      <View style={s.row}>
-        <PrivateMealPhoto food={item} size={52} />
+    <Card>
+      <View style={[s.row, { alignItems: 'flex-start', gap: 10 }]}>
+        <PrivateMealPhoto food={item} size={48} />
         <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
           <Text style={s.label}>{item.name}</Text>
           {!!item.brand && <Text style={[s.sub, { fontSize: 12 }]}>{item.brand}{item.quantity ? ' · Pack ' + item.quantity : ''}</Text>}
@@ -457,7 +462,7 @@ export default function LogScreen() {
             <Text style={{ color: C.yellow, fontWeight: '800' }}>F {item.macros.fat}g</Text>
           </Text>
         </View>
-        {heartButton(item)}<View style={{ backgroundColor: C.cardInner, padding: 10, borderRadius: 12 }}><Plus size={19} color={C.coral} /></View>
+        {heartButton(item)}<View style={{ backgroundColor: C.cardInner, width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 12, flexShrink: 0 }}><Plus size={19} color={C.coral} /></View>
       </View>
     </Card>
   </Pressable>;
@@ -478,9 +483,9 @@ export default function LogScreen() {
   </Card>;
 
   const addFlow = mode !== null && <>
-    <View style={s.row}>
+    <View style={[s.row, { flexWrap: 'wrap' }]}>
       <Pressable accessibilityRole="button" accessibilityLabel="Back to Nutrition" onPress={() => { void hapticTabSelect(); setMode(null); setMessage(''); }}
-        style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9 }}>
+        style={{ maxWidth: '100%', minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9 }}>
         <ChevronLeft color={C.text} size={17} />
         <Text style={{ color: C.text, fontSize: 13, fontWeight: '800' }}>Nutrition</Text>
       </Pressable>
@@ -490,7 +495,7 @@ export default function LogScreen() {
       {([['Photo', Camera], ['Voice', Sparkles], ['Search', Search], ['Barcode', ScanBarcode]] as const).map(([id, Icon]) =>
         <Pressable key={id} accessibilityRole="tab" accessibilityLabel={id} accessibilityState={{ selected: mode === id }}
           onPress={() => { void hapticTabSelect(); setMode(id); setPhotoSource('choose'); latch.current = false; setMessage(''); }}
-          style={{ flex: 1, minWidth: 74, flexDirection: 'row', gap: 6, justifyContent: 'center', alignItems: 'center', paddingVertical: 12, borderRadius: 14, backgroundColor: mode === id ? '#FFF1CF' : C.card, borderColor: mode === id ? '#8A5A2B' : C.line, borderWidth: mode === id ? 2 : 1 }}>
+          style={{ flexGrow: 1, flexBasis: compact ? '47%' : '22%', minWidth: 0, minHeight: 48, flexDirection: 'row', gap: 6, justifyContent: 'center', alignItems: 'center', paddingVertical: 12, borderRadius: 14, backgroundColor: mode === id ? '#FFF1CF' : C.card, borderColor: mode === id ? '#8A5A2B' : C.line, borderWidth: mode === id ? 2 : 1 }}>
           <Icon size={16} color={mode === id ? '#8A5A2B' : C.muted} />
           <Text style={{ fontSize: 12, color: mode === id ? '#4A2E18' : C.muted, fontWeight: '800' }}>{id}</Text>
         </Pressable>)}
@@ -506,9 +511,9 @@ export default function LogScreen() {
           style={[s.input, { backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
         <Text style={s.sub}>Recent and saved come first. {indianFoods.length.toLocaleString()} foods are saved in the app. Spelling mistakes are okay.</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-          <Button title="Search India packaged foods" secondary disabled={busy || query.trim().length < 2}
+          <Button style={{ flex: 1, minWidth: 0 }} title="Search India packaged foods" secondary disabled={busy || query.trim().length < 2}
             onPress={() => void run(async () => { const found = await searchFoods(query); setResults(found); if (!found.length) setMessage('No packaged products found. Try another name.'); })} />
-          <Button title="Enter manually" secondary onPress={() => setMode('QuickAdd')} />
+          <Button style={{ flex: 1, minWidth: 0 }} title="Enter manually" secondary onPress={() => setMode('QuickAdd')} />
         </View>
       </Card>
       {normalizedQuery ? <>
@@ -548,7 +553,7 @@ export default function LogScreen() {
             {n.savedFoods.slice(0, 10).map(routine => <Pressable key={routine.id} accessibilityRole="button" accessibilityLabel={'Preview saved ' + routine.name}
               onPress={() => openPreview(combineFoods(routine.name, routine.foods))}
               onLongPress={() => Alert.alert('Saved se hataye?', routine.name, [{ text: 'Rehne do', style: 'cancel' }, { text: 'Hata do', style: 'destructive', onPress: () => void n.removeSavedFood(routine.id) }])}
-              style={{ width: 150, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 18, padding: 14, gap: 8 }}>
+              style={{ width: 138, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 18, padding: 14, gap: 8 }}>
               {routine.foods[0] && <PrivateMealPhoto food={routine.foods[0]} size={54} />}
               <Text numberOfLines={2} style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{routine.name}</Text>
               <Text style={[s.sub, { fontSize: 12 }]}>{Math.round(sumMacros(routine.foods).calories)} kcal · P {Math.round(sumMacros(routine.foods).protein)} g</Text>
@@ -558,7 +563,7 @@ export default function LogScreen() {
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingRight: 8 }}>
             {n.recentFoods.slice(0, 10).map(item => <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={'Preview recent ' + item.name}
               onPress={() => openPreview(item)} onLongPress={() => void toggleLike(item)}
-              style={{ width: 150, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 18, padding: 14, gap: 8 }}>
+              style={{ width: 138, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 18, padding: 14, gap: 8 }}>
               <PrivateMealPhoto food={item} size={54} />
               <Text numberOfLines={2} style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{item.name}</Text>
               <Text style={[s.sub, { fontSize: 12 }]}>{Math.round(item.macros.calories)} kcal · P {item.macros.protein} g · quantity 1.0</Text>
@@ -587,7 +592,7 @@ export default function LogScreen() {
           { text: 'Keep typing', style: 'cancel' },
           { text: 'Discard', style: 'destructive', onPress: leave },
         ]);
-      }} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9 }}>
+      }} style={{ maxWidth: '100%', minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9 }}>
         <ChevronLeft color={C.text} size={17} />
         <Text style={{ color: C.text, fontSize: 13, fontWeight: '800' }}>Back</Text>
       </Pressable>
@@ -638,7 +643,7 @@ export default function LogScreen() {
         {([['Gallery', Images, 'Pick a meal photo'], ['Camera', Camera, 'Take a fresh photo']] as const).map(([label, Icon, note]) =>
           <Pressable key={label} accessibilityRole="button" accessibilityLabel={'Choose ' + label.toLowerCase()}
             onPress={() => { void hapticTabSelect(); if (label === 'Gallery') pickGallery(); else setPhotoSource('camera'); }}
-            style={{ flex: 1, minHeight: 118, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2, borderRadius: 20, padding: 16, gap: 8 }}>
+            style={{ flex: 1, minWidth: 0, minHeight: 112, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2, borderRadius: 20, padding: 14, gap: 8 }}>
             <Icon color="#8A5A2B" size={27} />
             <Text style={{ color: '#4A2E18', fontSize: 18, fontWeight: '900' }}>{label}</Text>
             <Text style={{ color: '#7C5846', fontSize: 12, fontWeight: '600' }}>{note}</Text>
@@ -652,7 +657,7 @@ export default function LogScreen() {
       {(mode === 'Barcode' || photoSource === 'camera') && <>
         {!permission?.granted
           ? <Button title="Enable camera" onPress={() => void requestPermission().then(p => { if (!p.granted) setMessage('Camera access is disabled. Enable it in device settings, or use search.'); })} />
-          : focused && !food ? <CameraView ref={camera} style={{ height: 340, borderRadius: 18, overflow: 'hidden' }} facing={facing} enableTorch={torch} zoom={zoom}
+          : focused && !food ? <CameraView ref={camera} style={{ height: tiny ? 292 : 340, width: '100%', borderRadius: 18, overflow: 'hidden' }} facing={facing} enableTorch={torch} zoom={zoom}
               barcodeScannerSettings={{ barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e', 'code128'] }}
               onBarcodeScanned={mode === 'Barcode' && !busy ? e => lookup(e.data) : undefined} /> : null}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -701,9 +706,9 @@ export default function LogScreen() {
   </>;
 
   const nutrientCard = (label: string, value: string, target: string, fraction: number, color: string, big = false) =>
-    <View key={label} style={{ flexGrow: 1, flexBasis: big ? '30%' : '46%', minWidth: big ? 100 : 140, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 20, padding: 16, gap: 7 }}>
+    <View key={label} style={{ flexGrow: 1, flexBasis: big ? (compact ? '47%' : '30%') : '47%', minWidth: 0, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 20, padding: 14, gap: 7 }}>
       <Text style={[s.sub, { fontSize: 12, fontWeight: '800' }]}>{label}</Text>
-      <Text style={{ color, fontSize: big ? 27 : 23, fontWeight: '900' }}>{value}</Text>
+      <Text style={{ color, fontSize: big ? 24 : 22, lineHeight: 30, includeFontPadding: true, fontWeight: '900' }}>{value}</Text>
       <Text style={[s.sub, { fontSize: 12 }]}>{target}</Text>
       <Progress value={fraction} color={color} />
     </View>;
@@ -811,29 +816,29 @@ export default function LogScreen() {
     <Page>
       {nutritionView}
       {addFlow}
-      <View style={{ height: 96 }} />
+      <View style={{ height: 18 }} />
     </Page>
     <FloatingAdd />
     <Modal visible={!!food} transparent animationType="fade" onRequestClose={closePreview}>
-      <View style={{ flex: 1, backgroundColor: '#000A', justifyContent: 'center', padding: 18 }}>
-        <ScrollView style={{ maxHeight: '92%' }} contentContainerStyle={{ alignItems: 'center' }}>
-          <Card style={{ maxWidth: 500, width: '100%', gap: 14 }}>
+      <View style={{ flex: 1, backgroundColor: '#000A', justifyContent: 'center', paddingHorizontal: tiny ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 10 }}>
+        <ScrollView style={{ maxHeight: '100%', width: '100%' }} contentContainerStyle={{ alignItems: 'center', paddingVertical: 4 }} showsVerticalScrollIndicator={false}>
+          <Card style={{ maxWidth: 500, width: '100%', gap: 13 }}>
             <View style={s.row}>
-              <Text style={s.eyebrow}>CONFIRM BEFORE YOU LOG</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel="Close preview" onPress={closePreview} style={{ padding: 4 }}>
+              <Text style={[s.eyebrow, { flex: 1, minWidth: 0 }]}>CONFIRM BEFORE YOU LOG</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Close preview" onPress={closePreview} style={{ width: 38, height: 38, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 999, backgroundColor: C.cardInner }}>
                 <X color={C.muted} size={20} />
               </Pressable>
             </View>
-            {!!food && <View style={{ flexDirection: 'row', gap: 13, alignItems: 'center' }}>
-              <PrivateMealPhoto food={food} size={62} />
+            {!!food && <View style={{ flexDirection: 'row', gap: 11, alignItems: 'flex-start' }}>
+              <PrivateMealPhoto food={food} size={tiny ? 50 : 56} />
               <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                <Text style={[s.title, { fontSize: 23 }]}>{editName || food.name}</Text>
+                <Text maxFontSizeMultiplier={1.18} style={[s.title, { fontSize: tiny ? 19 : 21, lineHeight: tiny ? 26 : 28, letterSpacing: -0.25 }]}>{editName || food.name}</Text>
                 {!!food.brand && <Text style={s.sub}>{food.brand}{food.quantity ? ' · Pack ' + food.quantity : ''}</Text>}
                 <Text style={s.sub}>{food.serving}{food.barcode ? ' · Barcode ' + food.barcode : ''}</Text>
               </View>
               <Pressable accessibilityRole="button" accessibilityLabel={favorite ? 'Remove favourite' : 'Save as favourite'} accessibilityState={{ selected: favorite }}
                 onPress={() => { void hapticTabSelect(); setFavorite(v => !v); }}
-                style={{ width: 46, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: favorite ? '#FFF1CF' : C.cardInner, borderColor: favorite ? '#8A5A2B' : C.line, borderWidth: favorite ? 2 : 1, transform: [{ rotate: favorite ? '-5deg' : '0deg' }] }}>
+                style={{ width: 42, height: 42, flexShrink: 0, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: favorite ? '#FFF1CF' : C.cardInner, borderColor: favorite ? '#8A5A2B' : C.line, borderWidth: favorite ? 2 : 1, transform: [{ rotate: favorite ? '-5deg' : '0deg' }] }}>
                 <Heart color={favorite ? '#B94727' : C.muted} fill={favorite ? '#B94727' : 'transparent'} size={21} />
               </Pressable>
             </View>}
@@ -852,8 +857,8 @@ export default function LogScreen() {
                 setMessage('Checked from your transcript. Confirm the numbers before saving.');
               })} />
             </View>}
-            {!!food && (food.nutritionPer100g || food.fiber !== undefined || food.sugar !== undefined || food.sodiumMg !== undefined || food.saturatedFat !== undefined || food.sourceName) && <View style={{ gap: 5, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 16, padding: 14 }}>
-              {!!food.nutritionPer100g && <Text style={[s.sub, { color: C.text, fontWeight: '700' }]}>Per 100 g: {food.nutritionPer100g.calories} kcal · Protein {food.nutritionPer100g.protein} g · Carbs {food.nutritionPer100g.carbs} g · Fat {food.nutritionPer100g.fat} g{food.nutritionPer100g.fiber !== undefined ? ' · Fiber ' + food.nutritionPer100g.fiber + ' g' : ''}{food.nutritionPer100g.sugar !== undefined ? ' · Sugar ' + food.nutritionPer100g.sugar + ' g' : ''}{food.nutritionPer100g.sodiumMg !== undefined ? ' · Sodium ' + food.nutritionPer100g.sodiumMg + ' mg' : ''}{food.nutritionPer100g.saturatedFat !== undefined ? ' · Saturated fat ' + food.nutritionPer100g.saturatedFat + ' g' : ''}</Text>}
+            {!!food && (food.nutritionPer100g || food.fiber !== undefined || food.sugar !== undefined || food.sodiumMg !== undefined || food.saturatedFat !== undefined || food.sourceName) && <View style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 16, padding: 13, gap: 7 }}>
+              {!!food.nutritionPer100g && <Text style={[s.sub, { color: C.text, fontWeight: '700', fontSize: 12.5, lineHeight: 19 }]}>Per 100 g: {food.nutritionPer100g.calories} kcal · Protein {food.nutritionPer100g.protein} g · Carbs {food.nutritionPer100g.carbs} g · Fat {food.nutritionPer100g.fat} g{food.nutritionPer100g.fiber !== undefined ? ' · Fiber ' + food.nutritionPer100g.fiber + ' g' : ''}{food.nutritionPer100g.sugar !== undefined ? ' · Sugar ' + food.nutritionPer100g.sugar + ' g' : ''}{food.nutritionPer100g.sodiumMg !== undefined ? ' · Sodium ' + food.nutritionPer100g.sodiumMg + ' mg' : ''}{food.nutritionPer100g.saturatedFat !== undefined ? ' · Saturated fat ' + food.nutritionPer100g.saturatedFat + ' g' : ''}</Text>}
               <Text style={s.sub}>This serving:{food.fiber !== undefined ? ' Fiber ' + Math.round(food.fiber * multiplier * 10) / 10 + ' g ·' : ''}{food.sugar !== undefined ? ' Sugar ' + Math.round(food.sugar * multiplier * 10) / 10 + ' g ·' : ''}{food.sodiumMg !== undefined ? ' Sodium ' + Math.round(food.sodiumMg * multiplier) + ' mg ·' : ''}{food.saturatedFat !== undefined ? ' Saturated fat ' + Math.round(food.saturatedFat * multiplier * 10) / 10 + ' g' : ''}</Text>
               {!!food.sourceName && <Text style={[s.sub, { fontSize: 12 }]}>Source: {food.sourceName}{food.completeness !== undefined ? ' · Label completeness ' + Math.round(food.completeness * 100) + '%' : ''}</Text>}
               {!!food.sourceUrl && <Text style={[s.sub, { fontSize: 11 }]}>{food.sourceUrl}</Text>}
@@ -873,7 +878,7 @@ export default function LogScreen() {
                   style={{ width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
                   <Minus color={C.text} size={18} />
                 </Pressable>
-                <Text style={{ color: C.text, fontSize: 22, fontWeight: '900' }}>{qty} <Text style={{ color: C.muted, fontSize: 13, fontWeight: '700' }}>{unit === 'gram' ? 'gram' : unit === 'katori' ? 'katori / plate' : unit}</Text></Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ flex: 1, minWidth: 0, textAlign: 'center', color: C.text, fontSize: 21, lineHeight: 28, fontWeight: '900', includeFontPadding: true }}>{qty} <Text style={{ color: C.muted, fontSize: 13, fontWeight: '700' }}>{unit === 'gram' ? 'gram' : unit === 'katori' ? 'katori / plate' : unit}</Text></Text>
                 <Pressable accessibilityRole="button" accessibilityLabel="Increase quantity"
                   onPress={() => changeQty(Math.min(sliderRange.max, Math.round((qty + sliderRange.step) * 100) / 100))}
                   style={{ width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
@@ -883,11 +888,11 @@ export default function LogScreen() {
               <QuantitySlider value={qty} min={sliderRange.min} max={sliderRange.max} step={sliderRange.step} onChange={changeQty} />
             </View>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-              {(['calories', 'protein', 'carbs', 'fat'] as const).map((key, i) => <View key={key} style={{ flexGrow: 1, flexBasis: '44%', gap: 6 }}>
+              {(['calories', 'protein', 'carbs', 'fat'] as const).map((key, i) => <View key={key} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0, gap: 6 }}>
                 <Text style={[s.sub, { fontSize: 12 }]}>{{ calories: 'Calories (kcal)', protein: 'Protein (g)', carbs: 'Carbs (g)', fat: 'Fat (g)' }[key]}</Text>
                 <TextInput accessibilityLabel={'Edit ' + key} keyboardType="decimal-pad" value={macroInputs[key]}
                   onChangeText={text => editMacro(key, text)}
-                  style={[s.input, { backgroundColor: C.cardInner, color: [C.coral, C.green, C.blue, C.yellow][i], borderColor: C.line, fontSize: 19, fontWeight: '900' }]} />
+                  style={[s.input, { minWidth: 0, backgroundColor: C.cardInner, color: [C.coral, C.green, C.blue, C.yellow][i], borderColor: C.line, fontSize: 19, fontWeight: '900' }]} />
               </View>)}
             </View>
             <Text style={[s.sub, { fontSize: 12 }]}>Every number is editable. Quantity changes recalculate instantly.</Text>
@@ -900,11 +905,11 @@ export default function LogScreen() {
             {isPackagedFood(food) && <Text style={[s.sub, { fontSize: 12 }]}>Packaged label numbers are used as written. Cooking oil or ghee is not added on top.</Text>}
             <View style={{ gap: 8 }}>
               <Text style={s.sub}>Tell AI what is wrong</Text>
-              <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+              <View style={{ flexDirection: compact ? 'column' : 'row', gap: 10, alignItems: compact ? 'stretch' : 'center' }}>
                 <TextInput accessibilityLabel="AI correction" placeholder="Example: only half eaten, no ghee" placeholderTextColor={C.muted}
                   value={correction} onChangeText={setCorrection}
-                  style={[s.input, { flex: 1, backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
-                <Button title="AI fix" secondary disabled={busy || !correction.trim()} onPress={() => void run(async () => {
+                  style={[s.input, { flex: compact ? undefined : 1, minWidth: 0, backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
+                <Button style={compact ? { width: '100%' } : undefined} title="AI fix" secondary disabled={busy || !correction.trim()} onPress={() => void run(async () => {
                   if (!food) return;
                   const estimate = pendingPhoto
                     ? await scanMealPhoto(pendingPhoto.base64, 'image/jpeg', correction)
@@ -938,8 +943,8 @@ export default function LogScreen() {
               setQuick({ name: '', brand: '', quantity: '', servingGrams: '', calories: '', protein: '', carbs: '', fat: '', fiber: '', sugar: '', sodium: '', saturatedFat: '' });
               setMessage('Added to your diary. A little progress, logged.');
             })} />
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-              <Button title="Bookmark food" secondary disabled={busy || !scaled || !editName.trim()} onPress={() => void run(async () => {
+            <View style={{ flexDirection: tiny ? 'column' : 'row', gap: 10 }}>
+              <Button style={{ flex: 1, minWidth: 0 }} title="Bookmark food" secondary disabled={busy || !scaled || !editName.trim()} onPress={() => void run(async () => {
                 const item = finalFood();
                 if (!item) return;
                 await saveBarcodeCorrection();
@@ -947,7 +952,7 @@ export default function LogScreen() {
                 closePreview();
                 setMessage('Food bookmarked in Saved.');
               })} />
-              <Button title="Add to routine builder" secondary disabled={busy || !scaled || basket.length >= 30} onPress={() => void run(async () => {
+              <Button style={{ flex: 1, minWidth: 0 }} title="Add to routine builder" secondary disabled={busy || !scaled || basket.length >= 30} onPress={() => void run(async () => {
                 const item = finalFood();
                 if (!item) return;
                 await saveBarcodeCorrection();

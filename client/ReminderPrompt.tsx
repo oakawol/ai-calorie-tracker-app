@@ -133,8 +133,8 @@ export default function ReminderPrompt() {
           backgroundColor: 'rgba(20, 12, 8, 0.58)',
           alignItems: 'center',
           justifyContent: 'center',
-          paddingHorizontal: 22,
-          paddingVertical: 32,
+          paddingHorizontal: 16,
+          paddingVertical: 24,
         }}
       >
         <Animated.View
@@ -145,9 +145,9 @@ export default function ReminderPrompt() {
             borderWidth: 3,
             borderColor: '#8A5A2B',
             backgroundColor: colors.card,
-            paddingHorizontal: 24,
-            paddingTop: 22,
-            paddingBottom: 24,
+            paddingHorizontal: 18,
+            paddingTop: 20,
+            paddingBottom: 20,
             alignItems: 'center',
             gap: 14,
             shadowColor: '#000',

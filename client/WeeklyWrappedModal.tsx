@@ -48,8 +48,8 @@ export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
     await Share.share({ message: `My Oakawol Weekly Wrapped: ${personality}. ${mealsLogged} meals, ${Math.round(avgProteinG)} g protein a day, ${streakDays} day streak${props.topFood ? `, top food ${props.topFood}` : ''}.` });
   };
   return <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-    <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.82)', justifyContent: 'center', padding: 18 }}>
-      <View style={{ backgroundColor: C.card, borderColor: current.color, borderWidth: 2, borderRadius: 28, padding: 24, gap: 18, minHeight: 520 }}>
+    <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.82)', justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 24 }}>
+      <View style={{ backgroundColor: C.card, borderColor: current.color, borderWidth: 2, borderRadius: 28, width: '100%', maxWidth: 520, alignSelf: 'center', maxHeight: '100%', padding: 20, gap: 16, minHeight: 460 }}>
         <View style={{ flexDirection: 'row', gap: 6 }}>
           {slides.map((item, i) => <View key={item.eyebrow} style={{ flex: 1, height: 5, borderRadius: 999, backgroundColor: i <= slide ? current.color : C.cardInner }} />)}
         </View>
@@ -59,9 +59,9 @@ export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
         </View>
         <Animated.View style={{ opacity: fade, flex: 1, gap: 16, justifyContent: 'center' }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}><PixelAvatar seed="weekly-wrapped" size={64} /><Flame color={current.color} size={34} /></View>
-          <Text style={{ color: C.text, fontSize: 30, lineHeight: 37, fontWeight: '800' }}>{current.title}</Text>
+          <Text style={{ color: C.text, fontSize: 27, lineHeight: 34, includeFontPadding: true, fontWeight: '800' }}>{current.title}</Text>
           <View style={{ gap: 3 }}>
-            <Text style={{ color: current.color, fontSize: current.big.length > 14 ? 34 : 54, lineHeight: current.big.length > 14 ? 40 : 60, fontWeight: '800' }}>{current.big}</Text>
+            <Text style={{ color: current.color, fontSize: current.big.length > 14 ? 30 : 48, lineHeight: current.big.length > 14 ? 37 : 56, includeFontPadding: true, fontWeight: '800' }}>{current.big}</Text>
             <Text style={[s.sub, { fontSize: 14 }]}>{current.unit}</Text>
           </View>
           <Text style={[s.sub, { fontSize: 15, lineHeight: 23 }]}>{current.note}</Text>

@@ -126,18 +126,18 @@ export default function ProfileScreen() {
       <Card>
         <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
           <PixelAvatar spriteId={spriteId} seed={n.user?.id ?? n.profile.displayName} size={88} />
-          <View style={{ flex: 1, minWidth: 200, gap: 4 }}>
+          <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
             <Text style={[s.title, { fontSize: 27 }]}>{n.profile.displayName}</Text>
             <Text style={s.sub}>{n.profile.age} years · {n.profile.sex === 'male' ? 'Male' : 'Female'}</Text>
             <Text style={s.sub}>{latestWeight.toFixed(1)} kg · {n.profile.height} cm · BMI {bmiValue ? bmiValue.toFixed(1) : '—'} · BMR {bmr ? `${bmr.toLocaleString()} kcal` : '—'}</Text>
           </View>
         </View>
         <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
-          <View style={{ flex: 1, minWidth: 160 }}>
+          <View style={{ flex: 1, flexBasis: '47%', minWidth: 0 }}>
             <Button title={n.profile.onboardingCompleted ? 'Review onboarding' : 'Complete setup'} secondary onPress={() => router.push('/onboarding')} />
           </View>
           {!n.user && (
-            <View style={{ flex: 1, minWidth: 160 }}>
+            <View style={{ flex: 1, flexBasis: '47%', minWidth: 0 }}>
               <Button title="Sign in or create account" onPress={() => router.push('/auth')} />
             </View>
           )}
@@ -147,9 +147,9 @@ export default function ProfileScreen() {
       <Pressable accessibilityLabel="Open weekly report" onPress={() => { void hapticTabSelect(); router.push('/weekly-report' as never); }}>
         <Card>
           <View style={s.row}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 }}>
               <CalendarRange color={C.coral} size={26} />
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={s.label}>Weekly Report</Text>
                 <Text style={s.sub}>{weekStart} to {localDate()} · summary, nutrition, activity and next week actions</Text>
               </View>
@@ -181,7 +181,7 @@ export default function ProfileScreen() {
         <Text style={s.label}>Your stats</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
           {stats.map(([label, value, detail]) => (
-            <View key={label} style={{ flexGrow: 1, minWidth: 145, backgroundColor: C.cardInner, borderRadius: 14, padding: 14, gap: 3 }}>
+            <View key={label} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0, backgroundColor: C.cardInner, borderRadius: 14, padding: 14, gap: 3 }}>
               <Text style={{ color: C.text, fontSize: 20, fontWeight: '800' }}>{value}</Text>
               <Text style={{ color: C.text, fontSize: 12, fontWeight: '700' }}>{label}</Text>
               <Text style={[s.sub, { fontSize: 11 }]}>{detail}</Text>
@@ -194,7 +194,7 @@ export default function ProfileScreen() {
         <Text style={s.label}>Edit Current Journey</Text>
         <Button title="Start a new journey" secondary onPress={() => router.push('/onboarding')} />
         <View style={s.row}>
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={{ color: C.text, fontWeight: '700' }}>Dynamic Calories</Text>
             <Text style={s.sub}>Real steps raise your minimum burn for the day.</Text>
           </View>
@@ -310,7 +310,7 @@ export default function ProfileScreen() {
       <Pressable accessibilityLabel="Open settings" onPress={() => { void hapticTabSelect(); router.push('/settings' as never); }}>
         <Card>
           <View style={s.row}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 }}>
               <SettingsIcon color={C.coral} size={24} />
               <View style={{ flex: 1 }}>
                 <Text style={s.label}>Settings</Text>
