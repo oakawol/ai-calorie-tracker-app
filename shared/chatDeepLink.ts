@@ -1,6 +1,6 @@
 export function parseChatDeepLink(url: string | null | undefined): { roomId: string | null } | null {
   if (!url) return null;
-  const match = url.match(/^reshape:\/\/?\/?chat(?:\?([^#]*))?(?:#.*)?$/i);
+  const match = url.match(/^(?:oakawol|reshape):\/\/?\/?chat(?:\?([^#]*))?(?:#.*)?$/i);
   if (!match) return null;
   const params = new URLSearchParams(match[1] || '');
   const roomId = params.get('roomId');

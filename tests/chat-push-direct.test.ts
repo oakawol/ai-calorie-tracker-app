@@ -34,6 +34,9 @@ describe('ntfy companion deep link', () => {
     expect(parseChatDeepLink(`reshape:///chat?roomId=${roomId}`)).toEqual({ roomId });
     expect(parseChatDeepLink(`reshape://chat?roomId=${roomId}`)).toEqual({ roomId });
     expect(parseChatDeepLink('reshape:///chat')).toEqual({ roomId: null });
+    expect(parseChatDeepLink(`oakawol:///chat?roomId=${roomId}`)).toEqual({ roomId });
+    expect(parseChatDeepLink(`oakawol://chat?roomId=${roomId}`)).toEqual({ roomId });
+    expect(parseChatDeepLink('oakawol:///chat')).toEqual({ roomId: null });
     expect(parseChatDeepLink(`https://example.com/chat?roomId=${roomId}`)).toBeNull();
     expect(parseChatDeepLink('reshape:///profile?roomId=' + roomId)).toBeNull();
   });

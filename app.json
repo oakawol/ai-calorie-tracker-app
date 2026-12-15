@@ -2,7 +2,7 @@
   "expo": {
     "name": "Oakawol Calorie Tracker",
     "slug": "reshape-nutrition",
-    "scheme": "reshape",
+    "scheme": ["oakawol", "reshape"],
     "version": "1.0.0",
     "runtimeVersion": "1.0.0",
     "updates": {
@@ -31,6 +31,9 @@
           "resizeMode": "contain",
           "backgroundColor": "#000000"
         }
+      },
+      "infoPlist": {
+        "CFBundleDisplayName": "Oakawol Tracker"
       },
       "entitlements": {
         "com.apple.security.application-groups": [
