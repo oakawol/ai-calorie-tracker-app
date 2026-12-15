@@ -7,10 +7,6 @@ import { hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 
 const ICONS = [
   ['default', 'Default', require('../assets/app-icons/thumbs/default.png')],
-  ['theme-midnight-farm', 'Midnight', require('../assets/app-icons/thumbs/theme-midnight-farm.png')],
-  ['theme-stardew-night', 'Stardew', require('../assets/app-icons/thumbs/theme-stardew-night.png')],
-  ['theme-parchment-day', 'Parchment', require('../assets/app-icons/thumbs/theme-parchment-day.png')],
-  ['theme-matcha-forest', 'Matcha', require('../assets/app-icons/thumbs/theme-matcha-forest.png')],
   ['diwali', 'Diwali', require('../assets/app-icons/thumbs/diwali.png')],
   ['holi', 'Holi', require('../assets/app-icons/thumbs/holi.png')],
   ['eid', 'Eid', require('../assets/app-icons/thumbs/eid.png')],

@@ -48,9 +48,9 @@ type ChatDisplayItem = { kind: 'message'; message: RoomMessage } | { kind: 'stac
 const REACTIONS = ['❤️', '😂', '👍', '😮', '😢', '🙏'];
 const WALLPAPERS = [
   { id: 'farm-night', label: 'Farm Night', bg: '#241631', dot: '#3A2450' },
-  { id: 'parchment', label: 'Parchment', bg: '#EFE3C8', dot: '#E2D2AC' },
-  { id: 'matcha', label: 'Matcha', bg: '#1E3325', dot: '#2C4A36' },
-  { id: 'midnight', label: 'Midnight', bg: '#101014', dot: '#1D1D24' },
+  { id: 'parchment', label: 'Pure White', bg: '#FFFFFF', dot: '#D4D4D4' },
+  { id: 'matcha', label: 'Charcoal', bg: '#171717', dot: '#404040' },
+  { id: 'midnight', label: 'Graphite', bg: '#262626', dot: '#525252' },
   { id: 'sunset', label: 'Sunset', bg: '#3A2130', dot: '#55304A' },
 ] as const;
 type Wallpaper = { kind: 'preset'; id: string } | { kind: 'photo'; uri: string };
@@ -153,7 +153,7 @@ function TypingBubble({ typers, colors }: { typers: TyperPresence[]; colors: Ret
         transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
       }}
     >
-      <View style={{ width: 32, height: 32, borderRadius: 16, overflow: 'hidden', backgroundColor: '#F3E2BC', borderWidth: 1, borderColor: '#C98A4B', alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ width: 32, height: 32, borderRadius: 16, overflow: 'hidden', backgroundColor: '#F3E2BC', borderWidth: 1, borderColor: '#737373', alignItems: 'center', justifyContent: 'center' }}>
         <ProfileAvatar name={first.displayName} userId={first.userId} avatarRef={first.avatarId} size={30} />
       </View>
       <View style={{ backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, borderRadius: 18, borderBottomLeftRadius: 6, paddingHorizontal: 12, paddingVertical: 8, maxWidth: 250 }}>
@@ -496,7 +496,7 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri }: { roomId: 
           void saveVoicePlaybackRate(AsyncStorage, next);
           broadcastVoiceRate(next);
         }}
-          style={[styles.speedChip, { borderColor: own ? '#D8EAD9' : '#C98A4B', backgroundColor: own ? 'rgba(255,255,255,0.14)' : '#FFF1CF' }]}>
+          style={[styles.speedChip, { borderColor: own ? '#D4D4D4' : '#737373', backgroundColor: own ? 'rgba(255,255,255,0.14)' : '#F5F5F5' }]}>
           <Text style={{ color: own ? CHAT_TOKENS.own.text : CHAT_TOKENS.other.text, fontSize: 10.5, lineHeight: 14, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{speed}x</Text>
         </Pressable>
       </View>
@@ -543,7 +543,7 @@ function VoicePreviewBar({ uri, durationMs, waveform, colors, onDelete, onSend, 
     return created.player;
   };
   return (
-    <View style={[styles.composer, { backgroundColor: CHAT_TOKENS.input.bg, borderColor: '#C98A4B', marginBottom: 0 }]}>
+    <View style={[styles.composer, { backgroundColor: CHAT_TOKENS.input.bg, borderColor: '#737373', marginBottom: 0 }]}>
       <Pressable accessibilityLabel="Delete voice preview" onPress={() => { cleanup(); onDelete(); }} style={[styles.roundButton, { backgroundColor: colors.danger }]}>
         <Trash2 size={19} color="#fff" />
       </Pressable>
@@ -609,7 +609,7 @@ function DocumentBubble({ roomId, message, own, colors, onLongPress }: { roomId:
   return (
     <Pressable accessibilityLabel={`Download document ${message.fileName || ''}`} onPress={() => void open()} onLongPress={onLongPress} style={{ width: 228, maxWidth: '100%', minWidth: 0 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: own ? 'rgba(255,255,255,0.16)' : '#F3E2BC', borderWidth: 1.5, borderColor: '#C98A4B', alignItems: 'center', justifyContent: 'center' }}>
+        <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: own ? 'rgba(255,255,255,0.16)' : '#F3E2BC', borderWidth: 1.5, borderColor: '#737373', alignItems: 'center', justifyContent: 'center' }}>
           <FileText size={23} color={own ? '#FFE29A' : colors.coral} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
@@ -648,7 +648,7 @@ function ImageBubble({ roomId, message, onOpen, onLongPress }: { roomId: string;
     <Pressable accessibilityLabel="Open photo full screen. Hold for save and share options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)}>
       <Image source={{ uri }} style={styles.imageBox} resizeMode="cover" />
       {isHdRoomImage(message) && (
-        <View style={{ position: 'absolute', left: 8, bottom: 8, backgroundColor: 'rgba(20,14,8,0.78)', borderWidth: 1, borderColor: '#E8B45A', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 }}>
+        <View style={{ position: 'absolute', left: 8, bottom: 8, backgroundColor: 'rgba(20,14,8,0.78)', borderWidth: 1, borderColor: '#FFFFFF', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 }}>
           <Text style={{ color: '#FFE29A', fontSize: 10, fontWeight: '900', letterSpacing: 0.6 }}>HD</Text>
         </View>
       )}
@@ -765,7 +765,7 @@ function CloseSheetButton({ onPress, colors }: { onPress: () => void; colors: Re
     <Pressable
       accessibilityLabel="Band karo"
       onPress={onPress}
-      style={{ alignItems: 'center', paddingVertical: 13, borderRadius: 999, borderWidth: 1.5, borderColor: '#C98A4B', backgroundColor: colors.cardInner }}
+      style={{ alignItems: 'center', paddingVertical: 13, borderRadius: 999, borderWidth: 1.5, borderColor: '#737373', backgroundColor: colors.cardInner }}
     >
       <Text style={{ color: colors.text, fontWeight: '900', fontSize: 15 }}>Band karo</Text>
     </Pressable>
@@ -1657,7 +1657,7 @@ export default function RoomChatScreen() {
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           {Array.from({ length: 16 }, (_, i) => (
-            <View key={i} style={{ position: 'absolute', left: `${(i * 41) % 100}%`, top: `${(i * 59) % 100}%`, width: i % 5 === 0 ? 4 : 2.5, height: i % 5 === 0 ? 4 : 2.5, borderRadius: 2, backgroundColor: '#E8B45A', opacity: 0.35 }} />
+            <View key={i} style={{ position: 'absolute', left: `${(i * 41) % 100}%`, top: `${(i * 59) % 100}%`, width: i % 5 === 0 ? 4 : 2.5, height: i % 5 === 0 ? 4 : 2.5, borderRadius: 2, backgroundColor: '#FFFFFF', opacity: 0.35 }} />
           ))}
         </View>
         <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 18, paddingBottom: 118, gap: 12, width: '100%', maxWidth: 610, alignSelf: 'center' }}>
@@ -1671,9 +1671,9 @@ export default function RoomChatScreen() {
             accessibilityRole="button"
             accessibilityLabel="Sign in to open AI Chat"
             onPress={openSignIn}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.card, borderColor: '#E8B45A', borderWidth: 1.5, borderRadius: 22, padding: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.2, shadowRadius: 10, elevation: 5 }}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.card, borderColor: '#FFFFFF', borderWidth: 1.5, borderRadius: 22, padding: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.2, shadowRadius: 10, elevation: 5 }}
           >
-            <View style={[styles.roomAvatar, { backgroundColor: '#F3E2BC', borderColor: '#E8B45A' }]}>
+            <View style={[styles.roomAvatar, { backgroundColor: '#F3E2BC', borderColor: '#FFFFFF' }]}>
               <PixelAvatar spriteId={spriteId} size={44} />
             </View>
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
@@ -1684,8 +1684,8 @@ export default function RoomChatScreen() {
             </View>
             <Text style={{ color: colors.coral, fontSize: 22, lineHeight: 26, fontWeight: '900' }}>›</Text>
           </Pressable>
-          <View style={{ backgroundColor: colors.card, borderColor: '#C98A4B66', borderWidth: 1.5, borderRadius: 28, padding: 24, alignItems: 'center', gap: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.2, shadowRadius: 16, elevation: 6 }}>
-            <View style={[styles.roomAvatar, { width: 76, height: 76, borderRadius: 38, backgroundColor: '#F3E2BC', borderColor: '#C98A4B' }]}>
+          <View style={{ backgroundColor: colors.card, borderColor: '#FFFFFF33', borderWidth: 1.5, borderRadius: 28, padding: 24, alignItems: 'center', gap: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.2, shadowRadius: 16, elevation: 6 }}>
+            <View style={[styles.roomAvatar, { width: 76, height: 76, borderRadius: 38, backgroundColor: '#F3E2BC', borderColor: '#737373' }]}>
               <PixelAvatar spriteId={spriteId} size={62} />
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
@@ -1719,7 +1719,7 @@ export default function RoomChatScreen() {
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           {Array.from({ length: 16 }, (_, i) => (
-            <View key={i} style={{ position: 'absolute', left: `${(i * 41) % 100}%`, top: `${(i * 59) % 100}%`, width: i % 5 === 0 ? 4 : 2.5, height: i % 5 === 0 ? 4 : 2.5, borderRadius: 2, backgroundColor: '#E8B45A', opacity: 0.35 }} />
+            <View key={i} style={{ position: 'absolute', left: `${(i * 41) % 100}%`, top: `${(i * 59) % 100}%`, width: i % 5 === 0 ? 4 : 2.5, height: i % 5 === 0 ? 4 : 2.5, borderRadius: 2, backgroundColor: '#FFFFFF', opacity: 0.35 }} />
           ))}
         </View>
         <View style={styles.listHeader}>
@@ -1741,8 +1741,8 @@ export default function RoomChatScreen() {
             placeholderTextColor={colors.muted} style={{ flex: 1, color: colors.text, fontSize: 15 }} />
         </View>
         <Pressable accessibilityLabel="Open AI Chat" onPress={() => setShowAiChat(true)}
-          style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.card, borderColor: '#E8B45A', borderWidth: 1.5, borderRadius: 22, padding: 12, marginHorizontal: 16, marginBottom: 10 }}>
-          <View style={[styles.roomAvatar, { backgroundColor: '#F3E2BC', borderColor: '#E8B45A' }]}>
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.card, borderColor: '#FFFFFF', borderWidth: 1.5, borderRadius: 22, padding: 12, marginHorizontal: 16, marginBottom: 10 }}>
+          <View style={[styles.roomAvatar, { backgroundColor: '#F3E2BC', borderColor: '#FFFFFF' }]}>
             <PixelAvatar spriteId={spriteId} size={44} />
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
@@ -1767,8 +1767,8 @@ export default function RoomChatScreen() {
           keyExtractor={room => room.id}
           contentContainerStyle={{ paddingBottom: 110 }}
           ListEmptyComponent={!loading ? (
-            <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: '#C98A4B66' }]}>
-              <View style={[styles.emptyIcon, { backgroundColor: '#F3E2BC', borderColor: '#C98A4B' }]}>
+            <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: '#FFFFFF33' }]}>
+              <View style={[styles.emptyIcon, { backgroundColor: '#F3E2BC', borderColor: '#737373' }]}>
                 <Users size={34} color={colors.coral} />
               </View>
               <Text style={{ color: colors.text, fontWeight: '700', fontSize: 17 }}>Abhi koi room nahi hai</Text>
@@ -1782,8 +1782,8 @@ export default function RoomChatScreen() {
             return (
               <Pressable accessibilityLabel={`Open room ${room.name}. Long press to ${room.pinned ? 'unpin' : 'pin'} room`} onPress={() => void openRoom(room)}
                 onLongPress={() => void act(async () => { await pinChatRoom(room.id, !room.pinned); await refreshRooms(); })}
-                style={[styles.roomRow, { backgroundColor: colors.card, borderColor: room.pinned ? '#C98A4B' : colors.line }]}>
-                <View style={[styles.roomAvatar, { backgroundColor: '#F3E2BC', borderColor: '#C98A4B' }]}>
+                style={[styles.roomRow, { backgroundColor: colors.card, borderColor: room.pinned ? '#737373' : colors.line }]}>
+                <View style={[styles.roomAvatar, { backgroundColor: '#F3E2BC', borderColor: '#737373' }]}>
                   <RoomIconView room={room} fallbackName={other?.displayName ?? room.name} fallbackUserId={other?.userId} fallbackAvatarRef={other?.avatarId} size={44} />
                   {room.members.some(member => member.online && member.userId !== me) && <View style={[styles.onlineDot, { backgroundColor: colors.green, borderColor: colors.bg }]} />}
                 </View>
@@ -1924,7 +1924,7 @@ export default function RoomChatScreen() {
           <ArrowLeft size={22} color={colors.text} />
         </Pressable>
         {showRoomSearch ? (
-          <View style={[styles.searchBox, { flex: 1, marginHorizontal: 0, marginBottom: 0, backgroundColor: CHAT_TOKENS.input.bg, borderColor: '#C98A4B' }]}>
+          <View style={[styles.searchBox, { flex: 1, marginHorizontal: 0, marginBottom: 0, backgroundColor: CHAT_TOKENS.input.bg, borderColor: '#737373' }]}>
             <Search size={15} color={CHAT_TOKENS.input.icon} />
             <TextInput accessibilityLabel="Search messages in room" autoFocus value={roomSearch} onChangeText={setRoomSearch}
               placeholder="Message search karo" placeholderTextColor={CHAT_TOKENS.input.placeholder}
@@ -1935,7 +1935,7 @@ export default function RoomChatScreen() {
           </View>
         ) : (
           <>
-            <Pressable accessibilityLabel="Change group icon" onPress={() => setShowIcon(true)} style={[styles.headerIcon, { backgroundColor: '#F3E2BC', borderColor: '#C98A4B' }]}>
+            <Pressable accessibilityLabel="Change group icon" onPress={() => setShowIcon(true)} style={[styles.headerIcon, { backgroundColor: '#F3E2BC', borderColor: '#737373' }]}>
               <RoomIconView room={activeRoom} fallbackName={activeRoom.members.find(member => member.userId !== me)?.displayName ?? activeRoom.name} fallbackUserId={activeRoom.members.find(member => member.userId !== me)?.userId} fallbackAvatarRef={activeRoom.members.find(member => member.userId !== me)?.avatarId} size={36} />
             </Pressable>
             <Pressable accessibilityLabel="Room members and invite code" onPress={() => setShowMembers(true)} style={{ flex: 1, minWidth: 0 }}>
@@ -2008,7 +2008,7 @@ export default function RoomChatScreen() {
           >
             <View style={{ flexDirection: 'column', gap: 2, width: 4 }}>
               {pinnedIds.slice(0, 5).map((id, index) => (
-                <View key={id} style={{ width: 4, height: pinnedIds.length > 1 ? 7 : 22, borderRadius: 2, backgroundColor: index === pinIndex ? colors.green : '#C98A4B66' }} />
+                <View key={id} style={{ width: 4, height: pinnedIds.length > 1 ? 7 : 22, borderRadius: 2, backgroundColor: index === pinIndex ? colors.green : '#FFFFFF33' }} />
               ))}
             </View>
             <Text style={{ fontSize: 13 }}>📌</Text>
@@ -2064,7 +2064,7 @@ export default function RoomChatScreen() {
             return (
               <View>
                 {showDay && (
-                  <View style={[styles.dayChip, { backgroundColor: CHAT_TOKENS.system.bg, borderColor: '#C98A4B' }]}>
+                  <View style={[styles.dayChip, { backgroundColor: CHAT_TOKENS.system.bg, borderColor: '#737373' }]}>
                     <Text style={{ color: CHAT_TOKENS.system.text, fontSize: 11, lineHeight: 15, fontWeight: '800' }}>{day}</Text>
                   </View>
                 )}
@@ -2072,11 +2072,11 @@ export default function RoomChatScreen() {
                   const next = new Set(current);
                   if (next.has(item.key)) next.delete(item.key); else next.add(item.key);
                   return next;
-                })} style={[styles.systemChip, { backgroundColor: CHAT_TOKENS.system.bg, borderColor: '#C98A4B' }]}>
+                })} style={[styles.systemChip, { backgroundColor: CHAT_TOKENS.system.bg, borderColor: '#737373' }]}>
                   <Text style={{ color: CHAT_TOKENS.system.text, fontSize: 11.5, lineHeight: 16, fontWeight: '800', textAlign: 'center' }}>{label}</Text>
                 </Pressable>
                 {expanded && group.map(entry => (
-                  <View key={entry.id} style={[styles.systemChip, { backgroundColor: CHAT_TOKENS.system.bg, borderColor: '#C98A4B88', marginVertical: 3 }]}>
+                  <View key={entry.id} style={[styles.systemChip, { backgroundColor: CHAT_TOKENS.system.bg, borderColor: '#73737388', marginVertical: 3 }]}>
                     <Text style={{ color: CHAT_TOKENS.system.text, fontSize: 11.5, lineHeight: 16, textAlign: 'center' }}>{entry.text} · {timeLabel(entry.createdAt)}</Text>
                   </View>
                 ))}
@@ -2091,12 +2091,12 @@ export default function RoomChatScreen() {
           return (
             <View>
               {showDay && (
-                <View style={[styles.dayChip, { backgroundColor: CHAT_TOKENS.system.bg, borderColor: '#C98A4B' }]}>
+                <View style={[styles.dayChip, { backgroundColor: CHAT_TOKENS.system.bg, borderColor: '#737373' }]}>
                   <Text style={{ color: CHAT_TOKENS.system.text, fontSize: 11, lineHeight: 15, fontWeight: '800' }}>{day}</Text>
                 </View>
               )}
               {message.kind === 'system' ? (
-                <View style={[styles.systemChip, { backgroundColor: colors.card, borderColor: '#C98A4B66' }]}>
+                <View style={[styles.systemChip, { backgroundColor: colors.card, borderColor: '#FFFFFF33' }]}>
                   <Text style={{ color: colors.muted, fontSize: 11.5, lineHeight: 16, fontWeight: '800', textAlign: 'center' }}>{message.text}</Text>
                 </View>
               ) : (
@@ -2106,9 +2106,9 @@ export default function RoomChatScreen() {
                 <Pressable
                   accessibilityLabel={message.deleted ? 'Deleted message' : 'Message options'}
                   onLongPress={message.deleted ? undefined : () => setActionFor(message)}
-                  style={[styles.bubble, { maxWidth: message.kind === 'voice' || message.kind === 'image' || message.kind === 'video' || message.kind === 'document' ? '86%' : isEmojiOnly(message.text) && !message.deleted ? '74%' : '80%' }, (message.kind === 'image' || message.kind === 'video') ? { paddingHorizontal: 6, paddingVertical: 6 } : message.kind === 'voice' ? { paddingHorizontal: 10, paddingVertical: 7 } : null, highlightId === message.id ? { borderColor: '#E8B45A', borderWidth: 2.5 } : null, message.mentions?.includes(me) ? { borderColor: '#E8B45A', borderWidth: 2 } : null, own
-                    ? { backgroundColor: CHAT_TOKENS.own.bg, borderBottomRightRadius: 5, borderColor: '#C98A4B55', borderWidth: 1 }
-                    : { backgroundColor: CHAT_TOKENS.other.bg, borderBottomLeftRadius: 5, borderColor: '#C98A4B66', borderWidth: 1 }]}>
+                  style={[styles.bubble, { maxWidth: message.kind === 'voice' || message.kind === 'image' || message.kind === 'video' || message.kind === 'document' ? '86%' : isEmojiOnly(message.text) && !message.deleted ? '74%' : '80%' }, (message.kind === 'image' || message.kind === 'video') ? { paddingHorizontal: 6, paddingVertical: 6 } : message.kind === 'voice' ? { paddingHorizontal: 10, paddingVertical: 7 } : null, highlightId === message.id ? { borderColor: '#FFFFFF', borderWidth: 2.5 } : null, message.mentions?.includes(me) ? { borderColor: '#FFFFFF', borderWidth: 2 } : null, own
+                    ? { backgroundColor: CHAT_TOKENS.own.bg, borderBottomRightRadius: 5, borderColor: '#00000022', borderWidth: 1 }
+                    : { backgroundColor: CHAT_TOKENS.other.bg, borderBottomLeftRadius: 5, borderColor: '#FFFFFF33', borderWidth: 1 }]}>
                   <View
                     pointerEvents="none"
                     style={{
@@ -2119,7 +2119,7 @@ export default function RoomChatScreen() {
                       height: 9,
                       backgroundColor: own ? CHAT_TOKENS.own.bg : CHAT_TOKENS.other.bg,
                       transform: [{ rotate: '45deg' }],
-                      borderColor: '#C98A4B66',
+                      borderColor: '#FFFFFF33',
                       ...(own
                         ? { borderRightWidth: 1, borderBottomWidth: 1 }
                         : { borderLeftWidth: 1, borderBottomWidth: 1 }),
@@ -2169,7 +2169,7 @@ export default function RoomChatScreen() {
                     </View>
                   )}
                   {(message.reactions ?? []).length > 0 && (
-                    <View style={[styles.reactionChip, { backgroundColor: colors.cardInner, borderColor: '#C98A4B', left: 10 }]}>
+                    <View style={[styles.reactionChip, { backgroundColor: colors.cardInner, borderColor: '#737373', left: 10 }]}>
                       <Text style={{ fontSize: 12 }}>{(message.reactions ?? []).map(r => r.emoji).join(' ')}{(message.reactions ?? []).length > 1 ? ` ${(message.reactions ?? []).length}` : ''}</Text>
                     </View>
                   )}
@@ -2204,7 +2204,7 @@ export default function RoomChatScreen() {
         </View>
       )}
       {reactionFor && !reactionFor.deleted && (
-        <View style={[styles.emojiRow, { backgroundColor: CHAT_TOKENS.system.bg, borderColor: '#C98A4B', justifyContent: 'center' }]}>
+        <View style={[styles.emojiRow, { backgroundColor: CHAT_TOKENS.system.bg, borderColor: '#737373', justifyContent: 'center' }]}>
           {REACTIONS.map(emoji => (
             <Pressable key={emoji} accessibilityLabel={`React ${emoji}`} onPress={() => void act(async () => {
               const mine = reactionFor.reactions.some(r => r.userId === me && r.emoji === emoji);
@@ -2237,13 +2237,13 @@ export default function RoomChatScreen() {
               <Text style={{ fontSize: 22 }}>{emoji}</Text>
             </Pressable>
           ))}
-          <Pressable accessibilityLabel="Band karo" onPress={() => setShowEmoji(false)} style={[styles.emojiButton, { borderWidth: 1.5, borderColor: '#C98A4B', borderRadius: 999, backgroundColor: colors.cardInner, width: 92 }]}>
+          <Pressable accessibilityLabel="Band karo" onPress={() => setShowEmoji(false)} style={[styles.emojiButton, { borderWidth: 1.5, borderColor: '#737373', borderRadius: 999, backgroundColor: colors.cardInner, width: 92 }]}>
             <Text style={{ color: colors.text, fontWeight: '900', fontSize: 13 }}>Band karo</Text>
           </Pressable>
         </View>
       )}
       {mentionSuggestions.length > 0 && (
-        <View style={{ marginHorizontal: 10, marginBottom: 6, borderWidth: 1.5, borderColor: '#C98A4B', borderRadius: 16, backgroundColor: colors.card, overflow: 'hidden' }}>
+        <View style={{ marginHorizontal: 10, marginBottom: 6, borderWidth: 1.5, borderColor: '#737373', borderRadius: 16, backgroundColor: colors.card, overflow: 'hidden' }}>
           {mentionSuggestions.map(member => (
             <Pressable
               key={member.userId}
@@ -2281,13 +2281,13 @@ export default function RoomChatScreen() {
           />
         </View>
       ) : recording ? (
-        <View style={[styles.composer, { backgroundColor: CHAT_TOKENS.input.bg, borderColor: '#C98A4B', marginBottom: composerBottom }]}>
+        <View style={[styles.composer, { backgroundColor: CHAT_TOKENS.input.bg, borderColor: '#737373', marginBottom: composerBottom }]}>
           <Pressable accessibilityLabel="Cancel voice note" onPress={() => void cancelRecording()} style={[styles.roundButton, { backgroundColor: colors.danger }]}>
             <Trash2 size={19} color="#fff" />
           </Pressable>
           <View style={{ flex: 1, minWidth: 0 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <View style={{ width: 10, height: 10, flexShrink: 0, borderRadius: 5, backgroundColor: recordPaused ? '#C98A4B' : '#FF4D4D' }} />
+              <View style={{ width: 10, height: 10, flexShrink: 0, borderRadius: 5, backgroundColor: recordPaused ? '#737373' : '#FF4D4D' }} />
               <Text numberOfLines={1} style={{ width: 48, flexShrink: 0, color: CHAT_TOKENS.input.text, fontWeight: '900', fontVariant: ['tabular-nums'] }}>{durationLabel(recordElapsedMs)}</Text>
               <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: CHAT_TOKENS.input.placeholder, fontSize: 11, flex: 1, minWidth: 0 }}>
                 {recordPaused ? 'Paused hai. Resume karke aage bolo' : recordElapsedMs > 270000 ? `${durationLabel(300000 - recordElapsedMs)} bacha hai` : 'Recording… max 5:00'}
@@ -2302,7 +2302,7 @@ export default function RoomChatScreen() {
           <Pressable
             accessibilityLabel={recordPaused ? 'Resume recording' : 'Pause recording'}
             onPress={toggleRecordingPause}
-            style={[styles.roundButton, { backgroundColor: '#F3E2BC', borderWidth: 1.5, borderColor: '#C98A4B', width: 42, height: 42, borderRadius: 21 }]}
+            style={[styles.roundButton, { backgroundColor: '#F3E2BC', borderWidth: 1.5, borderColor: '#737373', width: 42, height: 42, borderRadius: 21 }]}
           >
             {recordPaused ? <Mic size={18} color="#7A4F2B" /> : <Pause size={18} color="#7A4F2B" />}
           </Pressable>
@@ -2316,7 +2316,7 @@ export default function RoomChatScreen() {
           </Pressable>
         </View>
       ) : (
-        <View style={[styles.composer, { backgroundColor: CHAT_TOKENS.input.bg, borderColor: '#C98A4B', marginBottom: composerBottom }]}>
+        <View style={[styles.composer, { backgroundColor: CHAT_TOKENS.input.bg, borderColor: '#737373', marginBottom: composerBottom }]}>
           <Pressable accessibilityLabel="Emoji" onPress={() => setShowEmoji(current => !current)} style={[styles.iconButton, styles.composerIcon]}>
             <Smile size={23} color={CHAT_TOKENS.input.icon} />
           </Pressable>
@@ -2356,7 +2356,7 @@ export default function RoomChatScreen() {
         </View>
       )}
       {!!toastText && (
-        <View pointerEvents="none" style={{ position: 'absolute', alignSelf: 'center', bottom: 130, backgroundColor: CHAT_TOKENS.system.bg, borderColor: '#C98A4B', borderWidth: 1, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9, maxWidth: '88%' }}>
+        <View pointerEvents="none" style={{ position: 'absolute', alignSelf: 'center', bottom: 130, backgroundColor: CHAT_TOKENS.system.bg, borderColor: '#737373', borderWidth: 1, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9, maxWidth: '88%' }}>
           <Text numberOfLines={2} style={{ color: CHAT_TOKENS.system.text, fontWeight: '800', fontSize: 13, textAlign: 'center' }}>{toastText}</Text>
         </View>
       )}
@@ -2512,7 +2512,7 @@ export default function RoomChatScreen() {
         <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
           <Text style={[styles.sheetTitle, { color: colors.text }]}>Group icon badlo</Text>
           <View style={{ alignItems: 'center' }}>
-            <View style={[styles.roomAvatar, { width: 84, height: 84, borderRadius: 42, backgroundColor: '#F3E2BC', borderColor: '#C98A4B' }]}>
+            <View style={[styles.roomAvatar, { width: 84, height: 84, borderRadius: 42, backgroundColor: '#F3E2BC', borderColor: '#737373' }]}>
               <RoomIconView room={activeRoom} fallbackName={activeRoom.members.find(member => member.userId !== me)?.displayName ?? activeRoom.name} fallbackUserId={activeRoom.members.find(member => member.userId !== me)?.userId} fallbackAvatarRef={activeRoom.members.find(member => member.userId !== me)?.avatarId} size={66} />
             </View>
             <Text style={{ color: colors.muted, fontSize: 12, marginTop: 8 }}>Icon poore group ko dikhega</Text>

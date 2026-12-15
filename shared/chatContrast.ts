@@ -1,12 +1,12 @@
 export const CHAT_TOKENS = {
-  own: { bg: '#1E563F', text: '#FFFFFF', meta: '#E6F2E4', tick: '#D8EAD9', tickRead: '#6FD3FF', quote: '#D8EAD9' },
-  other: { bg: '#FFF6E3', text: '#2B1D12', meta: '#6B4F33', name: '#9C3D14', quote: '#5A4632' },
-  system: { bg: '#2B1D12', text: '#FFF1CF' },
-  input: { bg: '#FFF6E3', text: '#2B1D12', placeholder: '#7A6248', icon: '#5A4632' },
+  own: { bg: '#FFFFFF', text: '#000000', meta: '#525252', tick: '#737373', tickRead: '#000000', quote: '#404040' },
+  other: { bg: '#171717', text: '#FFFFFF', meta: '#B8B8B8', name: '#FFFFFF', quote: '#D4D4D4' },
+  system: { bg: '#262626', text: '#FFFFFF' },
+  input: { bg: '#FFFFFF', text: '#000000', placeholder: '#737373', icon: '#262626' },
 } as const;
 
-export const CHAT_THEME_BACKGROUNDS = ['#1B1220', '#000000', '#FAF6EE', '#0A1F16'];
-export const CHAT_WALLPAPER_BACKGROUNDS = ['#241631', '#EFE3C8', '#1E3325', '#101014', '#3A2130'];
+export const CHAT_THEME_BACKGROUNDS = ['#000000', '#FFFFFF'];
+export const CHAT_WALLPAPER_BACKGROUNDS = ['#000000', '#FFFFFF', '#171717', '#262626', '#E5E5E5'];
 
 function luminance(hex: string): number {
   const value = hex.replace('#', '');

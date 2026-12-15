@@ -95,7 +95,7 @@ export function RoamingCompanion({ step, focus, name, rate, goal, spriteId, step
           >
             <PixelAvatar spriteId={spriteId} seed={firstName || 'oakawol buddy'} size={52} bare interactive={false} />
             {peeking && (
-              <View style={{ position: 'absolute', top: 0, right: 0, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1.5, borderRadius: 999, paddingHorizontal: 5, paddingVertical: 1 }}>
+              <View style={{ position: 'absolute', top: 0, right: 0, backgroundColor: '#F5F5F5', borderColor: '#737373', borderWidth: 1.5, borderRadius: 999, paddingHorizontal: 5, paddingVertical: 1 }}>
                 <Text style={{ color: '#4A2E18', fontSize: 10, fontWeight: '900' }}>…</Text>
               </View>
             )}
@@ -109,8 +109,8 @@ export function RoamingCompanion({ step, focus, name, rate, goal, spriteId, step
             opacity: bubbleOpacity,
             flex: 1,
             maxWidth: 330,
-            backgroundColor: '#FFF1CF',
-            borderColor: '#8A5A2B',
+            backgroundColor: '#F5F5F5',
+            borderColor: '#737373',
             borderWidth: 2,
             borderRadius: 14,
             paddingHorizontal: 12,

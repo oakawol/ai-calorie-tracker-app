@@ -102,7 +102,7 @@ export function microSummary(entries: readonly FoodLog[]): MicroSummary {
 export function LowChips({ low, onPress }: { low: MicroRow[]; onPress?: () => void }) {
   return <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
     {low.map(row => <Pressable key={row.key} accessibilityRole="button" accessibilityLabel={'Low nutrient ' + row.label + ' ' + row.pct + ' percent'} onPress={onPress}
-      style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1.5, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6 }}>
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#F5F5F5', borderColor: '#737373', borderWidth: 1.5, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6 }}>
       <Text style={{ color: '#4A2E18', fontSize: 12, fontWeight: '800' }}>{row.label}</Text>
       <Text style={{ color: row.pct >= 50 ? '#1F6B43' : '#B94727', fontSize: 12, fontWeight: '900' }}>{row.pct}%</Text>
     </Pressable>)}
@@ -130,7 +130,7 @@ export default function MicronutrientsCard({ entries, defaultExpanded = false }:
     {expanded && <View style={{ gap: 12 }}>
       {(['vitamins', 'minerals', 'other'] as const).map(group => <View key={group} style={{ gap: 10 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-          <View style={{ width: 20, height: 20, borderRadius: 6, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-6deg' }] }}>
+          <View style={{ width: 20, height: 20, borderRadius: 6, backgroundColor: '#F5F5F5', borderColor: '#737373', borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-6deg' }] }}>
             <Check color="#4A2E18" size={13} strokeWidth={3.2} />
           </View>
           <Text style={{ color: C.text, fontSize: 13, fontWeight: '900', textTransform: 'capitalize' }}>{group === 'other' ? 'Fiber sugar and limits' : group}</Text>

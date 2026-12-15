@@ -720,7 +720,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
             {messages.length === 0 && !loading && (
               <Card>
                 <View style={{ flexDirection: 'row', gap: 14, alignItems: 'center' }}>
-                  <View style={{ backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2, borderRadius: 18, padding: 6 }}>
+                  <View style={{ backgroundColor: '#F5F5F5', borderColor: '#737373', borderWidth: 2, borderRadius: 18, padding: 6 }}>
                     <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={62} pose="standing" />
                   </View>
                   <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
@@ -771,7 +771,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
                     </View>
                   ) : (
                     <View style={{ flexDirection: 'row', gap: 9, alignItems: 'flex-end', maxWidth: '98%', minWidth: 0 }}>
-                      <View style={{ backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1.5, borderRadius: 14, padding: 3 }}>
+                      <View style={{ backgroundColor: '#F5F5F5', borderColor: '#737373', borderWidth: 1.5, borderRadius: 14, padding: 3 }}>
                         <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={38} pose="idle" />
                       </View>
                       <View style={{ flex: 1, minWidth: 0 }}>
@@ -793,7 +793,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
 
             {busy && (
               <View style={{ flexDirection: 'row', gap: 9, alignItems: 'center' }}>
-                <View style={{ backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1.5, borderRadius: 14, padding: 3 }}>
+                <View style={{ backgroundColor: '#F5F5F5', borderColor: '#737373', borderWidth: 1.5, borderRadius: 14, padding: 3 }}>
                   <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={38} pose="sitting" />
                 </View>
                 <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9, flexDirection: 'row', gap: 8, alignItems: 'center' }}>

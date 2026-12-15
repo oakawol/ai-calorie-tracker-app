@@ -24,7 +24,7 @@ struct OakawolSnapshot: Codable {
     date: "", caloriesLeft: 714, caloriesGoal: 1873, caloriesEaten: 1159,
     proteinLeft: 62.6, proteinGoal: 110, proteinEaten: 47.4,
     fiberValue: 7.1, fiberGoal: 30, fiberEaten: 37.1, fiberOver: true,
-    theme: "stardew_dark", avatarId: "male-01", updatedAt: ""
+    theme: "pure_dark", avatarId: "male-01", updatedAt: ""
   )
 
   func resetForNewDay() -> OakawolSnapshot {
@@ -87,16 +87,10 @@ struct WidgetTheme {
   let button: Color
 
   static func named(_ name: String) -> WidgetTheme {
-    switch name {
-    case "pure_dark":
-      return WidgetTheme(background: [Color(red: 0.05, green: 0.05, blue: 0.07), Color(red: 0.10, green: 0.08, blue: 0.10)], plank: Color.white.opacity(0.05), frame: Color(red: 0.42, green: 0.26, blue: 0.13), text: .white, muted: Color.white.opacity(0.72), button: Color(red: 0.98, green: 0.94, blue: 0.86))
-    case "light":
-      return WidgetTheme(background: [Color(red: 0.98, green: 0.94, blue: 0.86), Color(red: 0.94, green: 0.85, blue: 0.70)], plank: Color(red: 0.45, green: 0.29, blue: 0.15).opacity(0.10), frame: Color(red: 0.48, green: 0.31, blue: 0.15), text: Color(red: 0.17, green: 0.11, blue: 0.07), muted: Color(red: 0.42, green: 0.32, blue: 0.23), button: Color(red: 1.0, green: 0.98, blue: 0.93))
-    case "matcha_forest":
-      return WidgetTheme(background: [Color(red: 0.03, green: 0.13, blue: 0.09), Color(red: 0.07, green: 0.22, blue: 0.15)], plank: Color.white.opacity(0.06), frame: Color(red: 0.36, green: 0.23, blue: 0.11), text: Color(red: 0.93, green: 1.0, blue: 0.96), muted: Color(red: 0.72, green: 0.88, blue: 0.78), button: Color(red: 0.96, green: 0.98, blue: 0.90))
-    default:
-      return WidgetTheme(background: [Color(red: 0.10, green: 0.07, blue: 0.13), Color(red: 0.18, green: 0.11, blue: 0.17)], plank: Color.white.opacity(0.055), frame: Color(red: 0.54, green: 0.35, blue: 0.17), text: Color(red: 1.0, green: 0.97, blue: 0.92), muted: Color(red: 0.92, green: 0.82, blue: 0.72), button: Color(red: 1.0, green: 0.95, blue: 0.81))
+    if name == "light" {
+      return WidgetTheme(background: [.white, Color(red: 0.96, green: 0.96, blue: 0.96)], plank: Color.black.opacity(0.06), frame: Color.black.opacity(0.16), text: .black, muted: Color.black.opacity(0.62), button: .black)
     }
+    return WidgetTheme(background: [.black, Color(red: 0.08, green: 0.08, blue: 0.08)], plank: Color.white.opacity(0.07), frame: Color.white.opacity(0.18), text: .white, muted: Color.white.opacity(0.72), button: .white)
   }
 }
 

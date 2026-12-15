@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { THEME_OPTIONS } from '../src/theme/ThemeContext';
+import { SYSTEM_THEMES, themeForSystemScheme } from '../src/theme/ThemeContext';
 
 function luminance(hex: string): number {
   const clean = hex.replace('#', '');
@@ -12,17 +12,26 @@ function ratio(a: string, b: string): number {
   return (hi! + 0.05) / (lo! + 0.05);
 }
 
-describe('four Stardew themes stay readable', () => {
-  it('has four distinct themes', () => {
-    expect(THEME_OPTIONS).toHaveLength(4);
-    expect(new Set(THEME_OPTIONS.map(t => t.colors.bg)).size).toBe(4);
-    expect(new Set(THEME_OPTIONS.map(t => t.label)).size).toBe(4);
+describe('pure black and white themes stay readable', () => {
+  it('has two distinct themes', () => {
+    expect(SYSTEM_THEMES).toHaveLength(2);
+    expect(new Set(SYSTEM_THEMES.map(t => t.colors.bg)).size).toBe(2);
+    expect(new Set(SYSTEM_THEMES.map(t => t.label)).size).toBe(2);
   });
   it('text and muted text contrast on inner cards', () => {
-    for (const theme of THEME_OPTIONS) {
+    for (const theme of SYSTEM_THEMES) {
       expect(ratio(theme.colors.text, theme.colors.cardInner), theme.id + ' text').toBeGreaterThan(4.5);
       expect(ratio(theme.colors.muted, theme.colors.cardInner), theme.id + ' muted').toBeGreaterThan(3.2);
       expect(ratio(theme.colors.onAccent, theme.colors.coral), theme.id + ' accent').toBeGreaterThan(3);
     }
+  });
+});
+
+
+describe('system theme selection', () => {
+  it('follows phone light and dark mode with black as safe fallback', () => {
+    expect(themeForSystemScheme('dark')).toBe('pure_dark');
+    expect(themeForSystemScheme('light')).toBe('light');
+    expect(themeForSystemScheme(null)).toBe('pure_dark');
   });
 });

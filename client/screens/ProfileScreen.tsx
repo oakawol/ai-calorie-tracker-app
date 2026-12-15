@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, Switch, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
-import { Bell, CalendarRange, ChartNoAxesCombined, CircleUserRound, ImagePlus, Palette, PencilLine, Settings as SettingsIcon, ShieldCheck, Sparkles, Sprout, Target, TriangleAlert } from 'lucide-react-native';
+import { Bell, CalendarRange, ChartNoAxesCombined, CircleUserRound, ImagePlus, PencilLine, Settings as SettingsIcon, ShieldCheck, Sparkles, Sprout, Target, TriangleAlert } from 'lucide-react-native';
 import NativeIntegrationsCard from '../NativeIntegrationsCard';
 import PixelAvatar from '../PixelAvatar';
 import ProfileAvatar from '../ProfileAvatar';
@@ -9,7 +9,7 @@ import ProfilePhotoEditor from '../ProfilePhotoEditor';
 import ProfileSection from '../ProfileSection';
 import { COMPANION_SPRITE_ID } from '../../shared/profilePhoto';
 import { IntelligenceSettings } from '../IntelligenceSettings';
-import { THEME_OPTIONS, useAppTheme } from '../../src/theme/ThemeContext';
+import { useAppTheme } from '../../src/theme/ThemeContext';
 import { hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useNutrition } from '../../src/store';
 import { bmi, calculateBmr, calculateDailyTargets, calculateGoals, calculateMinBurnToday } from '../../shared/nutrition';
@@ -23,7 +23,7 @@ const sameGoalProfile = (a: Profile, b: Profile) => GOAL_FIELDS.every((field) =>
 
 export default function ProfileScreen() {
   const n = useNutrition();
-  const { mode, colors, setMode } = useAppTheme();
+  const { colors } = useAppTheme();
   const [p, setP] = useState<Profile>(n.profile);
   const [savedGoalProfile, setSavedGoalProfile] = useState<Profile>(n.profile);
   const goalDirty = !sameGoalProfile(p, savedGoalProfile);
@@ -105,7 +105,6 @@ export default function ProfileScreen() {
     ['Protein consumed', `${Math.round(n.logs.reduce((sum, log) => sum + log.macros.protein, 0)).toLocaleString()} g`, 'All time from your diary'],
   ];
   const weekStart = shiftDate(localDate(), -6);
-  const themeLabel = THEME_OPTIONS.find((theme) => theme.id === mode)?.label ?? 'Current theme';
   const hasProfilePhoto = Boolean(n.profile.profilePhotoDataUri || n.profile.profilePhotoUpdatedAt);
 
   const saveJourney = () => void act(async () => {
@@ -244,7 +243,7 @@ export default function ProfileScreen() {
         <View style={{ gap: 10 }}>
           {([[1.2, 'Mostly sitting', 'Desk job or study all day', 'sitting'], [1.375, 'Lightly active', 'College, home work, some walking', 'standing'], [1.45, 'Moderately active', 'Walking daily or gym 3 to 5 days', 'walking'], [1.625, 'Very active', 'Field work or hard training most days', 'running']] as const).map(([activity, label, note, pose]) => (
             <Pressable key={activity} accessibilityRole="radio" accessibilityState={{ checked: p.activity === activity }} accessibilityLabel={label} onPress={() => { void hapticTabSelect(); setP({ ...p, activity }); }}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 16, borderWidth: p.activity === activity ? 2.5 : 1.5, borderColor: p.activity === activity ? '#8A5A2B' : C.line, backgroundColor: p.activity === activity ? '#FFF1CF' : C.cardInner }}>
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 16, borderWidth: p.activity === activity ? 2.5 : 1.5, borderColor: p.activity === activity ? '#737373' : C.line, backgroundColor: p.activity === activity ? '#F5F5F5' : C.cardInner }}>
               <View style={{ width: 72, height: 72, borderRadius: 16, backgroundColor: p.activity === activity ? '#FFF8EC' : C.card, borderWidth: 1, borderColor: p.activity === activity ? '#D9A441' : C.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
                 <PixelAvatar spriteId={COMPANION_SPRITE_ID} size={64} pose={pose} selected={p.activity === activity} bare interactive={false} />
               </View>
@@ -253,7 +252,7 @@ export default function ProfileScreen() {
                 <Text style={{ color: p.activity === activity ? '#7C5846' : C.muted, fontSize: 12 }}>{note}</Text>
               </View>
               {p.activity === activity && (
-                <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: '#8A5A2B', borderWidth: 2.5, borderColor: '#FFF1CF', alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-8deg' }], shadowColor: '#5B3A1E', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.35, shadowRadius: 4, elevation: 4 }}>
+                <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: '#737373', borderWidth: 2.5, borderColor: '#F5F5F5', alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-8deg' }], shadowColor: '#262626', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.35, shadowRadius: 4, elevation: 4 }}>
                   <Text style={{ color: '#FFF8EC', fontSize: 19, fontWeight: '900' }}>✓</Text>
                 </View>
               )}
@@ -271,7 +270,7 @@ export default function ProfileScreen() {
         <Button title={showCalculation ? 'Hide calculation detail' : 'See calculation detail'} secondary onPress={() => setShowCalculation(value => !value)} />
         {showCalculation && minBurn && <TdeeBreakdown value={minBurn} />}
         {goalDirty && (
-          <View style={{ backgroundColor: C.cardInner, borderColor: '#8A5A2B', borderWidth: 1.5, borderRadius: 16, padding: 10, gap: 8 }}>
+          <View style={{ backgroundColor: C.cardInner, borderColor: '#737373', borderWidth: 1.5, borderRadius: 16, padding: 10, gap: 8 }}>
             <Text style={s.sub}>You changed your goal settings. Save to use the new daily target.</Text>
             <Button title="Save my daily target" disabled={busy} onPress={() => void act(async () => {
               await n.updateGoals(calculateGoals(p), p);
@@ -289,17 +288,6 @@ export default function ProfileScreen() {
       </ProfileSection>
       <ProfileSection id="reminders-health" title="Reminders and health sync" summary="Reminders, health connection, background steps and chat push" icon={<Bell color={C.coral} size={22} />}>
         <NativeIntegrationsCard embedded />
-      </ProfileSection>
-
-      <ProfileSection id="appearance" title="Appearance" summary={`Current theme: ${themeLabel}`} icon={<Palette color={C.coral} size={22} />}>
-        <Text style={[s.sub, { color: colors.muted }]}>Default is Stardew Night. Switch anytime. More choices live in Settings.</Text>
-        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-          {THEME_OPTIONS.map((theme) => (
-            <Pressable key={theme.id} onPress={() => { void hapticStrongSelection(); void setMode(theme.id); void n.updateAppSettings({ theme: theme.id }); }} style={[s.pill, { backgroundColor: mode === theme.id ? colors.coral : colors.cardInner, borderWidth: 1, borderColor: mode === theme.id ? colors.coral : colors.line }]}>
-              <Text style={[s.pillText, { color: mode === theme.id ? colors.onAccent : colors.text }]}>{theme.label}</Text>
-            </Pressable>
-          ))}
-        </View>
       </ProfileSection>
 
       <ProfileSection id="settings" title="Settings" summary="Personal info, app settings, sources and subscription" icon={<SettingsIcon color={C.coral} size={22} />}>

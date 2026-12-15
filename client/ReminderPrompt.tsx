@@ -143,7 +143,7 @@ export default function ReminderPrompt() {
             maxWidth: 390,
             borderRadius: 28,
             borderWidth: 3,
-            borderColor: '#8A5A2B',
+            borderColor: '#737373',
             backgroundColor: colors.card,
             paddingHorizontal: 18,
             paddingTop: 20,
@@ -193,8 +193,8 @@ export default function ReminderPrompt() {
               }}
             >
               <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center' }}>
-                <View style={{ width: 34, height: 17, borderRadius: 999, backgroundColor: '#F2C49B', borderWidth: 2, borderColor: '#8A5A2B', transform: [{ rotate: '24deg' }, { translateX: 7 }] }} />
-                <View style={{ width: 34, height: 17, borderRadius: 999, backgroundColor: '#F2C49B', borderWidth: 2, borderColor: '#8A5A2B', transform: [{ rotate: '-24deg' }, { translateX: -7 }] }} />
+                <View style={{ width: 34, height: 17, borderRadius: 999, backgroundColor: '#F2C49B', borderWidth: 2, borderColor: '#737373', transform: [{ rotate: '24deg' }, { translateX: 7 }] }} />
+                <View style={{ width: 34, height: 17, borderRadius: 999, backgroundColor: '#F2C49B', borderWidth: 2, borderColor: '#737373', transform: [{ rotate: '-24deg' }, { translateX: -7 }] }} />
               </View>
               <Animated.View
                 style={{
@@ -203,9 +203,9 @@ export default function ReminderPrompt() {
                   width: 48,
                   height: 48,
                   borderRadius: 24,
-                  backgroundColor: '#FFF1CF',
+                  backgroundColor: '#F5F5F5',
                   borderWidth: 3,
-                  borderColor: '#8A5A2B',
+                  borderColor: '#737373',
                   alignItems: 'center',
                   justifyContent: 'center',
                   shadowColor: '#000',
@@ -216,7 +216,7 @@ export default function ReminderPrompt() {
                   transform: [{ rotate: bellRotate }],
                 }}
               >
-                <BellRing color="#8A5A2B" size={27} strokeWidth={2.7} />
+                <BellRing color="#737373" size={27} strokeWidth={2.7} />
               </Animated.View>
             </View>
           </View>
@@ -244,7 +244,7 @@ export default function ReminderPrompt() {
               minHeight: 62,
               borderRadius: 18,
               borderWidth: 2.5,
-              borderColor: '#5B3A1E',
+              borderColor: '#262626',
               backgroundColor: colors.coral,
               alignItems: 'center',
               justifyContent: 'center',

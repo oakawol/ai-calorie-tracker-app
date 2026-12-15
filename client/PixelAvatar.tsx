@@ -220,7 +220,7 @@ function PhotoPixelAvatar({
         borderWidth: bare ? 0 : 1,
         borderColor: C.line,
         overflow: 'hidden',
-        shadowColor: '#F5B841',
+        shadowColor: '#D4D4D4',
         shadowOffset: { width: 0, height: 3 },
         shadowOpacity: selected ? 0.45 : 0,
         shadowRadius: 8,

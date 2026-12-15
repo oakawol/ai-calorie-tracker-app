@@ -128,15 +128,15 @@ export default function PixelGardenCard(props: PixelGardenCardProps) {
                 paddingVertical: 10,
                 paddingHorizontal: 4,
                 borderRadius: 14,
-                backgroundColor: isSelected ? '#FFF1CF' : colors.cardInner,
+                backgroundColor: isSelected ? '#F5F5F5' : colors.cardInner,
                 borderWidth: isSelected ? 2 : 1,
-                borderColor: isSelected ? '#8A5A2B' : colors.line,
+                borderColor: isSelected ? '#737373' : colors.line,
                 gap: 4,
               }}
             >
               {isSelected && (
-                <View style={{ position: 'absolute', top: 5, right: 5, width: 18, height: 18, borderRadius: 6, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-7deg' }] }}>
-                  <Text style={{ color: '#8A5A2B', fontSize: 11, fontWeight: '900' }}>✓</Text>
+                <View style={{ position: 'absolute', top: 5, right: 5, width: 18, height: 18, borderRadius: 6, backgroundColor: '#F5F5F5', borderColor: '#737373', borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-7deg' }] }}>
+                  <Text style={{ color: '#737373', fontSize: 11, fontWeight: '900' }}>✓</Text>
                 </View>
               )}
               <PixelCrop stage={q.stage} color={q.cropColor} />

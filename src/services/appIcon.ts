@@ -8,6 +8,7 @@ export const APP_ICON_BASE_KEY = '@oakawol/app-icon/v1';
 export const APP_ICON_CURRENT_KEY = '@oakawol/app-icon-current/v1';
 type NativeIconSwitcher = { setIcon: (slug: string) => Promise<string> };
 const valid = (value: string | null): AppIconSlug => APP_ICON_SLUGS.includes(value as AppIconSlug) ? value as AppIconSlug : 'default';
+const isLegacyThemeIcon = (value: string | null) => !!value && value.startsWith('theme');
 export async function getAppIconState() {
   const [auto, base, current] = await Promise.all([
     AsyncStorage.getItem(APP_ICON_AUTO_KEY), AsyncStorage.getItem(APP_ICON_BASE_KEY), AsyncStorage.getItem(APP_ICON_CURRENT_KEY),
@@ -24,8 +25,9 @@ export async function setNativeAppIcon(slug: AppIconSlug): Promise<boolean> {
 }
 export async function syncFestivalAppIcon(date = localDate()): Promise<AppIconSlug> {
   const state = await getAppIconState();
+  const rawCurrent = await AsyncStorage.getItem(APP_ICON_CURRENT_KEY);
   const target = state.auto ? festivalForDate(date)?.slug ?? state.base : state.base;
-  if (target !== state.current) await setNativeAppIcon(target).catch(() => false);
+  if (target !== state.current || isLegacyThemeIcon(rawCurrent)) await setNativeAppIcon(target).catch(() => false);
   return target;
 }
 export async function chooseManualAppIcon(slug: AppIconSlug) {

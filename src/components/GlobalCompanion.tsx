@@ -225,8 +225,8 @@ export function GlobalCompanion() {
         pointerEvents="none"
         style={{
           flex: 1,
-          backgroundColor: '#FFF1CF',
-          borderColor: '#8A5A2B',
+          backgroundColor: '#F5F5F5',
+          borderColor: '#737373',
           borderWidth: 2,
           borderRadius: 14,
           paddingHorizontal: 11,

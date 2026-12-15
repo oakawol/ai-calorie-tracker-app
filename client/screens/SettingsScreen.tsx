@@ -4,7 +4,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { Check, ChevronDown, ChevronUp, HeartHandshake, Search, Share2 } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
-import { THEME_OPTIONS, useAppTheme } from '../../src/theme/ThemeContext';
 import { hapticStrongSelection, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
 import { setRemindersEnabled } from '../../src/services/notifications';
 import PixelAvatar from '../PixelAvatar';
@@ -15,6 +14,7 @@ import NativeIntegrationsCard from '../NativeIntegrationsCard';
 import { IntelligenceSettings } from '../IntelligenceSettings';
 import { AppUpdateCard } from '../AppUpdateCard';
 import AppIconPicker from '../AppIconPicker';
+import { useAppTheme } from '../../src/theme/ThemeContext';
 import { C, s, Page, Card, Heading, Button, Field } from '../ui';
 
 const HOME_NUTRIENTS = ['Protein', 'Fiber', 'Carbs', 'Fat', 'Sugar', 'Sodium', 'Iron', 'Calcium', 'Vitamin C', 'Vitamin D', 'Potassium', 'Magnesium'];
@@ -86,7 +86,7 @@ function SegmentSlider({ label, value, min, max, step, format, onChange }: {
 
 export default function SettingsScreen() {
   const n = useNutrition();
-  const { mode, setMode } = useAppTheme();
+  const { mode } = useAppTheme();
   const settings = n.appSettings;
   const [search, setSearch] = useState('');
   const [openSection, setOpenSection] = useState('Personal Info');
@@ -120,7 +120,7 @@ export default function SettingsScreen() {
     'Manage Subscription', 'Help and Support', 'Refer a Friend', 'Sources', 'About', 'Log Out',
   ], []);
   const visibleSections = sections.filter((section) => section.toLowerCase().includes(search.trim().toLowerCase())
-    || (section === 'App Settings' && 'system features nutrition notifications integrations theme language glass fasting'.includes(search.trim().toLowerCase())));
+    || (section === 'App Settings' && 'system features nutrition notifications integrations language glass fasting'.includes(search.trim().toLowerCase())));
 
   const sectionHeader = (title: string) => (
     <Pressable
@@ -204,15 +204,6 @@ export default function SettingsScreen() {
           {openSection === 'App Settings' && (
             <>
               <Text style={[s.label, { color: C.coral }]}>System</Text>
-              <Text style={s.sub}>Theme</Text>
-              <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-                {THEME_OPTIONS.map((theme) => (
-                  <Pressable key={theme.id} accessibilityLabel={`Theme ${theme.label}`} onPress={() => { void hapticStrongSelection(); void setMode(theme.id); void n.updateAppSettings({ theme: theme.id }); }} style={[s.pill, { flexDirection: 'row', alignItems: 'center', gap: 8 }, mode === theme.id && { backgroundColor: C.coral }]}>
-                    <ThemeLogo mode={theme.id} size={28} />
-                    <Text style={[s.pillText, mode === theme.id && { color: C.onAccent }]}>{theme.label}</Text>
-                  </Pressable>
-                ))}
-              </View>
               <AppIconPicker />
               <ChoiceRow label="Language" options={['English', 'Hindi', 'Hinglish']} value={settings.language} onChange={(language) => void n.updateAppSettings({ language })} />
               <Text style={s.sub}>Language choice is saved. Full Hindi translation is still being added screen by screen.</Text>

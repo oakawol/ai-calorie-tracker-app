@@ -56,8 +56,8 @@ function TargetRing({ label, value, fraction, done, color }: { label: string; va
         </G>
       </Svg>
       {done
-        ? <View style={{ width: 24, height: 24, borderRadius: 8, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-7deg' }] }}>
-            <Check color="#8A5A2B" size={15} strokeWidth={3.4} />
+        ? <View style={{ width: 24, height: 24, borderRadius: 8, backgroundColor: '#F5F5F5', borderColor: '#737373', borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-7deg' }] }}>
+            <Check color="#737373" size={15} strokeWidth={3.4} />
           </View>
         : <Text style={{ color: C.text, fontSize: 12, fontWeight: '900' }}>{Math.round(safe * 100)}%</Text>}
     </View>
@@ -75,7 +75,7 @@ function StepsPremiumCard({ steps, goal, burnKcal, distanceKm, spriteId, onPress
   const fill = steps === null || steps <= 0 ? 0 : Math.max(7, Math.min(100, steps / Math.max(1, goal) * 100));
   return <Pressable accessibilityRole="button" accessibilityLabel="Open steps detail" accessibilityValue={{ min: 0, max: 100, now: percent, text: percent + ' percent of steps goal' }}
     onPress={() => { void hapticTabSelect(); onPress(); }}
-    style={({ pressed }) => ({ borderRadius: 24, overflow: 'hidden', borderWidth: 2, borderColor: '#8A5A2B', shadowColor: '#5C3A17', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.24, shadowRadius: 16, elevation: 7, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
+    style={({ pressed }) => ({ borderRadius: 24, overflow: 'hidden', borderWidth: 2, borderColor: '#737373', shadowColor: '#262626', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.24, shadowRadius: 16, elevation: 7, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
     <LinearGradient colors={['#FFF8E6', '#F7E3B8', '#EBCB91']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ padding: compact ? 13 : 16, gap: 11 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: compact ? 9 : 12 }}>
         <View style={{ width: compact ? 46 : 54, height: compact ? 46 : 54, borderRadius: 16, overflow: 'hidden', borderWidth: 2, borderColor: '#A97435', backgroundColor: '#FFF3D6', alignItems: 'center', justifyContent: 'center' }}>
@@ -97,8 +97,8 @@ function StepsPremiumCard({ steps, goal, burnKcal, distanceKm, spriteId, onPress
       </View>
 
       <View>
-        <View style={{ height: 18, borderRadius: 999, backgroundColor: '#D9BE8D', borderWidth: 2, borderColor: '#8A5A2B', overflow: 'hidden', shadowColor: '#7A4A1D', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.22, shadowRadius: 3 }}>
-          <LinearGradient colors={['#7BC47F', '#2E9E5B', '#F5B841']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+        <View style={{ height: 18, borderRadius: 999, backgroundColor: '#D9BE8D', borderWidth: 2, borderColor: '#737373', overflow: 'hidden', shadowColor: '#7A4A1D', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.22, shadowRadius: 3 }}>
+          <LinearGradient colors={['#7BC47F', '#2E9E5B', '#D4D4D4']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
             style={{ width: (fill + '%') as `${number}%`, minWidth: fill ? 22 : 0, height: '100%', borderRadius: 999, borderRightWidth: fill ? 2 : 0, borderRightColor: '#FFF3D6' }} />
           {[25, 50, 75].map(mark => <View key={mark} style={{ position: 'absolute', left: (mark + '%') as `${number}%`, top: 2, bottom: 2, width: 2, marginLeft: -1, borderRadius: 2, backgroundColor: 'rgba(74,46,24,0.55)' }} />)}
         </View>
@@ -236,7 +236,7 @@ export default function TodayScreen() {
       <Card>
         <View style={s.row}>
           <Text style={s.label}>Today’s Targets</Text>
-          <View style={{ backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1.5, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5, transform: [{ rotate: '-2deg' }] }}>
+          <View style={{ backgroundColor: '#F5F5F5', borderColor: '#737373', borderWidth: 1.5, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5, transform: [{ rotate: '-2deg' }] }}>
             <Text style={{ color: '#4A2E18', fontSize: 12, fontWeight: '900' }}>{doneCount} / 4 done</Text>
           </View>
         </View>
@@ -357,9 +357,9 @@ export default function TodayScreen() {
           const done = routine.doneDates.includes(today);
           return <Pressable key={routine.id} accessibilityRole="checkbox" accessibilityState={{ checked: done }} accessibilityLabel={'Routine ' + routine.name}
             onPress={() => void act(async () => { await n.toggleRoutine(routine.id, today); void hapticTabSelect(); })}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: done ? '#FFF1CF' : C.cardInner, borderColor: done ? '#8A5A2B' : C.line, borderWidth: done ? 2 : 1, borderRadius: 16, padding: 14 }}>
-            <View style={{ width: 26, height: 26, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: done ? '#FFF1CF' : C.card, borderColor: done ? '#8A5A2B' : C.line, borderWidth: 1.5, transform: [{ rotate: done ? '-7deg' : '0deg' }] }}>
-              {done && <Check color="#8A5A2B" size={16} strokeWidth={3.4} />}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: done ? '#F5F5F5' : C.cardInner, borderColor: done ? '#737373' : C.line, borderWidth: done ? 2 : 1, borderRadius: 16, padding: 14 }}>
+            <View style={{ width: 26, height: 26, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: done ? '#F5F5F5' : C.card, borderColor: done ? '#737373' : C.line, borderWidth: 1.5, transform: [{ rotate: done ? '-7deg' : '0deg' }] }}>
+              {done && <Check color="#737373" size={16} strokeWidth={3.4} />}
             </View>
             <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
               <Text style={{ color: done ? '#4A2E18' : C.text, fontSize: 15, fontWeight: '800' }}>{routine.name}</Text>
@@ -423,7 +423,7 @@ export default function TodayScreen() {
     <StepsDetailModal visible={stepsOpen} onClose={() => setStepsOpen(false)} owner={owner} stepsGoal={stepsGoal} />
     <Modal visible={sheet !== null} transparent animationType="slide" onRequestClose={() => setSheet(null)}>
       <Pressable accessibilityLabel="Close sheet" onPress={() => setSheet(null)} style={{ flex: 1, backgroundColor: '#0009', justifyContent: 'flex-end' }}>
-        <Pressable onPress={() => undefined} style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 2, borderColor: '#8A5A2B', maxHeight: '90%', paddingHorizontal: compact ? 16 : 24, paddingTop: 20, paddingBottom: Math.max(24, insets.bottom + 16), gap: 14 }}>
+        <Pressable onPress={() => undefined} style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 2, borderColor: '#737373', maxHeight: '90%', paddingHorizontal: compact ? 16 : 24, paddingTop: 20, paddingBottom: Math.max(24, insets.bottom + 16), gap: 14 }}>
           {sheet === 'resources' ? <>
             <Text style={{ color: C.text, fontSize: 22, fontWeight: '900' }}>Resources</Text>
             {[

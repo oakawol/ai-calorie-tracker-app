@@ -85,7 +85,7 @@ function SessionRow({ session }: { session: WalkingSession }) {
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
       <Footprints color={C.green} size={16} />
       <Text style={{ color: C.text, fontSize: 14, fontWeight: '900', flexShrink: 1 }}>{session.label}</Text>
-      {session.kind === 'derived' && <View style={{ backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 }}>
+      {session.kind === 'derived' && <View style={{ backgroundColor: '#F5F5F5', borderColor: '#737373', borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 }}>
         <Text style={{ color: '#4A2E18', fontSize: 10, fontWeight: '900' }}>DERIVED</Text>
       </View>}
     </View>

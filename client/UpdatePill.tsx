@@ -47,8 +47,8 @@ export default function UpdatePill() {
 
   return (
     <View pointerEvents="box-none" style={{ position: 'absolute', top: insets.top + (onboarding ? 104 : 68), left: 0, right: 0, zIndex: 90, elevation: 90, alignItems: onboarding ? 'flex-end' : 'center', paddingHorizontal: 16 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, width: Math.min(onboarding ? 300 : 340, Math.max(0, width - (onboarding ? 96 : 32))), maxWidth: onboarding ? 300 : 340, backgroundColor: '#FFF1CF', borderColor: '#8A5A2B', borderWidth: 2, borderRadius: 999, paddingLeft: 14, paddingRight: 6, paddingVertical: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.3, shadowRadius: 10 }}>
-        <View style={{ width: 10, height: 10, borderRadius: 3, backgroundColor: state === 'ready' ? '#2E7D32' : '#F5B841', transform: [{ rotate: '45deg' }] }} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, width: Math.min(onboarding ? 300 : 340, Math.max(0, width - (onboarding ? 96 : 32))), maxWidth: onboarding ? 300 : 340, backgroundColor: '#F5F5F5', borderColor: '#737373', borderWidth: 2, borderRadius: 999, paddingLeft: 14, paddingRight: 6, paddingVertical: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.3, shadowRadius: 10 }}>
+        <View style={{ width: 10, height: 10, borderRadius: 3, backgroundColor: state === 'ready' ? '#2E7D32' : '#D4D4D4', transform: [{ rotate: '45deg' }] }} />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={label}
@@ -73,7 +73,7 @@ export default function UpdatePill() {
             void hapticTabSelect();
             setDismissedKey(`${updateKey}:${state}`);
           }}
-          style={{ width: 32, height: 32, flexShrink: 0, borderRadius: 16, backgroundColor: '#8A5A2B', alignItems: 'center', justifyContent: 'center' }}
+          style={{ width: 32, height: 32, flexShrink: 0, borderRadius: 16, backgroundColor: '#737373', alignItems: 'center', justifyContent: 'center' }}
         >
           <Text style={{ color: '#FFF8EC', fontSize: 15, fontWeight: '900', lineHeight: 17 }}>×</Text>
         </Pressable>

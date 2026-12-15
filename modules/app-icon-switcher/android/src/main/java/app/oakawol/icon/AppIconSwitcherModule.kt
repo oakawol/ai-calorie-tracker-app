@@ -7,7 +7,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
 
 class AppIconSwitcherModule : Module() {
   private val icons = listOf(
-    "default", "theme-midnight-farm", "theme-stardew-night", "theme-parchment-day", "theme-matcha-forest", "diwali", "holi", "eid", "christmas", "new-year", "independence-day", "republic-day", "raksha-bandhan", "janmashtami", "navratri", "halloween", "mango-summer", "monsoon", "winter", "makar-sankranti", "lohri", "pongal", "basant-panchami", "maha-shivratri", "ram-navami", "hanuman-jayanti", "ganesh-chaturthi", "durga-puja", "dussehra", "valentine", "ramadan", "eid-al-adha"
+    "default", "diwali", "holi", "eid", "christmas", "new-year", "independence-day", "republic-day", "raksha-bandhan", "janmashtami", "navratri", "halloween", "mango-summer", "monsoon", "winter", "makar-sankranti", "lohri", "pongal", "basant-panchami", "maha-shivratri", "ram-navami", "hanuman-jayanti", "ganesh-chaturthi", "durga-puja", "dussehra", "valentine", "ramadan", "eid-al-adha"
   )
   override fun definition() = ModuleDefinition {
     Name("AppIconSwitcher")

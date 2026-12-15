@@ -72,9 +72,9 @@ export function WheelPicker({ label, value, min, max, step = 1, unit, onChange, 
           pointerEvents="none"
           style={{
             position: 'absolute', left: 7, right: 7, top: ITEM_HEIGHT * 2, height: ITEM_HEIGHT,
-            borderRadius: 12, borderWidth: 2.5, borderColor: '#8A5A2B',
+            borderRadius: 12, borderWidth: 2.5, borderColor: '#737373',
             backgroundColor: 'rgba(245, 184, 65, 0.18)', zIndex: 2,
-            shadowColor: '#F5B841', shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.75, shadowRadius: 9, elevation: 5,
+            shadowColor: '#D4D4D4', shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.75, shadowRadius: 9, elevation: 5,
           }}
         />
         <ScrollView

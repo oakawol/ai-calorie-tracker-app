@@ -168,7 +168,7 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
             onPress={() => { void hapticGoalCelebration(); onAcknowledgedChange(!acknowledged); }}
             style={{ flexDirection: 'row', alignItems: 'center', gap: 11, padding: 13, borderRadius: 13, borderWidth: 1.5, borderColor: acknowledged ? colors.green : colors.line, backgroundColor: acknowledged ? `${colors.green}18` : colors.cardInner }}
           >
-            <View style={{ width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: acknowledged ? '#8A5A2B' : colors.muted, backgroundColor: acknowledged ? '#8A5A2B' : 'transparent', transform: [{ rotate: '-8deg' }] }}>
+            <View style={{ width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: acknowledged ? '#737373' : colors.muted, backgroundColor: acknowledged ? '#737373' : 'transparent', transform: [{ rotate: '-8deg' }] }}>
               {acknowledged && <Check color="#FFF8EC" size={16} strokeWidth={3.4} />}
             </View>
             <Text style={{ flex: 1, color: colors.text, fontSize: 13, lineHeight: 19, fontWeight: '700' }}>I understand this fast pace can be harmful. I still want to continue.</Text>

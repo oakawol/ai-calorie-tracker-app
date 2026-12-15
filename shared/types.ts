@@ -76,7 +76,7 @@ export interface BodyLog { id: string; date: string; bodyFatPct?: number; waistC
 export interface BiomarkerLog { id: string; date: string; name: string; value: string }
 export interface ProgressPhoto { id: string; date: string; photoId?: string; image?: string }
 export interface AppSettingsState {
-  theme?: string; language: string; unitSystem: 'metric' | 'imperial'; navigationStyle: 'floating' | 'classic';
+  language: string; unitSystem: 'metric' | 'imperial'; navigationStyle: 'floating' | 'classic';
   soundEffects: boolean; soundVolume: number; dayCutoffHour: number; dynamicCalories: boolean; fastingTracker: boolean;
   glassSizeMl: number; waterUnit: 'ml' | 'floz'; homeNutrients: string[]; wakingTime: string; sleepingTime: string;
   reminderFrequency: number; automaticReminders: boolean; healthSourcePriority: string[];

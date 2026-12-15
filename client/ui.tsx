@@ -109,8 +109,8 @@ export function Card({ children, style }: { children: React.ReactNode; style?: V
         { width: '100%', maxWidth: '100%', minWidth: 0, alignSelf: 'stretch', overflow: 'hidden', padding: width < 350 ? 15 : width < 430 ? 17 : 24, gap: width < 350 ? 12 : width < 430 ? 14 : 16,
           backgroundColor: colors.card,
           borderColor: colors.line,
-          borderWidth: mode === 'stardew_dark' || mode === 'matcha_forest' ? 2 : mode === 'light' ? 1.5 : 1,
-          borderRadius: mode === 'stardew_dark' ? 16 : mode === 'matcha_forest' ? 20 : mode === 'light' ? 24 : 28,
+          borderWidth: 1,
+          borderRadius: 24,
         },
         style,
       ]}

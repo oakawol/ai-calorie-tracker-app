@@ -62,7 +62,7 @@ export default function ProfileAvatar({
         justifyContent: 'center',
         backgroundColor: C.cardInner,
         borderWidth: Math.max(1, Math.round(size / 36)),
-        borderColor: '#8A5A2B',
+        borderColor: '#737373',
       }}
     >
       {uri ? (

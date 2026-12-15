@@ -15,8 +15,8 @@
       }
     },
     "orientation": "portrait",
-    "userInterfaceStyle": "dark",
-    "backgroundColor": "#1B1220",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#000000",
     "icon": "./assets/icon.png",
     "ios": {
       "supportsTablet": true,
@@ -33,7 +33,7 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundImage": "./assets/adaptive-background.png",
-        "backgroundColor": "#C98A4B"
+        "backgroundColor": "#000000"
       },
       "permissions": [
         "android.permission.health.READ_STEPS",
@@ -136,7 +136,7 @@
     "splash": {
       "image": "./assets/splash-logo.png",
       "resizeMode": "contain",
-      "backgroundColor": "#1B1220"
+      "backgroundColor": "#000000"
     },
     "description": "Health and fitness calorie tracker with steps weight sleep nutrition water active calories and body measurements. Health data syncs only to your account and never for ads."
   }
