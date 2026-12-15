@@ -9,7 +9,7 @@ import {
 } from '../src/lib/roomChat';
 import {
   expectedMusicPositionMs, formatMusicTime, musicClockOffsetMs, musicDriftDecision,
-  parseYouTubeVideoId,
+  parseYouTubeVideoId, shouldApplyMusicCorrection, shouldApplyMusicSync,
 } from '../shared/roomMusic';
 
 const MUSIC_REACTIONS = ['❤️', '🔥', '😂', '👍', '😮', '🎉'];
@@ -89,6 +89,7 @@ export default function RoomMusicParty({
   const [playerError, setPlayerError] = useState('');
   const [tick, setTick] = useState(0);
   const [seekWidth, setSeekWidth] = useState(0);
+  const [posterVisible, setPosterVisible] = useState(true);
   const webViewRef = useRef<{ injectJavaScript: (script: string) => void } | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const playerStateRef = useRef<number | null>(null);
@@ -98,6 +99,12 @@ export default function RoomMusicParty({
   const loadedQueueIdRef = useRef<string | null>(null);
   const endedSentRef = useRef<string | null>(null);
   const playbackSignatureRef = useRef('');
+  const playerReadyRef = useRef(false);
+  const lastSyncAtRef = useRef(0);
+  const lastCorrectionAtRef = useRef(0);
+  const lastCommandRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
+  const initialPlayerRef = useRef<{ roomId: string; videoId: string; startSeconds: number } | null>(null);
+  const playerSourceRef = useRef<{ key: string; source: { html: string; baseUrl: string } } | null>(null);
   const musicRef = useRef<RoomMusicState | null>(music);
   musicRef.current = music;
 
@@ -125,6 +132,12 @@ export default function RoomMusicParty({
     setJoinedOpen(false);
     loadedQueueIdRef.current = null;
     endedSentRef.current = null;
+    playerReadyRef.current = false;
+    lastSyncAtRef.current = 0;
+    lastCorrectionAtRef.current = 0;
+    lastCommandRef.current = { key: '', at: 0 };
+    initialPlayerRef.current = null;
+    setPosterVisible(true);
   }, [roomId]);
 
   useEffect(() => {
@@ -157,6 +170,12 @@ export default function RoomMusicParty({
   }, []);
 
   const sendCommand = useCallback((command: { type: string; seconds?: number; videoId?: string }) => {
+    const now = Date.now();
+    const roundedSeconds = Math.round(command.seconds ?? 0);
+    const commandKey = `${command.type}|${command.videoId ?? ''}|${command.type === 'seek' || command.type === 'load' || command.type === 'cue' ? roundedSeconds : ''}`;
+    const duplicateGap = command.type === 'seek' ? 3000 : 1200;
+    if (lastCommandRef.current.key === commandKey && now - lastCommandRef.current.at < duplicateGap) return;
+    lastCommandRef.current = { key: commandKey, at: now };
     if (Platform.OS === 'web') {
       const frame = iframeRef.current;
       if (!frame?.contentWindow) return;
@@ -177,12 +196,22 @@ export default function RoomMusicParty({
     );
   }, []);
 
-  const syncPlayer = useCallback(() => {
+  const syncPlayer = useCallback((force = false) => {
     const state = musicRef.current;
-    if (!state || !joinedRef.current) return;
+    if (!state || !joinedRef.current || !playerReadyRef.current) return;
+    const now = Date.now();
+    if (!shouldApplyMusicSync(lastSyncAtRef.current, now, force)) return;
+    lastSyncAtRef.current = now;
     const expected = expectedMs();
-    sendCommand({ type: 'seek', seconds: expected / 1000 });
-    sendCommand({ type: state.status === 'playing' ? 'play' : 'pause' });
+    const playerPosition = playerPositionRef.current;
+    const needsSeek = playerPosition === null || Math.abs(playerPosition - expected) > 2500;
+    if (needsSeek) sendCommand({ type: 'seek', seconds: expected / 1000 });
+    if (state.status === 'playing' && playerStateRef.current !== 1) {
+      sendCommand({ type: 'play' });
+    }
+    if (state.status !== 'playing' && playerStateRef.current === 1) {
+      sendCommand({ type: 'pause' });
+    }
   }, [expectedMs, sendCommand]);
 
   const handlePlayerMessage = useCallback((raw: string) => {
@@ -193,10 +222,25 @@ export default function RoomMusicParty({
       return;
     }
     if (payload.kind === 'ready') {
-      loadedQueueIdRef.current = musicRef.current?.currentQueueId ?? null;
-      syncPlayer();
+      playerReadyRef.current = true;
+      const state = musicRef.current;
+      const song = state?.queue.find(item => item.id === state.currentQueueId) ?? null;
+      if (song && loadedQueueIdRef.current !== song.id) {
+        loadedQueueIdRef.current = song.id;
+        sendCommand({
+          type: state?.status === 'playing' ? 'load' : 'cue',
+          videoId: song.videoId,
+          seconds: expectedMs() / 1000,
+        });
+      } else {
+        syncPlayer(true);
+      }
+      setPosterVisible(false);
     }
-    if (typeof payload.state === 'number') playerStateRef.current = payload.state;
+    if (typeof payload.state === 'number') {
+      playerStateRef.current = payload.state;
+      if (payload.state === 1 || payload.state === 2 || payload.state === 5) setPosterVisible(false);
+    }
     if (payload.kind === 'time' && typeof payload.seconds === 'number') {
       playerPositionRef.current = payload.seconds * 1000;
       if (typeof payload.duration === 'number' && payload.duration > 0) durationRef.current = payload.duration * 1000;
@@ -214,7 +258,7 @@ export default function RoomMusicParty({
           .catch(() => undefined);
       }
     }
-  }, [onMusic, roomId, syncPlayer]);
+  }, [expectedMs, onMusic, roomId, sendCommand, syncPlayer]);
 
   useEffect(() => {
     if (Platform.OS !== 'web') return undefined;
@@ -246,6 +290,8 @@ export default function RoomMusicParty({
       loadedQueueIdRef.current = current.id;
       endedSentRef.current = null;
       setPlayerError('');
+      setPosterVisible(true);
+      if (!playerReadyRef.current) return;
       sendCommand({
         type: musicRef.current?.status === 'playing' ? 'load' : 'cue',
         videoId: current.videoId,
@@ -274,13 +320,20 @@ export default function RoomMusicParty({
         playerState: playerStateRef.current,
         joined: joinedRef.current,
       });
+      if (decision.kind === 'none') return;
+      const now = Date.now();
+      if (!shouldApplyMusicCorrection(lastCorrectionAtRef.current, now)) return;
+      lastCorrectionAtRef.current = now;
       if (decision.kind === 'seek') sendCommand({ type: 'seek', seconds: decision.positionMs / 1000 });
       if (decision.kind === 'play') {
-        sendCommand({ type: 'seek', seconds: decision.positionMs / 1000 });
+        const playerPosition = playerPositionRef.current;
+        if (playerPosition === null || Math.abs(playerPosition - decision.positionMs) > 2500) {
+          sendCommand({ type: 'seek', seconds: decision.positionMs / 1000 });
+        }
         sendCommand({ type: 'play' });
       }
       if (decision.kind === 'pause') sendCommand({ type: 'pause' });
-    }, 4000);
+    }, 6000);
     return () => clearInterval(timer);
   }, [current, joined, sendCommand]);
 
@@ -307,6 +360,21 @@ export default function RoomMusicParty({
   const WebView = webViewModule?.WebView;
   const showPlayer = Boolean(current && joined && (Platform.OS === 'web' || WebView));
   const startSeconds = Math.floor(positionMs / 1000);
+  if (current && (!initialPlayerRef.current || initialPlayerRef.current.roomId !== roomId)) {
+    initialPlayerRef.current = { roomId, videoId: current.videoId, startSeconds };
+  }
+  const initialPlayer = initialPlayerRef.current;
+  const playerSourceKey = initialPlayer ? `${initialPlayer.roomId}|${initialPlayer.videoId}|${initialPlayer.startSeconds}` : '';
+  if (initialPlayer && playerSourceRef.current?.key !== playerSourceKey) {
+    playerSourceRef.current = {
+      key: playerSourceKey,
+      source: { html: embedHtml(initialPlayer.videoId, initialPlayer.startSeconds), baseUrl: 'https://oakawol.online' },
+    };
+  }
+  const playerSource = playerSourceRef.current?.source;
+  const iframeSrc = initialPlayer
+    ? `https://www.youtube.com/embed/${initialPlayer.videoId}?enablejsapi=1&playsinline=1&rel=0&controls=1&start=${initialPlayer.startSeconds}&origin=${encodeURIComponent(window.location.origin)}`
+    : '';
 
   const addSong = (request: boolean, value?: string) => act(async () => {
     const text = (value ?? input).trim();
@@ -326,17 +394,15 @@ export default function RoomMusicParty({
 
   return (
     <View style={{ marginHorizontal: 10, marginBottom: 6, borderWidth: 1.5, borderColor: '#C98A4B', borderRadius: 18, backgroundColor: colors.card, overflow: 'hidden' }}>
-      <View style={{ flexDirection: expanded ? 'column' : 'row', gap: 10, padding: 10 }}>
+      <View style={{ flexDirection: 'column', gap: 12, padding: 12 }}>
         {showPlayer && current ? (
-          <View style={expanded
-            ? { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000', borderRadius: 12, overflow: 'hidden' }
-            : { width: 168, height: 94, backgroundColor: '#000', borderRadius: 12, overflow: 'hidden' }}>
+          <View style={{ width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000', borderRadius: 14, overflow: 'hidden' }}>
             {Platform.OS === 'web' ? (
               React.createElement('iframe', {
-                key: current.videoId,
+                key: `room-music-${roomId}`,
                 ref: iframeRef,
                 title: current.title,
-                src: `https://www.youtube.com/embed/${current.videoId}?enablejsapi=1&playsinline=1&rel=0&controls=1&start=${startSeconds}&origin=${encodeURIComponent(window.location.origin)}`,
+                src: iframeSrc,
                 allow: 'accelerometer; autoplay; encrypted-media; picture-in-picture; fullscreen',
                 allowFullScreen: true,
                 style: { width: '100%', height: '100%', border: 0 },
@@ -345,15 +411,15 @@ export default function RoomMusicParty({
                     JSON.stringify({ event: 'listening', id: 'room-music' }),
                     'https://www.youtube.com',
                   );
-                  setTimeout(syncPlayer, 600);
+                  setTimeout(() => syncPlayer(true), 600);
                 },
               })
             ) : WebView ? (
               <WebView
-                key={current.videoId}
+                key={`room-music-${roomId}`}
                 ref={webViewRef as never}
                 style={{ flex: 1 }}
-                source={{ html: embedHtml(current.videoId, startSeconds), baseUrl: 'https://oakawol.online' }}
+                source={playerSource ?? { html: '<html><body style="margin:0;background:#000"></body></html>', baseUrl: 'https://oakawol.online' }}
                 javaScriptEnabled
                 domStorageEnabled
                 allowsInlineMediaPlayback
@@ -365,21 +431,27 @@ export default function RoomMusicParty({
                 onError={() => setPlayerError('Player load nahi hua. Internet check karo.')}
               />
             ) : null}
+            {posterVisible && current.thumbnailUrl ? (
+              <View pointerEvents="none" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: '#000' }}>
+                <Image source={{ uri: current.thumbnailUrl }} style={{ width: '100%', height: '100%', opacity: 0.82 }} resizeMode="cover" />
+                <View style={{ position: 'absolute', left: 12, bottom: 12, borderRadius: 999, backgroundColor: 'rgba(0,0,0,0.72)', paddingHorizontal: 12, paddingVertical: 7 }}>
+                  <Text style={{ color: '#FFF8E7', fontSize: 12, fontWeight: '900' }}>Gana load ho raha hai</Text>
+                </View>
+              </View>
+            ) : null}
           </View>
         ) : current?.thumbnailUrl ? (
           <Image
             source={{ uri: current.thumbnailUrl }}
-            style={expanded
-              ? { width: '100%', aspectRatio: 16 / 9, borderRadius: 12 }
-              : { width: 168, height: 94, borderRadius: 12 }}
+            style={{ width: '100%', aspectRatio: 16 / 9, borderRadius: 14 }}
             resizeMode="cover"
           />
         ) : (
-          <View style={{ width: expanded ? '100%' : 168, height: 94, borderRadius: 12, backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
+          <View style={{ width: '100%', aspectRatio: 16 / 9, borderRadius: 14, backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
             <Music size={30} color={colors.coral} />
           </View>
         )}
-        <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
+        <View style={{ minWidth: 0, gap: 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text numberOfLines={2} style={{ color: colors.text, fontWeight: '900', fontSize: 14 }}>
@@ -442,9 +514,17 @@ export default function RoomMusicParty({
           ) : null}
 
           {invite && isInviteHost ? (
-            <Text style={{ color: colors.muted, fontSize: 12 }}>
-              {`Accepted ${invite.accepted.length} · Declined ${invite.declined.length} · Waiting ${invite.waiting.length}`}
-            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              {[
+                `Accepted ${invite.accepted.length}`,
+                `Declined ${invite.declined.length}`,
+                `Waiting ${invite.waiting.length}`,
+              ].map(label => (
+                <View key={label} style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 999, backgroundColor: colors.cardInner, paddingHorizontal: 10, paddingVertical: 5 }}>
+                  <Text numberOfLines={1} style={{ color: colors.text, fontSize: 11, fontWeight: '800' }}>{label}</Text>
+                </View>
+              ))}
+            </View>
           ) : null}
 
           {current && joined && webViewMissing && Platform.OS !== 'web' ? (
@@ -463,7 +543,7 @@ export default function RoomMusicParty({
           ) : null}
 
           {current ? (
-            <View style={{ gap: 6 }}>
+            <View style={{ gap: 8, paddingTop: 2 }}>
               <Pressable
                 accessibilityLabel="Seek music"
                 disabled={!canControl || durationMs <= 0}
@@ -475,13 +555,13 @@ export default function RoomMusicParty({
                   });
                 }}
                 onLayout={event => setSeekWidth(event.nativeEvent.layout.width)}
-                style={{ height: 18, justifyContent: 'center' }}>
+                style={{ height: 24, justifyContent: 'center' }}>
                 <View style={{ height: 5, borderRadius: 3, backgroundColor: colors.cardInner }}>
                   <View style={{ height: 5, borderRadius: 3, backgroundColor: colors.green, width: `${Math.round(progress * 100)}%` }} />
                 </View>
               </Pressable>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text style={{ color: colors.muted, fontSize: 11 }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, rowGap: 6 }}>
+                <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 11, minWidth: 74 }}>
                   {formatMusicTime(positionMs)}{durationMs > 0 ? ` / ${formatMusicTime(durationMs)}` : ''}
                 </Text>
                 {canControl ? (
@@ -529,7 +609,7 @@ export default function RoomMusicParty({
                   <Text style={{ color: colors.muted, fontSize: 11 }}>Host control karega</Text>
                 )}
                 {joined ? (
-                  <Pressable accessibilityLabel="Sync music again" onPress={syncPlayer} style={{ paddingHorizontal: 8, paddingVertical: 5 }}>
+                  <Pressable accessibilityLabel="Sync music again" onPress={() => syncPlayer(true)} style={{ paddingHorizontal: 8, paddingVertical: 5 }}>
                     <Text style={{ color: colors.coral, fontWeight: '900', fontSize: 12 }}>Sync</Text>
                   </Pressable>
                 ) : null}

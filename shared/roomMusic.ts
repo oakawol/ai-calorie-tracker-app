@@ -99,6 +99,7 @@ export function musicDriftDecision(input: {
   if (!input.joined) return { kind: 'none' };
   const expected = expectedMusicPositionMs(input.state, input.deviceNow, input.clockOffsetMs);
   const playerState = input.playerState;
+  if (playerState === 3) return { kind: 'none' };
   const isPlaying = playerState === 1;
   const isPaused = playerState === 2 || playerState === 5 || playerState === -1;
   if (input.state.status !== 'playing') {
@@ -107,9 +108,21 @@ export function musicDriftDecision(input: {
   if (isPaused) return { kind: 'play', positionMs: expected };
   if (isPlaying && input.playerPositionMs !== null) {
     const drift = Math.abs(input.playerPositionMs - expected);
-    if (drift > 2500) return { kind: 'seek', positionMs: expected };
+    if (drift > MUSIC_SEEK_DRIFT_MS) return { kind: 'seek', positionMs: expected };
   }
   return { kind: 'none' };
+}
+
+export const MUSIC_SYNC_MIN_GAP_MS = 3500;
+export const MUSIC_CORRECTION_MIN_GAP_MS = 8000;
+export const MUSIC_SEEK_DRIFT_MS = 4000;
+
+export function shouldApplyMusicSync(lastSyncAt: number, now: number, force = false): boolean {
+  return force || lastSyncAt <= 0 || now - lastSyncAt >= MUSIC_SYNC_MIN_GAP_MS;
+}
+
+export function shouldApplyMusicCorrection(lastCorrectionAt: number, now: number): boolean {
+  return lastCorrectionAt <= 0 || now - lastCorrectionAt >= MUSIC_CORRECTION_MIN_GAP_MS;
 }
 
 export function formatMusicTime(ms: number): string {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   expectedMusicPositionMs, formatMusicTime, musicClockOffsetMs,
-  musicDriftDecision, parseYouTubeVideoId,
+  musicDriftDecision, parseYouTubeVideoId, shouldApplyMusicCorrection, shouldApplyMusicSync,
 } from '../shared/roomMusic';
 
 describe('room music client sync', () => {
@@ -23,12 +23,21 @@ describe('room music client sync', () => {
   it('drift correction ignores small drift and fixes big drift', () => {
     const state = { status: 'playing' as const, positionMs: 0, updatedAt: 100000, serverNow: 160000 };
     const base = { state, deviceNow: 160000, clockOffsetMs: 0, joined: true };
-    expect(musicDriftDecision({ ...base, playerPositionMs: 59000, playerState: 1 })).toEqual({ kind: 'none' });
+    expect(musicDriftDecision({ ...base, playerPositionMs: 56500, playerState: 1 })).toEqual({ kind: 'none' });
+    expect(musicDriftDecision({ ...base, playerPositionMs: 0, playerState: 3 })).toEqual({ kind: 'none' });
     expect(musicDriftDecision({ ...base, playerPositionMs: 40000, playerState: 1 })).toEqual({ kind: 'seek', positionMs: 60000 });
     expect(musicDriftDecision({ ...base, playerPositionMs: 0, playerState: 2 })).toEqual({ kind: 'play', positionMs: 60000 });
     expect(musicDriftDecision({ ...base, joined: false, playerPositionMs: 0, playerState: 2 })).toEqual({ kind: 'none' });
     const paused = { ...state, status: 'paused' as const, positionMs: 60000 };
     expect(musicDriftDecision({ ...base, state: paused, playerPositionMs: 60000, playerState: 1 })).toEqual({ kind: 'pause' });
+  });
+
+  it('throttles sync and correction commands', () => {
+    expect(shouldApplyMusicSync(1000, 2000)).toBe(false);
+    expect(shouldApplyMusicSync(1000, 4500)).toBe(true);
+    expect(shouldApplyMusicSync(1000, 2000, true)).toBe(true);
+    expect(shouldApplyMusicCorrection(1000, 5000)).toBe(false);
+    expect(shouldApplyMusicCorrection(1000, 9000)).toBe(true);
   });
 
   it('formats song time', () => {
