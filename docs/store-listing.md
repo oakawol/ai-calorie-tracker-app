@@ -7,7 +7,7 @@ Owner choices recorded 2026-12-15.
 - Primary: Health and Fitness
 - Secondary: Food and Drink
 - Age rating target: 13 plus
-- Android application category: health
+- Android has no health value for application category in AAPT. Health classification comes from Health Connect permissions and the Play health declaration.
 - iOS category type: public.app-category.healthcare-fitness
 
 The secondary category and age rating are set in App Store Connect and

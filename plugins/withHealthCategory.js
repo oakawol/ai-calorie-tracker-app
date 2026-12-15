@@ -1,12 +1,14 @@
 const { AndroidConfig, withAndroidManifest, withEntitlementsPlist, withGradleProperties, withInfoPlist } = require('@expo/config-plugins');
 
 // Classify the app as health and fitness on both systems.
-// Android: application appCategory health plus Health Connect queries.
+// Android: Health Connect queries. AAPT has no health appCategory value.
 // iOS: App Store category healthcare fitness plus HealthKit entitlement.
 function withHealthCategory(config) {
   config = withAndroidManifest(config, cfg => {
     const app = AndroidConfig.Manifest.getMainApplicationOrThrow(cfg.modResults);
-    app.$['android:appCategory'] = 'health';
+    // Android appCategory has no health value in AAPT. Health class comes
+    // from Health Connect permissions plus the Play health declaration.
+    delete app.$['android:appCategory'];
     const manifest = cfg.modResults.manifest;
     manifest.queries = manifest.queries || [];
     const hasHealthConnectQuery = manifest.queries.some(q =>
