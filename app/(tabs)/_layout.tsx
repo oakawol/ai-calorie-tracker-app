@@ -61,7 +61,7 @@ export default function TabLayout() {
         immersiveAnim.stopAnimation();
         Animated.timing(immersiveAnim, { toValue: next ? 1 : 0, duration, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }).start();
         if (reduced) void hapticTabSelect();
-        else (next ? [0, 850, 1750, 2600] : [0, 400, 1150, 2150]).forEach((delay, index) => {
+        else (next ? [0, 425, 875, 1300] : [0, 200, 575, 1075]).forEach((delay, index) => {
           timers.push(setTimeout(() => void hapticScrollEdge(next ? index : 3 - index), delay));
         });
       }).catch(() => {
