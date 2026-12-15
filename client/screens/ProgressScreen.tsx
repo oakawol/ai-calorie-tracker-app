@@ -2,12 +2,12 @@ import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, Modal, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Circle, Line, Path } from 'react-native-svg';
+import Svg, { Circle, Line, Path, Text as SvgText } from 'react-native-svg';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { preparePhotoBase64 } from '../../src/services/preparePhoto';
 import { Camera, Droplets, Flame, Footprints, ImagePlus, Sparkles } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
-import { smoothWeightTrend } from '../../shared/algorithms';
+import { buildWeightChart, WEIGHT_CHART } from '../../shared/weightChart';
 import { calculateWeeklySummary, sumMacros } from '../../shared/nutrition';
 import { localDate, shiftDate } from '../../shared/dates';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
@@ -43,20 +43,9 @@ export default function ProgressScreen() {
 
   const rangeStart = shiftDate(today, -range + 1);
   const data = n.weights.filter((item) => item.date >= rangeStart && item.date <= today).sort((a, b) => a.date.localeCompare(b.date));
-  const smoothed = smoothWeightTrend(n.weights).filter((item) => item.date >= rangeStart && item.date <= today);
-  const values = [...data.map((item) => item.weight), ...smoothed.map((item) => item.trend), n.profile.targetWeight];
-  const min = (values.length ? Math.min(...values) : 70) - 0.5;
-  const max = (values.length ? Math.max(...values) : 73) + 0.5;
-  const dayNumber = (date: string) => {
-    const [year, month, day] = date.split('-').map(Number);
-    return Date.UTC(year!, month! - 1, day!) / 86400000;
-  };
-  const xFor = (date: string) => 30 + ((dayNumber(date) - dayNumber(rangeStart)) / Math.max(1, range - 1)) * 680;
-  const yFor = (value: number) => 200 - ((value - min) / (max - min)) * 160;
-  const points = data.map((item) => ({ x: xFor(item.date), y: yFor(item.weight) }));
-  const trendPoints = smoothed.map((item) => ({ x: xFor(item.date), y: yFor(item.trend) }));
-  const rawLine = points.map((point, index) => `${index ? 'L' : 'M'}${point.x},${point.y}`).join(' ');
-  const line = trendPoints.map((point, index) => `${index ? 'L' : 'M'}${point.x},${point.y}`).join(' ');
+  const chart = buildWeightChart(data, n.profile.targetWeight);
+  const formatChartDate = (date: string) => new Date(date + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  const middleDate = data.length > 2 ? data[Math.floor((data.length - 1) / 2)]!.date : null;
   const week = calculateWeeklySummary(n.logs, n.goals);
   const latestWeight = [...n.weights].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
   const current = latestWeight?.weight ?? n.profile.weight;
@@ -64,7 +53,7 @@ export default function ProgressScreen() {
   const todayLogs = n.logs.filter((log) => log.date === today);
   const todayMacros = sumMacros(todayLogs);
   const avgProteinG = week.loggedDays ? weekLogs.reduce((acc, log) => acc + log.macros.protein, 0) / week.loggedDays : 0;
-  const weightDeltaKg = smoothed.length >= 2 ? smoothed.at(-1)!.trend - smoothed[0]!.trend : 0;
+  const weightDeltaKg = chart.change ?? 0;
   const todayWater = n.waterLogs.filter((log) => log.date === today).reduce((sum, log) => sum + log.amountMl, 0);
   const waterGoal = n.profile.waterGoalMl ?? n.goals.waterMl ?? 2500;
   const latestBody = [...n.bodyLogs].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
@@ -127,38 +116,65 @@ export default function ProgressScreen() {
 
       <Card>
         <View style={{ flexDirection: compact ? 'column' : 'row', alignItems: compact ? 'stretch' : 'center', gap: 12 }}>
-          <View style={{ gap: 6, flex: compact ? undefined : 1, minWidth: 0 }}>
-            <Text style={s.label}>Weight</Text>
-            <Text style={s.sub}>Latest {current.toFixed(1)} kg{latestWeight ? ` on ${latestWeight.date}` : ' from your profile'} · target {n.profile.targetWeight} kg shown as the green dashed line.</Text>
+          <View style={{ gap: 5, flex: compact ? undefined : 1, minWidth: 0 }}>
+            <Text style={s.label}>Weight trend</Text>
+            <Text style={s.sub}>{latestWeight ? `${current.toFixed(1)} kg on ${formatChartDate(latestWeight.date)}` : `${current.toFixed(1)} kg from your profile`} · target {n.profile.targetWeight} kg</Text>
           </View>
           <View style={{ flexDirection: 'row', gap: 6, alignSelf: compact ? 'flex-start' : 'auto' }}>
             {[7, 30, 90].map((days) => (
-              <Pressable key={days} accessibilityLabel={`${days} day trend`} onPress={() => { if (range !== days) void hapticStrongSelection(); setRange(days); }} style={[s.pill, range === days && { backgroundColor: C.coral }]}>
-                <Text style={[s.pillText, range === days && { color: C.onAccent }]}>{days}D</Text>
+              <Pressable key={days} accessibilityLabel={`${days} day weight trend`} accessibilityState={{ selected: range === days }} onPress={() => { if (range !== days) void hapticStrongSelection(); setRange(days); }} style={[s.pill, range === days && { backgroundColor: C.orange, borderColor: C.orange }]}>
+                <Text style={[s.pillText, range === days && { color: C.onAccent, fontWeight: '900' }]}>{days}D</Text>
               </Pressable>
             ))}
           </View>
         </View>
+
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {[
+            ['Latest', `${current.toFixed(1)} kg`, C.orange],
+            ['Change', chart.change === null ? 'First entry' : `${chart.change > 0 ? '+' : ''}${chart.change.toFixed(1)} kg`, C.blue],
+            ['To target', chart.remaining === null ? `${Math.abs(current - n.profile.targetWeight).toFixed(1)} kg` : `${chart.remaining.toFixed(1)} kg`, C.green],
+          ].map(([label, value, color]) => (
+            <View key={label} style={{ flexGrow: 1, flexBasis: '30%', minWidth: 92, gap: 2, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner }}>
+              <Text style={[s.sub, { fontSize: 11, lineHeight: 14, fontWeight: '800' }]}>{label}</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color, fontSize: 17, lineHeight: 21, fontWeight: '900', includeFontPadding: true }}>{value}</Text>
+            </View>
+          ))}
+        </View>
+
         {data.length ? (
-          <Svg viewBox="0 0 740 240" width="100%" height={compact ? 178 : 210}>
-            {[40, 90, 140, 190].map((y) => <Line key={y} x1={25} x2={720} y1={y} y2={y} stroke={C.line} strokeDasharray="4 5" />)}
-            <Line x1={25} x2={720} y1={yFor(n.profile.targetWeight)} y2={yFor(n.profile.targetWeight)} stroke={C.green} strokeWidth={2} strokeDasharray="7 6" />
-            {!!rawLine && <Path d={rawLine} stroke={C.muted} strokeWidth={1} fill="none" />}
-            {points.map((point, index) => <Circle key={index} cx={point.x} cy={point.y} r={2.5} fill={C.muted} />)}
-            {!!line && <Path d={line} stroke={C.coral} strokeWidth={3} fill="none" />}
-            {trendPoints.length > 0 && <Circle cx={trendPoints.at(-1)?.x} cy={trendPoints.at(-1)?.y} r={5} fill={C.coral} />}
-          </Svg>
+          <View accessible accessibilityLabel={`Weight chart. Latest ${current.toFixed(1)} kilograms. Target ${n.profile.targetWeight} kilograms.`}>
+            <Svg viewBox={`0 0 ${WEIGHT_CHART.width} ${WEIGHT_CHART.height}`} width="100%" height={compact ? 188 : 204}>
+              {chart.ticks.map((tick) => (
+                <React.Fragment key={tick.value}>
+                  <Line x1={WEIGHT_CHART.left} x2={WEIGHT_CHART.right} y1={tick.y} y2={tick.y} stroke={C.line} strokeWidth={1} strokeDasharray="3 5" />
+                  <SvgText x={WEIGHT_CHART.left - 7} y={tick.y + 4} fill={C.muted} fontSize={11} fontWeight="700" textAnchor="end">{tick.value.toFixed(1)}</SvgText>
+                </React.Fragment>
+              ))}
+              <SvgText x={WEIGHT_CHART.left - 7} y={13} fill={C.muted} fontSize={10} fontWeight="800" textAnchor="end">kg</SvgText>
+              <Line x1={WEIGHT_CHART.left} x2={WEIGHT_CHART.right} y1={chart.targetY} y2={chart.targetY} stroke={C.green} strokeWidth={2} strokeDasharray="7 6" />
+              <SvgText x={WEIGHT_CHART.right} y={Math.max(14, chart.targetY - 7)} fill={C.green} fontSize={11} fontWeight="900" textAnchor="end">Target {n.profile.targetWeight} kg</SvgText>
+              {!!chart.area && <Path d={chart.area} fill={C.orange} opacity={0.16} />}
+              {chart.points.length > 1 && <Path d={chart.line} stroke={C.orange} strokeWidth={3.5} strokeLinecap="round" strokeLinejoin="round" fill="none" />}
+              {chart.points.map((point, index) => {
+                const latestPoint = index === chart.points.length - 1;
+                return <Circle key={`${point.date}-${index}`} cx={point.x} cy={point.y} r={latestPoint ? 6 : 4} fill={C.orange} stroke={C.card} strokeWidth={2.5} />;
+              })}
+              <SvgText x={Math.min(WEIGHT_CHART.right, Math.max(WEIGHT_CHART.left + 24, chart.points.at(-1)!.x))} y={Math.max(15, chart.points.at(-1)!.y - 12)} fill={C.orange} fontSize={12} fontWeight="900" textAnchor="end">{current.toFixed(1)} kg</SvgText>
+            </Svg>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingLeft: 38, marginTop: -16 }}>
+              <Text style={[s.sub, { fontSize: 11, fontWeight: '700' }]}>{formatChartDate(data[0]!.date)}</Text>
+              {!!middleDate && <Text style={[s.sub, { fontSize: 11, fontWeight: '700' }]}>{formatChartDate(middleDate)}</Text>}
+              <Text style={[s.sub, { fontSize: 11, fontWeight: '700' }]}>{data.at(-1)!.date === today ? 'Today' : formatChartDate(data.at(-1)!.date)}</Text>
+            </View>
+            {data.length === 1 && <Text style={[s.sub, { textAlign: 'center', fontSize: 12 }]}>One entry so far. Add another weight to see your trend line.</Text>}
+          </View>
         ) : (
-          <View style={{ alignItems: 'center', gap: 6, paddingVertical: 26, paddingHorizontal: 18, borderRadius: 18, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner }}>
-            <Text style={{ color: C.text, fontSize: 15, lineHeight: 21, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>Your trend starts here</Text>
-            <Text style={[s.sub, { fontSize: 12, lineHeight: 18, textAlign: 'center' }]}>Log your first weight and the chart will grow with you.</Text>
+          <View style={{ alignItems: 'center', gap: 6, paddingVertical: 24, paddingHorizontal: 18, borderRadius: 18, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner }}>
+            <Text style={{ color: C.text, fontSize: 15, lineHeight: 21, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>No weight entries in this range</Text>
+            <Text style={[s.sub, { fontSize: 12, lineHeight: 18, textAlign: 'center' }]}>Add your weight and your clear orange trend will appear here.</Text>
           </View>
         )}
-        <View style={[s.row, { flexWrap: 'wrap', gap: 6 }]}>
-          <Text style={[s.sub, { fontSize: 11 }]}>{new Date(rangeStart + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</Text>
-          <Text style={[s.sub, { fontSize: 11 }]}>{min.toFixed(1)} to {max.toFixed(1)} kg · target {n.profile.targetWeight} kg</Text>
-          <Text style={[s.sub, { fontSize: 11 }]}>Today</Text>
-        </View>
         <Button title="Add weight" secondary onPress={() => setOpen(true)} />
       </Card>
 
