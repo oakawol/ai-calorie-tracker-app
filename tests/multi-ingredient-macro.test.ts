@@ -129,7 +129,7 @@ describe('multi ingredient macro validation', () => {
     const screen = readFileSync('client/screens/LogScreen.tsx', 'utf8');
     const voiceCard = readFileSync('client/VoiceMealCard.tsx', 'utf8');
     expect(component).toContain('Check ingredients');
-    expect(component).toContain("'1 Parse', '2 Breakdown', '3 Validate'");
+    expect(component).not.toContain("'1 Parse', '2 Breakdown', '3 Validate'");
     expect(component).toContain('Correct total · estimate');
     expect(component).toContain('✓ Totals and macro math checked');
     expect(component).toContain('Sugar {item.sugar_g === undefined');
