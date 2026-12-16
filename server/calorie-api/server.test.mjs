@@ -2566,9 +2566,9 @@ test('resumable video upload accepts parts and complete is idempotent', async t 
   try {
     execFileSync('ffmpeg', [
       '-y', '-v', 'error',
-      '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30:duration=4',
-      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
-      '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '12',
+      '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30:duration=8',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=8',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '8',
       '-c:a', 'aac', '-shortest', file,
     ], { timeout: 60000 });
   } catch {
@@ -2578,7 +2578,7 @@ test('resumable video upload accepts parts and complete is idempotent', async t 
   const bytes = fs.readFileSync(file);
   assert.ok(bytes.length > 8 * 1024 * 1024);
   const { base } = await startServer(t);
-  const headers = { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' };
+  const headers = { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json', 'X-Forwarded-Proto': 'http' };
   const roomResponse = await fetch(`${base}/rooms`, {
     method: 'POST', headers, body: JSON.stringify({ name: 'Upload room', displayName: 'Aviral' }),
   });
@@ -2590,7 +2590,7 @@ test('resumable video upload accepts parts and complete is idempotent', async t 
     body: JSON.stringify({
       clientMessageId: 'large-video-upload-one',
       totalBytes: bytes.length,
-      durationMs: 4000,
+      durationMs: 8000,
       mimeType: 'video/mp4',
       fileName: 'large.mp4',
       caption: 'Large video',
