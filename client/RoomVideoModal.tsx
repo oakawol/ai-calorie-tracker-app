@@ -1,26 +1,290 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Modal, Pressable, Text, useColorScheme, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Check, Download, X } from 'lucide-react-native';
-import { dmChatTheme } from '../shared/chatContrast';
 import {
-  roomVideoFullLabel,
-  roomVideoSizeLabel,
-  type RoomVideoSaveProgress,
-} from '../shared/roomVideoSave';
+  ActivityIndicator,
+  Linking,
+  Modal,
+  Pressable,
+  Text,
+  useColorScheme,
+  View,
+  type GestureResponderEvent,
+  type LayoutChangeEvent,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Check, Download, Pause, Play, X } from 'lucide-react-native';
+import type { RoomVideoSaveProgress } from '../shared/roomVideoSave';
+import { roomVideoSizeLabel } from '../shared/roomVideoSave';
+import {
+  formatRoomVideoTime,
+  nextRoomVideoSpeed,
+  roomVideoSeekTime,
+  type RoomVideoSpeed,
+} from '../shared/roomVideoPlayback';
 import { roomMediaCachedUriSync, roomVideoSource, type RoomMessage } from '../src/lib/roomChat';
 import { startRoomVideoSave, type RoomVideoSaveTask } from '../src/lib/roomVideoActions';
 import { hapticButtonPress, hapticStrongSelection } from '../src/utils/haptics';
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'permission' | 'error';
+type VideoModule = typeof import('expo-video');
+type VideoSource = { uri: string; headers: Record<string, string> };
 
-function VideoPlayer({ source, module }: {
-  source: { uri: string; headers: Record<string, string> };
-  module: typeof import('expo-video');
+function VideoPlayer({ source, module, durationFallbackSeconds, bottomInset }: {
+  source: VideoSource;
+  module: VideoModule;
+  durationFallbackSeconds: number;
+  bottomInset: number;
 }) {
   const { VideoView, useVideoPlayer } = module;
-  const player = useVideoPlayer(source, instance => { instance.play(); });
-  return <VideoView player={player} style={{ width: '100%', height: '100%' }} contentFit="contain" nativeControls />;
+  const player = useVideoPlayer(source, instance => {
+    instance.loop = false;
+    instance.preservesPitch = true;
+    instance.timeUpdateEventInterval = 0.1;
+    instance.bufferOptions = {
+      preferredForwardBufferDuration: 30,
+      waitsToMinimizeStalling: true,
+      minBufferForPlayback: 2.5,
+      prioritizeTimeOverSizeThreshold: true,
+    };
+    instance.play();
+  });
+  const [playing, setPlaying] = useState(true);
+  const [status, setStatus] = useState(player.status);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(durationFallbackSeconds);
+  const [bufferedPosition, setBufferedPosition] = useState(0);
+  const [speed, setSpeed] = useState<RoomVideoSpeed>(1);
+  const [speedFlash, setSpeedFlash] = useState<RoomVideoSpeed | null>(null);
+  const [centerIcon, setCenterIcon] = useState<'play' | 'pause' | null>(null);
+  const [scrubbing, setScrubbing] = useState(false);
+  const [scrubTime, setScrubTime] = useState(0);
+  const playingRef = useRef(true);
+  const speedRef = useRef<RoomVideoSpeed>(1);
+  const scrubbingRef = useRef(false);
+  const trackWidthRef = useRef(1);
+  const lastSeekAtRef = useRef(0);
+  const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showFlash = useCallback((nextSpeed: RoomVideoSpeed | null, icon: 'play' | 'pause' | null) => {
+    if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+    setSpeedFlash(nextSpeed);
+    setCenterIcon(icon);
+    flashTimerRef.current = setTimeout(() => {
+      setSpeedFlash(null);
+      setCenterIcon(null);
+    }, 650);
+  }, []);
+
+  useEffect(() => () => {
+    if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    const subscriptions = [
+      player.addListener('playingChange', ({ isPlaying }) => {
+        playingRef.current = isPlaying;
+        setPlaying(isPlaying);
+      }),
+      player.addListener('statusChange', ({ status: nextStatus }) => {
+        setStatus(nextStatus);
+        if (player.duration > 0) setDuration(player.duration);
+      }),
+      player.addListener('timeUpdate', ({ currentTime: nextTime, bufferedPosition: nextBuffered }) => {
+        if (!scrubbingRef.current) setCurrentTime(nextTime);
+        setBufferedPosition(nextBuffered);
+        if (player.duration > 0) setDuration(player.duration);
+      }),
+      player.addListener('playToEnd', () => {
+        playingRef.current = false;
+        setPlaying(false);
+        setCurrentTime(player.duration > 0 ? player.duration : durationFallbackSeconds);
+      }),
+    ];
+    return () => subscriptions.forEach(subscription => subscription.remove());
+  }, [durationFallbackSeconds, player]);
+
+  const togglePlayback = useCallback(() => {
+    void hapticStrongSelection();
+    if (playingRef.current) {
+      player.pause();
+      showFlash(null, 'pause');
+      return;
+    }
+    const safeDuration = player.duration > 0 ? player.duration : duration;
+    if (safeDuration > 0 && player.currentTime >= safeDuration - 0.08) {
+      player.currentTime = 0;
+      setCurrentTime(0);
+    }
+    player.playbackRate = speedRef.current;
+    player.play();
+    showFlash(null, 'play');
+  }, [duration, player, showFlash]);
+
+  const cycleSpeed = useCallback(() => {
+    void hapticStrongSelection();
+    const nextSpeed = nextRoomVideoSpeed(speedRef.current);
+    speedRef.current = nextSpeed;
+    setSpeed(nextSpeed);
+    if (playingRef.current) player.playbackRate = nextSpeed;
+    showFlash(nextSpeed, null);
+  }, [player, showFlash]);
+
+  const updateScrub = useCallback((event: GestureResponderEvent, commit: boolean) => {
+    const safeDuration = player.duration > 0 ? player.duration : duration;
+    if (safeDuration <= 0) return;
+    const fraction = event.nativeEvent.locationX / Math.max(1, trackWidthRef.current);
+    const nextTime = roomVideoSeekTime(fraction, safeDuration);
+    setScrubTime(nextTime);
+    setCurrentTime(nextTime);
+    const now = Date.now();
+    if (commit || now - lastSeekAtRef.current >= 90) {
+      lastSeekAtRef.current = now;
+      player.currentTime = nextTime;
+    }
+  }, [duration, player]);
+
+  const beginScrub = useCallback((event: GestureResponderEvent) => {
+    void hapticStrongSelection();
+    scrubbingRef.current = true;
+    setScrubbing(true);
+    updateScrub(event, true);
+  }, [updateScrub]);
+
+  const finishScrub = useCallback((event: GestureResponderEvent) => {
+    updateScrub(event, true);
+    scrubbingRef.current = false;
+    setScrubbing(false);
+    void hapticStrongSelection();
+  }, [updateScrub]);
+
+  const retryPlayback = useCallback(() => {
+    void hapticStrongSelection();
+    setStatus('loading');
+    void player.replaceAsync(source).then(() => {
+      player.playbackRate = speedRef.current;
+      player.play();
+    }).catch(() => setStatus('error'));
+  }, [player, source]);
+
+  const shownTime = scrubbing ? scrubTime : currentTime;
+  const progressFraction = duration > 0 ? Math.min(1, Math.max(0, shownTime / duration)) : 0;
+  const bufferedFraction = duration > 0 ? Math.min(1, Math.max(0, bufferedPosition / duration)) : 0;
+  const buffering = status === 'loading'
+    || (playing && duration > 0 && shownTime < duration - 0.5 && bufferedPosition >= 0 && bufferedPosition < shownTime + 0.2);
+
+  return (
+    <View style={{ flex: 1, backgroundColor: '#000000' }}>
+      <VideoView
+        player={player}
+        style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}
+        contentFit="cover"
+        nativeControls={false}
+        requiresLinearPlayback={false}
+      />
+      <Pressable
+        accessibilityLabel={playing ? 'Pause video' : 'Play video'}
+        onPress={togglePlayback}
+        style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}
+      />
+
+      {(speedFlash || centerIcon) && (
+        <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }}>
+          <View style={{ minWidth: 76, height: 76, borderRadius: 38, paddingHorizontal: 18, backgroundColor: 'rgba(0,0,0,0.62)', alignItems: 'center', justifyContent: 'center' }}>
+            {speedFlash ? (
+              <Text style={{ color: '#FFFFFF', fontSize: 28, lineHeight: 34, fontWeight: '900', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{speedFlash}x</Text>
+            ) : centerIcon === 'pause' ? (
+              <Pause size={34} color="#FFFFFF" fill="#FFFFFF" />
+            ) : (
+              <Play size={34} color="#FFFFFF" fill="#FFFFFF" />
+            )}
+          </View>
+        </View>
+      )}
+
+      {buffering && status !== 'error' && (
+        <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }}>
+          <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: 'rgba(0,0,0,0.58)', alignItems: 'center', justifyContent: 'center' }}>
+            <ActivityIndicator color="#FFFFFF" size="large" />
+          </View>
+        </View>
+      )}
+
+      {status === 'error' && (
+        <View style={{ position: 'absolute', left: 24, right: 24, top: '42%', borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.78)', padding: 20, alignItems: 'center', gap: 14 }}>
+          <Text style={{ color: '#FFFFFF', fontSize: 18, lineHeight: 24, fontWeight: '800', textAlign: 'center', includeFontPadding: true }}>Video could not be opened</Text>
+          <Pressable
+            accessibilityLabel="Try playing video again"
+            onPress={retryPlayback}
+            style={{ minHeight: 48, borderRadius: 16, backgroundColor: '#FFA637', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 }}
+          >
+            <Text style={{ color: '#2D1E05', fontSize: 17, lineHeight: 22, fontWeight: '900', includeFontPadding: true }}>Try again</Text>
+          </Pressable>
+        </View>
+      )}
+
+      <View style={{ position: 'absolute', left: 14, right: 14, bottom: bottomInset + 12, borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.46)', paddingHorizontal: 12, paddingTop: 8, paddingBottom: 10, gap: 2 }}>
+        <View style={{ alignItems: 'flex-end' }}>
+          <Pressable
+            accessibilityLabel={`Video speed ${speed}x`}
+            accessibilityHint="Tap to change video speed"
+            onPress={cycleSpeed}
+            style={({ pressed }) => ({
+              minWidth: 56,
+              height: 36,
+              borderRadius: 18,
+              backgroundColor: '#FFA637',
+              alignItems: 'center',
+              justifyContent: 'center',
+              paddingHorizontal: 14,
+              opacity: pressed ? 0.82 : 1,
+            })}
+          >
+            <Text style={{ color: '#2D1E05', fontSize: 17, lineHeight: 22, fontWeight: '900', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{speed}x</Text>
+          </Pressable>
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <Pressable
+            accessibilityLabel={playing ? 'Pause video' : 'Play video'}
+            onPress={togglePlayback}
+            style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(0,0,0,0.72)', alignItems: 'center', justifyContent: 'center' }}
+          >
+            {playing ? <Pause size={20} color="#FFFFFF" fill="#FFFFFF" /> : <Play size={20} color="#FFFFFF" fill="#FFFFFF" />}
+          </Pressable>
+          <Text style={{ minWidth: 38, color: '#FFFFFF', fontSize: 13, lineHeight: 18, fontWeight: '700', fontVariant: ['tabular-nums'], includeFontPadding: true }}>
+            {formatRoomVideoTime(shownTime)}
+          </Text>
+          <View
+            accessibilityLabel="Video seek bar"
+            onLayout={(event: LayoutChangeEvent) => { trackWidthRef.current = event.nativeEvent.layout.width; }}
+            onTouchStart={beginScrub}
+            onTouchMove={event => updateScrub(event, false)}
+            onTouchEnd={finishScrub}
+            onTouchCancel={finishScrub}
+            style={{ flex: 1, height: 38, justifyContent: 'center' }}
+          >
+            <View pointerEvents="none" style={{ height: 5, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.38)', overflow: 'hidden' }}>
+              <View style={{ width: `${bufferedFraction * 100}%`, height: '100%', backgroundColor: 'rgba(255,255,255,0.62)' }} />
+              <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${progressFraction * 100}%`, backgroundColor: '#FFA637' }} />
+            </View>
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: `${progressFraction * 100}%`,
+                width: scrubbing ? 18 : 14,
+                height: scrubbing ? 18 : 14,
+                borderRadius: 9,
+                backgroundColor: '#FFFFFF',
+                transform: [{ translateX: scrubbing ? -9 : -7 }],
+              }}
+            />
+          </View>
+          <Text style={{ minWidth: 38, color: '#FFFFFF', fontSize: 13, lineHeight: 18, fontWeight: '700', textAlign: 'right', fontVariant: ['tabular-nums'], includeFontPadding: true }}>
+            {formatRoomVideoTime(duration)}
+          </Text>
+        </View>
+      </View>
+    </View>
+  );
 }
 
 export default function RoomVideoModal({ roomId, message, autoSave = false, onClose, onSaved }: {
@@ -32,10 +296,9 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
 }) {
   const scheme = useColorScheme();
   const dark = scheme !== 'light';
-  const dm = dmChatTheme(scheme);
   const insets = useSafeAreaInsets();
-  const [source, setSource] = useState<{ uri: string; headers: Record<string, string> } | null>(null);
-  const [videoModule, setVideoModule] = useState<typeof import('expo-video') | null>(null);
+  const [source, setSource] = useState<VideoSource | null>(null);
+  const [videoModule, setVideoModule] = useState<VideoModule | null>(null);
   const [loadError, setLoadError] = useState('');
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [saveError, setSaveError] = useState('');
@@ -120,6 +383,12 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
     void startSave();
   }, [autoSave, message, startSave]);
 
+  useEffect(() => {
+    if (saveState !== 'saved') return;
+    const timer = setTimeout(() => setSaveState('idle'), 2600);
+    return () => clearTimeout(timer);
+  }, [saveState]);
+
   const close = useCallback(() => {
     void hapticButtonPress();
     void saveTaskRef.current?.cancel();
@@ -133,126 +402,115 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
   }, []);
 
   const percent = Math.round(progress.fraction * 100);
-  const cardBackground = dark ? '#1C1C28' : '#F6F7FA';
-  const cardLine = dark ? '#3E4252' : '#E2E5EE';
+  const overlayBottom = insets.bottom + 116;
 
   return (
     <Modal visible={!!message} animationType="fade" onRequestClose={close} presentationStyle="fullScreen">
-      <View style={{ flex: 1, backgroundColor: dark ? '#000000' : '#FFFFFF', paddingTop: insets.top + 10, paddingBottom: insets.bottom + 14, paddingHorizontal: 16 }}>
-        <View style={{ flex: 1, borderRadius: 28, overflow: 'hidden', backgroundColor: '#05060A' }}>
-          {message && source && videoModule ? (
-            <VideoPlayer source={source} module={videoModule} />
-          ) : (
-            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 28 }}>
-              {!loadError && <ActivityIndicator color="#FFFFFF" />}
-              <Text style={{ color: '#FFFFFF', fontSize: 15, lineHeight: 21, fontWeight: '700', textAlign: 'center', includeFontPadding: true }}>
-                {loadError || 'Loading video'}
-              </Text>
-            </View>
-          )}
-          <Pressable
-            accessibilityLabel="Close full screen video"
-            onPress={close}
-            style={{ position: 'absolute', left: 16, top: 16, width: 46, height: 46, borderRadius: 23, backgroundColor: 'rgba(0,0,0,0.82)', alignItems: 'center', justifyContent: 'center' }}
-          >
-            <X size={24} color="#FFFFFF" strokeWidth={2.5} />
-          </Pressable>
-          <Pressable
-            accessibilityLabel="Save video to Gallery"
-            disabled={!message || saveState === 'saving' || saveState === 'saved'}
-            onPress={() => void startSave()}
-            style={{ position: 'absolute', right: 16, top: 16, width: 46, height: 46, borderRadius: 23, backgroundColor: '#FFA637', alignItems: 'center', justifyContent: 'center', opacity: saveState === 'saving' ? 0.65 : 1 }}
-          >
-            <Download size={23} color="#2D1E05" strokeWidth={2.6} />
-          </Pressable>
-        </View>
-
-        {!!message && saveState === 'idle' && (
-          <View style={{ paddingTop: 14, gap: 12 }}>
-            <View style={{ borderRadius: 24, borderWidth: 1, borderColor: cardLine, backgroundColor: cardBackground, paddingHorizontal: 20, paddingVertical: 16, gap: 4 }}>
-              <Text style={{ color: dm.text, fontSize: 19, lineHeight: 24, fontWeight: '900', includeFontPadding: true }}>Original stored video</Text>
-              <Text style={{ color: dm.muted, fontSize: 15, lineHeight: 20, fontWeight: '600', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{roomVideoFullLabel(message)}</Text>
-            </View>
-            <Pressable
-              accessibilityLabel="Save to Gallery"
-              onPress={() => void startSave()}
-              style={{ minHeight: 60, borderRadius: 24, backgroundColor: '#FFA637', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 18 }}
-            >
-              <Download size={23} color="#2D1E05" strokeWidth={2.6} />
-              <Text style={{ color: '#2D1E05', fontSize: 19, lineHeight: 24, fontWeight: '900', includeFontPadding: true }}>Save to Gallery</Text>
-            </Pressable>
+      <View style={{ flex: 1, backgroundColor: dark ? '#000000' : '#FFFFFF' }}>
+        {message && source && videoModule ? (
+          <VideoPlayer
+            source={source}
+            module={videoModule}
+            durationFallbackSeconds={Math.max(0, (message.durationMs || 0) / 1000)}
+            bottomInset={insets.bottom}
+          />
+        ) : (
+          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 28 }}>
+            {!loadError && <ActivityIndicator color={dark ? '#FFFFFF' : '#111111'} />}
+            <Text style={{ color: dark ? '#FFFFFF' : '#111111', fontSize: 15, lineHeight: 21, fontWeight: '700', textAlign: 'center', includeFontPadding: true }}>
+              {loadError || 'Loading video'}
+            </Text>
           </View>
         )}
 
+        <Pressable
+          accessibilityLabel="Close full screen video"
+          onPress={close}
+          style={{ position: 'absolute', left: 16, top: insets.top + 12, width: 46, height: 46, borderRadius: 23, backgroundColor: 'rgba(0,0,0,0.72)', alignItems: 'center', justifyContent: 'center' }}
+        >
+          <X size={24} color="#FFFFFF" strokeWidth={2.5} />
+        </Pressable>
+        <Pressable
+          accessibilityLabel="Save video to Gallery"
+          disabled={!message || saveState === 'saving'}
+          onPress={() => void startSave()}
+          style={{ position: 'absolute', right: 16, top: insets.top + 12, width: 46, height: 46, borderRadius: 23, backgroundColor: '#FFA637', alignItems: 'center', justifyContent: 'center', opacity: saveState === 'saving' ? 0.65 : 1 }}
+        >
+          <Download size={23} color="#2D1E05" strokeWidth={2.6} />
+        </Pressable>
+
         {!!message && saveState === 'saving' && (
-          <View style={{ marginTop: 14, borderRadius: 26, borderWidth: 1, borderColor: cardLine, backgroundColor: cardBackground, padding: 20, gap: 12 }}>
+          <View style={{ position: 'absolute', left: 16, right: 16, bottom: overlayBottom, borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.82)', padding: 16, gap: 10 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
-              <Text style={{ color: dm.text, fontSize: 21, lineHeight: 26, fontWeight: '900', includeFontPadding: true }}>Saving video…</Text>
-              <Text style={{ color: '#FFA637', fontSize: 21, lineHeight: 26, fontWeight: '900', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{percent}%</Text>
+              <Text style={{ color: '#FFFFFF', fontSize: 18, lineHeight: 23, fontWeight: '900', includeFontPadding: true }}>Saving video</Text>
+              <Text style={{ color: '#FFA637', fontSize: 18, lineHeight: 23, fontWeight: '900', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{percent}%</Text>
             </View>
-            <View style={{ height: 10, borderRadius: 999, overflow: 'hidden', backgroundColor: cardLine }}>
+            <View style={{ height: 8, borderRadius: 999, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.28)' }}>
               <View style={{ width: `${percent}%`, height: '100%', borderRadius: 999, backgroundColor: '#FFA637' }} />
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
-              <Text style={{ flex: 1, color: dm.muted, fontSize: 14, lineHeight: 19, fontWeight: '600', fontVariant: ['tabular-nums'], includeFontPadding: true }}>
+              <Text style={{ flex: 1, color: '#E8EAF2', fontSize: 13, lineHeight: 18, fontWeight: '600', fontVariant: ['tabular-nums'], includeFontPadding: true }}>
                 {roomVideoSizeLabel(progress.writtenBytes)} of {roomVideoSizeLabel(progress.totalBytes || message.bytes)}
               </Text>
               <Pressable
                 accessibilityLabel="Cancel saving video"
                 onPress={cancelSave}
-                style={{ minHeight: 46, borderRadius: 18, backgroundColor: '#FF505A', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 22 }}
+                style={{ minHeight: 40, borderRadius: 999, backgroundColor: '#FF505A', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 }}
               >
-                <Text style={{ color: '#FFFFFF', fontSize: 17, lineHeight: 22, fontWeight: '900', includeFontPadding: true }}>Cancel</Text>
+                <Text style={{ color: '#FFFFFF', fontSize: 15, lineHeight: 20, fontWeight: '900', includeFontPadding: true }}>Cancel</Text>
               </Pressable>
             </View>
           </View>
         )}
 
         {saveState === 'saved' && (
-          <View style={{ paddingTop: 14, gap: 12 }}>
-            <View style={{ borderRadius: 26, backgroundColor: '#23B469', paddingHorizontal: 20, paddingVertical: 18, alignItems: 'center', gap: 3 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Check size={23} color="#FFFFFF" strokeWidth={3} />
-                <Text style={{ color: '#FFFFFF', fontSize: 21, lineHeight: 26, fontWeight: '900', includeFontPadding: true }}>Saved to Gallery</Text>
-              </View>
-              <Text style={{ color: '#E1FFF0', fontSize: 14, lineHeight: 19, fontWeight: '600', includeFontPadding: true }}>Original quality saved</Text>
-            </View>
-            <Pressable
-              accessibilityLabel="Done"
-              onPress={close}
-              style={{ minHeight: 52, borderRadius: 20, borderWidth: 1, borderColor: cardLine, backgroundColor: cardBackground, alignItems: 'center', justifyContent: 'center' }}
-            >
-              <Text style={{ color: dm.text, fontSize: 18, lineHeight: 23, fontWeight: '900', includeFontPadding: true }}>Done</Text>
-            </Pressable>
+          <View pointerEvents="none" style={{ position: 'absolute', left: 24, right: 24, bottom: overlayBottom, borderRadius: 999, backgroundColor: '#23B469', paddingHorizontal: 18, paddingVertical: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+            <Check size={21} color="#FFFFFF" strokeWidth={3} />
+            <Text style={{ color: '#FFFFFF', fontSize: 17, lineHeight: 22, fontWeight: '900', includeFontPadding: true }}>Saved to Gallery</Text>
           </View>
         )}
 
         {saveState === 'permission' && (
-          <View style={{ marginTop: 14, borderRadius: 26, borderWidth: 1, borderColor: cardLine, backgroundColor: cardBackground, padding: 20, alignItems: 'center', gap: 12 }}>
-            <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: '#FF505A', alignItems: 'center', justifyContent: 'center' }}>
-              <Text style={{ color: '#FFFFFF', fontSize: 34, lineHeight: 40, fontWeight: '900', includeFontPadding: true }}>!</Text>
+          <View style={{ position: 'absolute', left: 16, right: 16, bottom: overlayBottom, borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.86)', padding: 18, alignItems: 'center', gap: 12 }}>
+            <Text style={{ color: '#FFFFFF', fontSize: 19, lineHeight: 24, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>Gallery permission is off</Text>
+            <View style={{ alignSelf: 'stretch', flexDirection: 'row', gap: 10 }}>
+              <Pressable
+                accessibilityLabel="Dismiss gallery permission message"
+                onPress={() => { void hapticStrongSelection(); setSaveState('idle'); }}
+                style={{ flex: 1, minHeight: 48, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 }}
+              >
+                <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '800', includeFontPadding: true }}>Not now</Text>
+              </Pressable>
+              <Pressable
+                accessibilityLabel="Open Settings"
+                onPress={() => { void hapticStrongSelection(); void Linking.openSettings(); }}
+                style={{ flex: 1, minHeight: 48, borderRadius: 16, backgroundColor: '#FFA637', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 }}
+              >
+                <Text style={{ color: '#2D1E05', fontSize: 16, lineHeight: 21, fontWeight: '900', includeFontPadding: true }}>Open Settings</Text>
+              </Pressable>
             </View>
-            <Text style={{ color: dm.text, fontSize: 20, lineHeight: 25, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>Gallery permission is off</Text>
-            <Pressable
-              accessibilityLabel="Open Settings"
-              onPress={() => { void hapticStrongSelection(); void Linking.openSettings(); }}
-              style={{ alignSelf: 'stretch', minHeight: 52, borderRadius: 18, backgroundColor: '#FFA637', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 }}
-            >
-              <Text style={{ color: '#2D1E05', fontSize: 18, lineHeight: 23, fontWeight: '900', includeFontPadding: true }}>Open Settings</Text>
-            </Pressable>
           </View>
         )}
 
         {saveState === 'error' && (
-          <View style={{ marginTop: 14, borderRadius: 26, borderWidth: 1, borderColor: cardLine, backgroundColor: cardBackground, padding: 20, gap: 12 }}>
-            <Text style={{ color: dm.text, fontSize: 18, lineHeight: 24, fontWeight: '800', textAlign: 'center', includeFontPadding: true }}>{saveError}</Text>
-            <Pressable
-              accessibilityLabel="Try saving video again"
-              onPress={() => void startSave()}
-              style={{ minHeight: 52, borderRadius: 18, backgroundColor: '#FFA637', alignItems: 'center', justifyContent: 'center' }}
-            >
-              <Text style={{ color: '#2D1E05', fontSize: 18, lineHeight: 23, fontWeight: '900', includeFontPadding: true }}>Try again</Text>
-            </Pressable>
+          <View style={{ position: 'absolute', left: 16, right: 16, bottom: overlayBottom, borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.86)', padding: 18, gap: 12 }}>
+            <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 22, fontWeight: '800', textAlign: 'center', includeFontPadding: true }}>{saveError}</Text>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <Pressable
+                accessibilityLabel="Dismiss video save error"
+                onPress={() => { void hapticStrongSelection(); setSaveState('idle'); }}
+                style={{ flex: 1, minHeight: 48, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' }}
+              >
+                <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '800', includeFontPadding: true }}>Not now</Text>
+              </Pressable>
+              <Pressable
+                accessibilityLabel="Try saving video again"
+                onPress={() => void startSave()}
+                style={{ flex: 1, minHeight: 48, borderRadius: 16, backgroundColor: '#FFA637', alignItems: 'center', justifyContent: 'center' }}
+              >
+                <Text style={{ color: '#2D1E05', fontSize: 16, lineHeight: 21, fontWeight: '900', includeFontPadding: true }}>Try again</Text>
+              </Pressable>
+            </View>
           </View>
         )}
       </View>

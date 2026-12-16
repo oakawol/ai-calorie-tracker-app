@@ -5,6 +5,11 @@ import {
   roomVideoFullLabel,
   roomVideoSaveProgress,
 } from '../shared/roomVideoSave';
+import {
+  formatRoomVideoTime,
+  nextRoomVideoSpeed,
+  roomVideoSeekTime,
+} from '../shared/roomVideoPlayback';
 
 const overlay = readFileSync('client/MessageActionOverlay.tsx', 'utf8');
 const roomChat = readFileSync('client/screens/RoomChatScreen.tsx', 'utf8');
@@ -29,19 +34,39 @@ describe('chat video save', () => {
     expect(roomChat).toContain("message.kind === 'video') void hapticStrongSelection()");
   });
 
-  it('opens full screen with download progress cancel permission and saved states', () => {
+  it('opens edge to edge full screen with one speed button and saving overlay states', () => {
     expect(roomChat).toContain('onOpen={openFullVideo}');
     expect(roomProfile).toContain('<RoomVideoModal');
-    expect(modal).toContain('Original stored video');
-    expect(modal).toContain('Save to Gallery');
-    expect(modal).toContain('Saving video…');
+    expect(modal).not.toContain('Original stored video');
+    expect(modal).not.toContain('>Save to Gallery</Text>');
+    expect(modal).toContain('contentFit="cover"');
+    expect(modal).toContain('nativeControls={false}');
+    expect(modal).toContain('accessibilityLabel={`Video speed ${speed}x`}');
+    expect(modal).toContain('nextRoomVideoSpeed(speedRef.current)');
+    expect(modal).toContain('player.playbackRate = nextSpeed');
+    expect(modal).toContain('preservesPitch = true');
+    expect(modal).toContain('timeUpdateEventInterval = 0.1');
+    expect(modal).toContain('accessibilityLabel="Video seek bar"');
+    expect(modal).toContain('onTouchMove');
+    expect(modal).toContain('Saving video');
     expect(modal).toContain('Cancel saving video');
     expect(modal).toContain('Saved to Gallery');
-    expect(modal).toContain('Original quality saved');
     expect(modal).toContain('Gallery permission is off');
     expect(modal).toContain('Open Settings');
     expect(modal).toContain("dark ? '#000000' : '#FFFFFF'");
     expect(modal).toContain('hapticStrongSelection');
+  });
+
+  it('cycles one speed button through 1x 2x 3x and formats seek time', () => {
+    expect(nextRoomVideoSpeed(1)).toBe(2);
+    expect(nextRoomVideoSpeed(2)).toBe(3);
+    expect(nextRoomVideoSpeed(3)).toBe(1);
+    expect(formatRoomVideoTime(5)).toBe('0:05');
+    expect(formatRoomVideoTime(65)).toBe('1:05');
+    expect(formatRoomVideoTime(3661)).toBe('1:01:01');
+    expect(roomVideoSeekTime(0.5, 42)).toBe(21);
+    expect(roomVideoSeekTime(2, 42)).toBe(42);
+    expect(roomVideoSeekTime(-1, 42)).toBe(0);
   });
 
   it('downloads the stored original with real progress and cancellation', () => {
