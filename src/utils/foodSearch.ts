@@ -100,6 +100,7 @@ export function indianFoodToFood(food: IndianFood): Food {
     servingGrams: food.serving_grams,
     macros: { calories: food.calories, protein: food.protein_g, carbs: food.carbs_g, fat: food.fat_g },
     fiber: food.fiber_g,
+    ...(food.micronutrients ? { micronutrients: { ...food.micronutrients } } : {}),
     ...(food.micronutrients ? {
       sugar: food.micronutrients.sugar_g,
       sodiumMg: food.micronutrients.sodium_mg,

@@ -33,13 +33,13 @@ export default function MicronutrientsCard({ entries, defaultExpanded = false }:
     <Pressable accessibilityRole="button" accessibilityLabel="Toggle full vitamins and minerals list" accessibilityState={{ expanded }} onPress={toggle} style={s.row}>
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <Text style={s.label}>Vitamins and Minerals</Text>
-        <Text style={s.sub}>{summary.matched ? 'Estimated from ' + summary.matched + ' matched foods in your diary.' : 'Log a matched whole food to see vitamin and mineral estimates.'}</Text>
+        <Text style={s.sub}>{summary.matched ? 'Estimated from ' + summary.matched + ' of ' + summary.totalEntries + ' foods. Coverage ' + summary.coveragePct + ' percent.' : 'Add ingredient quantities or a matched food to estimate vitamins and minerals.'}</Text>
       </View>
       {expanded ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
     </Pressable>
     {([['Vitamins', summary.vitaminsPct, C.lavender], ['Minerals', summary.mineralsPct, C.periwinkle]] as const).map(([label, pct, color]) => <View key={label} style={{ gap: 6 }}>
-      <View style={s.row}><Text style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{label}</Text><Text style={{ color, fontSize: 16, fontWeight: '900' }}>{pct}%</Text></View>
-      <Progress value={pct / 100} color={color} />
+      <View style={s.row}><Text style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{label}</Text><Text style={{ color, fontSize: 16, fontWeight: '900' }}>{pct === null ? 'Unknown' : pct + '%'}</Text></View>
+      <Progress value={(pct ?? 0) / 100} color={color} />
     </View>)}
     <Text style={[s.sub, { fontSize: 12 }]}>Lowest right now. Tap a chip for the full list.</Text>
     <LowChips low={summary.low} onPress={toggle} />
@@ -54,12 +54,12 @@ export default function MicronutrientsCard({ entries, defaultExpanded = false }:
         {summary.rows.filter(row => row.group === group).map(row => <View key={row.key} style={{ gap: 5 }}>
           <View style={s.row}>
             <Text style={[s.sub, { fontSize: 12 }]}>{row.label}</Text>
-            <Text style={[s.sub, { fontSize: 12, color: C.text, fontWeight: '700' }]}>{row.value} / {row.rda} {row.unit} ({row.pct}%)</Text>
+            <Text style={[s.sub, { fontSize: 12, color: C.text, fontWeight: '700' }]}>{row.known ? row.value + ' / ' + row.rda + ' ' + row.unit + ' (' + row.pct + '%)' + (row.coveragePct < 100 ? ' · ' + row.coveragePct + '% known' : '') : 'Unknown'}</Text>
           </View>
           <Progress value={row.value / row.rda} color={row.pct >= 70 ? C.green : row.pct >= 35 ? C.yellow : C.coral} />
         </View>)}
       </View>)}
-      <Text style={[s.sub, { fontSize: 11 }]}>Daily values are general guidance. Unmatched foods cannot add to these estimates yet.</Text>
+      <Text style={[s.sub, { fontSize: 11 }]}>Daily values are general guidance. Unknown nutrients stay blank and are never counted as zero.</Text>
     </View>}
   </Card>;
 }

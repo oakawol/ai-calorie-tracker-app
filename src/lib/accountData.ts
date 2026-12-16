@@ -71,6 +71,7 @@ export function foodSnapshot(food: Food): Food {
     sugar: food.sugar,
     sodiumMg: food.sodiumMg,
     saturatedFat: food.saturatedFat,
+    micronutrients: food.micronutrients ? { ...food.micronutrients } : undefined,
     sourceName: food.sourceName,
     sourceUrl: food.sourceUrl,
     completeness: food.completeness,

@@ -13,6 +13,7 @@ export interface Food {
   category?: string; barcode?: string; quantity?: string; servingGrams?: number;
   nutritionPer100g?: Macros & { fiber?: number; sugar?: number; sodiumMg?: number; saturatedFat?: number };
   fiber?: number; sugar?: number; sodiumMg?: number; saturatedFat?: number;
+  micronutrients?: Partial<Micronutrients>;
   sourceName?: string; sourceUrl?: string; completeness?: number; missingNutrients?: string[];
   nutritionWarnings?: string[]; transcript?: string; needsPackWeight?: boolean;
   scanSourceBadges?: ScanSourceBadge[];
@@ -53,7 +54,7 @@ export interface Micronutrients {
 export interface IndianFood {
   id: string; name: string; local_names: string[]; category: string; serving_label: string;
   serving_grams: number; calories: number; protein_g: number; carbs_g: number; fat_g: number; fiber_g: number;
-  micronutrients?: Micronutrients;
+  micronutrients?: Partial<Micronutrients>;
 }
 export interface Profile {
   displayName: string; age: number; height: number; weight: number; targetWeight: number;

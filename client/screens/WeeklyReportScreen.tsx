@@ -71,11 +71,11 @@ export default function WeeklyReportScreen() {
     const summary = microSummary(weekLogs, catalogue);
     const acc: Record<string, number> = {};
     for (const row of summary.rows) acc[row.key] = row.value;
-    return { acc, matched: summary.matched };
+    return { acc, matched: summary.matched, totalEntries: summary.totalEntries, coveragePct: summary.coveragePct, known: Object.fromEntries(summary.rows.map(row => [row.key, row.known])) };
   }, [weekLogs, catalogue]);
   const dailyFiber = loggedDays.length ? (microTotals.acc.fiber_g ?? 0) / loggedDays.length : 0;
-  const lowMicros = MICRO_TARGETS.filter((item) => loggedDays.length > 0 && (microTotals.acc[item.key] ?? 0) / loggedDays.length < item.target * 0.7);
-  const quietWins = MICRO_TARGETS.filter((item) => loggedDays.length > 0 && (microTotals.acc[item.key] ?? 0) / loggedDays.length >= item.target);
+  const lowMicros = MICRO_TARGETS.filter((item) => loggedDays.length > 0 && microTotals.known[item.key] && (microTotals.acc[item.key] ?? 0) / loggedDays.length < item.target * 0.7);
+  const quietWins = MICRO_TARGETS.filter((item) => loggedDays.length > 0 && microTotals.known[item.key] && (microTotals.acc[item.key] ?? 0) / loggedDays.length >= item.target);
 
   const methodSplit = useMemo(() => {
     const earlierNames = new Set(n.logs.filter((log) => log.date < days[0]!).map((log) => log.name.toLowerCase()));
@@ -257,13 +257,13 @@ export default function WeeklyReportScreen() {
             <Text style={s.sub}>Average {avgCalories} kcal against {n.goals.calories} kcal goal{maintenance ? ` and ${maintenance.toLocaleString()} kcal maintenance` : ''}.</Text>
             <Progress value={n.goals.calories ? avgCalories / n.goals.calories : 0} color={C.coral} />
             <Text style={s.label}>Fiber and water</Text>
-            <Text style={s.sub}>Fiber {dailyFiber.toFixed(1)} g a day against {fiberGoal} g goal from logged nutrition and matched foods. Water logged {(weekWater / 1000).toFixed(1)} L this week against {(waterGoal * 7 / 1000).toFixed(1)} L weekly goal.</Text>
+            <Text style={s.sub}>Fiber {dailyFiber.toFixed(1)} g a day against {fiberGoal} g goal from entered nutrition and ingredient quantities. Water logged {(weekWater / 1000).toFixed(1)} L this week against {(waterGoal * 7 / 1000).toFixed(1)} L weekly goal.</Text>
             <Progress value={fiberGoal ? dailyFiber / fiberGoal : 0} color={C.yellow} />
             <Progress value={waterGoal ? weekWater / (waterGoal * 7) : 0} color={C.blue} />
           </Card>
           <Card>
             <Text style={s.label}>Micronutrient focus</Text>
-            <Text style={s.sub}>Estimated from {microTotals.matched} matched logged foods. Unmatched foods cannot add micros honestly.</Text>
+            <Text style={s.sub}>Estimated from {microTotals.matched} of {microTotals.totalEntries} logged foods. Coverage {microTotals.coveragePct} percent. Unknown nutrients stay blank.</Text>
             {lowMicros.length === 0 && <Text style={s.sub}>{loggedDays.length ? 'Nothing sits far below target in matched foods. Lovely balance.' : 'Log meals to see micronutrient focus areas.'}</Text>}
             {lowMicros.map((item) => (
               <View key={item.key} style={s.row}>

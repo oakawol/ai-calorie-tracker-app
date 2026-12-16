@@ -61,3 +61,44 @@ describe('fiber totals', () => {
     expect(combineFoods('Dinner', foods)).toMatchObject({ fiber: 34, sugar: 15, waterMl: 380 });
   });
 });
+
+import { getBundledIndianFoods } from '../src/services/indianFoods';
+
+describe('ingredient micronutrient totals', () => {
+  it('recalculates the existing Jhatva shake from ingredient quantities', () => {
+    const jhatva = log({
+      id: 'jhatva', name: 'JHATVA SHAKE',
+      serving: '1 × 2 banana, 60 gm oats, 300 ml full cream amul milk, 4 kaju, 4 badam, 2 tablespoon chia seeds (1 serving)',
+      macros: { calories: 640, protein: 22, carbs: 80, fat: 26 },
+    });
+    const summary = microSummary([jhatva], getBundledIndianFoods());
+    const row = (key: string) => summary.rows.find(item => item.key === key)!;
+    expect(summary.matched).toBe(1);
+    expect(summary.fiberG).toBe(20.3);
+    expect(row('calcium_mg').value).toBe(576.8);
+    expect(row('potassium_mg').value).toBe(1555.7);
+    expect(row('magnesium_mg').value).toBe(283.7);
+    expect(row('vitamin_c_mg').value).toBe(17.8);
+    expect(row('vitamin_b12_mcg').value).toBe(1.6);
+    expect(row('vitamin_d_mcg').value).toBe(3.3);
+    expect(row('iron_mg').value).toBe(5.5);
+    expect(summary.vitaminsPct).toBeGreaterThan(0);
+    expect(summary.mineralsPct).toBeGreaterThan(0);
+    expect(row('sugar_g').coveragePct).toBeLessThan(100);
+    expect(row('vitamin_a_mcg').coveragePct).toBeLessThan(100);
+  });
+
+  it('keeps unknown custom food nutrients unknown instead of fake zero', () => {
+    const summary = microSummary([log({ name: 'Mystery custom food', serving: '1 × 1 serving (1 serving)' })], getBundledIndianFoods());
+    expect(summary.matched).toBe(0);
+    expect(summary.vitaminsPct).toBeNull();
+    expect(summary.mineralsPct).toBeNull();
+    expect(summary.rows.every(row => !row.known && row.coveragePct === 0)).toBe(true);
+  });
+
+  it('uses stored custom micronutrients exactly', () => {
+    const summary = microSummary([log({ name: 'Custom shake', micronutrients: { calcium_mg: 500, vitamin_d_mcg: 10 } })], []);
+    expect(summary.rows.find(row => row.key === 'calcium_mg')).toMatchObject({ value: 500, known: true, coveragePct: 100 });
+    expect(summary.rows.find(row => row.key === 'vitamin_d_mcg')).toMatchObject({ value: 10, known: true, coveragePct: 100 });
+  });
+});

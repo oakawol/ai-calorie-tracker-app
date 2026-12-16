@@ -2072,3 +2072,16 @@ test('ntfy companion setup is private and chat alerts respect mute and mention',
   const afterDisconnect = await (await fetch(`${base}/rooms/ntfy/status`, { headers: h2 })).json();
   assert.equal(afterDisconnect.connected, false);
 });
+
+test('weekly report recalculates Jhatva ingredients and coverage', async () => {
+  const { buildWeeklyReport, weekRange } = await import('./report.mjs');
+  const report = buildWeeklyReport({
+    profile: {}, goals: {}, waterLogs: [], weights: [],
+    logs: [{ date: '2026-12-16', name: 'JHATVA SHAKE', meal: 'dinner', serving: '1 × 2 banana, 60 gm oats, 300 ml full cream amul milk, 4 kaju, 4 badam, 2 tablespoon chia seeds (1 serving)', macros: { calories: 640, protein: 22, carbs: 80, fat: 26 } }],
+  }, weekRange(new Date('2026-12-16T09:30:00Z')));
+  assert.equal(report.totals.fiber, 20.3);
+  assert.equal(Math.round(report.micros.calcium_mg * 10) / 10, 576.8);
+  assert.equal(Math.round(report.micros.potassium_mg * 10) / 10, 1555.7);
+  assert.ok(report.microRows.find(row => row.key === 'sugar_g').coveragePct < 100);
+  assert.ok(report.microCoveragePct > 0);
+});

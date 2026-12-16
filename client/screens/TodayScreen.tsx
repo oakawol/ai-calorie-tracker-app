@@ -276,8 +276,8 @@ export default function TodayScreen() {
             <ChevronRight color={C.muted} size={19} />
           </View>
           {([['Vitamins', micros.vitaminsPct, C.lavender], ['Minerals', micros.mineralsPct, C.periwinkle]] as const).map(([label, pct, color]) => <View key={label} style={{ gap: 6 }}>
-            <View style={s.row}><Text style={s.sub}>{label}</Text><Text style={{ color, fontWeight: '900' }}>{pct}%</Text></View>
-            <Progress value={pct / 100} color={color} />
+            <View style={s.row}><Text style={s.sub}>{label}</Text><Text style={{ color, fontWeight: '900' }}>{pct === null ? 'Unknown' : pct + '%'}</Text></View>
+            <Progress value={(pct ?? 0) / 100} color={color} />
           </View>)}
           <LowChips low={micros.low} onPress={() => go('/log')} />
         </Card>

@@ -25,27 +25,250 @@ export const MICRO_TARGETS: MicroTarget[] = [
   { key: 'saturated_fat_g', label: 'Saturated fat', unit: 'g', rda: 20, group: 'other' },
 ];
 
-export interface MicroRow extends MicroTarget { value: number; pct: number }
+export interface MicroRow extends MicroTarget {
+  value: number;
+  pct: number;
+  known: boolean;
+  coveragePct: number;
+}
 export interface MicroSummary {
   rows: MicroRow[];
-  vitaminsPct: number;
-  mineralsPct: number;
+  vitaminsPct: number | null;
+  mineralsPct: number | null;
   low: MicroRow[];
   fiberG: number;
   sugarG: number;
   matched: number;
+  totalEntries: number;
+  coveragePct: number;
 }
 
+type NutrientKey = keyof Micronutrients;
+interface Estimate {
+  values: Partial<Record<NutrientKey, number>>;
+  coverage: Partial<Record<NutrientKey, number>>;
+  matched: boolean;
+}
+
+const SPECIAL_INGREDIENTS: Record<string, string> = {
+  banana: 'usda-173944-bananas-raw',
+  kela: 'usda-173944-bananas-raw',
+  oats: 'usda-2708489-oats-raw',
+  oat: 'usda-2708489-oats-raw',
+  oatmeal: 'usda-2708489-oats-raw',
+  milk: 'usda-2705385-milk-whole',
+  doodh: 'usda-2705385-milk-whole',
+  'full cream milk': 'usda-2705385-milk-whole',
+  'whole milk': 'usda-2705385-milk-whole',
+  'amul milk': 'usda-2705385-milk-whole',
+  cashew: 'usda-170162-cashew-nuts-raw',
+  cashews: 'usda-170162-cashew-nuts-raw',
+  kaju: 'usda-170162-cashew-nuts-raw',
+  almond: 'usda-170567-almonds',
+  almonds: 'usda-170567-almonds',
+  badam: 'usda-170567-almonds',
+  chia: 'usda-170554-chia-seeds-dried',
+  'chia seed': 'usda-170554-chia-seeds-dried',
+  'chia seeds': 'usda-170554-chia-seeds-dried',
+};
+const PIECE_GRAMS: Record<string, number> = {
+  'usda-170162-cashew-nuts-raw': 1.5,
+  'usda-170567-almonds': 1.2,
+};
+const TABLESPOON_GRAMS: Record<string, number> = {
+  'usda-170554-chia-seeds-dried': 12,
+  'usda-2708489-oats-raw': 5,
+};
+const NUMBER_WORDS: Record<string, number> = {
+  half: 0.5, one: 1, ek: 1, two: 2, do: 2, three: 3, teen: 3, four: 4, char: 4, chaar: 4,
+  five: 5, paanch: 5, six: 6, chhe: 6, seven: 7, saat: 7, eight: 8, aath: 8, nine: 9, nau: 9, ten: 10, das: 10,
+};
+const PREP_WORDS = new Set([
+  'amul', 'full', 'cream', 'raw', 'cooked', 'boiled', 'fresh', 'plain', 'organic', 'homemade', 'home', 'made',
+  'small', 'medium', 'large', 'big', 'ripe', 'dried', 'dry', 'roasted', 'unsalted', 'salted', 'with', 'and', 'of',
+]);
+
+function valid(value: number | undefined): value is number {
+  return value !== undefined && Number.isFinite(value) && value >= 0;
+}
 function servingMultiplier(entry: FoodLog): number {
   const match = entry.serving.match(/^\s*([\d.]+)\s*[×x]/i);
   const value = match ? Number(match[1]) : 1;
   return Number.isFinite(value) && value > 0 && value <= 100 ? value : 1;
 }
-
-function valid(value: number | undefined): value is number {
-  return value !== undefined && Number.isFinite(value) && value >= 0;
+function normalize(value: string): string {
+  return value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+}
+function singular(value: string): string {
+  return value.split(' ').map(word => {
+    if (word.length > 4 && word.endsWith('ies')) return word.slice(0, -3) + 'y';
+    if (word.length > 3 && word.endsWith('oes')) return word.slice(0, -2);
+    if (word.length > 3 && word.endsWith('s') && !word.endsWith('ss')) return word.slice(0, -1);
+    return word;
+  }).join(' ');
+}
+function cleanPhrase(value: string): string {
+  return singular(normalize(value)).split(' ').filter(word => word && !PREP_WORDS.has(word)).join(' ');
 }
 
+interface CatalogueIndex {
+  byId: Map<string, IndianFood>;
+  byAlias: Map<string, IndianFood[]>;
+  aliases: { alias: string; food: IndianFood }[];
+}
+const INDEX_CACHE = new WeakMap<readonly IndianFood[], CatalogueIndex>();
+function catalogueIndex(catalogue: readonly IndianFood[]): CatalogueIndex {
+  const cached = INDEX_CACHE.get(catalogue);
+  if (cached) return cached;
+  const byId = new Map<string, IndianFood>();
+  const byAlias = new Map<string, IndianFood[]>();
+  const aliases: { alias: string; food: IndianFood }[] = [];
+  for (const food of catalogue) {
+    byId.set(food.id, food);
+    const names = new Set([food.name, ...(food.local_names ?? [])].map(name => singular(normalize(name))).filter(Boolean));
+    for (const alias of names) {
+      const list = byAlias.get(alias) ?? [];
+      list.push(food);
+      byAlias.set(alias, list);
+      aliases.push({ alias, food });
+    }
+  }
+  aliases.sort((a, b) => b.alias.length - a.alias.length);
+  const index = { byId, byAlias, aliases };
+  INDEX_CACHE.set(catalogue, index);
+  return index;
+}
+function preferred(foods: IndianFood[] | undefined): IndianFood | undefined {
+  if (!foods?.length) return undefined;
+  return [...foods].sort((a, b) => {
+    const microScore = Number(Boolean(b.micronutrients)) - Number(Boolean(a.micronutrients));
+    if (microScore) return microScore;
+    const usdaScore = Number(b.id.startsWith('usda-')) - Number(a.id.startsWith('usda-'));
+    if (usdaScore) return usdaScore;
+    return a.name.length - b.name.length;
+  })[0];
+}
+function matchIngredient(phrase: string, index: CatalogueIndex): IndianFood | undefined {
+  const cleaned = cleanPhrase(phrase);
+  if (!cleaned) return undefined;
+  const specialId = SPECIAL_INGREDIENTS[cleaned] ?? SPECIAL_INGREDIENTS[singular(normalize(phrase))];
+  if (specialId && index.byId.has(specialId)) return index.byId.get(specialId);
+  const exact = preferred(index.byAlias.get(cleaned));
+  if (exact) return exact;
+  const padded = ' ' + cleaned + ' ';
+  let best: IndianFood | undefined;
+  let bestScore = 0;
+  for (const item of index.aliases) {
+    if (item.alias.length < 3 || !padded.includes(' ' + item.alias + ' ')) continue;
+    const score = item.alias.length * 10 + (item.food.micronutrients ? 5 : 0) + (item.food.id.startsWith('usda-') ? 2 : 0);
+    if (score > bestScore) { best = item.food; bestScore = score; }
+  }
+  return best;
+}
+
+interface IngredientClause { quantity: number; unit: string; phrase: string }
+function parseClause(raw: string): IngredientClause | null {
+  const text = raw.trim().replace(/\([^)]*\)\s*$/, '').trim();
+  if (!text) return null;
+  const match = text.match(/^(?:(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)|(half|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen|char|chaar|paanch|chhe|saat|aath|nau|das))\s*(kg|kilograms?|g|gm|gms|grams?|ml|millilitres?|milliliters?|litres?|liters?|l|tablespoons?|tbsp|teaspoons?|tsp|cups?|glass(?:es)?|bowls?|katori|handfuls?|pieces?|pcs?|slices?)?\s+(.+)$/i);
+  if (!match) return null;
+  const quantity = match[1] && match[2] ? Number(match[1]) / Number(match[2])
+    : match[3] ? Number(match[3]) : NUMBER_WORDS[(match[4] ?? '').toLowerCase()] ?? NaN;
+  if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 10000) return null;
+  return { quantity, unit: (match[5] ?? '').toLowerCase(), phrase: match[6] ?? '' };
+}
+function clauseGrams(clause: IngredientClause, food: IndianFood): number | null {
+  const unit = clause.unit;
+  const q = clause.quantity;
+  if (['g', 'gm', 'gms', 'gram', 'grams', 'ml', 'millilitre', 'millilitres', 'milliliter', 'milliliters'].includes(unit)) return q;
+  if (['kg', 'kilogram', 'kilograms', 'l', 'litre', 'litres', 'liter', 'liters'].includes(unit)) return q * 1000;
+  if (['tablespoon', 'tablespoons', 'tbsp'].includes(unit)) {
+    const grams = TABLESPOON_GRAMS[food.id] ?? (/tablespoon|tbsp/i.test(food.serving_label) ? food.serving_grams : 15);
+    return q * grams;
+  }
+  if (['teaspoon', 'teaspoons', 'tsp'].includes(unit)) {
+    const grams = TABLESPOON_GRAMS[food.id] ?? (/tablespoon|tbsp/i.test(food.serving_label) ? food.serving_grams : 15);
+    return q * grams / 3;
+  }
+  if (['cup', 'cups', 'glass', 'glasses', 'bowl', 'bowls', 'katori'].includes(unit)) {
+    const label = food.serving_label.toLowerCase();
+    const unitWord = unit.startsWith('glass') ? 'glass' : unit.startsWith('bowl') ? 'bowl' : unit.startsWith('cup') ? 'cup' : 'katori';
+    return q * (label.includes(unitWord) && food.serving_grams > 0 ? food.serving_grams : 240);
+  }
+  if (['handful', 'handfuls'].includes(unit)) return q * (food.serving_grams > 0 ? food.serving_grams : 25);
+  if (PIECE_GRAMS[food.id]) return q * PIECE_GRAMS[food.id]!;
+  if (/handful/i.test(food.serving_label)) return null;
+  return food.serving_grams > 0 ? q * food.serving_grams : null;
+}
+function ingredientText(entry: FoodLog): string {
+  const serving = entry.serving.replace(/^\s*[\d.]+\s*[×x]\s*/i, '').replace(/\s*\([^)]*serving[^)]*\)\s*$/i, '').trim();
+  if (serving.includes(',') || serving.includes(';') || serving.includes('+')) return serving;
+  if (entry.transcript && /[,;+]/.test(entry.transcript)) return entry.transcript;
+  if (entry.quantity && /[,;+]/.test(entry.quantity)) return entry.quantity;
+  return serving;
+}
+function ingredientEstimate(entry: FoodLog, index: CatalogueIndex): Estimate | null {
+  const text = ingredientText(entry);
+  const clauses = text.split(/\s*(?:,|;|\+)\s*/).map(parseClause).filter((clause): clause is IngredientClause => Boolean(clause));
+  const multiplier = servingMultiplier(entry);
+  const parsed: { food: IndianFood; grams: number }[] = [];
+  let totalGrams = 0;
+  for (const clause of clauses) {
+    const food = matchIngredient(clause.phrase, index);
+    if (!food) continue;
+    const grams = clauseGrams(clause, food);
+    if (!grams || grams <= 0) continue;
+    parsed.push({ food, grams: grams * multiplier });
+    totalGrams += grams * multiplier;
+  }
+  if (!parsed.length) {
+    const servingClause = parseClause(entry.serving.replace(/^\s*[\d.]+\s*[×x]\s*/i, ''));
+    const food = matchIngredient(entry.name, index);
+    if (servingClause && food && ['g', 'gm', 'gms', 'gram', 'grams', 'ml', 'millilitre', 'millilitres', 'milliliter', 'milliliters', 'kg', 'kilogram', 'kilograms', 'l', 'litre', 'litres', 'liter', 'liters'].includes(servingClause.unit)) {
+      const grams = clauseGrams({ ...servingClause, phrase: entry.name }, food);
+      if (grams) { parsed.push({ food, grams: grams * multiplier }); totalGrams = grams * multiplier; }
+    }
+  }
+  if (!parsed.length || totalGrams <= 0) return null;
+  const values: Estimate['values'] = {};
+  const coverage: Estimate['coverage'] = {};
+  const allClausesMatched = clauses.length > 0 && parsed.length === clauses.length;
+  for (const target of MICRO_TARGETS) {
+    let value = 0;
+    let knownGrams = 0;
+    let known = false;
+    for (const item of parsed) {
+      const raw = target.key === 'fiber_g'
+        ? item.food.micronutrients?.fiber_g ?? item.food.fiber_g
+        : item.food.micronutrients?.[target.key];
+      if (!valid(raw) || item.food.serving_grams <= 0) continue;
+      known = true;
+      knownGrams += item.grams;
+      value += raw * item.grams / item.food.serving_grams;
+    }
+    if (known) {
+      values[target.key] = value;
+      coverage[target.key] = allClausesMatched ? Math.min(1, knownGrams / totalGrams) : Math.min(0.99, knownGrams / totalGrams);
+    }
+  }
+  return Object.keys(values).length ? { values, coverage, matched: true } : null;
+}
+function catalogueEstimate(entry: FoodLog, index: CatalogueIndex): Estimate | null {
+  const food = (entry.foodId ? index.byId.get(entry.foodId) : undefined)
+    ?? preferred(index.byAlias.get(singular(normalize(entry.name))));
+  if (!food) return null;
+  const scale = servingMultiplier(entry);
+  const values: Estimate['values'] = {};
+  const coverage: Estimate['coverage'] = {};
+  for (const target of MICRO_TARGETS) {
+    const raw = target.key === 'fiber_g' ? food.micronutrients?.fiber_g ?? food.fiber_g : food.micronutrients?.[target.key];
+    if (!valid(raw)) continue;
+    values[target.key] = raw * scale;
+    coverage[target.key] = 1;
+  }
+  return Object.keys(values).length ? { values, coverage, matched: true } : null;
+}
 function per100Value(entry: FoodLog, key: 'fiber' | 'sugar' | 'sodiumMg' | 'saturatedFat'): number | undefined {
   const value = entry.nutritionPer100g?.[key];
   const grams = entry.servingGrams;
@@ -53,25 +276,19 @@ function per100Value(entry: FoodLog, key: 'fiber' | 'sugar' | 'sodiumMg' | 'satu
 }
 
 export function microSummary(entries: readonly FoodLog[], catalogue: readonly IndianFood[] = []): MicroSummary {
-  const byId = new Map(catalogue.map(food => [food.id, food]));
-  const byName = new Map(catalogue.map(food => [food.name.toLowerCase(), food]));
-  const totals = new Map<keyof Micronutrients, number>();
+  const index = catalogueIndex(catalogue);
+  const totals = new Map<NutrientKey, number>();
+  const coverageTotals = new Map<NutrientKey, number>();
   let matched = 0;
   for (const entry of entries) {
-    const food = (entry.foodId ? byId.get(entry.foodId) : undefined) ?? byName.get(entry.name.toLowerCase());
-    const micros = food?.micronutrients;
-    const scale = servingMultiplier(entry);
-    let entryMatched = false;
-    if (micros) {
-      entryMatched = true;
-      for (const target of MICRO_TARGETS) {
-        totals.set(target.key, (totals.get(target.key) ?? 0) + (micros[target.key] ?? 0) * scale);
-      }
+    const estimate = ingredientEstimate(entry, index) ?? catalogueEstimate(entry, index);
+    const values: Estimate['values'] = { ...(estimate?.values ?? {}) };
+    const coverage: Estimate['coverage'] = { ...(estimate?.coverage ?? {}) };
+    for (const target of MICRO_TARGETS) {
+      const stored = entry.micronutrients?.[target.key];
+      if (valid(stored)) { values[target.key] = stored; coverage[target.key] = 1; }
     }
-    // Diary values are already scaled to the logged portion. They are the
-    // source of truth and must replace catalogue estimates for the same
-    // nutrient. Legacy entries may only carry the per 100 g value.
-    const direct: [keyof Micronutrients, number | undefined][] = [
+    const direct: [NutrientKey, number | undefined][] = [
       ['fiber_g', valid(entry.fiber) ? entry.fiber : per100Value(entry, 'fiber')],
       ['sugar_g', valid(entry.sugar) ? entry.sugar : per100Value(entry, 'sugar')],
       ['sodium_mg', valid(entry.sodiumMg) ? entry.sodiumMg : per100Value(entry, 'sodiumMg')],
@@ -79,21 +296,30 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
     ];
     for (const [key, value] of direct) {
       if (!valid(value)) continue;
-      entryMatched = true;
-      const catalogueValue = micros ? (micros[key] ?? 0) * scale : 0;
-      totals.set(key, (totals.get(key) ?? 0) - catalogueValue + value);
+      values[key] = value;
+      coverage[key] = 1;
     }
-    if (entryMatched) matched += 1;
+    if (Object.keys(values).length) matched += 1;
+    for (const target of MICRO_TARGETS) {
+      const value = values[target.key];
+      if (!valid(value)) continue;
+      totals.set(target.key, (totals.get(target.key) ?? 0) + value);
+      coverageTotals.set(target.key, (coverageTotals.get(target.key) ?? 0) + (coverage[target.key] ?? 0));
+    }
   }
   const rows = MICRO_TARGETS.map(target => {
+    const coveragePct = entries.length ? Math.round((coverageTotals.get(target.key) ?? 0) / entries.length * 100) : 0;
+    const known = coveragePct > 0;
     const value = Math.round(Math.max(0, totals.get(target.key) ?? 0) * 10) / 10;
-    return { ...target, value, pct: Math.min(100, Math.round(value / target.rda * 100)) };
+    return { ...target, value, pct: known ? Math.min(100, Math.round(value / target.rda * 100)) : 0, known, coveragePct };
   });
-  const groupPct = (group: MicroTarget['group']) => {
-    const groupRows = rows.filter(row => row.group === group);
-    return groupRows.length ? Math.round(groupRows.reduce((sum, row) => sum + row.pct, 0) / groupRows.length) : 0;
+  const groupPct = (group: MicroTarget['group']): number | null => {
+    const knownRows = rows.filter(row => row.group === group && row.known);
+    return knownRows.length ? Math.round(knownRows.reduce((sum, row) => sum + row.pct, 0) / knownRows.length) : null;
   };
-  const low = rows.filter(row => row.group !== 'other').sort((a, b) => a.pct - b.pct).slice(0, 4);
+  const low = rows.filter(row => row.group !== 'other' && row.known).sort((a, b) => a.pct - b.pct).slice(0, 4);
+  const coveragePct = entries.length && rows.length
+    ? Math.round(rows.reduce((sum, row) => sum + row.coveragePct, 0) / rows.length) : 0;
   return {
     rows,
     vitaminsPct: groupPct('vitamins'),
@@ -102,5 +328,7 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
     fiberG: rows.find(row => row.key === 'fiber_g')?.value ?? 0,
     sugarG: rows.find(row => row.key === 'sugar_g')?.value ?? 0,
     matched,
+    totalEntries: entries.length,
+    coveragePct,
   };
 }

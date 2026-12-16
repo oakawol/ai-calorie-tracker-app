@@ -19,7 +19,7 @@ export function foodHistoryKey(food: Food): string {
 }
 function snapshot(food: Food): Food {
   return { id: foodHistoryKey(food), foodId: food.foodId, name: food.name.trim(), brand: food.brand, serving: food.serving,
-    source: food.source, image: food.image, photoId: food.photoId, waterMl: food.waterMl, favorite: food.favorite, generatedSpriteKey: food.generatedSpriteKey, category: food.category, barcode: food.barcode, quantity: food.quantity, servingGrams: food.servingGrams, nutritionPer100g: food.nutritionPer100g ? { ...food.nutritionPer100g } : undefined, fiber: food.fiber, sugar: food.sugar, sodiumMg: food.sodiumMg, saturatedFat: food.saturatedFat, sourceName: food.sourceName, sourceUrl: food.sourceUrl, completeness: food.completeness, missingNutrients: food.missingNutrients ? [...food.missingNutrients] : undefined, nutritionWarnings: food.nutritionWarnings ? [...food.nutritionWarnings] : undefined, macros: { ...food.macros } };
+    source: food.source, image: food.image, photoId: food.photoId, waterMl: food.waterMl, favorite: food.favorite, generatedSpriteKey: food.generatedSpriteKey, category: food.category, barcode: food.barcode, quantity: food.quantity, servingGrams: food.servingGrams, nutritionPer100g: food.nutritionPer100g ? { ...food.nutritionPer100g } : undefined, fiber: food.fiber, sugar: food.sugar, sodiumMg: food.sodiumMg, saturatedFat: food.saturatedFat, micronutrients: food.micronutrients ? { ...food.micronutrients } : undefined, sourceName: food.sourceName, sourceUrl: food.sourceUrl, completeness: food.completeness, missingNutrients: food.missingNutrients ? [...food.missingNutrients] : undefined, nutritionWarnings: food.nutritionWarnings ? [...food.nutritionWarnings] : undefined, macros: { ...food.macros } };
 }
 function timestamp(value: string): number {
   const time = Date.parse(value);
@@ -83,10 +83,16 @@ export function combineFoods(name: string, foods: readonly Food[]): Food {
   const sodiumMg = optionalTotal('sodiumMg');
   const saturatedFat = optionalTotal('saturatedFat');
   const waterMl = optionalTotal('waterMl');
+  const micronutrients: Food['micronutrients'] = {};
+  for (const food of foods) {
+    for (const [key, value] of Object.entries(food.micronutrients ?? {})) {
+      if (Number.isFinite(value) && value >= 0) micronutrients[key as keyof NonNullable<Food['micronutrients']>] = Math.round(((micronutrients[key as keyof NonNullable<Food['micronutrients']>] ?? 0) + value) * 1000) / 1000;
+    }
+  }
   const food: Food = { id: '', name: name.trim(), serving: foods.length === 1 ? foods[0]!.serving : `1 routine (${foods.length} foods)`, source: 'manual', macros,
     ...(fiber !== undefined ? { fiber } : {}), ...(sugar !== undefined ? { sugar } : {}),
     ...(sodiumMg !== undefined ? { sodiumMg: Math.round(sodiumMg) } : {}),
-    ...(saturatedFat !== undefined ? { saturatedFat } : {}), ...(waterMl !== undefined ? { waterMl: Math.round(waterMl) } : {}),
+    ...(saturatedFat !== undefined ? { saturatedFat } : {}), ...(waterMl !== undefined ? { waterMl: Math.round(waterMl) } : {}), ...(Object.keys(micronutrients).length ? { micronutrients } : {}),
     ...(foods.length === 1 ? { image: foods[0]!.image, photoId: foods[0]!.photoId } : {}) };
   return { ...food, id: foodHistoryKey(food) };
 }

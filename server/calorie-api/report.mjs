@@ -47,11 +47,70 @@ function servingMultiplier(log) {
   const value = match ? Number(match[1]) : 1;
   return Number.isFinite(value) && value > 0 && value <= 100 ? value : 1;
 }
+
+const INGREDIENT_PROFILES = {
+  banana: { gramsPerPiece: 100, values: { fiber_g: 2.6, sugar_g: 12.2, sodium_mg: 1, saturated_fat_g: 0.11, vitamin_a_mcg: 3, vitamin_c_mg: 8.7, vitamin_d_mcg: 0, vitamin_e_mg: 0.1, vitamin_k_mcg: 1, vitamin_b1_mg: 0.03, vitamin_b2_mg: 0.07, vitamin_b3_mg: 0.67, vitamin_b6_mg: 0.37, vitamin_b12_mcg: 0, folate_mcg: 20, iron_mg: 0.26, calcium_mg: 5, potassium_mg: 358, magnesium_mg: 27, zinc_mg: 0.15 } },
+  oats: { gramsPerTablespoon: 5, values: { fiber_g: 10.1, sugar_g: 0.99, sodium_mg: 6, saturated_fat_g: 1.11, vitamin_a_mcg: 0, vitamin_c_mg: 0, vitamin_d_mcg: 0, vitamin_e_mg: 0.42, vitamin_k_mcg: 2, vitamin_b1_mg: 0.46, vitamin_b2_mg: 0.155, vitamin_b3_mg: 1.125, vitamin_b6_mg: 0.1, vitamin_b12_mcg: 0, folate_mcg: 32, iron_mg: 4.25, calcium_mg: 52, potassium_mg: 362, magnesium_mg: 138, zinc_mg: 3.64 } },
+  milk: { values: { fiber_g: 0, sugar_g: 4.8, sodium_mg: 38, saturated_fat_g: 1.9, vitamin_a_mcg: 32, vitamin_c_mg: 0, vitamin_d_mcg: 1.1, vitamin_e_mg: 0.05, vitamin_k_mcg: 0.3, vitamin_b1_mg: 0.056, vitamin_b2_mg: 0.138, vitamin_b3_mg: 0.105, vitamin_b6_mg: 0.061, vitamin_b12_mcg: 0.54, folate_mcg: 0, iron_mg: 0, calcium_mg: 123, potassium_mg: 150, magnesium_mg: 12, zinc_mg: 0.42 } },
+  cashew: { gramsPerPiece: 1.5, values: { fiber_g: 3.3, sugar_g: 5.91, sodium_mg: 12, saturated_fat_g: 7.78, vitamin_a_mcg: 0, vitamin_c_mg: 0.5, vitamin_d_mcg: 0, vitamin_e_mg: 0.9, vitamin_k_mcg: 34.1, vitamin_b1_mg: 0.423, vitamin_b2_mg: 0.058, vitamin_b3_mg: 1.062, vitamin_b6_mg: 0.417, vitamin_b12_mcg: 0, folate_mcg: 25, iron_mg: 6.68, calcium_mg: 37, potassium_mg: 660, magnesium_mg: 292, zinc_mg: 5.78 } },
+  almond: { gramsPerPiece: 1.2, values: { fiber_g: 12.5, sugar_g: 4.35, sodium_mg: 1, saturated_fat_g: 3.8, vitamin_a_mcg: 0, vitamin_c_mg: 0, vitamin_d_mcg: 0, vitamin_e_mg: 25.63, vitamin_k_mcg: 7, vitamin_b1_mg: 0.205, vitamin_b2_mg: 1.138, vitamin_b3_mg: 3.618, vitamin_b6_mg: 0.137, vitamin_b12_mcg: 0, folate_mcg: 44, iron_mg: 3.71, calcium_mg: 269, potassium_mg: 733, magnesium_mg: 270, zinc_mg: 3.12 } },
+  chia: { gramsPerTablespoon: 12, values: { fiber_g: 34.4, sodium_mg: 16, saturated_fat_g: 3.33, vitamin_c_mg: 1.6, vitamin_d_mcg: 0, vitamin_e_mg: 0.5, vitamin_b1_mg: 0.62, vitamin_b2_mg: 0.17, vitamin_b3_mg: 8.83, vitamin_b12_mcg: 0, folate_mcg: 49, iron_mg: 7.72, calcium_mg: 631, potassium_mg: 407, magnesium_mg: 335, zinc_mg: 4.58 } },
+};
+const INGREDIENT_ALIASES = { banana: 'banana', kela: 'banana', oats: 'oats', oat: 'oats', oatmeal: 'oats', milk: 'milk', doodh: 'milk', cashew: 'cashew', cashews: 'cashew', kaju: 'cashew', almond: 'almond', almonds: 'almond', badam: 'almond', chia: 'chia' };
+function ingredientMicroFor(log) {
+  const serving = String(log?.serving || '').replace(/^\s*[\d.]+\s*[×x]\s*/i, '').replace(/\s*\([^)]*serving[^)]*\)\s*$/i, '');
+  const text = /[,;+]/.test(serving) ? serving : /[,;+]/.test(String(log?.transcript || '')) ? String(log.transcript) : serving;
+  const clauses = text.split(/\s*(?:,|;|\+)\s*/);
+  const parsed = [];
+  for (const clause of clauses) {
+    const match = clause.trim().match(/^(\d+(?:\.\d+)?)\s*(kg|g|gm|gms|grams?|ml|litres?|liters?|l|tablespoons?|tbsp|teaspoons?|tsp|cups?|glass(?:es)?|bowls?|katori|handfuls?|pieces?|pcs?)?\s+(.+)$/i);
+    if (!match) continue;
+    const quantity = Number(match[1]);
+    const unit = String(match[2] || '').toLowerCase();
+    const phrase = match[3].toLowerCase().replace(/[^a-z]+/g, ' ').trim();
+    const alias = Object.keys(INGREDIENT_ALIASES).sort((a, b) => b.length - a.length).find(key => (' ' + phrase + ' ').includes(' ' + key + ' '));
+    if (!alias || !Number.isFinite(quantity) || quantity <= 0) continue;
+    const profile = INGREDIENT_PROFILES[INGREDIENT_ALIASES[alias]];
+    let grams = null;
+    if (['g', 'gm', 'gms', 'gram', 'grams', 'ml'].includes(unit)) grams = quantity;
+    else if (['kg', 'l', 'litre', 'litres', 'liter', 'liters'].includes(unit)) grams = quantity * 1000;
+    else if (['tablespoon', 'tablespoons', 'tbsp'].includes(unit)) grams = quantity * (profile.gramsPerTablespoon || 15);
+    else if (['teaspoon', 'teaspoons', 'tsp'].includes(unit)) grams = quantity * (profile.gramsPerTablespoon || 15) / 3;
+    else if (['cup', 'cups', 'glass', 'glasses', 'bowl', 'bowls', 'katori'].includes(unit)) grams = quantity * 240;
+    else if (['handful', 'handfuls'].includes(unit)) grams = quantity * 25;
+    else if (profile.gramsPerPiece) grams = quantity * profile.gramsPerPiece;
+    if (grams) parsed.push({ profile, grams: grams * servingMultiplier(log) });
+  }
+  if (!parsed.length) return null;
+  const totalGrams = parsed.reduce((sum, item) => sum + item.grams, 0);
+  const values = {};
+  const coverage = {};
+  for (const target of MICRO_TARGETS) {
+    let value = 0;
+    let knownGrams = 0;
+    let known = false;
+    for (const item of parsed) {
+      const raw = item.profile.values[target.key];
+      if (!Number.isFinite(Number(raw)) || raw === undefined) continue;
+      known = true;
+      knownGrams += item.grams;
+      value += Number(raw) * item.grams / 100;
+    }
+    if (known) { values[target.key] = value; coverage[target.key] = Math.min(1, knownGrams / totalGrams); }
+  }
+  return { values, coverage };
+}
+
 function microFor(log) {
-  const values = MICRO_CATALOGUE.foods?.[log.foodId] || MICRO_CATALOGUE.foods?.[String(log.name || '').toLowerCase()];
+  const ingredient = ingredientMicroFor(log);
+  const values = ingredient ? null : MICRO_CATALOGUE.foods?.[log.foodId] || MICRO_CATALOGUE.foods?.[String(log.name || '').toLowerCase()];
   const scale = servingMultiplier(log);
-  const out = {};
-  if (values) MICRO_CATALOGUE.keys.forEach((key, i) => { out[key] = num(values[i]) * scale; });
+  const out = { ...(ingredient?.values || {}) };
+  const coverage = { ...(ingredient?.coverage || {}) };
+  if (values) MICRO_CATALOGUE.keys.forEach((key, i) => { out[key] = num(values[i]) * scale; coverage[key] = 1; });
+  for (const [key, value] of Object.entries(log.micronutrients || {})) {
+    if (Number.isFinite(Number(value)) && Number(value) >= 0) { out[key] = Number(value); coverage[key] = 1; }
+  }
   const per100 = (key) => {
     const value = log.nutritionPer100g?.[key];
     const grams = log.servingGrams;
@@ -65,9 +124,9 @@ function microFor(log) {
   for (const [key, value, per100Key] of direct) {
     const exact = Number.isFinite(Number(value)) && value !== undefined && value !== null && Number(value) >= 0
       ? Number(value) : per100(per100Key);
-    if (exact !== undefined) out[key] = exact;
+    if (exact !== undefined) { out[key] = exact; coverage[key] = 1; }
   }
-  return Object.keys(out).length ? out : null;
+  return Object.keys(out).length ? { values: out, coverage } : null;
 }
 
 export function buildWeeklyReport(diary, range = weekRange()) {
@@ -86,6 +145,7 @@ export function buildWeeklyReport(diary, range = weekRange()) {
   const weekWeights = allWeights.filter(w => inRange(w.date, range));
 
   const micros = {};
+  const microCoverageTotals = {};
   let microMatched = 0;
   const foods = new Map();
   const days = dates.map(date => ({
@@ -107,8 +167,9 @@ export function buildWeeklyReport(diary, range = weekRange()) {
     const micro = microFor(log);
     if (micro) {
       microMatched += 1;
-      for (const [key, value] of Object.entries(micro)) micros[key] = (micros[key] || 0) + value;
-      if (day) day.fiber += micro.fiber_g || 0;
+      for (const [key, value] of Object.entries(micro.values)) micros[key] = (micros[key] || 0) + value;
+      for (const [key, value] of Object.entries(micro.coverage)) microCoverageTotals[key] = (microCoverageTotals[key] || 0) + value;
+      if (day) day.fiber += micro.values.fiber_g || 0;
     }
   }
   const logged = days.filter(d => d.meals > 0);
@@ -134,11 +195,14 @@ export function buildWeeklyReport(diary, range = weekRange()) {
   const microRows = MICRO_TARGETS.map(t => {
     const value = Math.round((micros[t.key] || 0) * 10) / 10;
     const weeklyTarget = Math.round(t.rda * 7 * 10) / 10;
-    return { ...t, value, weeklyTarget, pct: Math.min(100, Math.round(value / weeklyTarget * 100)) };
+    const coveragePct = logs.length ? Math.round((microCoverageTotals[t.key] || 0) / logs.length * 100) : 0;
+    return { ...t, value, weeklyTarget, coveragePct, known: coveragePct > 0, pct: coveragePct > 0 ? Math.min(100, Math.round(value / weeklyTarget * 100)) : 0 };
   });
+  const microCoveragePct = microRows.length ? Math.round(microRows.reduce((sum, row) => sum + row.coveragePct, 0) / microRows.length) : 0;
   const category = keys => {
     const rows = microRows.filter(r => keys.includes(r.key));
-    return { rows, pct: rows.length ? Math.round(rows.reduce((s, r) => s + r.pct, 0) / rows.length) : 0 };
+    const knownRows = rows.filter(r => r.known);
+    return { rows, pct: knownRows.length ? Math.round(knownRows.reduce((s, r) => s + r.pct, 0) / knownRows.length) : 0 };
   };
   const sleepTotal = sleepLogs.reduce((s, w) => s + num(w.hours), 0);
   return {
@@ -161,7 +225,7 @@ export function buildWeeklyReport(diary, range = weekRange()) {
     allWeights, weekWeights,
     weightChangeKg: weekWeights.length >= 2
       ? Math.round((weekWeights.at(-1).weight - weekWeights[0].weight) * 10) / 10 : null,
-    micros, microRows, microMatched,
+    micros, microRows, microMatched, microTotalEntries: logs.length, microCoveragePct,
     categories: {
       bone: category(['vitamin_d_mcg', 'vitamin_k_mcg', 'magnesium_mg', 'calcium_mg', 'zinc_mg']),
       blood: category(['iron_mg', 'zinc_mg', 'vitamin_k_mcg', 'vitamin_b12_mcg', 'folate_mcg']),
@@ -501,7 +565,7 @@ function microPage(report, pageNo, total) {
   const p = pageShell(report, 'Micronutrients', pageNo, total);
   sectionTitle(p, 'MICRONUTRIENTS', 728);
   p.wrap(report.microMatched
-    ? `Estimated from ${report.microMatched} matched logged foods. Bars show the share of a full 7 day reference, so unlogged days lower every bar.`
+    ? `Estimated from ${report.microMatched} of ${report.microTotalEntries} logged foods. Coverage ${report.microCoveragePct} percent. Unknown nutrients stay blank.`
     : 'No matched foods this week, so micronutrients cannot be estimated honestly yet.',
   54, 700, 487, 10.5, false, C.muted, 15, 'center');
   const cats = [
@@ -518,7 +582,7 @@ function microPage(report, pageNo, total) {
       const ry = y + 66 - i * 15;
       p.text(row.label, 50, ry, 9.5, false);
       p.bar(140, ry - 1, 62, 6, row.pct / 100, row.pct >= 50 ? C.green : row.pct >= 20 ? C.yellow : C.coral);
-      p.text(`${row.pct}%`, 270, ry, 9.5, true, C.muted, 'right');
+      p.text(row.known ? `${row.pct}%` : 'Unknown', 270, ry, 9.5, true, C.muted, 'right');
     });
   });
   card(p, 300, 176, 261, 496);
@@ -530,7 +594,7 @@ function microPage(report, pageNo, total) {
     for (const row of report.microRows.filter(r => r.group === group)) {
       p.text(row.label, 316, y, 8.8, false);
       p.bar(392, y - 1, 62, 5.5, row.pct / 100, row.pct >= 50 ? C.green : row.pct >= 20 ? C.yellow : C.coral);
-      p.text(`${fmt(row.value, row.value < 10 ? 1 : 0)} / ${fmt(row.weeklyTarget)} ${row.unit}`, 545, y, 7.8, false, C.muted, 'right');
+      p.text(row.known ? `${fmt(row.value, row.value < 10 ? 1 : 0)} / ${fmt(row.weeklyTarget)} ${row.unit}` : 'Unknown', 545, y, 7.8, false, C.muted, 'right');
       y -= 14.5;
     }
     y -= 8;
@@ -538,7 +602,7 @@ function microPage(report, pageNo, total) {
   p.ring(92, 104, 34, report.categories.bone.pct / 100, C.blue, `${report.categories.bone.pct}%`, 'Bone');
   p.ring(172, 104, 34, report.categories.blood.pct / 100, C.coral, `${report.categories.blood.pct}%`, 'Blood');
   p.ring(252, 104, 34, report.categories.cognitive.pct / 100, C.green, `${report.categories.cognitive.pct}%`, 'Cognitive');
-  const low = report.microRows.filter(r => r.group !== 'other').sort((a, b) => a.pct - b.pct).slice(0, 4);
+  const low = report.microRows.filter(r => r.group !== 'other' && r.known).sort((a, b) => a.pct - b.pct).slice(0, 4);
   p.wrap(low.length && report.microMatched
     ? `Lowest this week: ${low.map(r => r.label).join(', ')}. Colourful plates with leafy greens, fruit, nuts, seeds and dairy or fortified alternatives close most gaps.`
     : 'Log matched whole foods and your lowest nutrients will appear here with food ideas.',

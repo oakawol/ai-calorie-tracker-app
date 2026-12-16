@@ -419,6 +419,7 @@ export default function LogScreen() {
       ...(food.sugar !== undefined ? { sugar: Math.round(food.sugar * multiplier * 10) / 10 } : {}),
       ...(food.sodiumMg !== undefined ? { sodiumMg: Math.round(food.sodiumMg * multiplier) } : {}),
       ...(food.saturatedFat !== undefined ? { saturatedFat: Math.round(food.saturatedFat * multiplier * 10) / 10 } : {}),
+      ...(food.micronutrients ? { micronutrients: Object.fromEntries(Object.entries(food.micronutrients).filter(([, value]) => Number.isFinite(value) && value >= 0).map(([key, value]) => [key, Math.round(value * multiplier * 1000) / 1000])) } : {}),
       waterMl: Math.round(food.waterMl !== undefined ? food.waterMl * multiplier : foodWaterEstimateMl(editName, scaled.calories)),
       favorite,
     };
@@ -1034,7 +1035,7 @@ export default function LogScreen() {
     {nutrientCard('Fiber', Math.round(micros.fiberG) + ' g', 'of ' + fiberGoal + ' g', fiberGoal ? micros.fiberG / fiberGoal : 0, C.green, true)}
     {nutrientCard('Carbs', Math.round(total.carbs) + ' g', 'of ' + n.goals.carbs + ' g', n.goals.carbs ? total.carbs / n.goals.carbs : 0, C.blue)}
     {tabletLandscape && nutrientCard('Fats', Math.round(total.fat) + ' g', 'of ' + n.goals.fat + ' g', n.goals.fat ? total.fat / n.goals.fat : 0, C.yellow)}
-    {nutrientCard('Added Sugar', micros.matched ? Math.round(micros.sugarG) + ' g' : '—', micros.matched ? 'estimate of 50 g guide' : 'no matched food yet', micros.sugarG / 50, C.pink)}
+    {nutrientCard('Sugar', micros.rows.find(row => row.key === 'sugar_g')?.known ? Math.round(micros.sugarG) + ' g' : 'Unknown', micros.rows.find(row => row.key === 'sugar_g')?.known ? 'estimate of 50 g guide · ' + micros.rows.find(row => row.key === 'sugar_g')!.coveragePct + '% known' : 'not enough ingredient data', micros.sugarG / 50, C.pink)}
     {!tabletLandscape && nutrientCard('Fats', Math.round(total.fat) + ' g', 'of ' + n.goals.fat + ' g', n.goals.fat ? total.fat / n.goals.fat : 0, C.yellow)}
     {nutrientCard('Water', (waterTotal / 1000).toFixed(1) + ' L', 'of ' + (waterGoal / 1000).toFixed(1) + ' L total', waterGoal ? waterTotal / waterGoal : 0, C.blue)}
   </View>;
@@ -1101,7 +1102,7 @@ export default function LogScreen() {
           {nutritionMealCards}
           <MicronutrientsCard entries={entries} />
         </>}
-    <Text style={[s.sub, { fontSize: 12 }]}>Fiber, sugar and micronutrients are estimates from matched foods. Calories and macros come from your diary entries.</Text>
+    <Text style={[s.sub, { fontSize: 12 }]}>Fiber, sugar and micronutrients use entered values and ingredient quantities. Unknown nutrients stay blank.</Text>
   </>;
 
   const sliderRange = unit === 'gram' ? { min: 10, max: 500, step: 10 } : { min: 0.25, max: 4, step: 0.25 };
