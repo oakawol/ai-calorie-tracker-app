@@ -53,7 +53,7 @@ describe('primary app icon logo', () => {
     const today = readFileSync('client/screens/TodayScreen.tsx', 'utf8');
     const ui = readFileSync('client/ui.tsx', 'utf8');
     const floatingAdd = readFileSync('client/FloatingAdd.tsx', 'utf8');
-    expect(today).toContain('<Page>');
+    expect(today).toContain('<Page refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh}>');
     expect(today).not.toContain('rightGutter');
     expect(ui).not.toContain('rightGutter');
     expect(ui).toContain("paddingHorizontal: width < 350 ? 14 : width < 400 ? 16 : 18");

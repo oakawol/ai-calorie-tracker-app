@@ -15,7 +15,7 @@ describe('Settings integrations layout', () => {
   it('keeps standalone Settings inside safe areas', () => {
     const settings = readFileSync('client/screens/SettingsScreen.tsx', 'utf8');
     const ui = readFileSync('client/ui.tsx', 'utf8');
-    expect(settings).toContain('<Page safeArea>');
+    expect(settings).toContain('<Page safeArea refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh}>');
     expect(ui).toContain('paddingTop: safeArea ? insets.top : 0');
     expect(ui).toContain('Math.max(156, insets.bottom + 132)');
   });
