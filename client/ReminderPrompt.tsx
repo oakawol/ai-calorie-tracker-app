@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Modal, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, Modal, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { usePathname } from 'expo-router';
 import { BellRing, Coffee, Droplets, Moon, Sun, X } from 'lucide-react-native';
 import PixelAvatar from './PixelAvatar';
@@ -85,16 +85,21 @@ export default function ReminderPrompt() {
 
   useEffect(() => {
     if (!visible) return;
+    let swing: Animated.CompositeAnimation | null = null;
+    let cancelled = false;
     scale.setValue(0.86);
     Animated.spring(scale, { toValue: 1, damping: 9, stiffness: 180, mass: 0.8, useNativeDriver: true }).start();
-    const swing = Animated.loop(Animated.sequence([
-      Animated.timing(bellSwing, { toValue: 1, duration: 260, useNativeDriver: true }),
-      Animated.timing(bellSwing, { toValue: -1, duration: 420, useNativeDriver: true }),
-      Animated.timing(bellSwing, { toValue: 0, duration: 260, useNativeDriver: true }),
-      Animated.delay(900),
-    ]));
-    swing.start();
-    return () => swing.stop();
+    void AccessibilityInfo.isReduceMotionEnabled().then(reduced => {
+      if (cancelled || reduced) return;
+      swing = Animated.loop(Animated.sequence([
+        Animated.timing(bellSwing, { toValue: 1, duration: 260, useNativeDriver: true }),
+        Animated.timing(bellSwing, { toValue: -1, duration: 420, useNativeDriver: true }),
+        Animated.timing(bellSwing, { toValue: 0, duration: 260, useNativeDriver: true }),
+        Animated.delay(900),
+      ]), { iterations: 4 });
+      swing.start();
+    }).catch(() => undefined);
+    return () => { cancelled = true; swing?.stop(); };
   }, [bellSwing, scale, visible]);
 
   if (!visible) return null;

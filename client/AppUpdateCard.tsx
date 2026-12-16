@@ -13,8 +13,8 @@ import { Button, Card, s } from './ui';
 
 const STATE_TEXT: Record<AppUpdateState, string> = {
   unsupported: 'This install was built before over the air updates were switched on. Install the newest app build once, then future fixes can arrive here without a reinstall.',
-  idle: 'Check the Oakawol server for a newer version of the app. Updates download in the background and only restart when you tap Apply.',
-  checking: 'Checking the Oakawol server for an update...',
+  idle: 'Check your private server for a newer version of the app. Updates download in the background and only restart when you tap Apply.',
+  checking: 'Checking your private server for an update...',
   upToDate: 'You are on the newest version.',
   available: 'A new update is ready to download.',
   downloading: 'Downloading the update...',

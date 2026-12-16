@@ -133,12 +133,12 @@ export default function StepsChatCard({ snapshot, messageId, senderName, maxWidt
     glow.value = withRepeat(withSequence(
       withTiming(0.72, { duration: 1150, easing: Easing.inOut(Easing.quad) }),
       withTiming(0.24, { duration: 1150, easing: Easing.inOut(Easing.quad) }),
-    ), -1, false);
+    ), 3, false);
     shimmer.value = -1;
     shimmer.value = withRepeat(withSequence(
       withDelay(650, withTiming(1, { duration: 1050, easing: Easing.inOut(Easing.quad) })),
       withDelay(2600, withTiming(-1, { duration: 0 })),
-    ), -1, false);
+    ), 2, false);
     if (goalDone) {
       burst.value = withDelay(1180, withTiming(1, { duration: 1650, easing: Easing.out(Easing.quad) }));
     }
@@ -167,7 +167,7 @@ export default function StepsChatCard({ snapshot, messageId, senderName, maxWidt
     strokeDashoffset: RING_CIRCUMFERENCE * (1 - progress.value),
   }));
   const barStyle = useAnimatedStyle(() => ({
-    width: `${Math.max(progress.value > 0 ? 3 : 0, progress.value * 100)}%`,
+    transform: [{ scaleX: Math.max(progress.value > 0 ? 0.03 : 0, progress.value) }],
   }));
   const shimmerStyle = useAnimatedStyle(() => ({
     opacity: reducedMotion ? 0 : interpolate(shimmer.value, [-1, -0.25, 0.35, 1], [0, 0.2, 0.34, 0]),
@@ -277,7 +277,7 @@ export default function StepsChatCard({ snapshot, messageId, senderName, maxWidt
         </View>
 
         <View style={{ height: 7, borderRadius: 999, overflow: 'hidden', backgroundColor: isDark ? 'rgba(255,255,255,0.11)' : 'rgba(0,0,0,0.07)', marginTop: 12 }}>
-          <Reanimated.View style={[{ height: '100%', borderRadius: 999, overflow: 'hidden', flexDirection: 'row' }, barStyle]}>
+          <Reanimated.View style={[{ width: '100%', height: '100%', borderRadius: 999, overflow: 'hidden', flexDirection: 'row', transformOrigin: 'left center' }, barStyle]}>
             {[colors.blue, colors.purple, colors.orange].map(color => (
               <View key={color} style={{ flex: 1, backgroundColor: color }} />
             ))}

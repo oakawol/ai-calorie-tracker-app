@@ -92,7 +92,7 @@ export function Page({ children, onScrollActivity, footer, safeArea = false, scr
         style={{ backgroundColor: colors.bg }}
         contentContainerStyle={[s.page, width < 700 && { paddingHorizontal: width < 350 ? 14 : width < 400 ? 16 : 18, paddingTop: 20, gap: width < 350 ? 14 : 16, paddingBottom: safeArea ? Math.max(156, insets.bottom + 132) : footer ? 140 : 132 }, tabletLandscape && { width: '100%', maxWidth: TABLET_CONTENT_MAX_WIDTH, alignSelf: 'center', paddingHorizontal: 34, paddingTop: 20, gap: 16, paddingBottom: Math.max(148, insets.bottom + 124) }]}
         onScroll={onScroll}
-        scrollEventThrottle={8}
+        scrollEventThrottle={16}
         bounces
         alwaysBounceVertical
       >
@@ -124,11 +124,12 @@ export function Card({ children, style }: { children: React.ReactNode; style?: V
   );
 }
 
-export function Button({ title, onPress, secondary = false, disabled = false, style, accessibilityLabel }: { title: string; onPress: () => void; secondary?: boolean; disabled?: boolean; style?: ViewStyle; accessibilityLabel?: string }) {
+export function Button({ title, onPress, secondary = false, disabled = false, style, accessibilityLabel, selected }: { title: string; onPress: () => void; secondary?: boolean; disabled?: boolean; style?: ViewStyle; accessibilityLabel?: string; selected?: boolean }) {
   const { colors } = useAppTheme();
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole={selected === undefined ? 'button' : 'radio'}
+      accessibilityState={selected === undefined ? { disabled } : { disabled, checked: selected }}
       accessibilityLabel={accessibilityLabel ?? title}
       disabled={disabled}
       onPress={() => { void hapticButtonPress(); onPress(); }}
@@ -144,7 +145,7 @@ export function Button({ title, onPress, secondary = false, disabled = false, st
         style,
       ]}
     >
-      <Text style={[s.buttonText, { color: disabled ? colors.muted : secondary ? colors.text : colors.onAccent, textAlign: 'center', flexShrink: 1 }]}>{title}</Text>
+      <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8} style={[s.buttonText, { color: disabled ? colors.muted : secondary ? colors.text : colors.onAccent, textAlign: 'center', flexShrink: 1 }]}>{title}</Text>
     </Pressable>
   );
 }

@@ -186,7 +186,7 @@ export default React.memo(function IndoreWeather() {
     <Modal visible={open} transparent animationType="none" onRequestClose={closeDetail}>
       <Pressable accessibilityLabel="Close weather detail" onPress={closeDetail} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'flex-start', paddingHorizontal: 16, paddingTop: Math.max(insets.top + 54, 76), paddingBottom: Math.max(insets.bottom + 18, 24) }}>
         <Animated.View style={{ opacity, transform: [{ scale }], width: '100%', maxWidth: 560, alignSelf: 'center', borderRadius: 28, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, padding: width < 350 ? 18 : 22, gap: 16 }}>
-          <Pressable onPress={() => undefined} style={{ gap: 16 }}>
+          <Pressable accessible={false} onPress={() => undefined} style={{ gap: 16 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
               <Text style={{ color: C.text, fontSize: 25, lineHeight: 31, fontWeight: '900', includeFontPadding: true }}>Indore</Text>
               <Pressable accessibilityRole="button" accessibilityLabel="Close weather" onPress={closeDetail} hitSlop={10} style={({ pressed }) => ({ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, transform: [{ scale: pressed ? 0.94 : 1 }] })}>

@@ -326,7 +326,7 @@ export default function ProfileScreen() {
         <Text style={s.sub}>Your focus</Text>
         <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
           {(['lose', 'maintain', 'gain'] as const).map((goal) => (
-            <Pressable key={goal} onPress={() => { void hapticStrongSelection(); setP({ ...p, goal }); }} style={[s.pill, p.goal === goal && { backgroundColor: C.coral, borderColor: C.coral }]}>
+            <Pressable key={goal} accessibilityRole="radio" accessibilityState={{ checked: p.goal === goal }} accessibilityLabel={goal === 'lose' ? 'Lose weight' : goal === 'gain' ? 'Build muscle' : 'Maintain'} onPress={() => { void hapticStrongSelection(); setP({ ...p, goal }); }} style={[s.pill, p.goal === goal && { backgroundColor: C.coral, borderColor: C.coral }]}>
               <Text style={[s.pillText, p.goal === goal && { color: C.onAccent }]}>{goal === 'lose' ? 'Lose weight' : goal === 'gain' ? 'Build muscle' : 'Maintain'}</Text>
             </Pressable>
           ))}
@@ -353,7 +353,7 @@ export default function ProfileScreen() {
       </ProfileSection>
 
       <ProfileSection id="account" title="Your account" summary={n.user ? (n.user.email ?? 'Signed in') : 'Local mode · sign in to sync'} icon={<CircleUserRound color={C.green} size={22} />} {...sectionProps('account')}>
-        <Text style={s.sub}>{n.user ? n.user.email : 'You are in local mode on this device. Sign in with your Oakawol email account to sync with Oracle.'}</Text>
+        <Text style={s.sub}>{n.user ? n.user.email : 'You are in local mode on this device. Sign in with your Oakawol email account to sync with your private server.'}</Text>
         {n.user ? (
           <Button title="Sign out" secondary onPress={() => void act(n.signOut, 'Signed out.')} />
         ) : (
@@ -367,7 +367,7 @@ export default function ProfileScreen() {
       {n.authKind === 'oracle' && (<>
         <ProfileSection id="privacy-reports" title="Privacy" summary={`Weekly PDF email ${weeklyReport === null ? 'checking' : weeklyReport ? 'on' : 'off'} · private meal photos`} icon={<ShieldCheck color={C.periwinkle} size={22} />} {...sectionProps('privacy-reports')}>
           <Text style={s.label}>Your private meal photos</Text>
-          <Text style={s.sub}>Meal photos you save while signed in are stored privately on the Oakawol server for your account only. Other users cannot open them. Deleting a meal removes its photo when nothing else uses it.</Text>
+          <Text style={s.sub}>Meal photos you save while signed in are stored privately on your private server for your account only. Other users cannot open them. Deleting a meal removes its photo when nothing else uses it.</Text>
           <View style={s.row}>
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
               <Text style={s.label}>Weekly PDF report email</Text>

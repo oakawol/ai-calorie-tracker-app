@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Image, Pressable, View, type ImageSourcePropType, type ViewStyle } from 'react-native';
+import { AppState, Image, Pressable, View, type ImageSourcePropType, type ViewStyle } from 'react-native';
 import Animated, {
   type AnimatedStyle,
   cancelAnimation,
@@ -168,7 +168,12 @@ function PhotoPixelAvatar({
   const progress = useSharedValue(0);
   const motion = activityMotion(activity, realRow !== undefined);
   const reducedMotion = useReducedMotion();
-  const live = animated && breathing && !reducedMotion;
+  const [appActive, setAppActive] = useState(AppState.currentState === 'active');
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => setAppActive(state === 'active'));
+    return () => subscription.remove();
+  }, []);
+  const live = animated && breathing && !reducedMotion && appActive;
   const frameLive = live && size >= 44;
 
   useEffect(() => {
