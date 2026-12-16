@@ -1,20 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { CHAT_CHROME_ANIMATION, chatChromeDurationMs, chatContainerMotion, navbarShardMotion } from '../shared/navbarAnimations';
+import { CHAT_CHROME_ANIMATION, chatChromeDurationMs, chatContainerMotion } from '../shared/navbarAnimations';
 
-describe('original chat chrome animation', () => {
-  it('uses one fixed one point five second animation', () => {
+describe('smooth chat chrome slide', () => {
+  it('uses one fixed smooth slide animation', () => {
     expect(CHAT_CHROME_ANIMATION).toEqual({
-      durationMs: 1500,
-      reducedDurationMs: 220,
+      durationMs: 450,
+      reducedDurationMs: 0,
       exitDurationMs: 0,
       headerTranslateY: -72,
       navbarTranslateY: 120,
-      navbarScale: 0.94,
-      shardCount: 18,
     });
-    expect(navbarShardMotion(0)).toEqual(navbarShardMotion(0));
-    expect(navbarShardMotion(7).dy).toBeGreaterThan(0);
   });
 
   it('keeps the whole chat completely still', () => {
@@ -28,8 +24,8 @@ describe('original chat chrome animation', () => {
   });
 
   it('leaves chat instantly with no reverse animation', () => {
-    expect(chatChromeDurationMs(true, false)).toBe(1500);
-    expect(chatChromeDurationMs(true, true)).toBe(220);
+    expect(chatChromeDurationMs(true, false)).toBe(450);
+    expect(chatChromeDurationMs(true, true)).toBe(0);
     expect(chatChromeDurationMs(false, false)).toBe(0);
     expect(chatChromeDurationMs(false, true)).toBe(0);
     const layout = readFileSync('app/(tabs)/_layout.tsx', 'utf8');
@@ -54,13 +50,17 @@ describe('original chat chrome animation', () => {
     expect(immersive).not.toContain('AsyncStorage');
   });
 
-  it('moves only the header upward and breaks only the navbar downward', () => {
+  it('slides only the header upward and the navbar downward', () => {
     const layout = readFileSync('app/(tabs)/_layout.tsx', 'utf8');
     expect(layout).toContain('height: desktop ? 72 : 58');
     expect(layout).toContain('CHAT_CHROME_ANIMATION.headerTranslateY');
     expect(layout).toContain('CHAT_CHROME_ANIMATION.navbarTranslateY');
-    expect(layout).toContain('navbarShardMotion(i)');
-    expect(layout).toContain('[0, 425, 875, 1300]');
+    expect(layout).not.toContain('NAVBAR_CRACKS');
+    expect(layout).not.toContain('NAVBAR_SHARDS');
+    expect(layout).not.toContain('navbarShardMotion');
+    expect(layout).not.toContain('navbarScale');
+    expect(layout).toContain('outputRange: [0, CHAT_CHROME_ANIMATION.headerTranslateY]');
+    expect(layout).toContain('outputRange: [0, CHAT_CHROME_ANIMATION.navbarTranslateY]');
     expect(layout).toContain('subscribeChatFullBleed');
     expect(layout).toContain('marginTop: !desktop && fullBleed');
     expect(layout).not.toContain('navbarShardMotion(navbarAnimation');
