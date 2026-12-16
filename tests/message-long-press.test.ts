@@ -7,14 +7,17 @@ const swipe = readFileSync('client/MessageSwipe.tsx', 'utf8');
 const server = readFileSync('server/calorie-api/server.mjs', 'utf8');
 
 describe('message long press and swipe actions', () => {
-  it('shows only reactions Reply Pin and the correct delete action', () => {
+  it('shows reactions link actions Reply Pin and the correct delete action', () => {
     expect(overlay).toContain("MESSAGE_REACTIONS = ['❤️', '😂', '😮', '😢', '😡', '👍']");
     expect(overlay).toContain('More reactions');
+    expect(overlay).toContain('>Open link</Text>');
+    expect(overlay).toContain('>Copy link</Text>');
+    expect(overlay).toContain('>Share link</Text>');
     expect(overlay).toContain('>Reply</Text>');
     expect(overlay).toContain("pinned ? 'Unpin' : 'Pin'");
     expect(roomChat).toContain('reactionsOnly');
     expect(overlay).toContain("own ? 'Unsend' : 'Delete for me'");
-    for (const forbidden of ['Forward', 'Translate', 'Copy', 'Report', '>More</Text>', 'Edit']) {
+    for (const forbidden of ['Forward', 'Translate', '>Copy</Text>', 'Report', '>More</Text>', 'Edit']) {
       expect(overlay).not.toContain(forbidden);
     }
   });
