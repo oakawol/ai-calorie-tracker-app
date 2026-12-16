@@ -35,6 +35,46 @@ function nativeWebViewPresent(): boolean {
   }
 }
 
+function localEmbedHtml(videoId: string, startSeconds: number, autoplay: boolean): string {
+  return `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin">
+<style>html,body{margin:0;padding:0;background:#000;height:100%;overflow:hidden}#player{width:100%;height:100%}</style></head>
+<body><div id="player"></div>
+<script>
+var player = null; var pending = []; var ready = false;
+function post(payload){ if(window.ReactNativeWebView){ window.ReactNativeWebView.postMessage(JSON.stringify(payload)); } }
+window.__musicCmd = function(cmd){
+  if(!player || !ready){ pending.push(cmd); return; }
+  if(cmd.type === 'play'){ player.playVideo(); }
+  if(cmd.type === 'pause'){ player.pauseVideo(); }
+  if(cmd.type === 'seek'){ player.seekTo(cmd.seconds, true); }
+  if(cmd.type === 'load'){ player.loadVideoById({ videoId: cmd.videoId, startSeconds: cmd.seconds }); }
+  if(cmd.type === 'cue'){ player.cueVideoById({ videoId: cmd.videoId, startSeconds: cmd.seconds }); }
+};
+post({ kind: 'booting' });
+var bootTimer = setInterval(function(){ if(!ready){ post({ kind: 'booting' }); } else { clearInterval(bootTimer); } }, 2000);
+</script>
+<script src="https://www.youtube.com/iframe_api" onerror="post({kind:'script_error'})"></script>
+<script>
+function onYouTubeIframeAPIReady(){
+  player = new YT.Player('player', {
+    videoId: ${JSON.stringify(videoId)},
+    playerVars: { autoplay: ${autoplay ? 1 : 0}, controls: 1, enablejsapi: 1, playsinline: 1, rel: 0, start: ${Math.max(0, Math.floor(startSeconds))}, origin: 'https://oakawol.online' },
+    events: {
+      onReady: function(){ ready = true; post({ kind: 'ready' }); var queued = pending; pending = []; queued.forEach(function(cmd){ window.__musicCmd(cmd); }); },
+      onStateChange: function(event){ var data = player.getVideoData ? player.getVideoData() : null; post({ kind: 'state', state: event.data, videoId: data ? data.video_id : null }); },
+      onError: function(event){ post({ kind: 'error', code: event.data }); }
+    }
+  });
+  setInterval(function(){
+    if(player && player.getCurrentTime){
+      var data = player.getVideoData ? player.getVideoData() : null;
+      post({ kind: 'time', seconds: player.getCurrentTime(), duration: player.getDuration ? player.getDuration() : 0, state: player.getPlayerState ? player.getPlayerState() : -1, videoId: data ? data.video_id : null });
+    }
+  }, 1000);
+}
+</script></body></html>`;
+}
+
 function RoomMusicPartyInner({
   roomId, me, memberCount, music, onMusic, expanded, onExpandedChange,
 }: {
@@ -80,7 +120,10 @@ function RoomMusicPartyInner({
   const lastCorrectionAtRef = useRef(0);
   const lastCommandRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
   const initialPlayerRef = useRef<{ roomId: string; videoId: string; startSeconds: number } | null>(null);
-  const playerSourceRef = useRef<{ key: string; source: { uri: string; headers: { Referer: string } } } | null>(null);
+  const playerSourceRef = useRef<{ key: string; source: { uri: string; headers: { Referer: string } } | { html: string; baseUrl: string } } | null>(null);
+  const [sourceAttempt, setSourceAttempt] = useState(0);
+  const sourceAttemptRef = useRef(0);
+  sourceAttemptRef.current = sourceAttempt;
   const tapPromptDismissedAtRef = useRef(0);
   const pendingCommandsRef = useRef<MusicPlayerCommand[]>([]);
   const playerStartedAtRef = useRef(0);
@@ -149,6 +192,7 @@ function RoomMusicPartyInner({
     setPlayerPhase('idle');
     setDismissed(false);
     setPosterVisible(true);
+    setSourceAttempt(0);
   }, [roomId]);
 
   useEffect(() => {
@@ -349,6 +393,18 @@ function RoomMusicPartyInner({
       const state = musicRef.current;
       const unavailable = payload.code === 100 || payload.code === 101 || payload.code === 150;
       if (isMusicPlayerConfigError(payload.code)) {
+        if (sourceAttemptRef.current === 0) {
+          playerReadyRef.current = false;
+          loadedQueueIdRef.current = null;
+          pendingCommandsRef.current = [];
+          playerStartedAtRef.current = Date.now();
+          lastHeartbeatAtRef.current = 0;
+          playerStateChangedAtRef.current = Date.now();
+          setPlayerPhase('loading');
+          setPosterVisible(true);
+          setSourceAttempt(1);
+          return;
+        }
         failPlayer('YouTube refused the embedded player. Tap Try again. If it still fails, open the song in YouTube.');
         return;
       }
@@ -505,6 +561,7 @@ function RoomMusicPartyInner({
     playerVideoIdRef.current = null;
     tapPromptDismissedAtRef.current = 0;
     durationRef.current = musicRef.current?.durationMs || 0;
+    setSourceAttempt(0);
     setActivationNonce(value => value + 1);
     setPlayerActive(true);
     if (expand) onExpandedChange(true);
@@ -609,14 +666,19 @@ function RoomMusicPartyInner({
     initialPlayerRef.current = { roomId: `${roomId}:${activationNonce}`, videoId: current.videoId, startSeconds };
   }
   const initialPlayer = initialPlayerRef.current;
-  const playerSourceKey = initialPlayer ? `${initialPlayer.roomId}|${initialPlayer.videoId}|${initialPlayer.startSeconds}` : '';
+  const playerSourceKey = initialPlayer ? `${initialPlayer.roomId}|${initialPlayer.videoId}|${initialPlayer.startSeconds}|${sourceAttempt}` : '';
   if (initialPlayer && playerSourceRef.current?.key !== playerSourceKey) {
     playerSourceRef.current = {
       key: playerSourceKey,
-      source: {
-        uri: musicPlayerPageUrl(initialPlayer.videoId, initialPlayer.startSeconds, music.status === 'playing') || 'https://oakawol.online/calorie-api/music-player',
-        headers: { Referer: MUSIC_PLAYER_REFERER },
-      },
+      source: sourceAttempt === 0
+        ? {
+            uri: musicPlayerPageUrl(initialPlayer.videoId, initialPlayer.startSeconds, music.status === 'playing') || 'https://oakawol.online/calorie-api/music-player',
+            headers: { Referer: MUSIC_PLAYER_REFERER },
+          }
+        : {
+            html: localEmbedHtml(initialPlayer.videoId, initialPlayer.startSeconds, music.status === 'playing'),
+            baseUrl: 'https://oakawol.online',
+          },
     };
   }
   const playerSource = playerSourceRef.current?.source;
@@ -671,6 +733,19 @@ function RoomMusicPartyInner({
   const canReset = true;
   const busyControl = busyAction === 'control' || busyAction === 'reset';
   const visibleNotice = notice || music.notice || '';
+  const retryLocalPlayer = () => {
+    if (sourceAttempt > 0) return false;
+    playerReadyRef.current = false;
+    loadedQueueIdRef.current = null;
+    pendingCommandsRef.current = [];
+    playerStartedAtRef.current = Date.now();
+    lastHeartbeatAtRef.current = 0;
+    playerStateChangedAtRef.current = Date.now();
+    setPlayerPhase('loading');
+    setPosterVisible(true);
+    setSourceAttempt(1);
+    return true;
+  };
 
   const playerElement = playerMounted && current ? (
           <View style={{ width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000', borderRadius: 14, overflow: 'hidden' }}>
@@ -693,7 +768,7 @@ function RoomMusicPartyInner({
               })
             ) : WebView ? (
               <WebView
-                key={`room-music-${roomId}-${activationNonce}`}
+                key={`room-music-${roomId}-${activationNonce}-${sourceAttempt}`}
                 ref={webViewRef as never}
                 style={{ flex: 1 }}
                 source={playerSource ?? { uri: 'https://oakawol.online/calorie-api/music-player', headers: { Referer: MUSIC_PLAYER_REFERER } }}
@@ -712,8 +787,8 @@ function RoomMusicPartyInner({
                 originWhitelist={['https://*', 'about:blank', 'data:*']}
                 onMessage={event => handlePlayerMessage(event.nativeEvent.data)}
                 onShouldStartLoadWithRequest={request => shouldAllowMusicWebViewNavigation(request.url, request.isTopFrame)}
-                onError={() => failPlayer('The player could not load. Check your internet connection and try again. Your chat is safe.')}
-                onHttpError={() => failPlayer('The player could not load. Check your internet connection and try again. Your chat is safe.')}
+                onError={() => { if (!retryLocalPlayer()) failPlayer('The player could not load. Check your internet connection and try again. Your chat is safe.'); }}
+                onHttpError={() => { if (!retryLocalPlayer()) failPlayer('The player could not load. Check your internet connection and try again. Your chat is safe.'); }}
                 onContentProcessDidTerminate={() => failPlayer('The player stopped. Try again. Your chat is safe.')}
                 onRenderProcessGone={() => failPlayer('The player stopped. Try again. Your chat is safe.')}
               />
