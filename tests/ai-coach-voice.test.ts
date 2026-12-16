@@ -2,8 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  appendCaption, base64ToBytes, bytesToBase64, coachVoiceStatus, initializeCoachVoiceAudio,
-  loadCoachVoiceNativeAudio, COACH_VOICE_FRESH_BUILD_MESSAGE,
+  appendCaption, base64ToBytes, bytesToBase64, coachVoiceNativeLoadMessage, coachVoiceStatus,
+  initializeCoachVoiceAudio, loadCoachVoiceExpoAudio, loadCoachVoiceNativeAudio,
+  COACH_VOICE_EXPO_AUDIO_MISSING_MESSAGE, COACH_VOICE_FRESH_BUILD_MESSAGE,
+  COACH_VOICE_PACKAGE_IMPORT_FAILED_MESSAGE, COACH_VOICE_PACKAGE_SHAPE_INVALID_MESSAGE,
+  COACH_VOICE_TWO_WAY_AUDIO_MISSING_MESSAGE,
 } from '../shared/coachVoice';
 
 const root = path.resolve(__dirname, '..');
@@ -20,7 +23,11 @@ describe('AI Coach voice conversation', () => {
   it('keeps the approved minimal blue orb screen on both themes', () => {
     const modal = read('client/AiCoachVoiceModal.tsx');
     expect(modal).toContain("dark ? '#000000' : '#FFFFFF'");
-    expect(modal).toContain("colors={['#1D4ED8', '#3B82F6', '#93C5FD', '#FFFFFF']}");
+    expect(modal).toContain("colors={['#1D4ED8', '#3B82F6', '#93C5FD', '#DBEAFE']}");
+    expect(modal).toContain("backgroundColor: 'rgba(255,255,255,0.16)'");
+    expect(modal).toContain("backgroundColor: 'rgba(255,255,255,0.24)'");
+    expect(modal).not.toContain("backgroundColor: 'rgba(255,255,255,0.88)'");
+    expect(modal).not.toContain("backgroundColor: 'rgba(219,234,254,0.82)'");
     expect(modal).toContain('Ask AI Coach');
     expect(modal).toContain('More voice options');
     expect(modal).toContain('Share transcript');
@@ -50,21 +57,40 @@ describe('AI Coach voice conversation', () => {
   it('checks the optional native module before loading the package', () => {
     let packageLoads = 0;
     const loadPackage = () => { packageLoads += 1; return { ok: true }; };
-    expect(loadCoachVoiceNativeAudio(() => null, loadPackage)).toBeNull();
+    expect(loadCoachVoiceNativeAudio(() => null, loadPackage)).toEqual({ status: 'two-way-audio-missing' });
     expect(packageLoads).toBe(0);
     expect(loadCoachVoiceNativeAudio(name => {
       expect(name).toBe('ExpoTwoWayAudio');
       return {};
-    }, loadPackage)).toEqual({ ok: true });
+    }, loadPackage)).toEqual({ status: 'ready', audio: { ok: true } });
     expect(packageLoads).toBe(1);
-    expect(loadCoachVoiceNativeAudio(() => { throw new Error('missing'); }, loadPackage)).toBeNull();
+    expect(loadCoachVoiceNativeAudio(() => { throw new Error('missing'); }, loadPackage))
+      .toEqual({ status: 'two-way-audio-missing' });
+    expect(loadCoachVoiceNativeAudio(() => ({}), () => { throw new Error('import'); }))
+      .toEqual({ status: 'package-import-failed' });
+    expect(loadCoachVoiceNativeAudio(() => ({}), loadPackage, () => false))
+      .toEqual({ status: 'package-shape-invalid' });
+    expect(loadCoachVoiceExpoAudio(name => {
+      expect(name).toBe('ExpoAudio');
+      return null;
+    }, loadPackage)).toEqual({ status: 'expo-audio-missing' });
+    expect(coachVoiceNativeLoadMessage({ status: 'two-way-audio-missing' }))
+      .toBe(COACH_VOICE_TWO_WAY_AUDIO_MISSING_MESSAGE);
+    expect(coachVoiceNativeLoadMessage({ status: 'expo-audio-missing' }))
+      .toBe(COACH_VOICE_EXPO_AUDIO_MISSING_MESSAGE);
+    expect(coachVoiceNativeLoadMessage({ status: 'package-import-failed' }))
+      .toBe(COACH_VOICE_PACKAGE_IMPORT_FAILED_MESSAGE);
+    expect(coachVoiceNativeLoadMessage({ status: 'package-shape-invalid' }))
+      .toBe(COACH_VOICE_PACKAGE_SHAPE_INVALID_MESSAGE);
     expect(COACH_VOICE_FRESH_BUILD_MESSAGE).toContain('fresh app build');
     expect(COACH_VOICE_FRESH_BUILD_MESSAGE).toContain('IPA or APK');
     const modal = read('client/AiCoachVoiceModal.tsx');
     expect(modal.indexOf('loadCoachVoiceNativeAudio(requireOptionalNativeModule')).toBeLessThan(
       modal.indexOf("require('@equationalapplications/expo-two-way-audio')"));
-    expect(modal).toContain("requireOptionalNativeModule('ExpoAudio')");
-    expect(modal).toContain('COACH_VOICE_FRESH_BUILD_MESSAGE');
+    expect(modal).toContain('loadCoachVoiceExpoAudio(requireOptionalNativeModule');
+    expect(modal).toContain('coachVoiceNativeLoadMessage(nativeLoad)');
+    expect(modal).toContain('coachVoiceNativeLoadMessage(expoAudioLoad)');
+    expect(modal).not.toContain('COACH_VOICE_FRESH_BUILD_MESSAGE');
   });
 
   it('asks permission then sets audio mode then initializes', async () => {

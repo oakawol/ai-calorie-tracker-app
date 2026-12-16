@@ -39,25 +39,88 @@ export function appendCaption(current: string, fragment: string, typed = false):
 
 export const COACH_VOICE_FRESH_BUILD_MESSAGE =
   'Voice chat needs the fresh app build. Install the new IPA or APK over this app, then tap Voice again.';
+export const COACH_VOICE_TWO_WAY_AUDIO_MISSING_MESSAGE =
+  'Voice audio is missing from this app build. Install the fresh IPA or APK over this app, then tap Voice again.';
+export const COACH_VOICE_EXPO_AUDIO_MISSING_MESSAGE =
+  'Phone audio is missing from this app build. Install the fresh IPA or APK over this app, then tap Voice again.';
+export const COACH_VOICE_PACKAGE_IMPORT_FAILED_MESSAGE =
+  'Voice audio could not load on this phone. Tap Retry. If it stays paused, install the fresh IPA or APK over this app.';
+export const COACH_VOICE_PACKAGE_SHAPE_INVALID_MESSAGE =
+  'Voice audio loaded with missing controls on this phone. Tap Retry. If it stays paused, install the fresh IPA or APK over this app.';
 export const COACH_VOICE_START_FAILED_MESSAGE =
   'Voice chat could not start on this phone. Tap Retry. If it keeps closing, install the fresh IPA or APK over this app.';
 
-/**
- * The two way audio package calls requireNativeModule at import time. That
- * throws inside the package on a native build that predates the module, so
- * the optional check must run before the package is ever loaded. A missing
- * module is a normal old build state, not a crash.
- */
+export type CoachVoiceNativeLoadResult<T> =
+  | { status: 'ready'; audio: T }
+  | { status: 'two-way-audio-missing' }
+  | { status: 'expo-audio-missing' }
+  | { status: 'package-import-failed' }
+  | { status: 'package-shape-invalid' };
+
+export function coachVoiceNativeLoadMessage<T>(result: CoachVoiceNativeLoadResult<T>): string {
+  switch (result.status) {
+    case 'two-way-audio-missing': return COACH_VOICE_TWO_WAY_AUDIO_MISSING_MESSAGE;
+    case 'expo-audio-missing': return COACH_VOICE_EXPO_AUDIO_MISSING_MESSAGE;
+    case 'package-import-failed': return COACH_VOICE_PACKAGE_IMPORT_FAILED_MESSAGE;
+    case 'package-shape-invalid': return COACH_VOICE_PACKAGE_SHAPE_INVALID_MESSAGE;
+    default: return '';
+  }
+}
+
+function loadCoachVoicePackage<T>(
+  requireOptionalNativeModule: (moduleName: string) => unknown,
+  moduleName: string,
+  missingStatus: 'two-way-audio-missing' | 'expo-audio-missing',
+  loadPackage: () => T,
+  validatePackage: (audio: T) => boolean,
+): CoachVoiceNativeLoadResult<T> {
+  let nativeModule: unknown;
+  try {
+    nativeModule = requireOptionalNativeModule(moduleName);
+  } catch {
+    return { status: missingStatus };
+  }
+  if (!nativeModule) return { status: missingStatus };
+  let audio: T;
+  try {
+    audio = loadPackage();
+  } catch {
+    return { status: 'package-import-failed' };
+  }
+  try {
+    if (!validatePackage(audio)) return { status: 'package-shape-invalid' };
+  } catch {
+    return { status: 'package-shape-invalid' };
+  }
+  return { status: 'ready', audio };
+}
+
 export function loadCoachVoiceNativeAudio<T>(
   requireOptionalNativeModule: (moduleName: string) => unknown,
   loadPackage: () => T,
-): T | null {
-  try {
-    if (!requireOptionalNativeModule('ExpoTwoWayAudio')) return null;
-    return loadPackage();
-  } catch {
-    return null;
-  }
+  validatePackage: (audio: T) => boolean = () => true,
+): CoachVoiceNativeLoadResult<T> {
+  return loadCoachVoicePackage(
+    requireOptionalNativeModule,
+    'ExpoTwoWayAudio',
+    'two-way-audio-missing',
+    loadPackage,
+    validatePackage,
+  );
+}
+
+export function loadCoachVoiceExpoAudio<T>(
+  requireOptionalNativeModule: (moduleName: string) => unknown,
+  loadPackage: () => T,
+  validatePackage: (audio: T) => boolean = () => true,
+): CoachVoiceNativeLoadResult<T> {
+  return loadCoachVoicePackage(
+    requireOptionalNativeModule,
+    'ExpoAudio',
+    'expo-audio-missing',
+    loadPackage,
+    validatePackage,
+  );
 }
 
 export interface CoachVoiceAudioMode {

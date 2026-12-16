@@ -9,8 +9,9 @@ import { requireOptionalNativeModule } from 'expo-modules-core';
 import { Camera, Captions, Image as ImageIcon, Mic, MicOff, Plus, Send, Settings2, Share2, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  appendCaption, base64ToBytes, bytesToBase64, coachVoiceStatus, initializeCoachVoiceAudio,
-  loadCoachVoiceNativeAudio, COACH_VOICE_FRESH_BUILD_MESSAGE, COACH_VOICE_START_FAILED_MESSAGE,
+  appendCaption, base64ToBytes, bytesToBase64, coachVoiceNativeLoadMessage, coachVoiceStatus,
+  initializeCoachVoiceAudio, loadCoachVoiceExpoAudio, loadCoachVoiceNativeAudio,
+  COACH_VOICE_START_FAILED_MESSAGE,
   type CoachVoiceAudioMode, type CoachVoiceState,
 } from '../shared/coachVoice';
 import { CALORIE_API_URL, oracleSessionToken, type ChatConversation, type ChatMessage } from '../src/lib/oracleAuth';
@@ -58,24 +59,30 @@ const LANGUAGES = [
   { label: 'English', value: 'english' },
 ] as const;
 
-function loadNativeAudio(): NativeAudio | null {
-  // The package calls requireNativeModule at import time, so the optional
-  // check has to pass before the package is loaded at all. Dynamic require
-  // keeps Background OTA safe on older native builds.
+function loadNativeAudio() {
   return loadCoachVoiceNativeAudio(requireOptionalNativeModule, () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require('@equationalapplications/expo-two-way-audio') as NativeAudio;
-  });
+  }, audio => Boolean(
+    audio
+    && typeof audio.initialize === 'function'
+    && typeof audio.tearDown === 'function'
+    && typeof audio.toggleRecording === 'function'
+    && typeof audio.playPCMData === 'function'
+    && typeof audio.bargeIn === 'function'
+    && typeof audio.addExpoTwoWayAudioEventListener === 'function',
+  ));
 }
 
-function loadExpoAudio(): ExpoAudio | null {
-  try {
-    if (!requireOptionalNativeModule('ExpoAudio')) return null;
+function loadExpoAudio() {
+  return loadCoachVoiceExpoAudio(requireOptionalNativeModule, () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require('expo-audio') as ExpoAudio;
-  } catch {
-    return null;
-  }
+  }, audio => Boolean(
+    audio
+    && typeof audio.AudioModule?.requestRecordingPermissionsAsync === 'function'
+    && typeof audio.setAudioModeAsync === 'function',
+  ));
 }
 
 export default function AiCoachVoiceModal({ visible, context, conversationId, onClose, onConversation }: Props) {
@@ -344,13 +351,20 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     setMuted(false);
     mutedRef.current = false;
     setState('connecting');
-    const native = loadNativeAudio();
-    const expoAudio = loadExpoAudio();
-    if (!native || !expoAudio) {
+    const nativeLoad = loadNativeAudio();
+    if (nativeLoad.status !== 'ready') {
       setState('error');
-      setError(COACH_VOICE_FRESH_BUILD_MESSAGE);
+      setError(coachVoiceNativeLoadMessage(nativeLoad));
       return;
     }
+    const expoAudioLoad = loadExpoAudio();
+    if (expoAudioLoad.status !== 'ready') {
+      setState('error');
+      setError(coachVoiceNativeLoadMessage(expoAudioLoad));
+      return;
+    }
+    const native = nativeLoad.audio;
+    const expoAudio = expoAudioLoad.audio;
     nativeRef.current = native;
     expoAudioRef.current = expoAudio;
     try {
@@ -561,35 +575,68 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
               }}
             >
               <Animated.View style={{
-                width: 238, height: 238, borderRadius: 119, overflow: 'hidden',
+                width: 286, height: 286, alignItems: 'center', justifyContent: 'center',
                 transform: [{ scale: orbScale }],
-                shadowColor: '#2563EB', shadowOffset: { width: 0, height: 18 },
-                shadowOpacity: dark ? 0.55 : 0.28, shadowRadius: 42, elevation: 18,
-                backgroundColor: '#3B82F6',
               }}>
                 <LinearGradient
-                  colors={['#1D4ED8', '#3B82F6', '#93C5FD', '#FFFFFF']}
-                  locations={[0, 0.38, 0.68, 1]}
-                  start={{ x: 0.25, y: 0 }}
-                  end={{ x: 0.72, y: 1 }}
-                  style={{ flex: 1 }}
-                >
-                  <Animated.View style={{
-                    position: 'absolute', left: 18, right: -30, bottom: 8, height: 118,
-                    borderRadius: 80, backgroundColor: 'rgba(255,255,255,0.88)',
-                    transform: [{ translateX: cloudX }, { translateY: cloudY }],
-                  }} />
-                  <Animated.View style={{
-                    position: 'absolute', left: -42, right: 42, bottom: -28, height: 112,
-                    borderRadius: 80, backgroundColor: 'rgba(219,234,254,0.82)',
-                    transform: [{ translateX: Animated.multiply(cloudX, -0.65) }],
-                  }} />
-                  <View style={{
-                    position: 'absolute', left: 42, top: 28, width: 72, height: 42,
-                    borderRadius: 36, backgroundColor: 'rgba(255,255,255,0.34)',
-                    transform: [{ rotate: '-18deg' }],
-                  }} />
-                </LinearGradient>
+                  colors={['rgba(59,130,246,0.34)', 'rgba(147,197,253,0.16)', 'rgba(255,255,255,0)']}
+                  locations={[0, 0.58, 1]}
+                  start={{ x: 0.5, y: 0.5 }}
+                  end={{ x: 1, y: 1 }}
+                  style={{ position: 'absolute', width: 286, height: 286, borderRadius: 143 }}
+                />
+                <Animated.View style={{
+                  width: 238, height: 238, borderRadius: 119, overflow: 'hidden',
+                  shadowColor: '#2563EB', shadowOffset: { width: 0, height: 18 },
+                  shadowOpacity: dark ? 0.5 : 0.24, shadowRadius: 42, elevation: 18,
+                  backgroundColor: '#60A5FA',
+                }}>
+                  <LinearGradient
+                    colors={['#1D4ED8', '#3B82F6', '#93C5FD', '#DBEAFE']}
+                    locations={[0, 0.34, 0.68, 1]}
+                    start={{ x: 0.22, y: 0 }}
+                    end={{ x: 0.78, y: 1 }}
+                    style={{ flex: 1 }}
+                  >
+                    <Animated.View style={{
+                      position: 'absolute', left: -58, right: -18, bottom: -34, height: 142,
+                      borderRadius: 90, backgroundColor: 'rgba(255,255,255,0.16)',
+                      transform: [{ translateX: cloudX }, { translateY: cloudY }],
+                    }} />
+                    <Animated.View style={{
+                      position: 'absolute', left: -24, right: -52, bottom: -18, height: 128,
+                      borderRadius: 90, backgroundColor: 'rgba(255,255,255,0.2)',
+                      transform: [{ translateX: Animated.multiply(cloudX, -0.72) }, { translateY: Animated.multiply(cloudY, -0.55) }],
+                    }} />
+                    <Animated.View style={{
+                      position: 'absolute', left: 8, right: -34, bottom: 4, height: 108,
+                      borderRadius: 84, backgroundColor: 'rgba(255,255,255,0.24)',
+                      transform: [{ translateX: Animated.multiply(cloudX, 0.58) }, { translateY: Animated.multiply(cloudY, 0.72) }],
+                    }} />
+                    <Animated.View style={{
+                      position: 'absolute', left: -38, right: 28, bottom: 20, height: 92,
+                      borderRadius: 80, backgroundColor: 'rgba(239,246,255,0.28)',
+                      transform: [{ translateX: Animated.multiply(cloudX, -0.42) }],
+                    }} />
+                    <Animated.View style={{
+                      position: 'absolute', left: 34, right: -8, bottom: 38, height: 72,
+                      borderRadius: 72, backgroundColor: 'rgba(255,255,255,0.22)',
+                      transform: [{ translateX: Animated.multiply(cloudX, 0.34) }, { translateY: Animated.multiply(cloudY, -0.4) }],
+                    }} />
+                    <LinearGradient
+                      colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.18)', 'rgba(255,255,255,0.42)']}
+                      locations={[0, 0.58, 1]}
+                      start={{ x: 0.5, y: 0.34 }}
+                      end={{ x: 0.5, y: 1 }}
+                      style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}
+                    />
+                    <View style={{
+                      position: 'absolute', left: 42, top: 28, width: 72, height: 42,
+                      borderRadius: 36, backgroundColor: 'rgba(255,255,255,0.2)',
+                      transform: [{ rotate: '-18deg' }],
+                    }} />
+                  </LinearGradient>
+                </Animated.View>
               </Animated.View>
             </Pressable>
           </View>
