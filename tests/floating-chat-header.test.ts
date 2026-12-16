@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../shared/floatingChatHeader';
 
 const roomChat = readFileSync('client/screens/RoomChatScreen.tsx', 'utf8');
+const roomProfile = readFileSync('client/RoomProfile.tsx', 'utf8');
 
 describe('floating chat header', () => {
   it('matches the approved preview sizes on a wide phone', () => {
@@ -21,7 +22,8 @@ describe('floating chat header', () => {
     expect(floatingChatHeaderLayout(360)).toMatchObject({ backSize: 42, avatarSize: 42, actionSize: 42 });
     expect(floatingChatHeaderLayout(834)).toMatchObject({ backSize: 52, avatarSize: 52, actionSize: 48 });
     expect(roomChat).not.toContain('{!compactChat && (');
-    expect(roomChat).toContain('accessibilityLabel="Music party"');
+    expect(roomChat).not.toContain('accessibilityLabel="Music party"');
+    expect(roomProfile).toContain("label: 'Music party'");
     expect(roomChat).toContain('accessibilityLabel="Search in room"');
     expect(roomChat).toContain('<MoreHorizontal');
   });
@@ -43,7 +45,7 @@ describe('floating chat header', () => {
   });
 
   it('hides right actions during typing or recording presence', () => {
-    expect(roomChat.match(/hidden=\{hideHeaderPresenceActions\}/g)).toHaveLength(3);
+    expect(roomChat.match(/hidden=\{hideHeaderPresenceActions\}/g)).toHaveLength(2);
     expect(roomChat).toContain("status.kind === 'typing' ? '#4ADE80'");
     expect(floatingChatHeaderLayout(420).statusFontSize).toBe(13.5);
     expect(floatingChatHeaderLayout(390).statusFontSize).toBe(13);

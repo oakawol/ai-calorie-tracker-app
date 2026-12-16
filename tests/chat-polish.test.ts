@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { DM_CHAT_DARK, DM_CHAT_LIGHT, contrastRatio, dmChatTheme } from '../shared/chatContrast';
 
 const roomChat = readFileSync('client/screens/RoomChatScreen.tsx', 'utf8');
+const roomProfile = readFileSync('client/RoomProfile.tsx', 'utf8');
 
 describe('Instagram DM chat polish', () => {
   it('uses pure black and white system themes with purple own bubbles', () => {
@@ -25,7 +26,8 @@ describe('Instagram DM chat polish', () => {
     expect(roomChat).toContain('backgroundColor: dm.online');
     expect(roomChat).toContain('Chat background');
     expect(roomChat).toContain('Search messages');
-    expect(roomChat).toContain('Music party');
+    expect(roomChat).not.toContain('accessibilityLabel="Music party"');
+    expect(roomProfile).toContain("label: 'Music party'");
   });
 
   it('uses integrated reply quote strip and bubble free emoji', () => {

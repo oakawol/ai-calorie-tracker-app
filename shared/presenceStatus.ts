@@ -18,8 +18,8 @@ function startOfDay(date: Date): number {
 
 /**
  * English last seen label in the phone local timezone.
- * Today and yesterday stay short. The past week names the weekday.
- * Anything older carries the full date so it never reads as recent.
+ * Today and yesterday stay short. Anything older carries the date.
+ * Every form stays short enough to show the full time in the header.
  */
 export function lastSeenLabel(at?: number, now = Date.now()): string {
   if (!at || !Number.isFinite(at) || at <= 0) return 'Last seen a while ago';
@@ -29,12 +29,11 @@ export function lastSeenLabel(at?: number, now = Date.now()): string {
   const dayGap = Math.round((startOfDay(today) - startOfDay(date)) / 86400000);
   if (dayGap <= 0) return `Last seen today at ${time}`;
   if (dayGap === 1) return `Last seen yesterday at ${time}`;
-  const weekday = date.toLocaleDateString('en-IN', { weekday: 'long' });
   const sameYear = date.getFullYear() === today.getFullYear();
   const day = date.toLocaleDateString('en-IN', sameYear
     ? { day: 'numeric', month: 'short' }
     : { day: 'numeric', month: 'short', year: 'numeric' });
-  return `Last seen ${weekday}, ${day} at ${time}`;
+  return `Last seen ${day} at ${time}`;
 }
 
 export function memberPresenceLabel(member: PresenceMember, now = Date.now()): string {

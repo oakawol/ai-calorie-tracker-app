@@ -6,7 +6,7 @@ import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
-import { Ban, Bell, BellOff, Camera, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreHorizontal, Music, Copy, Pause, Play, Square, Video, Plus, Search, Send, Smile, Trash2, Users, X, Footprints } from 'lucide-react-native';
+import { Ban, Bell, BellOff, Camera, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreHorizontal, Copy, Pause, Play, Square, Video, Plus, Search, Send, Smile, Trash2, Users, X, Footprints } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
@@ -3853,7 +3853,7 @@ export default function RoomChatScreen() {
                 </View>
               ) : null}
             </Pressable>
-            <Pressable accessibilityLabel="Open chat profile" onPress={() => setShowMembers(true)} style={[styles.floatingGlass, styles.floatingNamePill, { height: floatingHeader.pillHeight, marginLeft: floatingHeader.pillGap, marginRight: -floatingHeader.actionOverlap, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }]}>
+            <Pressable accessibilityLabel="Open chat profile" onPress={() => setShowMembers(true)} style={[styles.floatingGlass, styles.floatingNamePill, { height: floatingHeader.pillHeight, marginLeft: floatingHeader.pillGap - 8, marginRight: -(floatingHeader.actionOverlap + 5), paddingLeft: 18, paddingRight: 10, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }]}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 0 }}>
                 <Text numberOfLines={1} style={{ flexShrink: 1, color: floatingGlass.text, fontSize: floatingHeader.nameFontSize, lineHeight: 20, fontWeight: '800' }}>{roomDisplayTitle(activeRoom, me)}</Text>
                 <ChevronRight size={16} color={floatingGlass.text} strokeWidth={2.4} />
@@ -3870,7 +3870,7 @@ export default function RoomChatScreen() {
                 });
                 return (
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 }}>
-                    <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: floatingHeader.statusFontSize, lineHeight: 17, letterSpacing: 0.1, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '700', includeFontPadding: false }}>
+                    <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: floatingHeader.statusFontSize, lineHeight: 17, letterSpacing: 0, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '700', includeFontPadding: false }}>
                       {status.label}
                     </Text>
                   </View>
@@ -3880,11 +3880,6 @@ export default function RoomChatScreen() {
           </>
         )}
         <HeaderPresenceActionSlot progress={headerPresenceActionProgress} size={floatingHeader.actionSize} gap={0} hidden={hideHeaderPresenceActions}>
-          <Pressable accessibilityLabel="Music party" onPress={() => setMusicExpanded(current => !current)} style={[styles.headerCircle, { width: floatingHeader.actionSize, height: floatingHeader.actionSize, borderRadius: floatingHeader.actionSize / 2, backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }]}>
-            <Music size={floatingHeader.actionIconSize} color={music?.currentQueueId ? dm.accent : floatingGlass.text} strokeWidth={2.1} />
-          </Pressable>
-        </HeaderPresenceActionSlot>
-        <HeaderPresenceActionSlot progress={headerPresenceActionProgress} size={floatingHeader.actionSize} gap={0} leadingGap={floatingHeader.actionGap} hidden={hideHeaderPresenceActions}>
           <Pressable accessibilityLabel="Search in room" onPress={() => setShowRoomSearch(current => !current)} style={[styles.headerCircle, { width: floatingHeader.actionSize, height: floatingHeader.actionSize, borderRadius: floatingHeader.actionSize / 2, backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }]}>
             <Search size={floatingHeader.actionIconSize} color={floatingGlass.text} strokeWidth={2.1} />
           </Pressable>
