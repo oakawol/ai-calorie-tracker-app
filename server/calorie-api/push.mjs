@@ -100,6 +100,33 @@ function stringData(data = {}) {
     .map(([key, value]) => [key, String(value)]));
 }
 
+export function fcmDeliveredPayload(message) {
+  const roomId = String(message.data?.roomId || '');
+  const createdAt = String(message.data?.createdAt || '');
+  return {
+    message: {
+      token: message.to,
+      // Data only on purpose. A notification payload is displayed by
+      // Android without waking a terminated app, so the delivered ack
+      // task never ran and the sender stayed on one tick. This silent
+      // high priority wake carries no title and no body and no text.
+      data: stringData({
+        ackType: 'chat-delivered',
+        roomId,
+        messageId: message.data?.messageId,
+        createdAt,
+      }),
+      android: {
+        priority: 'HIGH',
+        ttl: `${Number(message.ttl || 86400)}s`,
+        // One queued wake per room is enough. The newest createdAt
+        // marks every earlier message delivered without marking read.
+        collapse_key: roomId ? `chat-delivered-${roomId}` : undefined,
+      },
+    },
+  };
+}
+
 export function fcmPayload(message) {
   const channelId = message.channelId || 'oakawol-chat';
   return {
@@ -126,13 +153,13 @@ export function fcmPayload(message) {
   };
 }
 
-async function sendFcm(message, config, fetchImpl) {
+async function sendFcm(message, config, fetchImpl, payload = fcmPayload(message)) {
   const accessToken = await fcmAccessToken(config, fetchImpl);
   const response = await fetchImpl(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(config.projectId)}/messages:send`, {
     method: 'POST',
     signal: AbortSignal.timeout(10000),
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(fcmPayload(message)),
+    body: JSON.stringify(payload),
   });
   const body = await response.json().catch(() => ({}));
   const errorCode = body?.error?.details?.find?.(item => item?.errorCode)?.errorCode || body?.error?.status || '';
@@ -227,7 +254,7 @@ async function sendExpo(messages, fetchImpl, deleteToken) {
         method: 'POST',
         signal: AbortSignal.timeout(10000),
         headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'Accept-Encoding': 'gzip, deflate' },
-        body: JSON.stringify(chunk.map(({ tokenType, platform, ...message }) => message)),
+        body: JSON.stringify(chunk.map(({ tokenType, platform, ackOnly, ...message }) => message)),
       });
       const payload = await response.json().catch(() => null);
       const tickets = Array.isArray(payload?.data) ? payload.data : [];
@@ -249,31 +276,50 @@ export async function sendPushMessages(messages, options = {}) {
   const directJobs = [];
   const failures = {};
   const noteFailure = code => { failures[code] = (failures[code] || 0) + 1; };
+  const queueDirect = (message, kind, job) => {
+    directJobs.push(job.catch(error => ({
+      ok: false,
+      invalidToken: false,
+      errorCode: /authentication/i.test(String(error?.message || '')) ? 'FCM_AUTH_FAILED' : 'FCM_NETWORK_FAILED',
+    })).then(result => ({ message, kind, result })));
+  };
   for (const message of messages) {
     if (message.tokenType === 'native' && message.platform === 'android' && config.fcm) {
-      directJobs.push(sendFcm(message, config.fcm, fetchImpl).catch(error => ({
-        ok: false,
-        invalidToken: false,
-        errorCode: /authentication/i.test(String(error?.message || '')) ? 'FCM_AUTH_FAILED' : 'FCM_NETWORK_FAILED',
-      })));
+      // Visible alert plus silent delivered wake. Muted rooms get the
+      // silent wake only, so double grey still arrives with no banner.
+      if (!message.ackOnly) queueDirect(message, 'visible', sendFcm(message, config.fcm, fetchImpl));
+      if (message.data?.roomId && message.data?.createdAt) {
+        queueDirect(message, 'delivered', sendFcm(message, config.fcm, fetchImpl, fcmDeliveredPayload(message)));
+      } else if (message.ackOnly) {
+        noteFailure('FCM_ACK_DATA_MISSING');
+      }
     } else if (message.tokenType === 'native' && message.platform === 'ios' && config.apns) {
-      directJobs.push(sendApns(message, config.apns).catch(() => ({ ok: false, invalidToken: false, errorCode: 'APNS_FAILED' })));
-    } else if (message.tokenType !== 'native' && config.expo) {
+      if (!message.ackOnly) queueDirect(message, 'visible', sendApns(message, config.apns));
+    } else if (message.tokenType !== 'native' && config.expo && !message.ackOnly) {
       expoMessages.push(message);
-    } else {
+    } else if (!message.ackOnly) {
       noteFailure(message.platform === 'android' ? 'FCM_NOT_CONFIGURED' : 'APNS_NOT_CONFIGURED');
     }
   }
   const directResults = await Promise.all(directJobs);
-  const directMessages = messages.filter(message => message.tokenType === 'native'
-    && ((message.platform === 'android' && config.fcm) || (message.platform === 'ios' && config.apns)));
-  directResults.forEach((result, index) => {
-    if (result.ok) accepted += 1;
-    else noteFailure(result.errorCode || 'PUSH_FAILED');
-    if (result.invalidToken) deleteToken(directMessages[index].to);
-  });
+  const acceptedMessages = new Set();
+  const deletedTokens = new Set();
+  for (const { message, kind, result } of directResults) {
+    if (result.ok) {
+      // A muted ack only message counts through its delivered wake.
+      // A visible message counts through its visible alert.
+      if (message.ackOnly ? kind === 'delivered' : kind === 'visible') acceptedMessages.add(message);
+    } else {
+      noteFailure(kind === 'delivered' ? `FCM_ACK_${result.errorCode || 'FAILED'}` : (result.errorCode || 'PUSH_FAILED'));
+    }
+    if (result.invalidToken && !deletedTokens.has(message.to)) {
+      deletedTokens.add(message.to);
+      deleteToken(message.to);
+    }
+  }
+  accepted += acceptedMessages.size;
   accepted += await sendExpo(expoMessages, fetchImpl, deleteToken);
-  if (messages.length && (accepted < messages.length || options.logAll)) {
+  if (messages.length && (accepted < messages.length || Object.keys(failures).length || options.logAll)) {
     // Counts and provider error codes only. Never tokens or message text.
     const summary = Object.entries(failures).map(([code, count]) => `${code}:${count}`).join(' ');
     (options.logger || console.log)(`push attempted=${messages.length} accepted=${accepted}${summary ? ` failures=${summary}` : ''}`);

@@ -82,21 +82,49 @@ export async function applyAppUpdate(): Promise<void> {
   }
 }
 
+/** Minimum gap between quiet background checks. Foreground returns inside this window reuse the last attempt. */
+export const BACKGROUND_CHECK_MIN_INTERVAL_MS = 30_000;
+/** How often the open app rechecks while it stays in use. */
+export const BACKGROUND_CHECK_INTERVAL_MS = 120_000;
+
+export function shouldRunBackgroundCheck(now: number, lastAttemptAt: number | null, minIntervalMs = BACKGROUND_CHECK_MIN_INTERVAL_MS): boolean {
+  return lastAttemptAt === null || now - lastAttemptAt >= minIntervalMs;
+}
+
+let lastBackgroundAttemptAt: number | null = null;
+let backgroundCheckInFlight: Promise<void> | null = null;
+
 /**
- * Optional launch check. The native config already checks on load
- * (updates.checkAutomatically ON_LOAD with no launch wait), so this only
- * downloads quietly in the background and never blocks or prompts. The
- * downloaded update applies on the next restart, or right away from
- * Settings. Failures are silent on purpose.
+ * Quiet background check used on launch, on every return to the foreground
+ * and on a repeating timer while the app stays open. Native ON_LOAD only
+ * runs on a cold start, so without this an app that was already open when
+ * an update was published would never see it. Downloads in the background
+ * and never blocks or prompts. The downloaded update applies on the next
+ * restart, or right away from the update pill and Settings. Concurrent
+ * calls share one check and failures stay silent so the app opens normally
+ * offline.
  */
-export async function checkForAppUpdateOnLaunch(): Promise<void> {
-  if (!getAppUpdateInfo().supported) return;
-  try {
-    const result = await Updates.checkForUpdateAsync();
-    if (result.isAvailable || result.isRollBackToEmbedded) {
-      await Updates.fetchUpdateAsync();
+export function checkForAppUpdateInBackground(now = Date.now()): Promise<void> {
+  if (!getAppUpdateInfo().supported) return Promise.resolve();
+  if (backgroundCheckInFlight) return backgroundCheckInFlight;
+  if (!shouldRunBackgroundCheck(now, lastBackgroundAttemptAt)) return Promise.resolve();
+  lastBackgroundAttemptAt = now;
+  backgroundCheckInFlight = (async () => {
+    try {
+      const result = await Updates.checkForUpdateAsync();
+      if (result.isAvailable || result.isRollBackToEmbedded) {
+        await Updates.fetchUpdateAsync();
+      }
+    } catch {
+      // Offline or no update published yet. The next foreground return or
+      // timer tick retries after the minimum interval.
+    } finally {
+      backgroundCheckInFlight = null;
     }
-  } catch {
-    // Offline or no update published yet. The app must still open normally.
-  }
+  })();
+  return backgroundCheckInFlight;
+}
+
+export async function checkForAppUpdateOnLaunch(): Promise<void> {
+  await checkForAppUpdateInBackground();
 }
