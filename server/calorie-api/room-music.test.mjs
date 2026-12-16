@@ -3,7 +3,7 @@ import test from 'node:test';
 import {
   applyMusicControl, assertYouTubeOEmbedUrl, buildYouTubeOEmbedUrl,
   buildYouTubeSearchUrl, fetchYouTubeOEmbed, musicPositionAt,
-  parseYouTubeVideoId, repairMusicStateAfterRemoval,
+  parseYouTubeVideoId, repairMusicStateAfterRemoval, repairStaleMusicState,
 } from './room-music.mjs';
 
 test('youtube id parsing accepts official links and bare ids only', () => {
@@ -111,4 +111,38 @@ test('removing the playing song advances to the following song', () => {
   const last = repairMusicStateAfterRemoval(state, 'b', ['a', 'b'], 9000);
   assert.equal(last.state.currentQueueId, null);
   assert.equal(last.state.status, 'idle');
+});
+
+test('duration report and stale playing session repair', () => {
+  const queue = ['a', 'b'];
+  let state = { currentQueueId: 'a', status: 'playing', positionMs: 0, updatedAt: 1000, hostUserId: 'host', durationMs: 0 };
+  let result = applyMusicControl(state, { type: 'duration', queueId: 'a', durationMs: 180000 }, 11000, queue);
+  assert.equal(result.changed, true);
+  state = result.state;
+  assert.equal(state.durationMs, 180000);
+  assert.equal(state.positionMs, 10000);
+  assert.equal(applyMusicControl(state, { type: 'duration', queueId: 'b', durationMs: 1000 }, 12000, queue), null);
+  const notYet = repairStaleMusicState(state, queue, 100000, true);
+  assert.equal(notYet.changed, false);
+  const advanced = repairStaleMusicState(state, queue, 200000, true);
+  assert.equal(advanced.changed, true);
+  assert.equal(advanced.state.currentQueueId, 'b');
+  assert.equal(advanced.state.status, 'playing');
+  assert.equal(advanced.state.durationMs, 0);
+  const finished = repairStaleMusicState({ ...state, currentQueueId: 'b' }, queue, 200000, false);
+  assert.equal(finished.state.currentQueueId, null);
+  assert.equal(finished.state.status, 'idle');
+  const legacyHostOnline = repairStaleMusicState(
+    { currentQueueId: 'a', status: 'playing', positionMs: 0, updatedAt: 0, hostUserId: 'host', durationMs: 0 },
+    queue, 3 * 60 * 60 * 1000, true,
+  );
+  assert.equal(legacyHostOnline.changed, false);
+  const legacyHostOffline = repairStaleMusicState(
+    { currentQueueId: 'a', status: 'playing', positionMs: 0, updatedAt: 0, hostUserId: 'host', durationMs: 0 },
+    queue, 3 * 60 * 60 * 1000, false,
+  );
+  assert.equal(legacyHostOffline.changed, true);
+  assert.equal(legacyHostOffline.state.currentQueueId, 'b');
+  const paused = repairStaleMusicState({ ...state, status: 'paused' }, queue, 999000, false);
+  assert.equal(paused.changed, false);
 });

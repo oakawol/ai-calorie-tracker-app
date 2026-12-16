@@ -20,7 +20,7 @@ import {
 import {
   MUSIC_QUEUE_MAX, MUSIC_REACTIONS, applyMusicControl, fetchYouTubeOEmbed,
   fetchYouTubeSearch, musicPositionAt, parseYouTubeVideoId,
-  repairMusicStateAfterRemoval, youtubeThumbnailUrl,
+  repairMusicStateAfterRemoval, repairStaleMusicState, youtubeThumbnailUrl,
 } from './room-music.mjs';
 
 const PORT = Number(process.env.PORT || 8793);
@@ -145,6 +145,8 @@ CREATE TABLE IF NOT EXISTS room_music_invites (id TEXT PRIMARY KEY, room_id TEXT
 CREATE INDEX IF NOT EXISTS room_music_invites_room_created ON room_music_invites(room_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS room_music_invite_responses (invite_id TEXT NOT NULL, user_id TEXT NOT NULL, display_name TEXT NOT NULL, status TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (invite_id, user_id));
 `);
+const musicStateColumns = db.prepare('PRAGMA table_info(room_music_state)').all().map(row => row.name);
+if (musicStateColumns.length && !musicStateColumns.includes('duration_ms')) db.exec('ALTER TABLE room_music_state ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0');
 const chatColumns = db.prepare('PRAGMA table_info(chat_history)').all().map(row => row.name);
 if (!chatColumns.includes('client_message_id')) db.exec('ALTER TABLE chat_history ADD COLUMN client_message_id TEXT');
 if (!chatColumns.includes('conversation_id')) db.exec('ALTER TABLE chat_history ADD COLUMN conversation_id TEXT');
@@ -2026,8 +2028,8 @@ function musicStateRow(roomId) {
 function saveMusicState(roomId, state) {
   const row = musicStateRow(roomId);
   const version = (row.version || 0) + 1;
-  db.prepare('UPDATE room_music_state SET current_queue_id = ?, status = ?, position_ms = ?, updated_at = ?, host_user_id = ?, version = ? WHERE room_id = ?')
-    .run(state.currentQueueId || null, state.status, Math.round(state.positionMs || 0), state.updatedAt, state.hostUserId || null, version, roomId);
+  db.prepare('UPDATE room_music_state SET current_queue_id = ?, status = ?, position_ms = ?, updated_at = ?, host_user_id = ?, version = ?, duration_ms = ? WHERE room_id = ?')
+    .run(state.currentQueueId || null, state.status, Math.round(state.positionMs || 0), state.updatedAt, state.hostUserId || null, version, Math.round(state.durationMs || 0), roomId);
   return version;
 }
 function musicStateShape(row) {
@@ -2037,6 +2039,7 @@ function musicStateShape(row) {
     positionMs: row.position_ms || 0,
     updatedAt: row.updated_at || 0,
     hostUserId: row.host_user_id || null,
+    durationMs: row.duration_ms || 0,
   };
 }
 function latestMusicInvite(roomId, currentQueueId) {
@@ -2090,6 +2093,13 @@ function repairMusicSession(room) {
     state.positionMs = Math.min(12 * 60 * 60 * 1000, Math.max(0, Number(state.positionMs) || 0));
     changed = true;
   }
+  const hostOnlineNow = state.hostUserId ? onlineUserIds().has(state.hostUserId) : false;
+  const stale = repairStaleMusicState(state, [...queueIds], serverNow, hostOnlineNow);
+  if (stale.changed) {
+    Object.assign(state, stale.state);
+    changed = true;
+    db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND superseded = 0').run(room.id);
+  }
   const invite = state.currentQueueId
     ? db.prepare('SELECT * FROM room_music_invites WHERE room_id = ? AND superseded = 0 ORDER BY created_at DESC, rowid DESC LIMIT 1').get(room.id)
     : null;
@@ -2138,6 +2148,7 @@ function musicPayload(room) {
     hostUserId: state.hostUserId,
     hostName: hostMember?.display_name || null,
     hostOnline: state.hostUserId ? onlineUserIds().has(state.hostUserId) : false,
+    durationMs: state.durationMs || 0,
     ownerId: room.owner_id,
     version: row.version || 0,
     searchConfigured: Boolean(YOUTUBE_API_KEY),
@@ -2183,6 +2194,7 @@ async function addMusicSong(room, member, input) {
     state.status = 'playing';
     state.positionMs = 0;
     state.updatedAt = now();
+    state.durationMs = 0;
   }
   saveMusicState(room.id, state);
   return { item };
@@ -3559,6 +3571,7 @@ const server = http.createServer(async (req, res) => {
           state.status = 'playing';
           state.positionMs = 0;
           state.updatedAt = now();
+          state.durationMs = 0;
           saveMusicState(musicRoomId, state);
           db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND superseded = 0').run(musicRoomId);
           const recipientCount = musicRecipientCount(musicRoomId, user.id);
@@ -3579,10 +3592,9 @@ const server = http.createServer(async (req, res) => {
         }
         if (musicSection === 'reset' && req.method === 'POST') {
           const state = musicStateShape(musicStateRow(musicRoomId));
-          const members = roomMembers(musicRoomId);
-          const hostOffline = !state.hostUserId || !onlineUserIds().has(state.hostUserId);
-          const allowed = canControlMusic(room, state, user.id) || members.length <= 1 || hostOffline;
-          if (!allowed) return json(res, 403, { error: 'Only the host can reset the music.' });
+          // Any room member can reset a stuck player. Reset only stops
+          // playback and keeps the queue and chat untouched.
+          void state;
           db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND superseded = 0').run(musicRoomId);
           saveMusicState(musicRoomId, {
             currentQueueId: null,
@@ -3590,6 +3602,7 @@ const server = http.createServer(async (req, res) => {
             positionMs: 0,
             updatedAt: now(),
             hostUserId: null,
+            durationMs: 0,
           });
           const notice = 'Music was reset. Your chat and queue are safe.';
           const music = { ...broadcastMusic(room), notice };
@@ -3621,11 +3634,11 @@ const server = http.createServer(async (req, res) => {
           const state = musicStateShape(musicStateRow(musicRoomId));
           const type = typeof body.type === 'string' ? body.type : '';
           const hostOffline = !state.hostUserId || !onlineUserIds().has(state.hostUserId);
-          const allowed = canControlMusic(room, state, user.id) || type === 'ended';
+          const allowed = canControlMusic(room, state, user.id) || type === 'ended' || type === 'duration';
           if (!allowed) return json(res, 403, { error: 'Only the host can control playback.' });
           if (!rateLimit(`room-music-control:${user.id}`, 240, 60000)) return json(res, 429, { error: 'Too many playback controls too quickly.' });
           const queueIds = musicQueueRows(musicRoomId).map(row => row.id);
-          const result = applyMusicControl(state, { type, positionMs: body.positionMs, queueId: body.queueId }, now(), queueIds);
+          const result = applyMusicControl(state, { type, positionMs: body.positionMs, queueId: body.queueId, durationMs: body.durationMs }, now(), queueIds);
           if (!result) return json(res, 400, { error: 'That playback control is not valid.' });
           if (result.changed) {
             if (result.state.currentQueueId !== state.currentQueueId) {
@@ -3633,6 +3646,7 @@ const server = http.createServer(async (req, res) => {
             }
             saveMusicState(musicRoomId, result.state);
           }
+          if (type === 'duration') return json(res, 200, { music: musicPayload(room) });
           return json(res, 200, { music: broadcastMusic(room) });
         }
         if (musicSection === 'react' && req.method === 'POST') {

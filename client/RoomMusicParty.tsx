@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Appearance, Image, Linking, NativeModules, Platform, Pressable, ScrollView, Text, TextInput, TurboModuleRegistry, View, useWindowDimensions } from 'react-native';
+import { AppState, Appearance, Image, Linking, NativeModules, Platform, Pressable, ScrollView, Text, TextInput, TurboModuleRegistry, View, useWindowDimensions } from 'react-native';
 import { ChevronDown, ExternalLink, Music, Pause, Play, RotateCcw, SkipForward, Trash2, X } from 'lucide-react-native';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import {
@@ -8,7 +8,7 @@ import {
   type RoomMusicSearchResult, type RoomMusicState,
 } from '../src/lib/roomChat';
 import {
-  expectedMusicPositionMs, formatMusicTime, musicClockOffsetMs, musicDriftDecision,
+  expectedMusicPositionMs, formatMusicTime, isMusicSessionPastEnd, musicClockOffsetMs, musicDriftDecision,
   musicPlayerWatchdogDecision, musicRequestNotice, parseYouTubeVideoId, queueMusicPlayerCommand,
   shouldAllowMusicWebViewNavigation, shouldApplyMusicCorrection, shouldApplyMusicSync,
   type MusicPlayerCommand,
@@ -50,6 +50,7 @@ window.__musicCmd = function(cmd){
   if(cmd.type === 'cue'){ player.cueVideoById({ videoId: cmd.videoId, startSeconds: cmd.seconds }); }
 };
 post({ kind: 'booting' });
+var bootTimer = setInterval(function(){ if(!ready){ post({ kind: 'booting' }); } else { clearInterval(bootTimer); } }, 2000);
 </script>
 <script src="https://www.youtube.com/iframe_api" onerror="post({kind:'script_error'})"></script>
 <script>
@@ -59,13 +60,14 @@ function onYouTubeIframeAPIReady(){
     playerVars: { autoplay: ${autoplay ? 1 : 0}, controls: 1, enablejsapi: 1, playsinline: 1, rel: 0, start: ${Math.max(0, Math.floor(startSeconds))}, origin: 'https://oakawol.online' },
     events: {
       onReady: function(){ ready = true; post({ kind: 'ready' }); var queued = pending; pending = []; queued.forEach(function(cmd){ window.__musicCmd(cmd); }); },
-      onStateChange: function(event){ post({ kind: 'state', state: event.data }); },
+      onStateChange: function(event){ var data = player.getVideoData ? player.getVideoData() : null; post({ kind: 'state', state: event.data, videoId: data ? data.video_id : null }); },
       onError: function(event){ post({ kind: 'error', code: event.data }); }
     }
   });
   setInterval(function(){
     if(player && player.getCurrentTime){
-      post({ kind: 'time', seconds: player.getCurrentTime(), duration: player.getDuration ? player.getDuration() : 0, state: player.getPlayerState ? player.getPlayerState() : -1 });
+      var data = player.getVideoData ? player.getVideoData() : null;
+      post({ kind: 'time', seconds: player.getCurrentTime(), duration: player.getDuration ? player.getDuration() : 0, state: player.getPlayerState ? player.getPlayerState() : -1, videoId: data ? data.video_id : null });
     }
   }, 1000);
 }
@@ -125,6 +127,13 @@ function RoomMusicPartyInner({
   const autoRetriesRef = useRef(0);
   const musicRef = useRef<RoomMusicState | null>(music);
   musicRef.current = music;
+  const playerVideoIdRef = useRef<string | null>(null);
+  const durationSentRef = useRef('');
+  const endedRetriesRef = useRef(0);
+  const meRef = useRef(me);
+  meRef.current = me;
+  const memberCountRef = useRef(memberCount);
+  memberCountRef.current = memberCount;
 
   const current = useMemo(
     () => music?.queue.find(song => song.id === music.currentQueueId) ?? null,
@@ -164,6 +173,11 @@ function RoomMusicPartyInner({
     lastHeartbeatAtRef.current = 0;
     playerStateChangedAtRef.current = 0;
     autoRetriesRef.current = 0;
+    playerVideoIdRef.current = null;
+    durationSentRef.current = '';
+    endedRetriesRef.current = 0;
+    durationRef.current = 0;
+    playerPositionRef.current = null;
     setPlayerPhase('idle');
     setDismissed(false);
     setPosterVisible(true);
@@ -246,9 +260,16 @@ function RoomMusicPartyInner({
     dispatchCommand(command);
   }, [dispatchCommand]);
 
+  const adPlaying = useCallback(() => {
+    const state = musicRef.current;
+    const song = state?.queue.find(item => item.id === state.currentQueueId) ?? null;
+    return Boolean(song && playerVideoIdRef.current && playerVideoIdRef.current !== song.videoId);
+  }, []);
+
   const syncPlayer = useCallback((force = false) => {
     const state = musicRef.current;
     if (!state || !joinedRef.current || !playerReadyRef.current) return;
+    if (adPlaying()) return;
     const now = Date.now();
     if (!shouldApplyMusicSync(lastSyncAtRef.current, now, force)) return;
     lastSyncAtRef.current = now;
@@ -262,7 +283,7 @@ function RoomMusicPartyInner({
     if (state.status !== 'playing' && playerStateRef.current === 1) {
       sendCommand({ type: 'pause' });
     }
-  }, [expectedMs, sendCommand]);
+  }, [adPlaying, expectedMs, sendCommand]);
 
   const failPlayer = useCallback((message: string) => {
     playerReadyRef.current = false;
@@ -271,16 +292,38 @@ function RoomMusicPartyInner({
     setPlayerPhase('error');
     setPosterVisible(false);
     setPlayerError(message);
+    setNotice(message);
   }, []);
 
+  const sendEnded = useCallback((queueId: string) => {
+    if (endedSentRef.current === queueId) return;
+    endedSentRef.current = queueId;
+    endedRetriesRef.current = 0;
+    const attempt = () => controlRoomMusic(roomId, { type: 'ended', queueId })
+      .then(onMusic)
+      .catch(() => {
+        endedRetriesRef.current += 1;
+        if (endedRetriesRef.current > 5) {
+          endedSentRef.current = null;
+          setError('The song ended but the room could not move on. Tap Next or Reset music.');
+          return;
+        }
+        setTimeout(() => {
+          if (musicRef.current?.currentQueueId === queueId && endedSentRef.current === queueId) void attempt();
+        }, 3000);
+      });
+    void attempt();
+  }, [onMusic, roomId]);
+
   const handlePlayerMessage = useCallback((raw: string) => {
-    let payload: { kind?: string; state?: number; seconds?: number; duration?: number; code?: number };
+    let payload: { kind?: string; state?: number; seconds?: number; duration?: number; code?: number; videoId?: string | null };
     try {
       payload = JSON.parse(raw) as typeof payload;
     } catch {
       return;
     }
     const now = Date.now();
+    if (typeof payload.videoId === 'string' && payload.videoId) playerVideoIdRef.current = payload.videoId;
     if (payload.kind === 'booting' || payload.kind === 'ready' || payload.kind === 'time' || payload.kind === 'state') {
       lastHeartbeatAtRef.current = now;
     }
@@ -319,32 +362,41 @@ function RoomMusicPartyInner({
       if (payload.state === 1) setPlayerPhase('ready');
       if (payload.state === 1 || payload.state === 2 || payload.state === 5) setPosterVisible(false);
     }
-    if (payload.kind === 'time' && typeof payload.seconds === 'number') {
+    if (payload.kind === 'time' && typeof payload.seconds === 'number' && !adPlaying()) {
       playerPositionRef.current = payload.seconds * 1000;
-      if (typeof payload.duration === 'number' && payload.duration > 0) durationRef.current = payload.duration * 1000;
+      if (typeof payload.duration === 'number' && payload.duration > 0) {
+        durationRef.current = payload.duration * 1000;
+        const state = musicRef.current;
+        const queueId = state?.currentQueueId;
+        const sentKey = queueId ? `${queueId}|${Math.round(durationRef.current)}` : '';
+        if (queueId && durationSentRef.current !== sentKey && state?.durationMs !== Math.round(durationRef.current)) {
+          durationSentRef.current = sentKey;
+          void controlRoomMusic(roomId, { type: 'duration', queueId, durationMs: Math.round(durationRef.current) })
+            .then(onMusic)
+            .catch(() => { durationSentRef.current = ''; });
+        }
+      }
     }
     if (payload.kind === 'error') {
-      failPlayer(payload.code === 101 || payload.code === 150
-        ? 'This video cannot play inside the app. Open it in YouTube to watch.'
+      const state = musicRef.current;
+      const unavailable = payload.code === 100 || payload.code === 101 || payload.code === 150;
+      const canSkip = Boolean(state && (state.hostUserId === meRef.current || state.ownerId === meRef.current
+        || !state.hostOnline || memberCountRef.current <= 1));
+      if (unavailable && canSkip && state?.currentQueueId) {
+        setNotice('That video cannot play inside the app. Moving to the next song.');
+        sendEnded(state.currentQueueId);
+        return;
+      }
+      failPlayer(unavailable
+        ? 'This video cannot play inside the app. The host can tap Next, or anyone can reset the music.'
         : 'This video could not play. Try again or choose another song.');
       return;
     }
-    if (payload.state === 0) {
-      const state = musicRef.current;
-      const queueId = state?.currentQueueId;
-      if (queueId && endedSentRef.current !== queueId) {
-        endedSentRef.current = queueId;
-        const sendEnded = () => controlRoomMusic(roomId, { type: 'ended', queueId })
-          .then(onMusic)
-          .catch(() => {
-            setTimeout(() => {
-              if (musicRef.current?.currentQueueId === queueId && endedSentRef.current === queueId) void sendEnded();
-            }, 3000);
-          });
-        void sendEnded();
-      }
+    if (payload.state === 0 && !adPlaying()) {
+      const queueId = musicRef.current?.currentQueueId;
+      if (queueId) sendEnded(queueId);
     }
-  }, [dispatchCommand, expectedMs, failPlayer, onMusic, roomId, syncPlayer]);
+  }, [adPlaying, dispatchCommand, expectedMs, failPlayer, onMusic, roomId, sendEnded, syncPlayer]);
 
   useEffect(() => {
     if (Platform.OS !== 'web') return undefined;
@@ -370,7 +422,19 @@ function RoomMusicPartyInner({
     return () => window.removeEventListener('message', listener);
   }, [handlePlayerMessage]);
 
+  const previousQueueIdRef = useRef<string | null>(null);
+  const startPlayerRef = useRef<((manual?: boolean, expand?: boolean) => void) | null>(null);
   useEffect(() => {
+    const queueId = current?.id ?? null;
+    if (previousQueueIdRef.current !== queueId) {
+      previousQueueIdRef.current = queueId;
+      durationRef.current = musicRef.current?.durationMs || 0;
+      playerPositionRef.current = null;
+      playerVideoIdRef.current = null;
+      durationSentRef.current = '';
+      endedSentRef.current = null;
+      autoRetriesRef.current = 0;
+    }
     if (!current) {
       playerReadyRef.current = false;
       loadedQueueIdRef.current = null;
@@ -382,16 +446,25 @@ function RoomMusicPartyInner({
       setPosterVisible(false);
       return;
     }
-    if (!joined || !playerActive) {
+    if (!joined) {
       initialPlayerRef.current = null;
       playerSourceRef.current = null;
       loadedQueueIdRef.current = null;
       return;
     }
+    if (!playerActive) {
+      initialPlayerRef.current = null;
+      playerSourceRef.current = null;
+      loadedQueueIdRef.current = null;
+      // A new song after a player error starts clean instead of staying
+      // stuck on the old error screen.
+      if (playerPhase === 'error') startPlayerRef.current?.(false, false);
+      return;
+    }
     if (loadedQueueIdRef.current !== current.id) {
       endedSentRef.current = null;
       setPlayerError('');
-      if (playerPhase !== 'error') setPlayerPhase(playerReadyRef.current ? 'ready' : 'loading');
+      setPlayerPhase(playerReadyRef.current ? 'ready' : 'loading');
       setPosterVisible(!playerReadyRef.current);
       sendCommand({
         type: musicRef.current?.status === 'playing' ? 'load' : 'cue',
@@ -413,7 +486,7 @@ function RoomMusicPartyInner({
     if (!joined || !current) return undefined;
     const timer = setInterval(() => {
       const state = musicRef.current;
-      if (!state) return;
+      if (!state || adPlaying()) return;
       const decision = musicDriftDecision({
         state,
         deviceNow: Date.now(),
@@ -437,9 +510,9 @@ function RoomMusicPartyInner({
       if (decision.kind === 'pause') sendCommand({ type: 'pause' });
     }, 6000);
     return () => clearInterval(timer);
-  }, [current, joined, sendCommand]);
+  }, [adPlaying, current, joined, sendCommand]);
 
-  const startPlayer = useCallback((manual = true) => {
+  const startPlayer = useCallback((manual = true, expand = true) => {
     const now = Date.now();
     if (manual) autoRetriesRef.current = 0;
     setDismissed(false);
@@ -457,15 +530,20 @@ function RoomMusicPartyInner({
     lastHeartbeatAtRef.current = 0;
     playerStateChangedAtRef.current = now;
     lastCommandRef.current = { key: '', at: 0 };
+    playerVideoIdRef.current = null;
+    durationRef.current = musicRef.current?.durationMs || 0;
     setActivationNonce(value => value + 1);
     setPlayerActive(true);
-    onExpandedChange(true);
+    if (expand) onExpandedChange(true);
   }, [onExpandedChange]);
+  startPlayerRef.current = startPlayer;
 
   const closePlayer = useCallback((dismiss = false) => {
     playerReadyRef.current = false;
     pendingCommandsRef.current = [];
     playerStartedAtRef.current = 0;
+    playerStateRef.current = null;
+    playerVideoIdRef.current = null;
     setPlayerActive(false);
     setPlayerPhase('idle');
     setPosterVisible(false);
@@ -474,12 +552,19 @@ function RoomMusicPartyInner({
   }, [onExpandedChange]);
 
   useEffect(() => {
-    if (!playerActive || !expanded || !current || !joined) return undefined;
+    if (!playerActive || !current || !joined || webViewMissing) return undefined;
+    if (Platform.OS !== 'web' && !webViewModule) return undefined;
     const timer = setInterval(() => {
+      const state = musicRef.current;
+      const knownDuration = durationRef.current || state?.durationMs || 0;
+      if (state?.currentQueueId && isMusicSessionPastEnd(state, knownDuration, Date.now(), clockOffsetRef.current)) {
+        sendEnded(state.currentQueueId);
+        return;
+      }
       const decision = musicPlayerWatchdogDecision({
         active: true,
         ready: playerReadyRef.current,
-        expectedPlaying: musicRef.current?.status === 'playing',
+        expectedPlaying: state?.status === 'playing' && !adPlaying(),
         playerState: playerStateRef.current,
         startedAt: playerStartedAtRef.current,
         lastHeartbeatAt: lastHeartbeatAtRef.current,
@@ -489,7 +574,7 @@ function RoomMusicPartyInner({
       });
       if (decision === 'retry') {
         autoRetriesRef.current += 1;
-        startPlayer(false);
+        startPlayer(false, false);
       } else if (decision === 'fail') {
         failPlayer('The player got stuck while loading. Try again or reset the music. Your chat is safe.');
       } else if (decision === 'tap_to_play') {
@@ -498,10 +583,24 @@ function RoomMusicPartyInner({
       }
     }, 1000);
     return () => clearInterval(timer);
-  }, [current, expanded, failPlayer, joined, playerActive, startPlayer]);
+  }, [adPlaying, current, failPlayer, joined, playerActive, sendEnded, startPlayer, webViewMissing, webViewModule]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', nextState => {
+      if (nextState !== 'active') return;
+      const now = Date.now();
+      if (playerActive) {
+        playerStartedAtRef.current = now;
+        lastHeartbeatAtRef.current = now;
+        playerStateChangedAtRef.current = now;
+        setTimeout(() => syncPlayer(true), 800);
+      }
+    });
+    return () => subscription.remove();
+  }, [playerActive, syncPlayer]);
 
   const act = async (fn: () => Promise<void>, action = 'music') => {
-    if (busyAction && action !== 'reset') return;
+    if (busyAction && action !== 'reset' && action !== 'control') return;
     setBusyAction(action);
     setError('');
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -524,12 +623,14 @@ function RoomMusicPartyInner({
   if (!expanded && dismissed) return null;
   if (!current && music.queue.length === 0 && !expanded) return null;
 
-  const positionMs = current ? expectedMusicPositionMs(music, Date.now(), clockOffsetRef.current) : 0;
+  const durationMs = durationRef.current || music.durationMs || 0;
+  const rawPositionMs = current ? expectedMusicPositionMs(music, Date.now(), clockOffsetRef.current) : 0;
+  const positionMs = durationMs > 0 ? Math.min(rawPositionMs, durationMs) : rawPositionMs;
   void tick;
-  const durationMs = durationRef.current;
   const progress = durationMs > 0 ? Math.min(1, positionMs / durationMs) : 0;
   const WebView = webViewModule?.WebView;
-  const showPlayer = Boolean(expanded && playerActive && current && joined && (Platform.OS === 'web' || WebView));
+  const playerMounted = Boolean(playerActive && current && joined && (Platform.OS === 'web' || WebView));
+  const showPlayer = Boolean(expanded && playerMounted);
   const startSeconds = Math.floor(positionMs / 1000);
   if (current && playerActive && (!initialPlayerRef.current || initialPlayerRef.current.roomId !== `${roomId}:${activationNonce}`)) {
     initialPlayerRef.current = { roomId: `${roomId}:${activationNonce}`, videoId: current.videoId, startSeconds };
@@ -582,12 +683,88 @@ function RoomMusicPartyInner({
     setSearchResults([]);
   });
 
-  const canReset = Boolean(canControl || memberCount <= 1 || !music.hostUserId || !music.hostOnline);
+  const canReset = true;
+  const busyControl = busyAction === 'control' || busyAction === 'reset';
   const visibleNotice = notice || music.notice || '';
+
+  const playerElement = playerMounted && current ? (
+          <View style={{ width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000', borderRadius: 14, overflow: 'hidden' }}>
+            {Platform.OS === 'web' ? (
+              React.createElement('iframe', {
+                key: `room-music-${roomId}-${activationNonce}`,
+                ref: iframeRef,
+                title: current.title,
+                src: iframeSrc,
+                allow: 'accelerometer; autoplay; encrypted-media; picture-in-picture; fullscreen',
+                allowFullScreen: true,
+                style: { width: '100%', height: '100%', border: 0 },
+                onLoad: () => {
+                  iframeRef.current?.contentWindow?.postMessage(
+                    JSON.stringify({ event: 'listening', id: 'room-music' }),
+                    'https://www.youtube.com',
+                  );
+                  setTimeout(() => syncPlayer(true), 600);
+                },
+              })
+            ) : WebView ? (
+              <WebView
+                key={`room-music-${roomId}-${activationNonce}`}
+                ref={webViewRef as never}
+                style={{ flex: 1 }}
+                source={playerSource ?? { html: '<html><body style="margin:0;background:#000"></body></html>', baseUrl: 'https://oakawol.online' }}
+                javaScriptEnabled
+                domStorageEnabled
+                allowsInlineMediaPlayback
+                mediaPlaybackRequiresUserAction={false}
+                allowsFullscreenVideo
+                allowsBackForwardNavigationGestures={false}
+                javaScriptCanOpenWindowsAutomatically={false}
+                setSupportMultipleWindows={false}
+                scrollEnabled={false}
+                nestedScrollEnabled={false}
+                bounces={false}
+                overScrollMode="never"
+                originWhitelist={['https://*', 'about:blank', 'data:*']}
+                onMessage={event => handlePlayerMessage(event.nativeEvent.data)}
+                onShouldStartLoadWithRequest={request => shouldAllowMusicWebViewNavigation(request.url, request.isTopFrame)}
+                onError={() => failPlayer('The player could not load. Check your internet connection and try again. Your chat is safe.')}
+                onHttpError={() => failPlayer('The player could not load. Check your internet connection and try again. Your chat is safe.')}
+                onContentProcessDidTerminate={() => failPlayer('The player stopped. Try again. Your chat is safe.')}
+                onRenderProcessGone={() => failPlayer('The player stopped. Try again. Your chat is safe.')}
+              />
+            ) : null}
+            {expanded && playerPhase === 'loading' && posterVisible && current.thumbnailUrl ? (
+              <View pointerEvents="none" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: '#000' }}>
+                <Image source={{ uri: current.thumbnailUrl }} style={{ width: '100%', height: '100%', opacity: 0.82 }} resizeMode="cover" />
+                <View style={{ position: 'absolute', left: 12, bottom: 12, borderRadius: 999, backgroundColor: 'rgba(0,0,0,0.72)', paddingHorizontal: 12, paddingVertical: 7 }}>
+                  <Text style={{ color: '#FFF8E7', fontSize: 12, fontWeight: '900' }}>Loading song</Text>
+                </View>
+              </View>
+            ) : null}
+            {expanded && playerPhase === 'tap' ? (
+              <Pressable
+                accessibilityLabel="Tap to play music"
+                onPress={() => {
+                  setPlayerPhase('ready');
+                  sendCommand({ type: 'seek', seconds: expectedMs() / 1000 });
+                  sendCommand({ type: 'play' });
+                }}
+                style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.28)' }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 999, backgroundColor: colors.green, paddingHorizontal: 18, paddingVertical: 11 }}>
+                  <Play size={18} color="#10231A" />
+                  <Text style={{ color: '#10231A', fontWeight: '900' }}>Tap to play</Text>
+                </View>
+              </Pressable>
+            ) : null}
+          </View>
+  ) : null;
 
   if (!expanded) {
     return (
       <View style={{ marginHorizontal: 10, marginBottom: 6, borderWidth: 1.5, borderColor: '#C98A4B', borderRadius: 18, backgroundColor: colors.card, overflow: 'hidden', padding: 10, gap: 8 }}>
+        {playerElement ? (
+          <View style={{ width: 1, height: 1, opacity: 0, overflow: 'hidden' }}>{playerElement}</View>
+        ) : null}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           {current?.thumbnailUrl ? (
             <Image source={{ uri: current.thumbnailUrl }} style={{ width: 64, height: 38, borderRadius: 9 }} resizeMode="cover" />
@@ -606,7 +783,7 @@ function RoomMusicPartyInner({
           </View>
           <Pressable
             accessibilityLabel={current ? 'Open music player' : 'Open music queue'}
-            onPress={current ? openPlayer : () => onExpandedChange(true)}
+            onPress={current ? (playerActive ? () => onExpandedChange(true) : openPlayer) : () => onExpandedChange(true)}
             style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: colors.green, alignItems: 'center', justifyContent: 'center' }}>
             <Play size={18} color="#10231A" />
           </Pressable>
@@ -669,7 +846,7 @@ function RoomMusicPartyInner({
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 2 }}>
         <Music size={18} color={colors.coral} />
         <Text style={{ flex: 1, color: colors.text, fontWeight: '900', fontSize: 14 }}>Music party</Text>
-        <Pressable accessibilityLabel="Minimise music player" onPress={() => closePlayer(false)} style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' }}>
+        <Pressable accessibilityLabel="Minimise music player" onPress={() => onExpandedChange(false)} style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' }}>
           <ChevronDown size={20} color={colors.text} />
         </Pressable>
         <Pressable accessibilityLabel="Close music party" onPress={() => closePlayer(true)} style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' }}>
@@ -677,77 +854,7 @@ function RoomMusicPartyInner({
         </Pressable>
       </View>
       <ScrollView style={{ flexShrink: 1, minHeight: 0 }} nestedScrollEnabled keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexDirection: 'column', gap: 12, padding: 12 }}>
-        {showPlayer && current ? (
-          <View style={{ width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000', borderRadius: 14, overflow: 'hidden' }}>
-            {Platform.OS === 'web' ? (
-              React.createElement('iframe', {
-                key: `room-music-${roomId}-${activationNonce}`,
-                ref: iframeRef,
-                title: current.title,
-                src: iframeSrc,
-                allow: 'accelerometer; autoplay; encrypted-media; picture-in-picture; fullscreen',
-                allowFullScreen: true,
-                style: { width: '100%', height: '100%', border: 0 },
-                onLoad: () => {
-                  iframeRef.current?.contentWindow?.postMessage(
-                    JSON.stringify({ event: 'listening', id: 'room-music' }),
-                    'https://www.youtube.com',
-                  );
-                  setTimeout(() => syncPlayer(true), 600);
-                },
-              })
-            ) : WebView ? (
-              <WebView
-                key={`room-music-${roomId}-${activationNonce}`}
-                ref={webViewRef as never}
-                style={{ flex: 1 }}
-                source={playerSource ?? { html: '<html><body style="margin:0;background:#000"></body></html>', baseUrl: 'https://oakawol.online' }}
-                javaScriptEnabled
-                domStorageEnabled
-                allowsInlineMediaPlayback
-                mediaPlaybackRequiresUserAction={false}
-                allowsFullscreenVideo
-                allowsBackForwardNavigationGestures={false}
-                javaScriptCanOpenWindowsAutomatically={false}
-                setSupportMultipleWindows={false}
-                scrollEnabled={false}
-                nestedScrollEnabled={false}
-                bounces={false}
-                overScrollMode="never"
-                originWhitelist={['https://*', 'about:blank', 'data:*']}
-                onMessage={event => handlePlayerMessage(event.nativeEvent.data)}
-                onShouldStartLoadWithRequest={request => shouldAllowMusicWebViewNavigation(request.url, request.isTopFrame)}
-                onError={() => failPlayer('The player could not load. Check your internet connection and try again. Your chat is safe.')}
-                onHttpError={() => failPlayer('The player could not load. Check your internet connection and try again. Your chat is safe.')}
-                onContentProcessDidTerminate={() => failPlayer('The player stopped. Try again. Your chat is safe.')}
-                onRenderProcessGone={() => failPlayer('The player stopped. Try again. Your chat is safe.')}
-              />
-            ) : null}
-            {playerPhase === 'loading' && posterVisible && current.thumbnailUrl ? (
-              <View pointerEvents="none" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: '#000' }}>
-                <Image source={{ uri: current.thumbnailUrl }} style={{ width: '100%', height: '100%', opacity: 0.82 }} resizeMode="cover" />
-                <View style={{ position: 'absolute', left: 12, bottom: 12, borderRadius: 999, backgroundColor: 'rgba(0,0,0,0.72)', paddingHorizontal: 12, paddingVertical: 7 }}>
-                  <Text style={{ color: '#FFF8E7', fontSize: 12, fontWeight: '900' }}>Loading song</Text>
-                </View>
-              </View>
-            ) : null}
-            {playerPhase === 'tap' ? (
-              <Pressable
-                accessibilityLabel="Tap to play music"
-                onPress={() => {
-                  setPlayerPhase('ready');
-                  sendCommand({ type: 'seek', seconds: expectedMs() / 1000 });
-                  sendCommand({ type: 'play' });
-                }}
-                style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.28)' }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 999, backgroundColor: colors.green, paddingHorizontal: 18, paddingVertical: 11 }}>
-                  <Play size={18} color="#10231A" />
-                  <Text style={{ color: '#10231A', fontWeight: '900' }}>Tap to play</Text>
-                </View>
-              </Pressable>
-            ) : null}
-          </View>
-        ) : current?.thumbnailUrl ? (
+        {showPlayer && current ? playerElement : current?.thumbnailUrl ? (
           <View style={{ width: '100%', aspectRatio: 16 / 9, borderRadius: 14, overflow: 'hidden', backgroundColor: '#000' }}>
             <Image
               source={{ uri: current.thumbnailUrl }}
@@ -890,7 +997,7 @@ function RoomMusicPartyInner({
                   <>
                     <Pressable
                       accessibilityLabel="Seek back ten seconds"
-                      disabled={busy}
+                      disabled={busyControl}
                       onPress={() => void act(async () => {
                         onMusic(await controlRoomMusic(roomId, { type: 'seek', positionMs: Math.max(0, positionMs - 10000) }));
                       })}
@@ -899,7 +1006,7 @@ function RoomMusicPartyInner({
                     </Pressable>
                     <Pressable
                       accessibilityLabel={music.status === 'playing' ? 'Pause music for room' : 'Play music for room'}
-                      disabled={busy}
+                      disabled={busyControl}
                       onPress={() => {
                         if (music.status !== 'playing' && !playerActive) openPlayer();
                         else sendCommand({ type: music.status === 'playing' ? 'pause' : 'play' });
@@ -914,7 +1021,7 @@ function RoomMusicPartyInner({
                     </Pressable>
                     <Pressable
                       accessibilityLabel="Seek forward ten seconds"
-                      disabled={busy}
+                      disabled={busyControl}
                       onPress={() => void act(async () => {
                         onMusic(await controlRoomMusic(roomId, { type: 'seek', positionMs: positionMs + 10000 }));
                       })}
@@ -923,7 +1030,7 @@ function RoomMusicPartyInner({
                     </Pressable>
                     <Pressable
                       accessibilityLabel="Next song"
-                      disabled={busy}
+                      disabled={busyControl}
                       onPress={() => void act(async () => {
                         onMusic(await controlRoomMusic(roomId, { type: 'next' }));
                       })}
@@ -1079,7 +1186,7 @@ function RoomMusicPartyInner({
           <View style={{ gap: 8 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Text style={{ color: colors.text, fontWeight: '900', flex: 1 }}>Queue</Text>
-              {!canControl && music.hostUserId !== me ? (
+              {!canControl && music.hostUserId !== me && !music.hostOnline ? (
                 <Pressable
                   accessibilityLabel="Become music host"
                   disabled={busy}

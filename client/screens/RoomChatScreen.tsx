@@ -1686,6 +1686,9 @@ export default function RoomChatScreen() {
       void refreshRooms().catch(() => undefined);
       const roomId = activeRoomRef.current;
       if (roomId) {
+        void roomMusicState(roomId).then(next => {
+          if (activeRoomRef.current === roomId) applyMusic(next);
+        }).catch(() => undefined);
         void roomMessages(roomId, undefined, undefined, ROOM_CACHE_FIRST_PAGE).then(result => {
           if (activeRoomRef.current !== roomId) return;
           setMessages(current => {
@@ -1704,6 +1707,21 @@ export default function RoomChatScreen() {
     return () => { socket.close(); socketRef.current = null; setChatImmersive(false); setChatFullBleed(false); setActiveChatRoom(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signedIn]));
+
+  // Music state must never sit stale when a socket event was missed.
+  // A slow poll also lets the server repair a finished session.
+  useEffect(() => {
+    if (!activeRoomId) return undefined;
+    const roomId = activeRoomId;
+    const refreshMusic = () => {
+      void roomMusicState(roomId).then(next => {
+        if (activeRoomRef.current === roomId) applyMusic(next);
+      }).catch(() => undefined);
+    };
+    if (musicExpanded && !musicRef.current) refreshMusic();
+    const timer = setInterval(refreshMusic, 25000);
+    return () => clearInterval(timer);
+  }, [activeRoomId, applyMusic, musicExpanded]);
 
   useEffect(() => {
     if (!activeRoomId || !accountRef.current || !messages.length) return;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  expectedMusicPositionMs, formatMusicTime, musicClockOffsetMs,
+  expectedMusicPositionMs, formatMusicTime, isMusicSessionPastEnd, musicClockOffsetMs,
   musicDriftDecision, musicRequestNotice, parseYouTubeVideoId, sanitizeRoomMusicState,
   musicPlayerWatchdogDecision, queueMusicPlayerCommand, shouldAllowMusicWebViewNavigation,
   shouldApplyMusicCorrection, shouldApplyMusicSync,
@@ -113,6 +113,16 @@ describe('music player stuck recovery', () => {
     expect(shouldAllowMusicWebViewNavigation('about:blank', true)).toBe(true);
     expect(shouldAllowMusicWebViewNavigation('https://www.youtube.com/watch?v=dQw4w9WgXcQ', true)).toBe(false);
     expect(shouldAllowMusicWebViewNavigation('https://www.youtube.com/embed/dQw4w9WgXcQ', false)).toBe(true);
+    expect(shouldAllowMusicWebViewNavigation('https://www.youtube.com/embed/dQw4w9WgXcQ', true)).toBe(true);
+    expect(shouldAllowMusicWebViewNavigation('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ', true)).toBe(true);
+    expect(shouldAllowMusicWebViewNavigation('https://accounts.google.com/signin', true)).toBe(false);
     expect(shouldAllowMusicWebViewNavigation('javascript:alert(1)', false)).toBe(false);
+  });
+  it('detects a playing session already past the song end', () => {
+    const state = { status: 'playing' as const, positionMs: 0, updatedAt: 100000, serverNow: 100000 };
+    expect(isMusicSessionPastEnd(state, 180000, 279000, 0)).toBe(false);
+    expect(isMusicSessionPastEnd(state, 180000, 282000, 0)).toBe(true);
+    expect(isMusicSessionPastEnd({ ...state, status: 'paused' as const }, 180000, 999000, 0)).toBe(false);
+    expect(isMusicSessionPastEnd(state, 0, 999000, 0)).toBe(false);
   });
 });

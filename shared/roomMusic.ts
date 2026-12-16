@@ -62,6 +62,7 @@ export interface MusicSyncState {
   positionMs: number;
   updatedAt: number;
   serverNow: number;
+  durationMs?: number;
 }
 
 // Clock offset learned when a state payload arrives.
@@ -173,6 +174,7 @@ export interface SanitizedRoomMusicState {
   hostUserId: string | null;
   hostName: string | null;
   hostOnline: boolean;
+  durationMs: number;
   ownerId: string;
   version: number;
   searchConfigured: boolean;
@@ -304,6 +306,7 @@ export function sanitizeRoomMusicState(value: unknown, expectedRoomId = ''): San
     hostUserId: cleanText(raw.hostUserId, '', 100) || null,
     hostName: cleanText(raw.hostName, '', 80) || null,
     hostOnline: raw.hostOnline === true,
+    durationMs: currentQueueId ? Math.min(12 * 60 * 60 * 1000, Math.max(0, cleanNumber(raw.durationMs))) : 0,
     ownerId: cleanText(raw.ownerId, '', 100),
     version: Math.max(0, Math.floor(cleanNumber(raw.version))),
     searchConfigured: raw.searchConfigured === true,
@@ -311,6 +314,19 @@ export function sanitizeRoomMusicState(value: unknown, expectedRoomId = ''): San
     notice: cleanText(raw.notice, '', 240) || null,
     invite,
   };
+}
+
+// A playing session whose shared position is already past the known song
+// length is finished even when no phone sent the ended event. This happens
+// when every player was closed or backgrounded at the end of the song.
+export function isMusicSessionPastEnd(
+  state: MusicSyncState,
+  durationMs: number,
+  deviceNow: number,
+  clockOffsetMs: number,
+): boolean {
+  if (state.status !== 'playing' || durationMs <= 0) return false;
+  return expectedMusicPositionMs(state, deviceNow, clockOffsetMs) >= durationMs + 2000;
 }
 
 export const MUSIC_PLAYER_READY_TIMEOUT_MS = 8000;
@@ -387,5 +403,10 @@ export function shouldAllowMusicWebViewNavigation(url: string, isTopFrame: boole
   }
   if (parsed.protocol !== 'https:') return false;
   if (!isTopFrame) return true;
-  return parsed.hostname === 'oakawol.online';
+  if (parsed.hostname === 'oakawol.online') return true;
+  // Some WebViews report the player iframe as the top frame. The official
+  // embed path must load or the player sits on the loading poster forever.
+  // Watch and sign in pages stay blocked.
+  const embedHost = parsed.hostname === 'www.youtube.com' || parsed.hostname === 'www.youtube-nocookie.com';
+  return embedHost && parsed.pathname.startsWith('/embed/');
 }

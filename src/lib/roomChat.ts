@@ -152,6 +152,7 @@ export interface RoomMusicState {
   hostUserId: string | null;
   hostName: string | null;
   hostOnline: boolean;
+  durationMs: number;
   ownerId: string;
   version: number;
   searchConfigured: boolean;
@@ -481,6 +482,7 @@ function safeMusic(value: unknown, roomId: string): RoomMusicState {
     hostUserId: null,
     hostName: null,
     hostOnline: false,
+    durationMs: 0,
     ownerId: '',
     version: 0,
     searchConfigured: false,
@@ -530,7 +532,7 @@ export async function removeRoomMusicSong(roomId: string, queueId: string): Prom
 
 export async function controlRoomMusic(
   roomId: string,
-  payload: { type: 'play' | 'pause' | 'seek' | 'next' | 'stop' | 'ended' | 'play_item'; positionMs?: number; queueId?: string },
+  payload: { type: 'play' | 'pause' | 'seek' | 'next' | 'stop' | 'ended' | 'play_item' | 'duration'; positionMs?: number; queueId?: string; durationMs?: number },
 ): Promise<RoomMusicState> {
   const body = await post(`/rooms/${roomId}/music/control`, payload, 15000);
   return safeMusic(body.music, roomId);

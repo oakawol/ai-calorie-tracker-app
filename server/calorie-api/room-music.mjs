@@ -196,7 +196,8 @@ export function musicPositionAt(state, serverNowMs) {
   if (!state || !state.currentQueueId) return 0;
   const base = Math.min(MUSIC_POSITION_MAX_MS, Math.max(0, Number(state.positionMs) || 0));
   if (state.status !== 'playing') return base;
-  const elapsed = Math.max(0, Number(serverNowMs) - Number(state.updatedAt || serverNowMs));
+  const updatedAt = Number.isFinite(Number(state.updatedAt)) && state.updatedAt !== null && state.updatedAt !== undefined ? Number(state.updatedAt) : Number(serverNowMs);
+  const elapsed = Math.max(0, Number(serverNowMs) - updatedAt);
   return Math.min(MUSIC_POSITION_MAX_MS, base + elapsed);
 }
 
@@ -213,8 +214,9 @@ export function applyMusicControl(state, action, serverNowMs, queueIds) {
     currentQueueId: state?.currentQueueId || null,
     status: ['playing', 'paused', 'idle'].includes(state?.status) ? state.status : 'idle',
     positionMs: clampPositionMs(state?.positionMs) ?? 0,
-    updatedAt: Number(state?.updatedAt) || serverNowMs,
+    updatedAt: Number.isFinite(Number(state?.updatedAt)) && state?.updatedAt !== null && state?.updatedAt !== undefined ? Number(state.updatedAt) : serverNowMs,
     hostUserId: state?.hostUserId || null,
+    durationMs: clampPositionMs(state?.durationMs) ?? 0,
   };
   const queue = Array.isArray(queueIds) ? queueIds : [];
   const type = action?.type;
@@ -231,6 +233,7 @@ export function applyMusicControl(state, action, serverNowMs, queueIds) {
         status: 'playing',
         positionMs: sameSong ? musicPositionAt(current, serverNowMs) : 0,
         updatedAt: serverNowMs,
+        durationMs: sameSong ? current.durationMs : 0,
       },
       changed: true,
     };
@@ -253,7 +256,7 @@ export function applyMusicControl(state, action, serverNowMs, queueIds) {
   if (type === 'play_item') {
     if (!queue.includes(action?.queueId)) return null;
     return {
-      state: { ...current, currentQueueId: action.queueId, status: 'playing', positionMs: 0, updatedAt: serverNowMs },
+      state: { ...current, currentQueueId: action.queueId, status: 'playing', positionMs: 0, updatedAt: serverNowMs, durationMs: 0 },
       changed: true,
     };
   }
@@ -270,13 +273,28 @@ export function applyMusicControl(state, action, serverNowMs, queueIds) {
         status: nextId ? 'playing' : 'idle',
         positionMs: 0,
         updatedAt: serverNowMs,
+        durationMs: 0,
       },
       changed: true,
     };
   }
   if (type === 'stop') {
     return {
-      state: { ...current, status: 'idle', positionMs: 0, updatedAt: serverNowMs },
+      state: { ...current, status: 'idle', positionMs: 0, updatedAt: serverNowMs, durationMs: 0 },
+      changed: true,
+    };
+  }
+  if (type === 'duration') {
+    const durationMs = clampPositionMs(action?.durationMs);
+    if (!current.currentQueueId || action?.queueId !== current.currentQueueId || !durationMs) return null;
+    if (durationMs === current.durationMs) return { state: current, changed: false };
+    return {
+      state: {
+        ...current,
+        positionMs: musicPositionAt(current, serverNowMs),
+        updatedAt: serverNowMs,
+        durationMs,
+      },
       changed: true,
     };
   }
@@ -290,8 +308,9 @@ export function repairMusicStateAfterRemoval(state, removedQueueId, queueIdsBefo
     currentQueueId: state?.currentQueueId || null,
     status: ['playing', 'paused', 'idle'].includes(state?.status) ? state.status : 'idle',
     positionMs: clampPositionMs(state?.positionMs) ?? 0,
-    updatedAt: Number(state?.updatedAt) || serverNowMs,
+    updatedAt: Number.isFinite(Number(state?.updatedAt)) && state?.updatedAt !== null && state?.updatedAt !== undefined ? Number(state.updatedAt) : serverNowMs,
     hostUserId: state?.hostUserId || null,
+    durationMs: clampPositionMs(state?.durationMs) ?? 0,
   };
   if (current.currentQueueId !== removedQueueId) return { state: current, changed: false };
   const before = Array.isArray(queueIdsBeforeRemoval) ? queueIdsBeforeRemoval : [];
@@ -304,6 +323,47 @@ export function repairMusicStateAfterRemoval(state, removedQueueId, queueIdsBefo
       status: nextId ? current.status === 'paused' ? 'paused' : 'playing' : 'idle',
       positionMs: 0,
       updatedAt: serverNowMs,
+      durationMs: 0,
+    },
+    changed: true,
+  };
+}
+
+export const MUSIC_STALE_PLAYING_MS = 2 * 60 * 60 * 1000;
+
+// A playing session is finished when its shared position is past the known
+// song length. That is the stuck state left behind when every player was
+// closed or backgrounded before the ended event could be sent. Legacy
+// sessions without a known length only expire when the host is offline and
+// the position has been growing for hours. Advancing here means the next
+// payload any member fetches is already unstuck.
+export function repairStaleMusicState(state, queueIds, serverNowMs, hostOnline) {
+  const current = {
+    currentQueueId: state?.currentQueueId || null,
+    status: ['playing', 'paused', 'idle'].includes(state?.status) ? state.status : 'idle',
+    positionMs: clampPositionMs(state?.positionMs) ?? 0,
+    updatedAt: Number.isFinite(Number(state?.updatedAt)) && state?.updatedAt !== null && state?.updatedAt !== undefined ? Number(state.updatedAt) : serverNowMs,
+    hostUserId: state?.hostUserId || null,
+    durationMs: clampPositionMs(state?.durationMs) ?? 0,
+  };
+  const queue = Array.isArray(queueIds) ? queueIds : [];
+  if (!current.currentQueueId || current.status !== 'playing') {
+    return { state: current, changed: false };
+  }
+  const effective = musicPositionAt(current, serverNowMs);
+  const pastKnownEnd = current.durationMs > 0 && effective >= current.durationMs + 3000;
+  const legacyStale = current.durationMs <= 0 && !hostOnline && effective >= MUSIC_STALE_PLAYING_MS;
+  if (!pastKnownEnd && !legacyStale) return { state: current, changed: false };
+  const index = queue.indexOf(current.currentQueueId);
+  const nextId = index >= 0 ? queue[index + 1] || null : null;
+  return {
+    state: {
+      ...current,
+      currentQueueId: nextId,
+      status: nextId ? 'playing' : 'idle',
+      positionMs: 0,
+      updatedAt: serverNowMs,
+      durationMs: 0,
     },
     changed: true,
   };
