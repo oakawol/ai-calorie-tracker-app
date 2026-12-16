@@ -166,6 +166,7 @@ export interface RoomMusicState {
   ownerId: string;
   version: number;
   searchConfigured: boolean;
+  durationReportConfigured: boolean;
   recipientCount: number;
   notice: string | null;
   invite: RoomMusicInvite | null;
@@ -496,6 +497,7 @@ function safeMusic(value: unknown, roomId: string): RoomMusicState {
     ownerId: '',
     version: 0,
     searchConfigured: false,
+    durationReportConfigured: false,
     recipientCount: 0,
     notice: 'The music got stuck. Your room is safe. You can add a new song.',
     invite: null,

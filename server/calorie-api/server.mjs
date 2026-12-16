@@ -2152,6 +2152,7 @@ function musicPayload(room) {
     ownerId: room.owner_id,
     version: row.version || 0,
     searchConfigured: Boolean(YOUTUBE_API_KEY),
+    durationReportConfigured: true,
     recipientCount: Math.max(0, roomMembers(room.id).length - 1),
     notice: null,
     invite: latestMusicInvite(room.id, state.currentQueueId),

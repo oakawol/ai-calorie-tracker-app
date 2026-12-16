@@ -369,7 +369,7 @@ function RoomMusicPartyInner({
         const state = musicRef.current;
         const queueId = state?.currentQueueId;
         const sentKey = queueId ? `${queueId}|${Math.round(durationRef.current)}` : '';
-        if (queueId && durationSentRef.current !== sentKey && state?.durationMs !== Math.round(durationRef.current)) {
+        if (queueId && state?.durationReportConfigured && durationSentRef.current !== sentKey && state?.durationMs !== Math.round(durationRef.current)) {
           durationSentRef.current = sentKey;
           void controlRoomMusic(roomId, { type: 'duration', queueId, durationMs: Math.round(durationRef.current) })
             .then(onMusic)

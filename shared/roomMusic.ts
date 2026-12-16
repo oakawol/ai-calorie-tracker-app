@@ -178,6 +178,7 @@ export interface SanitizedRoomMusicState {
   ownerId: string;
   version: number;
   searchConfigured: boolean;
+  durationReportConfigured: boolean;
   recipientCount: number;
   notice: string | null;
   invite: SanitizedRoomMusicInvite | null;
@@ -310,6 +311,7 @@ export function sanitizeRoomMusicState(value: unknown, expectedRoomId = ''): San
     ownerId: cleanText(raw.ownerId, '', 100),
     version: Math.max(0, Math.floor(cleanNumber(raw.version))),
     searchConfigured: raw.searchConfigured === true,
+    durationReportConfigured: raw.durationReportConfigured === true,
     recipientCount,
     notice: cleanText(raw.notice, '', 240) || null,
     invite,
