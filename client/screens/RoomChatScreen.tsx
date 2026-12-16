@@ -25,7 +25,6 @@ import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../..
 import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
 import ChatTransition from '../ChatTransition';
 import ChatSearchLottieIcon from '../ChatSearchLottieIcon';
-import ChatComposerRiveIcon from '../ChatComposerRiveIcon';
 import PixelAvatar from '../PixelAvatar';
 import { ChatCamera } from '../ChatCamera';
 import AiChatScreen from './AiChatScreen';
@@ -1447,12 +1446,12 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
       />
       {hasText ? (
         <Pressable accessibilityLabel="Send message" disabled={busy} onPress={onSend} style={{ minWidth: 52, height: 42, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-          <ChatComposerRiveIcon kind="send" size={38} fallback={<Text style={{ color: dm.accent, fontSize: 16, fontWeight: '800' }}>Send</Text>} />
+          <Text style={{ color: dm.accent, fontSize: 16, fontWeight: '800' }}>Send</Text>
         </Pressable>
       ) : (
         <>
           <Pressable accessibilityLabel="Record voice note" disabled={busy} onPress={onRecord} style={[styles.iconButton, styles.composerIcon]}>
-            <ChatComposerRiveIcon kind="mic" size={34} fallback={<Mic size={25} color={dm.icon} strokeWidth={2.1} />} />
+            <Mic size={25} color={dm.icon} strokeWidth={2.1} />
           </Pressable>
           <Pressable accessibilityLabel="Gallery" onPress={onGallery} style={[styles.iconButton, styles.composerIcon]}>
             <ImageIcon size={25} color={dm.icon} strokeWidth={2.1} />
@@ -1461,7 +1460,7 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
             <Smile size={25} color={dm.icon} strokeWidth={2.1} />
           </Pressable>
           <Pressable accessibilityLabel="More attachments" onPress={onAttach} style={[styles.iconButton, styles.composerIcon]}>
-            <ChatComposerRiveIcon kind="clip" size={34} fallback={<Plus size={26} color={dm.icon} strokeWidth={2.1} />} />
+            <Plus size={26} color={dm.icon} strokeWidth={2.1} />
           </Pressable>
         </>
       )}
@@ -1518,21 +1517,21 @@ function RecordingComposer({ recorder, paused, busy, composerBottom, dm, dataRef
       >
         <View accessibilityLabel={paused ? 'Recording paused' : 'Recording'} style={{ width: 11, height: 11, borderRadius: 6, backgroundColor: '#FF453A', flexShrink: 0, opacity: paused ? 0.45 : 1 }} />
         <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '800', fontVariant: ['tabular-nums'], minWidth: 42, flexShrink: 0 }}>{durationLabel(recordElapsedMs)}</Text>
-        <ChatComposerRiveIcon kind="waveform" width={122} height={40} active={!paused} fallback={<LiveRecordingWaveform samples={recordSamples} paused={paused} />} />
+        <LiveRecordingWaveform samples={recordSamples} paused={paused} />
         <Pressable accessibilityLabel="Stop and preview voice note" disabled={busy} onPress={onStopPreview} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
           <View style={{ width: 19, height: 19, borderRadius: 5, backgroundColor: '#FFFFFF' }} />
         </Pressable>
       </LinearGradient>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingTop: 10 }}>
         <Pressable accessibilityLabel="Cancel voice note" onPress={onCancel} style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: dm.surfaceStrong, borderWidth: 1, borderColor: dm.line, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-          <ChatComposerRiveIcon kind="trash" size={38} fallback={<Trash2 size={23} color="#FF453A" strokeWidth={2} />} />
+          <Trash2 size={23} color="#FF453A" strokeWidth={2} />
         </Pressable>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Pressable accessibilityLabel={paused ? 'Resume recording' : 'Pause recording'} onPress={onTogglePause} style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: dm.surfaceStrong, borderWidth: 1, borderColor: dm.line, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
             {paused ? <Play size={24} color={dm.text} fill={dm.text} /> : <Pause size={24} color={dm.text} fill={dm.text} />}
           </Pressable>
           <Pressable accessibilityLabel="Send voice note" disabled={busy} onPress={onSend} style={{ minWidth: 104, height: 52, borderRadius: 999, backgroundColor: '#7C3AED', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, paddingHorizontal: 18, opacity: busy ? 0.55 : 1 }}>
-            <ChatComposerRiveIcon kind="send" size={34} fallback={<Send size={21} color="#FFFFFF" fill="#FFFFFF" />} />
+            <Send size={21} color="#FFFFFF" fill="#FFFFFF" />
             <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '800' }}>Send</Text>
           </Pressable>
         </View>

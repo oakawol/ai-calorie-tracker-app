@@ -42,19 +42,3 @@ No third party animation pack is bundled for Phase 1.
 ## Chat search animation
 
 The search to close animation in assets/animations/search-to-x.json was supplied by the app owner for Oakawol Calorie Tracker.
-
-## Rive React Native
-
-Source: @rive-app/react-native by Rive.
-Licence: MIT.
-The Rive test animation in assets/rive was created for Oakawol Calorie Tracker.
-
-## Rive weather icons
-
-The weather animation in assets/rive/weather-icons.riv was supplied by the app owner for Oakawol Calorie Tracker.
-Only the icon area of each artboard is shown. Baked card values are clipped out.
-
-## Rive message input icons
-
-The composer icon animation in assets/rive/message-input.riv was supplied by the app owner for Oakawol Calorie Tracker.
-The native composer keeps all text and recording state. Rive only animates the icons and waveform.

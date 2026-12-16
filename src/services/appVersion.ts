@@ -39,11 +39,6 @@ export function hasBackgroundVideoUploadNative(): boolean {
   return Platform.OS !== 'web' && nativeBuild !== null && nativeBuild >= 2;
 }
 
-export function hasRiveNativeBuild(): boolean {
-  const nativeBuild = installedNativeBuild();
-  return Platform.OS !== 'web' && nativeBuild !== null && nativeBuild >= 4;
-}
-
 export function getInstalledAppVersion(): InstalledAppVersion {
   const configured = configuredVersion();
   const nativeBuild = installedNativeBuild() ?? configured.nativeBuild;

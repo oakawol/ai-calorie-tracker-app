@@ -6,7 +6,7 @@
       "oakawol",
       "reshape"
     ],
-    "version": "1.3.7",
+    "version": "1.3.8",
     "runtimeVersion": "1.0.0",
     "updates": {
       "url": "https://oakawol.online/calorie-api/updates/manifest",
@@ -178,8 +178,7 @@
       "./plugins/withAppIcons.js",
       "./plugins/withHealthCategory.js",
       "./plugins/withPortraitLock.js",
-      "@kesha-antonov/react-native-background-downloader",
-      "./plugins/withRiveIosFix.js"
+      "@kesha-antonov/react-native-background-downloader"
     ],
     "experiments": {
       "typedRoutes": true

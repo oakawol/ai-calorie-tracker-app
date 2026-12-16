@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AccessibilityInfo, Alert, Animated, KeyboardAvoidingView, Linking, Modal, Platform, Pressable,
+  AccessibilityInfo, Alert, Animated, Easing, KeyboardAvoidingView, Linking, Modal, Platform, Pressable,
   Share, Text, TextInput, View,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import { LinearGradient } from 'expo-linear-gradient';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import { Camera, Image as ImageIcon, Mic, MicOff, Plus, Send, Settings2, Share2, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,7 +20,6 @@ import { CALORIE_API_URL, oracleSessionToken, type ChatConversation, type ChatMe
 import { hapticStrongSelection } from '../src/utils/haptics';
 import { preparePhotoBase64 } from '../src/services/preparePhoto';
 import { C } from './ui';
-import AiBotVoiceAvatar from './AiBotVoiceAvatar';
 
 type NativeAudio = {
   initialize: () => Promise<unknown>;
@@ -89,6 +89,86 @@ function loadExpoAudio() {
 }
 
 
+const CLOUD_LAYERS = [
+  { left: 8, top: 58, width: 210, height: 92, color: 'rgba(37,99,235,0.62)', factorX: -0.72, factorY: 0.42, rotate: '-8deg' },
+  { left: 58, top: 34, width: 224, height: 104, color: 'rgba(0,210,255,0.52)', factorX: 0.58, factorY: -0.5, rotate: '5deg' },
+  { left: 104, top: 66, width: 196, height: 92, color: 'rgba(130,90,255,0.48)', factorX: -0.44, factorY: 0.66, rotate: '9deg' },
+  { left: 28, top: 88, width: 238, height: 96, color: 'rgba(255,90,190,0.34)', factorX: 0.4, factorY: 0.3, rotate: '-4deg' },
+  { left: 76, top: 52, width: 190, height: 96, color: 'rgba(90,190,255,0.58)', factorX: -0.28, factorY: -0.38, rotate: '3deg' },
+  { left: 116, top: 42, width: 164, height: 86, color: 'rgba(190,235,255,0.56)', factorX: 0.24, factorY: 0.24, rotate: '-6deg' },
+] as const;
+
+function SoftCloudMorph({ cloud, breathe, volume, state }: {
+  cloud: Animated.Value;
+  breathe: Animated.Value;
+  volume: Animated.Value;
+  state: CoachVoiceState;
+}) {
+  const energy = state === 'speaking' ? 1 : state === 'listening' ? 0.58 : state === 'thinking' ? 0.34 : 0.46;
+  const scaleX = Animated.add(
+    breathe.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1.035] }),
+    Animated.multiply(volume, 0.1 * energy),
+  );
+  const scaleY = Animated.add(
+    breathe.interpolate({ inputRange: [0, 1], outputRange: [1.025, 0.965] }),
+    Animated.multiply(volume, 0.16 * energy),
+  );
+  const cloudX = cloud.interpolate({ inputRange: [0, 1], outputRange: [-30, 30] });
+  const cloudY = cloud.interpolate({ inputRange: [0, 1], outputRange: [9, -12] });
+  const turn = cloud.interpolate({ inputRange: [0, 1], outputRange: ['-2deg', '2deg'] });
+  return (
+    <Animated.View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={{ width: 320, height: 202, transform: [{ scaleX }, { scaleY }, { rotate: turn }] }}
+    >
+      <LinearGradient
+        colors={['rgba(59,130,246,0)', 'rgba(59,130,246,0.24)', 'rgba(147,197,253,0.1)', 'rgba(59,130,246,0)']}
+        locations={[0, 0.38, 0.68, 1]}
+        start={{ x: 0, y: 0.5 }}
+        end={{ x: 1, y: 0.5 }}
+        style={{ position: 'absolute', left: 0, right: 0, top: 22, height: 158, borderRadius: 999 }}
+      />
+      {CLOUD_LAYERS.map((layer, index) => (
+        <Animated.View
+          key={index}
+          style={{
+            position: 'absolute', left: layer.left, top: layer.top,
+            width: layer.width, height: layer.height, borderRadius: 999, overflow: 'hidden',
+            transform: [
+              { translateX: Animated.multiply(cloudX, layer.factorX) },
+              { translateY: Animated.multiply(cloudY, layer.factorY) },
+              { rotate: layer.rotate },
+            ],
+          }}
+        >
+          <LinearGradient
+            colors={['rgba(255,255,255,0)', layer.color, 'rgba(255,255,255,0)']}
+            locations={[0, 0.52, 1]}
+            start={{ x: 0, y: 0.5 }}
+            end={{ x: 1, y: 0.5 }}
+            style={{ flex: 1 }}
+          />
+          <LinearGradient
+            colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.2)', 'rgba(255,255,255,0)']}
+            locations={[0, 0.5, 1]}
+            start={{ x: 0.5, y: 0 }}
+            end={{ x: 0.5, y: 1 }}
+            style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}
+          />
+        </Animated.View>
+      ))}
+      <LinearGradient
+        colors={['rgba(190,235,255,0)', 'rgba(190,235,255,0.72)', 'rgba(255,255,255,0.34)', 'rgba(190,235,255,0)']}
+        locations={[0, 0.42, 0.62, 1]}
+        start={{ x: 0, y: 0.5 }}
+        end={{ x: 1, y: 0.5 }}
+        style={{ position: 'absolute', left: 76, top: 58, width: 178, height: 82, borderRadius: 999 }}
+      />
+    </Animated.View>
+  );
+}
+
 export default function AiCoachVoiceModal({ visible, context, conversationId, onClose, onConversation }: Props) {
   const insets = useSafeAreaInsets();
   const dark = C.bg === '#000000';
@@ -141,6 +221,8 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
   const micBufferRef = useRef<Uint8Array[]>([]);
   const micBytesRef = useRef(0);
   const volume = useRef(new Animated.Value(0)).current;
+  const breathe = useRef(new Animated.Value(0)).current;
+  const cloud = useRef(new Animated.Value(0)).current;
   const contextRef = useRef(context);
   contextRef.current = context;
   const voiceRef = useRef(voiceName);
@@ -148,6 +230,20 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
   const languageRef = useRef(language);
   languageRef.current = language;
 
+
+  useEffect(() => {
+    if (!visible || reducedMotion) return;
+    const a = Animated.loop(Animated.sequence([
+      Animated.timing(breathe, { toValue: 1, duration: 1900, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      Animated.timing(breathe, { toValue: 0, duration: 1900, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+    ]));
+    const b = Animated.loop(Animated.sequence([
+      Animated.timing(cloud, { toValue: 1, duration: 5200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      Animated.timing(cloud, { toValue: 0, duration: 5200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+    ]));
+    a.start(); b.start();
+    return () => { a.stop(); b.stop(); };
+  }, [breathe, cloud, reducedMotion, visible]);
 
   useEffect(() => {
     let alive = true;
@@ -718,7 +814,7 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
                 void hapticStrongSelection();
               }}
             >
-              <AiBotVoiceAvatar state={state} volume={volume} reducedMotion={reducedMotion} />
+              <SoftCloudMorph cloud={cloud} breathe={breathe} volume={volume} state={state} />
             </Pressable>
           </View>
 
