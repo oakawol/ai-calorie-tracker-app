@@ -9,10 +9,10 @@ import { setRemindersEnabled } from '../../src/services/notifications';
 import PixelAvatar from '../PixelAvatar';
 import ProfileAvatar from '../ProfileAvatar';
 import ProfilePhotoEditor from '../ProfilePhotoEditor';
-import ThemeLogo from '../ThemeLogo';
 import NativeIntegrationsCard from '../NativeIntegrationsCard';
 import { IntelligenceSettings } from '../IntelligenceSettings';
 import { AppUpdateCard } from '../AppUpdateCard';
+import { AppVersionCard } from '../AppVersionCard';
 import AppIconPicker from '../AppIconPicker';
 import GenderOptions from '../GenderOptions';
 import { useAppTheme } from '../../src/theme/ThemeContext';
@@ -464,13 +464,8 @@ export default function SettingsScreen() {
           {sectionHeader('About')}
           {openSection === 'About' && (
             <>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-                <ThemeLogo size={64} />
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={{ color: C.text, fontWeight: '800', fontSize: 17 }}>Oakawol Calorie Tracker</Text>
-                  <Text style={s.sub}>A cozy pixel companion for food, training, water, recovery and steady progress.</Text>
-                </View>
-              </View>
+              <AppVersionCard />
+              <Text style={s.sub}>A cozy pixel companion for food, training, water, recovery and steady progress.</Text>
               <Text style={s.sub}>Built first for oakawol and friends. Honest numbers, no fake connections and a garden that grows with your habits.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>License</Text>
               <Text style={s.sub}>Personal use build shared with friends. App code and artwork stay with their owners unless a file says otherwise.</Text>

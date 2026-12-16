@@ -2,8 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, useWindowDimensions, View } from 'react-native';
 import * as Updates from 'expo-updates';
 import { usePathname } from 'expo-router';
+import { Download } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { updatePillLabel } from '../shared/appVersion';
 import { applyAppUpdate, checkForAppUpdateOnLaunch, downloadAppUpdate, downloadPercent, getAppUpdateInfo } from '../src/services/appUpdates';
+import { getUpdateTargetVersion } from '../src/services/appVersion';
+import { useAppTheme } from '../src/theme/ThemeContext';
 import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 import { C } from './ui';
 
@@ -11,6 +15,7 @@ export default function UpdatePill() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const pathname = usePathname();
+  const { isDark } = useAppTheme();
   const onboarding = pathname === '/onboarding';
   const supported = getAppUpdateInfo().supported;
   const { isChecking, isDownloading, isUpdateAvailable, isUpdatePending, downloadProgress, downloadedUpdate, availableUpdate } = Updates.useUpdates();
@@ -18,6 +23,7 @@ export default function UpdatePill() {
   const [dots, setDots] = useState(1);
   const started = useRef(false);
   const updateKey = downloadedUpdate?.updateId ?? availableUpdate?.updateId ?? 'update';
+  const targetVersion = getUpdateTargetVersion(downloadedUpdate) ?? getUpdateTargetVersion(availableUpdate);
   const state = isUpdatePending ? 'ready' : isDownloading ? 'downloading' : isChecking ? 'checking' : isUpdateAvailable ? 'available' : 'idle';
 
   useEffect(() => {
@@ -40,44 +46,60 @@ export default function UpdatePill() {
   if (!supported || state === 'idle' || dismissedKey === `${updateKey}:${state}`) return null;
 
   const percent = downloadPercent(downloadProgress);
-  const label = state === 'ready'
-    ? 'Update ready · tap to restart'
-    : state === 'downloading' || state === 'available'
-      ? `Update downloading${percent !== null ? ` ${percent}%` : '.'.repeat(dots)}`
-      : `Checking for update${'.'.repeat(dots)}`;
+  const label = updatePillLabel(state, targetVersion, percent, dots);
+  const pillWidth = Math.min(onboarding ? 300 : 340, Math.max(0, width - (onboarding ? 96 : 32)));
 
   return (
     <View pointerEvents="box-none" style={{ position: 'absolute', top: insets.top + (onboarding ? 104 : 68), left: 0, right: 0, zIndex: 90, elevation: 90, alignItems: onboarding ? 'flex-end' : 'center', paddingHorizontal: 16 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, width: Math.min(onboarding ? 300 : 340, Math.max(0, width - (onboarding ? 96 : 32))), maxWidth: onboarding ? 300 : 340, backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingLeft: 14, paddingRight: 6, paddingVertical: 6, shadowOpacity: 0, elevation: 0 }}>
-        <View style={{ width: 10, height: 10, borderRadius: 3, backgroundColor: state === 'ready' ? C.green : C.muted, transform: [{ rotate: '45deg' }] }} />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={label}
-          disabled={state !== 'ready'}
-          onPress={() => {
-            void hapticGoalCelebration();
-            void applyAppUpdate().catch(() => undefined);
+      <View style={{ width: pillWidth, maxWidth: onboarding ? 300 : 340, gap: 7 }}>
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 10,
+            backgroundColor: isDark ? '#1C1D24' : '#FFF4EB',
+            borderColor: isDark ? '#4A3423' : '#FFCDA9',
+            borderWidth: 1,
+            borderRadius: 999,
+            paddingLeft: 8,
+            paddingRight: 6,
+            paddingVertical: 6,
+            shadowOpacity: 0,
+            elevation: 0,
           }}
-          style={{ flex: 1, minWidth: 0, paddingVertical: 4 }}
         >
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.15} style={{ color: C.text, fontSize: 13, lineHeight: 18, fontWeight: '900' }}>{label}</Text>
-          {(state === 'downloading' || state === 'available') && percent !== null && (
-            <View style={{ height: 4, borderRadius: 999, backgroundColor: C.cardInner, marginTop: 4, overflow: 'hidden' }}>
-              <View style={{ width: `${percent}%`, height: 4, borderRadius: 999, backgroundColor: C.coral }} />
-            </View>
-          )}
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Hide update pill"
-          onPress={() => {
-            void hapticTabSelect();
-            setDismissedKey(`${updateKey}:${state}`);
-          }}
-          style={{ width: 32, height: 32, flexShrink: 0, borderRadius: 16, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center' }}
-        >
-          <Text style={{ color: C.text, fontSize: 15, fontWeight: '900', lineHeight: 17 }}>×</Text>
-        </Pressable>
+          <View style={{ width: 30, height: 30, borderRadius: 999, backgroundColor: C.coral, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Download color={C.onAccent} size={16} strokeWidth={2.6} />
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={state === 'ready' ? `${label}. Tap to restart.` : label}
+            disabled={state !== 'ready'}
+            onPress={() => {
+              void hapticGoalCelebration();
+              void applyAppUpdate().catch(() => undefined);
+            }}
+            style={{ flex: 1, minWidth: 0, paddingVertical: 4 }}
+          >
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.15} style={{ color: C.text, fontSize: 13, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{label}</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Hide update pill"
+            onPress={() => {
+              void hapticTabSelect();
+              setDismissedKey(`${updateKey}:${state}`);
+            }}
+            style={{ width: 32, height: 32, flexShrink: 0, borderRadius: 16, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center' }}
+          >
+            <Text style={{ color: C.text, fontSize: 15, fontWeight: '900', lineHeight: 17 }}>×</Text>
+          </Pressable>
+        </View>
+        {(state === 'downloading' || state === 'available' || state === 'ready') && percent !== null && (
+          <View style={{ height: 5, borderRadius: 999, backgroundColor: isDark ? '#343641' : '#EDF0F4', marginHorizontal: 18, overflow: 'hidden' }}>
+            <View style={{ width: `${state === 'ready' ? 100 : percent}%`, height: 5, borderRadius: 999, backgroundColor: C.coral }} />
+          </View>
+        )}
       </View>
     </View>
   );

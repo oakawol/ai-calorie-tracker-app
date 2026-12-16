@@ -26,7 +26,8 @@ describe('primary app icon logo', () => {
     expect(readFileSync('app/(tabs)/_layout.tsx', 'utf8')).toContain('width: 34, height: 34, marginRight: 8, flexShrink: 0');
     expect(readFileSync('app/onboarding.tsx', 'utf8')).toContain('<ThemeLogo size={34} />');
     expect(readFileSync('client/screens/ProfileScreen.tsx', 'utf8')).toContain('<ThemeLogo size={52} />');
-    expect(readFileSync('client/screens/SettingsScreen.tsx', 'utf8')).toContain('<ThemeLogo size={64} />');
+    expect(readFileSync('client/screens/SettingsScreen.tsx', 'utf8')).toContain('<AppVersionCard />');
+    expect(readFileSync('client/AppVersionCard.tsx', 'utf8')).toContain('<ThemeLogo size={64} />');
   });
 
   it('keeps future native splash pure black and white with the primary logo', () => {

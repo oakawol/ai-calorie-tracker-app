@@ -2,9 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { Animated, Easing, View } from 'react-native';
+import { Animated, Easing, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NutritionProvider } from '../src/store';
 import { ThemeProvider, useAppTheme } from '../src/theme/ThemeContext';
 import { GlobalCompanion } from '../src/components/GlobalCompanion';
@@ -17,6 +17,7 @@ import WidgetSync from '../client/WidgetSync';
 import ChatNotificationBridge from '../client/ChatNotificationBridge';
 import { AiProcessingProvider } from '../client/AiProcessing';
 import { hapticGoalCelebration, hapticWheelTick } from '../src/utils/haptics';
+import { getInstalledAppVersion } from '../src/services/appVersion';
 import './global.css';
 // Side effect only: defines the Android background step task and the
 // iOS HealthKit observer subscription at module load, including
@@ -44,6 +45,8 @@ const FIREFLIES = [
 
 function SplashOverlay() {
   const { colors } = useAppTheme();
+  const insets = useSafeAreaInsets();
+  const appVersion = getInstalledAppVersion();
   const [visible, setVisible] = useState(true);
   const [iconSlug, setIconSlug] = useState<AppIconSlug>('default');
   const fade = useRef(new Animated.Value(1)).current;
@@ -165,6 +168,24 @@ function SplashOverlay() {
           Calorie Tracker
         </Animated.Text>
       </View>
+      <Text
+        accessibilityLabel={appVersion.versionLabel}
+        maxFontSizeMultiplier={1.15}
+        style={{
+          position: 'absolute',
+          left: 24,
+          right: 24,
+          bottom: Math.max(18, insets.bottom + 10),
+          color: colors.muted,
+          fontSize: 12,
+          lineHeight: 16,
+          fontWeight: '600',
+          textAlign: 'center',
+          includeFontPadding: true,
+        }}
+      >
+        {appVersion.versionLabel}
+      </Text>
     </Animated.View>
   );
 }

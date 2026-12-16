@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Text } from 'react-native';
+import * as Updates from 'expo-updates';
 import {
   applyAppUpdate,
   checkForAppUpdate,
@@ -7,6 +8,7 @@ import {
   getAppUpdateInfo,
   type AppUpdateState,
 } from '../src/services/appUpdates';
+import { getInstalledAppVersion, getUpdateTargetVersion } from '../src/services/appVersion';
 import { Button, Card, s } from './ui';
 
 const STATE_TEXT: Record<AppUpdateState, string> = {
@@ -23,9 +25,15 @@ const STATE_TEXT: Record<AppUpdateState, string> = {
 
 export function AppUpdateCard() {
   const info = getAppUpdateInfo();
+  const version = getInstalledAppVersion();
+  const updates = Updates.useUpdates();
+  const targetVersion = getUpdateTargetVersion(updates.downloadedUpdate) ?? getUpdateTargetVersion(updates.availableUpdate);
   const [state, setState] = useState<AppUpdateState>(info.supported ? 'idle' : 'unsupported');
   const [message, setMessage] = useState('');
   const busy = state === 'checking' || state === 'downloading' || state === 'applying';
+  const stateText = targetVersion && (state === 'available' || state === 'downloading' || state === 'ready')
+    ? `${STATE_TEXT[state]} Version ${targetVersion}.`
+    : STATE_TEXT[state];
 
   const run = async (action: () => Promise<void>) => {
     setMessage('');
@@ -41,11 +49,10 @@ export function AppUpdateCard() {
     <Card>
       <Text style={s.label}>App updates</Text>
       <Text style={s.sub}>
-        Runtime {info.runtimeVersion ?? 'not set'}
-        {info.channel ? ` · ${info.channel} channel` : ''}
+        {version.versionLabel} · Native {version.nativeLabel} · OTA version {version.otaVersion}
         {info.isEmbeddedLaunch ? ' · running the built in version' : ' · running a downloaded update'}
       </Text>
-      <Text style={s.sub}>{STATE_TEXT[state]}</Text>
+      <Text style={s.sub}>{stateText}</Text>
       {!!message && <Text accessibilityRole="alert" style={s.error}>{message}</Text>}
       {info.supported && state !== 'available' && state !== 'ready' && (
         <Button
@@ -60,7 +67,7 @@ export function AppUpdateCard() {
       )}
       {info.supported && state === 'available' && (
         <Button
-          title="Download update"
+          title={targetVersion ? `Download version ${targetVersion}` : 'Download update'}
           disabled={busy}
           onPress={() => void run(async () => {
             setState('downloading');
@@ -71,7 +78,7 @@ export function AppUpdateCard() {
       )}
       {info.supported && state === 'ready' && (
         <Button
-          title="Apply update and restart"
+          title={targetVersion ? `Apply version ${targetVersion} and restart` : 'Apply update and restart'}
           disabled={busy}
           onPress={() => void run(async () => {
             setState('applying');

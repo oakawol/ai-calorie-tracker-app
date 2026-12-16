@@ -36,7 +36,7 @@ jobs:
           exec npx-real "$@"
           SHIM
           chmod +x /tmp/ota-bin/npx
-          PATH=/tmp/ota-bin:$PATH node scripts/publish-ota.mjs --message "${{ inputs.message }}"
+          PATH=/tmp/ota-bin:$PATH node scripts/publish-ota.mjs --check-live-version --message "${{ inputs.message }}"
       - name: Upload OTA publish tree
         uses: actions/upload-artifact@v4
         with:

@@ -35,8 +35,11 @@ const channel = argValue('--channel', 'production');
 const message = argValue('--message', '');
 const uploadTarget = argValue('--upload', '');
 const maxWorkers = argValue('--max-workers', process.env.OTA_MAX_WORKERS || '');
+const checkLiveVersion = Boolean(uploadTarget) || args.includes('--check-live-version');
+const skipLiveVersionCheck = args.includes('--skip-live-version-check');
 
 const appJson = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8'));
+const appVersion = JSON.parse(fs.readFileSync(path.join(root, 'shared/appVersion.json'), 'utf8'));
 const runtimeVersion = argValue('--runtime', appJson.expo?.runtimeVersion);
 if (typeof runtimeVersion !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(runtimeVersion)) {
   console.error('app.json expo.runtimeVersion must be a stable string such as "1.0.0" for self hosted OTA.');
@@ -46,6 +49,70 @@ if (!/^https:\/\//.test(baseUrl) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\
   console.error('--base-url must be https (localhost http is allowed for local testing).');
   process.exit(1);
 }
+
+function parseVersion(value) {
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(value || ''));
+  return match ? match.slice(1).map(Number) : null;
+}
+
+function compareVersions(left, right) {
+  const a = parseVersion(left);
+  const b = parseVersion(right);
+  if (!a || !b) return 0;
+  for (let index = 0; index < 3; index += 1) {
+    if (a[index] !== b[index]) return a[index] - b[index];
+  }
+  return 0;
+}
+
+const nativeParts = parseVersion(appVersion.nativeVersion);
+const otaParts = parseVersion(appVersion.otaVersion);
+if (!nativeParts || !otaParts || nativeParts[2] !== 0 || nativeParts[0] !== otaParts[0] || nativeParts[1] !== otaParts[1] || appVersion.nativeBuild !== nativeParts[1] + 1) {
+  console.error('shared/appVersion.json does not follow the app version scheme.');
+  process.exit(1);
+}
+
+function manifestVersion(manifest) {
+  return manifest?.metadata?.appVersion
+    || manifest?.extra?.appVersion?.otaVersion
+    || manifest?.extra?.expoClient?.extra?.appVersion?.otaVersion
+    || manifest?.extra?.expoClient?.version
+    || null;
+}
+
+async function assertVersionIsNewerThanLive() {
+  if (!checkLiveVersion || skipLiveVersionCheck) return;
+  for (const platform of ['ios', 'android']) {
+    let response;
+    try {
+      response = await fetch(`${baseUrl}/manifest`, {
+        headers: {
+          Accept: 'application/expo+json',
+          'Expo-Platform': platform,
+          'Expo-Runtime-Version': runtimeVersion,
+          'Expo-Channel-Name': channel,
+          'Expo-Protocol-Version': '1',
+        },
+      });
+    } catch {
+      console.error('Live OTA version check could not finish. Refusing to upload without proof that the version increased.');
+      process.exit(1);
+    }
+    if (response.status === 204) continue;
+    if (!response.ok) {
+      console.error(`Live OTA version check failed for ${platform} with HTTP ${response.status}.`);
+      process.exit(1);
+    }
+    const liveVersion = manifestVersion(await response.json().catch(() => null));
+    if (liveVersion && compareVersions(appVersion.otaVersion, liveVersion) <= 0) {
+      console.error(`OTA version ${appVersion.otaVersion} is not newer than live ${platform} version ${liveVersion}.`);
+      console.error('Run npm run version:ota and commit the version files before publishing.');
+      process.exit(1);
+    }
+  }
+}
+
+await assertVersionIsNewerThanLive();
 
 function run(command, commandArgs, options = {}) {
   const result = spawnSync(command, commandArgs, { cwd: root, stdio: options.capture ? 'pipe' : 'inherit', encoding: 'utf8' });
@@ -143,23 +210,30 @@ for (const platform of ['ios', 'android']) {
     runtimeVersion,
     launchAsset,
     assets,
-    metadata: { channel, ...(message ? { message } : {}) },
+    metadata: {
+      channel,
+      appVersion: appVersion.otaVersion,
+      nativeVersion: appVersion.nativeVersion,
+      nativeBuild: appVersion.nativeBuild,
+      ...(message ? { message } : {}),
+    },
     extra: {
       expoClient,
+      appVersion,
       scopeKey: new URL(baseUrl).origin,
     },
   };
   const manifestDir = path.join(outDir, channel, runtimeVersion, platform);
   fs.mkdirSync(manifestDir, { recursive: true });
   fs.writeFileSync(path.join(manifestDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-  published[platform] = { id: updateId, assets: assets.length, launchAsset: launchAsset.url };
-  console.log(`${platform}: update ${updateId} with ${assets.length} assets`);
+  published[platform] = { id: updateId, appVersion: appVersion.otaVersion, assets: assets.length, launchAsset: launchAsset.url };
+  console.log(`${platform}: version ${appVersion.otaVersion} update ${updateId} with ${assets.length} assets`);
 }
 
 let gitCommit = '';
 try { gitCommit = run('git', ['rev-parse', 'HEAD'], { capture: true }).trim(); } catch { /* not required */ }
 fs.writeFileSync(path.join(outDir, 'publish-info.json'), `${JSON.stringify({
-  createdAt, channel, runtimeVersion, baseUrl, message, gitCommit, published,
+  createdAt, channel, runtimeVersion, appVersion, baseUrl, message, gitCommit, published,
 }, null, 2)}\n`);
 
 const remoteDir = process.env.OTA_REMOTE_DIR || '/home/ubuntu/apps/calorie-api/data/updates';
@@ -169,6 +243,7 @@ if (uploadTarget) {
   if (splitAt < 1) { console.error('--upload must look like user@host:/remote/updates/dir'); process.exit(1); }
   const host = uploadTarget.slice(0, splitAt);
   const remote = uploadTarget.slice(splitAt + 1).replace(/\/+$/, '');
+  await assertVersionIsNewerThanLive();
   // Assets first, manifests last, so a phone never sees a manifest whose
   // bundle is not on the server yet. Never delete old assets: a phone may
   // still be downloading an older update.

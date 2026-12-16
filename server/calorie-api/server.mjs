@@ -1248,7 +1248,14 @@ function updatesPublished() {
   for (const platform of ['ios', 'android']) {
     try {
       const manifest = JSON.parse(fs.readFileSync(path.join(UPDATES_DIR, UPDATES_CHANNEL, '1.0.0', platform, 'manifest.json'), 'utf8'));
-      published[platform] = { id: manifest.id, createdAt: manifest.createdAt };
+      published[platform] = {
+        id: manifest.id,
+        createdAt: manifest.createdAt,
+        appVersion: manifest.metadata?.appVersion || manifest.extra?.appVersion?.otaVersion || manifest.extra?.expoClient?.version || null,
+        nativeVersion: manifest.metadata?.nativeVersion || manifest.extra?.appVersion?.nativeVersion || null,
+        nativeBuild: manifest.metadata?.nativeBuild || manifest.extra?.appVersion?.nativeBuild || null,
+        assets: Array.isArray(manifest.assets) ? manifest.assets.length : null,
+      };
     } catch { published[platform] = null; }
   }
   return published;
