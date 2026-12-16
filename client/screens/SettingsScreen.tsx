@@ -390,8 +390,8 @@ export default function SettingsScreen() {
               <Text style={s.sub}>Fat goal = weight x 0.7 g per kg with a minimum of 30 g a day. Above BMI 27.5 the same 0.7 factor uses lean body mass.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Fiber</Text>
               <Text style={s.sub}>Men: 30 g a day under age 50 and 25 g a day at 50 plus. Women: 25 g a day under age 50 and 21 g a day at 50 plus.</Text>
-              <Text style={{ color: C.text, fontWeight: '800' }}>AI Chat</Text>
-              <Text style={s.sub}>AI Chat tries Cohere Command A+ first when its trial key is installed on the Oakawol server. The Cohere trial is noncommercial only. Cloudflare Workers AI Gemma 4 26B is the fallback. Only a compact diary summary is sent. Raw diary rows and photos are not sent.</Text>
+              <Text style={{ color: C.text, fontWeight: '800' }}>AI Coach</Text>
+              <Text style={s.sub}>AI Coach tries Cohere Command A+ first when its trial key is installed on the Oakawol server. The Cohere trial is noncommercial only. Cloudflare Workers AI Gemma 4 26B is the fallback. Only a compact diary summary is sent. Raw diary rows and photos are not sent.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Food photo scanning</Text>
               <Text style={s.sub}>When you use the server scanner for a food photo, a packet label photo or a voice recording, it is sent to Google Gemini. Numbers are always shown for you to check and edit before saving.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Companion and profile photo</Text>

@@ -48,7 +48,10 @@ import StepsChatCard from '../StepsChatCard';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { localDate } from '../../shared/dates';
 import { stepsDistanceKm } from '../../shared/insights';
-import { stepsKcal } from '../../shared/nutrition';
+import { fiberGoalG, stepsKcal, sumMacros, waterGoalMl } from '../../shared/nutrition';
+import { buildAiCoachDaySummary } from '../../shared/aiCoach';
+import { waterTotalMlForDay } from '../../shared/chatActions';
+import { microSummary } from '../MicronutrientsCard';
 import { stepsSnapshotText } from '../../shared/stepsCard';
 import { REPLY_CARD_HEIGHT, WALLPAPER_CONTRAST, replyCardSummary } from '../../shared/replyCard';
 import { loadRoomQueue, newClientMessageId, persistQueuedBase64, persistQueuedFile, queuedFileBase64, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
@@ -1169,6 +1172,25 @@ export default function RoomChatScreen() {
     onAccent: '#FFFFFF',
   };
   const signedIn = n.authKind === 'oracle' && !!n.user;
+  const coachSummary = useMemo(() => {
+    const today = localDate();
+    const todayLogs = n.logs.filter(log => log.date === today);
+    const todayMacros = sumMacros(todayLogs);
+    let fiberGoal = n.goals.fiber ?? n.profile.fiberGoalG ?? 0;
+    if (!fiberGoal) { try { fiberGoal = fiberGoalG(n.profile); } catch { fiberGoal = 30; } }
+    let waterGoal = n.goals.waterMl ?? n.profile.waterGoalMl ?? 0;
+    if (!waterGoal) { try { waterGoal = waterGoalMl(n.profile); } catch { waterGoal = 2500; } }
+    const latestWeight = [...n.weights].sort((a, b) => a.date.localeCompare(b.date)).at(-1)?.weight ?? n.profile.weight;
+    return buildAiCoachDaySummary({
+      calories: todayMacros.calories, calorieGoal: n.goals.calories,
+      protein: todayMacros.protein, proteinGoal: n.goals.protein,
+      fiber: microSummary(todayLogs).fiberG, fiberGoal,
+      waterMl: waterTotalMlForDay(n.waterLogs, n.logs, today), waterGoalMl: waterGoal,
+      steps: null, stepsGoal: n.profile.dailyStepsGoal ?? 10000,
+      weightKg: latestWeight, goalWeightKg: n.profile.targetWeight,
+      streakDays: n.streak.current,
+    });
+  }, [n.goals, n.logs, n.profile, n.streak.current, n.waterLogs, n.weights]);
   const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
   const ownAvatarRef = profilePhotoAvatarRef(n.profile.profilePhotoUpdatedAt);
   const [rooms, setRooms] = useState<ChatRoom[]>([]);
@@ -2433,25 +2455,34 @@ export default function RoomChatScreen() {
           <View style={{ gap: 4, paddingHorizontal: 4, paddingBottom: 4 }}>
             <Text maxFontSizeMultiplier={1.15} style={[styles.bigTitle, { color: colors.text, lineHeight: 37 }]}>Social</Text>
             <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, fontSize: 13, lineHeight: 19 }}>
-              Your AI friend and chat rooms, all in one place.
+              Your AI Coach and chat rooms, all in one place.
             </Text>
           </View>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Sign in to open AI Chat"
+            accessibilityLabel="Sign in to open AI Coach"
             onPress={openSignIn}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.card, borderColor: dm.accent, borderWidth: 1.5, borderRadius: 22, padding: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.2, shadowRadius: 10, elevation: 5 }}
+            style={{ borderRadius: 24, padding: 1.5, backgroundColor: '#A855F7', shadowColor: '#A855F7', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.35, shadowRadius: 14, elevation: 7 }}
           >
-            <View style={[styles.roomAvatar, { backgroundColor: dm.surfaceStrong, borderColor: dm.accent }]}>
-              <PixelAvatar spriteId={spriteId} size={44} />
-            </View>
-            <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-              <Text maxFontSizeMultiplier={1.15} style={{ color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '800' }}>AI Chat</Text>
-              <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, fontSize: 13, lineHeight: 18 }}>
-                Sign in and ask anything about food and health 🐣
-              </Text>
-            </View>
-            <Text style={{ color: dm.accent, fontSize: 22, lineHeight: 26, fontWeight: '900' }}>›</Text>
+            <LinearGradient colors={colors.bg === '#000000' ? ['#1B1033', '#111111', '#2A1408'] : ['#F3E8FF', '#FFFFFF', '#FFF1E6']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 23, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 13 }}>
+              <View style={{ width: 64, height: 64, borderRadius: 32, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: colors.cardInner }}>
+                <PixelAvatar spriteId={spriteId} size={56} />
+                <View style={{ position: 'absolute', right: -1, bottom: 2, width: 15, height: 15, borderRadius: 8, backgroundColor: '#22C55E', borderWidth: 2, borderColor: colors.bg }} />
+              </View>
+              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Text maxFontSizeMultiplier={1.15} style={{ color: colors.text, fontSize: 19, lineHeight: 23, fontWeight: '900' }}>AI Coach</Text>
+                  <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 }}>
+                    <Text style={{ color: '#FFFFFF', fontSize: 9, fontWeight: '900', letterSpacing: 0.8 }}>COACH</Text>
+                  </LinearGradient>
+                </View>
+                <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, fontSize: 13, lineHeight: 18 }}>Your personal nutrition coach</Text>
+                <View style={{ alignSelf: 'flex-start', backgroundColor: colors.bg === '#000000' ? '#2B174D' : '#F3E8FF', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 }}>
+                  <Text numberOfLines={1} style={{ color: '#EC4899', fontSize: 11, fontWeight: '900' }}>● {coachSummary.focusLabel}</Text>
+                </View>
+              </View>
+              <Text style={{ color: colors.muted, fontSize: 11, alignSelf: 'flex-start' }}>Now</Text>
+            </LinearGradient>
           </Pressable>
           <View style={{ backgroundColor: colors.card, borderColor: 'transparent', borderWidth: 0, borderRadius: 28, padding: 24, alignItems: 'center', gap: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.2, shadowRadius: 16, elevation: 6 }}>
             <View style={[styles.roomAvatar, { width: 76, height: 76, borderRadius: 38, backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
@@ -2499,9 +2530,9 @@ export default function RoomChatScreen() {
           <Pressable accessibilityLabel="Join room with invite code" onPress={() => setShowJoin(true)} style={[styles.headerButton, { backgroundColor: colors.cardInner, borderColor: colors.line }]}>
             <Text style={{ color: colors.text, fontWeight: '700', fontSize: 13 }}>Join</Text>
           </Pressable>
-          <Pressable accessibilityLabel="Create new room" onPress={() => setShowCreate(true)} style={[styles.headerButton, { backgroundColor: dm.accent }]}>
-            <Plus size={18} color={colors.onAccent} />
-            <Text style={{ color: colors.onAccent, fontWeight: '800', fontSize: 13 }}>Room</Text>
+          <Pressable accessibilityLabel="Create new room" onPress={() => setShowCreate(true)} style={[styles.headerButton, { backgroundColor: '#A855F7', overflow: 'hidden' }]}>
+            <Plus size={18} color="#FFFFFF" />
+            <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>Room</Text>
           </Pressable>
         </View>
         <View style={[styles.searchBox, { backgroundColor: colors.cardInner, borderColor: colors.line }]}>
@@ -2509,18 +2540,32 @@ export default function RoomChatScreen() {
           <TextInput accessibilityLabel="Search rooms" value={search} onChangeText={setSearch} placeholder="Search"
             placeholderTextColor={colors.muted} style={{ flex: 1, color: colors.text, fontSize: 15 }} />
         </View>
-        <Pressable accessibilityLabel="Open AI Chat" onPress={() => setShowAiChat(true)}
-          style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.card, borderColor: dm.accent, borderWidth: 1.5, borderRadius: 22, padding: 12, marginHorizontal: 16, marginBottom: 10 }}>
-          <View style={[styles.roomAvatar, { backgroundColor: dm.surfaceStrong, borderColor: dm.accent }]}>
-            <PixelAvatar spriteId={spriteId} size={44} />
-          </View>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={{ color: colors.text, fontSize: 16, fontWeight: '800' }}>AI Chat</Text>
-            <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 13, marginTop: 2 }}>
-              {aiPreview?.text ?? 'Ask anything about food and health 🐣'}
-            </Text>
-          </View>
-          {!!aiPreview && <Text style={{ color: colors.muted, fontSize: 11 }}>{timeLabel(aiPreview.time)}</Text>}
+        <Pressable accessibilityLabel="Open AI Coach" onPress={() => setShowAiChat(true)}
+          style={{ borderRadius: 24, padding: 1.5, backgroundColor: '#A855F7', marginHorizontal: 16, marginBottom: 12, shadowColor: '#A855F7', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.35, shadowRadius: 14, elevation: 7 }}>
+          <LinearGradient colors={colors.bg === '#000000' ? ['#1B1033', '#111111', '#2A1408'] : ['#F3E8FF', '#FFFFFF', '#FFF1E6']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 23, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 13 }}>
+            <View style={{ width: 64, height: 64, borderRadius: 32, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: colors.cardInner }}>
+              <PixelAvatar spriteId={spriteId} size={56} />
+              <View style={{ position: 'absolute', right: -1, bottom: 2, width: 15, height: 15, borderRadius: 8, backgroundColor: '#22C55E', borderWidth: 2, borderColor: colors.bg }} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text style={{ color: colors.text, fontSize: 19, lineHeight: 23, fontWeight: '900' }}>AI Coach</Text>
+                <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 }}>
+                  <Text style={{ color: '#FFFFFF', fontSize: 9, fontWeight: '900', letterSpacing: 0.8 }}>COACH</Text>
+                </LinearGradient>
+              </View>
+              <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 13 }}>Your personal nutrition coach</Text>
+              <View style={{ alignSelf: 'flex-start', maxWidth: '100%', backgroundColor: colors.bg === '#000000' ? '#2B174D' : '#F3E8FF', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 }}>
+                <Text numberOfLines={1} style={{ color: '#EC4899', fontSize: 11, fontWeight: '900' }}>● {aiPreview?.text ? coachSummary.focusLabel : coachSummary.focusLabel}</Text>
+              </View>
+            </View>
+            <View style={{ alignItems: 'flex-end', gap: 18, alignSelf: 'stretch' }}>
+              <Text style={{ color: colors.muted, fontSize: 11 }}>{aiPreview ? timeLabel(aiPreview.time) : 'Now'}</Text>
+              <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: '#A855F7', alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>1</Text>
+              </View>
+            </View>
+          </LinearGradient>
         </Pressable>
         {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger }]}>{error}</Text>}
         {updatingRooms && rooms.length > 0 ? <UpdatingPill /> : null}
@@ -2536,6 +2581,27 @@ export default function RoomChatScreen() {
           data={visibleRooms}
           keyExtractor={room => room.id}
           contentContainerStyle={{ paddingBottom: 110 }}
+          ListFooterComponent={(
+            <Pressable accessibilityLabel="Open AI Coach focus today" onPress={() => setShowAiChat(true)} style={{ marginHorizontal: 16, marginTop: 12, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1, borderRadius: 22, padding: 16, gap: 8 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
+                <View style={{ width: 4, height: 28, borderRadius: 2, backgroundColor: '#F97316' }} />
+                <Text style={{ color: colors.text, fontSize: 16, fontWeight: '900', flex: 1 }}>Coach focus today</Text>
+                <Text style={{ color: '#F59E0B', fontSize: 16 }}>✦</Text>
+              </View>
+              <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 19 }}>{coachSummary.insight}</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
+                {[
+                  { label: 'Protein', color: '#EC4899' },
+                  { label: 'Water', color: '#38BDF8' },
+                  { label: 'Walk', color: '#22C55E' },
+                ].map(chip => (
+                  <View key={chip.label} style={{ borderColor: chip.color, borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
+                    <Text style={{ color: chip.color, fontSize: 11, fontWeight: '900' }}>{chip.label}</Text>
+                  </View>
+                ))}
+              </View>
+            </Pressable>
+          )}
           ListEmptyComponent={!loading ? (
             <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: dm.line }]}>
               <View style={[styles.emptyIcon, { backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>

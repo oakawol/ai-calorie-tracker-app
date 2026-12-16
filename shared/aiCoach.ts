@@ -1,0 +1,116 @@
+export interface AiCoachDayInput {
+  calories: number;
+  calorieGoal: number;
+  protein: number;
+  proteinGoal: number;
+  fiber: number;
+  fiberGoal: number;
+  waterMl: number;
+  waterGoalMl: number;
+  steps: number | null;
+  stepsGoal: number;
+  weightKg: number;
+  goalWeightKg: number;
+  streakDays: number;
+}
+
+export interface AiCoachDaySummary extends AiCoachDayInput {
+  caloriesLeft: number;
+  calorieProgress: number;
+  proteinLeft: number;
+  fiberLeft: number;
+  waterLeftMl: number;
+  stepsLeft: number | null;
+  weightToGoalKg: number;
+  focusLabel: string;
+  insight: string;
+  planSubtitle: string;
+}
+
+export const AI_COACH_QUICK_ACTIONS = [
+  { id: 'plan', label: 'Plan my meals', prompt: 'Plan my meals for tonight' },
+  { id: 'protein', label: 'Protein ideas', prompt: 'Give me protein ideas for today' },
+  { id: 'weight', label: 'Why is weight stuck?', prompt: 'Why is my weight stuck?' },
+  { id: 'review', label: 'Review my day', prompt: 'Review my day so far' },
+] as const;
+
+const finite = (value: number, fallback = 0) => Number.isFinite(value) ? value : fallback;
+const nonNegative = (value: number) => Math.max(0, finite(value));
+const round = (value: number) => Math.round(finite(value));
+const oneDecimal = (value: number) => Math.round(finite(value) * 10) / 10;
+
+export function buildAiCoachDaySummary(input: AiCoachDayInput): AiCoachDaySummary {
+  const calories = round(nonNegative(input.calories));
+  const calorieGoal = Math.max(1, round(nonNegative(input.calorieGoal)));
+  const protein = round(nonNegative(input.protein));
+  const proteinGoal = Math.max(1, round(nonNegative(input.proteinGoal)));
+  const fiber = round(nonNegative(input.fiber));
+  const fiberGoal = Math.max(1, round(nonNegative(input.fiberGoal)));
+  const waterMl = round(nonNegative(input.waterMl));
+  const waterGoalMl = Math.max(1, round(nonNegative(input.waterGoalMl)));
+  const steps = input.steps === null ? null : round(nonNegative(input.steps));
+  const stepsGoal = Math.max(1, round(nonNegative(input.stepsGoal)));
+  const weightKg = oneDecimal(nonNegative(input.weightKg));
+  const goalWeightKg = oneDecimal(nonNegative(input.goalWeightKg));
+  const streakDays = round(nonNegative(input.streakDays));
+  const caloriesLeft = calorieGoal - calories;
+  const proteinLeft = Math.max(0, proteinGoal - protein);
+  const fiberLeft = Math.max(0, fiberGoal - fiber);
+  const waterLeftMl = Math.max(0, waterGoalMl - waterMl);
+  const stepsLeft = steps === null ? null : Math.max(0, stepsGoal - steps);
+
+  let focusLabel = 'You are on track today';
+  let insight = 'Your logged numbers look balanced. Keep the next meal simple and finish the day steady.';
+  let planSubtitle = 'Balanced and in control';
+
+  if (caloriesLeft < 0) {
+    focusLabel = 'Calories are over today';
+    insight = `You are ${Math.abs(caloriesLeft).toLocaleString()} kcal over target. Keep the rest of today light and do not skip protein.`;
+    planSubtitle = 'Keep the rest of today light';
+  } else if (proteinLeft >= 20) {
+    focusLabel = 'Protein is low today';
+    insight = `Protein is the gap today. You still need ${proteinLeft} g, so make the next meal protein first and keep it light.`;
+    planSubtitle = 'Protein first, calories in control';
+  } else if (waterLeftMl >= 750) {
+    focusLabel = 'Water is low today';
+    insight = `You still need ${(waterLeftMl / 1000).toFixed(1)} L of water. Sip steadily through the rest of today.`;
+    planSubtitle = 'Water first, then your next meal';
+  } else if (fiberLeft >= 10) {
+    focusLabel = 'Fiber is low today';
+    insight = `You still need ${fiberLeft} g of fiber. Add dal, sabzi, salad or fruit to the next meal.`;
+    planSubtitle = 'Add fiber to the next meal';
+  } else if (stepsLeft !== null && stepsLeft >= 2500) {
+    focusLabel = 'Steps are low today';
+    insight = `You still need ${stepsLeft.toLocaleString()} steps. A short walk after your next meal will help.`;
+    planSubtitle = 'Food is steady, add a short walk';
+  } else if (streakDays > 0) {
+    focusLabel = `${streakDays} day streak is alive`;
+    insight = 'Your logged numbers look balanced. Keep the next meal simple and protect your streak.';
+  }
+
+  return {
+    calories,
+    calorieGoal,
+    protein,
+    proteinGoal,
+    fiber,
+    fiberGoal,
+    waterMl,
+    waterGoalMl,
+    steps,
+    stepsGoal,
+    weightKg,
+    goalWeightKg,
+    streakDays,
+    caloriesLeft,
+    calorieProgress: Math.min(1, Math.max(0, calories / calorieGoal)),
+    proteinLeft,
+    fiberLeft,
+    waterLeftMl,
+    stepsLeft,
+    weightToGoalKg: oneDecimal(Math.abs(weightKg - goalWeightKg)),
+    focusLabel,
+    insight,
+    planSubtitle,
+  };
+}
