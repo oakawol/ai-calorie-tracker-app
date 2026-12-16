@@ -77,7 +77,7 @@ export const s: SharedStyles = new Proxy({} as SharedStyles, {
   }),
 });
 
-export function Page({ children, onScrollActivity, footer, safeArea = false }: { children: React.ReactNode; onScrollActivity?: () => void; footer?: React.ReactNode; safeArea?: boolean }) {
+export function Page({ children, onScrollActivity, footer, safeArea = false, rightGutter = 0 }: { children: React.ReactNode; onScrollActivity?: () => void; footer?: React.ReactNode; safeArea?: boolean; rightGutter?: number }) {
   const onScroll = useScrollEdgeHaptics(onScrollActivity ? () => onScrollActivity() : undefined);
   const { width } = useWindowDimensions();
   const { colors } = useAppTheme();
@@ -86,7 +86,7 @@ export function Page({ children, onScrollActivity, footer, safeArea = false }: {
     <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: safeArea ? insets.top : 0 }}>
       <ScrollView
         style={{ backgroundColor: colors.bg }}
-        contentContainerStyle={[s.page, width < 700 && { paddingHorizontal: width < 350 ? 14 : width < 400 ? 16 : 18, paddingTop: 20, gap: width < 350 ? 14 : 16, paddingBottom: safeArea ? Math.max(220, insets.bottom + 196) : footer ? 220 : 212 }]}
+        contentContainerStyle={[s.page, width < 700 && { paddingLeft: width < 350 ? 14 : width < 400 ? 16 : 18, paddingRight: (width < 350 ? 14 : width < 400 ? 16 : 18) + rightGutter, paddingTop: 20, gap: width < 350 ? 14 : 16, paddingBottom: safeArea ? Math.max(156, insets.bottom + 132) : footer ? 140 : 132 }]}
         onScroll={onScroll}
         scrollEventThrottle={8}
         bounces

@@ -136,7 +136,7 @@ export default function TabLayout() {
       </Animated.View>
       </View>
       {n.error && <View style={{ backgroundColor: colors.cardInner, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}><Text style={{ flex: 1, color: colors.danger, fontSize: 12 }}>{n.error}</Text><Pressable accessibilityLabel="Dismiss error" onPress={n.dismissError}><X size={17} color={colors.danger} /></Pressable></View>}
-      <View style={{ flex: 1, width: '100%', maxWidth: 1320, alignSelf: 'center', minHeight: 0, minWidth: 0, marginTop: !desktop && fullBleed ? -(58 + insets.top) : 0 }}>
+      <View style={{ flex: 1, width: '100%', maxWidth: 1320, alignSelf: 'center', minHeight: 0, minWidth: 0, marginTop: !desktop && fullBleed ? -(58 + insets.top) : 0, paddingBottom: !desktop && !immersive && !fullBleed ? Math.max(104, insets.bottom + 92) : 0 }}>
         {n.ready ? <Slot /> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 15 }}><ActivityIndicator color={colors.coral} /><Text style={{ color: colors.muted, fontSize: 13 }}>Getting your diary ready…</Text></View>}
       </View>
       {!desktop && <View pointerEvents="none" style={{ position: 'absolute', left: 16, right: 16, bottom: Math.max(12, insets.bottom), height: 72, overflow: 'hidden', zIndex: 30 }}>

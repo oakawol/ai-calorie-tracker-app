@@ -24,7 +24,7 @@ function withIosWidgetFiles(config) {
     async cfg => {
       const sourceDir = path.join(cfg.modRequest.projectRoot, 'plugins/widget/ios');
       const targetDir = path.join(cfg.modRequest.platformProjectRoot, WIDGET_NAME);
-      for (const file of ['OakawolWidget.swift', 'Info.plist', 'OakawolWidget.entitlements']) {
+      for (const file of ['OakawolWidget.swift', 'Info.plist', 'OakawolWidget.entitlements', 'OakawolLogo.png']) {
         copyFile(path.join(sourceDir, file), path.join(targetDir, file));
       }
       return cfg;
@@ -41,9 +41,15 @@ function withIosWidgetTarget(config) {
 
   config = withXcodeProject(config, cfg => {
     const project = cfg.modResults;
-    const existing = Object.values(project.pbxNativeTargetSection() || {})
-      .some(target => target && typeof target === 'object' && String(target.name || '').includes(WIDGET_NAME));
-    if (existing) return cfg;
+    const existingEntry = Object.entries(project.pbxNativeTargetSection() || {})
+      .find(([, target]) => target && typeof target === 'object' && String(target.name || '').includes(WIDGET_NAME));
+    if (existingEntry) {
+      const existingGroup = project.pbxGroupByName(WIDGET_NAME);
+      const existingGroupUuid = Object.keys(project.hash.project.objects.PBXGroup || {})
+        .find(uuid => project.hash.project.objects.PBXGroup[uuid] === existingGroup);
+      project.addResourceFile('OakawolLogo.png', { target: existingEntry[0] }, existingGroupUuid);
+      return cfg;
+    }
 
     const target = project.addTarget(WIDGET_NAME, 'app_extension', WIDGET_NAME, WIDGET_BUNDLE_ID);
     project.addPbxGroup(
@@ -68,6 +74,7 @@ function withIosWidgetTarget(config) {
     );
     project.addBuildPhase([], 'PBXFrameworksBuildPhase', 'Frameworks', target.uuid);
     project.addBuildPhase([], 'PBXResourcesBuildPhase', 'Resources', target.uuid);
+    project.addResourceFile('OakawolLogo.png', { target: target.uuid }, widgetGroupUuid);
 
     const configurations = project.pbxXCBuildConfigurationSection();
     for (const key of Object.keys(configurations)) {
@@ -115,6 +122,10 @@ function withAndroidWidgetFiles(config) {
       copyFile(
         path.join(sourceDir, 'oakawol_widget_info.xml'),
         path.join(androidRoot, 'app/src/main/res/xml/oakawol_widget_info.xml')
+      );
+      copyFile(
+        path.join(sourceDir, 'oakawol_logo.png'),
+        path.join(androidRoot, 'app/src/main/res/drawable/oakawol_logo.png')
       );
       for (const file of [
         'oakawol_widget_background.xml',

@@ -129,15 +129,13 @@ struct Nail: View {
   }
 }
 
-struct PixelApple: View {
+struct PrimaryLogo: View {
   var body: some View {
-    ZStack {
-      RoundedRectangle(cornerRadius: 3).fill(Color(red: 0.42, green: 0.25, blue: 0.12)).frame(width: 4, height: 8).offset(y: -13)
-      Ellipse().fill(Color(red: 0.35, green: 0.78, blue: 0.35)).frame(width: 15, height: 8).rotationEffect(.degrees(-24)).offset(x: 7, y: -14)
-      Circle().fill(Color(red: 0.86, green: 0.16, blue: 0.16)).frame(width: 27, height: 27).offset(y: 3)
-      Circle().fill(Color.white.opacity(0.38)).frame(width: 7, height: 11).offset(x: -7, y: -2)
-    }
-    .frame(width: 34, height: 38)
+    Image("OakawolLogo")
+      .resizable()
+      .scaledToFit()
+      .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+      .accessibilityLabel("Oakawol logo")
   }
 }
 
@@ -270,7 +268,7 @@ struct OakawolWidgetView: View {
         }
       }
       HStack(spacing: 7) {
-        PixelApple().scaleEffect(compact ? 0.72 : 0.9).frame(width: compact ? 25 : 31, height: compact ? 28 : 35)
+        PrimaryLogo().frame(width: compact ? 25 : 31, height: compact ? 25 : 31)
         if !compact {
           VStack(alignment: .leading, spacing: -2) {
             Text("oakawol").font(.system(size: 20, weight: .heavy, design: .rounded)).foregroundColor(theme.text)

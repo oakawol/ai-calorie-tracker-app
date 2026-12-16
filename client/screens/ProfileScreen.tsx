@@ -7,6 +7,7 @@ import PixelAvatar from '../PixelAvatar';
 import ProfileAvatar from '../ProfileAvatar';
 import ProfilePhotoEditor from '../ProfilePhotoEditor';
 import ProfileSection from '../ProfileSection';
+import ThemeLogo from '../ThemeLogo';
 import { COMPANION_SPRITE_ID } from '../../shared/profilePhoto';
 import { IntelligenceSettings } from '../IntelligenceSettings';
 import { hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
@@ -117,7 +118,12 @@ export default function ProfileScreen() {
 
   return (
     <Page>
-      <Heading eyebrow="BUILT AROUND YOU" title="Profile" subtitle="Your photo, journey and targets in one place." />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+        <ThemeLogo size={52} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Heading eyebrow="BUILT AROUND YOU" title="Profile" subtitle="Your photo, journey and targets in one place." />
+        </View>
+      </View>
       <Card>
         <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
           <ProfileAvatar name={n.profile.displayName} userId={n.user?.id} photoUpdatedAt={n.profile.profilePhotoUpdatedAt} localPhotoUri={n.profile.profilePhotoDataUri} size={88} />
