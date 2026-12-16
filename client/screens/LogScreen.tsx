@@ -2,13 +2,13 @@ import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Modal, PanResponder, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
   Camera, Check, ChevronLeft, Clock, Heart, Images, Minus, Plus, ScanBarcode, Search, Sparkles, Timer, Trash2, X, Zap,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import FloatingAdd from '../FloatingAdd';
+import FoodCamera from '../FoodCamera';
 import { FoodLibrary } from '../FoodLibrary';
 import { waterTotalMl } from '../HydrationCard';
 import MicronutrientsCard, { microSummary } from '../MicronutrientsCard';
@@ -21,7 +21,6 @@ import { combineFoods } from '../../shared/foodHistory';
 import { fiberGoalG, foodWaterEstimateMl, scaleMacros, sumMacros, waterGoalMl } from '../../shared/nutrition';
 import type { Food, Macros, MealType } from '../../shared/types';
 import { scanBarcodeLabelPhoto, scanMealPhoto } from '../../src/services/aiMealScanner';
-import { preparePhotoBase64 } from '../../src/services/preparePhoto';
 import { getBundledIndianFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
 import { BarcodeNotFoundError, cacheBarcodeFood, getFoodByBarcode, searchFoods } from '../../src/services/openFoodFacts';
 import { estimateVoiceMeal } from '../../src/services/voiceMealLogger';
@@ -143,10 +142,8 @@ export default function LogScreen() {
   const latch = useRef(false);
   const [barcode, setBarcode] = useState('');
   const [aiHint, setAiHint] = useState('');
-  const [photoSource, setPhotoSource] = useState<'choose' | 'camera' | 'gallery'>('choose');
   const [facing, setFacing] = useState<'back' | 'front'>('back');
-  const [torch, setTorch] = useState(false);
-  const [zoom, setZoom] = useState(0);
+  const [foodCamera, setFoodCamera] = useState<{ open: boolean; gallery: boolean }>({ open: false, gallery: false });
   const [pendingPhoto, setPendingPhoto] = useState<{ base64: string; dataUri: string } | null>(null);
   const [quick, setQuick] = useState({ name: '', brand: '', quantity: '', servingGrams: '', calories: '', protein: '', carbs: '', fat: '', fiber: '', sugar: '', sodium: '', saturatedFat: '' });
   const [missingBarcode, setMissingBarcode] = useState('');
@@ -162,7 +159,7 @@ export default function LogScreen() {
       const mapped: AddMode = params.mode === 'AI Photo' ? 'Photo' : params.mode === 'Describe' ? 'Voice' : params.mode === 'Quick Add' ? 'QuickAdd' : (params.mode as AddMode);
       if (['Photo', 'Voice', 'Search', 'Barcode', 'QuickAdd'].includes(mapped)) {
         setMode(mapped);
-        setPhotoSource('choose');
+        if (mapped === 'Photo') setFoodCamera({ open: true, gallery: false });
         setMeal(['breakfast', 'lunch', 'dinner', 'snack'].includes(params.meal ?? '') ? params.meal as MealType : autoMeal());
       }
     } else if (['breakfast', 'lunch', 'dinner', 'snack'].includes(params.meal ?? '')) {
@@ -401,42 +398,6 @@ export default function LogScreen() {
       onCancel: () => setMessage('AI photo check cancelled.'),
     });
   };
-  const pickGallery = () => {
-    if (Platform.OS !== 'web') {
-      setPhotoSource('gallery');
-      void run(async () => {
-        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (!permission.granted) { setMessage('Photo access is off. Allow it in system settings or use the camera.'); return; }
-        const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 5, quality: 0.9, preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible });
-        const asset = picked.canceled ? undefined : picked.assets[0];
-        if (!asset) return;
-        const base64 = await preparePhotoBase64(asset.uri, asset.width, asset.height);
-        analyzePhoto(base64, 'data:image/jpeg;base64,' + base64);
-      });
-      return;
-    }
-    const doc = (globalThis as { document?: Document }).document;
-    if (!doc) { setMessage('Gallery is not available here. Use camera instead.'); return; }
-    const input = doc.createElement('input');
-    input.type = 'file';
-    input.accept = 'image/*';
-    input.onchange = () => {
-      const file = input.files?.[0];
-      if (!file) return;
-      void run(async () => {
-        const dataUri = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result));
-          reader.onerror = () => reject(new Error('Could not read that photo.'));
-          reader.readAsDataURL(file);
-        });
-        const base64 = await preparePhotoBase64(dataUri);
-        analyzePhoto(base64, 'data:image/jpeg;base64,' + base64);
-      });
-    };
-    input.click();
-  };
-
   const normalizedQuery = normalizeFoodName(query);
   const recentMatches = normalizedQuery
     ? n.recentFoods.filter(f => normalizeFoodName(f.name).includes(normalizedQuery) || normalizedQuery.split(' ').some(word => word.length > 2 && normalizeFoodName(f.name).includes(word))).slice(0, 8)
@@ -533,7 +494,7 @@ export default function LogScreen() {
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
       {([['Photo', Camera], ['Voice', Sparkles], ['Search', Search], ['Barcode', ScanBarcode]] as const).map(([id, Icon]) =>
         <Pressable key={id} accessibilityRole="tab" accessibilityLabel={id} accessibilityState={{ selected: mode === id }}
-          onPress={() => { void hapticTabSelect(); setMode(id); setPhotoSource('choose'); latch.current = false; setMessage(''); }}
+          onPress={() => { void hapticTabSelect(); setMode(id); latch.current = false; setMessage(''); if (id === 'Photo') setFoodCamera({ open: true, gallery: false }); }}
           style={{ flexGrow: 1, flexBasis: compact ? '47%' : '22%', minWidth: 0, minHeight: 48, flexDirection: 'row', gap: 6, justifyContent: 'center', alignItems: 'center', paddingVertical: 12, borderRadius: 14, backgroundColor: mode === id ? C.coral : C.card, borderColor: mode === id ? C.coral : C.line, borderWidth: 1 }}>
           <Icon size={16} color={mode === id ? C.onAccent : C.muted} />
           <Text style={{ fontSize: 12, color: mode === id ? C.onAccent : C.muted, fontWeight: '800' }}>{id}</Text>
@@ -709,52 +670,28 @@ export default function LogScreen() {
 
     {(mode === 'Photo' || mode === 'Barcode') && <Card>
       <Text style={s.label}>{mode === 'Barcode' ? 'Scan. Check. Enjoy.' : 'Photo meal'}</Text>
-      <Text style={s.sub}>{mode === 'Barcode' ? 'Point your camera at a product barcode.' : 'First choose gallery or camera. AI recognizes the food, then you confirm quantity.'}</Text>
-      {mode === 'Photo' && photoSource === 'choose' && <View style={{ flexDirection: 'row', gap: 12 }}>
+      <Text style={s.sub}>{mode === 'Barcode' ? 'Point your camera at a product barcode.' : 'Take a photo or pick one from your gallery. AI recognizes the food, then you confirm quantity.'}</Text>
+      {mode === 'Photo' && <View style={{ flexDirection: 'row', gap: 12 }}>
         {([['Gallery', Images, 'Pick a meal photo'], ['Camera', Camera, 'Take a fresh photo']] as const).map(([label, Icon, note]) =>
           <Pressable key={label} accessibilityRole="button" accessibilityLabel={'Choose ' + label.toLowerCase()}
-            onPress={() => { void hapticTabSelect(); if (label === 'Gallery') pickGallery(); else setPhotoSource('camera'); }}
+            onPress={() => { void hapticTabSelect(); setFoodCamera({ open: true, gallery: label === 'Gallery' }); }}
             style={{ flex: 1, minWidth: 0, minHeight: 112, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 20, padding: 14, gap: 8 }}>
             <Icon color={C.text} size={27} />
             <Text style={{ color: C.text, fontSize: 18, fontWeight: '900' }}>{label}</Text>
             <Text style={{ color: C.muted, fontSize: 12, fontWeight: '600' }}>{note}</Text>
           </Pressable>)}
       </View>}
-      {mode === 'Photo' && photoSource === 'gallery' && Platform.OS !== 'web' && <>
-        <Text style={s.sub}>Pick up to 5 photos from your gallery. Your photos stay private to your account.</Text>
-        <Button title="Choose from gallery" onPress={pickGallery} />
-        <Button title="Use camera instead" secondary onPress={() => setPhotoSource('camera')} />
-      </>}
-      {(mode === 'Barcode' || photoSource === 'camera') && <>
+      {mode === 'Barcode' && <>
         {!permission?.granted
           ? <Button title="Enable camera" onPress={() => void requestPermission().then(p => { if (!p.granted) setMessage('Camera access is disabled. Enable it in device settings, or use search.'); })} />
-          : focused && !food ? <CameraView ref={camera} style={{ height: tiny ? 292 : 340, width: '100%', borderRadius: 18, overflow: 'hidden' }} facing={facing} enableTorch={torch} zoom={zoom}
+          : focused && !food ? <CameraView ref={camera} style={{ height: tiny ? 292 : 340, width: '100%', borderRadius: 18, overflow: 'hidden' }} facing={facing}
               barcodeScannerSettings={{ barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e', 'code128'] }}
-              onBarcodeScanned={mode === 'Barcode' && !busy ? e => lookup(e.data) : undefined} /> : null}
+              onBarcodeScanned={!busy ? e => lookup(e.data) : undefined} /> : null}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           <StampChip label={facing === 'back' ? 'Back camera' : 'Front camera'} selected={facing === 'front'} onPress={() => setFacing(f => f === 'back' ? 'front' : 'back')} />
-          {mode === 'Photo' && <StampChip label="Flash" selected={torch} onPress={() => setTorch(v => !v)} />}
-          {mode === 'Photo' && <StampChip label="1x" selected={zoom === 0} onPress={() => setZoom(0)} />}
-          {mode === 'Photo' && <StampChip label="2x" selected={zoom > 0} onPress={() => setZoom(0.35)} />}
         </View>
       </>}
       {mode === 'Barcode' && latch.current && !busy && <Button title="Scan another barcode" secondary onPress={() => { latch.current = false; setMessage('Point your camera at a barcode to try again.'); }} />}
-      {mode === 'Photo' && photoSource === 'camera' && <>
-        <View style={{ gap: 8 }}>
-          <Text style={s.label}>Tell AI about this food <Text style={s.sub}>(optional)</Text></Text>
-          <TextInput accessibilityLabel="Optional AI food hint" placeholder="Example: 2 roti, 1 bowl dal, less oil, half portion eaten" placeholderTextColor={C.muted}
-            value={aiHint} onChangeText={v => setAiHint(v.slice(0, 300))} multiline maxLength={300}
-            style={[s.input, { minHeight: 72, textAlignVertical: 'top', backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
-          <Text style={s.sub}>Food, portion, oil or ghee, sugar and leftovers help AI estimate better. {aiHint.length}/300</Text>
-        </View>
-        <Button title="Capture and analyze meal" disabled={!permission?.granted || busy || !focused} onPress={() => void run(async () => {
-          const photo = await camera.current?.takePictureAsync({ quality: 0.85 });
-          if (!photo?.uri) throw new Error('Unable to capture photo. Try again.');
-          const base64 = await preparePhotoBase64(photo.uri, photo.width, photo.height);
-          analyzePhoto(base64, 'data:image/jpeg;base64,' + base64);
-        })} />
-        <Text style={s.sub}>Use your Gemini key from Profile settings, or sign in to use the configured server scanner. Nutrition is an estimate. Signed in meal photos save privately to your account only. Guests keep them on this device.</Text>
-      </>}
       {mode === 'Barcode' && <>
         <Field label="Or enter barcode manually" value={barcode} onChange={setBarcode} />
         <Button title="Look up barcode" disabled={!barcode.trim() || busy} onPress={() => { latch.current = false; lookup(barcode); }} />
@@ -765,7 +702,7 @@ export default function LogScreen() {
           <Button title="AI read nutrition label photo" onPress={() => {
             setAiHint('');
             setMode('Photo');
-            setPhotoSource('camera');
+            setFoodCamera({ open: true, gallery: false });
             setMessage('Take a clear photo of the nutrition table on the packet. AI will read the printed numbers.');
           }} />
           <Button title="Enter label numbers manually" secondary onPress={() => setMode('QuickAdd')} />
@@ -890,6 +827,18 @@ export default function LogScreen() {
       <View style={{ height: 18 }} />
     </Page>
     <FloatingAdd />
+    <FoodCamera
+      visible={foodCamera.open}
+      initialGallery={foodCamera.gallery}
+      chipLabel={missingBarcode ? 'Nutrition label' : mealLabel(meal) + ' · ' + (n.selectedDate === today ? 'Today' : n.selectedDate)}
+      hint={aiHint}
+      onHintChange={setAiHint}
+      onClose={() => setFoodCamera({ open: false, gallery: false })}
+      onAnalyze={(base64, dataUri) => {
+        setFoodCamera({ open: false, gallery: false });
+        analyzePhoto(base64, dataUri);
+      }}
+    />
     <Modal visible={!!food} transparent animationType="fade" onRequestClose={closePreview}>
       <View style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'center', paddingHorizontal: tiny ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 10 }}>
         <ScrollView style={{ maxHeight: '100%', width: '100%' }} contentContainerStyle={{ alignItems: 'center', paddingVertical: 4 }} showsVerticalScrollIndicator={false}>
