@@ -8,8 +8,9 @@ describe('direct closed app chat push', () => {
     expect(source.indexOf('getDevicePushTokenAsync')).toBeLessThan(source.indexOf('getExpoPushTokenAsync'));
     expect(source).toContain("tokenType: 'native' | 'expo'");
     expect(source).toContain('unregisterChatNotifications');
-    expect(source).toContain('oakawol-chat-delivered');
-    expect(source).toContain('registerTaskAsync');
+    const task = readFileSync('src/services/chatDeliveredTask.ts', 'utf8');
+    expect(task).toContain('oakawol-chat-delivered');
+    expect(task).toContain('registerTaskAsync');
     expect(source).toContain('registerChatNotificationsOnce');
   });
 
@@ -103,14 +104,24 @@ describe('android closed app delivered receipt', () => {
       .toEqual({ roomId, createdAt: 123457 });
     expect(parseChatDeliveredAck({ notification: { request: { content: { data: { roomId, createdAt: 123458 } } } } }))
       .toEqual({ roomId, createdAt: 123458 });
+    expect(parseChatDeliveredAck({ data: { dataString: JSON.stringify({ roomId, createdAt: 123459 }) } }))
+      .toEqual({ roomId, createdAt: 123459 });
+    expect(parseChatDeliveredAck({ collapseKey: 'chat', data: { ackType: 'chat-delivered', roomId, createdAt: '123460' }, notification: null }))
+      .toEqual({ roomId, createdAt: 123460 });
     expect(parseChatDeliveredAck({ data: { roomId: 'not-a-room', createdAt: 123456 } })).toBeNull();
     expect(parseChatDeliveredAck({ data: { roomId } })).toBeNull();
   });
 
   it('retries failed receipts and registers the task before token push', () => {
     const source = readFileSync('src/services/chatNotifications.ts', 'utf8');
-    expect(source).toContain('flushPendingDeliveredAcks');
-    expect(source).toContain('queuePendingDelivered');
+    const task = readFileSync('src/services/chatDeliveredTask.ts', 'utf8');
+    const layout = readFileSync('app/_layout.tsx', 'utf8');
+    expect(task).toContain('flushPendingDeliveredAcks');
+    expect(task).toContain('queuePendingDelivered');
+    expect(task).toContain("import * as TaskManager from 'expo-task-manager'");
+    expect(task).toContain('TaskManager.defineTask(CHAT_DELIVERED_TASK');
+    expect(task).not.toContain("await import('expo-task-manager')");
+    expect(layout.indexOf("import '../src/services/chatDeliveredTask'")).toBeLessThan(layout.indexOf("import React"));
     expect(source).toContain('await ensureChatDeliveredTask()');
     expect(source).toContain('addNotificationReceivedListener');
     const push = readFileSync('server/calorie-api/push.mjs', 'utf8');

@@ -1,3 +1,6 @@
+// Side effect first: defines and registers the closed app delivered
+// receipt task synchronously for headless Android notification wakes.
+import '../src/services/chatDeliveredTask';
 import React, { useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Stack } from 'expo-router';
