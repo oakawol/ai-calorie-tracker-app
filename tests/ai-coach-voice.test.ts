@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 import {
   appendCaption, base64ToBytes, bytesToBase64, captionWordVisual, coachVoiceHeading,
   coachVoiceNativeLoadMessage, coachVoiceStatus, coachVoiceSubtitle, isEchoCaption,
-  isStrongInterruptLevel, mergeTranscriptText, nextCaptionWordIndex, normalizeCaptionSpacing,
-  pcm16Level, splitCaptionWords,
+  isNormalVoiceLevel, isStrongInterruptLevel, mergeTranscriptText, nextCaptionWordIndex,
+  normalizeCaptionSpacing, pcm16Level, splitCaptionWords, subtractEchoReference,
   initializeCoachVoiceAudio, loadCoachVoiceExpoAudio, loadCoachVoiceNativeAudio,
   COACH_VOICE_EXPO_AUDIO_MISSING_MESSAGE, COACH_VOICE_FRESH_BUILD_MESSAGE,
   COACH_VOICE_PACKAGE_IMPORT_FAILED_MESSAGE, COACH_VOICE_PACKAGE_SHAPE_INVALID_MESSAGE,
@@ -55,17 +55,50 @@ describe('AI Coach voice conversation', () => {
     }
     expect(isStrongInterruptLevel(pcm16Level(quiet))).toBe(false);
     expect(isStrongInterruptLevel(pcm16Level(loud))).toBe(true);
+    expect(normalizeCaptionSpacing('Readyto chat about your nutrition')).toBe('Ready to chat about your nutrition');
+    expect(appendCaption('Ready', 'to chat')).toBe('Ready to chat');
+    for (const phrase of ['ruk ja', 'protein kitna hai', 'stop listen', 'bhai ek minute', 'mera dinner plan badal do']) {
+      expect(isEchoCaption(phrase, 'Ready to chat about your nutrition or steps for today')).toBe(false);
+    }
+    const makePcm = (samples: number[]) => {
+      const bytes = new Uint8Array(samples.length * 2);
+      samples.forEach((sample, index) => {
+        const value = Math.round(Math.max(-1, Math.min(1, sample)) * 32767);
+        const raw = value < 0 ? value + 65536 : value;
+        bytes[index * 2] = raw & 255;
+        bytes[index * 2 + 1] = (raw >> 8) & 255;
+      });
+      return bytes;
+    };
+    const referenceSamples = Array.from({ length: 4800 }, (_, index) =>
+      0.32 * Math.sin(index / 9) + 0.14 * Math.sin(index / 3.7));
+    const echoOnly = makePcm(referenceSamples.slice(1600, 3200).map(value => value * 0.45));
+    const echoResult = subtractEchoReference(echoOnly, makePcm(referenceSamples));
+    expect(echoResult.echoRemoved).toBe(true);
+    expect(isNormalVoiceLevel(echoResult.residualLevel)).toBe(false);
+    const userPlusEcho = makePcm(referenceSamples.slice(1600, 3200).map((value, index) =>
+      value * 0.45 + 0.16 * Math.sin(index / 5.3) + 0.07 * Math.sin(index / 2.1)));
+    const userResult = subtractEchoReference(userPlusEcho, makePcm(referenceSamples));
+    expect(userResult.echoRemoved).toBe(true);
+    expect(isNormalVoiceLevel(userResult.residualLevel)).toBe(true);
     const modal = read('client/AiCoachVoiceModal.tsx');
-    expect(modal).toContain('Echo blocked · Mic gated');
+    expect(modal).toContain('Echo protected · Talk to interrupt');
+    expect(modal).toContain('Listening for your voice');
+    expect(modal).not.toContain('Mic gated');
+    expect(modal).not.toContain('strongMicChunks');
+    expect(modal).toContain('subtractEchoReference(bytes, echoReferenceRef.current)');
+    expect(modal).toContain('isNormalVoiceLevel(cleaned.residualLevel)');
     expect(modal).toContain('assistantComplete');
     expect(modal).toContain('isEchoCaption(candidate, echoReference)');
-    expect(modal).toContain('isStrongInterruptLevel(pcm16Level(bytes))');
     const screen = read('client/screens/AiChatScreen.tsx');
     expect(screen).not.toContain('Active now');
     const server = read('server/calorie-api/server.mjs');
     expect(server).toContain('isEchoTranscript(candidate, echoReference)');
     expect(server).toContain('mergeVoiceTranscript(existing.content, clean)');
     expect(server).toContain('assistantSpeakingUntil');
+    expect(server).toContain('subtractEchoReference(pcm, echoReference)');
+    expect(server).not.toContain('strongMicChunks');
+    expect(server).not.toContain('interruptOpenUntil');
   });
 
   it('keeps Design 1 Soft Cloud Morph exact on both themes', () => {

@@ -79,13 +79,17 @@ const JOINED_CAPTION_WORDS: Record<string, string> = {
   towardsyour: 'towards your',
   gramgoal: 'gram goal',
   gramstoday: 'grams today',
+  readyto: 'ready to',
+  chatabout: 'chat about',
+  stepsfor: 'steps for',
+  hellobrother: 'hello brother',
 };
 
 const CAPTION_COMMON_WORDS = new Set([
   'a', 'add', 'already', 'am', 'and', 'are', 'at', 'banana', 'breakfast', 'can', 'could',
   'dal', 'dinner', 'eat', 'fiber', 'for', 'goal', 'gram', 'grams', 'greek', 'had', 'have',
   'i', 'in', 'is', 'item', 'items', 'like', 'lunch', 'meal', 'meals', 'moong', 'of', 'or',
-  'paneer', 'protein', 'reach', 'remaining', 'snack', 'snacks', 'sugar', 'target', 'the',
+  'paneer', 'protein', 'reach', 'ready', 'remaining', 'snack', 'snacks', 'sugar', 'target', 'the',
   'to', 'today', 'toward', 'towards', 'want', 'water', 'with', 'yogurt', 'you', 'your',
 ]);
 
@@ -173,6 +177,89 @@ export function pcm16Level(bytes: Uint8Array): Pcm16Level {
 
 export function isStrongInterruptLevel(level: Pcm16Level): boolean {
   return level.rms >= 0.16 && level.peak >= 0.42;
+}
+
+export function isNormalVoiceLevel(level: Pcm16Level): boolean {
+  return level.rms >= 0.025 && level.peak >= 0.09;
+}
+
+function pcm16Samples(bytes: Uint8Array): Float32Array {
+  const samples = Math.floor(bytes.length / 2);
+  const out = new Float32Array(samples);
+  for (let index = 0; index < samples; index += 1) {
+    const raw = (bytes[index * 2] ?? 0) | ((bytes[index * 2 + 1] ?? 0) << 8);
+    out[index] = (raw >= 32768 ? raw - 65536 : raw) / 32768;
+  }
+  return out;
+}
+
+export interface EchoSubtractionResult {
+  bytes: Uint8Array;
+  echoRemoved: boolean;
+  correlation: number;
+  residualLevel: Pcm16Level;
+}
+
+/**
+ * Remove only microphone audio explained by the known AI speaker audio.
+ * The best delayed and scaled reference is subtracted. Any normal user
+ * sentence remains in the residual and can interrupt at once. No wake
+ * word or fixed phrase is involved.
+ */
+export function subtractEchoReference(mic: Uint8Array, reference: Uint8Array): EchoSubtractionResult {
+  const micSamples = pcm16Samples(mic);
+  const referenceSamples = pcm16Samples(reference);
+  const originalLevel = pcm16Level(mic);
+  if (micSamples.length < 160 || referenceSamples.length < micSamples.length || originalLevel.rms < 0.004) {
+    return { bytes: mic, echoRemoved: false, correlation: 0, residualLevel: originalLevel };
+  }
+  let bestOffset = 0;
+  let bestGain = 0;
+  let bestExplained = 0;
+  const maxOffset = referenceSamples.length - micSamples.length;
+  for (let offset = 0; offset <= maxOffset; offset += 40) {
+    let dot = 0;
+    let referenceEnergy = 0;
+    let micEnergy = 0;
+    for (let index = 0; index < micSamples.length; index += 4) {
+      const micValue = micSamples[index] ?? 0;
+      const referenceValue = referenceSamples[offset + index] ?? 0;
+      dot += micValue * referenceValue;
+      referenceEnergy += referenceValue * referenceValue;
+      micEnergy += micValue * micValue;
+    }
+    if (!referenceEnergy || !micEnergy) continue;
+    const gain = Math.max(0, Math.min(1.5, dot / referenceEnergy));
+    const explained = gain * gain * referenceEnergy / micEnergy;
+    if (explained > bestExplained) {
+      bestExplained = explained;
+      bestOffset = offset;
+      bestGain = gain;
+    }
+  }
+  const correlation = Math.sqrt(Math.max(0, Math.min(1, bestExplained)));
+  if (correlation < 0.35 || bestGain <= 0) {
+    return { bytes: mic, echoRemoved: false, correlation, residualLevel: originalLevel };
+  }
+  const out = new Uint8Array(micSamples.length * 2);
+  let residualEnergy = 0;
+  let residualPeak = 0;
+  for (let index = 0; index < micSamples.length; index += 1) {
+    const residual = Math.max(-1, Math.min(1,
+      (micSamples[index] ?? 0) - bestGain * (referenceSamples[bestOffset + index] ?? 0)));
+    residualEnergy += residual * residual;
+    residualPeak = Math.max(residualPeak, Math.abs(residual));
+    const value = Math.round(residual * 32767);
+    const raw = value < 0 ? value + 65536 : value;
+    out[index * 2] = raw & 255;
+    out[index * 2 + 1] = (raw >> 8) & 255;
+  }
+  return {
+    bytes: out,
+    echoRemoved: true,
+    correlation,
+    residualLevel: { rms: Math.sqrt(residualEnergy / micSamples.length), peak: residualPeak },
+  };
 }
 
 function captionTokens(value: string): string[] {

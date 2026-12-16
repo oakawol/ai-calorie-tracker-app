@@ -19,8 +19,8 @@ import {
   GEMINI_LIVE_FALLBACK_MODEL, GEMINI_LIVE_MODEL, GEMINI_TRANSCRIBE_LIVE_MODEL,
   GEMINI_TRANSCRIBE_MODEL, GeminiLiveSocket, TRANSCRIBE_CUSTOM_VOCABULARY,
   appendVoiceCaption, buildGeminiLiveSetup, buildGeminiTranscribeLiveSetup, cleanVoiceText,
-  isEchoTranscript, isStrongInterruptLevel, mergeVoiceTranscript, normalizeVoiceCaption,
-  pcm16Level, resamplePcm16,
+  isEchoTranscript, mergeVoiceTranscript, normalizeVoiceCaption,
+  resamplePcm16, subtractEchoReference,
 } from './coach-voice.mjs';
 import { pushConfigured, sendPushMessages } from './push.mjs';
 import { FCM_UPLOAD_MAX_BYTES, consumeFcmUploadAttempt, fcmUploadTokenValid, installFcmServiceAccount } from './fcm-upload.mjs';
@@ -3850,11 +3850,10 @@ function handleCoachVoiceSocket(req, socket) {
   let assistantSpeakingUntil = 0;
   let lastAssistantCaption = '';
   let lastAssistantAt = 0;
-  let strongMicChunks = 0;
-  let interruptOpenUntil = 0;
-  let heldMicAudio = [];
+  let echoReference = Buffer.alloc(0);
   let pendingUserCaption = '';
   let pendingUserFinal = false;
+  let pendingUserTimer = null;
   let maxTimer = null;
   let warningTimer = null;
   let idleTimer = null;
@@ -3880,6 +3879,8 @@ function handleCoachVoiceSocket(req, socket) {
     else if (row) savedMessages = savedMessages.map(message => message.id === row.id ? row : message);
   };
   const releasePendingUser = () => {
+    clearTimeout(pendingUserTimer);
+    pendingUserTimer = null;
     if (!pendingUserCaption) return false;
     const candidate = pendingUserCaption;
     const final = pendingUserFinal;
@@ -3892,10 +3893,25 @@ function handleCoachVoiceSocket(req, socket) {
     if (final) send({ type: 'state', state: 'thinking' });
     return true;
   };
+  const schedulePendingUserRelease = () => {
+    clearTimeout(pendingUserTimer);
+    pendingUserTimer = setTimeout(() => {
+      pendingUserTimer = null;
+      if (!pendingUserCaption || isEchoTranscript(pendingUserCaption, lastAssistantCaption)) {
+        pendingUserCaption = '';
+        pendingUserFinal = false;
+        return;
+      }
+      if (assistantCaption) { flushAssistant(); turnNumber += 1; }
+      if (releasePendingUser()) flushUser();
+    }, 1200);
+    pendingUserTimer.unref?.();
+  };
   const finish = (reason = 'ended', message = '') => {
     if (finished) return;
     finished = true;
     clearTimeout(authTimer);
+    clearTimeout(pendingUserTimer);
     clearTimeout(maxTimer);
     clearTimeout(warningTimer);
     clearTimeout(idleTimer);
@@ -3974,7 +3990,9 @@ function handleCoachVoiceSocket(req, socket) {
             if (pcm24.length >= 2 && pcm24.length <= 1024 * 1024) {
               assistantSpeakingUntil = Math.max(assistantSpeakingUntil, now() + Math.ceil(pcm24.length / 48) + 500);
               lastAssistantAt = now();
-              send({ type: 'audio', data: resamplePcm16(pcm24, 24000, 16000).toString('base64') });
+              const pcm16 = resamplePcm16(pcm24, 24000, 16000);
+              echoReference = Buffer.concat([echoReference, pcm16]).subarray(-96000);
+              send({ type: 'audio', data: pcm16.toString('base64') });
               send({ type: 'state', state: 'speaking' });
             }
             return;
@@ -3991,9 +4009,10 @@ function handleCoachVoiceSocket(req, socket) {
                 pendingUserFinal = false;
                 return;
               }
-              if (echoWindow && now() >= interruptOpenUntil) {
+              if (now() < assistantSpeakingUntil && (assistantCaption || lastAssistantCaption)) {
                 pendingUserCaption = candidate;
                 pendingUserFinal = event.final === true;
+                schedulePendingUserRelease();
                 return;
               }
               pendingUserCaption = '';
@@ -4003,11 +4022,18 @@ function handleCoachVoiceSocket(req, socket) {
               userCaptionClosed = event.final === true;
               if (event.final) send({ type: 'state', state: 'thinking' });
             } else {
+              const nextAssistantCaption = appendVoiceCaption(assistantCaption, event.text);
+              if (userCaption && isEchoTranscript(userCaption, nextAssistantCaption)) {
+                userCaption = '';
+                userCaptionClosed = true;
+              }
               flushUser();
-              assistantCaption = appendVoiceCaption(assistantCaption, event.text);
+              assistantCaption = nextAssistantCaption;
               lastAssistantCaption = assistantCaption;
               lastAssistantAt = now();
               if (pendingUserCaption && isEchoTranscript(pendingUserCaption, assistantCaption)) {
+                clearTimeout(pendingUserTimer);
+                pendingUserTimer = null;
                 pendingUserCaption = '';
                 pendingUserFinal = false;
               }
@@ -4017,10 +4043,8 @@ function handleCoachVoiceSocket(req, socket) {
           }
           if (event.type === 'interrupted') {
             flushAssistant();
-            releasePendingUser();
+            if (releasePendingUser()) flushUser();
             assistantSpeakingUntil = 0;
-            strongMicChunks = 0;
-            heldMicAudio = [];
             turnNumber += 1;
             send({ type: 'interrupted' });
             send({ type: 'state', state: 'listening' });
@@ -4031,8 +4055,6 @@ function handleCoachVoiceSocket(req, socket) {
             flushAssistant();
             assistantSpeakingUntil = Math.max(assistantSpeakingUntil, now() + 500);
             lastAssistantAt = now();
-            strongMicChunks = 0;
-            heldMicAudio = [];
             turnNumber += 1;
             if (releasePendingUser()) flushUser();
             send({ type: 'turn_complete' });
@@ -4104,27 +4126,12 @@ function handleCoachVoiceSocket(req, socket) {
       if (!/^[A-Za-z0-9+/]+={0,2}$/.test(event.data)) return;
       const pcm = Buffer.from(event.data, 'base64');
       if (pcm.length < 2 || pcm.length > 65536 || pcm.length % 2 !== 0) return;
-      if (now() < assistantSpeakingUntil && now() >= interruptOpenUntil) {
-        if (!isStrongInterruptLevel(pcm16Level(pcm))) {
-          strongMicChunks = 0;
-          heldMicAudio = [];
-          return;
-        }
-        strongMicChunks += 1;
-        heldMicAudio.push(event.data);
-        if (strongMicChunks < 2) return;
-        strongMicChunks = 0;
-        interruptOpenUntil = now() + 1800;
-        assistantSpeakingUntil = 0;
-        for (const data of heldMicAudio) {
-          upstream.sendJson({ realtimeInput: { audio: { data, mimeType: 'audio/pcm;rate=16000' } } });
-        }
-        heldMicAudio = [];
-        return;
-      }
-      strongMicChunks = 0;
-      heldMicAudio = [];
-      upstream.sendJson({ realtimeInput: { audio: { data: event.data, mimeType: 'audio/pcm;rate=16000' } } });
+      // Mic always reaches Gemini Live. Only AI speaker echo is subtracted.
+      // Any normal words can interrupt. No wake word or fixed phrase.
+      const cleaned = now() < assistantSpeakingUntil
+        ? subtractEchoReference(pcm, echoReference).buffer
+        : pcm;
+      upstream.sendJson({ realtimeInput: { audio: { data: cleaned.toString('base64'), mimeType: 'audio/pcm;rate=16000' } } });
       return;
     }
     if (event?.type === 'audio_end') {
@@ -4432,6 +4439,20 @@ function handleTranscribeLiveSocket(req, socket) {
   let setupTimer = null;
   let endTimer = null;
   const send = payload => wsSend(socket, payload);
+  const schedulePendingUserRelease = () => {
+    clearTimeout(pendingUserTimer);
+    pendingUserTimer = setTimeout(() => {
+      pendingUserTimer = null;
+      if (!pendingUserCaption || isEchoTranscript(pendingUserCaption, lastAssistantCaption)) {
+        pendingUserCaption = '';
+        pendingUserFinal = false;
+        return;
+      }
+      if (assistantCaption) { flushAssistant(); turnNumber += 1; }
+      if (releasePendingUser()) flushUser();
+    }, 1200);
+    pendingUserTimer.unref?.();
+  };
   const finish = (reason = 'ended', message = '') => {
     if (finished) return;
     finished = true;
