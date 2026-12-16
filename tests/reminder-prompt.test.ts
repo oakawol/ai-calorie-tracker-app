@@ -1,11 +1,33 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   REMINDER_PROMPT_RETRY_MS,
+  REMINDER_SCHEDULE,
   acceptReminderPrompt,
   declineReminderPrompt,
   parseReminderPromptState,
   shouldShowReminderPrompt,
 } from '../shared/reminderPrompt';
+
+describe('clear reminder schedule', () => {
+  it('shows every food and water time with AM or PM', () => {
+    expect(REMINDER_SCHEDULE.map(row => `${row.label} ${row.time}`)).toEqual([
+      'Breakfast 8:00 AM',
+      'Lunch 1:00 PM',
+      'Dinner 8:00 PM',
+      'Water 10:00 AM',
+      'Water 3:00 PM',
+      'Water 6:00 PM',
+    ]);
+    expect(REMINDER_SCHEDULE.map(row => row.hour)).toEqual([8, 13, 20, 10, 15, 18]);
+    const source = readFileSync('client/ReminderPrompt.tsx', 'utf8');
+    expect(source).toContain('REMINDER_SCHEDULE');
+    expect(source).toContain('Yes, remind me');
+    expect(source).toContain('>Not now</Text>');
+    expect(source).toContain('hapticStrongSelection');
+    expect(source).not.toContain('Food at 8, 1 and 8');
+  });
+});
 
 describe('reminder prompt timing', () => {
   it('shows first time and hides when reminders are already on', () => {

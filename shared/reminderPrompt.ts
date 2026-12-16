@@ -6,6 +6,16 @@ export interface ReminderPromptState {
 
 export const REMINDER_PROMPT_RETRY_MS = 3 * 24 * 60 * 60 * 1000;
 
+/** Clear schedule shown in the prompt. Every time carries AM or PM. */
+export const REMINDER_SCHEDULE = [
+  { group: 'Food', label: 'Breakfast', time: '8:00 AM', hour: 8 },
+  { group: 'Food', label: 'Lunch', time: '1:00 PM', hour: 13 },
+  { group: 'Food', label: 'Dinner', time: '8:00 PM', hour: 20 },
+  { group: 'Water', label: 'Water', time: '10:00 AM', hour: 10 },
+  { group: 'Water', label: 'Water', time: '3:00 PM', hour: 15 },
+  { group: 'Water', label: 'Water', time: '6:00 PM', hour: 18 },
+] as const;
+
 export function shouldShowReminderPrompt(
   state: ReminderPromptState | null,
   remindersEnabled: boolean,

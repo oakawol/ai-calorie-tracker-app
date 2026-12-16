@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Modal, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, Modal, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { usePathname } from 'expo-router';
-import { BellRing, X } from 'lucide-react-native';
+import { BellRing, Coffee, Droplets, Moon, Sun, X } from 'lucide-react-native';
 import PixelAvatar from './PixelAvatar';
 import { useNutrition } from '../src/store';
 import { useAppTheme } from '../src/theme/ThemeContext';
@@ -12,12 +12,15 @@ import {
   setRemindersEnabled,
 } from '../src/services/notifications';
 import {
+  REMINDER_SCHEDULE,
   acceptReminderPrompt,
   declineReminderPrompt,
   shouldShowReminderPrompt,
   type ReminderPromptState,
 } from '../shared/reminderPrompt';
-import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
+import { hapticGoalCelebration, hapticStrongSelection } from '../src/utils/haptics';
+
+const ROW_ICONS = [Coffee, Sun, Moon, Droplets, Droplets, Droplets] as const;
 
 const APP_LAUNCHED_AT = Date.now();
 
@@ -25,6 +28,8 @@ export default function ReminderPrompt() {
   const n = useNutrition();
   const pathname = usePathname();
   const { colors } = useAppTheme();
+  const { width } = useWindowDimensions();
+  const tablet = width >= 768;
   const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -96,7 +101,7 @@ export default function ReminderPrompt() {
 
   const close = async () => {
     if (busy) return;
-    void hapticTabSelect();
+    void hapticStrongSelection();
     const next = declineReminderPrompt(promptState);
     setPromptState(next);
     setVisible(false);
@@ -105,6 +110,7 @@ export default function ReminderPrompt() {
 
   const accept = async () => {
     if (busy) return;
+    void hapticStrongSelection();
     setBusy(true);
     setError('');
     try {
@@ -140,16 +146,15 @@ export default function ReminderPrompt() {
         <Animated.View
           style={{
             width: '100%',
-            maxWidth: 390,
+            maxWidth: tablet ? 440 : 390,
+            maxHeight: '96%',
             borderRadius: 28,
             borderWidth: 3,
             borderColor: '#737373',
             backgroundColor: colors.card,
             paddingHorizontal: 18,
-            paddingTop: 20,
-            paddingBottom: 20,
-            alignItems: 'center',
-            gap: 14,
+            paddingTop: 16,
+            paddingBottom: 16,
             shadowColor: '#000',
             shadowOffset: { width: 0, height: 14 },
             shadowOpacity: 0.34,
@@ -160,13 +165,14 @@ export default function ReminderPrompt() {
         >
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Not now"
+            accessibilityLabel="Close reminders"
             disabled={busy}
             onPress={() => { void close(); }}
             style={{
               position: 'absolute',
               right: 12,
               top: 12,
+              zIndex: 2,
               width: 34,
               height: 34,
               borderRadius: 17,
@@ -181,8 +187,9 @@ export default function ReminderPrompt() {
             <X color={colors.muted} size={18} strokeWidth={3} />
           </Pressable>
 
-          <View style={{ width: 154, height: 154, alignItems: 'center', justifyContent: 'center' }}>
-            <PixelAvatar spriteId={n.profile.avatarId} size={140} pose="idle" selected bare interactive={false} />
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ alignItems: 'center', gap: 12, width: '100%' }}>
+          <View style={{ width: 112, height: 112, alignItems: 'center', justifyContent: 'center' }}>
+            <PixelAvatar spriteId={n.profile.avatarId} size={102} pose="idle" selected bare interactive={false} />
             <View
               pointerEvents="none"
               style={{
@@ -224,9 +231,42 @@ export default function ReminderPrompt() {
           <Text style={{ color: colors.text, fontSize: 29, lineHeight: 34, fontWeight: '900', textAlign: 'center', letterSpacing: -0.7 }}>
             Turn on reminders?
           </Text>
-          <Text style={{ color: colors.muted, fontSize: 15, lineHeight: 22, textAlign: 'center', maxWidth: 310 }}>
-            6 gentle reminders a day. Food at 8, 1 and 8. Water at 10, 3 and 6.
+          <Text style={{ color: colors.muted, fontSize: 15, lineHeight: 22, textAlign: 'center', maxWidth: 330 }}>
+            6 gentle reminders a day.
           </Text>
+
+          {(['Food', 'Water'] as const).map(group => (
+            <View key={group} style={{ width: '100%', gap: 6 }}>
+              <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '900', letterSpacing: 1.2, textTransform: 'uppercase' }}>
+                {group}
+              </Text>
+              {REMINDER_SCHEDULE.map((row, index) => {
+                if (row.group !== group) return null;
+                const Icon = ROW_ICONS[index]!;
+                return (
+                  <View
+                    key={`${row.label}-${row.time}`}
+                    style={{
+                      width: '100%',
+                      minHeight: 44,
+                      borderRadius: 14,
+                      borderWidth: 1.5,
+                      borderColor: colors.line,
+                      backgroundColor: colors.cardInner,
+                      paddingHorizontal: 14,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 10,
+                    }}
+                  >
+                    <Icon color={group === 'Food' ? colors.coral : colors.blue} size={20} strokeWidth={2.4} />
+                    <Text style={{ flex: 1, color: colors.text, fontSize: 16, fontWeight: '700' }}>{row.label}</Text>
+                    <Text style={{ color: colors.text, fontSize: 16, fontWeight: '900' }}>{row.time}</Text>
+                  </View>
+                );
+              })}
+            </View>
+          ))}
 
           {!!error && (
             <Text accessibilityRole="alert" style={{ color: colors.danger, fontSize: 13, lineHeight: 19, textAlign: 'center' }}>
@@ -263,6 +303,27 @@ export default function ReminderPrompt() {
               {busy ? 'Turning them on…' : 'Yes, remind me'}
             </Text>
           </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Not now"
+            disabled={busy}
+            onPress={() => { void close(); }}
+            style={{
+              width: '100%',
+              minHeight: 50,
+              borderRadius: 16,
+              borderWidth: 1.5,
+              borderColor: colors.line,
+              backgroundColor: colors.cardInner,
+              alignItems: 'center',
+              justifyContent: 'center',
+              opacity: busy ? 0.45 : 1,
+            }}
+          >
+            <Text style={{ color: colors.text, fontSize: 16, fontWeight: '800' }}>Not now</Text>
+          </Pressable>
+          </ScrollView>
         </Animated.View>
       </View>
     </Modal>
