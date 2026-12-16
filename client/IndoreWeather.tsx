@@ -1,0 +1,237 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useFocusEffect } from 'expo-router';
+import {
+  Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, Haze, Moon, RefreshCw, Sun, X,
+} from 'lucide-react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, Modal, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { isIndoreWeather, type IndoreWeather as WeatherData, type WeatherIconKind } from '../shared/weather';
+import { CALORIE_API_URL } from '../src/lib/oracleAuth';
+import { useAppTheme } from '../src/theme/ThemeContext';
+import { hapticButtonPress, hapticStrongSelection } from '../src/utils/haptics';
+import { C } from './ui';
+
+const CACHE_KEY = 'oakawol.indoreWeather.v1';
+const REFRESH_MS = 10 * 60 * 1000;
+
+function WeatherIcon({ kind, size = 18 }: { kind: WeatherIconKind; size?: number }) {
+  if (kind === 'sun') return <Sun color={C.yellow} size={size} strokeWidth={2.4} />;
+  if (kind === 'moon') return <Moon color={C.periwinkle} size={size} strokeWidth={2.4} />;
+  if (kind === 'rain') return <CloudRain color={C.blue} size={size} strokeWidth={2.4} />;
+  if (kind === 'thunderstorm') return <CloudLightning color={C.yellow} size={size} strokeWidth={2.4} />;
+  if (kind === 'snow') return <CloudSnow color={C.blue} size={size} strokeWidth={2.4} />;
+  if (kind === 'fog') return <CloudFog color={C.muted} size={size} strokeWidth={2.4} />;
+  if (kind === 'haze') return <Haze color={C.orange} size={size} strokeWidth={2.4} />;
+  return <Cloud color={C.blue} size={size} strokeWidth={2.4} />;
+}
+
+function rounded(value: number) {
+  return Math.round(value) + '°';
+}
+
+function localClock(value: string) {
+  const match = value.match(/T(\d{2}):(\d{2})/);
+  if (!match) return '—';
+  const hour24 = Number(match[1]);
+  const hour = hour24 % 12 || 12;
+  return hour + ':' + match[2] + ' ' + (hour24 >= 12 ? 'PM' : 'AM');
+}
+
+function updatedClock(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+function hourLabel(value: string, first: boolean) {
+  if (first) return 'Now';
+  const match = value.match(/T(\d{2}):/);
+  if (!match) return '—';
+  const hour24 = Number(match[1]);
+  return (hour24 % 12 || 12) + ' ' + (hour24 >= 12 ? 'PM' : 'AM');
+}
+
+export default React.memo(function IndoreWeather() {
+  useAppTheme();
+  const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const [weather, setWeather] = useState<WeatherData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const [open, setOpen] = useState(false);
+  const mounted = useRef(true);
+  const scale = useRef(new Animated.Value(0.92)).current;
+  const opacity = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const refresh = useCallback(async (force = false) => {
+    if (force) setRefreshing(true);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    try {
+      const response = await fetch(CALORIE_API_URL + '/weather/indore' + (force ? '?refresh=1' : ''), {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      const body = await response.json().catch(() => null) as unknown;
+      if (!response.ok || !isIndoreWeather(body)) throw new Error('Weather unavailable.');
+      if (!mounted.current) return;
+      setWeather(body);
+      setOffline(Boolean(body.stale));
+      void AsyncStorage.setItem(CACHE_KEY, JSON.stringify(body)).catch(() => undefined);
+    } catch {
+      if (mounted.current) setOffline(true);
+    } finally {
+      clearTimeout(timer);
+      if (mounted.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  }, []);
+
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    void AsyncStorage.getItem(CACHE_KEY).then(raw => {
+      if (!active || !raw) return;
+      try {
+        const cached = JSON.parse(raw) as unknown;
+        if (isIndoreWeather(cached)) {
+          setWeather(current => current ?? cached);
+          setLoading(false);
+        }
+      } catch { /* ignore broken cache */ }
+    }).catch(() => undefined);
+    void refresh(false);
+    const timer = setInterval(() => { void refresh(false); }, REFRESH_MS);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [refresh]));
+
+  const showDetail = () => {
+    void hapticStrongSelection();
+    setOpen(true);
+    scale.setValue(0.92);
+    opacity.setValue(0);
+    Animated.parallel([
+      Animated.spring(scale, { toValue: 1, useNativeDriver: true, speed: 22, bounciness: 5 }),
+      Animated.timing(opacity, { toValue: 1, duration: 180, useNativeDriver: true }),
+    ]).start();
+  };
+
+  const closeDetail = () => {
+    void hapticButtonPress();
+    Animated.parallel([
+      Animated.timing(scale, { toValue: 0.94, duration: 140, useNativeDriver: true }),
+      Animated.timing(opacity, { toValue: 0, duration: 140, useNativeDriver: true }),
+    ]).start(() => setOpen(false));
+  };
+
+  const detailTiles = weather ? [
+    ['Humidity', Math.round(weather.humidity) + '%'],
+    ['Wind', Math.round(weather.windKph) + ' km/h'],
+    ['Rain chance', weather.rainChance === null ? '—' : Math.round(weather.rainChance) + '%'],
+    ['Sunrise', localClock(weather.sunrise)],
+    ['Sunset', localClock(weather.sunset)],
+    ['Updated', updatedClock(weather.updatedAt)],
+  ] : [];
+
+  return <>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={weather ? `Indore weather ${Math.round(weather.temperature)} degrees. Tap for detail.` : 'Indore weather loading. Tap for detail.'}
+      onPress={showDetail}
+      style={({ pressed }) => ({
+        minWidth: width < 350 ? 104 : 116,
+        minHeight: 38,
+        borderRadius: 999,
+        paddingHorizontal: 11,
+        paddingVertical: 8,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        backgroundColor: C.card,
+        borderWidth: 1,
+        borderColor: C.line,
+        transform: [{ scale: pressed ? 0.96 : 1 }],
+      })}>
+      {loading && !weather ? <>
+        <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: C.cardInner }} />
+        <View style={{ width: 42, height: 10, borderRadius: 999, backgroundColor: C.cardInner }} />
+        <View style={{ width: 24, height: 10, borderRadius: 999, backgroundColor: C.cardInner }} />
+      </> : weather ? <>
+        <WeatherIcon kind={weather.icon} />
+        <Text numberOfLines={1} style={{ color: C.text, fontSize: 13.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>Indore</Text>
+        <Text numberOfLines={1} style={{ color: C.text, fontSize: 14.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{rounded(weather.temperature)}</Text>
+      </> : <>
+        <Cloud color={C.muted} size={18} />
+        <Text numberOfLines={1} style={{ color: C.text, fontSize: 13.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>Indore</Text>
+        <Text numberOfLines={1} style={{ color: C.muted, fontSize: 14.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>—°</Text>
+      </>}
+    </Pressable>
+
+    <Modal visible={open} transparent animationType="none" onRequestClose={closeDetail}>
+      <Pressable accessibilityLabel="Close weather detail" onPress={closeDetail} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'flex-start', paddingHorizontal: 16, paddingTop: Math.max(insets.top + 54, 76), paddingBottom: Math.max(insets.bottom + 18, 24) }}>
+        <Animated.View style={{ opacity, transform: [{ scale }], width: '100%', maxWidth: 560, alignSelf: 'center', borderRadius: 28, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, padding: width < 350 ? 18 : 22, gap: 16 }}>
+          <Pressable onPress={() => undefined} style={{ gap: 16 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <Text style={{ color: C.text, fontSize: 25, lineHeight: 31, fontWeight: '900', includeFontPadding: true }}>Indore</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Close weather" onPress={closeDetail} hitSlop={10} style={({ pressed }) => ({ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, transform: [{ scale: pressed ? 0.94 : 1 }] })}>
+                <X color={C.text} size={19} strokeWidth={2.6} />
+              </Pressable>
+            </View>
+
+            {weather ? <>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <WeatherIcon kind={weather.icon} size={44} />
+                <Text style={{ color: C.text, fontSize: 54, lineHeight: 60, fontWeight: '900', letterSpacing: -2, includeFontPadding: true }}>{rounded(weather.temperature)}</Text>
+                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: C.text, fontSize: 18, lineHeight: 23, fontWeight: '900', includeFontPadding: true }}>{weather.condition}</Text>
+                  <Text style={{ color: C.muted, fontSize: 13.5, lineHeight: 18, fontWeight: '700', includeFontPadding: true }}>Feels {rounded(weather.feelsLike)}</Text>
+                </View>
+              </View>
+              <Text style={{ color: C.blue, fontSize: 14, lineHeight: 19, fontWeight: '900', includeFontPadding: true }}>H {rounded(weather.high)}   L {rounded(weather.low)}</Text>
+              {(offline || weather.stale) && <View style={{ alignSelf: 'flex-start', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
+                <Text style={{ color: C.orange, fontSize: 12, lineHeight: 16, fontWeight: '900' }}>Last known · {updatedClock(weather.updatedAt)}</Text>
+              </View>}
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {detailTiles.map(([label, value]) => <View key={label} style={{ width: '31.5%', minWidth: 92, flexGrow: 1, borderRadius: 16, paddingHorizontal: 11, paddingVertical: 10, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, gap: 3 }}>
+                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={{ color: C.muted, fontSize: 11, lineHeight: 15, fontWeight: '800', includeFontPadding: true }}>{label}</Text>
+                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={{ color: C.text, fontSize: 15, lineHeight: 20, fontWeight: '900', includeFontPadding: true }}>{value}</Text>
+                </View>)}
+              </View>
+              <View style={{ gap: 10 }}>
+                <Text style={{ color: C.text, fontSize: 16, lineHeight: 21, fontWeight: '900', includeFontPadding: true }}>Next hours</Text>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 4 }}>
+                  {weather.hourly.slice(0, 5).map((hour, index) => <View key={hour.time} style={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 7 }}>
+                    <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color: C.muted, fontSize: 11.5, lineHeight: 15, fontWeight: '800' }}>{hourLabel(hour.time, index === 0)}</Text>
+                    <WeatherIcon kind={hour.icon} size={24} />
+                    <Text style={{ color: C.text, fontSize: 14, lineHeight: 18, fontWeight: '900' }}>{rounded(hour.temperature)}</Text>
+                  </View>)}
+                </View>
+              </View>
+            </> : <View style={{ alignItems: 'center', gap: 10, paddingVertical: 24 }}>
+              {loading ? <ActivityIndicator color={C.blue} /> : <Cloud color={C.muted} size={38} />}
+              <Text style={{ color: C.text, fontSize: 17, lineHeight: 22, fontWeight: '900', textAlign: 'center' }}>{loading ? 'Loading weather' : 'Weather unavailable'}</Text>
+              <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, fontWeight: '700', textAlign: 'center' }}>{loading ? 'No temperature is shown until real weather arrives.' : 'Check your internet and tap refresh.'}</Text>
+            </View>}
+
+            <Pressable accessibilityRole="button" accessibilityLabel="Refresh Indore weather" disabled={refreshing} onPress={() => { void hapticButtonPress(); void refresh(true); }} style={({ pressed }) => ({ minHeight: 44, borderRadius: 999, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, opacity: refreshing ? 0.65 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] })}>
+              {refreshing ? <ActivityIndicator color={C.blue} size="small" /> : <RefreshCw color={C.blue} size={17} strokeWidth={2.5} />}
+              <Text style={{ color: C.text, fontSize: 13.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{weather ? `Updated ${updatedClock(weather.updatedAt)} · Tap to refresh` : 'Tap to refresh'}</Text>
+            </Pressable>
+          </Pressable>
+        </Animated.View>
+      </Pressable>
+    </Modal>
+  </>;
+});

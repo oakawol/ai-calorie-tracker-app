@@ -16,6 +16,7 @@ import PixelAvatar from '../PixelAvatar';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 import StepsDetailModal from '../StepsDetailModal';
 import FestivalHomeDecoration from '../FestivalHomeDecoration';
+import IndoreWeather from '../IndoreWeather';
 import CalorieRing from '../../src/components/CalorieRing';
 import { getHealthStatus, readHealthSummary, type HealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { useNutrition } from '../../src/store';
@@ -197,9 +198,12 @@ export default function TodayScreen() {
 
   return <>
     <Page>
-      <View style={{ gap: 3 }}>
-        <Text numberOfLines={2} style={{ color: C.text, fontSize: width < 350 ? 21 : 23, lineHeight: width < 350 ? 27 : 29, includeFontPadding: true, fontWeight: '900', letterSpacing: -0.5 }}>{greeting}</Text>
-        {!!cuteNightLine && <Text numberOfLines={2} style={[s.sub, { fontSize: 12.5, lineHeight: 17 }]}>{cuteNightLine}</Text>}
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+          <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.82} style={{ color: C.text, fontSize: width < 350 ? 20 : 22, lineHeight: width < 350 ? 26 : 28, includeFontPadding: true, fontWeight: '900', letterSpacing: -0.5 }}>{greeting}</Text>
+          {!!cuteNightLine && <Text numberOfLines={2} style={[s.sub, { fontSize: 12.5, lineHeight: 17 }]}>{cuteNightLine}</Text>}
+        </View>
+        <IndoreWeather />
       </View>
       <FestivalHomeDecoration />
       <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={health?.activeCalories ?? burn?.steps ?? null}
