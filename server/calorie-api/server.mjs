@@ -43,6 +43,7 @@ import {
   VideoEncodeQueue, buildVideoEncodeArgs, buildVideoRemuxArgs,
   mp4HasFastStart, parseVideoProbe, videoCompressionPlan, videoScaleFilter,
 } from './video-compression.mjs';
+import { cleanChatVoiceNote, voiceNoisePlan } from './voice-noise.mjs';
 
 const PORT = Number(process.env.PORT || 8793);
 const DB_PATH = process.env.DB_PATH || './calorie.db';
@@ -126,6 +127,7 @@ const ROOM_VIDEO_MAX_DURATION_MS = Number(process.env.ROOM_VIDEO_MAX_DURATION_MS
 const ROOM_DOCUMENT_MAX_BYTES = Number(process.env.ROOM_DOCUMENT_MAX_BYTES || 25 * 1024 * 1024);
 const R2_CONFIG = r2ConfigFromEnv(process.env);
 const r2VideoStorage = new R2VideoStorage(R2_CONFIG);
+const VOICE_NOISE_PLAN = voiceNoisePlan();
 const VIDEO_ENCODE_QUEUE = new VideoEncodeQueue({
   maxJobs: Math.min(4, Math.max(1, Number(process.env.VIDEO_ENCODE_JOBS || 2))),
   batchWindowMs: 250,
@@ -223,6 +225,8 @@ for (const [column, type] of [
   ['media_sha256', 'TEXT'], ['media_local_until', 'INTEGER'],
   ['media_r2_attempts', 'INTEGER NOT NULL DEFAULT 0'],
   ['media_r2_next_attempt', 'INTEGER NOT NULL DEFAULT 0'],
+  ['media_voice_note', 'INTEGER NOT NULL DEFAULT 0'],
+  ['media_cleaned', 'INTEGER NOT NULL DEFAULT 0'], ['media_clean_engine', 'TEXT'],
 ]) {
   if (roomMessageColumns.length && !roomMessageColumns.includes(column)) db.exec(`ALTER TABLE room_messages ADD COLUMN ${column} ${type}`);
 }
@@ -2479,6 +2483,8 @@ function serializeRoomMessage(row, members) {
     createdAt: row.created_at, editedAt: row.edited_at || undefined, deleted: row.deleted === 1,
     reactions: messageReactions(row.id), delivered, read, mediaStatus: row.media_status || 'ready',
     mediaStorage: row.kind === 'video' ? (row.media_storage === 'r2' ? 'cloud' : 'server') : undefined,
+    voiceNote: row.kind === 'voice' && row.media_voice_note === 1 ? true : undefined,
+    voiceCleaned: row.kind === 'voice' && row.media_cleaned === 1 ? true : undefined,
     fileName: row.media_name || undefined,
     width: row.media_width || undefined, height: row.media_height || undefined,
     original: row.media_original === 1, forwarded: row.forwarded === 1,
@@ -3436,17 +3442,41 @@ async function finishRoomVideo(row, sourcePath, filterOptions = null) {
   const updatedVideo = db.prepare('SELECT * FROM room_messages WHERE id = ?').get(row.id);
   if (updatedVideo) broadcastToRoom(row.room_id, { type: 'message_update', roomId: row.room_id, message: serializeRoomMessage(updatedVideo, roomMembers(row.room_id)) });
 }
-async function makeRoomAudioPreview(messageId, sourcePath, probe) {
+async function makeRoomAudioPreview(messageId, sourcePath, probe, cleaned = null) {
   const outputPath = path.join(CHAT_MEDIA_DIR, `${messageId}.preview.m4a`);
   const tempPath = `${outputPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}.m4a`;
-  const copyAudio = probe?.audio?.codec_name === 'aac';
-  await runFfmpeg([
-    '-y', '-threads', '2', '-i', sourcePath, '-map', '0:a:0', '-vn',
-    ...(copyAudio ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '160k', '-ac', '2']),
-    '-map_metadata', '-1', '-movflags', '+faststart', tempPath,
-  ], 600000);
+  try {
+    if (cleaned?.path) {
+      // Cleaned voice notes keep the exact original duration. Loudness
+      // normalization restores speech level after noise removal.
+      const seconds = Math.max(0.1, (cleaned.durationMs || 0) / 1000);
+      await runFfmpeg([
+        '-y', '-threads', '2', '-i', cleaned.path, '-map', '0:a:0', '-vn',
+        '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,apad',
+        '-t', String(seconds),
+        '-c:a', 'aac', '-b:a', '96k', '-ac', '1', '-ar', '48000',
+        '-map_metadata', '-1', '-movflags', '+faststart', tempPath,
+      ], 600000);
+    } else {
+      const copyAudio = probe?.audio?.codec_name === 'aac';
+      await runFfmpeg([
+        '-y', '-threads', '2', '-i', sourcePath, '-map', '0:a:0', '-vn',
+        ...(copyAudio ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '160k', '-ac', '2']),
+        '-map_metadata', '-1', '-movflags', '+faststart', tempPath,
+      ], 600000);
+    }
+  } catch (error) {
+    try { fs.unlinkSync(tempPath); } catch { /* encode failed */ }
+    throw error;
+  }
   fs.renameSync(tempPath, outputPath);
   return { outputPath, bytes: fs.statSync(outputPath).size };
+}
+let voiceCleanQueue = Promise.resolve();
+function queueVoiceClean(task) {
+  const run = voiceCleanQueue.then(task, task);
+  voiceCleanQueue = run.catch(() => {});
+  return run;
 }
 async function roomAudioWaveform(sourcePath, durationMs) {
   try {
@@ -3478,24 +3508,56 @@ async function roomAudioWaveform(sourcePath, durationMs) {
     return null;
   }
 }
-async function finishRoomAudio(row, sourcePath, suppliedWaveform = null) {
+async function finishRoomAudio(row, sourcePath, suppliedWaveform = null, options = {}) {
+  let cleaned = null;
   try {
     const probe = await probeRoomMedia(sourcePath);
     if (!probe?.audio) throw new Error('audio stream missing');
     const durationMs = probe.durationMs || row.duration_ms;
     if (!durationMs || durationMs > ROOM_AUDIO_MAX_DURATION_MS) throw new Error('audio too long');
-    const [preview, waveform] = await Promise.all([
-      makeRoomAudioPreview(row.id, sourcePath, probe),
-      suppliedWaveform?.length ? Promise.resolve(suppliedWaveform) : roomAudioWaveform(sourcePath, durationMs),
-    ]);
+    // Server side noise reduction is only for recorded chat voice notes.
+    // Audio files and every other recording path stay untouched. Any
+    // cleaning failure delivers the original voice note instead.
+    if (options.voiceNote && VOICE_NOISE_PLAN.enabled) {
+      cleaned = await queueVoiceClean(() => cleanChatVoiceNote({
+        sourcePath, workDir: CHAT_MEDIA_DIR, plan: VOICE_NOISE_PLAN, durationMs,
+      })).catch(error => {
+        console.log(`room voice clean fallback id=${row.id} reason=${error?.message || 'unknown'}`);
+        return null;
+      });
+    }
+    let preview = null;
+    let waveform = null;
+    if (cleaned) {
+      try {
+        [preview, waveform] = await Promise.all([
+          makeRoomAudioPreview(row.id, sourcePath, probe, { path: cleaned.cleanedPath, durationMs }),
+          roomAudioWaveform(cleaned.cleanedPath, durationMs),
+        ]);
+      } catch (error) {
+        console.log(`room voice clean encode fallback id=${row.id} reason=${error?.message || 'unknown'}`);
+        preview = null;
+        cleaned = null;
+      }
+    }
+    if (!preview) {
+      [preview, waveform] = await Promise.all([
+        makeRoomAudioPreview(row.id, sourcePath, probe),
+        suppliedWaveform?.length ? Promise.resolve(suppliedWaveform) : roomAudioWaveform(sourcePath, durationMs),
+      ]);
+    }
     const formatLabel = roomMediaFormatForMime(row.media_original_mime)?.label || 'Audio';
     db.prepare(`UPDATE room_messages SET mime_type = 'audio/mp4', bytes = ?, duration_ms = ?,
       media_status = 'ready', media_preview_mime = 'audio/mp4', media_preview_bytes = ?,
-      waveform_json = ?, media_format = ? WHERE id = ?`)
-      .run(preview.bytes, durationMs, preview.bytes, waveform ? JSON.stringify(waveform) : row.waveform_json || null, formatLabel, row.id);
+      waveform_json = ?, media_format = ?, media_cleaned = ?, media_clean_engine = ? WHERE id = ?`)
+      .run(preview.bytes, durationMs, preview.bytes, waveform ? JSON.stringify(waveform) : row.waveform_json || null, formatLabel, cleaned ? 1 : 0, cleaned?.engine || null, row.id);
+    if (cleaned) console.log(`room voice cleaned id=${row.id} engine=${cleaned.engine}`);
   } catch (error) {
     console.log(`room audio failed id=${row.id} reason=${error?.message || 'unknown'}`);
     db.prepare('UPDATE room_messages SET media_status = ? WHERE id = ?').run('failed', row.id);
+  }
+  if (cleaned?.cleanedPath) {
+    try { fs.unlinkSync(cleaned.cleanedPath); } catch { /* temp already gone */ }
   }
   const updated = db.prepare('SELECT * FROM room_messages WHERE id = ?').get(row.id);
   if (updated) broadcastToRoom(row.room_id, { type: 'message_update', roomId: row.room_id, message: serializeRoomMessage(updated, roomMembers(row.room_id)) });
@@ -4459,7 +4521,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/secure/fcm-key') return handleFcmInstall(req, res, url);
     if (url.pathname === '/secure/r2-key') return handleR2Install(req, res, url);
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: SCANNER_CLOUDFLARE_MODEL, scannerVisionFallbackConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), scannerMultiImage: true, scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: SCANNER_CLOUDFLARE_MODEL, voiceLoggingParserFallbackModel: GEMINI_MODEL, cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), videoCompression: { preset: 'faster', crf: 20, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs } });
+      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: SCANNER_CLOUDFLARE_MODEL, scannerVisionFallbackConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), scannerMultiImage: true, scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: SCANNER_CLOUDFLARE_MODEL, voiceLoggingParserFallbackModel: GEMINI_MODEL, cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), videoCompression: { preset: 'faster', crf: 20, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' } });
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/updates/assets/')) return serveUpdateAsset(req, res, url);
@@ -5510,6 +5572,7 @@ const server = http.createServer(async (req, res) => {
           media_name: mediaFileName || null,
           media_original_mime: mimeType, media_original_bytes: buffer ? buffer.length : null,
           media_format: detectedFormat?.label || null,
+          media_voice_note: kind === 'voice' ? 1 : 0,
           media_width: kind === 'image' && Number(body.width) > 0 ? Math.min(20000, Math.round(Number(body.width))) : null,
           media_height: kind === 'image' && Number(body.height) > 0 ? Math.min(20000, Math.round(Number(body.height))) : null,
           media_original: kind === 'image' && body.original === true ? 1 : 0,
@@ -5554,8 +5617,8 @@ const server = http.createServer(async (req, res) => {
           }
         }
         try {
-          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, waveform_json, steps_json, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_name, row.media_width, row.media_height, row.media_original, row.forwarded, row.client_message_id, row.mentions_json, row.link_preview_json, row.waveform_json, row.steps_json, row.media_original_mime, row.media_original_bytes, row.media_preview_mime || null, row.media_preview_bytes || null, row.media_format);
+          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, waveform_json, steps_json, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format, media_voice_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_name, row.media_width, row.media_height, row.media_original, row.forwarded, row.client_message_id, row.mentions_json, row.link_preview_json, row.waveform_json, row.steps_json, row.media_original_mime, row.media_original_bytes, row.media_preview_mime || null, row.media_preview_bytes || null, row.media_format, row.media_voice_note || 0);
         } catch (error) {
           if (buffer) deleteRoomMediaFiles(row);
           throw error;
@@ -5564,7 +5627,7 @@ const server = http.createServer(async (req, res) => {
         const message = serializeRoomMessage(row, roomMembers(roomId));
         broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
         void sendRoomPush(room, message);
-        if (kind === 'voice' && mediaSourcePath) void finishRoomAudio(row, mediaSourcePath, waveform);
+        if (kind === 'voice' && mediaSourcePath) void finishRoomAudio(row, mediaSourcePath, waveform, { voiceNote: true });
         return json(res, 201, { message });
       }
       if (section === 'messages' && messageId) {
@@ -5755,8 +5818,8 @@ const server = http.createServer(async (req, res) => {
           copy.media_r2_attempts = 0;
           copy.media_r2_next_attempt = cloudVideo ? 0 : now() + 5 * 60 * 1000;
           try {
-            db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, waveform_json, steps_json, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format, media_storage, media_r2_key, media_sha256, media_local_until, media_r2_attempts, media_r2_next_attempt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-              .run(copy.id, copy.room_id, copy.user_id, copy.sender_name, copy.sender_avatar, copy.kind, copy.text, copy.reply_to, copy.mime_type, copy.bytes, copy.duration_ms, copy.created_at, copy.edited_at, copy.deleted, copy.media_status || 'ready', copy.media_name || null, copy.media_width || null, copy.media_height || null, copy.media_original || 0, copy.forwarded, copy.client_message_id, copy.mentions_json, copy.link_preview_json || null, copy.waveform_json || null, copy.steps_json || null, copy.media_original_mime || null, copy.media_original_bytes || null, copy.media_preview_mime || null, copy.media_preview_bytes || null, copy.media_format || null, copy.media_storage, copy.media_r2_key, copy.media_sha256, copy.media_local_until, copy.media_r2_attempts, copy.media_r2_next_attempt);
+            db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, waveform_json, steps_json, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format, media_storage, media_r2_key, media_sha256, media_local_until, media_r2_attempts, media_r2_next_attempt, media_voice_note, media_cleaned, media_clean_engine) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+              .run(copy.id, copy.room_id, copy.user_id, copy.sender_name, copy.sender_avatar, copy.kind, copy.text, copy.reply_to, copy.mime_type, copy.bytes, copy.duration_ms, copy.created_at, copy.edited_at, copy.deleted, copy.media_status || 'ready', copy.media_name || null, copy.media_width || null, copy.media_height || null, copy.media_original || 0, copy.forwarded, copy.client_message_id, copy.mentions_json, copy.link_preview_json || null, copy.waveform_json || null, copy.steps_json || null, copy.media_original_mime || null, copy.media_original_bytes || null, copy.media_preview_mime || null, copy.media_preview_bytes || null, copy.media_format || null, copy.media_storage, copy.media_r2_key, copy.media_sha256, copy.media_local_until, copy.media_r2_attempts, copy.media_r2_next_attempt, copy.media_voice_note || 0, copy.media_cleaned || 0, copy.media_clean_engine || null);
           } catch (error) {
             deleteRoomMediaFiles(copy);
             throw error;
