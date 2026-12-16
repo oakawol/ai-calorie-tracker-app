@@ -2528,6 +2528,8 @@ function removeRoomImageVariants(prefix, roomId, keepPath = null) {
   for (const ext of Object.values(ROOM_ASSET_IMAGE_TYPES)) {
     const candidate = path.join(CHAT_MEDIA_DIR, `${prefix}-${roomId}.${ext}`);
     if (candidate !== keepPath) { try { fs.unlinkSync(candidate); } catch {} }
+    const oriented = path.join(CHAT_MEDIA_DIR, `${prefix}-${roomId}.oriented.${ext}`);
+    if (oriented !== keepPath) { try { fs.unlinkSync(oriented); } catch {} }
   }
 }
 // System rows are real messages so every member sees the change in history
@@ -3167,9 +3169,9 @@ async function makeRoomImageThumbnail(messageId, sourcePath) {
     const tempPath = `${thumbPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}.jpg`;
     try {
       await runFfmpeg([
-        '-y', '-i', sourcePath, '-frames:v', '1',
+        '-y', '-autorotate', '-i', sourcePath, '-frames:v', '1',
         '-vf', "scale=w='min(720,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease",
-        '-q:v', '7', tempPath,
+        '-q:v', '7', '-map_metadata', '-1', tempPath,
       ], 60000);
       if (!fs.statSync(tempPath).size) throw new Error('empty thumbnail');
       fs.renameSync(tempPath, thumbPath);
@@ -3190,7 +3192,7 @@ async function makeRoomImagePreview(messageId, sourcePath, mimeType, filterId = 
   const ext = keepAlpha ? 'png' : 'jpg';
   const outputPath = path.join(CHAT_MEDIA_DIR, `${messageId}.preview.${ext}`);
   const tempPath = `${outputPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
-  const scale = "scale=w='min(2560,iw)':h='min(2560,ih)':force_original_aspect_ratio=decrease";
+  const scale = "scale=w='min(4096,iw)':h='min(4096,ih)':force_original_aspect_ratio=decrease";
   const chain = roomFilterChain(filterId, intensity);
   const filter = chain ? `${scale},${chain}` : scale;
   try {
@@ -3198,15 +3200,15 @@ async function makeRoomImagePreview(messageId, sourcePath, mimeType, filterId = 
       const base = chain ? `[0:v]${scale},${chain}[base]` : `[0:v]${scale}[base]`;
       const graph = `${base};[1:v][base]scale2ref=w=iw:h=ih[ov][bg];[bg][ov]overlay=0:0:format=auto`;
       await runFfmpeg([
-        '-y', '-i', sourcePath, '-i', lensOverlayPath, '-filter_complex', graph,
+        '-y', '-autorotate', '-i', sourcePath, '-i', lensOverlayPath, '-filter_complex', graph,
         '-frames:v', '1', '-map_metadata', '-1',
-        ...(keepAlpha ? ['-compression_level', '6'] : ['-q:v', '3']),
+        ...(keepAlpha ? ['-compression_level', '6'] : ['-q:v', '2']),
         tempPath,
       ], 120000);
     } else {
       await runFfmpeg([
-        '-y', '-i', sourcePath, '-frames:v', '1', '-vf', filter, '-map_metadata', '-1',
-        ...(keepAlpha ? ['-compression_level', '6'] : ['-q:v', '3']),
+        '-y', '-autorotate', '-i', sourcePath, '-frames:v', '1', '-vf', filter, '-map_metadata', '-1',
+        ...(keepAlpha ? ['-compression_level', '6'] : ['-q:v', '2']),
         tempPath,
       ], 120000);
     }
@@ -3219,6 +3221,54 @@ async function makeRoomImagePreview(messageId, sourcePath, mimeType, filterId = 
     return null;
   }
 }
+async function normalizeOrientedImageBuffer(buffer, mimeType, maxSide) {
+  const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif' }[mimeType];
+  if (!extension || !Buffer.isBuffer(buffer) || buffer.length === 0) return { buffer, mimeType };
+  const outputMimeType = mimeType === 'image/png' || mimeType === 'image/webp' ? 'image/png' : 'image/jpeg';
+  const outputExtension = outputMimeType === 'image/png' ? 'png' : 'jpg';
+  const id = crypto.randomBytes(8).toString('hex');
+  const sourcePath = path.join(CHAT_MEDIA_DIR, `.orient-${id}.${extension}`);
+  const outputPath = path.join(CHAT_MEDIA_DIR, `.orient-${id}.out.${outputExtension}`);
+  try {
+    fs.mkdirSync(CHAT_MEDIA_DIR, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(sourcePath, buffer, { mode: 0o600 });
+    const format = outputMimeType === 'image/png' ? 'rgba' : 'yuvj420p';
+    const scale = `scale=w='min(${maxSide},iw)':h='min(${maxSide},ih)':force_original_aspect_ratio=decrease`;
+    await runFfmpeg(['-y', '-autorotate', '-i', sourcePath, '-frames:v', '1',
+      '-vf', `${scale},format=${format}`, '-map_metadata', '-1',
+      ...(outputMimeType === 'image/png' ? ['-compression_level', '6'] : ['-q:v', '2']), outputPath], 30000);
+    const normalized = fs.readFileSync(outputPath);
+    if (normalized.length === 0) return { buffer, mimeType };
+    return { buffer: normalized, mimeType: outputMimeType };
+  } catch {
+    return { buffer, mimeType };
+  } finally {
+    try { fs.unlinkSync(sourcePath); } catch {}
+    try { fs.unlinkSync(outputPath); } catch {}
+  }
+}
+
+async function ensureOrientedRoomAsset(prefix, roomId, mimeType, maxSide, sourcePath) {
+  const normalizedMimeType = mimeType === 'image/png' || mimeType === 'image/webp' ? 'image/png' : 'image/jpeg';
+  const variantPath = path.join(CHAT_MEDIA_DIR, `${prefix}-${roomId}.oriented.${ROOM_ASSET_IMAGE_TYPES[normalizedMimeType]}`);
+  try {
+    const sourceStat = fs.statSync(sourcePath);
+    const variantStat = fs.statSync(variantPath);
+    if (variantStat.mtimeMs >= sourceStat.mtimeMs && variantStat.size > 0) {
+      return { filePath: variantPath, mimeType: normalizedMimeType };
+    }
+  } catch {}
+  const normalized = await normalizeOrientedImageBuffer(fs.readFileSync(sourcePath), mimeType, maxSide);
+  if (normalized.buffer.length > 0 && normalized.mimeType === normalizedMimeType) {
+    const tempPath = `${variantPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+    fs.writeFileSync(tempPath, normalized.buffer, { mode: 0o600 });
+    fs.renameSync(tempPath, variantPath);
+    try { fs.chmodSync(variantPath, 0o600); } catch {}
+    return { filePath: variantPath, mimeType: normalizedMimeType };
+  }
+  return { filePath: sourcePath, mimeType };
+}
+
 async function bakeRoomPhotoFilter(filePath, mimeType, filterId, intensity, lensOverlayPath = null) {
   const messageId = path.basename(filePath).split('.')[0];
   const preview = await makeRoomImagePreview(messageId, filePath, mimeType, filterId, intensity, lensOverlayPath);
@@ -5323,15 +5373,16 @@ const server = http.createServer(async (req, res) => {
           removeRoomImageVariants('wallpaper', roomId);
         } else if (body.kind === 'photo') {
           const mimeType = ROOM_ASSET_IMAGE_TYPES[normalizeRoomImageMimeType(body.mimeType)] ? normalizeRoomImageMimeType(body.mimeType) : null;
-          const buffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_ASSET_IMAGE_MAX_BYTES) : null;
-          if (!buffer || !roomImageMagicOk(buffer, mimeType)) return json(res, 400, { error: 'The background photo must be a JPEG, PNG or WebP under 5 MB.' });
-          const finalPath = roomWallpaperPath(roomId, mimeType);
+          const rawBuffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_ASSET_IMAGE_MAX_BYTES) : null;
+          if (!rawBuffer || !roomImageMagicOk(rawBuffer, mimeType)) return json(res, 400, { error: 'The background photo must be a JPEG, PNG or WebP under 5 MB.' });
+          const normalized = await normalizeOrientedImageBuffer(rawBuffer, mimeType, 1600);
+          const finalPath = roomWallpaperPath(roomId, normalized.mimeType);
           const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
-          fs.writeFileSync(tempPath, buffer, { mode: 0o600 });
+          fs.writeFileSync(tempPath, normalized.buffer, { mode: 0o600 });
           fs.renameSync(tempPath, finalPath);
           removeRoomImageVariants('wallpaper', roomId, finalPath);
           db.prepare('UPDATE rooms SET wallpaper_kind = ?, wallpaper_id = NULL, wallpaper_mime = ?, wallpaper_updated_by = ?, wallpaper_updated_at = ? WHERE id = ?')
-            .run('photo', mimeType, memberName(member), updatedAt, roomId);
+            .run('photo', normalized.mimeType, memberName(member), updatedAt, roomId);
         } else {
           return json(res, 400, { error: 'That background type is not valid.' });
         }
@@ -5345,9 +5396,13 @@ const server = http.createServer(async (req, res) => {
       if (section === 'wallpaper' && !messageId && req.method === 'GET' && action === 'media') {
         if (room.wallpaper_kind !== 'photo' || !room.wallpaper_mime) return json(res, 404, { error: 'Background photo not found.' });
         let buffer;
-        try { buffer = fs.readFileSync(roomWallpaperPath(roomId, room.wallpaper_mime)); }
-        catch { return json(res, 404, { error: 'Background photo not found.' }); }
-        res.writeHead(200, { 'Content-Type': room.wallpaper_mime, 'Content-Length': buffer.length, 'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff' });
+        let contentType = room.wallpaper_mime;
+        try {
+          const oriented = await ensureOrientedRoomAsset('wallpaper', roomId, room.wallpaper_mime, 1600, roomWallpaperPath(roomId, room.wallpaper_mime));
+          buffer = fs.readFileSync(oriented.filePath);
+          contentType = oriented.mimeType;
+        } catch { return json(res, 404, { error: 'Background photo not found.' }); }
+        res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': buffer.length, 'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff' });
         return res.end(buffer);
       }
       if (section === 'icon' && !messageId && req.method === 'PUT' && !action) {
@@ -5372,15 +5427,16 @@ const server = http.createServer(async (req, res) => {
           removeRoomImageVariants('icon', roomId);
         } else if (body.kind === 'photo') {
           const mimeType = ROOM_ASSET_IMAGE_TYPES[normalizeRoomImageMimeType(body.mimeType)] ? normalizeRoomImageMimeType(body.mimeType) : null;
-          const buffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_ASSET_IMAGE_MAX_BYTES) : null;
-          if (!buffer || !roomImageMagicOk(buffer, mimeType)) return json(res, 400, { error: 'The icon photo must be a JPEG, PNG or WebP under 5 MB.' });
-          const finalPath = roomIconPath(roomId, mimeType);
+          const rawBuffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_ASSET_IMAGE_MAX_BYTES) : null;
+          if (!rawBuffer || !roomImageMagicOk(rawBuffer, mimeType)) return json(res, 400, { error: 'The icon photo must be a JPEG, PNG or WebP under 5 MB.' });
+          const normalized = await normalizeOrientedImageBuffer(rawBuffer, mimeType, 512);
+          const finalPath = roomIconPath(roomId, normalized.mimeType);
           const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
-          fs.writeFileSync(tempPath, buffer, { mode: 0o600 });
+          fs.writeFileSync(tempPath, normalized.buffer, { mode: 0o600 });
           fs.renameSync(tempPath, finalPath);
           removeRoomImageVariants('icon', roomId, finalPath);
           db.prepare('UPDATE rooms SET icon_kind = ?, icon_value = NULL, icon_mime = ?, icon_updated_by = ?, icon_updated_at = ? WHERE id = ?')
-            .run('photo', mimeType, memberName(member), updatedAt, roomId);
+            .run('photo', normalized.mimeType, memberName(member), updatedAt, roomId);
         } else {
           return json(res, 400, { error: 'That icon type is not valid.' });
         }
@@ -5394,9 +5450,13 @@ const server = http.createServer(async (req, res) => {
       if (section === 'icon' && !messageId && req.method === 'GET' && action === 'media') {
         if (room.icon_kind !== 'photo' || !room.icon_mime) return json(res, 404, { error: 'Group icon photo not found.' });
         let buffer;
-        try { buffer = fs.readFileSync(roomIconPath(roomId, room.icon_mime)); }
-        catch { return json(res, 404, { error: 'Group icon photo not found.' }); }
-        res.writeHead(200, { 'Content-Type': room.icon_mime, 'Content-Length': buffer.length, 'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff' });
+        let contentType = room.icon_mime;
+        try {
+          const oriented = await ensureOrientedRoomAsset('icon', roomId, room.icon_mime, 512, roomIconPath(roomId, room.icon_mime));
+          buffer = fs.readFileSync(oriented.filePath);
+          contentType = oriented.mimeType;
+        } catch { return json(res, 404, { error: 'Group icon photo not found.' }); }
+        res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': buffer.length, 'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff' });
         return res.end(buffer);
       }
       if (section === 'nicknames' && messageId && !action && req.method === 'PUT') {
@@ -6320,7 +6380,9 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req, 800 * 1024);
       if (body.mimeType !== 'image/jpeg' || typeof body.imageBase64 !== 'string') return json(res, 400, { error: 'Upload a square JPEG profile photo.' });
       if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body.imageBase64) || body.imageBase64.length % 4 !== 0) return json(res, 400, { error: 'The profile photo could not be read.' });
-      const buffer = Buffer.from(body.imageBase64, 'base64');
+      let buffer = Buffer.from(body.imageBase64, 'base64');
+      if (buffer.length < 1024 || buffer.length > 512 * 1024) return json(res, 413, { error: 'The profile photo is too large after compression.' });
+      buffer = (await normalizeOrientedImageBuffer(buffer, 'image/jpeg', 512)).buffer;
       if (buffer.length < 1024 || buffer.length > 512 * 1024) return json(res, 413, { error: 'The profile photo is too large after compression.' });
       const info = jpegInfo(buffer);
       if (!info || info.width !== info.height || info.width > 1024) return json(res, 400, { error: 'Upload a square JPEG profile photo without location metadata.' });
@@ -6373,7 +6435,9 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req, Math.ceil(PHOTO_MAX_BYTES * 1.4) + 65536);
       if (body.mimeType !== 'image/jpeg' || typeof body.imageBase64 !== 'string') return json(res, 400, { error: 'Upload a compressed JPEG meal photo.' });
       if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body.imageBase64) || body.imageBase64.length % 4 !== 0) return json(res, 400, { error: 'The meal photo could not be read.' });
-      const buffer = Buffer.from(body.imageBase64, 'base64');
+      let buffer = Buffer.from(body.imageBase64, 'base64');
+      if (buffer.length < 1024 || buffer.length > PHOTO_MAX_BYTES) return json(res, 413, { error: 'The meal photo is too large after compression.' });
+      buffer = (await normalizeOrientedImageBuffer(buffer, 'image/jpeg', 1280)).buffer;
       if (buffer.length < 1024 || buffer.length > PHOTO_MAX_BYTES) return json(res, 413, { error: 'The meal photo is too large after compression.' });
       const info = jpegInfo(buffer);
       if (!info) return json(res, 400, { error: 'Upload a compressed JPEG meal photo without location metadata.' });

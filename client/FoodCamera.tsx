@@ -261,7 +261,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
               const size = await new Promise<{ width: number; height: number }>(resolve => {
                 Image.getSize(dataUri, (width, height) => resolve({ width, height }), () => resolve({ width: 3, height: 4 }));
               });
-              const photo = { uri: dataUri, base64, dataUri: 'data:image/jpeg;base64,' + base64, ...size };
+              const photo = { uri: 'data:image/jpeg;base64,' + base64, base64, dataUri: 'data:image/jpeg;base64,' + base64, ...size };
               setLastThumb(photo.uri);
               resetPreviewTransform(false);
               setCaptured(photo);
@@ -282,13 +282,14 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
         mediaTypes: ['images'],
         allowsMultipleSelection: false,
         quality: 0.9,
+        exif: true,
         preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
       });
       const asset = picked.canceled ? undefined : picked.assets[0];
       if (!asset) return;
       setBusy(true);
-      const base64 = await preparePhotoBase64(asset.uri, asset.width, asset.height);
-      const photo = { uri: asset.uri, base64, dataUri: 'data:image/jpeg;base64,' + base64, width: asset.width, height: asset.height };
+      const base64 = await preparePhotoBase64(asset.uri, asset.width, asset.height, undefined, asset.exif);
+      const photo = { uri: 'data:image/jpeg;base64,' + base64, base64, dataUri: 'data:image/jpeg;base64,' + base64, width: asset.width, height: asset.height };
       setLastThumb(photo.uri);
       resetPreviewTransform(false);
       setCaptured(photo);
@@ -303,10 +304,10 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
     setBusy(true);
     setError('');
     try {
-      const photo = await cameraRef.current?.takePictureAsync({ quality: 0.85 });
+      const photo = await cameraRef.current?.takePictureAsync({ quality: 0.85, exif: true });
       if (!photo?.uri) throw new Error('Unable to capture photo. Try again.');
-      const base64 = await preparePhotoBase64(photo.uri, photo.width, photo.height);
-      const next = { uri: photo.uri, base64, dataUri: 'data:image/jpeg;base64,' + base64, width: photo.width, height: photo.height };
+      const base64 = await preparePhotoBase64(photo.uri, photo.width, photo.height, undefined, photo.exif);
+      const next = { uri: 'data:image/jpeg;base64,' + base64, base64, dataUri: 'data:image/jpeg;base64,' + base64, width: photo.width, height: photo.height };
       setLastThumb(next.uri);
       resetPreviewTransform(false);
       setCaptured(next);

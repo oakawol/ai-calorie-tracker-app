@@ -50,6 +50,7 @@ import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayou
 import { formatFileSize, isHdRoomImage, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
+import { orientedPhotoDisplayUri, preparePhotoBase64 } from '../../src/services/preparePhoto';
 import { localDate } from '../../shared/dates';
 import { stepsDistanceKm } from '../../shared/insights';
 import { fiberGoalG, stepsKcal, sumMacros, waterGoalMl } from '../../shared/nutrition';
@@ -72,7 +73,7 @@ function isEmojiOnly(text: string): boolean {
 }
 const EMOJIS = ['😀', '😂', '❤️', '👍', '🙏', '😮', '😢', '🔥', '💪', '🥗', '🍎', '☕', '🎉', '👏', '😴', '🤔'];
 type ChatDisplayItem = { kind: 'message'; message: RoomMessage } | { kind: 'stack'; key: string; messages: RoomMessage[] } | { kind: 'album'; key: string; message: RoomMessage; messages: RoomMessage[] } | { kind: 'unread'; key: string; count: number };
-interface PickedAlbumPhoto { uri: string; mimeType: string; fileName: string; size?: number; width: number; height: number }
+interface PickedAlbumPhoto { uri: string; displayUri?: string; exif?: unknown; mimeType: string; fileName: string; size?: number; width: number; height: number }
 interface FullImageState {
   message: RoomMessage;
   album?: RoomMessage[];
@@ -891,13 +892,28 @@ function DocumentBubble({ roomId, message, own, colors, onLongPress }: { roomId:
   );
 }
 
+function localPhotoNeedsOrientedDisplay(message: RoomMessage): boolean {
+  return Boolean(message.localUri && ['image/jpeg', 'image/heic', 'image/heif'].includes(message.originalMimeType || message.mimeType || ''));
+}
+
 function ImageBubble({ roomId, message, onOpen, onLongPress }: { roomId: string; message: RoomMessage; onOpen: (message: RoomMessage) => void; onLongPress: (message: RoomMessage) => void }) {
   const localNeedsPreview = Boolean(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType));
-  const [uri, setUri] = useState<string | null>(() => localNeedsPreview ? null : message.localUri ?? roomMediaThumbCachedUriSync(roomId, message));
+  const localNeedsOrientation = localPhotoNeedsOrientedDisplay(message);
+  const [uri, setUri] = useState<string | null>(() => localNeedsPreview || localNeedsOrientation ? null : message.localUri ?? roomMediaThumbCachedUriSync(roomId, message));
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let alive = true;
-    if (message.localUri) { setUri(localNeedsPreview ? null : message.localUri); return () => { alive = false; }; }
+    if (message.localUri) {
+      if (localNeedsPreview) { setUri(null); return () => { alive = false; }; }
+      if (localNeedsOrientation) {
+        orientedPhotoDisplayUri(message.localUri, { maxSide: 720, quality: 0.82 })
+          .then(value => { if (alive) setUri(value); })
+          .catch(() => { if (alive) setUri(message.localUri ?? null); });
+        return () => { alive = false; };
+      }
+      setUri(message.localUri);
+      return () => { alive = false; };
+    }
     const saved = roomMediaThumbCachedUriSync(roomId, message);
     if (saved) { setUri(saved); return () => { alive = false; }; }
     // Bubble shows the saved quality 80 thumbnail. Tap opens the original.
@@ -930,10 +946,20 @@ function ImageBubble({ roomId, message, onOpen, onLongPress }: { roomId: string;
 
 
 function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { roomId: string; message: RoomMessage; style: object; overlay?: string; onPress: () => void; onLongPress: () => void }) {
-  const [uri, setUri] = useState<string | null>(() => message.localUri ?? roomMediaThumbCachedUriSync(roomId, message));
+  const localNeedsOrientation = localPhotoNeedsOrientedDisplay(message);
+  const [uri, setUri] = useState<string | null>(() => localNeedsOrientation ? null : message.localUri ?? roomMediaThumbCachedUriSync(roomId, message));
   useEffect(() => {
     let alive = true;
-    if (message.localUri) { setUri(message.localUri); return () => { alive = false; }; }
+    if (message.localUri) {
+      if (localNeedsOrientation) {
+        orientedPhotoDisplayUri(message.localUri, { maxSide: 720, quality: 0.82 })
+          .then(value => { if (alive) setUri(value); })
+          .catch(() => { if (alive) setUri(message.localUri ?? null); });
+        return () => { alive = false; };
+      }
+      setUri(message.localUri);
+      return () => { alive = false; };
+    }
     const saved = roomMediaThumbCachedUriSync(roomId, message);
     if (saved) { setUri(saved); return () => { alive = false; }; }
     roomImageThumbDataUri(roomId, message.id, message)
@@ -2472,6 +2498,7 @@ export default function RoomChatScreen() {
       allowsMultipleSelection: true,
       selectionLimit: limit,
       orderedSelection: true,
+      exif: true,
       preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
     });
     return picked.canceled ? [] : picked.assets;
@@ -2483,6 +2510,7 @@ export default function RoomChatScreen() {
     if (!mimeType) throw new Error('One photo format is not supported. Use the file button for TIFF, BMP or SVG photos.');
     return {
       uri: asset.uri,
+      exif: asset.exif,
       mimeType,
       fileName: asset.fileName || `photo.${classifyRoomMediaFile(mimeType, asset.uri)?.extension || 'jpg'}`,
       size: asset.fileSize ?? undefined,
@@ -2490,6 +2518,15 @@ export default function RoomChatScreen() {
       height: asset.height,
     };
   };
+
+  const withAlbumDisplayUris = async (photos: PickedAlbumPhoto[]): Promise<PickedAlbumPhoto[]> => Promise.all(photos.map(async photo => {
+    if (!['image/jpeg', 'image/heic', 'image/heif'].includes(photo.mimeType)) return photo;
+    try {
+      return { ...photo, displayUri: await orientedPhotoDisplayUri(photo.uri, { exif: photo.exif, maxSide: 720, quality: 0.82 }) };
+    } catch {
+      return photo;
+    }
+  }));
 
   const sendGalleryMedia = async () => {
     setShowAttach(false);
@@ -2528,7 +2565,7 @@ export default function RoomChatScreen() {
         setDraft(''); setReplyTo(null);
         return;
       }
-      setAlbumDraft({ photos, caption: draftRef.current.trim() });
+      setAlbumDraft({ photos: await withAlbumDisplayUris(photos), caption: draftRef.current.trim() });
     });
   };
 
@@ -2540,7 +2577,7 @@ export default function RoomChatScreen() {
       const assets = await pickGalleryAssets(remaining);
       if (!assets.length) return;
       if (assets.some(asset => asset.type === 'video')) throw new Error('Videos go one at a time. Add photos only to this album.');
-      const additions = assets.map(toPickedPhoto).filter(photo => !albumDraft.photos.some(old => old.uri === photo.uri));
+      const additions = await withAlbumDisplayUris(assets.map(toPickedPhoto).filter(photo => !albumDraft.photos.some(old => old.uri === photo.uri)));
       setAlbumDraft(current => current ? { ...current, photos: [...current.photos, ...additions].slice(0, ROOM_ALBUM_MAX_PHOTOS) } : current);
       void hapticButtonPress();
     });
@@ -2790,12 +2827,12 @@ export default function RoomChatScreen() {
     if (!activeRoom) return;
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) throw new Error('Photo permission was not granted.');
-    const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, base64: true });
+    const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, exif: true });
     const asset = picked.canceled ? null : picked.assets[0];
-    if (!asset?.base64) return;
+    if (!asset?.uri) return;
     if ((asset.fileSize ?? 0) > 5 * 1024 * 1024) throw new Error('Please keep the photo under 5 MB.');
-    const mimeType = asset.mimeType && ['image/jpeg', 'image/png', 'image/webp'].includes(asset.mimeType) ? asset.mimeType : 'image/jpeg';
-    const result = await setRoomWallpaperPhoto(activeRoom.id, mimeType, asset.base64);
+    const base64 = await preparePhotoBase64(asset.uri, asset.width, asset.height, 1600, asset.exif);
+    const result = await setRoomWallpaperPhoto(activeRoom.id, 'image/jpeg', base64);
     setRooms(current => current.map(room => room.id === activeRoom.id ? result.room : room));
     setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, result.message]);
     setShowWallpaper(false);
@@ -2815,13 +2852,13 @@ export default function RoomChatScreen() {
       : await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) throw new Error('Photo permission was not granted.');
     const picked = fromCamera
-      ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8, base64: true, allowsEditing: true, aspect: [1, 1] })
-      : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, base64: true, allowsEditing: true, aspect: [1, 1] });
+      ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8, exif: true, allowsEditing: true, aspect: [1, 1] })
+      : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, exif: true, allowsEditing: true, aspect: [1, 1] });
     const asset = picked.canceled ? null : picked.assets[0];
-    if (!asset?.base64) return;
+    if (!asset?.uri) return;
     if ((asset.fileSize ?? 0) > 5 * 1024 * 1024) throw new Error('Please keep the photo under 5 MB.');
-    const mimeType = asset.mimeType && ['image/jpeg', 'image/png', 'image/webp'].includes(asset.mimeType) ? asset.mimeType : 'image/jpeg';
-    const result = await setRoomIconPhoto(activeRoom.id, mimeType, asset.base64);
+    const base64 = await preparePhotoBase64(asset.uri, asset.width, asset.height, 512, asset.exif);
+    const result = await setRoomIconPhoto(activeRoom.id, 'image/jpeg', base64);
     setRooms(current => current.map(room => room.id === activeRoom.id ? result.room : room));
     setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, result.message]);
     setShowIcon(false);
@@ -2993,7 +3030,7 @@ export default function RoomChatScreen() {
     const localNeedsPreview = Boolean(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType));
     const previewUri = previewOverride !== undefined
       ? previewOverride
-      : message.queued && message.localUri && !localNeedsPreview
+      : message.queued && message.localUri && !localNeedsPreview && !localPhotoNeedsOrientedDisplay(message)
         ? message.localUri
         : roomMediaThumbCachedUriSync(roomId, message);
     setFullImage({
@@ -3018,11 +3055,14 @@ export default function RoomChatScreen() {
     }
     if (message.queued && message.localUri) {
       roomImageLocalInfo(message.localUri, message)
-        .then(info => {
+        .then(async info => {
+          const uri = localPhotoNeedsOrientedDisplay(message)
+            ? await orientedPhotoDisplayUri(info.uri, { maxSide: 4096, quality: 0.94 }).catch(() => info.uri)
+            : info.uri;
           if (!isCurrent()) return;
           setFullImage(current => current?.message.id === message.id ? {
             ...current,
-            uri: info.uri,
+            uri,
             detectedMimeType: info.mimeType,
             status: info.mimeType ? 'loading' : 'unsupported',
           } : current);
@@ -4312,7 +4352,7 @@ export default function RoomChatScreen() {
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingVertical: 2 }}>
               {albumDraft.photos.map((photo, index) => (
                 <View key={`${photo.uri}-${index}`} style={{ width: 86, height: 104, borderRadius: 16, overflow: 'hidden', backgroundColor: colors.cardInner }}>
-                  <Image source={{ uri: photo.uri }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+                  <Image source={{ uri: photo.displayUri ?? photo.uri }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
                   <View style={{ position: 'absolute', left: 6, top: 6, minWidth: 24, height: 24, borderRadius: 12, backgroundColor: dm.accent, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}>
                     <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>{index + 1}</Text>
                   </View>

@@ -19,6 +19,7 @@ import {
 } from '../shared/coachVoice';
 import { CALORIE_API_URL, oracleSessionToken, type ChatConversation, type ChatMessage } from '../src/lib/oracleAuth';
 import { hapticStrongSelection } from '../src/utils/haptics';
+import { preparePhotoBase64 } from '../src/services/preparePhoto';
 import { C } from './ui';
 
 type NativeAudio = {
@@ -800,17 +801,16 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
         return;
       }
       const picked = fromCamera
-        ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.65, base64: true })
-        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.65, base64: true });
+        ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.65, exif: true })
+        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.65, exif: true });
       const asset = picked.canceled ? null : picked.assets[0];
-      if (!asset?.base64) return;
+      if (!asset?.uri) return;
       if ((asset.fileSize ?? 0) > 4 * 1024 * 1024) {
         Alert.alert('Photo too large', 'Please choose a photo under 4 MB.');
         return;
       }
-      const mimeType = asset.mimeType && ['image/jpeg', 'image/png', 'image/webp'].includes(asset.mimeType)
-        ? asset.mimeType : 'image/jpeg';
-      sendSocket({ type: 'image', mimeType, data: asset.base64 });
+      const data = await preparePhotoBase64(asset.uri, asset.width, asset.height, 1024, asset.exif);
+      sendSocket({ type: 'image', mimeType: 'image/jpeg', data });
       setState('thinking');
     } catch {
       Alert.alert('Photo could not be sent', 'Please try again.');
