@@ -15,6 +15,7 @@ import PixelAvatar from '../PixelAvatar';
 import ProfileAvatar from '../ProfileAvatar';
 import PrivateMealPhoto from '../PrivateMealPhoto';
 import { C, s, Page, Card, Heading, Button, Progress } from '../ui';
+import { usePullRefresh } from '../usePullRefresh';
 
 const TABS = ['Summary', 'Nutrition', 'Activity', 'Trends', 'Other areas', 'Next week'] as const;
 type ReportTab = typeof TABS[number];
@@ -34,6 +35,7 @@ const MICRO_TARGETS = [
 export default function WeeklyReportScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutrition();
+  const pullRefresh = usePullRefresh();
   const today = localDate();
   const days = useMemo(() => weekDates(today), [today]);
   const [tab, setTab] = useState<ReportTab>('Summary');
@@ -181,7 +183,7 @@ export default function WeeklyReportScreen() {
   ].join('\n');
 
   return (
-    <Page>
+    <Page refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh}>
       <Heading eyebrow="WEEKLY REPORT" title="Your week in the garden" subtitle={`${days[0]} to ${today} · computed from your real logs`} />
       <Card>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>

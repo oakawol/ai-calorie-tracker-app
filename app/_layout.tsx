@@ -83,7 +83,8 @@ function SplashOverlay() {
         firstLaunch = false;
       }
       if (cancelled) return;
-      const duration = firstLaunch ? 4000 : 1500;
+      const reducedMotion = await AccessibilityInfo.isReduceMotionEnabled().catch(() => false);
+      const duration = reducedMotion ? 650 : firstLaunch ? 4000 : 1500;
 
       if (Platform.OS === 'android') {
         if (!openHapticSuppressed) void hapticAppOpenStrong();
@@ -92,20 +93,19 @@ function SplashOverlay() {
         timers.push(setTimeout(() => { void hapticGoalCelebration(); }, Math.max(0, duration - 500)));
       }
 
-      Animated.timing(stars, { toValue: 1, duration: 500, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
-      Animated.spring(logo, { toValue: 1, damping: 14, stiffness: 120, mass: 0.9, useNativeDriver: true }).start();
-      Animated.timing(title, { toValue: 1, duration: 450, delay: 220, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
-      Animated.timing(subtitle, { toValue: 1, duration: 450, delay: 380, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+      if (reducedMotion) { stars.setValue(1); logo.setValue(1); title.setValue(1); subtitle.setValue(1); } else {
+        Animated.timing(stars, { toValue: 1, duration: 500, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
+        Animated.spring(logo, { toValue: 1, damping: 11, stiffness: 150, mass: 0.82, useNativeDriver: true }).start();
+        Animated.timing(title, { toValue: 1, duration: 450, delay: 220, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+        Animated.timing(subtitle, { toValue: 1, duration: 450, delay: 380, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+      }
 
-      void AccessibilityInfo.isReduceMotionEnabled().then(reduced => {
-        if (cancelled || reduced) return;
-        const driftLoop = Animated.loop(Animated.sequence([
-          Animated.timing(drift, { toValue: 1, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-          Animated.timing(drift, { toValue: 0, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-        ]));
-        loops.push(driftLoop);
-        driftLoop.start();
-      }).catch(() => undefined);
+      const driftLoop = Animated.loop(Animated.sequence([
+        Animated.timing(drift, { toValue: 1, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(drift, { toValue: 0, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      ]));
+      loops.push(driftLoop);
+      if (!reducedMotion) driftLoop.start();
 
       timers.push(setTimeout(() => {
         Animated.timing(fade, { toValue: 0, duration: 320, easing: Easing.inOut(Easing.quad), useNativeDriver: true }).start(() => {
@@ -129,8 +129,9 @@ function SplashOverlay() {
 
   if (!visible) return null;
 
-  const logoScale = logo.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1] });
-  const logoLift = logo.interpolate({ inputRange: [0, 1], outputRange: [6, 0] });
+  const logoScale = logo.interpolate({ inputRange: [0, 0.72, 1], outputRange: [0.78, 1.045, 1] });
+  const logoLift = logo.interpolate({ inputRange: [0, 1], outputRange: [18, 0] });
+  const logoRotate = logo.interpolate({ inputRange: [0, 1], outputRange: ['-5deg', '0deg'] });
   const titleLift = title.interpolate({ inputRange: [0, 1], outputRange: [14, 0] });
   const subtitleLift = subtitle.interpolate({ inputRange: [0, 1], outputRange: [10, 0] });
   const fireflyLift = drift.interpolate({ inputRange: [0, 1], outputRange: [0, -8] });
@@ -164,7 +165,7 @@ function SplashOverlay() {
         />
       ))}
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, gap: 16 }}>
-        <Animated.View style={{ transform: [{ translateY: logoLift }, { scale: logoScale }] }}>
+        <Animated.View style={{ opacity: logo, transform: [{ translateY: logoLift }, { scale: logoScale }, { rotate: logoRotate }] }}>
           <ThemeLogo size={116} iconSlug={iconSlug} />
         </Animated.View>
         <Animated.Text

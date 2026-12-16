@@ -70,7 +70,7 @@ export default function ProfileAvatar({
       }}
     >
       {uri ? (
-        <Image source={{ uri }} resizeMode="cover" style={{ width: size, height: size }} />
+        <Image fadeDuration={0} source={{ uri }} resizeMode="cover" style={{ width: size, height: size }} />
       ) : (
         <Text style={{ color: C.coral, fontSize: Math.max(11, Math.round(size * 0.34)), lineHeight: Math.max(14, Math.round(size * 0.42)), fontWeight: '900', includeFontPadding: true }}>
           {profileInitials(name)}

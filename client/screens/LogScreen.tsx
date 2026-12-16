@@ -33,6 +33,8 @@ import { applyCookingStyle, COOKING_STYLE_OPTIONS, type CookingStyle } from '../
 import { normalizeFoodName } from '../../src/utils/foodSearch';
 import { hapticButtonPress, hapticGoalCelebration, hapticRingTick, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { Button, C, Card, Field, Heading, Page, Progress, s } from '../ui';
+import { usePullRefresh } from '../usePullRefresh';
+import { EmptyState, FeedbackBanner } from '../Motion';
 import { isTabletLandscape, TABLET_COLUMN_GAP } from '../../shared/tabletLayout';
 import type { MealAddStatus } from '../../shared/instantMealAdd';
 
@@ -219,7 +221,7 @@ function PacketPhotoCard({ photo, number, label, onAdd, onReplace, onRemove }: {
         style={{ aspectRatio: 0.78, borderRadius: 16, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner, overflow: 'hidden' }}
         {...responder.panHandlers}>
         <Animated.View style={{ width: '100%', height: '100%', transform: [{ translateX }, { translateY }, { scale }] }}>
-          <Image source={{ uri: photo.dataUri }} resizeMode="contain" style={{ width: '100%', height: '100%' }} />
+          <Image fadeDuration={0} source={{ uri: photo.dataUri }} resizeMode="contain" style={{ width: '100%', height: '100%' }} />
         </Animated.View>
       </View> : <Pressable accessibilityRole="button" accessibilityLabel={`Add ${label.toLowerCase()} photo`} onPress={onAdd}
         style={{ aspectRatio: 0.78, borderRadius: 16, borderWidth: 1.5, borderStyle: 'dashed', borderColor: C.coral, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 12 }}>
@@ -364,6 +366,7 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
 export default function LogScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutrition();
+  const pullRefresh = usePullRefresh();
   const aiProcessing = useAiProcessing();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const tabletLandscape = isTabletLandscape(windowWidth, windowHeight, Platform.OS);
@@ -969,7 +972,7 @@ export default function LogScreen() {
         </Pressable>)}
     </View>
     {mealSelector}
-    {!!message && <Text accessibilityRole="alert" style={[s.error, (message.startsWith('Added') || message.startsWith('AI') || message.startsWith('Food') || message.includes('repeated') || message.includes('added.')) && { color: C.green }]}>{message}</Text>}
+    {!!message && <FeedbackBanner kind={(message.startsWith('Added') || message.startsWith('AI') || message.startsWith('Food') || message.includes('repeated') || message.includes('added.')) ? 'success' : 'error'} message={message} />}
     <MealAddStatusPill status={n.mealAddStatus} onDismiss={n.dismissMealAddStatus} />
 
     {mode === 'Search' && <FoodSearchPanel
@@ -1271,7 +1274,7 @@ export default function LogScreen() {
           <Trash2 size={17} color={C.muted} />
         </Pressable>
       </Pressable>)}
-      {!foods.length && <Text style={s.sub}>Nothing logged for {m.label.toLowerCase()} yet. Tap Add one.</Text>}
+      {!foods.length && <EmptyState title={`Nothing logged for ${m.label.toLowerCase()} yet`} message="Tap Add one to start this meal." />}
     </Card>;
   });
 
@@ -1407,7 +1410,7 @@ export default function LogScreen() {
   </Pressable>;
 
   return <>
-    <Page>
+    <Page refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh}>
       {nutritionView}
       {addFlow}
       <View style={{ height: 18 }} />
@@ -1611,7 +1614,7 @@ export default function LogScreen() {
               </View>
             </View>
             {mealSelector}
-            {!!message && <Text accessibilityRole="alert" style={s.error}>{message}</Text>}
+            {!!message && <FeedbackBanner kind="error" message={message} />}
             <Button title={'+ Add one to ' + mealLabel(meal)} disabled={busy || !scaled || !editName.trim() || (!!food?.needsPackWeight && !packWeightChecked)} onPress={() => {
               if (addingRef.current) return;
               const item = finalFood();
