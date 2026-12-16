@@ -1,14 +1,16 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, View } from 'react-native';
 import type { CoachVoiceState } from '../shared/coachVoice';
-import RivePlayer from './RivePlayer';
 
-// AI bot supplied by the app owner. The file has no state input and its
-// baked face cycles through many colours. The wrapper recolours the face
-// so only one state colour shows at a time. Idle is soft blue grey.
-// Listening is green. Thinking is amber. Speaking is blue.
-const AI_BOT = require('../assets/rive/ai-bot.riv');
-
+// The visible bot is drawn with plain views. The supplied Rive file has no
+// state input and a baked rainbow face, so the old wrapper covered the whole
+// Rive view with recolour shapes. That native view added crash risk while
+// showing nothing. Stage colours now crossfade with opacity only. Every
+// animated value here uses the native driver. Colour itself is never
+// animated, because JS driven colour on a native driven view can abort the
+// app when the voice stage changes.
+// Idle is soft blue grey. Listening is green. Thinking is amber.
+// Speaking is blue. Only one colour shows at a time.
 export type AiBotStage = 'idle' | 'listening' | 'thinking' | 'speaking';
 
 export const AI_BOT_COLOURS: Record<AiBotStage, { face: string; tile: string }> = {
@@ -28,7 +30,6 @@ export function aiBotStageForState(state: CoachVoiceState): AiBotStage {
 }
 
 const TILE = 232;
-const INNER = TILE * 1.65;
 
 export default React.memo(function AiBotVoiceAvatar({
   state,
@@ -41,25 +42,30 @@ export default React.memo(function AiBotVoiceAvatar({
 }) {
   const stage = aiBotStageForState(state);
   const progress = useRef(new Animated.Value(1)).current;
-  const previous = useRef<AiBotStage>(stage);
   const blink = useRef(new Animated.Value(1)).current;
   const ringA = useRef(new Animated.Value(0)).current;
   const ringB = useRef(new Animated.Value(0)).current;
+  const [transition, setTransition] = useState<{ from: AiBotStage; to: AiBotStage }>({
+    from: stage,
+    to: stage,
+  });
 
-  useEffect(() => {
-    if (previous.current === stage) return undefined;
+  if (transition.to !== stage) {
+    setTransition({ from: transition.to, to: stage });
+  }
+
+  useLayoutEffect(() => {
+    if (transition.from === transition.to) return undefined;
     progress.setValue(0);
     const animation = Animated.timing(progress, {
       toValue: 1,
       duration: reducedMotion ? 0 : 450,
       easing: Easing.inOut(Easing.quad),
-      useNativeDriver: false,
+      useNativeDriver: true,
     });
-    animation.start(({ finished }) => {
-      if (finished) previous.current = stage;
-    });
+    animation.start();
     return () => animation.stop();
-  }, [stage, progress, reducedMotion]);
+  }, [transition, progress, reducedMotion]);
 
   useEffect(() => {
     if (reducedMotion) return undefined;
@@ -68,16 +74,16 @@ export default React.memo(function AiBotVoiceAvatar({
       Animated.timing(blink, { toValue: 0.12, duration: 90, useNativeDriver: true }),
       Animated.timing(blink, { toValue: 1, duration: 130, useNativeDriver: true }),
     ]));
-    const makeRing = (value: Animated.Value, duration: number) => Animated.loop(
+    const makeRing = (value: Animated.Value) => Animated.loop(
       Animated.timing(value, {
         toValue: 1,
-        duration,
+        duration: 2200,
         easing: Easing.out(Easing.quad),
         useNativeDriver: true,
       }),
     );
-    const loopA = makeRing(ringA, 2200);
-    const loopB = makeRing(ringB, 2200);
+    const loopA = makeRing(ringA);
+    const loopB = makeRing(ringB);
     blinkLoop.start();
     loopA.start();
     const timer = setTimeout(() => loopB.start(), 1100);
@@ -92,33 +98,36 @@ export default React.memo(function AiBotVoiceAvatar({
     };
   }, [reducedMotion, blink, ringA, ringB]);
 
-  const from = AI_BOT_COLOURS[previous.current];
-  const to = AI_BOT_COLOURS[stage];
-  const faceColour = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [from.face, to.face],
-  });
-  const tileColour = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [from.tile, to.tile],
-  });
-  const ring = (value: Animated.Value) => ({
+  const from = AI_BOT_COLOURS[transition.from];
+  const to = AI_BOT_COLOURS[transition.to];
+  const fadeOut = useMemo(
+    () => progress.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }),
+    [progress],
+  );
+  const botScale = useMemo(
+    () => Animated.add(1, Animated.multiply(volume, 0.04)),
+    [volume],
+  );
+
+  const ring = (value: Animated.Value, colour: string, fade: Animated.AnimatedInterpolation<number> | Animated.Value) => ({
     position: 'absolute' as const,
     width: 272,
     height: 272,
     borderRadius: 136,
     borderWidth: 2,
-    borderColor: faceColour,
+    borderColor: colour,
     opacity: reducedMotion
-      ? 0.35
-      : value.interpolate({ inputRange: [0, 1], outputRange: [0.5, 0] }),
+      ? Animated.multiply(0.35, fade)
+      : Animated.multiply(
+        value.interpolate({ inputRange: [0, 1], outputRange: [0.5, 0] }),
+        fade,
+      ),
     transform: [{
       scale: reducedMotion
         ? 1
         : value.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1.14] }),
     }],
   });
-  const botScale = Animated.add(1, Animated.multiply(volume, 0.04));
 
   return (
     <View
@@ -126,8 +135,10 @@ export default React.memo(function AiBotVoiceAvatar({
       importantForAccessibility="no-hide-descendants"
       style={{ width: 320, height: 348, alignItems: 'center', justifyContent: 'center' }}
     >
-      <Animated.View style={ring(ringA)} />
-      <Animated.View style={ring(ringB)} />
+      <Animated.View style={ring(ringA, from.face, fadeOut)} />
+      <Animated.View style={ring(ringB, from.face, fadeOut)} />
+      <Animated.View style={ring(ringA, to.face, progress)} />
+      <Animated.View style={ring(ringB, to.face, progress)} />
       <Animated.View style={{ transform: [{ scale: botScale }] }}>
         <View
           style={{
@@ -135,29 +146,9 @@ export default React.memo(function AiBotVoiceAvatar({
             height: TILE,
             borderRadius: 64,
             overflow: 'hidden',
-            backgroundColor: to.tile,
+            backgroundColor: from.tile,
           }}
         >
-          <View
-            pointerEvents="none"
-            style={{
-              position: 'absolute',
-              left: -(INNER - TILE) / 2,
-              top: -(INNER - TILE) / 2,
-              width: INNER,
-              height: INNER,
-            }}
-          >
-            <RivePlayer
-              source={AI_BOT}
-              width={INNER}
-              height={INNER}
-              active={!reducedMotion}
-              artboardName="Artboard 1"
-              stateMachineName="State Machine 1"
-              fallback={null}
-            />
-          </View>
           <Animated.View
             pointerEvents="none"
             style={{
@@ -166,8 +157,8 @@ export default React.memo(function AiBotVoiceAvatar({
               right: 0,
               top: 0,
               bottom: 0,
-              backgroundColor: tileColour,
-              opacity: 0.88,
+              backgroundColor: to.tile,
+              opacity: progress,
             }}
           />
           <View
@@ -195,6 +186,17 @@ export default React.memo(function AiBotVoiceAvatar({
               backgroundColor: '#FFFFFF',
             }}
           />
+          <View
+            style={{
+              position: 'absolute',
+              alignSelf: 'center',
+              top: 60,
+              width: 130,
+              height: 130,
+              borderRadius: 65,
+              backgroundColor: from.face,
+            }}
+          />
           <Animated.View
             style={{
               position: 'absolute',
@@ -203,57 +205,58 @@ export default React.memo(function AiBotVoiceAvatar({
               width: 130,
               height: 130,
               borderRadius: 65,
-              backgroundColor: faceColour,
-              alignItems: 'center',
+              backgroundColor: to.face,
+              opacity: progress,
             }}
-          >
-            <Animated.View
-              style={{
-                position: 'absolute',
-                top: 42,
-                left: 26,
-                width: 20,
-                height: 27,
-                borderRadius: 10,
-                backgroundColor: '#FFFFFF',
-                transform: [{ scaleY: blink }],
-              }}
-            />
-            <Animated.View
-              style={{
-                position: 'absolute',
-                top: 42,
-                right: 26,
-                width: 20,
-                height: 27,
-                borderRadius: 10,
-                backgroundColor: '#FFFFFF',
-                transform: [{ scaleY: blink }],
-              }}
-            />
-            <View
-              style={{
-                position: 'absolute',
-                bottom: 26,
-                width: 54,
-                height: 28,
-                borderBottomWidth: 5,
-                borderColor: '#FFFFFF',
-                borderRadius: 27,
-              }}
-            />
-          </Animated.View>
+          />
+          <Animated.View
+            style={{
+              position: 'absolute',
+              top: 102,
+              left: 77,
+              width: 20,
+              height: 27,
+              borderRadius: 10,
+              backgroundColor: '#FFFFFF',
+              transform: [{ scaleY: blink }],
+            }}
+          />
+          <Animated.View
+            style={{
+              position: 'absolute',
+              top: 102,
+              right: 77,
+              width: 20,
+              height: 27,
+              borderRadius: 10,
+              backgroundColor: '#FFFFFF',
+              transform: [{ scaleY: blink }],
+            }}
+          />
+          <View
+            style={{
+              position: 'absolute',
+              alignSelf: 'center',
+              top: 136,
+              width: 54,
+              height: 28,
+              borderBottomWidth: 5,
+              borderColor: '#FFFFFF',
+              borderRadius: 27,
+            }}
+          />
         </View>
       </Animated.View>
       <View style={{ flexDirection: 'row', gap: 8, marginTop: 22, alignItems: 'center' }}>
         {STAGES.map(item => (
-          <Animated.View
+          <View
             key={item}
             style={{
-              width: item === stage ? 11 : 8,
-              height: item === stage ? 11 : 8,
-              borderRadius: 6,
-              backgroundColor: item === stage ? faceColour : 'rgba(148,163,184,0.55)',
+              width: 8,
+              height: 8,
+              borderRadius: 4,
+              backgroundColor: item === stage ? to.face : 'rgba(148,163,184,0.55)',
+              transform: [{ scale: item === stage ? 1.375 : 1 }],
             }}
           />
         ))}

@@ -107,16 +107,11 @@ describe('AI Coach voice conversation', () => {
     expect(server).not.toContain('interruptOpenUntil');
   });
 
-  it('keeps Design 1 Soft Cloud Morph exact on both themes', () => {
+  it('keeps the stable AI bot exact on both themes', () => {
     const modal = read('client/AiCoachVoiceModal.tsx');
     expect(modal).toContain("dark ? '#000000' : '#FFFFFF'");
-    expect(modal).toContain('function SoftCloudMorph');
-    expect(modal).toContain("width: 320, height: 202");
-    expect(modal).toContain("rgba(37,99,235,0.62)");
-    expect(modal).toContain("rgba(0,210,255,0.52)");
-    expect(modal).toContain("rgba(130,90,255,0.48)");
-    expect(modal).toContain("rgba(255,90,190,0.34)");
-    expect(modal).toContain("rgba(190,235,255,0.72)");
+    expect(modal).toContain('<AiBotVoiceAvatar state={state}');
+    expect(modal).not.toContain('SoftCloudMorph');
     expect(modal).not.toContain('width: 238, height: 238, borderRadius: 119');
     expect(modal).not.toContain("backgroundColor: 'rgba(255,255,255,0.88)'");
     expect(modal).toContain('AI Coach');
