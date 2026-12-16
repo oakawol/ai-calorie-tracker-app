@@ -10,7 +10,7 @@ import { Ban, Camera, ChevronLeft, ChevronRight, Check, CheckCheck, Download, Fi
 import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
-  connectRoomSocket, createRoom, deleteRoomMessage, deleteRoomMessageForMe, undoDeleteRoomMessageForMe, downloadRoomDocument, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, listRooms,
+  connectRoomSocket, createRoom, deleteRoomMessage, deleteRoomMessageForMe, undoDeleteRoomMessageForMe, downloadRoomDocument, downloadRoomOriginal, roomDocumentPreview, uploadRoomAudio, roomImagePreviewFileUri, roomImageUsesSafePreview, type RoomDocumentPreview, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, listRooms,
   markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, removeRoomIcon, pinChatRoom, pinRoomMessage, reactToMessage, roomIconBytes, roomImageBase64, roomImageDataUri, roomImageFileUri, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, primeRoomMediaCache, primeRoomMediaCacheFromLibrary, removeCachedRoomMedia, removeCachedRoomMediaById, roomMediaCachedUriSync, roomMediaThumbCachedUriSync, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
   updateRoomProfile, type ChatRoom, type RoomMediaFilter, type RoomMessage, type RoomMusicState, type RoomSocket, type RoomWallpaperPresetId,
 } from '../../src/lib/roomChat';
@@ -30,7 +30,8 @@ import AiChatScreen from './AiChatScreen';
 import RoomMusicParty from '../RoomMusicParty';
 import { oracleChatConversations } from '../../src/lib/oracleAuth';
 import { copyRoomImage, copyRoomText, saveRoomImageToGallery, shareRoomImage } from '../../src/lib/roomImageActions';
-import { isRoomStickerImage, roomImageFullLabel, roomImageMimeType } from '../../shared/roomImage';
+import { isRoomStickerImage, roomImageFullLabel, roomImageMimeType, roomImageNeedsSafePreview } from '../../shared/roomImage';
+import { classifyRoomMediaFile, ROOM_MEDIA_LIMITS } from '../../shared/roomMediaFormats';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 import ProfileAvatar from '../ProfileAvatar';
 import RoomProfile from '../RoomProfile';
@@ -45,7 +46,7 @@ import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOI
 import { headerPresenceStatus, memberPresenceLabel } from '../../shared/presenceStatus';
 import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
-import { formatFileSize, isAllowedRoomDocument, isHdRoomImage, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { formatFileSize, isHdRoomImage, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { localDate } from '../../shared/dates';
@@ -104,7 +105,7 @@ function previewText(message: RoomMessage | null, me: string, memberCount = 2): 
   if (message.kind === 'system') return message.text;
   if (message.deleted) return `${who}Message deleted`;
   if (message.kind === 'image') return `${who}📷 ${message.albumCount && message.albumCount > 1 ? `${message.albumCount} photos` : message.text || 'Photo'}`;
-  if (message.kind === 'voice') return `${who}🎤 Voice note`;
+  if (message.kind === 'voice') return `${who}🎤 ${message.fileName || 'Voice note'}`;
   if (message.kind === 'video') return `${who}🎬 ${message.text || 'Video'}`;
   if (message.kind === 'document') return `${who}📄 ${message.fileName || 'Document'}`;
   if (message.kind === 'steps') return `${who}👣 ${message.text || 'Steps today'}`;
@@ -560,6 +561,7 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri }: { roomId: 
     if (playerRef.current) return playerRef.current;
     if (creatingRef.current) return creatingRef.current;
     creatingRef.current = (async () => {
+      if (message.mediaStatus === 'processing') throw new Error('preparing');
       const uri = message.localUri || await roomVoiceFileUri(roomId, message);
       if (!uri) throw new Error('queued');
       const created = await createVoicePlayer(uri, status => {
@@ -597,9 +599,26 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri }: { roomId: 
       const reason = e instanceof Error ? e.message : '';
       setError(reason === 'unavailable'
         ? 'You need the latest app update to listen to voice notes 🐣'
-        : reason === 'queued'
-          ? 'Your voice note will send when you are back online 🐣'
+        : reason === 'preparing'
+          ? 'Audio is being prepared. Try again in a moment.'
+          : reason === 'queued'
+            ? 'Your voice note will send when you are back online 🐣'
           : 'Could not play the voice note 🐣 Tap to try again.');
+    }
+  };
+
+  const saveOriginal = async () => {
+    try {
+      setError('');
+      const uri = message.localUri || await downloadRoomOriginal(roomId, message);
+      const sharing = await import('expo-sharing').catch(() => null);
+      if (sharing && typeof sharing.shareAsync === 'function' && await sharing.isAvailableAsync().catch(() => false)) {
+        await sharing.shareAsync(uri, { mimeType: message.originalMimeType || message.mimeType, dialogTitle: message.fileName || 'Save original audio' });
+      } else {
+        await Share.share({ url: uri, title: message.fileName || 'Original audio', message: message.fileName || 'Original audio' });
+      }
+    } catch {
+      setError('Could not save the original audio. Tap download to try again.');
     }
   };
 
@@ -630,6 +649,11 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri }: { roomId: 
           {playing ? <Pause size={15} color={own ? '#FFFFFF' : dm.text} /> : <Play size={15} color={own ? '#FFFFFF' : dm.text} />}
         </Pressable>
         <WaveformScrub bars={bars} progress={progress} playing={playing} own={own} onSeek={seek} />
+        {!!message.fileName && !message.queued && (
+          <Pressable accessibilityLabel="Save original audio" onPress={() => void saveOriginal()} hitSlop={8} style={{ width: 30, height: 30, alignItems: 'center', justifyContent: 'center' }}>
+            <Download size={16} color={own ? '#FFFFFF' : dm.accent} />
+          </Pressable>
+        )}
         <Pressable accessibilityLabel="Voice speed" onPress={() => {
           const next = nextVoicePlaybackRate(speedRef.current);
           rateTouchedRef.current = true;
@@ -645,6 +669,8 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri }: { roomId: 
         </Pressable>
       </View>
       <Text numberOfLines={error ? 2 : 1} style={{ color: own ? dm.ownMeta : dm.otherMeta, fontSize: 10.5, lineHeight: 14, marginTop: 1, marginLeft: 44, fontWeight: '700', fontVariant: ['tabular-nums'] }}>
+        {message.fileName ? `${message.formatLabel || 'Audio'} · ` : ''}
+        {message.mediaStatus === 'processing' ? 'Preparing audio · ' : ''}
         {progress > 0 ? `${durationLabel(progress * message.durationMs)} / ${durationLabel(message.durationMs)}` : durationLabel(message.durationMs)}
         {error ? ` · ${error}` : ''}
       </Text>
@@ -740,9 +766,12 @@ function DocumentBubble({ roomId, message, own, colors, onLongPress }: { roomId:
   const dm = dmChatTheme(useColorScheme());
   const [state, setState] = useState<'idle' | 'busy' | 'saved'>('idle');
   const [error, setError] = useState('');
-  const ext = (message.fileName?.split('.').pop() || 'file').toUpperCase().slice(0, 8);
-  const open = async () => {
-    if (message.queued) { setError('This will send when you are back online 🐣'); return; }
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [preview, setPreview] = useState<RoomDocumentPreview | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const ext = (message.formatLabel || message.fileName?.split('.').pop() || 'file').toUpperCase().slice(0, 10);
+  const download = async () => {
+    if (message.queued) { setError('This will send when you are back online.'); return; }
     setState('busy');
     setError('');
     try {
@@ -750,44 +779,112 @@ function DocumentBubble({ roomId, message, own, colors, onLongPress }: { roomId:
       setState('saved');
       const sharing = await import('expo-sharing').catch(() => null);
       if (sharing && typeof sharing.shareAsync === 'function' && await sharing.isAvailableAsync().catch(() => false)) {
-        await sharing.shareAsync(uri, { mimeType: message.mimeType, dialogTitle: message.fileName || 'Document' });
+        await sharing.shareAsync(uri, { mimeType: message.originalMimeType || message.mimeType, dialogTitle: message.fileName || 'Document' });
       } else {
         await Share.share({ url: uri, title: message.fileName || 'Document', message: message.fileName || 'Document' });
       }
     } catch {
       setState('idle');
-      setError('Could not download the document 🐣 Tap to try again.');
+      setError('Could not download the document. Tap download to try again.');
+    }
+  };
+  const openPreview = async () => {
+    if (message.queued) { setError('This will send when you are back online.'); return; }
+    setPreviewOpen(true);
+    setError('');
+    if (preview) return;
+    setPreviewBusy(true);
+    try {
+      setPreview(await roomDocumentPreview(roomId, message.id));
+    } catch {
+      setError('Safe preview could not load. You can still download the original.');
+      setPreviewOpen(false);
+    } finally {
+      setPreviewBusy(false);
     }
   };
   return (
-    <Pressable accessibilityLabel={`Download document ${message.fileName || ''}`} onPress={() => void open()} onLongPress={onLongPress} style={{ width: 228, maxWidth: '100%', minWidth: 0 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: own ? 'rgba(255,255,255,0.16)' : dm.surface, borderWidth: 0, borderColor: dm.line, alignItems: 'center', justifyContent: 'center' }}>
-          <FileText size={23} color={own ? '#FFFFFF' : dm.accent} />
+    <>
+      <Pressable accessibilityLabel={`Open safe preview for ${message.fileName || 'document'}`} onPress={() => void openPreview()} onLongPress={onLongPress} style={{ width: 238, maxWidth: '100%', minWidth: 0 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: own ? 'rgba(255,255,255,0.16)' : dm.surface, alignItems: 'center', justifyContent: 'center' }}>
+            <FileText size={23} color={own ? '#FFFFFF' : dm.accent} />
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text numberOfLines={2} style={{ color: own ? dm.ownText : dm.otherText, fontSize: 14, lineHeight: 18, fontWeight: '800' }}>
+              {message.fileName || 'Document'}
+            </Text>
+            <Text numberOfLines={2} style={{ color: own ? dm.ownMeta : dm.otherMeta, fontSize: 11, lineHeight: 15, fontWeight: '700', marginTop: 2 }}>
+              {ext} · {formatFileSize(message.originalBytes || message.bytes)} · Safe preview · Download{state === 'saved' ? ' · Saved' : ''}
+            </Text>
+          </View>
+          <Pressable accessibilityLabel={`Download original ${message.fileName || 'document'}`} onPress={() => void download()} hitSlop={8} style={{ width: 34, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+            {state === 'busy'
+              ? <ActivityIndicator color={own ? '#FFFFFF' : dm.accent} />
+              : <Download size={20} color={own ? '#FFFFFF' : dm.accent} />}
+          </Pressable>
         </View>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text numberOfLines={2} style={{ color: own ? dm.ownText : dm.otherText, fontSize: 14, fontWeight: '800' }}>
-            {message.fileName || 'Document'}
-          </Text>
-          <Text style={{ color: own ? dm.ownMeta : dm.otherMeta, fontSize: 11, fontWeight: '700', marginTop: 2 }}>
-            {ext} · {formatFileSize(message.bytes)}{state === 'saved' ? ' · Saved' : ''}
-          </Text>
+        {!!error && <Text style={{ color: own ? '#FFD2C4' : colors.danger, fontSize: 11, lineHeight: 15, marginTop: 5 }}>{error}</Text>}
+      </Pressable>
+      <Modal visible={previewOpen} transparent animationType="fade" onRequestClose={() => setPreviewOpen(false)}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.58)', justifyContent: 'flex-end' }}>
+          <View style={{ maxHeight: '88%', backgroundColor: colors.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 20, paddingTop: 20, paddingBottom: 26, gap: 12 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
+                <FileText size={23} color={colors.blue} />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text numberOfLines={2} style={{ color: colors.text, fontSize: 17, lineHeight: 22, fontWeight: '900' }}>{message.fileName || 'Document'}</Text>
+                <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 16, fontWeight: '700' }}>
+                  {ext} · {formatFileSize(message.originalBytes || message.bytes)}{preview?.pageCount ? ` · ${preview.pageCount} pages` : ''}
+                </Text>
+              </View>
+              <Pressable accessibilityLabel="Close document preview" onPress={() => setPreviewOpen(false)} style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
+                <X size={20} color={colors.text} />
+              </Pressable>
+            </View>
+            <View style={{ backgroundColor: colors.cardInner, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 11 }}>
+              <Text style={{ color: colors.text, fontSize: 13, lineHeight: 18, fontWeight: '800' }}>Safe preview</Text>
+              <Text style={{ color: colors.muted, fontSize: 12.5, lineHeight: 17, marginTop: 2 }}>Files never run inside the app.</Text>
+            </View>
+            <ScrollView style={{ maxHeight: 430 }} contentContainerStyle={{ paddingVertical: 4 }}>
+              {previewBusy ? <ActivityIndicator color={colors.blue} /> : (
+                <>
+                  {!!preview?.title && <Text style={{ color: colors.text, fontSize: 15, lineHeight: 20, fontWeight: '900', marginBottom: 8 }}>{preview.title}</Text>}
+                  {!!preview?.warnings?.length && preview.warnings.map(warning => (
+                    <Text key={warning} style={{ color: colors.danger, fontSize: 12.5, lineHeight: 17, fontWeight: '700', marginBottom: 8 }}>{warning}</Text>
+                  ))}
+                  {!!preview?.text && <Text selectable style={{ color: colors.text, fontSize: 14, lineHeight: 21 }}>{preview.text}</Text>}
+                  {!preview?.text && !!preview?.entries?.length && preview.entries.map(entry => (
+                    <View key={entry.name} style={{ flexDirection: 'row', gap: 10, paddingVertical: 7, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.line }}>
+                      <Text numberOfLines={2} style={{ flex: 1, minWidth: 0, color: colors.text, fontSize: 13, lineHeight: 17 }}>{entry.name}</Text>
+                      <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 17, fontWeight: '700' }}>{formatFileSize(entry.bytes)}</Text>
+                    </View>
+                  ))}
+                  {!preview?.text && !preview?.entries?.length && (
+                    <Text style={{ color: colors.muted, fontSize: 14, lineHeight: 20 }}>No readable text was found in this file. Download the original to open it in another app.</Text>
+                  )}
+                  {!!preview?.truncated && <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 16, marginTop: 10 }}>Preview shortened. Download the original for the full file.</Text>}
+                </>
+              )}
+            </ScrollView>
+            <Pressable accessibilityLabel="Download original document" onPress={() => void download()} style={{ minHeight: 52, borderRadius: 999, backgroundColor: colors.blue, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 }}>
+              <Text style={{ color: '#FFFFFF', fontSize: 15, lineHeight: 20, fontWeight: '900' }}>Download original</Text>
+            </Pressable>
+          </View>
         </View>
-        {state === 'busy'
-          ? <ActivityIndicator color={own ? '#FFFFFF' : dm.accent} />
-          : <Download size={20} color={own ? '#FFFFFF' : dm.accent} />}
-      </View>
-      {!!error && <Text style={{ color: own ? '#FFD2C4' : colors.danger, fontSize: 11, marginTop: 5 }}>{error}</Text>}
-    </Pressable>
+      </Modal>
+    </>
   );
 }
 
 function ImageBubble({ roomId, message, onOpen, onLongPress }: { roomId: string; message: RoomMessage; onOpen: (message: RoomMessage) => void; onLongPress: (message: RoomMessage) => void }) {
-  const [uri, setUri] = useState<string | null>(() => message.localUri ?? roomMediaThumbCachedUriSync(roomId, message));
+  const localNeedsPreview = Boolean(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType));
+  const [uri, setUri] = useState<string | null>(() => localNeedsPreview ? null : message.localUri ?? roomMediaThumbCachedUriSync(roomId, message));
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let alive = true;
-    if (message.localUri) { setUri(message.localUri); return () => { alive = false; }; }
+    if (message.localUri) { setUri(localNeedsPreview ? null : message.localUri); return () => { alive = false; }; }
     const saved = roomMediaThumbCachedUriSync(roomId, message);
     if (saved) { setUri(saved); return () => { alive = false; }; }
     // Bubble shows the saved quality 80 thumbnail. Tap opens the original.
@@ -800,7 +897,12 @@ function ImageBubble({ roomId, message, onOpen, onLongPress }: { roomId: string;
   const sticker = isRoomStickerImage(message);
   const source = useMemo(() => ({ uri: uri ?? '' }), [uri]);
   if (failed) return <Text style={{ color: '#FF967D', fontSize: 13 }}>Photo could not load.</Text>;
-  if (!uri) return <View style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }, { alignItems: 'center', justifyContent: 'center' }]}><ActivityIndicator /></View>;
+  if (!uri) return (
+    <Pressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
+      <ActivityIndicator />
+      <Text style={{ color: '#FFFFFF', fontSize: 12, lineHeight: 16, fontWeight: '900' }}>{message.formatLabel || 'Photo'} preview</Text>
+    </Pressable>
+  );
   return (
     <Pressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)}>
       <Image source={source} fadeDuration={0} style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }]} resizeMode={sticker ? 'contain' : 'cover'} />
@@ -830,7 +932,13 @@ function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { 
   const source = useMemo(() => ({ uri: uri ?? '' }), [uri]);
   return (
     <Pressable accessibilityLabel="Open album photo" onPress={onPress} onLongPress={onLongPress} style={[style, { overflow: 'hidden', backgroundColor: '#111111' }]}>
-      {!!uri && <Image source={source} fadeDuration={0} style={{ width: '100%', height: '100%' }} resizeMode="cover" />}
+      {!!uri && !(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) && <Image source={source} fadeDuration={0} style={{ width: '100%', height: '100%' }} resizeMode="cover" />}
+      {(!uri || (message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType))) && (
+        <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+          <ActivityIndicator color="#FFFFFF" />
+          <Text style={{ color: '#FFFFFF', fontSize: 11, lineHeight: 14, fontWeight: '900' }}>{message.formatLabel || 'Photo'}</Text>
+        </View>
+      )}
       {!!overlay && (
         <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.52)', alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ color: '#FFFFFF', fontSize: 26, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{overlay}</Text>
@@ -915,8 +1023,8 @@ function VideoBubble({ roomId, message, colors, onOpen }: { roomId: string; mess
     return (
       <View style={[styles.imageBox, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
         <ActivityIndicator color={dm.accent} />
-        <Text style={{ color: colors.text, fontSize: 13, fontWeight: '700' }}>Compressing video…</Text>
-        <Text style={{ color: colors.muted, fontSize: 11 }}>Keeping the quality while bringing it under 20 MB</Text>
+        <Text style={{ color: colors.text, fontSize: 13, fontWeight: '700' }}>Preparing video preview</Text>
+        <Text style={{ color: colors.muted, fontSize: 11 }}>{message.formatLabel || 'Video'} · Original preserved · Fast quality preview</Text>
       </View>
     );
   }
@@ -933,6 +1041,11 @@ function VideoBubble({ roomId, message, colors, onOpen }: { roomId: string; mess
           <Play size={24} color="#fff" />
         </View>
       </View>
+      {!!message.formatLabel && (
+        <View style={{ position: 'absolute', left: 8, bottom: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
+          <Text style={{ color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '900', includeFontPadding: true }}>{message.formatLabel}</Text>
+        </View>
+      )}
       <View style={{ position: 'absolute', right: 8, bottom: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
         <Text style={{ color: '#FFFFFF', fontSize: 11, lineHeight: 14, fontWeight: '800', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{durationLabel(message.durationMs)}</Text>
       </View>
@@ -1432,6 +1545,8 @@ export default function RoomChatScreen() {
   const [albumDraft, setAlbumDraft] = useState<{ photos: PickedAlbumPhoto[]; caption: string } | null>(null);
   const [activeAlbumUpload, setActiveAlbumUpload] = useState<{ albumId: string; total: number } | null>(null);
   const [fullImageFailed, setFullImageFailed] = useState(false);
+  const [fullImageLoadingOriginal, setFullImageLoadingOriginal] = useState(false);
+  const [fullImageUsingPreview, setFullImageUsingPreview] = useState(false);
   const [wallpaper, setWallpaper] = useState<Wallpaper>({ kind: 'preset', id: 'farm-night' });
   const socketRef = useRef<RoomSocket | null>(null);
   const queueRef = useRef<QueuedRoomEntry[]>([]);
@@ -1615,6 +1730,9 @@ export default function RoomChatScreen() {
       delivered: false,
       read: false,
       fileName: entry.fileName,
+      originalMimeType: entry.mimeType,
+      originalBytes: entry.size,
+      formatLabel: classifyRoomMediaFile(entry.mimeType, entry.fileName)?.label,
       width: entry.width,
       height: entry.height,
       original: entry.original,
@@ -2118,7 +2236,18 @@ export default function RoomChatScreen() {
                   albumId: entry.albumId,
                   albumIndex: entry.albumIndex,
                   albumCount: entry.albumCount,
+                  fileName: entry.fileName,
                 },
+              );
+            } finally { setUploadProgress(null); }
+          } else if (entry.kind === 'voice' && entry.audioFile) {
+            if (!entry.fileUri) throw new Error('Audio file not found.');
+            setUploadLabel('Uploading audio');
+            setUploadProgress(0);
+            try {
+              message = await uploadRoomAudio(
+                entry.roomId, entry.fileUri, entry.mimeType || 'application/octet-stream',
+                entry.fileName || 'audio.bin', entry.text, entry.replyTo, entry.clientId, reportUploadProgress,
               );
             } finally { setUploadProgress(null); }
           } else {
@@ -2138,6 +2267,7 @@ export default function RoomChatScreen() {
               filter: entry.filter as RoomMediaFilter | undefined,
               filterIntensity: entry.filterIntensity,
               clientMessageId: entry.clientId,
+              fileName: entry.fileName,
             });
           }
           persistQueue(queueRef.current.filter(item => item.clientId !== entry.clientId));
@@ -2301,11 +2431,11 @@ export default function RoomChatScreen() {
   const toPickedPhoto = (asset: ImagePicker.ImagePickerAsset): PickedAlbumPhoto => {
     if ((asset.fileSize ?? 0) > ROOM_IMAGE_MAX_BYTES) throw new Error('One photo is larger than 25 MB. Remove it and try again.');
     const mimeType = roomImageMimeType(asset.mimeType, asset.uri);
-    if (!mimeType) throw new Error('One photo format is not supported. Send JPEG, PNG, WebP, GIF, HEIC or AVIF photos.');
+    if (!mimeType) throw new Error('One photo format is not supported. Use the file button for TIFF, BMP or SVG photos.');
     return {
       uri: asset.uri,
       mimeType,
-      fileName: asset.fileName || `photo.${mimeType.split('/')[1] || 'jpg'}`,
+      fileName: asset.fileName || `photo.${classifyRoomMediaFile(mimeType, asset.uri)?.extension || 'jpg'}`,
       size: asset.fileSize ?? undefined,
       width: asset.width,
       height: asset.height,
@@ -2324,11 +2454,13 @@ export default function RoomChatScreen() {
       if (asset.type === 'video') {
         if ((asset.fileSize ?? 0) > 200 * 1024 * 1024) throw new Error('This video is larger than 200 MB. Please send a smaller video.');
         if ((asset.duration ?? 0) > 10 * 60 * 1000) throw new Error('This video is longer than 10 minutes.');
-        const mimeType = asset.mimeType && asset.mimeType.startsWith('video/') ? asset.mimeType : 'video/mp4';
+        const videoFormat = classifyRoomMediaFile(asset.mimeType, asset.fileName || asset.uri);
+        if (!videoFormat || videoFormat.kind !== 'video') throw new Error('This video format is not supported. Use the file button to send it.');
+        const mimeType = videoFormat.mimeType;
         setUploadLabel('Uploading video');
         setUploadProgress(0);
         try {
-          const message = await uploadRoomVideo(activeRoom.id, asset.uri, mimeType, draftRef.current.trim(), asset.duration ?? 0, replyTo?.id, reportUploadProgress);
+          const message = await uploadRoomVideo(activeRoom.id, asset.uri, mimeType, draftRef.current.trim(), asset.duration ?? 0, replyTo?.id, reportUploadProgress, { fileName: asset.fileName || `video.${videoFormat.extension}`, clientMessageId: newClientMessageId() });
           setMessages(current => [...current, message]);
           setDraft(''); setReplyTo(null);
           void refreshRooms().catch(() => undefined);
@@ -2547,27 +2679,49 @@ export default function RoomChatScreen() {
     await act(async () => {
       const picker = await import('expo-document-picker').catch(() => null);
       if (!picker || typeof picker.getDocumentAsync !== 'function') {
-        throw new Error('You need the latest app update to send documents 🐣 This is a native feature, so it cannot arrive through an OTA update alone.');
+        throw new Error('You need the latest app update to send files. This is a native feature, so it cannot arrive through an OTA update alone.');
       }
       let picked;
       try {
         picked = await picker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true, multiple: false });
       } catch {
-        throw new Error('You need the latest app update to send documents 🐣 This is a native feature, so it cannot arrive through an OTA update alone.');
+        throw new Error('You need the latest app update to send files. This is a native feature, so it cannot arrive through an OTA update alone.');
       }
       const asset = picked.canceled ? null : picked.assets[0];
       if (!asset?.uri) return;
       const size = asset.size ?? 0;
-      if (!isAllowedRoomDocument(asset.name, size || 1)) {
-        throw new Error(size > 25 * 1024 * 1024
-          ? 'This document is larger than 25 MB. Please send a smaller document.'
-          : 'This file type is not allowed. Please send a PDF, Word, Excel, PowerPoint, text, CSV or ZIP document.');
+      const format = classifyRoomMediaFile(asset.mimeType, asset.name);
+      if (!format) {
+        throw new Error('This file type is not supported. Send a supported photo, video, audio or document file.');
+      }
+      if (size > ROOM_MEDIA_LIMITS[format.kind]) {
+        const limit = Math.round(ROOM_MEDIA_LIMITS[format.kind] / 1024 / 1024);
+        throw new Error(`This ${format.kind} file is larger than ${limit} MB. Please send a smaller file.`);
+      }
+      if (format.kind === 'video') {
+        setUploadLabel('Uploading video');
+        setUploadProgress(0);
+        try {
+          const message = await uploadRoomVideo(
+            activeRoom.id, asset.uri, format.mimeType, draftRef.current.trim(), 0,
+            replyTo?.id, reportUploadProgress,
+            { fileName: asset.name, clientMessageId: newClientMessageId() },
+          );
+          setMessages(current => [...current, message]);
+          void refreshRooms().catch(() => undefined);
+        } finally { setUploadProgress(null); }
+        setDraft('');
+        setReplyTo(null);
+        return;
       }
       await enqueueMessage({
-        clientId: newClientMessageId(), roomId: activeRoom.id, kind: 'document',
+        clientId: newClientMessageId(), roomId: activeRoom.id,
+        kind: format.kind === 'image' ? 'image' : format.kind === 'audio' ? 'voice' : 'document',
         text: draftRef.current.trim(), replyTo: replyTo?.id,
-        mimeType: asset.mimeType || 'application/octet-stream',
+        mimeType: format.mimeType,
         fileUri: asset.uri, fileName: asset.name, size: size || undefined,
+        original: format.kind === 'image' ? true : undefined,
+        audioFile: format.kind === 'audio' ? true : undefined,
         createdAt: Date.now(), attempts: 0,
       });
       setDraft('');
@@ -2695,7 +2849,7 @@ export default function RoomChatScreen() {
       setUploadLabel('Uploading video');
       setUploadProgress(0);
       try {
-        const message = await uploadRoomVideo(activeRoom.id, result.uri, result.mimeType, result.caption, result.durationMs, replyTo?.id, reportUploadProgress);
+        const message = await uploadRoomVideo(activeRoom.id, result.uri, result.mimeType, result.caption, result.durationMs, replyTo?.id, reportUploadProgress, { fileName: `video.${classifyRoomMediaFile(result.mimeType, result.uri)?.extension || 'mp4'}`, clientMessageId: newClientMessageId() });
         setMessages(current => [...current, message]);
         setDraft(''); setReplyTo(null);
         void refreshRooms().catch(() => undefined);
@@ -2724,15 +2878,29 @@ export default function RoomChatScreen() {
     if (!activeRoom) return;
     void hapticButtonPress();
     setFullImageFailed(false);
+    setFullImageUsingPreview(roomImageUsesSafePreview(message));
     const sortedAlbum = album ? [...album].sort((a, b) => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt) : undefined;
-    setFullImage({ message, uri: message.localUri ?? roomMediaCachedUriSync(activeRoom.id, message), album: sortedAlbum });
-    if (message.localUri) return;
+    const localNeedsPreview = Boolean(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType));
+    const instantUri = localNeedsPreview ? null : message.localUri ?? roomMediaCachedUriSync(activeRoom.id, message) ?? roomMediaThumbCachedUriSync(activeRoom.id, message);
+    setFullImage({ message, uri: instantUri, album: sortedAlbum });
+    if (message.localUri && !localNeedsPreview) { setFullImageLoadingOriginal(false); return; }
+    if (message.queued) { setFullImageLoadingOriginal(false); return; }
+    setFullImageLoadingOriginal(true);
     roomImageFileUri(activeRoom.id, message)
-      .then(uri => setFullImage(current => current?.message.id === message.id ? { ...current, message, uri } : current))
-      .catch(() => {
-        setFullImage(current => current?.message.id === message.id ? null : current);
-        setError('Original photo could not load. Check your internet connection.');
-      });
+      .then(uri => {
+        setFullImage(current => current?.message.id === message.id ? { ...current, message, uri } : current);
+        setFullImageLoadingOriginal(false);
+      })
+      .catch(() => roomImagePreviewFileUri(activeRoom.id, message)
+        .then(uri => {
+          setFullImage(current => current?.message.id === message.id ? { ...current, message, uri } : current);
+          setFullImageUsingPreview(true);
+          setFullImageLoadingOriginal(false);
+        })
+        .catch(() => {
+          setFullImageLoadingOriginal(false);
+          setFullImageFailed(true);
+        }));
   };
 
   const navigateFullImage = (direction: 1 | -1) => {
@@ -2755,7 +2923,7 @@ export default function RoomChatScreen() {
     if (!activeRoom) return;
     setActionFor(null);
     void act(async () => {
-      const mimeType = message.mimeType || 'image/jpeg';
+      const mimeType = message.originalMimeType || message.mimeType || 'image/jpeg';
       if (action === 'copy') {
         const base64 = await roomImageBase64(activeRoom.id, message.id, message);
         const copied = await copyRoomImage(base64).catch(() => false);
@@ -2768,15 +2936,15 @@ export default function RoomChatScreen() {
         showToast('Photo copied 🐣');
         return;
       }
-      const fileUri = await roomImageFileUri(activeRoom.id, message);
+      const fileUri = message.localUri || await downloadRoomOriginal(activeRoom.id, message);
       if (action === 'share') {
         await shareRoomImage(fileUri, mimeType);
         return;
       }
       const result = await saveRoomImageToGallery(fileUri, mimeType);
       showToast(result === 'saved'
-        ? 'Photo saved to your gallery 🐣'
-        : 'You need the latest app update to save. Save it from the share sheet 🐣');
+        ? 'Saved original'
+        : 'You need the latest app update to save. Save it from the share sheet.');
     });
   };
 
@@ -3672,13 +3840,13 @@ export default function RoomChatScreen() {
           <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
             <Text style={[styles.sheetTitle, { color: colors.text }]}>Send something</Text>
             <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 19 }}>Write a caption in the message box first if you want one with your photo or video.</Text>
-            <Pressable accessibilityLabel="Document" onPress={() => void sendDocument()} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
+            <Pressable accessibilityLabel="Document audio or file" onPress={() => void sendDocument()} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
               <View style={{ width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.blue }}>
                 <FileText size={22} color="#FFFFFF" />
               </View>
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '800' }}>Document</Text>
-                <Text numberOfLines={2} style={{ color: colors.muted, fontSize: 12.5, lineHeight: 17 }}>PDF and files up to 25 MB</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '800' }}>Document, audio or file</Text>
+                <Text numberOfLines={2} style={{ color: colors.muted, fontSize: 12.5, lineHeight: 17 }}>Photos, videos, audio and documents in all major formats</Text>
               </View>
             </Pressable>
             <Pressable accessibilityLabel="Photo or video from gallery" onPress={() => void sendGalleryMedia()} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
@@ -3708,7 +3876,7 @@ export default function RoomChatScreen() {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={[styles.sheetTitle, { color: colors.text }]}>Send album</Text>
-                <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 2 }}>{albumDraft.photos.length} / {ROOM_ALBUM_MAX_PHOTOS} selected · Max 30 · Original quality</Text>
+                <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 2 }}>{albumDraft.photos.length} / {ROOM_ALBUM_MAX_PHOTOS} selected · Max 30 · {fullImageUsingPreview ? 'Safe preview · Original preserved' : 'Original quality'}</Text>
               </View>
               <Pressable accessibilityLabel="Close album" onPress={() => setAlbumDraft(null)} style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
                 <X size={20} color={colors.text} />
@@ -3942,7 +4110,7 @@ export default function RoomChatScreen() {
               </Pressable>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={{ color: '#FFFFFF', fontSize: 20, lineHeight: 25, fontWeight: '900', includeFontPadding: true }}>{fullImage.album?.length ? `Photo ${(fullImage.album.findIndex(item => item.id === fullImage.message.id) + 1)} of ${fullImage.album.length}` : 'Photo'}</Text>
-                <Text style={{ color: '#A8A8A8', fontSize: 13, lineHeight: 17, fontWeight: '600', includeFontPadding: true }}>Original quality</Text>
+                <Text style={{ color: '#A8A8A8', fontSize: 13, lineHeight: 17, fontWeight: '600', includeFontPadding: true }}>{fullImageUsingPreview ? 'Safe preview · Original preserved' : 'Original quality'}</Text>
               </View>
             </View>
           )}
@@ -3963,18 +4131,41 @@ export default function RoomChatScreen() {
             style={{ flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center' }}
           >
             {fullImage?.uri && !fullImageFailed
-              ? <Image source={{ uri: fullImage.uri }} style={{ width: '100%', height: '100%' }} resizeMode="contain" onError={() => setFullImageFailed(true)} />
+              ? <Image source={{ uri: fullImage.uri }} style={{ width: '100%', height: '100%' }} resizeMode="contain" onError={() => {
+                  if (!activeRoom || fullImageUsingPreview || fullImage.message.queued) { setFullImageFailed(true); return; }
+                  setFullImageLoadingOriginal(true);
+                  void roomImagePreviewFileUri(activeRoom.id, fullImage.message)
+                    .then(uri => {
+                      setFullImage(current => current?.message.id === fullImage.message.id ? { ...current, uri } : current);
+                      setFullImageUsingPreview(true);
+                      setFullImageFailed(false);
+                    })
+                    .catch(() => setFullImageFailed(true))
+                    .finally(() => setFullImageLoadingOriginal(false));
+                }} />
               : (
                 <View style={{ alignItems: 'center', gap: 10 }}>
                   {!fullImageFailed && <ActivityIndicator color="#fff" />}
-                  <Text style={{ color: '#fff', fontWeight: '700', textAlign: 'center', paddingHorizontal: 24 }}>{fullImageFailed ? 'This original format cannot be previewed on this phone. Use Save to Gallery below to get the original file.' : 'Loading original HD photo'}</Text>
+                  <Text style={{ color: '#fff', fontWeight: '700', textAlign: 'center', paddingHorizontal: 24 }}>{fullImageFailed ? 'This photo preview could not load. Use Save original to Gallery below to get the original file.' : 'Loading photo preview'}</Text>
                 </View>
               )}
           </Pressable>
           {!!fullImage && (
             <View style={{ alignSelf: 'stretch', gap: 10, paddingTop: 12 }}>
-              <View style={{ alignSelf: 'flex-start', backgroundColor: '#2A2A2A', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
-                <Text style={{ color: '#FFFFFF', fontSize: 12, lineHeight: 16, fontWeight: '800', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{roomImageFullLabel(fullImage.message)}</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                <View style={{ backgroundColor: '#2A2A2A', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
+                  <Text style={{ color: '#FFFFFF', fontSize: 12, lineHeight: 16, fontWeight: '800', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{roomImageFullLabel(fullImage.message)}</Text>
+                </View>
+                {!!fullImage.message.formatLabel && (
+                  <View style={{ backgroundColor: '#2A2A2A', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
+                    <Text style={{ color: '#FFFFFF', fontSize: 12, lineHeight: 16, fontWeight: '800', includeFontPadding: true }}>{fullImage.message.formatLabel}</Text>
+                  </View>
+                )}
+                {fullImageLoadingOriginal && !fullImageUsingPreview && (
+                  <View style={{ backgroundColor: '#2A2A2A', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
+                    <Text style={{ color: '#FFFFFF', fontSize: 12, lineHeight: 16, fontWeight: '800', includeFontPadding: true }}>Preview · loading original</Text>
+                  </View>
+                )}
               </View>
               <Pressable accessibilityLabel="Save to Gallery" onPress={() => runImageAction(fullImage.message, 'save')} style={{ minHeight: 54, borderRadius: 999, backgroundColor: '#43D68A', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 }}>
                 <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '900', includeFontPadding: true }}>Save original to Gallery</Text>

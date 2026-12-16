@@ -9,6 +9,12 @@ import { execFile } from 'node:child_process';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import { weeklyReportPdf } from './report.mjs';
+import {
+  ROOM_MEDIA_FORMATS, classifyRoomMediaFile, cleanRoomMediaMimeType,
+  detectRoomMediaFormat, isExecutableSignature, readRoomMediaHead,
+  roomDocumentPreview, roomMediaExtensionForMime, roomMediaFormatForMime,
+  roomMediaSignatureOk, roomMediaTypesForKind, validateRoomDocumentFile,
+} from './room-media-formats.mjs';
 import { GEMINI_LIVE_FALLBACK_MODEL, GEMINI_LIVE_MODEL, GeminiLiveSocket, buildGeminiLiveSetup, cleanVoiceText, resamplePcm16 } from './coach-voice.mjs';
 import { pushConfigured, sendPushMessages } from './push.mjs';
 import { FCM_UPLOAD_MAX_BYTES, consumeFcmUploadAttempt, fcmUploadTokenValid, installFcmServiceAccount } from './fcm-upload.mjs';
@@ -93,6 +99,8 @@ const CHAT_MEDIA_DIR = process.env.CHAT_MEDIA_DIR || './data/chat-media';
 const ROOM_IMAGE_MAX_BYTES = Number(process.env.ROOM_IMAGE_MAX_BYTES || 25 * 1024 * 1024);
 const ROOM_ASSET_IMAGE_MAX_BYTES = Number(process.env.ROOM_ASSET_IMAGE_MAX_BYTES || 5 * 1024 * 1024);
 const ROOM_VOICE_MAX_BYTES = 8 * 1024 * 1024;
+const ROOM_AUDIO_MAX_BYTES = Number(process.env.ROOM_AUDIO_MAX_BYTES || 50 * 1024 * 1024);
+const ROOM_AUDIO_MAX_DURATION_MS = Number(process.env.ROOM_AUDIO_MAX_DURATION_MS || 30 * 60 * 1000);
 const ROOM_TEXT_MAX_CHARS = 2000;
 const ROOM_VIDEO_MAX_BYTES = Number(process.env.ROOM_VIDEO_MAX_BYTES || 20 * 1024 * 1024);
 const ROOM_VIDEO_SOURCE_MAX_BYTES = Number(process.env.ROOM_VIDEO_SOURCE_MAX_BYTES || 200 * 1024 * 1024);
@@ -181,6 +189,9 @@ for (const [column, type] of [
   ['client_message_id', 'TEXT'], ['mentions_json', 'TEXT'],
   ['link_preview_json', 'TEXT'], ['waveform_json', 'TEXT'], ['steps_json', 'TEXT'],
   ['album_id', 'TEXT'], ['album_index', 'INTEGER'], ['album_count', 'INTEGER'],
+  ['media_original_mime', 'TEXT'], ['media_original_bytes', 'INTEGER'],
+  ['media_preview_mime', 'TEXT'], ['media_preview_bytes', 'INTEGER'],
+  ['media_format', 'TEXT'],
 ]) {
   if (roomMessageColumns.length && !roomMessageColumns.includes(column)) db.exec(`ALTER TABLE room_messages ADD COLUMN ${column} ${type}`);
 }
@@ -1364,27 +1375,12 @@ fs.mkdirSync(CHAT_MEDIA_DIR, { recursive: true, mode: 0o700 });
 // are too big for headers, so the app stashes them and uploads by id.
 const lensStash = new Map();
 try { fs.chmodSync(CHAT_MEDIA_DIR, 0o700); } catch {}
-const ROOM_IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/heic': 'heic', 'image/heif': 'heif', 'image/avif': 'avif' };
+const ROOM_IMAGE_TYPES = roomMediaTypesForKind('image');
 const ROOM_ASSET_IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
-const ROOM_VIDEO_TYPES = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/x-m4v': 'mp4' };
-const ROOM_VOICE_TYPES = { 'audio/m4a': 'm4a', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/ogg': 'ogg', 'audio/webm': 'webm', 'audio/wav': 'wav', 'audio/x-wav': 'wav' };
-
-const ROOM_DOCUMENT_TYPES = {
-  'application/pdf': 'pdf', 'application/msword': 'doc',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
-  'application/vnd.ms-excel': 'xls',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
-  'application/vnd.ms-powerpoint': 'ppt',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
-  'text/plain': 'txt', 'text/csv': 'csv', 'text/markdown': 'md',
-  'application/zip': 'zip', 'application/x-zip-compressed': 'zip',
-  'application/rtf': 'rtf', 'text/rtf': 'rtf',
-  'application/vnd.oasis.opendocument.text': 'odt',
-  'application/vnd.oasis.opendocument.spreadsheet': 'ods',
-  'application/vnd.oasis.opendocument.presentation': 'odp',
-  'application/json': 'json', 'application/epub+zip': 'epub',
-};
-const ROOM_DOCUMENT_EXTENSIONS = new Set(['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'md', 'zip', 'rtf', 'odt', 'ods', 'odp', 'json', 'epub']);
+const ROOM_VIDEO_TYPES = roomMediaTypesForKind('video');
+const ROOM_VOICE_TYPES = roomMediaTypesForKind('audio');
+const ROOM_DOCUMENT_TYPES = roomMediaTypesForKind('document');
+const ROOM_DOCUMENT_EXTENSIONS = new Set(Object.values(ROOM_DOCUMENT_TYPES));
 function cleanDocumentName(value) {
   const base = String(value || '').split(/[\\/]/).pop() || '';
   return base.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 120);
@@ -1725,8 +1721,62 @@ function lensTrackKeyframes(track) {
   };
 }
 function roomMediaPath(messageId, mimeType) {
-  const ext = ROOM_IMAGE_TYPES[mimeType] || ROOM_VIDEO_TYPES[mimeType] || ROOM_VOICE_TYPES[mimeType] || ROOM_DOCUMENT_TYPES[mimeType] || 'bin';
-  return path.join(CHAT_MEDIA_DIR, `${messageId}.${ext}`);
+  return path.join(CHAT_MEDIA_DIR, `${messageId}.${roomMediaExtensionForMime(mimeType)}`);
+}
+function roomOriginalMediaPath(row) {
+  if (row.media_original_mime) {
+    return path.join(CHAT_MEDIA_DIR, `${row.id}.original.${roomMediaExtensionForMime(row.media_original_mime)}`);
+  }
+  return roomMediaPath(row.id, row.mime_type);
+}
+function roomPreviewMediaPath(row) {
+  if (row.media_preview_mime) {
+    return path.join(CHAT_MEDIA_DIR, `${row.id}.preview.${roomMediaExtensionForMime(row.media_preview_mime)}`);
+  }
+  return roomMediaPath(row.id, row.mime_type);
+}
+function roomDefaultMediaPath(row) {
+  if (row.kind === 'video' || row.kind === 'voice') return roomPreviewMediaPath(row);
+  return roomOriginalMediaPath(row);
+}
+function roomDefaultMediaMime(row) {
+  if (row.kind === 'video' || row.kind === 'voice') return row.media_preview_mime || row.mime_type;
+  return row.media_original_mime || row.mime_type;
+}
+function deleteRoomMediaFiles(row) {
+  const paths = new Set([
+    roomMediaPath(row.id, row.mime_type),
+    roomOriginalMediaPath(row),
+    roomPreviewMediaPath(row),
+    path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`),
+    path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`),
+  ]);
+  for (const filePath of paths) { try { fs.unlinkSync(filePath); } catch {} }
+}
+function copyRoomMediaFiles(source, copy) {
+  const pairs = [
+    [roomOriginalMediaPath(source), roomOriginalMediaPath(copy)],
+    [roomPreviewMediaPath(source), roomPreviewMediaPath(copy)],
+    [path.join(CHAT_MEDIA_DIR, `${source.id}.thumb-q80.jpg`), path.join(CHAT_MEDIA_DIR, `${copy.id}.thumb-q80.jpg`)],
+  ];
+  let copiedOriginal = false;
+  for (const [from, to] of pairs) {
+    if (from === to) continue;
+    try {
+      fs.copyFileSync(from, to);
+      fs.chmodSync(to, 0o600);
+      if (from === pairs[0][0]) copiedOriginal = true;
+    } catch {
+      if (from === pairs[0][0]) {
+        try {
+          fs.copyFileSync(roomMediaPath(source.id, source.mime_type), to);
+          fs.chmodSync(to, 0o600);
+          copiedOriginal = true;
+        } catch {}
+      }
+    }
+  }
+  return copiedOriginal;
 }
 function cleanRoomName(value) {
   return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 60) : '';
@@ -1800,6 +1850,11 @@ function serializeRoomMessage(row, members) {
     senderAvatar: profilePhotoRef(row.user_id), kind: row.deleted ? 'deleted' : row.kind,
     text: row.deleted ? '' : row.text, replyTo: reply,
     mimeType: row.mime_type || undefined, bytes: row.bytes, durationMs: row.duration_ms,
+    originalMimeType: row.media_original_mime || row.mime_type || undefined,
+    originalBytes: row.media_original_bytes || row.bytes,
+    previewMimeType: row.media_preview_mime || row.mime_type || undefined,
+    previewBytes: row.media_preview_bytes || row.bytes,
+    formatLabel: row.media_format || roomMediaFormatForMime(row.media_original_mime || row.mime_type)?.label || undefined,
     createdAt: row.created_at, editedAt: row.edited_at || undefined, deleted: row.deleted === 1,
     reactions: messageReactions(row.id), delivered, read, mediaStatus: row.media_status || 'ready',
     fileName: row.media_name || undefined,
@@ -2370,22 +2425,73 @@ function runFfmpeg(args, timeoutMs = 15 * 60 * 1000) {
     execFile('ffmpeg', args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, error => error ? reject(error) : resolve());
   });
 }
-function probeDurationMs(filePath) {
+function runFfmpegBuffer(args, timeoutMs = 120000, maxBuffer = 64 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    execFile('ffmpeg', args, { timeout: timeoutMs, maxBuffer, encoding: 'buffer' }, (error, stdout) => {
+      if (error) reject(error);
+      else resolve(stdout);
+    });
+  });
+}
+function parseFrameRate(value) {
+  const [top, bottom] = String(value || '').split('/').map(Number);
+  if (Number.isFinite(top) && Number.isFinite(bottom) && bottom > 0) return top / bottom;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+function probeRoomMedia(filePath) {
   return new Promise(resolve => {
-    execFile('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', filePath], { timeout: 30000 }, (error, stdout) => {
-      const seconds = Number.parseFloat(String(stdout || '').trim());
-      resolve(Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : 0);
+    execFile('ffprobe', [
+      '-v', 'error', '-show_entries',
+      'stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,r_frame_rate,duration:stream_tags=rotate:format=duration,format_name,size',
+      '-of', 'json', filePath,
+    ], { timeout: 60000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+      if (error) return resolve(null);
+      try {
+        const parsed = JSON.parse(String(stdout || '{}'));
+        const streams = Array.isArray(parsed.streams) ? parsed.streams : [];
+        const video = streams.find(stream => stream.codec_type === 'video') || null;
+        const audio = streams.find(stream => stream.codec_type === 'audio') || null;
+        const seconds = Number.parseFloat(parsed.format?.duration || video?.duration || audio?.duration || '');
+        const rotation = Math.abs(Number(video?.tags?.rotate || 0)) % 180;
+        const rawWidth = Number(video?.width || 0);
+        const rawHeight = Number(video?.height || 0);
+        resolve({
+          streams,
+          video,
+          audio,
+          durationMs: Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : 0,
+          width: rotation === 90 ? rawHeight : rawWidth,
+          height: rotation === 90 ? rawWidth : rawHeight,
+          fps: parseFrameRate(video?.avg_frame_rate || video?.r_frame_rate),
+          formatName: String(parsed.format?.format_name || ''),
+        });
+      } catch {
+        resolve(null);
+      }
+    });
+  });
+}
+async function probeDurationMs(filePath) {
+  return (await probeRoomMedia(filePath))?.durationMs || 0;
+}
+async function scanRoomMediaFile(filePath) {
+  if (process.env.ROOM_MEDIA_CLAMSCAN !== '1' || !fs.existsSync('/usr/bin/clamscan')) return true;
+  return new Promise(resolve => {
+    execFile('/usr/bin/clamscan', ['--no-summary', '--stdout', filePath], { timeout: 180000, maxBuffer: 1024 * 1024 }, error => {
+      resolve(!error || error.code !== 1);
     });
   });
 }
 async function makeVideoThumbnail(messageId, sourcePath) {
   const thumbPath = path.join(CHAT_MEDIA_DIR, `${messageId}.thumb-q80.jpg`);
+  const filter = "scale=w='min(720,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
   try {
-    await runFfmpeg(['-y', '-ss', '1', '-i', sourcePath, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '7', thumbPath], 60000);
+    await runFfmpeg(['-y', '-ss', '1', '-i', sourcePath, '-frames:v', '1', '-vf', filter, '-q:v', '7', thumbPath], 60000);
   } catch {
-    try { await runFfmpeg(['-y', '-i', sourcePath, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '7', thumbPath], 60000); } catch { /* thumbnail optional */ }
+    try { await runFfmpeg(['-y', '-i', sourcePath, '-frames:v', '1', '-vf', filter, '-q:v', '7', thumbPath], 60000); } catch { /* thumbnail optional */ }
   }
-  return thumbPath;
+  return fs.existsSync(thumbPath) ? thumbPath : null;
 }
 // A separate quality 80 thumbnail serves the chat bubble preview only.
 // The original photo file is never resized or recompressed.
@@ -2398,7 +2504,11 @@ async function makeRoomImageThumbnail(messageId, sourcePath) {
   const job = (async () => {
     const tempPath = `${thumbPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}.jpg`;
     try {
-      await runFfmpeg(['-y', '-i', sourcePath, '-frames:v', '1', '-vf', 'scale=w=min(720\\,iw):h=-2', '-q:v', '7', tempPath], 60000);
+      await runFfmpeg([
+        '-y', '-i', sourcePath, '-frames:v', '1',
+        '-vf', "scale=w='min(720,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease",
+        '-q:v', '7', tempPath,
+      ], 60000);
       if (!fs.statSync(tempPath).size) throw new Error('empty thumbnail');
       fs.renameSync(tempPath, thumbPath);
       return thumbPath;
@@ -2412,52 +2522,62 @@ async function makeRoomImageThumbnail(messageId, sourcePath) {
   roomThumbJobs.set(messageId, job);
   return job;
 }
-// Quality first compression. Target just under 20 MB, keep resolution up
-// to 1080p, H.264 CRF 21 with a duration based bitrate cap, AAC 128k.
-// Downscale to 720p only when the bitrate needed for 20 MB is too low
-// for 1080p to look good.
-// Bake a filter into a stored photo in place. Any ffmpeg trouble keeps the
-// original file so the message itself never breaks.
-async function bakeRoomPhotoFilter(filePath, mimeType, filterId, intensity, lensOverlayPath = null) {
+async function makeRoomImagePreview(messageId, sourcePath, mimeType, filterId = 'original', intensity = 1, lensOverlayPath = null) {
+  const keepAlpha = ['image/png', 'image/gif', 'image/webp', 'image/svg+xml'].includes(mimeType);
+  const previewMime = keepAlpha ? 'image/png' : 'image/jpeg';
+  const ext = keepAlpha ? 'png' : 'jpg';
+  const outputPath = path.join(CHAT_MEDIA_DIR, `${messageId}.preview.${ext}`);
+  const tempPath = `${outputPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
+  const scale = "scale=w='min(2560,iw)':h='min(2560,ih)':force_original_aspect_ratio=decrease";
   const chain = roomFilterChain(filterId, intensity);
-  if (!chain && !lensOverlayPath) return null;
-  const ext = ROOM_IMAGE_TYPES[mimeType] || 'bin';
-  const tempPath = `${filePath}.filter-${process.pid}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
-  const quality = mimeType === 'image/jpeg' || mimeType === 'image/heic' || mimeType === 'image/heif' ? ['-q:v', '2']
-    : mimeType === 'image/webp' ? ['-c:v', 'libwebp', '-quality', '92']
-    : mimeType === 'image/png' ? ['-compression_level', '6']
-    : [];
+  const filter = chain ? `${scale},${chain}` : scale;
   try {
     if (lensOverlayPath) {
-      const base = chain ? `[0:v]${chain}[base]` : '[0:v]null[base]';
+      const base = chain ? `[0:v]${scale},${chain}[base]` : `[0:v]${scale}[base]`;
       const graph = `${base};[1:v][base]scale2ref=w=iw:h=ih[ov][bg];[bg][ov]overlay=0:0:format=auto`;
-      await runFfmpeg(['-y', '-i', filePath, '-i', lensOverlayPath,
-        '-filter_complex', graph, '-frames:v', '1', ...quality, tempPath], 60000);
+      await runFfmpeg([
+        '-y', '-i', sourcePath, '-i', lensOverlayPath, '-filter_complex', graph,
+        '-frames:v', '1', '-map_metadata', '-1',
+        ...(keepAlpha ? ['-compression_level', '6'] : ['-q:v', '3']),
+        tempPath,
+      ], 120000);
     } else {
-      await runFfmpeg(['-y', '-i', filePath, '-vf', chain, '-frames:v', '1', ...quality, tempPath], 60000);
+      await runFfmpeg([
+        '-y', '-i', sourcePath, '-frames:v', '1', '-vf', filter, '-map_metadata', '-1',
+        ...(keepAlpha ? ['-compression_level', '6'] : ['-q:v', '3']),
+        tempPath,
+      ], 120000);
     }
     const bytes = fs.statSync(tempPath).size;
-    if (!bytes) throw new Error('empty filtered photo');
-    fs.renameSync(tempPath, filePath);
-    return bytes;
+    if (!bytes) throw new Error('empty preview');
+    fs.renameSync(tempPath, outputPath);
+    return { outputPath, mimeType: previewMime, bytes };
   } catch {
     try { fs.unlinkSync(tempPath); } catch {}
     return null;
   }
 }
-async function compressRoomVideo(messageId, sourcePath, durationMs, filterChain = null, lens = null) {
+async function bakeRoomPhotoFilter(filePath, mimeType, filterId, intensity, lensOverlayPath = null) {
+  const messageId = path.basename(filePath).split('.')[0];
+  const preview = await makeRoomImagePreview(messageId, filePath, mimeType, filterId, intensity, lensOverlayPath);
+  return preview?.bytes || null;
+}
+async function compressRoomVideo(messageId, sourcePath, durationMs, filterChain = null, lens = null, probe = null) {
   const targetBytes = Math.floor(ROOM_VIDEO_MAX_BYTES * 0.97);
   const seconds = Math.max(1, durationMs / 1000);
   const totalKbps = Math.floor(targetBytes * 8 / seconds / 1000);
-  const audioKbps = 128;
+  const copyAudio = probe?.audio?.codec_name === 'aac';
+  const audioKbps = probe?.audio ? 128 : 0;
   const videoKbps = Math.max(300, totalKbps - audioKbps);
   const scale = videoKbps < 1500
     ? "scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
     : "scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
-  const outputPath = path.join(CHAT_MEDIA_DIR, `${messageId}.mp4`);
-  const tempPath = `${outputPath}.tmp-${process.pid}.mp4`;
-  const bgChain = filterChain ? `${scale},${filterChain}` : scale;
-  let inputArgs = ['-y', '-i', sourcePath];
+  const fps = Math.min(60, Math.max(1, Math.round(probe?.fps || 30)));
+  const fpsFilter = (probe?.fps || 0) > 60 ? `fps=60` : null;
+  const outputPath = path.join(CHAT_MEDIA_DIR, `${messageId}.preview.mp4`);
+  const tempPath = `${outputPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}.mp4`;
+  const bgChain = [scale, fpsFilter, filterChain].filter(Boolean).join(',');
+  let inputArgs = ['-y', '-threads', '2', '-i', sourcePath];
   let filterArgs = ['-vf', bgChain];
   if (lens?.overlayPath) {
     const keys = lens.track ? lensTrackKeyframes(lens.track) : null;
@@ -2467,56 +2587,149 @@ async function compressRoomVideo(messageId, sourcePath, durationMs, filterChain 
         + `[bg2][ov]overlay=x='((${keys.cx})-${keys.cx0})*main_w-(overlay_w-main_w)/2'`
         + `:y='((${keys.cy})-${keys.cy0})*main_h-(overlay_h-main_h)/2':format=auto`
       : `[0:v]${bgChain}[bg];[1:v][bg]scale2ref=w=iw:h=ih[ov][bg2];[bg2][ov]overlay=0:0:format=auto`;
-    inputArgs = ['-y', '-i', sourcePath, '-loop', '1', '-i', lens.overlayPath];
+    inputArgs = ['-y', '-threads', '2', '-i', sourcePath, '-loop', '1', '-i', lens.overlayPath];
     filterArgs = ['-filter_complex', graph, '-shortest'];
   }
   await runFfmpeg([
     ...inputArgs,
     ...filterArgs,
-    '-c:v', 'libx264', '-preset', 'medium', '-crf', '21',
+    '-map', '0:v:0', ...(probe?.audio ? ['-map', '0:a:0?'] : ['-an']),
+    '-c:v', 'libx264', '-preset', 'faster', '-crf', '20',
     '-maxrate', `${videoKbps}k`, '-bufsize', `${videoKbps * 2}k`,
-    '-pix_fmt', 'yuv420p',
-    '-c:a', 'aac', '-b:a', `${audioKbps}k`,
-    '-movflags', '+faststart', tempPath,
+    '-g', String(fps * 2), '-keyint_min', String(fps * 2), '-sc_threshold', '0',
+    '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-level', '4.1',
+    ...(probe?.audio
+      ? copyAudio ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', `${audioKbps}k`, '-ac', '2']
+      : []),
+    '-map_metadata', '-1', '-movflags', '+faststart', tempPath,
   ]);
   fs.renameSync(tempPath, outputPath);
   return { outputPath, bytes: fs.statSync(outputPath).size, videoKbps, scaledTo720: videoKbps < 1500 };
 }
+async function copyRoomVideoPreview(messageId, sourcePath, probe) {
+  const outputPath = path.join(CHAT_MEDIA_DIR, `${messageId}.preview.mp4`);
+  const tempPath = `${outputPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}.mp4`;
+  await runFfmpeg([
+    '-y', '-i', sourcePath, '-map', '0:v:0', ...(probe?.audio ? ['-map', '0:a:0?'] : ['-an']),
+    '-c', 'copy', '-map_metadata', '-1', '-movflags', '+faststart', tempPath,
+  ], 180000);
+  fs.renameSync(tempPath, outputPath);
+  return { outputPath, bytes: fs.statSync(outputPath).size, videoKbps: 0, scaledTo720: false };
+}
 async function finishRoomVideo(row, sourcePath, filterOptions = null) {
   try {
-    const probed = await probeDurationMs(sourcePath);
-    const durationMs = probed || row.duration_ms;
-    if (durationMs > ROOM_VIDEO_MAX_DURATION_MS) throw new Error('video too long');
+    const probe = await probeRoomMedia(sourcePath);
+    if (!probe?.video) throw new Error('video stream missing');
+    const durationMs = probe.durationMs || row.duration_ms;
+    if (!durationMs || durationMs > ROOM_VIDEO_MAX_DURATION_MS) throw new Error('video too long');
     const sourceBytes = fs.statSync(sourcePath).size;
-    let finalPath = sourcePath;
-    let finalBytes = sourceBytes;
-    let finalMime = row.mime_type;
     const filterChain = filterOptions ? roomFilterChain(filterOptions.filter, filterOptions.filterIntensity) : null;
     const lens = filterOptions?.lens?.overlayPath ? filterOptions.lens : null;
-    // A chosen filter or lens always reencodes, even a small MP4 that would
-    // otherwise be kept as it is, with the same quality first settings.
-    if (sourceBytes > ROOM_VIDEO_MAX_BYTES || row.mime_type !== 'video/mp4' || filterChain || lens) {
-      try {
-        const compressed = await compressRoomVideo(row.id, sourcePath, durationMs, filterChain, lens);
-        finalPath = compressed.outputPath;
-        finalBytes = compressed.bytes;
-        finalMime = 'video/mp4';
-        if (sourcePath !== finalPath) { try { fs.unlinkSync(sourcePath); } catch {} }
-        console.log(`room video compressed id=${row.id} from=${sourceBytes} to=${finalBytes} kbps=${compressed.videoKbps} scaled720=${compressed.scaledTo720}`);
-      } catch (error) {
-        // Filter or lens trouble must not lose a video that was playable.
-        if ((!filterChain && !lens) || sourceBytes > ROOM_VIDEO_MAX_BYTES || row.mime_type !== 'video/mp4') throw error;
-        console.log(`room video filter kept original id=${row.id} reason=${error?.message || 'unknown'}`);
+    const alreadyCompatible = row.media_original_mime === 'video/mp4'
+      && probe.video.codec_name === 'h264'
+      && ['yuv420p', 'yuvj420p'].includes(String(probe.video.pix_fmt || ''))
+      && (!probe.audio || probe.audio.codec_name === 'aac')
+      && sourceBytes <= ROOM_VIDEO_MAX_BYTES
+      && (probe.fps || 0) <= 60
+      && !filterChain && !lens;
+    const thumbJob = makeVideoThumbnail(row.id, sourcePath).catch(() => null);
+    let preview;
+    try {
+      preview = alreadyCompatible
+        ? await copyRoomVideoPreview(row.id, sourcePath, probe)
+        : await compressRoomVideo(row.id, sourcePath, durationMs, filterChain, lens, probe);
+    } catch (error) {
+      if (alreadyCompatible) {
+        const outputPath = path.join(CHAT_MEDIA_DIR, `${row.id}.preview.mp4`);
+        fs.copyFileSync(sourcePath, outputPath);
+        fs.chmodSync(outputPath, 0o600);
+        preview = { outputPath, bytes: sourceBytes, videoKbps: 0, scaledTo720: false };
+      } else {
+        throw error;
       }
     }
     if (lens?.overlayPath) { try { fs.unlinkSync(lens.overlayPath); } catch {} }
-    await makeVideoThumbnail(row.id, finalPath);
-    db.prepare('UPDATE room_messages SET mime_type = ?, bytes = ?, duration_ms = ?, media_status = ? WHERE id = ?')
-      .run(finalMime, finalBytes, durationMs, 'ready', row.id);
+    await thumbJob;
+    const codecLabel = probe.video.codec_name === 'hevc' ? 'HEVC'
+      : probe.video.codec_name === 'h264' ? 'H.264'
+        : probe.video.codec_name === 'av1' ? 'AV1'
+          : probe.video.codec_name === 'vp9' ? 'VP9'
+            : String(probe.video.codec_name || '').startsWith('prores') ? 'ProRes' : '';
+    const baseLabel = roomMediaFormatForMime(row.media_original_mime)?.label || 'Video';
+    const fpsLabel = probe.fps >= 100 ? ` ${Math.round(probe.fps)} fps` : '';
+    const formatLabel = [baseLabel, codecLabel].filter(Boolean).join(' ') + fpsLabel + (filterChain || lens ? ' filtered' : '');
+    db.prepare(`UPDATE room_messages SET mime_type = 'video/mp4', bytes = ?, duration_ms = ?,
+      media_status = 'ready', media_preview_mime = 'video/mp4', media_preview_bytes = ?,
+      media_width = ?, media_height = ?, media_format = ? WHERE id = ?`)
+      .run(preview.bytes, durationMs, preview.bytes, probe.width || null, probe.height || null, formatLabel, row.id);
+    console.log(`room video ready id=${row.id} original=${sourceBytes} preview=${preview.bytes} kbps=${preview.videoKbps} scaled720=${preview.scaledTo720}`);
   } catch (error) {
     console.log(`room video failed id=${row.id} reason=${error?.message || 'unknown'}`);
     db.prepare('UPDATE room_messages SET media_status = ? WHERE id = ?').run('failed', row.id);
-    try { fs.unlinkSync(sourcePath); } catch {}
+  }
+  const updated = db.prepare('SELECT * FROM room_messages WHERE id = ?').get(row.id);
+  if (updated) broadcastToRoom(row.room_id, { type: 'message_update', roomId: row.room_id, message: serializeRoomMessage(updated, roomMembers(row.room_id)) });
+}
+async function makeRoomAudioPreview(messageId, sourcePath, probe) {
+  const outputPath = path.join(CHAT_MEDIA_DIR, `${messageId}.preview.m4a`);
+  const tempPath = `${outputPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}.m4a`;
+  const copyAudio = probe?.audio?.codec_name === 'aac';
+  await runFfmpeg([
+    '-y', '-threads', '2', '-i', sourcePath, '-map', '0:a:0', '-vn',
+    ...(copyAudio ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '160k', '-ac', '2']),
+    '-map_metadata', '-1', '-movflags', '+faststart', tempPath,
+  ], 600000);
+  fs.renameSync(tempPath, outputPath);
+  return { outputPath, bytes: fs.statSync(outputPath).size };
+}
+async function roomAudioWaveform(sourcePath, durationMs) {
+  try {
+    const pcm = await runFfmpegBuffer([
+      '-v', 'error', '-i', sourcePath, '-map', '0:a:0', '-ac', '1', '-ar', '8000',
+      '-f', 's16le', '-',
+    ], 180000, 64 * 1024 * 1024);
+    const samples = Math.floor(pcm.length / 2);
+    if (!samples) return null;
+    const bars = 48;
+    const perBar = Math.max(1, Math.floor(samples / bars));
+    const values = [];
+    for (let bar = 0; bar < bars; bar += 1) {
+      const start = bar * perBar;
+      const end = bar === bars - 1 ? samples : Math.min(samples, start + perBar);
+      let sum = 0;
+      let peak = 0;
+      for (let index = start; index < end; index += 1) {
+        const value = Math.abs(pcm.readInt16LE(index * 2)) / 32768;
+        sum += value * value;
+        if (value > peak) peak = value;
+      }
+      const rms = Math.sqrt(sum / Math.max(1, end - start));
+      values.push(Math.min(1, Math.max(0.04, rms * 2.4 + peak * 0.35)));
+    }
+    const loudest = Math.max(...values, 0.01);
+    return values.map(value => Math.round(Math.min(1, Math.max(0.04, value / loudest)) * 1000) / 1000);
+  } catch {
+    return null;
+  }
+}
+async function finishRoomAudio(row, sourcePath, suppliedWaveform = null) {
+  try {
+    const probe = await probeRoomMedia(sourcePath);
+    if (!probe?.audio) throw new Error('audio stream missing');
+    const durationMs = probe.durationMs || row.duration_ms;
+    if (!durationMs || durationMs > ROOM_AUDIO_MAX_DURATION_MS) throw new Error('audio too long');
+    const [preview, waveform] = await Promise.all([
+      makeRoomAudioPreview(row.id, sourcePath, probe),
+      suppliedWaveform?.length ? Promise.resolve(suppliedWaveform) : roomAudioWaveform(sourcePath, durationMs),
+    ]);
+    const formatLabel = roomMediaFormatForMime(row.media_original_mime)?.label || 'Audio';
+    db.prepare(`UPDATE room_messages SET mime_type = 'audio/mp4', bytes = ?, duration_ms = ?,
+      media_status = 'ready', media_preview_mime = 'audio/mp4', media_preview_bytes = ?,
+      waveform_json = ?, media_format = ? WHERE id = ?`)
+      .run(preview.bytes, durationMs, preview.bytes, waveform ? JSON.stringify(waveform) : row.waveform_json || null, formatLabel, row.id);
+  } catch (error) {
+    console.log(`room audio failed id=${row.id} reason=${error?.message || 'unknown'}`);
+    db.prepare('UPDATE room_messages SET media_status = ? WHERE id = ?').run('failed', row.id);
   }
   const updated = db.prepare('SELECT * FROM room_messages WHERE id = ?').get(row.id);
   if (updated) broadcastToRoom(row.room_id, { type: 'message_update', roomId: row.room_id, message: serializeRoomMessage(updated, roomMembers(row.room_id)) });
@@ -3017,17 +3230,7 @@ async function sendRoomPush(room, message) {
   ]);
 }
 function roomImageMagicOk(buffer, mimeType) {
-  if (mimeType === 'image/jpeg') return buffer.length > 4 && buffer[0] === 0xff && buffer[1] === 0xd8;
-  if (mimeType === 'image/png') return buffer.length > 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-  if (mimeType === 'image/webp') return buffer.length > 12 && buffer.subarray(0, 4).toString() === 'RIFF' && buffer.subarray(8, 12).toString() === 'WEBP';
-  if (mimeType === 'image/gif') return buffer.length > 6 && ['GIF87a', 'GIF89a'].includes(buffer.subarray(0, 6).toString());
-  if (mimeType === 'image/heic' || mimeType === 'image/heif' || mimeType === 'image/avif') {
-    if (buffer.length <= 12 || buffer.subarray(4, 8).toString() !== 'ftyp') return false;
-    const brand = buffer.subarray(8, 12).toString();
-    if (mimeType === 'image/avif') return ['avif', 'avis'].includes(brand);
-    return ['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs', 'mif1', 'mif2', 'msf1'].includes(brand);
-  }
-  return false;
+  return roomMediaSignatureOk(buffer, cleanRoomMediaMimeType(mimeType));
 }
 function decodeRoomMedia(base64, maxBytes) {
   if (typeof base64 !== 'string' || base64.length < 100 || base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return null;
@@ -3051,7 +3254,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/secure/cohere-key') return handleCohereInstall(req, res, url);
     if (url.pathname === '/secure/fcm-key') return handleFcmInstall(req, res, url);
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: SCANNER_CLOUDFLARE_MODEL, scannerVisionFallbackConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), scannerMultiImage: true, scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), roomsConfigured: true, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR) });
+      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: SCANNER_CLOUDFLARE_MODEL, scannerVisionFallbackConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), scannerMultiImage: true, scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR) });
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/updates/assets/')) return serveUpdateAsset(req, res, url);
@@ -3278,8 +3481,11 @@ const server = http.createServer(async (req, res) => {
         const member = room ? roomMember(roomId, user.id) : null;
         if (!room || !member) return json(res, 404, { error: 'Room not found.' });
         if (!rateLimit(`room-image:${user.id}`, 300, 3600000)) return json(res, 429, { error: 'Too many photos. Please wait a moment.' });
-        const mimeType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-        if (!ROOM_IMAGE_TYPES[mimeType]) return json(res, 400, { error: 'The photo must be JPEG, PNG, WebP, GIF, HEIC or AVIF.' });
+        let mimeType = cleanRoomMediaMimeType(req.headers['content-type'] || '');
+        const imageFileName = cleanDocumentName(url.searchParams.get('name') || '');
+        const declaredImage = classifyRoomMediaFile(mimeType, imageFileName);
+        if (declaredImage && declaredImage.kind !== 'image') return json(res, 400, { error: 'That file is not a supported photo.' });
+        if (!declaredImage && mimeType && mimeType !== 'application/octet-stream') return json(res, 400, { error: 'That photo format is not supported.' });
         const declared = Number(req.headers['content-length'] || 0);
         if (declared > ROOM_IMAGE_MAX_BYTES) return json(res, 413, { error: 'That photo is over 25 MB. Send a smaller photo.' });
         const caption = String(url.searchParams.get('caption') || '').replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS);
@@ -3308,12 +3514,11 @@ const server = http.createServer(async (req, res) => {
           kind: 'image', text: caption, reply_to: replyTo, mime_type: mimeType,
           bytes: 0, duration_ms: 0, created_at: now(), edited_at: null, deleted: 0,
           media_status: 'ready', media_width: mediaWidth, media_height: mediaHeight,
-          media_original: mediaOriginal, client_message_id: clientMessageId,
+          media_original: mediaOriginal, media_name: imageFileName || null, client_message_id: clientMessageId,
           album_id: albumId, album_index: albumIndex, album_count: albumCount,
           mentions_json: JSON.stringify(roomMentions(caption, roomMembers(roomId), user.id)),
         };
-        const finalPath = roomMediaPath(row.id, mimeType);
-        const tempPath = `${finalPath}.upload-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+        const tempPath = path.join(CHAT_MEDIA_DIR, `${row.id}.upload-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
         let received = 0;
         try {
           await new Promise((resolve, reject) => {
@@ -3332,39 +3537,49 @@ const server = http.createServer(async (req, res) => {
           if (error?.message === 'too large') return json(res, 413, { error: 'That photo is over 25 MB. Send a smaller photo.' });
           return json(res, 400, { error: 'The photo upload did not finish. Please try again.' });
         }
-        const head = Buffer.alloc(16);
-        let headBytes = 0;
-        try {
-          const handle = fs.openSync(tempPath, 'r');
-          headBytes = fs.readSync(handle, head, 0, 16, 0);
-          fs.closeSync(handle);
-        } catch {}
-        if (received < 100 || !roomImageMagicOk(head.subarray(0, headBytes), mimeType)) {
+        const detectedImage = received >= 16 ? detectRoomMediaFormat(readRoomMediaHead(tempPath), mimeType, imageFileName, 'image') : null;
+        if (!detectedImage || !await scanRoomMediaFile(tempPath)) {
           try { fs.unlinkSync(tempPath); } catch {}
-          return json(res, 400, { error: 'That photo file does not look valid. Please send it again.' });
+          return json(res, 400, { error: 'That photo file does not match a safe supported format. Please send the original photo again.' });
         }
-        // Bytes land on disk exactly as sent. Only a chosen filter bakes a new file.
+        mimeType = detectedImage.mimeType;
+        row.mime_type = mimeType;
+        row.media_original_mime = mimeType;
+        row.media_original_bytes = received;
+        row.media_format = detectedImage.label;
+        const imageProbe = await probeRoomMedia(tempPath);
+        if (imageProbe?.width && imageProbe?.height) {
+          if (imageProbe.width > 20000 || imageProbe.height > 20000 || imageProbe.width * imageProbe.height > 100000000) {
+            try { fs.unlinkSync(tempPath); } catch {}
+            return json(res, 400, { error: 'That photo is too large to preview safely.' });
+          }
+          row.media_width = row.media_width || imageProbe.width;
+          row.media_height = row.media_height || imageProbe.height;
+        }
+        const finalPath = roomOriginalMediaPath(row);
         fs.renameSync(tempPath, finalPath);
         row.bytes = received;
-        const bakedBytes = await bakeRoomPhotoFilter(finalPath, mimeType, cleanRoomFilter(url.searchParams.get('filter') || 'original'), cleanFilterIntensity(url.searchParams.get('filterIntensity')));
-        if (bakedBytes) row.bytes = bakedBytes;
-        await makeRoomImageThumbnail(row.id, finalPath);
+        const [preview] = await Promise.all([
+          makeRoomImagePreview(row.id, finalPath, mimeType, cleanRoomFilter(url.searchParams.get('filter') || 'original'), cleanFilterIntensity(url.searchParams.get('filterIntensity'))),
+          makeRoomImageThumbnail(row.id, finalPath),
+        ]);
+        if (preview) {
+          row.media_preview_mime = preview.mimeType;
+          row.media_preview_bytes = preview.bytes;
+          if (cleanRoomFilter(url.searchParams.get('filter') || 'original') !== 'original') row.media_format = `${row.media_format} filtered`;
+        }
         if (clientMessageId) {
           const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
           if (existing) {
-            try { fs.unlinkSync(finalPath); } catch {}
-            try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`)); } catch {}
-            try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
+            deleteRoomMediaFiles(row);
             return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
           }
         }
         try {
-          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_width, media_height, media_original, client_message_id, mentions_json, album_id, album_index, album_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_width, row.media_height, row.media_original, row.client_message_id, row.mentions_json, row.album_id, row.album_index, row.album_count);
+          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_width, media_height, media_original, media_name, client_message_id, mentions_json, album_id, album_index, album_count, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_width, row.media_height, row.media_original, row.media_name, row.client_message_id, row.mentions_json, row.album_id, row.album_index, row.album_count, row.media_original_mime, row.media_original_bytes, row.media_preview_mime || null, row.media_preview_bytes || null, row.media_format);
         } catch (error) {
-          try { fs.unlinkSync(finalPath); } catch {}
-          try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`)); } catch {}
-            try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
+          deleteRoomMediaFiles(row);
           throw error;
         }
         db.prepare('UPDATE room_members SET last_read_at = ?, last_delivered_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, row.created_at, roomId, user.id);
@@ -3382,14 +3597,11 @@ const server = http.createServer(async (req, res) => {
         if (!room || !member) return json(res, 404, { error: 'Room not found.' });
         if (!rateLimit(`room-document:${user.id}`, 30, 3600000)) return json(res, 429, { error: 'Too many documents. Please wait a moment.' });
         const fileName = cleanDocumentName(url.searchParams.get('name') || '');
-        const ext = documentExtension(fileName);
-        const declaredType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-        let mimeType = ROOM_DOCUMENT_TYPES[declaredType] === ext ? declaredType : null;
-        if (!mimeType && (declaredType === 'application/octet-stream' || !declaredType)) {
-          mimeType = Object.keys(ROOM_DOCUMENT_TYPES).find(type => ROOM_DOCUMENT_TYPES[type] === ext) || null;
-        }
-        if (!fileName || !ROOM_DOCUMENT_EXTENSIONS.has(ext) || !mimeType) {
-          return json(res, 400, { error: 'That file type is not allowed. Send a PDF, Word, Excel, PowerPoint, text, CSV or ZIP document.' });
+        const declaredType = cleanRoomMediaMimeType(req.headers['content-type'] || '');
+        const declaredDocument = classifyRoomMediaFile(declaredType, fileName);
+        let mimeType = declaredDocument?.kind === 'document' ? declaredDocument.mimeType : null;
+        if (!fileName || !mimeType) {
+          return json(res, 400, { error: 'That file type is not allowed. Send a PDF, Word, Excel, PowerPoint, text or ZIP document.' });
         }
         const declared = Number(req.headers['content-length'] || 0);
         if (declared > ROOM_DOCUMENT_MAX_BYTES) return json(res, 413, { error: 'That document is over 25 MB. Send a smaller document.' });
@@ -3409,8 +3621,7 @@ const server = http.createServer(async (req, res) => {
           media_status: 'ready', media_name: fileName, client_message_id: clientMessageId,
           mentions_json: JSON.stringify(roomMentions(caption, roomMembers(roomId), user.id)),
         };
-        const finalPath = roomMediaPath(row.id, mimeType);
-        const tempPath = `${finalPath}.upload-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+        const tempPath = path.join(CHAT_MEDIA_DIR, `${row.id}.upload-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
         let received = 0;
         try {
           await new Promise((resolve, reject) => {
@@ -3430,6 +3641,23 @@ const server = http.createServer(async (req, res) => {
           return json(res, 400, { error: 'The document upload did not finish. Please try again.' });
         }
         if (received < 1) { try { fs.unlinkSync(tempPath); } catch {} return json(res, 400, { error: 'That document is empty.' }); }
+        const detectedDocument = detectRoomMediaFormat(readRoomMediaHead(tempPath), declaredType, fileName, 'document');
+        if (!detectedDocument || !await scanRoomMediaFile(tempPath)) {
+          try { fs.unlinkSync(tempPath); } catch {}
+          return json(res, 400, { error: 'That document does not match its file type. Please send the original file again.' });
+        }
+        const documentCheck = validateRoomDocumentFile(tempPath, detectedDocument);
+        if (!documentCheck.ok) {
+          try { fs.unlinkSync(tempPath); } catch {}
+          return json(res, 400, { error: documentCheck.error });
+        }
+        mimeType = detectedDocument.mimeType;
+        row.mime_type = mimeType;
+        row.media_original_mime = mimeType;
+        row.media_original_bytes = received;
+        row.media_preview_mime = 'application/json';
+        row.media_preview_bytes = received;
+        row.media_format = detectedDocument.label;
         if (clientMessageId) {
           const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
           if (existing) {
@@ -3437,13 +3665,14 @@ const server = http.createServer(async (req, res) => {
             return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
           }
         }
+        const finalPath = roomOriginalMediaPath(row);
         fs.renameSync(tempPath, finalPath);
         row.bytes = received;
         try {
-          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, client_message_id, mentions_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_name, row.client_message_id, row.mentions_json);
+          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, client_message_id, mentions_json, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_name, row.client_message_id, row.mentions_json, row.media_original_mime, row.media_original_bytes, row.media_preview_mime, row.media_preview_bytes, row.media_format);
         } catch (error) {
-          try { fs.unlinkSync(finalPath); } catch {}
+          deleteRoomMediaFiles(row);
           throw error;
         }
         db.prepare('UPDATE room_members SET last_read_at = ?, last_delivered_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, row.created_at, roomId, user.id);
@@ -3459,11 +3688,15 @@ const server = http.createServer(async (req, res) => {
         const member = room ? roomMember(roomId, user.id) : null;
         if (!room || !member) return json(res, 404, { error: 'Room not found.' });
         if (!rateLimit(`room-video:${user.id}`, 20, 3600000)) return json(res, 429, { error: 'Too many videos. Please wait a moment.' });
-        const mimeType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-        if (!ROOM_VIDEO_TYPES[mimeType]) return json(res, 400, { error: 'The video must be MP4, MOV or WebM.' });
+        let mimeType = cleanRoomMediaMimeType(req.headers['content-type'] || '');
+        const videoFileName = cleanDocumentName(url.searchParams.get('name') || '');
+        const declaredVideo = classifyRoomMediaFile(mimeType, videoFileName);
+        if (declaredVideo && declaredVideo.kind !== 'video') return json(res, 400, { error: 'That file is not a supported video.' });
+        if (!declaredVideo && mimeType && mimeType !== 'application/octet-stream') return json(res, 400, { error: 'That video format is not supported.' });
         const declared = Number(req.headers['content-length'] || 0);
         if (declared > ROOM_VIDEO_SOURCE_MAX_BYTES) return json(res, 413, { error: 'That video is over 200 MB. Send a smaller video.' });
         const caption = String(url.searchParams.get('caption') || '').replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS);
+        const clientMessageId = cleanClientMessageId(url.searchParams.get('clientMessageId'));
         const durationMs = Math.min(ROOM_VIDEO_MAX_DURATION_MS, Math.max(0, Number(url.searchParams.get('durationMs') || 0)));
         const videoFilter = cleanRoomFilter(url.searchParams.get('filter') || 'original');
         const videoFilterIntensity = cleanFilterIntensity(url.searchParams.get('filterIntensity'));
@@ -3485,12 +3718,12 @@ const server = http.createServer(async (req, res) => {
         const row = {
           id: crypto.randomUUID(), room_id: roomId, user_id: user.id,
           sender_name: member.display_name, sender_avatar: member.avatar_id,
-          kind: 'video', text: caption, reply_to: replyTo, mime_type: mimeType,
+          kind: 'video', text: caption, reply_to: replyTo, mime_type: 'video/mp4',
           bytes: 0, duration_ms: durationMs, created_at: now(), edited_at: null, deleted: 0,
-          media_status: 'processing',
+          media_status: 'processing', media_name: videoFileName || null, client_message_id: clientMessageId,
+          mentions_json: JSON.stringify(roomMentions(caption, roomMembers(roomId), user.id)),
         };
-        const sourcePath = roomMediaPath(row.id, mimeType);
-        const tempPath = `${sourcePath}.upload-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+        const tempPath = path.join(CHAT_MEDIA_DIR, `${row.id}.upload-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
         let received = 0;
         try {
           await new Promise((resolve, reject) => {
@@ -3509,16 +3742,143 @@ const server = http.createServer(async (req, res) => {
           if (error?.message === 'too large') return json(res, 413, { error: 'That video is over 200 MB. Send a smaller video.' });
           return json(res, 400, { error: 'The video upload did not finish. Please try again.' });
         }
-        if (received < 1024) { try { fs.unlinkSync(tempPath); } catch {} return json(res, 400, { error: 'That video file does not look valid.' }); }
+        const detectedVideo = received >= 1024 ? detectRoomMediaFormat(readRoomMediaHead(tempPath), mimeType, videoFileName, 'video') : null;
+        if (!detectedVideo || !await scanRoomMediaFile(tempPath)) {
+          try { fs.unlinkSync(tempPath); } catch {}
+          if (videoLens?.overlayPath) { try { fs.unlinkSync(videoLens.overlayPath); } catch {} }
+          return json(res, 400, { error: 'That video file does not match a safe supported format. Please send the original video again.' });
+        }
+        const videoProbe = await probeRoomMedia(tempPath);
+        if (!videoProbe?.video || !videoProbe.durationMs) {
+          try { fs.unlinkSync(tempPath); } catch {}
+          if (videoLens?.overlayPath) { try { fs.unlinkSync(videoLens.overlayPath); } catch {} }
+          return json(res, 400, { error: 'That video file could not be read safely.' });
+        }
+        if (videoProbe.durationMs > ROOM_VIDEO_MAX_DURATION_MS) {
+          try { fs.unlinkSync(tempPath); } catch {}
+          if (videoLens?.overlayPath) { try { fs.unlinkSync(videoLens.overlayPath); } catch {} }
+          return json(res, 400, { error: 'That video is over 10 minutes. Send a shorter video.' });
+        }
+        mimeType = detectedVideo.mimeType;
+        row.duration_ms = videoProbe.durationMs;
+        row.media_width = videoProbe.width || null;
+        row.media_height = videoProbe.height || null;
+        row.media_original_mime = mimeType;
+        row.media_original_bytes = received;
+        row.media_format = detectedVideo.label;
+        if (clientMessageId) {
+          const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
+          if (existing) {
+            try { fs.unlinkSync(tempPath); } catch {}
+            if (videoLens?.overlayPath) { try { fs.unlinkSync(videoLens.overlayPath); } catch {} }
+            return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
+          }
+        }
+        const sourcePath = roomOriginalMediaPath(row);
         fs.renameSync(tempPath, sourcePath);
-        row.bytes = received;
-        db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status);
+        try {
+          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, client_message_id, mentions_json, media_original_mime, media_original_bytes, media_format) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_name, row.media_width, row.media_height, row.client_message_id, row.mentions_json, row.media_original_mime, row.media_original_bytes, row.media_format);
+        } catch (error) {
+          deleteRoomMediaFiles(row);
+          if (videoLens?.overlayPath) { try { fs.unlinkSync(videoLens.overlayPath); } catch {} }
+          throw error;
+        }
         db.prepare('UPDATE room_members SET last_read_at = ?, last_delivered_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, row.created_at, roomId, user.id);
         const message = serializeRoomMessage(row, roomMembers(roomId));
         broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
         void sendRoomPush(room, message);
         void finishRoomVideo(row, sourcePath, { filter: videoFilter, filterIntensity: videoFilterIntensity, lens: videoLens });
+        return json(res, 201, { message });
+      }
+
+      const audioUploadMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})\/messages\/audio$/i);
+      if (req.method === 'POST' && audioUploadMatch) {
+        const roomId = audioUploadMatch[1];
+        const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
+        const member = room ? roomMember(roomId, user.id) : null;
+        if (!room || !member) return json(res, 404, { error: 'Room not found.' });
+        if (!rateLimit(`room-audio:${user.id}`, 60, 3600000)) return json(res, 429, { error: 'Too many audio files. Please wait a moment.' });
+        const fileName = cleanDocumentName(url.searchParams.get('name') || '');
+        const declaredType = cleanRoomMediaMimeType(req.headers['content-type'] || '');
+        const declaredAudio = classifyRoomMediaFile(declaredType, fileName);
+        if (!fileName || declaredAudio?.kind !== 'audio') return json(res, 400, { error: 'That audio format is not supported.' });
+        const declared = Number(req.headers['content-length'] || 0);
+        if (declared > ROOM_AUDIO_MAX_BYTES) return json(res, 413, { error: 'That audio file is over 50 MB. Send a smaller file.' });
+        const caption = String(url.searchParams.get('caption') || '').replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS);
+        const clientMessageId = cleanClientMessageId(url.searchParams.get('clientMessageId'));
+        let replyTo = null;
+        const replyParam = url.searchParams.get('replyTo') || '';
+        if (/^[0-9a-f-]{36}$/i.test(replyParam)) {
+          const target = db.prepare('SELECT id FROM room_messages WHERE id = ? AND room_id = ?').get(replyParam, roomId);
+          if (target) replyTo = target.id;
+        }
+        const row = {
+          id: crypto.randomUUID(), room_id: roomId, user_id: user.id,
+          sender_name: member.display_name, sender_avatar: member.avatar_id,
+          kind: 'voice', text: caption, reply_to: replyTo, mime_type: 'audio/mp4',
+          bytes: 0, duration_ms: 0, created_at: now(), edited_at: null, deleted: 0,
+          media_status: 'processing', media_name: fileName, client_message_id: clientMessageId,
+          mentions_json: JSON.stringify(roomMentions(caption, roomMembers(roomId), user.id)),
+        };
+        const tempPath = path.join(CHAT_MEDIA_DIR, `${row.id}.upload-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
+        let received = 0;
+        try {
+          await new Promise((resolve, reject) => {
+            const out = fs.createWriteStream(tempPath, { mode: 0o600 });
+            req.on('data', chunk => {
+              received += chunk.length;
+              if (received > ROOM_AUDIO_MAX_BYTES) { req.destroy(); out.destroy(); reject(new Error('too large')); }
+            });
+            req.pipe(out);
+            out.on('finish', resolve);
+            out.on('error', reject);
+            req.on('error', reject);
+          });
+        } catch (error) {
+          try { fs.unlinkSync(tempPath); } catch {}
+          if (error?.message === 'too large') return json(res, 413, { error: 'That audio file is over 50 MB. Send a smaller file.' });
+          return json(res, 400, { error: 'The audio upload did not finish. Please try again.' });
+        }
+        const detectedAudio = received >= 16 ? detectRoomMediaFormat(readRoomMediaHead(tempPath), declaredType, fileName, 'audio') : null;
+        if (!detectedAudio || !await scanRoomMediaFile(tempPath)) {
+          try { fs.unlinkSync(tempPath); } catch {}
+          return json(res, 400, { error: 'That audio file does not match a safe supported format. Please send the original file again.' });
+        }
+        const audioProbe = await probeRoomMedia(tempPath);
+        if (!audioProbe?.audio || !audioProbe.durationMs) {
+          try { fs.unlinkSync(tempPath); } catch {}
+          return json(res, 400, { error: 'That audio file could not be read safely.' });
+        }
+        if (audioProbe.durationMs > ROOM_AUDIO_MAX_DURATION_MS) {
+          try { fs.unlinkSync(tempPath); } catch {}
+          return json(res, 400, { error: 'That audio is over 30 minutes. Send a shorter file.' });
+        }
+        row.duration_ms = audioProbe.durationMs;
+        row.media_original_mime = detectedAudio.mimeType;
+        row.media_original_bytes = received;
+        row.media_format = detectedAudio.label;
+        if (clientMessageId) {
+          const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
+          if (existing) {
+            try { fs.unlinkSync(tempPath); } catch {}
+            return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
+          }
+        }
+        const sourcePath = roomOriginalMediaPath(row);
+        fs.renameSync(tempPath, sourcePath);
+        try {
+          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, client_message_id, mentions_json, media_original_mime, media_original_bytes, media_format) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_name, row.client_message_id, row.mentions_json, row.media_original_mime, row.media_original_bytes, row.media_format);
+        } catch (error) {
+          deleteRoomMediaFiles(row);
+          throw error;
+        }
+        db.prepare('UPDATE room_members SET last_read_at = ?, last_delivered_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, row.created_at, roomId, user.id);
+        const message = serializeRoomMessage(row, roomMembers(roomId));
+        broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
+        void sendRoomPush(room, message);
+        void finishRoomAudio(row, sourcePath);
         return json(res, 201, { message });
       }
 
@@ -3673,7 +4033,7 @@ const server = http.createServer(async (req, res) => {
         }
         return json(res, 404, { error: 'Music route not found.' });
       }
-      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read|delivered|wallpaper|icon|pin-room|mute-room|library|nicknames))?(?:\/((?!(?:media|react|thumb|pin|forward|delete-for-me|undo-delete-for-me)(?:\/|$))[A-Za-z0-9_-]{1,80}))?(?:\/(media|react|thumb|pin|forward|delete-for-me|undo-delete-for-me))?$/i);
+      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read|delivered|wallpaper|icon|pin-room|mute-room|library|nicknames))?(?:\/((?!(?:media|original|preview|react|thumb|pin|forward|delete-for-me|undo-delete-for-me)(?:\/|$))[A-Za-z0-9_-]{1,80}))?(?:\/(media|original|preview|react|thumb|pin|forward|delete-for-me|undo-delete-for-me))?$/i);
       if (!roomMatch) return json(res, 404, { error: 'Room not found.' });
       const [, roomId, section, messageId, action] = roomMatch;
       const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
@@ -3906,16 +4266,20 @@ const server = http.createServer(async (req, res) => {
         let mimeType = null;
         let buffer = null;
         let durationMs = 0;
+        let detectedFormat = null;
+        const mediaFileName = cleanDocumentName(body.fileName || '');
         if (kind === 'image') {
-          mimeType = ROOM_IMAGE_TYPES[body.mimeType] ? body.mimeType : null;
-          buffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_IMAGE_MAX_BYTES) : null;
-          if (!buffer || !roomImageMagicOk(buffer, mimeType)) return json(res, 400, { error: 'The photo must be JPEG, PNG, WebP, GIF, HEIC or AVIF and under 25 MB.' });
+          buffer = decodeRoomMedia(body.dataBase64, ROOM_IMAGE_MAX_BYTES);
+          detectedFormat = buffer ? detectRoomMediaFormat(buffer, body.mimeType, mediaFileName, 'image') : null;
+          mimeType = detectedFormat?.mimeType || null;
+          if (!buffer || !mimeType) return json(res, 400, { error: 'That photo format is not supported or the photo is over 25 MB.' });
         }
         if (kind === 'voice') {
-          mimeType = ROOM_VOICE_TYPES[String(body.mimeType || '').split(';')[0].trim().toLowerCase()] ? String(body.mimeType).split(';')[0].trim().toLowerCase() : null;
-          buffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_VOICE_MAX_BYTES) : null;
+          buffer = decodeRoomMedia(body.dataBase64, ROOM_VOICE_MAX_BYTES);
+          detectedFormat = buffer ? detectRoomMediaFormat(buffer, body.mimeType, mediaFileName, 'audio') : null;
+          mimeType = detectedFormat?.mimeType || null;
           durationMs = Math.min(300000, Math.max(0, Number(body.durationMs || 0)));
-          if (!buffer) return json(res, 400, { error: 'The voice note must be under 5 minutes.' });
+          if (!buffer || !mimeType) return json(res, 400, { error: 'That voice note format is not supported or it is over 5 minutes.' });
         }
         const membersNow = roomMembers(roomId);
         const mentions = roomMentions(messageText, membersNow, user.id);
@@ -3926,10 +4290,12 @@ const server = http.createServer(async (req, res) => {
         const row = {
           id: crypto.randomUUID(), room_id: roomId, user_id: user.id,
           sender_name: member.display_name, sender_avatar: member.avatar_id,
-          kind, text: messageText, reply_to: replyTo, mime_type: mimeType,
+          kind, text: messageText, reply_to: replyTo, mime_type: kind === 'voice' ? 'audio/mp4' : mimeType,
           bytes: buffer ? buffer.length : 0, duration_ms: durationMs,
-          created_at: now(), edited_at: null, deleted: 0, media_status: 'ready',
-          media_name: null,
+          created_at: now(), edited_at: null, deleted: 0, media_status: kind === 'voice' ? 'processing' : 'ready',
+          media_name: mediaFileName || null,
+          media_original_mime: mimeType, media_original_bytes: buffer ? buffer.length : null,
+          media_format: detectedFormat?.label || null,
           media_width: kind === 'image' && Number(body.width) > 0 ? Math.min(20000, Math.round(Number(body.width))) : null,
           media_height: kind === 'image' && Number(body.height) > 0 ? Math.min(20000, Math.round(Number(body.height))) : null,
           media_original: kind === 'image' && body.original === true ? 1 : 0,
@@ -3939,10 +4305,16 @@ const server = http.createServer(async (req, res) => {
           waveform_json: waveform ? JSON.stringify(waveform) : null,
           steps_json: stepsSnapshot ? JSON.stringify(stepsSnapshot) : null,
         };
+        let mediaSourcePath = null;
         if (buffer) {
-          const finalPath = roomMediaPath(row.id, mimeType);
+          const finalPath = roomOriginalMediaPath(row);
+          mediaSourcePath = finalPath;
           const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
           fs.writeFileSync(tempPath, buffer, { mode: 0o600 });
+          if (!await scanRoomMediaFile(tempPath)) {
+            try { fs.unlinkSync(tempPath); } catch {}
+            return json(res, 400, { error: 'That file could not be accepted safely.' });
+          }
           fs.renameSync(tempPath, finalPath);
           if (kind === 'image') {
             const lensSpec = cleanLensSpec(body.lensSpec);
@@ -3953,25 +4325,32 @@ const server = http.createServer(async (req, res) => {
               fs.writeFileSync(lensOverlayPath, lensOverlay, { mode: 0o600 });
             }
             try {
-              const bakedBytes = await bakeRoomPhotoFilter(finalPath, mimeType, cleanRoomFilter(body.filter), cleanFilterIntensity(body.filterIntensity), lensOverlayPath);
-              if (bakedBytes) row.bytes = bakedBytes;
+              const [preview] = await Promise.all([
+                makeRoomImagePreview(row.id, finalPath, mimeType, cleanRoomFilter(body.filter), cleanFilterIntensity(body.filterIntensity), lensOverlayPath),
+                makeRoomImageThumbnail(row.id, finalPath),
+              ]);
+              if (preview) {
+                row.media_preview_mime = preview.mimeType;
+                row.media_preview_bytes = preview.bytes;
+                if (cleanRoomFilter(body.filter) !== 'original' || lensOverlayPath) row.media_format = `${row.media_format} filtered`;
+              }
             } finally {
               if (lensOverlayPath) { try { fs.unlinkSync(lensOverlayPath); } catch {} }
             }
-            await makeRoomImageThumbnail(row.id, finalPath);
           }
         }
         try {
-          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, waveform_json, steps_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_name, row.media_width, row.media_height, row.media_original, row.forwarded, row.client_message_id, row.mentions_json, row.link_preview_json, row.waveform_json, row.steps_json);
+          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, waveform_json, steps_json, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_name, row.media_width, row.media_height, row.media_original, row.forwarded, row.client_message_id, row.mentions_json, row.link_preview_json, row.waveform_json, row.steps_json, row.media_original_mime, row.media_original_bytes, row.media_preview_mime || null, row.media_preview_bytes || null, row.media_format);
         } catch (error) {
-          if (buffer) { try { fs.unlinkSync(roomMediaPath(row.id, mimeType)); } catch {} }
+          if (buffer) deleteRoomMediaFiles(row);
           throw error;
         }
         db.prepare('UPDATE room_members SET last_read_at = ?, last_delivered_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, row.created_at, roomId, user.id);
         const message = serializeRoomMessage(row, roomMembers(roomId));
         broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
         void sendRoomPush(room, message);
+        if (kind === 'voice' && mediaSourcePath) void finishRoomAudio(row, mediaSourcePath, waveform);
         return json(res, 201, { message });
       }
       if (section === 'messages' && messageId) {
@@ -3984,8 +4363,10 @@ const server = http.createServer(async (req, res) => {
           catch {
             // Older photos gain a thumbnail on first view. The original stays as sent.
             const made = row.kind === 'image' && row.mime_type
-              ? await makeRoomImageThumbnail(row.id, roomMediaPath(row.id, row.mime_type))
-              : null;
+              ? await makeRoomImageThumbnail(row.id, roomOriginalMediaPath(row))
+              : row.kind === 'video' && row.mime_type
+                ? await makeVideoThumbnail(row.id, roomPreviewMediaPath(row))
+                : null;
             if (!made) return json(res, 404, { error: 'Thumbnail not found.' });
             try { buffer = fs.readFileSync(made); }
             catch { return json(res, 404, { error: 'Thumbnail not found.' }); }
@@ -3998,12 +4379,61 @@ const server = http.createServer(async (req, res) => {
           res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': buffer.length, ETag: etag, 'Cache-Control': 'private, max-age=604800, immutable', 'X-Content-Type-Options': 'nosniff' });
           return res.end(buffer);
         }
-        if (req.method === 'GET' && action === 'media') {
-          if (!row.mime_type || row.deleted || row.media_status === 'failed') return json(res, 404, { error: 'Media not found.' });
+        if (req.method === 'GET' && ['media', 'original', 'preview'].includes(action)) {
+          if (!row.mime_type || row.deleted) return json(res, 404, { error: 'Media not found.' });
+          if (action !== 'original' && row.media_status === 'failed') return json(res, 404, { error: 'Media preview is not available. Save the original instead.' });
           if (!rateLimit(`room-media:${user.id}`, 1200, 3600000)) return json(res, 429, { error: 'Too many media downloads.' });
-          const filePath = roomMediaPath(row.id, row.mime_type);
+          if (action === 'preview' && row.kind === 'document') {
+            const format = roomMediaFormatForMime(row.media_original_mime || row.mime_type);
+            if (!format) return json(res, 404, { error: 'Document preview is not available.' });
+            try {
+              const preview = roomDocumentPreview(roomOriginalMediaPath(row), format, row.media_name || `document.${format.extension}`);
+              res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+              res.setHeader('X-Content-Type-Options', 'nosniff');
+              return json(res, 200, { preview });
+            } catch {
+              return json(res, 404, { error: 'Document preview is not available.' });
+            }
+          }
+          let filePath = action === 'original'
+            ? roomOriginalMediaPath(row)
+            : action === 'preview'
+              ? roomPreviewMediaPath(row)
+              : roomDefaultMediaPath(row);
+          let contentType = action === 'original'
+            ? row.media_original_mime || row.mime_type
+            : action === 'preview'
+              ? row.media_preview_mime || row.mime_type
+              : roomDefaultMediaMime(row);
+          if (!fs.existsSync(filePath) && action === 'preview' && row.kind === 'image') {
+            const preview = await makeRoomImagePreview(row.id, roomOriginalMediaPath(row), row.media_original_mime || row.mime_type);
+            if (preview) {
+              filePath = preview.outputPath;
+              contentType = preview.mimeType;
+              db.prepare('UPDATE room_messages SET media_preview_mime = ?, media_preview_bytes = ? WHERE id = ?')
+                .run(preview.mimeType, preview.bytes, row.id);
+            }
+          }
+          if (!fs.existsSync(filePath) && action !== 'original') {
+            const legacyPath = roomMediaPath(row.id, row.mime_type);
+            if (fs.existsSync(legacyPath)) {
+              filePath = legacyPath;
+              contentType = row.mime_type;
+            }
+          }
+          if (!fs.existsSync(filePath) && action === 'original') {
+            const legacyPath = roomMediaPath(row.id, row.mime_type);
+            if (fs.existsSync(legacyPath)) {
+              filePath = legacyPath;
+              contentType = row.mime_type;
+            }
+          }
           let stat;
           try { stat = fs.statSync(filePath); } catch { return json(res, 404, { error: 'Media not found.' }); }
+          const safeName = row.media_name || `${row.kind}.${roomMediaExtensionForMime(contentType)}`;
+          const disposition = row.kind === 'document' || contentType === 'image/svg+xml' || url.searchParams.get('download') === '1'
+            ? { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(safeName)}` }
+            : {};
           const range = String(req.headers.range || '').match(/^bytes=(\d*)-(\d*)$/);
           if (range && (range[1] || range[2])) {
             const start = range[1] ? Number(range[1]) : Math.max(0, stat.size - Number(range[2]));
@@ -4013,17 +4443,19 @@ const server = http.createServer(async (req, res) => {
               return res.end();
             }
             res.writeHead(206, {
-              'Content-Type': row.mime_type, 'Content-Length': end - start + 1,
+              'Content-Type': contentType, 'Content-Length': end - start + 1,
               'Content-Range': `bytes ${start}-${end}/${stat.size}`, 'Accept-Ranges': 'bytes',
               'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff',
-              ...(row.kind === 'document' && row.media_name ? { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(row.media_name)}` } : {}),
+              'Content-Security-Policy': "sandbox; default-src 'none'",
+              ...disposition,
             });
             return pipeFile(res, filePath, { start, end });
           }
           res.writeHead(200, {
-            'Content-Type': row.mime_type, 'Content-Length': stat.size, 'Accept-Ranges': 'bytes',
+            'Content-Type': contentType, 'Content-Length': stat.size, 'Accept-Ranges': 'bytes',
             'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff',
-            ...(row.kind === 'document' && row.media_name ? { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(row.media_name)}` } : {}),
+            'Content-Security-Policy': "sandbox; default-src 'none'",
+            ...disposition,
           });
           return pipeFile(res, filePath);
         }
@@ -4051,19 +4483,15 @@ const server = http.createServer(async (req, res) => {
             forwarded: 1, client_message_id: clientMessageId,
             mentions_json: JSON.stringify(roomMentions(row.text, roomMembers(targetRoomId), user.id)),
           };
-          let copiedPath = null;
-          if (row.mime_type) {
-            const sourcePath = roomMediaPath(row.id, row.mime_type);
-            copiedPath = roomMediaPath(copy.id, row.mime_type);
-            try { fs.copyFileSync(sourcePath, copiedPath); fs.chmodSync(copiedPath, 0o600); }
-            catch { return json(res, 404, { error: 'That media is no longer available.' }); }
-            try { fs.copyFileSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`), path.join(CHAT_MEDIA_DIR, `${copy.id}.thumb-q80.jpg`)); } catch {}
+          if (row.mime_type && !copyRoomMediaFiles(row, copy)) {
+            deleteRoomMediaFiles(copy);
+            return json(res, 404, { error: 'That media is no longer available.' });
           }
           try {
-            db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, waveform_json, steps_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-              .run(copy.id, copy.room_id, copy.user_id, copy.sender_name, copy.sender_avatar, copy.kind, copy.text, copy.reply_to, copy.mime_type, copy.bytes, copy.duration_ms, copy.created_at, copy.edited_at, copy.deleted, copy.media_status || 'ready', copy.media_name || null, copy.media_width || null, copy.media_height || null, copy.media_original || 0, copy.forwarded, copy.client_message_id, copy.mentions_json, copy.link_preview_json || null, copy.waveform_json || null, copy.steps_json || null);
+            db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, waveform_json, steps_json, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+              .run(copy.id, copy.room_id, copy.user_id, copy.sender_name, copy.sender_avatar, copy.kind, copy.text, copy.reply_to, copy.mime_type, copy.bytes, copy.duration_ms, copy.created_at, copy.edited_at, copy.deleted, copy.media_status || 'ready', copy.media_name || null, copy.media_width || null, copy.media_height || null, copy.media_original || 0, copy.forwarded, copy.client_message_id, copy.mentions_json, copy.link_preview_json || null, copy.waveform_json || null, copy.steps_json || null, copy.media_original_mime || null, copy.media_original_bytes || null, copy.media_preview_mime || null, copy.media_preview_bytes || null, copy.media_format || null);
           } catch (error) {
-            if (copiedPath) { try { fs.unlinkSync(copiedPath); } catch {} }
+            deleteRoomMediaFiles(copy);
             throw error;
           }
           db.prepare('UPDATE room_members SET last_read_at = ?, last_delivered_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(copy.created_at, copy.created_at, copy.created_at, targetRoomId, user.id);
@@ -4119,9 +4547,7 @@ const server = http.createServer(async (req, res) => {
           const wasPinned = db.prepare('SELECT message_id FROM room_pins WHERE room_id = ? AND message_id = ?').get(roomId, messageId);
           if (wasPinned) db.prepare('DELETE FROM room_pins WHERE room_id = ? AND message_id = ?').run(roomId, messageId);
           db.prepare('UPDATE room_messages SET deleted = 1, text = ?, mentions_json = NULL, link_preview_json = NULL, steps_json = NULL WHERE id = ?').run('', messageId);
-          if (row.mime_type) { try { fs.unlinkSync(roomMediaPath(row.id, row.mime_type)); } catch {} }
-          try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`)); } catch {}
-            try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
+          deleteRoomMediaFiles(row);
           const message = serializeRoomMessage({ ...row, deleted: 1, text: '', steps_json: null }, roomMembers(roomId));
           if (wasPinned) broadcastToRoom(roomId, { type: 'pins', roomId, pinnedMessageIds: pinnedMessageIds(roomId) });
           broadcastToRoom(roomId, { type: 'message_update', roomId, message });
@@ -4687,7 +5113,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'DELETE' && url.pathname === '/account') {
       if (!user) return json(res, 401, { error: 'Sign in again.' });
       const photoRows = db.prepare('SELECT id FROM photos WHERE user_id = ?').all(user.id);
-      const roomMediaRows = db.prepare('SELECT id, mime_type FROM room_messages WHERE user_id = ? AND mime_type IS NOT NULL').all(user.id);
+      const roomMediaRows = db.prepare('SELECT * FROM room_messages WHERE user_id = ? AND mime_type IS NOT NULL').all(user.id);
       const deletedNtfyCredentials = ntfyCredentialsForRow(ntfyCompanionRow(user.id));
       db.exec('BEGIN IMMEDIATE');
       try {
@@ -4720,7 +5146,7 @@ const server = http.createServer(async (req, res) => {
         throw error;
       }
       for (const row of roomMediaRows) {
-        try { fs.unlinkSync(roomMediaPath(row.id, row.mime_type)); } catch {}
+        deleteRoomMediaFiles(row);
         try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`)); } catch {}
             try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
       }

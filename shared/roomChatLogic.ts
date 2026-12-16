@@ -1,5 +1,6 @@
 import { cleanFaceLensSpec, type FaceLensSpec } from './faceLenses';
 import { cleanStepsSnapshot, type StepsSnapshot } from './stepsCard';
+import { roomMediaFormatsForKind } from './roomMediaFormats';
 
 export type { FaceLensSpec };
 export type { StepsSnapshot };
@@ -136,10 +137,7 @@ export function meteringToLevel(meteringDb: number | undefined): number {
 
 export const ROOM_DOCUMENT_MAX_BYTES = 25 * 1024 * 1024;
 
-const DOCUMENT_EXTENSIONS = new Set([
-  'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'md',
-  'zip', 'rtf', 'odt', 'ods', 'odp', 'json', 'epub',
-]);
+const DOCUMENT_EXTENSIONS = new Set(roomMediaFormatsForKind('document').map(format => format.extension));
 
 export function documentExtension(name: string): string {
   const clean = String(name || '').split(/[\\/]/).pop() ?? '';
@@ -179,6 +177,7 @@ export interface QueuedRoomEntry {
   size?: number;
   durationMs?: number;
   waveform?: number[];
+  audioFile?: boolean;
   width?: number;
   height?: number;
   original?: boolean;
@@ -221,6 +220,7 @@ export function parseQueuedRoomEntries(raw: string | null): QueuedRoomEntry[] {
         size: typeof entry.size === 'number' ? entry.size : undefined,
         durationMs: typeof entry.durationMs === 'number' ? entry.durationMs : undefined,
         waveform: Array.isArray(entry.waveform) ? entry.waveform.filter(value => typeof value === 'number').slice(0, 64) : undefined,
+        audioFile: entry.audioFile === true ? true : undefined,
         width: typeof entry.width === 'number' ? entry.width : undefined,
         height: typeof entry.height === 'number' ? entry.height : undefined,
         original: entry.original === true,

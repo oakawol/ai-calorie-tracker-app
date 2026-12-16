@@ -1,3 +1,5 @@
+import { classifyRoomMediaFile } from './roomMediaFormats';
+
 export interface RoomVideoSaveProgress {
   writtenBytes: number;
   totalBytes: number;
@@ -5,15 +7,8 @@ export interface RoomVideoSaveProgress {
 }
 
 export function roomVideoExtension(mimeType?: string, fileName?: string): string {
-  const fromName = fileName?.match(/\.([a-z0-9]{2,5})$/i)?.[1]?.toLowerCase();
-  if (fromName && ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp'].includes(fromName)) return fromName;
-  if (mimeType?.includes('quicktime')) return 'mov';
-  if (mimeType?.includes('webm')) return 'webm';
-  if (mimeType?.includes('x-m4v')) return 'm4v';
-  if (mimeType?.includes('3gpp')) return '3gp';
-  if (mimeType?.includes('x-matroska')) return 'mkv';
-  if (mimeType?.includes('x-msvideo')) return 'avi';
-  return 'mp4';
+  const format = classifyRoomMediaFile(mimeType, fileName);
+  return format?.kind === 'video' ? format.extension : 'mp4';
 }
 
 export function roomVideoQualityLabel(width?: number, height?: number): string {
@@ -49,9 +44,10 @@ export function roomVideoFullLabel(message: {
   width?: number;
   height?: number;
   bytes: number;
+  originalBytes?: number;
   durationMs: number;
 }): string {
-  return `${roomVideoQualityLabel(message.width, message.height)} · ${roomVideoSizeLabel(message.bytes)} · ${roomVideoDurationLabel(message.durationMs)}`;
+  return `${roomVideoQualityLabel(message.width, message.height)} · ${roomVideoSizeLabel(message.originalBytes ?? message.bytes)} · ${roomVideoDurationLabel(message.durationMs)}`;
 }
 
 export function roomVideoSaveProgress(writtenBytes: number, totalBytes: number, fallbackTotal = 0): RoomVideoSaveProgress {
