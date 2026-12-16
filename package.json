@@ -17,7 +17,7 @@
     "build:ios": "expo export --platform ios --output-dir dist-ios",
     "data:build": "node scripts/build-indian-foods.mjs",
     "ota:publish": "node scripts/publish-ota.mjs",
-    "test:server": "node --test server/calorie-api/server.test.mjs server/calorie-api/room-media-formats.test.mjs server/calorie-api/coach-voice.test.mjs server/calorie-api/room-music.test.mjs server/calorie-api/push.test.mjs server/calorie-api/ntfy.test.mjs server/calorie-api/fcm-upload.test.mjs server/calorie-api/video-storage.test.mjs",
+    "test:server": "node --test server/calorie-api/server.test.mjs server/calorie-api/room-media-formats.test.mjs server/calorie-api/coach-voice.test.mjs server/calorie-api/room-music.test.mjs server/calorie-api/push.test.mjs server/calorie-api/ntfy.test.mjs server/calorie-api/fcm-upload.test.mjs server/calorie-api/video-storage.test.mjs server/calorie-api/r2-install.test.mjs",
     "version:show": "node scripts/bumpAppVersion.mjs show",
     "version:ota": "node scripts/bumpAppVersion.mjs ota",
     "version:native": "node scripts/bumpAppVersion.mjs native",
