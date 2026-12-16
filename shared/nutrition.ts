@@ -1,6 +1,7 @@
 import { localDate, weekDates } from './dates';
 import type { FoodLog, Goals, Macros, Profile, WeeklySummary } from './types';
 import { bulkPlan, BULK_PROTEIN_MAX_G_PER_KG, BULK_PROTEIN_MIN_G_PER_KG } from './pace';
+import { bmrConstant, calculationBasis, calorieFloor } from './gender';
 export const ZERO_MACROS: Readonly<Macros> = Object.freeze({ calories: 0, protein: 0, carbs: 0, fat: 0 });
 function assertProfile(profile: Profile): void {
   if (![profile.age, profile.height, profile.weight, profile.targetWeight, profile.activity].every(Number.isFinite) ||
@@ -9,7 +10,8 @@ function assertProfile(profile: Profile): void {
       ![1.2, 1.375, 1.45, 1.55, 1.625, 1.725, 1.8, 1.9].includes(profile.activity)) {
     throw new RangeError('Enter a valid adult age (18–100), height (100–250 cm), and weight (30–400 kg).');
   }
-  if (!['male', 'female'].includes(profile.sex) || !['lose', 'maintain', 'gain'].includes(profile.goal)) throw new RangeError('Choose a valid calculation sex and goal.');
+  if (!['male', 'female', 'transgender', 'attackHelicopter'].includes(profile.sex) || !['lose', 'maintain', 'gain'].includes(profile.goal)) throw new RangeError('Choose a valid gender and goal.');
+  if (profile.calculationBasis !== undefined && !['male', 'female', 'average'].includes(profile.calculationBasis)) throw new RangeError('Choose a valid calculation basis.');
   if (profile.trainingExperience !== undefined && !['beginner', 'intermediate', 'advanced'].includes(profile.trainingExperience)) throw new RangeError('Choose a valid training experience.');
   if (profile.bodyFatPct !== undefined && (!Number.isFinite(profile.bodyFatPct) || profile.bodyFatPct < 5 || profile.bodyFatPct > 60)) throw new RangeError('Body fat must be between 5 and 60 percent, or left blank.');
   if (profile.weeklyRateKg !== undefined && (!Number.isFinite(profile.weeklyRateKg) || profile.weeklyRateKg < 0 || profile.weeklyRateKg > 1 || (profile.goal !== 'maintain' && profile.weeklyRateKg === 0))) throw new RangeError('Choose a weekly rate greater than 0 and up to 1 kg, or 0 for maintenance.');
@@ -25,9 +27,10 @@ export function normalizeActivity(activity: number): 1.2 | 1.375 | 1.45 | 1.625 
 export function bmi(profile: Profile): number { return profile.weight / ((profile.height / 100) ** 2); }
 /** Boer lean body mass used when BMI is above 27.5. Height in cm and weight in kg. */
 export function leanBodyMass(profile: Profile): number {
-  return profile.sex === 'male'
-    ? 0.407 * profile.weight + 0.267 * profile.height - 19.2
-    : 0.252 * profile.weight + 0.473 * profile.height - 48.3;
+  const male = 0.407 * profile.weight + 0.267 * profile.height - 19.2;
+  const female = 0.252 * profile.weight + 0.473 * profile.height - 48.3;
+  const basis = calculationBasis(profile);
+  return basis === 'male' ? male : basis === 'female' ? female : (male + female) / 2;
 }
 function goalBodyWeight(profile: Profile): number { return bmi(profile) > 27.5 ? leanBodyMass(profile) : profile.weight; }
 /** Protein goal by fitness goal. Muscle gain stays inside 1.6 to 2.2 grams per kg. */
@@ -46,11 +49,13 @@ export function fatGoalG(profile: Profile): number {
   assertProfile(profile);
   return Math.max(30, Math.floor(goalBodyWeight(profile) * 0.7));
 }
-/** Fiber goal by sex and age band. */
+/** Fiber goal by calculation basis and age band. */
 export function fiberGoalG(profile: Profile): number {
   assertProfile(profile);
   if (profile.fiberGoalG) return Math.round(profile.fiberGoalG);
-  return profile.sex === 'male' ? (profile.age < 50 ? 30 : 25) : (profile.age < 50 ? 25 : 21);
+  const basis = calculationBasis(profile);
+  if (basis === 'average') return profile.age < 50 ? 28 : 23;
+  return basis === 'male' ? (profile.age < 50 ? 30 : 25) : (profile.age < 50 ? 25 : 21);
 }
 /** Water goal rounds 50 ml per kg up to the nearest 250 ml glass step. */
 export function waterGoalMl(profile: Profile): number {
@@ -96,7 +101,7 @@ export function foodWaterEstimateMl(name: string, calories: number): number {
 /** Mifflin–St Jeor estimate in kcal/day, using kg and cm. */
 export function calculateBmrRaw(profile: Profile): number {
   assertProfile(profile);
-  return 10 * profile.weight + 6.25 * profile.height - 5 * profile.age + (profile.sex === 'male' ? 5 : -161);
+  return 10 * profile.weight + 6.25 * profile.height - 5 * profile.age + bmrConstant(profile);
 }
 export function calculateBmr(profile: Profile): number { return Math.round(calculateBmrRaw(profile)); }
 export interface TdeeBreakdown {
@@ -157,7 +162,7 @@ export function calculateTargetsForTdee(profile: Profile, tdee: number): Goals {
     : profile.goal === 'gain'
       ? bulkPlan(rate, profile.weight, profile.trainingExperience).surplusKcal
       : 0;
-  const calories = Math.max(profile.sex === 'male' ? 1500 : 1200, Math.round(tdee + adjustment));
+  const calories = Math.max(calorieFloor(profile), Math.round(tdee + adjustment));
   return calculateMacrosForCalories(profile, calories);
 }
 /** Allocate a supplied calorie budget without applying the goal offset again. */

@@ -2,6 +2,7 @@ import { smoothWeightTrend } from './algorithms';
 import { parseLocalDate, shiftDate } from './dates';
 import { calculateMacrosForCalories, calculateTdee } from './nutrition';
 import { bulkPlan } from './pace';
+import { calorieFloor } from './gender';
 import type { CoachCheckin, FoodLog, Goals, Profile, WeightLog } from './types';
 
 export interface WeeklyCoachInput {
@@ -76,7 +77,7 @@ export function evaluateWeeklyCoach(input: WeeklyCoachInput): WeeklyCoachResult 
   const deviation = expectedWeeklyChange - observed;
   const tolerance = Math.max(isGain ? 0.05 : 0.1, Math.abs(expectedWeeklyChange) * 0.2);
   if (Math.abs(deviation) <= tolerance) { result.explanation = 'Your smoothed weight trend is close to your planned weekly rate. Keep the same targets this week.'; return result; }
-  const floor = profile.sex === 'male' ? 1500 : 1200;
+  const floor = calorieFloor(profile);
   const minimum = isGain ? baseline + 100 : Math.max(floor, Math.ceil(baseline * 0.75));
   const maximum = isGain ? baseline + 750 : Math.max(minimum, Math.floor(baseline * 1.15));
   if (goals.calories < minimum || goals.calories > maximum) {

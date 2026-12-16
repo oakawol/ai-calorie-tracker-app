@@ -1,6 +1,7 @@
 import { shiftDate } from './dates';
 import { balanceScores } from './insights';
 import { fiberGoalG, foodWaterEstimateMl, sumMacros, waterGoalMl } from './nutrition';
+import { genderLabel } from './gender';
 import type { FoodLog, Goals, Profile, SleepLog, Streak, WaterLog, WeightLog } from './types';
 
 export interface ChatContextInput {
@@ -75,7 +76,7 @@ export function buildChatContext(input: ChatContextInput): string {
   }
   const lines = [
     `Date: ${today}`,
-    `Profile: ${clean(profile.displayName, 40) || 'user'}, age ${profile.age}, ${profile.sex}, height ${round(profile.height)} cm, weight ${oneDecimal(latestWeight?.weight ?? profile.weight)} kg, target weight ${oneDecimal(profile.targetWeight)} kg, goal ${goalText(profile)}${profile.weeklyRateKg ? ` at ${profile.weeklyRateKg} kg per week` : ''}, activity factor ${profile.activity}.`,
+    `Profile: ${clean(profile.displayName, 40) || 'user'}, age ${profile.age}, ${genderLabel(profile.sex)}, height ${round(profile.height)} cm, weight ${oneDecimal(latestWeight?.weight ?? profile.weight)} kg, target weight ${oneDecimal(profile.targetWeight)} kg, goal ${goalText(profile)}${profile.weeklyRateKg ? ` at ${profile.weeklyRateKg} kg per week` : ''}, activity factor ${profile.activity}.`,
     `Daily targets: ${round(goals.calories)} kcal, protein ${round(goals.protein)} g, carbs ${round(goals.carbs)} g, fat ${round(goals.fat)} g, fiber ${round(fiberGoal)} g, water ${round(waterGoal)} ml, steps ${stepsGoal}, sleep ${sleepGoal} hours.`,
     `Today food: ${round(total.calories)} kcal eaten, ${round(goals.calories - total.calories)} kcal left, protein ${round(total.protein)} g, carbs ${round(total.carbs)} g, fat ${round(total.fat)} g, fiber ${round(input.fiberG)} g.`,
     `Today meals: ${meals.length ? meals.join('; ') : 'nothing logged yet'}.`,

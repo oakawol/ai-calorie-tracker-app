@@ -107,7 +107,7 @@ export function buildWeeklyReport(diary, range = weekRange()) {
   if (weight && height && num(profile.age)) {
     bmr = profile.bodyFatPct !== undefined && profile.bodyFatPct !== null
       ? 370 + 21.6 * weight * (1 - num(profile.bodyFatPct) / 100)
-      : 10 * weight + 6.25 * height - 5 * num(profile.age) + (profile.sex === 'female' ? -161 : 5);
+      : 10 * weight + 6.25 * height - 5 * num(profile.age) + (profile.sex === 'male' ? 5 : profile.sex === 'female' ? -161 : profile.sex === 'transgender' && profile.calculationBasis === 'male' ? 5 : profile.sex === 'transgender' && profile.calculationBasis === 'female' ? -161 : -78);
   }
   const maintenance = bmr ? Math.round(bmr * (num(profile.activity) || 1.375)) : null;
   const totals = {

@@ -9,6 +9,8 @@ import ProfilePhotoEditor from '../ProfilePhotoEditor';
 import ProfileSection from '../ProfileSection';
 import CurrentJourneyCard, { CurrentJourneyCollapsed, friendlyJourneyDate, JourneyDirectionIcon } from '../CurrentJourneyCard';
 import ThemeLogo from '../ThemeLogo';
+import GenderOptions from '../GenderOptions';
+import { genderLabel } from '../../shared/gender';
 import { COMPANION_SPRITE_ID } from '../../shared/profilePhoto';
 import { IntelligenceSettings } from '../IntelligenceSettings';
 import { hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
@@ -20,7 +22,7 @@ import { TdeeBreakdown } from '../../src/components/TdeeBreakdown';
 import type { Profile } from '../../shared/types';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
 
-const GOAL_FIELDS = ['displayName', 'age', 'height', 'weight', 'targetWeight', 'bodyFatPct', 'weeklyRateKg', 'dailyStepsGoal', 'sex', 'activity', 'goal'] as const;
+const GOAL_FIELDS = ['displayName', 'age', 'height', 'weight', 'targetWeight', 'bodyFatPct', 'weeklyRateKg', 'dailyStepsGoal', 'sex', 'calculationBasis', 'activity', 'goal'] as const;
 const sameGoalProfile = (a: Profile, b: Profile) => GOAL_FIELDS.every((field) => (a[field] ?? null) === (b[field] ?? null));
 
 export default function ProfileScreen() {
@@ -174,7 +176,7 @@ export default function ProfileScreen() {
           <ProfileAvatar name={n.profile.displayName} userId={n.user?.id} photoUpdatedAt={n.profile.profilePhotoUpdatedAt} localPhotoUri={n.profile.profilePhotoDataUri} size={88} />
           <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
             <Text style={[s.title, { fontSize: 27 }]}>{n.profile.displayName}</Text>
-            <Text style={s.sub}>{n.profile.age} years · {n.profile.sex === 'male' ? 'Male' : 'Female'}</Text>
+            <Text style={s.sub}>{n.profile.age} years · {genderLabel(n.profile.sex)}</Text>
             <Text style={s.sub}>{latestWeight.toFixed(1)} kg · {n.profile.height} cm · BMI {bmiValue ? bmiValue.toFixed(1) : '—'} · BMR {bmr ? `${bmr.toLocaleString()} kcal` : '—'}</Text>
           </View>
         </View>
@@ -291,13 +293,7 @@ export default function ProfileScreen() {
         <Field label="Weekly rate kg per week optional" value={p.weeklyRateKg === undefined ? '' : String(p.weeklyRateKg)} onChange={(value) => setP({ ...p, weeklyRateKg: value.trim() ? Number(value) : undefined })} keyboard />
         <Field label="Daily steps goal" value={String(p.dailyStepsGoal ?? 8000)} onChange={(value) => setP({ ...p, dailyStepsGoal: value.trim() ? Number(value) : undefined })} keyboard />
         
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          {(['male', 'female'] as const).map((sex) => (
-            <Pressable key={sex} onPress={() => { void hapticTabSelect(); setP({ ...p, sex }); }} style={[s.pill, p.sex === sex && { backgroundColor: C.coral, borderColor: C.coral }]}>
-              <Text style={[s.pillText, p.sex === sex && { color: C.onAccent }]}>{sex === 'male' ? 'Male' : 'Female'}</Text>
-            </Pressable>
-          ))}
-        </View>
+        <GenderOptions value={p.sex} calculationBasis={p.calculationBasis} onChange={(sex, calculationBasis) => setP({ ...p, sex, calculationBasis })} />
         <Text style={s.sub}>How active is your day?</Text>
         <View style={{ gap: 10 }}>
           {([[1.2, 'Mostly sitting', 'Desk job or study all day', 'sitting'], [1.375, 'Lightly active', 'College, home work, some walking', 'standing'], [1.45, 'Moderately active', 'Walking daily or gym 3 to 5 days', 'walking'], [1.625, 'Very active', 'Field work or hard training most days', 'running']] as const).map(([activity, label, note, pose]) => (

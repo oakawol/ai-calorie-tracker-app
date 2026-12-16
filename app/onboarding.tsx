@@ -3,7 +3,9 @@ import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, Pressable,
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check, Flame, Heart, HeartPulse, Settings2, Sprout, TrendingUp, Unplug } from 'lucide-react-native';
-import type { ActivityLevel, Profile } from '../shared/types';
+import type { ActivityLevel, CalculationBasis, GenderOption, Profile } from '../shared/types';
+import { bmrConstant } from '../shared/gender';
+import GenderOptions from '../client/GenderOptions';
 import { calculateDailyTargets, calculateMinBurnToday, fiberGoalG, stepsKcal, waterGoalMl } from '../shared/nutrition';
 import { useNutrition } from '../src/store';
 import { hapticGoalCelebration, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
@@ -106,7 +108,8 @@ export default function OnboardingScreen() {
   const [heightUnit, setHeightUnit] = useState('cm');
   const [weightKg, setWeightKg] = useState(70);
   const [weightUnit, setWeightUnit] = useState('kg');
-  const [sex, setSex] = useState<Profile['sex']>('male');
+  const [sex, setSex] = useState<GenderOption>('male');
+  const [calculationBasis, setCalculationBasis] = useState<CalculationBasis | undefined>(undefined);
   const avatarId = COMPANION_SPRITE_ID;
   const [activity, setActivity] = useState<ActivityLevel>(1.45);
   const [dailySteps, setDailySteps] = useState(8000);
@@ -133,6 +136,7 @@ export default function OnboardingScreen() {
       setHeightCm(Math.round(p.height));
       setWeightKg(Math.round(p.weight));
       setSex(p.sex);
+      setCalculationBasis(p.calculationBasis);
       setActivity(p.activity === 1.8 ? 1.625 : p.activity);
       setDailySteps(p.dailyStepsGoal ?? 8000);
     }
@@ -154,6 +158,7 @@ export default function OnboardingScreen() {
     weight: weightKg,
     targetWeight: goal === 'maintain' ? weightKg : targetKg,
     sex,
+    calculationBasis: sex === 'transgender' ? calculationBasis ?? 'average' : undefined,
     activity,
     goal,
     weeklyRateKg: goal === 'maintain' ? 0 : rate,
@@ -257,7 +262,7 @@ export default function OnboardingScreen() {
 
   const pickActivity = (item: typeof ACTIVITIES[number]) => {
     choose(() => {
-      const bmrApprox = 10 * weightKg + 6.25 * heightCm - 5 * age + (sex === 'male' ? 5 : -161);
+      const bmrApprox = 10 * weightKg + 6.25 * heightCm - 5 * age + bmrConstant({ sex, calculationBasis });
       const oldBaseline = ACTIVITIES.find(entry => entry.value === activity)?.steps ?? dailySteps;
       const oldBurn = bmrApprox * activity + stepsKcal(Math.max(0, dailySteps - oldBaseline), weightKg);
       const newBurn = bmrApprox * item.value;
@@ -268,10 +273,10 @@ export default function OnboardingScreen() {
     });
   };
 
-  const pickSex = (value: Profile['sex']) => {
-    choose(() => {
-      setSex(value);
-    });
+  const pickSex = (value: GenderOption, basis: CalculationBasis | undefined) => {
+    setSex(value);
+    setCalculationBasis(basis);
+    setError('');
   };
 
   if (!n.ready) {
@@ -450,29 +455,7 @@ export default function OnboardingScreen() {
                   <Text style={[s.sub, { color: colors.muted, fontSize: 12 }]}>
                     BMI {bmiValue.toFixed(1)}. {bmiHint}
                   </Text>
-                  <View style={{ flexDirection: 'row', gap: 10 }}>
-                    {(['male', 'female'] as const).map(value => {
-                      const active = sex === value;
-                      return (
-                        <Pressable
-                          key={value}
-                          accessibilityRole="radio"
-                          accessibilityLabel={value === 'male' ? 'Male' : 'Female'}
-                          accessibilityState={{ checked: active }}
-                          onPress={() => pickSex(value)}
-                          style={{
-                            flex: 1, minHeight: 92, borderRadius: 18, padding: 16, alignItems: 'center', justifyContent: 'center', gap: 7,
-                            borderWidth: active ? 2.5 : 1.5, borderColor: active ? colors.coral : colors.line,
-                            backgroundColor: active ? `${colors.coral}16` : colors.cardInner,
-                          }}
-                        >
-                          <Stamp active={active} />
-                          <Text style={{ color: colors.coral, fontSize: 24, lineHeight: 30, fontWeight: '900' }}>{value === 'male' ? 'M' : 'F'}</Text>
-                          <Text style={{ color: colors.text, fontSize: 16, fontWeight: '900' }}>{value === 'male' ? 'Male' : 'Female'}</Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
+                  <GenderOptions value={sex} calculationBasis={calculationBasis} onChange={pickSex} />
                 </>
               )}
 

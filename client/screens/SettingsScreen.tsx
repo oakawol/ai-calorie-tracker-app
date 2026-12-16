@@ -14,6 +14,7 @@ import NativeIntegrationsCard from '../NativeIntegrationsCard';
 import { IntelligenceSettings } from '../IntelligenceSettings';
 import { AppUpdateCard } from '../AppUpdateCard';
 import AppIconPicker from '../AppIconPicker';
+import GenderOptions from '../GenderOptions';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { C, s, Page, Card, Heading, Button, Field } from '../ui';
 
@@ -172,7 +173,7 @@ export default function SettingsScreen() {
               <Text style={s.sub}>Phone is stored only on this device for now. WhatsApp verification is not connected yet, so no code is sent.</Text>
               <Field label="Date of birth" value={dob} onChange={setDob} />
               <Text style={s.sub}>Date of birth is stored only on this device. Age in your profile still drives calculations.</Text>
-              <ChoiceRow label="Biological sex for calculations" options={['Male', 'Female']} value={n.profile.sex === 'male' ? 'Male' : 'Female'} onChange={(value) => void n.updateProfile({ sex: value === 'Male' ? 'male' : 'female' })} />
+              <GenderOptions value={n.profile.sex} calculationBasis={n.profile.calculationBasis} onChange={(sex, calculationBasis) => void n.updateProfile({ sex, calculationBasis })} />
               <ChoiceRow
                 label="Height unit"
                 options={['cm', 'ft']}
