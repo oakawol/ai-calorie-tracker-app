@@ -3086,7 +3086,7 @@ export default function RoomChatScreen() {
                   <Text style={{ color: dm.accent, fontSize: 13, fontWeight: '900' }}>Retry failed</Text>
                 </Pressable>
                 <Pressable accessibilityLabel="Cancel album upload" onPress={cancelAlbumUpload} style={{ paddingHorizontal: 10, paddingVertical: 8 }}>
-                  <Text style={{ color: colors.danger, fontSize: 13, fontWeight: '900' }}>Cancel</Text>
+                  <Text style={{ color: colors.danger, fontSize: 13, fontWeight: '900' }}>Cancel upload</Text>
                 </Pressable>
               </>
             )}

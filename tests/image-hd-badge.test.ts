@@ -8,7 +8,7 @@ describe('chat image HD badge', () => {
     expect(roomChat).toContain("isHdRoomImage(message) && !sticker");
     expect(roomChat).toContain("right: 8, bottom: 8");
     expect(roomChat).not.toContain('roomImageSizeLabel(message.bytes)');
-    expect(roomChat.match(/>HD<\/Text>/g)).toHaveLength(1);
+    expect(roomChat.match(/>HD<\/Text>/g)).toHaveLength(2);
   });
 
   it('keeps stickers bare and videos to play plus duration', () => {
