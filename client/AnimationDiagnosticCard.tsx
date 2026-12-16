@@ -1,14 +1,24 @@
 import React, { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import LottiePlayer, { type LottieDiagnostic } from './LottiePlayer';
+import RivePlayer, { type RiveDiagnostic } from './RivePlayer';
 import { C, s } from './ui';
 
 const moon = require('../assets/weather/moon.json');
 const flame = require('../assets/animations/streak-flame.json');
+const riveTest = require('../assets/rive/rive-test.riv');
 
 export default function AnimationDiagnosticCard() {
   const [diagnostic, setDiagnostic] = useState<LottieDiagnostic | null>(null);
+  const [riveDiagnostic, setRiveDiagnostic] = useState<RiveDiagnostic | null>(null);
   const [testKey, setTestKey] = useState(0);
+  const riveStatus = riveDiagnostic
+    ? [
+      `Rive player ${riveDiagnostic.nativePlayer ? 'yes' : 'no'}`,
+      `Loaded ${riveDiagnostic.loaded ? 'yes' : 'waiting'}`,
+      `Failed ${riveDiagnostic.failed ? 'yes' : 'no'}`,
+    ].join(' · ')
+    : 'Checking Rive player';
   const status = diagnostic
     ? [
       `Native player ${diagnostic.nativeView ? 'yes' : 'no'}`,
@@ -55,6 +65,18 @@ export default function AnimationDiagnosticCard() {
         />
       </View>
       <Text style={s.sub}>{status}</Text>
+      <View style={{ alignItems: 'center', gap: 6 }}>
+        <RivePlayer
+          key={`rive:${testKey}`}
+          source={riveTest}
+          width={92}
+          height={92}
+          active
+          onDiagnostic={setRiveDiagnostic}
+          fallback={<Text style={{ color: C.coral, fontWeight: '900' }}>No Rive player</Text>}
+        />
+        <Text style={s.sub}>{riveStatus}</Text>
+      </View>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Restart animation test"

@@ -42,3 +42,9 @@ No third party animation pack is bundled for Phase 1.
 ## Chat search animation
 
 The search to close animation in assets/animations/search-to-x.json was supplied by the app owner for Oakawol Calorie Tracker.
+
+## Rive React Native
+
+Source: @rive-app/react-native by Rive.
+Licence: MIT.
+The Rive test animation in assets/rive was created for Oakawol Calorie Tracker.

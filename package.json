@@ -1,6 +1,6 @@
 {
   "name": "reshape-nutrition",
-  "version": "1.2.11",
+  "version": "1.3.0",
   "private": true,
   "main": "expo-router/entry",
   "scripts": {
@@ -30,6 +30,7 @@
     "@kesha-antonov/react-native-background-downloader": "5.1.1",
     "@kingstinct/react-native-healthkit": "^16.2.0",
     "@react-native-async-storage/async-storage": "2.2.0",
+    "@rive-app/react-native": "0.5.20",
     "expo": "~55.0.32",
     "expo-asset": "~55.0.20",
     "expo-audio": "~55.0.18",
