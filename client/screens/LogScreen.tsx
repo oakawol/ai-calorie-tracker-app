@@ -13,11 +13,13 @@ import { FoodLibrary } from '../FoodLibrary';
 import { waterTotalMl } from '../HydrationCard';
 import MicronutrientsCard, { microSummary } from '../MicronutrientsCard';
 import PrivateMealPhoto from '../PrivateMealPhoto';
+import IngredientBreakdown from '../IngredientBreakdown';
 import VoiceMealCard from '../VoiceMealCard';
 import { useAiProcessing } from '../AiProcessing';
 import { aiJobKey } from '../../shared/aiProcessing';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { combineFoods } from '../../shared/foodHistory';
+import { scaleIngredientEstimates } from '../../shared/ingredientEstimate';
 import { fiberGoalG, foodWaterEstimateMl, scaleMacros, sumMacros, waterGoalMl } from '../../shared/nutrition';
 import type { Food, FoodHistoryEntry, IndianFood, Macros, MealType, SavedFood, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
 import { scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
@@ -593,6 +595,7 @@ export default function LogScreen() {
       serving: Math.round(multiplier * 100) / 100 + ' × ' + food.serving + ' (' + unitText + ')',
       servingGrams: Math.round(baseGrams * multiplier * 10) / 10,
       macros: scaled,
+      ingredients: scaleIngredientEstimates(food.ingredients, multiplier),
       fiber,
       sugar,
       ...(food.sodiumMg !== undefined ? { sodiumMg: Math.round(food.sodiumMg * multiplier) } : {}),
@@ -642,7 +645,7 @@ export default function LogScreen() {
     barcodeCode?: string;
     readingLabel?: boolean;
     packet?: boolean;
-    dataUri: string;
+    dataUri?: string;
   }): Food => {
     const macros = { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g };
     const needsPackWeight = estimate.needs_pack_weight === true;
@@ -653,12 +656,12 @@ export default function LogScreen() {
         : undefined;
     const per100 = servingGrams ? 100 / servingGrams : undefined;
     const round1 = (value: number) => Math.round(value * 10) / 10;
-    const missingNutrients = options.readingLabel || options.packet ? [
+    const missingNutrients = options.readingLabel || options.packet || needsPackWeight ? [
       ...(estimate.fiber_g === undefined ? ['fiber'] : []),
       ...(estimate.sugar_g === undefined ? ['sugar'] : []),
       ...(estimate.sodium_mg === undefined ? ['sodium'] : []),
       ...(estimate.saturated_fat_g === undefined ? ['saturated fat'] : []),
-    ] : [];
+    ] : [...(estimate.unknown_nutrients ?? [])];
     const badges = new Set<ScanSourceBadge>(estimate.source_badges ?? []);
     if (options.packet) {
       badges.add('front');
@@ -677,7 +680,11 @@ export default function LogScreen() {
       name: estimate.food_name,
       serving: needsPackWeight ? '1 pack' : estimate.serving_description,
       source: options.barcodeCode ? 'barcode' : 'ai_scan',
-      image: options.dataUri,
+      ...(options.dataUri ? { image: options.dataUri } : {}),
+      ...(estimate.transcript ? { transcript: estimate.transcript } : {}),
+      ...(!needsPackWeight && !options.packet && !options.readingLabel && estimate.ingredients?.length
+        ? { ingredients: estimate.ingredients.map(item => ({ ...item })) }
+        : {}),
       ...(estimate.brand ? { brand: estimate.brand } : {}),
       ...(quantity ? { quantity } : {}),
       ...(servingGrams ? { servingGrams } : {}),
@@ -710,6 +717,31 @@ export default function LogScreen() {
         ...(!needsPackWeight && estimate.saturated_fat_g !== undefined ? { saturatedFat: round1(estimate.saturated_fat_g * per100) } : {}),
       } } : {}),
       macros,
+    };
+  };
+
+  const correctedFoodFromEstimate = (snapshot: Food, estimate: ScannerEstimate): Food => {
+    const next = foodFromEstimate(estimate, {});
+    return {
+      ...snapshot,
+      ...next,
+      id: snapshot.id,
+      image: snapshot.image,
+      photoId: snapshot.photoId,
+      generatedSpriteKey: snapshot.generatedSpriteKey,
+      favorite: snapshot.favorite,
+      category: snapshot.category,
+      sourceName: snapshot.sourceName,
+      scanSourceBadges: snapshot.scanSourceBadges,
+      transcript: estimate.transcript ?? snapshot.transcript,
+      fiber: estimate.fiber_g,
+      sugar: estimate.sugar_g,
+      ingredients: next.ingredients,
+      missingNutrients: next.missingNutrients,
+      nutritionPer100g: next.nutritionPer100g,
+      servingGrams: next.servingGrams,
+      brand: next.brand ?? snapshot.brand,
+      quantity: next.quantity,
     };
   };
 
@@ -959,7 +991,7 @@ export default function LogScreen() {
           readyLabel: 'Meal macros are ready',
           resultRoute: '/log',
           task: signal => estimateVoiceMeal({ text: mealText }, signal),
-          onResult: estimate => openPreview({ id: 'ai-text-' + Date.now(), name: estimate.food_name, serving: estimate.serving_description, transcript: estimate.transcript, source: 'ai_scan', fiber: estimate.fiber_g, sugar: estimate.sugar_g, macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } }),
+          onResult: estimate => openPreview(foodFromEstimate(estimate, {})),
           onError: error => setMessage(error.message),
           onCancel: () => setMessage('AI meal check cancelled.'),
         });
@@ -1400,6 +1432,18 @@ export default function LogScreen() {
               </Pressable>
             </View>}
             {packetPhotoSection}
+            {!!food?.ingredients?.length && !!scaled && <IngredientBreakdown
+              food={food}
+              multiplier={multiplier}
+              draft={{
+                calories: scaled.calories,
+                protein: scaled.protein,
+                carbs: scaled.carbs,
+                fat: scaled.fat,
+                fiber: baseExtras.fiber === undefined ? undefined : Math.round(baseExtras.fiber * multiplier * 10) / 10,
+                sugar: baseExtras.sugar === undefined ? undefined : Math.round(baseExtras.sugar * multiplier * 10) / 10,
+              }}
+            />}
             <Field label="Food name" value={editName} onChange={setEditName} />
             {!!editTranscript && <View style={{ gap: 8 }}>
               <Text style={s.sub}>What AI heard. Fix it if wrong, then check again.</Text>
@@ -1420,7 +1464,7 @@ export default function LogScreen() {
                   resultRoute: '/log',
                   task: signal => estimateVoiceMeal({ text: transcriptText }, signal),
                   onResult: estimate => {
-                    const corrected: Food = { ...snapshot, name: estimate.food_name, serving: estimate.serving_description, transcript: estimate.transcript, fiber: estimate.fiber_g ?? snapshot.fiber, sugar: estimate.sugar_g ?? snapshot.sugar, macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } };
+                    const corrected = correctedFoodFromEstimate(snapshot, estimate);
                     openPreview(corrected);
                     setMessage('Checked from your transcript. Confirm the numbers before saving.');
                   },
@@ -1434,7 +1478,7 @@ export default function LogScreen() {
               {(food.sodiumMg !== undefined || food.saturatedFat !== undefined) && <Text style={s.sub}>This serving:{food.sodiumMg !== undefined ? ' Sodium ' + Math.round(food.sodiumMg * multiplier) + ' mg' : ''}{food.sodiumMg !== undefined && food.saturatedFat !== undefined ? ' ·' : ''}{food.saturatedFat !== undefined ? ' Saturated fat ' + Math.round(food.saturatedFat * multiplier * 10) / 10 + ' g' : ''}</Text>}
               {!!food.sourceName && <Text style={[s.sub, { fontSize: 12 }]}>Source: {food.sourceName}{food.completeness !== undefined ? ' · Label completeness ' + Math.round(food.completeness * 100) + '%' : ''}</Text>}
               {!!food.sourceUrl && <Text style={[s.sub, { fontSize: 11 }]}>{food.sourceUrl}</Text>}
-              {!!food.missingNutrients?.length && <Text style={[s.sub, { fontSize: 12 }]}>Not on label data: {food.missingNutrients.join(', ')}. These stay blank, not zero.</Text>}
+              {!!food.missingNutrients?.length && <Text style={[s.sub, { fontSize: 12 }]}>Unknown: {food.missingNutrients.join(', ')}. These stay blank, not zero.</Text>}
               {food.nutritionWarnings?.map(warning => <Text key={warning} style={[s.sub, { color: C.coral, fontSize: 12, fontWeight: '700' }]}>{warning}</Text>)}
             </View>}
             {!!food?.needsPackWeight && (!packetPhotos.back || food.scanSourceBadges?.includes('back_label')) && <View style={{ backgroundColor: C.cardInner, borderColor: C.coral, borderWidth: 1, borderRadius: 16, padding: 13, gap: 9 }}>
@@ -1524,7 +1568,7 @@ export default function LogScreen() {
                         setPacketPhotos({ front: packetFront, back: packetBack });
                         openPreview(foodFromEstimate(estimate, { packet: true, dataUri: packetFront.dataUri }));
                       } else {
-                        const corrected: Food = { ...snapshot, name: estimate.food_name, serving: estimate.serving_description, fiber: estimate.fiber_g ?? snapshot.fiber, sugar: estimate.sugar_g ?? snapshot.sugar, macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } };
+                        const corrected = correctedFoodFromEstimate(snapshot, estimate);
                         openPreview(corrected);
                       }
                       setCorrection('');

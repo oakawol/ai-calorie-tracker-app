@@ -30,7 +30,7 @@ export default function VoiceMealCard({onPreview}: {onPreview: (food:Food)=>void
    readyLabel:'Your voice meal is ready',
    resultRoute:'/log',
    task:async signal=>estimateVoiceMeal(audio?await audioUriToPayload(audioUri!):{text:mealText},signal),
-   onResult:estimate=>onPreview({id:'voice-'+Date.now(),name:estimate.food_name,serving:estimate.serving_description,source:'ai_scan',transcript:estimate.transcript,macros:{calories:estimate.estimated_calories,protein:estimate.protein_g,carbs:estimate.carbs_g,fat:estimate.fat_g}}),
+   onResult:estimate=>onPreview({id:'voice-'+Date.now(),name:estimate.food_name,serving:estimate.serving_description,source:'ai_scan',transcript:estimate.transcript,fiber:estimate.fiber_g,sugar:estimate.sugar_g,ingredients:estimate.ingredients,missingNutrients:estimate.unknown_nutrients?.length?[...estimate.unknown_nutrients]:undefined,macros:{calories:estimate.estimated_calories,protein:estimate.protein_g,carbs:estimate.carbs_g,fat:estimate.fat_g}}),
    onError:error=>setError(error.message),
    onCancel:()=>setError('AI meal check cancelled.'),
   });
