@@ -1,12 +1,13 @@
-import React, { useEffect, useState } from 'react';
-import { Pressable, Switch, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
-import { Bell, CalendarRange, ChartNoAxesCombined, CircleUserRound, ImagePlus, PencilLine, Settings as SettingsIcon, ShieldCheck, Sparkles, Sprout, Target, TriangleAlert } from 'lucide-react-native';
+import { Bell, CalendarRange, ChartNoAxesCombined, CircleUserRound, ImagePlus, PencilLine, Settings as SettingsIcon, ShieldCheck, Sparkles, Target, TriangleAlert } from 'lucide-react-native';
 import NativeIntegrationsCard from '../NativeIntegrationsCard';
 import PixelAvatar from '../PixelAvatar';
 import ProfileAvatar from '../ProfileAvatar';
 import ProfilePhotoEditor from '../ProfilePhotoEditor';
 import ProfileSection from '../ProfileSection';
+import CurrentJourneyCard, { CurrentJourneyCollapsed, friendlyJourneyDate, JourneyDirectionIcon } from '../CurrentJourneyCard';
 import ThemeLogo from '../ThemeLogo';
 import { COMPANION_SPRITE_ID } from '../../shared/profilePhoto';
 import { IntelligenceSettings } from '../IntelligenceSettings';
@@ -39,6 +40,11 @@ export default function ProfileScreen() {
   const [waterGoal, setWaterGoal] = useState(String(((n.profile.waterGoalMl ?? n.goals.waterMl ?? 2500) / 1000).toFixed(2)));
   const [weightGoal, setWeightGoal] = useState(String(n.profile.targetWeight));
   const dynamicOn = n.profile.dynamicCalories ?? n.appSettings.dynamicCalories;
+  const profileScrollRef = useRef<ScrollView | null>(null);
+  const profileScrollOffset = useRef(0);
+  const profileViewportHeight = useRef(0);
+  const sectionOffsets = useRef<Record<string, number>>({});
+  const [editJourneyExpanded, setEditJourneyExpanded] = useState(false);
 
   useEffect(() => {
     if (n.authKind === 'oracle') void n.weeklyReportEmail().then(setWeeklyReport).catch(() => setWeeklyReport(null));
@@ -92,7 +98,45 @@ export default function ProfileScreen() {
   const expectedGoalDate = weeklyRate > 0 && remainingKg > 0.05
     ? shiftDate(localDate(), Math.ceil((remainingKg / weeklyRate) * 7))
     : null;
-  const goalName = n.profile.goal === 'lose' ? 'Lose weight journey' : n.profile.goal === 'gain' ? 'Build muscle journey' : 'Maintain and feel great';
+  const goalName = n.profile.goal === 'lose' ? 'Lose weight' : n.profile.goal === 'gain' ? 'Healthy gain' : 'Maintain journey';
+  const sortedWeights = [...n.weights].sort((a, b) => a.date.localeCompare(b.date));
+  const stableDays = (() => {
+    if (n.profile.goal !== 'maintain' || sortedWeights.length === 0) return 0;
+    const low = goalWeight - 0.5;
+    const high = goalWeight + 0.5;
+    let firstStableDate: string | null = null;
+    for (let index = sortedWeights.length - 1; index >= 0; index -= 1) {
+      const entry = sortedWeights[index]!;
+      if (entry.weight < low || entry.weight > high) break;
+      firstStableDate = entry.date;
+    }
+    if (!firstStableDate) return 0;
+    const days = Math.round((new Date(`${localDate()}T12:00:00Z`).getTime() - new Date(`${firstStableDate}T12:00:00Z`).getTime()) / 86400000) + 1;
+    return Math.max(1, days);
+  })();
+  const scrollSectionIntoView = (id: string) => {
+    const y = sectionOffsets.current[id];
+    if (y === undefined) return;
+    const viewport = profileViewportHeight.current;
+    const offset = profileScrollOffset.current;
+    const headerBottom = y + 96;
+    const visibleBottom = offset + Math.max(320, viewport - 150);
+    if (y >= offset + 8 && headerBottom <= visibleBottom) return;
+    requestAnimationFrame(() => {
+      profileScrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
+    });
+  };
+  const sectionProps = (id: string) => ({
+    onExpand: () => scrollSectionIntoView(id),
+    onLayout: (y: number) => { sectionOffsets.current[id] = y; },
+  });
+  const openEditJourney = () => {
+    setEditJourneyExpanded(true);
+    requestAnimationFrame(() => {
+      const y = sectionOffsets.current['edit-journey'];
+      if (y !== undefined) profileScrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
+    });
+  };
   const firstMealDate = [...n.logs].sort((a, b) => a.date.localeCompare(b.date))[0]?.date;
   const stats: [string, string, string][] = [
     ['Longest streak', `${n.streak.longest} days`, `Current ${n.streak.current} days`],
@@ -117,7 +161,7 @@ export default function ProfileScreen() {
   }, 'Journey targets saved.');
 
   return (
-    <Page>
+    <Page scrollRef={profileScrollRef} onScrollOffset={(offset) => { profileScrollOffset.current = offset; }} onViewportHeight={(height) => { profileViewportHeight.current = height; }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
         <ThemeLogo size={52} />
         <View style={{ flex: 1, minWidth: 0 }}>
@@ -145,29 +189,42 @@ export default function ProfileScreen() {
         </View>
       </Card>
 
-      <ProfileSection id="weekly-report" title="Weekly Report" summary={`${weekStart} to ${localDate()}`} icon={<CalendarRange color={C.orange} size={22} />}>
+      <ProfileSection id="profile-photo" title="Profile photo" summary={hasProfilePhoto ? 'Your photo is showing in header, Social and chat' : 'Add your photo or keep your initials'} icon={<ImagePlus color={C.periwinkle} size={22} />} {...sectionProps('profile-photo')}>
+        <ProfilePhotoEditor embedded />
+      </ProfileSection>
+      <ProfileSection id="weekly-report" title="Weekly Report" summary={`${friendlyJourneyDate(weekStart)} to ${friendlyJourneyDate(localDate())}`} icon={<CalendarRange color={C.orange} size={22} />} {...sectionProps('weekly-report')}>
         <Text style={s.sub}>Nutrition, activity, progress and clear actions for next week.</Text>
         <Button title="Open weekly report" onPress={() => router.push('/weekly-report' as never)} />
       </ProfileSection>
 
-      <ProfileSection id="current-journey" title="Current Journey" summary={`${goalName} · ${Math.round(journeyDone * 100)}% of the way · goal ${goalWeight.toFixed(1)} kg`} icon={<Sprout color={C.green} size={22} />}>
-        <Text style={[s.title, { fontSize: 24 }]}>{goalName}</Text>
-        <View style={{ gap: 8 }}>
-          <View style={s.row}>
-            <Text style={s.sub}>Start {startWeight.toFixed(1)} kg</Text>
-            <Text style={[s.sub, { color: C.coral, fontWeight: '800' }]}>Now {latestWeight.toFixed(1)} kg</Text>
-            <Text style={s.sub}>Goal {goalWeight.toFixed(1)} kg</Text>
-          </View>
-          <Progress value={journeyDone} color={C.coral} />
-          <Text style={s.sub}>
-            {Math.round(journeyDone * 100)}% of the way
-            {expectedGoalDate ? ` · expected goal date ${expectedGoalDate} at ${weeklyRate} kg per week` : remainingKg <= 0.05 ? ' · goal reached, amazing work' : ''}
-          </Text>
-        </View>
-        <Text style={s.sub}>Daily targets now: {n.goals.calories} kcal · protein {n.goals.protein} g · carbs {n.goals.carbs} g · fat {n.goals.fat} g</Text>
+      <ProfileSection
+        id="current-journey"
+        title="Current Journey"
+        summary={n.weights.length === 0 ? 'Add your first weight to build your path' : `${goalName} · ${Math.round(journeyDone * 100)}% complete${expectedGoalDate ? ` · Goal ${friendlyJourneyDate(expectedGoalDate)}` : remainingKg <= 0.05 ? ' · Goal reached' : ''}`}
+        icon={<JourneyDirectionIcon goal={n.profile.goal} />}
+        collapsedContent={n.weights.length > 0 ? <CurrentJourneyCollapsed latestWeight={latestWeight} goalWeight={goalWeight} progress={journeyDone} goal={n.profile.goal} /> : undefined}
+        collapsedContentHeight={44}
+        {...sectionProps('current-journey')}
+      >
+        <CurrentJourneyCard
+          goal={n.profile.goal}
+          hasWeight={n.weights.length > 0}
+          startWeight={startWeight}
+          latestWeight={latestWeight}
+          goalWeight={goalWeight}
+          weeklyRate={weeklyRate}
+          expectedGoalDate={expectedGoalDate}
+          stableDays={stableDays}
+          calories={n.goals.calories}
+          protein={n.goals.protein}
+          carbs={n.goals.carbs}
+          fat={n.goals.fat}
+          onEdit={openEditJourney}
+          onStart={() => router.push('/onboarding')}
+        />
       </ProfileSection>
 
-      <ProfileSection id="your-stats" title="Your stats" summary={`${n.streak.current} day streak · ${n.logs.length} meals logged`} icon={<ChartNoAxesCombined color={C.blue} size={22} />}>
+      <ProfileSection id="your-stats" title="Your stats" summary={`${n.streak.current} day streak · ${n.logs.length} meals logged`} icon={<ChartNoAxesCombined color={C.blue} size={22} />} {...sectionProps('your-stats')}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
           {stats.map(([label, value, detail]) => (
             <View key={label} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, borderRadius: 14, padding: 14, gap: 3 }}>
@@ -179,7 +236,11 @@ export default function ProfileScreen() {
         </View>
       </ProfileSection>
 
-      <ProfileSection id="edit-journey" title="Edit Current Journey" summary={`Protein ${proteinGoal} g · steps ${stepsGoal} · water ${waterGoal} L`} icon={<PencilLine color={C.purple} size={22} />}>
+      <ProfileSection id="reminders-health" title="Reminders and health sync" summary="Reminders, health connection, background steps and chat push" icon={<Bell color={C.yellow} size={22} />} {...sectionProps('reminders-health')}>
+        <NativeIntegrationsCard embedded />
+      </ProfileSection>
+
+      <ProfileSection id="edit-journey" title="Edit Current Journey" summary={`Protein ${proteinGoal} g · steps ${stepsGoal} · water ${waterGoal} L`} icon={<PencilLine color={C.purple} size={22} />} expanded={editJourneyExpanded} onExpandedChange={setEditJourneyExpanded} {...sectionProps('edit-journey')}>
         <Button title="Start a new journey" secondary onPress={() => router.push('/onboarding')} />
         <View style={s.row}>
           <View style={{ flex: 1, minWidth: 0 }}>
@@ -210,7 +271,7 @@ export default function ProfileScreen() {
         <Button title="Save journey targets" disabled={busy} onPress={saveJourney} />
       </ProfileSection>
 
-      <ProfileSection id="daily-target" title="Your daily target" summary={finalTargets ? `${finalTargets.calories.toLocaleString()} kcal · protein ${finalTargets.protein} g · carbs ${finalTargets.carbs} g · fat ${finalTargets.fat} g` : 'Add valid details to calculate your target'} badge={goalDirty ? 'Unsaved' : undefined} icon={<Target color={C.pink} size={22} />}>
+      <ProfileSection id="daily-target" title="Your daily target" summary={finalTargets ? `${finalTargets.calories.toLocaleString()} kcal · protein ${finalTargets.protein} g · carbs ${finalTargets.carbs} g · fat ${finalTargets.fat} g` : 'Add valid details to calculate your target'} badge={goalDirty ? 'Unsaved' : undefined} icon={<Target color={C.pink} size={22} />} {...sectionProps('daily-target')}>
         {finalTargets ? <View style={{ gap: 4 }}><Text style={{ color: C.coral, fontSize: 34, fontWeight: '900' }}>{finalTargets.calories.toLocaleString()} kcal</Text><Text style={s.sub}>Protein {finalTargets.protein} g · Carbs {finalTargets.carbs} g · Fat {finalTargets.fat} g · Fiber {finalTargets.fiber ?? 30} g · Water {((finalTargets.waterMl ?? 2500) / 1000).toFixed(1)} L · Steps {(p.dailyStepsGoal ?? 8000).toLocaleString()}</Text></View> : <Text style={s.sub}>Enter valid details to see your daily target.</Text>}
         <Field label="Display name" value={p.displayName} onChange={(displayName) => setP({ ...p, displayName })} />
         <View style={[s.row, { flexWrap: 'wrap' }]}>
@@ -276,22 +337,15 @@ export default function ProfileScreen() {
         )}
       </ProfileSection>
 
-      <ProfileSection id="profile-photo" title="Profile photo" summary={hasProfilePhoto ? 'Your photo is showing in header, Social and chat' : 'Add your photo or keep your initials'} icon={<ImagePlus color={C.periwinkle} size={22} />}>
-        <ProfilePhotoEditor embedded />
-      </ProfileSection>
-      <ProfileSection id="ai-scanner" title="AI and scanner" summary="Adaptive energy estimate and scanner settings" icon={<Sparkles color={C.lavender} size={22} />}>
+      <ProfileSection id="ai-scanner" title="AI and scanner" summary="Adaptive energy estimate and scanner settings" icon={<Sparkles color={C.lavender} size={22} />} {...sectionProps('ai-scanner')}>
         <IntelligenceSettings embedded />
       </ProfileSection>
-      <ProfileSection id="reminders-health" title="Reminders and health sync" summary="Reminders, health connection, background steps and chat push" icon={<Bell color={C.yellow} size={22} />}>
-        <NativeIntegrationsCard embedded />
-      </ProfileSection>
-
-      <ProfileSection id="settings" title="Settings" summary="Personal info, app settings, sources and subscription" icon={<SettingsIcon color={C.blue} size={22} />}>
+      <ProfileSection id="settings" title="Settings" summary="Personal info, app settings, sources and subscription" icon={<SettingsIcon color={C.blue} size={22} />} {...sectionProps('settings')}>
         <Text style={s.sub}>Open the full Settings page for account, sources, app icon and more.</Text>
         <Button title="Open Settings" onPress={() => router.push('/settings' as never)} />
       </ProfileSection>
 
-      <ProfileSection id="account" title="Your account" summary={n.user ? (n.user.email ?? 'Signed in') : 'Local mode · sign in to sync'} icon={<CircleUserRound color={C.green} size={22} />}>
+      <ProfileSection id="account" title="Your account" summary={n.user ? (n.user.email ?? 'Signed in') : 'Local mode · sign in to sync'} icon={<CircleUserRound color={C.green} size={22} />} {...sectionProps('account')}>
         <Text style={s.sub}>{n.user ? n.user.email : 'You are in local mode on this device. Sign in with your Oakawol email account to sync with Oracle.'}</Text>
         {n.user ? (
           <Button title="Sign out" secondary onPress={() => void act(n.signOut, 'Signed out.')} />
@@ -304,7 +358,7 @@ export default function ProfileScreen() {
       </ProfileSection>
 
       {n.authKind === 'oracle' && (<>
-        <ProfileSection id="privacy-reports" title="Privacy and weekly email" summary={`Weekly PDF email ${weeklyReport === null ? 'checking' : weeklyReport ? 'on' : 'off'} · private meal photos`} icon={<ShieldCheck color={C.periwinkle} size={22} />}>
+        <ProfileSection id="privacy-reports" title="Privacy" summary={`Weekly PDF email ${weeklyReport === null ? 'checking' : weeklyReport ? 'on' : 'off'} · private meal photos`} icon={<ShieldCheck color={C.periwinkle} size={22} />} {...sectionProps('privacy-reports')}>
           <Text style={s.label}>Your private meal photos</Text>
           <Text style={s.sub}>Meal photos you save while signed in are stored privately on the Oakawol server for your account only. Other users cannot open them. Deleting a meal removes its photo when nothing else uses it.</Text>
           <View style={s.row}>
@@ -320,7 +374,7 @@ export default function ProfileScreen() {
             </View>
           </View>
         </ProfileSection>
-        <ProfileSection id="danger-zone" title="Danger zone" summary="Permanently delete your account and private data" danger icon={<TriangleAlert color={C.danger} size={22} />}>
+        <ProfileSection id="danger-zone" title="Danger zone" summary="Permanently delete your account and private data" danger icon={<TriangleAlert color={C.danger} size={22} />} {...sectionProps('danger-zone')}>
           <Text style={[s.label, { color: C.danger }]}>Delete account</Text>
           <Text style={[s.sub, { color: C.text }]}>This permanently deletes your Oakawol account, diary and private meal photos from the live server. Private backups expire within 14 days. This cannot be undone.</Text>
           {!confirmDelete ? (

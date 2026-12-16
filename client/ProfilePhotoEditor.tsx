@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Alert, Platform, Pressable, Text, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
-import { Camera, Images, Trash2 } from 'lucide-react-native';
+import { Camera, Crop, Images, Trash2 } from 'lucide-react-native';
 import { useNutrition } from '../src/store';
 import { oracleDeleteProfilePhoto, oracleUploadProfilePhoto } from '../src/lib/oracleAuth';
 import { hapticStrongSelection } from '../src/utils/haptics';
@@ -93,7 +93,84 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
     ]);
   };
 
-  const Wrapper = embedded ? View : Card;
+  if (embedded) {
+    return (
+      <View style={{ gap: 13 }}>
+        <View style={{ alignItems: 'center', gap: 8, paddingTop: 2 }}>
+          <View style={{ width: 112, height: 112, alignItems: 'center', justifyContent: 'center' }}>
+            <View style={{ borderWidth: 3, borderColor: C.orange, borderRadius: 56, padding: 2 }}>
+              <ProfileAvatar
+                name={n.profile.displayName}
+                userId={n.user?.id}
+                photoUpdatedAt={n.profile.profilePhotoUpdatedAt}
+                localPhotoUri={n.profile.profilePhotoDataUri}
+                size={100}
+              />
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Take profile photo"
+              disabled={busy}
+              onPress={() => void choose('camera')}
+              style={({ pressed }) => ({
+                position: 'absolute',
+                right: 0,
+                bottom: 0,
+                width: 40,
+                height: 40,
+                borderRadius: 20,
+                backgroundColor: C.orange,
+                borderWidth: 3,
+                borderColor: C.card,
+                alignItems: 'center',
+                justifyContent: 'center',
+                opacity: busy ? 0.55 : pressed ? 0.82 : 1,
+                transform: [{ scale: pressed ? 0.94 : 1 }],
+              })}
+            >
+              <Camera color={C.onAccent} size={19} strokeWidth={2.6} />
+            </Pressable>
+          </View>
+          <Text style={[s.sub, { textAlign: 'center' }]}>Shows in header, chat and reports</Text>
+          <Text style={[s.sub, { fontSize: 11, textAlign: 'center' }]}>{n.user ? 'Private account storage. Chat members can see your profile photo.' : 'Your guest photo stays on this device.'}</Text>
+        </View>
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Take profile photo" disabled={busy} onPress={() => void choose('camera')} style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: 52, borderRadius: 16, backgroundColor: C.orange, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: busy ? 0.55 : pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
+            <Camera color={C.onAccent} size={19} />
+            <Text numberOfLines={1} style={{ color: C.onAccent, fontWeight: '900', fontSize: 14 }}>{busy ? 'Saving' : 'Take photo'}</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Choose profile photo from gallery" disabled={busy} onPress={() => void choose('gallery')} style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: 52, borderRadius: 16, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: busy ? 0.55 : pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
+            <Images color={C.text} size={19} />
+            <Text numberOfLines={1} style={{ color: C.text, fontWeight: '900', fontSize: 14 }}>Gallery</Text>
+          </Pressable>
+        </View>
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Change profile photo" disabled={busy} onPress={() => void choose('gallery')} style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: 48, borderRadius: 16, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.55 : pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
+            <Text numberOfLines={1} style={{ color: C.text, fontWeight: '900', fontSize: 13.5 }}>Change photo</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Remove profile photo" disabled={busy || !hasPhoto} onPress={confirmRemove} style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: 48, borderRadius: 16, borderWidth: 1.5, borderColor: C.danger, backgroundColor: C.dangerSurface, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, opacity: busy || !hasPhoto ? 0.45 : pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
+            <Trash2 color={C.danger} size={16} />
+            <Text numberOfLines={1} style={{ color: C.danger, fontWeight: '900', fontSize: 13.5 }}>Remove</Text>
+          </Pressable>
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 13, borderWidth: 1.5, borderStyle: 'dashed', borderColor: C.line, borderRadius: 16, padding: 13, backgroundColor: C.cardInner }}>
+          <View style={{ width: 52, height: 52, flexShrink: 0, borderRadius: 14, backgroundColor: C.card, borderWidth: 1, borderColor: C.orange, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+            <ProfileAvatar name={n.profile.displayName} userId={n.user?.id} photoUpdatedAt={n.profile.profilePhotoUpdatedAt} localPhotoUri={n.profile.profilePhotoDataUri} size={48} />
+          </View>
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+              <Crop color={C.orange} size={16} />
+              <Text style={{ color: C.text, fontWeight: '900', fontSize: 14 }}>Square crop preview</Text>
+            </View>
+            <Text style={s.sub}>Drag and zoom, then save.</Text>
+          </View>
+        </View>
+        {!!message && <Text accessibilityRole="alert" style={[s.sub, { color: C.text }]}>{message}</Text>}
+      </View>
+    );
+  }
+
+  const Wrapper = Card;
   return (
     <Wrapper style={{ gap: 13 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>

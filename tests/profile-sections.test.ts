@@ -31,7 +31,10 @@ describe('Profile collapsed sections', () => {
     expect(section).toContain('expandedThisSession.has(id)');
     expect(section).toContain('accessibilityState={{ expanded }}');
     expect(section).toContain('ChevronDown');
-    expect(section).toContain('hapticTabSelect');
+    expect(section).toContain('hapticStrongSelection');
+    expect(section).toContain("position: 'absolute'");
+    expect(section).toContain('animatedHeight');
+    expect(section).toContain('reduceMotionChanged');
     expect(section).not.toContain('AsyncStorage');
   });
 });
@@ -49,5 +52,33 @@ describe('Profile buttons in black and white themes', () => {
     expect(profile).not.toContain('#1A0B0F');
     expect(ui).toContain('disabled ? colors.muted');
     expect(ui).toContain('borderColor: disabled ? colors.line');
+  });
+});
+
+
+describe('Approved Profile order and Current Journey', () => {
+  it('keeps Profile photo above Weekly Report and approved section order', () => {
+    const profile = readFileSync('client/screens/ProfileScreen.tsx', 'utf8');
+    const ids = ['profile-photo', 'weekly-report', 'current-journey', 'your-stats', 'reminders-health', 'edit-journey', 'daily-target', 'account', 'privacy-reports', 'danger-zone'];
+    const positions = ids.map((id) => profile.indexOf(`id="${id}"`));
+    expect(positions.every((position) => position >= 0)).toBe(true);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+    expect(profile).toContain('scrollSectionIntoView');
+    expect(profile).toContain('CurrentJourneyCollapsed');
+  });
+
+  it('renders premium journey states with real values', () => {
+    const journey = readFileSync('client/CurrentJourneyCard.tsx', 'utf8');
+    for (const text of ['LOST SO FAR', 'GAINED SO FAR', 'Your path', 'Daily targets', 'Edit journey', 'No weight yet', 'Goal reached', 'Stay in your healthy range', 'friendlyJourneyDate']) {
+      expect(journey).toContain(text);
+    }
+    expect(journey).not.toContain('Preview sample');
+  });
+
+  it('renders approved profile photo editor', () => {
+    const editor = readFileSync('client/ProfilePhotoEditor.tsx', 'utf8');
+    for (const text of ['Shows in header, chat and reports', 'Take photo', 'Gallery', 'Change photo', 'Remove', 'Square crop preview']) {
+      expect(editor).toContain(text);
+    }
   });
 });
