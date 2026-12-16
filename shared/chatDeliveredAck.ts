@@ -16,6 +16,10 @@ export function parseChatDeliveredAck(payload: unknown): ChatDeliveredAck | null
   for (let depth = 0; depth < 6 && queue.length; depth += 1) {
     const next: unknown[] = [];
     for (const item of queue) {
+      if (typeof item === 'string') {
+        try { next.push(JSON.parse(item) as unknown); } catch { /* not JSON */ }
+        continue;
+      }
       if (!item || typeof item !== 'object' || seen.has(item)) continue;
       seen.add(item);
       const record = item as Record<string, unknown>;
@@ -24,7 +28,7 @@ export function parseChatDeliveredAck(payload: unknown): ChatDeliveredAck | null
       if (ROOM_ID.test(roomId) && Number.isFinite(createdAt) && createdAt > 0) {
         return { roomId, createdAt: Math.floor(createdAt) };
       }
-      for (const key of ['data', 'notification', 'request', 'content', 'trigger', 'remoteMessage']) {
+      for (const key of ['data', 'dataString', 'body', 'payload', 'notification', 'request', 'content', 'trigger', 'remoteMessage']) {
         const value = record[key];
         if (typeof value === 'string') {
           try { next.push(JSON.parse(value) as unknown); } catch { /* not JSON */ }

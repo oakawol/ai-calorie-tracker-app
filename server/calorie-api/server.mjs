@@ -2917,6 +2917,7 @@ async function addMusicSong(room, member, input) {
 
 async function sendPush(messages) {
   return sendPushMessages(messages, {
+    logAll: true,
     deleteToken: token => db.prepare('DELETE FROM push_tokens WHERE token = ?').run(token),
   });
 }

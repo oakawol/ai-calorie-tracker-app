@@ -122,6 +122,7 @@ export function fcmDeliveredPayload(message) {
         // One queued wake per room is enough. The newest createdAt
         // marks every earlier message delivered without marking read.
         collapse_key: roomId ? `chat-delivered-${roomId}` : undefined,
+        direct_boot_ok: true,
       },
     },
   };
@@ -303,9 +304,13 @@ export async function sendPushMessages(messages, options = {}) {
   }
   const directResults = await Promise.all(directJobs);
   const acceptedMessages = new Set();
+  let ackAttempted = 0;
+  let ackAccepted = 0;
   const deletedTokens = new Set();
   for (const { message, kind, result } of directResults) {
+    if (kind === 'delivered') ackAttempted += 1;
     if (result.ok) {
+      if (kind === 'delivered') ackAccepted += 1;
       // A muted ack only message counts through its delivered wake.
       // A visible message counts through its visible alert.
       if (message.ackOnly ? kind === 'delivered' : kind === 'visible') acceptedMessages.add(message);
@@ -322,7 +327,7 @@ export async function sendPushMessages(messages, options = {}) {
   if (messages.length && (accepted < messages.length || Object.keys(failures).length || options.logAll)) {
     // Counts and provider error codes only. Never tokens or message text.
     const summary = Object.entries(failures).map(([code, count]) => `${code}:${count}`).join(' ');
-    (options.logger || console.log)(`push attempted=${messages.length} accepted=${accepted}${summary ? ` failures=${summary}` : ''}`);
+    (options.logger || console.log)(`push attempted=${messages.length} accepted=${accepted} ackAttempted=${ackAttempted} ackAccepted=${ackAccepted}${summary ? ` failures=${summary}` : ''}`);
   }
-  return { attempted: messages.length, accepted, failures };
+  return { attempted: messages.length, accepted, ackAttempted, ackAccepted, failures };
 }

@@ -88,6 +88,7 @@ test('delivered wake is data only with no visible text', () => {
   assert.equal(wake.message.data.message, undefined);
   assert.equal(wake.message.android.priority, 'HIGH');
   assert.equal(wake.message.android.collapse_key, 'chat-delivered-room-1');
+  assert.equal(wake.message.android.direct_boot_ok, true);
 });
 
 test('android chat sends visible alert and silent delivered wake', async () => {
@@ -113,13 +114,13 @@ test('android chat sends visible alert and silent delivered wake', async () => {
   };
   const chat = { ...message, data: { ...message.data, createdAt: 123456 } };
   const visible = await sendPushMessages([chat], { config, fetchImpl });
-  assert.deepEqual(visible, { attempted: 1, accepted: 1, failures: {} });
+  assert.deepEqual(visible, { attempted: 1, accepted: 1, ackAttempted: 1, ackAccepted: 1, failures: {} });
   assert.equal(sent.length, 2);
   assert.equal(sent.filter(item => item.message.notification).length, 1);
   assert.equal(sent.filter(item => !item.message.notification).length, 1);
   sent.length = 0;
   const muted = await sendPushMessages([{ ...chat, ackOnly: true }], { config, fetchImpl });
-  assert.deepEqual(muted, { attempted: 1, accepted: 1, failures: {} });
+  assert.deepEqual(muted, { attempted: 1, accepted: 1, ackAttempted: 1, ackAccepted: 1, failures: {} });
   assert.equal(sent.length, 1);
   assert.equal(sent[0].message.notification, undefined);
   assert.equal(sent[0].message.data.ackType, 'chat-delivered');

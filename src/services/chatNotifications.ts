@@ -5,7 +5,9 @@ import { crossedStepMilestones, highestFreshStepMilestone } from '../../shared/s
 import { CALORIE_API_URL, oracleSessionToken } from '../lib/oracleAuth';
 import type { RoomMessage, RoomMusicInvite } from '../lib/roomChat';
 import { parseChatDeepLink } from '../../shared/chatDeepLink';
-import { parseChatDeliveredAck } from '../../shared/chatDeliveredAck';
+import { ackDeliveredPayload, clearPendingDeliveredAcks, ensureChatDeliveredTask, flushPendingDeliveredAcks } from './chatDeliveredTask';
+
+export { CHAT_DELIVERED_TASK, flushPendingDeliveredAcks } from './chatDeliveredTask';
 
 export { parseChatDeepLink };
 
@@ -17,123 +19,6 @@ let lastRegisteredToken: string | null = null;
 let lastRegisteredTokenType: 'native' | 'expo' | null = null;
 let tokenListenerStarted = false;
 let ntfyCompanionConnected = false;
-let backgroundTaskReady: Promise<void> | undefined;
-
-export const CHAT_DELIVERED_TASK = 'oakawol-chat-delivered';
-const PENDING_DELIVERED_KEY = '@oakawol/pending-delivered-acks/v1';
-
-type PendingDelivered = Record<string, number>;
-
-async function readPendingDelivered(): Promise<PendingDelivered> {
-  try {
-    const parsed = JSON.parse(await AsyncStorage.getItem(PENDING_DELIVERED_KEY) || '{}') as unknown;
-    if (!parsed || typeof parsed !== 'object') return {};
-    return Object.fromEntries(Object.entries(parsed as Record<string, unknown>)
-      .filter(([, at]) => Number.isFinite(Number(at)) && Number(at) > 0)
-      .map(([roomId, at]) => [roomId, Math.floor(Number(at))]));
-  } catch {
-    return {};
-  }
-}
-
-async function writePendingDelivered(pending: PendingDelivered): Promise<void> {
-  try {
-    if (Object.keys(pending).length) await AsyncStorage.setItem(PENDING_DELIVERED_KEY, JSON.stringify(pending));
-    else await AsyncStorage.removeItem(PENDING_DELIVERED_KEY);
-  } catch { /* the next foreground sync still repairs delivery */ }
-}
-
-async function queuePendingDelivered(roomId: string, at: number): Promise<void> {
-  const pending = await readPendingDelivered();
-  pending[roomId] = Math.max(pending[roomId] || 0, Math.floor(at));
-  await writePendingDelivered(pending);
-}
-
-async function clearPendingDelivered(roomId: string, at: number): Promise<void> {
-  const pending = await readPendingDelivered();
-  if ((pending[roomId] || 0) <= at) {
-    delete pending[roomId];
-    await writePendingDelivered(pending);
-  }
-}
-
-async function sendDeliveredAck(roomId: string, at: number): Promise<boolean> {
-  const session = await oracleSessionToken().catch(() => null);
-  if (!session) return false;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
-  try {
-    const response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/delivered`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session}` },
-      body: JSON.stringify({ at: Math.floor(at) }),
-      signal: controller.signal,
-    }).catch(() => null);
-    if (response?.ok) {
-      await clearPendingDelivered(roomId, at);
-      return true;
-    }
-    // A room that is gone can never accept this receipt.
-    if (response && [400, 403, 404].includes(response.status)) {
-      await clearPendingDelivered(roomId, at);
-      return true;
-    }
-    return false;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** Retries receipts that failed while the app was closed or offline. */
-export async function flushPendingDeliveredAcks(): Promise<void> {
-  if (Platform.OS === 'web') return;
-  const pending = await readPendingDelivered();
-  for (const [roomId, at] of Object.entries(pending)) {
-    await sendDeliveredAck(roomId, at).catch(() => false);
-  }
-}
-
-async function ackDeliveredPayload(payload: unknown): Promise<boolean> {
-  const ack = parseChatDeliveredAck(payload);
-  if (!ack) return false;
-  if (await sendDeliveredAck(ack.roomId, ack.createdAt)) return true;
-  await new Promise(resolve => setTimeout(resolve, 1200));
-  if (await sendDeliveredAck(ack.roomId, ack.createdAt)) return true;
-  await queuePendingDelivered(ack.roomId, ack.createdAt);
-  return false;
-}
-
-/**
- * The server sends a silent data only wake beside the visible alert.
- * Android displays a notification payload without waking a terminated
- * app. The data only wake runs this task headlessly so the sender gets
- * double grey ticks until the room is read. Only room id and message
- * time are read. No message text is used here.
- */
-function ensureChatDeliveredTask(): Promise<void> {
-  if (Platform.OS === 'web') return Promise.resolve();
-  backgroundTaskReady ??= (async () => {
-    try {
-      const TaskManager = await import('expo-task-manager');
-      if (!TaskManager.isTaskDefined(CHAT_DELIVERED_TASK)) {
-        TaskManager.defineTask(CHAT_DELIVERED_TASK, async ({ data }: { data?: unknown }) => {
-          if (!parseChatDeliveredAck(data)) return 1;
-          return await ackDeliveredPayload(data).catch(() => false) ? 0 : 2;
-        });
-      }
-      const module = await notifications();
-      await module.registerTaskAsync(CHAT_DELIVERED_TASK);
-    } catch {
-      // Older build without the native task module or a transient
-      // registration failure. Clear the cache so the next signed in
-      // open or foreground tries registration again.
-      backgroundTaskReady = undefined;
-    }
-  })();
-  return backgroundTaskReady;
-}
-
-void ensureChatDeliveredTask();
 
 export function setActiveChatRoom(roomId: string | null): void {
   activeRoomId = roomId;
@@ -434,7 +319,7 @@ export async function registerChatNotifications(options?: { ask?: boolean }): Pr
 }
 
 export async function unregisterChatNotifications(): Promise<void> {
-  await writePendingDelivered({});
+  await clearPendingDeliveredAcks();
   const token = lastRegisteredToken;
   const tokenType = lastRegisteredTokenType;
   lastRegisteredToken = null;
