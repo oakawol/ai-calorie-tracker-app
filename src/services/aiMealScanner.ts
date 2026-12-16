@@ -3,17 +3,23 @@ import { oracleScannerRequest } from '../lib/oracleAuth';
 import { getScannerCredentials } from '../lib/scannerSettings';
 
 export const AI_MEAL_PROMPT = `You are a precision nutritionist AI. Analyze the meal in this image and estimate its nutritional content.
+Read all visible packaging text before estimating. If a branded packaged food is visible, food_name must include the exact brand and exact product and variant printed on the pack, never a generic food name. Include visible claims such as No Palm Oil in food_name when printed. Set brand to the exact printed brand.
+Do not invent pack weight or exact nutrition when pack weight or the nutrition label is not visible. If pack weight is unknown, set needs_pack_weight true, serving_description to "1 pack", and confidence to low or medium. Still give a nonzero typical single pack estimate. Never return zero calories for visible food. The app will ask the user to confirm pack weight from the back label.
+Never invent fiber, sugar, sodium or saturated fat from a front pack photo. Omit those fields unless a nutrition label is clearly visible and printed.
 Return ONLY valid JSON with no markdown or extra text, matching this exact schema:
 {
-  "food_name": "string (concise meal name)",
-  "serving_description": "string (e.g., '1 bowl (~350g)')",
+  "food_name": "string (exact brand and product for packaged food, otherwise concise meal name)",
+  "brand": "string (exact printed brand, omit if none)",
+  "serving_description": "string (e.g., '1 bowl (~350g)' or '1 pack')",
+  "needs_pack_weight": false,
+  "pack_weight_grams": number,
   "estimated_calories": number,
   "protein_g": number,
   "carbs_g": number,
   "fat_g": number,
   "confidence": "high" | "medium" | "low"
 }
-If multiple items are visible, combine them into a single meal estimate. Round all numbers to the nearest integer.`;
+Omit pack_weight_grams when weight is not visible. If multiple items are visible, combine them into a single meal estimate. Round calories to the nearest integer and macros to one decimal.`;
 
 export const AI_LABEL_PROMPT = `You read packaged food nutrition labels exactly as printed. This is the last fallback after barcode databases had no usable record.
 Return ONLY valid JSON with no markdown or extra text, matching this exact schema:
@@ -82,7 +88,8 @@ export function validateEstimate(value: unknown): ScannerEstimate {
     estimated_calories: Math.round(data.estimated_calories as number), protein_g: round1(data.protein_g as number),
     carbs_g: round1(data.carbs_g as number), fat_g: round1(data.fat_g as number), confidence: data.confidence as ScannerEstimate['confidence'],
     ...optionalText('brand'), ...optionalText('quantity'), ...optionalText('transcript'),
-    ...optionalNumber('serving_grams', 5000, round1), ...optionalNumber('fiber_g', 1000, round1),
+    ...(data.needs_pack_weight === true ? { needs_pack_weight: true } : {}),
+    ...optionalNumber('serving_grams', 5000, round1), ...optionalNumber('pack_weight_grams', 5000, round1), ...optionalNumber('fiber_g', 1000, round1),
     ...optionalNumber('sugar_g', 1000, round1), ...optionalNumber('sodium_mg', 100000, Math.round),
     ...optionalNumber('saturated_fat_g', 1000, round1) };
 }
@@ -101,7 +108,7 @@ const RESPONSE_SCHEMA = {
     brand: { type: 'string' }, quantity: { type: 'string' },
     serving_grams: { type: 'number' }, fiber_g: { type: 'number' },
     sugar_g: { type: 'number' }, sodium_mg: { type: 'number' },
-    saturated_fat_g: { type: 'number' },
+    saturated_fat_g: { type: 'number' }, needs_pack_weight: { type: 'boolean' }, pack_weight_grams: { type: 'number' },
     confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
   },
   required: ['food_name', 'serving_description', 'estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'confidence'],

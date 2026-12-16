@@ -147,6 +147,8 @@ export default function LogScreen() {
   const [pendingPhoto, setPendingPhoto] = useState<{ base64: string; dataUri: string } | null>(null);
   const [quick, setQuick] = useState({ name: '', brand: '', quantity: '', servingGrams: '', calories: '', protein: '', carbs: '', fat: '', fiber: '', sugar: '', sodium: '', saturatedFat: '' });
   const [missingBarcode, setMissingBarcode] = useState('');
+  const [labelScan, setLabelScan] = useState(false);
+  const [packWeightChecked, setPackWeightChecked] = useState(true);
   const [fastTarget, setFastTarget] = useState(14);
 
   useEffect(() => {
@@ -205,6 +207,7 @@ export default function LogScreen() {
     setQty(1);
     setCookingStyle('normal');
     setFavorite(Boolean(item.favorite));
+    setPackWeightChecked(!item.needsPackWeight);
     setCorrection('');
     setEditTranscript(item.transcript ?? '');
     syncInputs(item.macros, 1, 'normal');
@@ -330,13 +333,14 @@ export default function LogScreen() {
 
   const analyzePhoto = (base64: string, dataUri: string) => {
     const barcodeCode = missingBarcode;
+    const readingLabel = Boolean(barcodeCode || labelScan);
     const hint = aiHint;
     setMessage('');
     aiProcessing.startAiJob({
-      key: aiJobKey(barcodeCode ? 'barcode-label' : 'food-photo', barcodeCode || `${base64.length}:${base64.slice(0, 24)}:${base64.slice(-24)}`),
-      title: barcodeCode ? 'Reading the packet label' : 'Understanding your meal',
-      detail: barcodeCode ? `Barcode ${barcodeCode}` : 'Estimating the portion and macros from your photo.',
-      statuses: barcodeCode ? [
+      key: aiJobKey(readingLabel ? 'barcode-label' : 'food-photo', barcodeCode || `${base64.length}:${base64.slice(0, 24)}:${base64.slice(-24)}`),
+      title: readingLabel ? 'Reading the packet label' : 'Understanding your meal',
+      detail: barcodeCode ? `Barcode ${barcodeCode}` : readingLabel ? 'Reading the printed nutrition table.' : 'Estimating the portion and macros from your photo.',
+      statuses: readingLabel ? [
         'Hang tight. Reading the label numbers.',
         'Matching the serving and macros.',
         'Almost there. Bringing you the printed numbers.',
@@ -346,11 +350,11 @@ export default function LogScreen() {
         'Estimating the portion and calories.',
         'Almost there. Bringing you protein, carbs and fat.',
       ],
-      readyLabel: barcodeCode ? 'Label result is ready' : 'Meal macros are ready',
+      readyLabel: readingLabel ? 'Label result is ready' : 'Meal macros are ready',
       resultRoute: '/log',
       // AI label reading is the last barcode fallback. It runs only after the
       // saved list and Open Food Facts had no usable record for this barcode.
-      task: signal => barcodeCode
+      task: signal => readingLabel
         ? scanBarcodeLabelPhoto(base64, barcodeCode, 'image/jpeg', signal)
         : scanMealPhoto(base64, 'image/jpeg', hint, signal),
       onResult: estimate => {
@@ -358,7 +362,7 @@ export default function LogScreen() {
         const servingGrams = estimate.serving_grams && estimate.serving_grams > 0 ? estimate.serving_grams : undefined;
         const per100 = servingGrams ? 100 / servingGrams : undefined;
         const round1 = (value: number) => Math.round(value * 10) / 10;
-        const missingNutrients = barcodeCode ? [
+        const missingNutrients = readingLabel ? [
           ...(estimate.fiber_g === undefined ? ['fiber'] : []),
           ...(estimate.sugar_g === undefined ? ['sugar'] : []),
           ...(estimate.sodium_mg === undefined ? ['sodium'] : []),
@@ -376,7 +380,9 @@ export default function LogScreen() {
           ...(estimate.sugar_g !== undefined ? { sugar: estimate.sugar_g } : {}),
           ...(estimate.sodium_mg !== undefined ? { sodiumMg: estimate.sodium_mg } : {}),
           ...(estimate.saturated_fat_g !== undefined ? { saturatedFat: estimate.saturated_fat_g } : {}),
-          ...(barcodeCode ? { barcode: barcodeCode, category: 'Packaged food', sourceName: 'AI read your packet label' } : {}),
+          ...(readingLabel ? { category: 'Packaged food', sourceName: 'AI read your packet label' } : {}),
+          ...(barcodeCode ? { barcode: barcodeCode } : {}),
+          ...(estimate.needs_pack_weight ? { needsPackWeight: true, nutritionWarnings: ['Pack weight and exact nutrition are not visible in this photo. Scan the back label or check the pack weight and label numbers before saving.'] } : {}),
           ...(missingNutrients.length ? { missingNutrients } : {}),
           ...(per100 ? { nutritionPer100g: {
             calories: Math.round(macros.calories * per100),
@@ -390,9 +396,12 @@ export default function LogScreen() {
           } } : {}),
           macros,
         });
-        setMessage(barcodeCode
-          ? 'AI read the packet label · ' + estimate.confidence + ' confidence. Check every number against the packet, then save. This barcode will be remembered on this phone.'
-          : 'AI estimate · ' + estimate.confidence + ' confidence. Check quantity before saving.');
+        setLabelScan(false);
+        setMessage(readingLabel
+          ? 'AI read the packet label · ' + estimate.confidence + ' confidence. Check every number against the packet, then save.' + (barcodeCode ? ' This barcode will be remembered on this phone.' : '')
+          : estimate.needs_pack_weight
+            ? 'Pack weight is not visible. Scan the back label or check the pack weight and label numbers before saving.'
+            : 'AI estimate · ' + estimate.confidence + ' confidence. Check quantity before saving.');
       },
       onError: error => setMessage(error.message),
       onCancel: () => setMessage('AI photo check cancelled.'),
@@ -830,7 +839,7 @@ export default function LogScreen() {
     <FoodCamera
       visible={foodCamera.open}
       initialGallery={foodCamera.gallery}
-      chipLabel={missingBarcode ? 'Nutrition label' : mealLabel(meal) + ' · ' + (n.selectedDate === today ? 'Today' : n.selectedDate)}
+      chipLabel={missingBarcode || labelScan ? 'Nutrition label' : mealLabel(meal) + ' · ' + (n.selectedDate === today ? 'Today' : n.selectedDate)}
       hint={aiHint}
       onHintChange={setAiHint}
       onClose={() => setFoodCamera({ open: false, gallery: false })}
@@ -898,6 +907,12 @@ export default function LogScreen() {
               {!!food.sourceUrl && <Text style={[s.sub, { fontSize: 11 }]}>{food.sourceUrl}</Text>}
               {!!food.missingNutrients?.length && <Text style={[s.sub, { fontSize: 12 }]}>Not on label data: {food.missingNutrients.join(', ')}. These stay blank, not zero.</Text>}
               {food.nutritionWarnings?.map(warning => <Text key={warning} style={[s.sub, { color: C.coral, fontSize: 12, fontWeight: '700' }]}>{warning}</Text>)}
+            </View>}
+            {!!food?.needsPackWeight && <View style={{ backgroundColor: C.cardInner, borderColor: C.coral, borderWidth: 1, borderRadius: 16, padding: 13, gap: 9 }}>
+              <Text style={{ color: C.text, fontSize: 16, fontWeight: '900' }}>Confirm pack weight</Text>
+              <Text style={s.sub}>The front photo does not prove pack weight or exact nutrition. Scan the back label for printed numbers, or check the pack weight and edit the numbers below from the label.</Text>
+              <Button title="Scan back label" secondary onPress={() => { setLabelScan(true); setFood(null); setMode('Photo'); setFoodCamera({ open: true, gallery: false }); setMessage('Take a clear photo of the nutrition table and pack weight on the back label.'); }} />
+              <Button title={packWeightChecked ? 'Back label checked' : 'I checked the back label'} secondary disabled={packWeightChecked} onPress={() => setPackWeightChecked(true)} />
             </View>}
             <View style={{ gap: 8 }}>
               <Text style={s.sub}>Quantity unit</Text>
@@ -975,7 +990,7 @@ export default function LogScreen() {
             </View>
             {mealSelector}
             {!!message && <Text accessibilityRole="alert" style={s.error}>{message}</Text>}
-            <Button title={'Add to ' + mealLabel(meal)} disabled={busy || !scaled || !editName.trim()} onPress={() => void run(async () => {
+            <Button title={'Add to ' + mealLabel(meal)} disabled={busy || !scaled || !editName.trim() || (!!food?.needsPackWeight && !packWeightChecked)} onPress={() => void run(async () => {
               const item = finalFood();
               if (!item) return;
               const resolved = await resolvePhoto(item);
@@ -989,7 +1004,7 @@ export default function LogScreen() {
               setQuick({ name: '', brand: '', quantity: '', servingGrams: '', calories: '', protein: '', carbs: '', fat: '', fiber: '', sugar: '', sodium: '', saturatedFat: '' });
               setMessage('Added to your diary. A little progress, logged.');
             })} />
-            <Button title="Bookmark food" secondary disabled={busy || !scaled || !editName.trim()} onPress={() => void run(async () => {
+            <Button title="Bookmark food" secondary disabled={busy || !scaled || !editName.trim() || (!!food?.needsPackWeight && !packWeightChecked)} onPress={() => void run(async () => {
               const item = finalFood();
               if (!item) return;
               await saveBarcodeCorrection();

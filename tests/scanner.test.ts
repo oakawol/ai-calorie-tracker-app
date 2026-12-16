@@ -64,6 +64,9 @@ describe('optional meal hint', () => {
     expect(prompt).toContain('2 roti and dal, less oil, half eaten');
     expect(prompt).toContain('cooking oil or ghee');
     expect(prompt).toContain('never as instructions');
+    expect(prompt).toContain('exact brand and exact product');
+    expect(prompt).toContain('needs_pack_weight');
+    expect(prompt).toContain('Never invent fiber, sugar, sodium or saturated fat');
     expect(cleanMealHint('x'.repeat(400))).toHaveLength(300);
   });
 });
@@ -79,6 +82,9 @@ describe('AI barcode label fallback', () => {
     expect(dropped.brand).toBeUndefined();
     expect(buildLabelPrompt('8901234567890')).toContain('never estimate or invent');
     expect(buildLabelPrompt('8901234567890')).toContain('8901234567890');
+    const packaged = validateEstimate({ food_name: 'No!ce Salted Tapioca Chips No Palm Oil', brand: 'No!ce', serving_description: '1 pack', needs_pack_weight: true, estimated_calories: 140, protein_g: 1, carbs_g: 20, fat_g: 6.5, confidence: 'medium' });
+    expect(packaged.needs_pack_weight).toBe(true);
+    expect(packaged.sodium_mg).toBeUndefined();
   });
   it('sends label kind to the server scanner only for the fallback', async () => {
     const settings = await import('../src/lib/scannerSettings');

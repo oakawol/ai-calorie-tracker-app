@@ -12,7 +12,7 @@ DELETE /account removes the account, diary, sessions, pending code, photo record
 
 ## Server scanner
 
-POST /scanner/photo and POST /scanner/voice run Gemini gemini-3.5-flash-lite on Oracle so the app needs no built in key. Both require the Oakawol email session token. The key is read only from the GEMINI_API_KEY environment variable in the server .env file. Never commit it and never put it in an EXPO_PUBLIC_ variable. When the key is missing the endpoints return 503 with code scanner_not_configured and the app tells the user to use their own key in Settings.
+POST /scanner/photo runs Cloudflare Workers AI Gemma 4 26B first, then Gemini 3.5 Flash Lite, Gemini 3.1 Flash Lite, then Gemma again on error or an unusable answer. POST /scanner/voice runs Gemini. Both require the Oakawol email session token. Keys are read only from server environment variables. Never commit them and never put them in an EXPO_PUBLIC_ variable. Packaged front photos must keep the exact printed brand and product. Unknown pack weight is returned as needs_pack_weight so the app asks for the back label instead of inventing exact nutrition.
 
 Limits: request body at most 8 MB, decoded photo or audio at most 6 MB, photo JPEG PNG or WebP, voice text at most 2000 characters or one supported audio recording, hint at most 300 characters. Rate limits default to 40 scans per account per hour, 200 per account per day and 80 per IP per hour. Override with SCANNER_USER_HOURLY_LIMIT, SCANNER_USER_DAILY_LIMIT and SCANNER_IP_HOURLY_LIMIT. GET /health reports scannerConfigured and scannerModel without exposing the key.
 

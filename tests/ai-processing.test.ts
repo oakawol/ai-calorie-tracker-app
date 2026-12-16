@@ -51,8 +51,10 @@ describe('AI processing sheet state', () => {
     const sheet = readFileSync('client/AiProcessing.tsx', 'utf8');
 
     expect(log).toContain("aiJobKey('food-text'");
-    expect(log).toContain("aiJobKey(barcodeCode ? 'barcode-label' : 'food-photo'");
+    expect(log).toContain("aiJobKey(readingLabel ? 'barcode-label' : 'food-photo'");
     expect(log).toContain("aiJobKey('barcode'");
+    expect(log).toContain('Confirm pack weight');
+    expect(log).toContain('Scan back label');
     expect(log).toContain("aiJobKey('food-correction'");
     expect(voice).toContain("aiJobKey(audio?'voice-audio':'voice-text'");
     expect(chat).toContain("aiJobKey('ai-chat'");

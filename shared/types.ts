@@ -13,7 +13,7 @@ export interface Food {
   nutritionPer100g?: Macros & { fiber?: number; sugar?: number; sodiumMg?: number; saturatedFat?: number };
   fiber?: number; sugar?: number; sodiumMg?: number; saturatedFat?: number;
   sourceName?: string; sourceUrl?: string; completeness?: number; missingNutrients?: string[];
-  nutritionWarnings?: string[]; transcript?: string;
+  nutritionWarnings?: string[]; transcript?: string; needsPackWeight?: boolean;
 }
 export interface FoodLog extends Food { date: string; meal: MealType; createdAt: string }
 export interface FoodHistoryEntry extends Food { lastLoggedAt: string; logCount: number }
@@ -65,6 +65,7 @@ export interface ScannerEstimate {
   protein_g: number; carbs_g: number; fat_g: number; confidence: 'high' | 'medium' | 'low';
   brand?: string; quantity?: string; serving_grams?: number;
   fiber_g?: number; sugar_g?: number; sodium_mg?: number; saturated_fat_g?: number; transcript?: string;
+  needs_pack_weight?: boolean; pack_weight_grams?: number;
 }
 export interface WeeklyDay { date: string; macros: Macros; logged: boolean; adherence: number }
 export interface WeeklySummary {
