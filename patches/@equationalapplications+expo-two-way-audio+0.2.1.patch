@@ -1,0 +1,23 @@
+diff --git a/node_modules/@equationalapplications/expo-two-way-audio/ios/ExpoTwoWayAudioModule.swift b/node_modules/@equationalapplications/expo-two-way-audio/ios/ExpoTwoWayAudioModule.swift
+--- a/node_modules/@equationalapplications/expo-two-way-audio/ios/ExpoTwoWayAudioModule.swift
++++ b/node_modules/@equationalapplications/expo-two-way-audio/ios/ExpoTwoWayAudioModule.swift
+@@ -118,8 +118,8 @@ public class ExpoTwoWayAudioModule: Module {
+         AsyncFunction("getMicrophonePermissionsAsync") { (promise: Promise) in
+             EXPermissionsMethodsDelegate.getPermissionWithPermissionsManager(
+                 self.appContext?.permissions,
+                 withRequester: MicrophonePermissionRequester.self,
+-                resolve: promise.legacyResolver,
++                resolve: promise.resolver,
+                 reject: promise.legacyRejecter
+             )
+         }
+@@ -127,8 +127,8 @@ public class ExpoTwoWayAudioModule: Module {
+         AsyncFunction("requestMicrophonePermissionsAsync") { (promise: Promise) in
+             EXPermissionsMethodsDelegate.askForPermission(
+                 withPermissionsManager: self.appContext?.permissions,
+                 withRequester: MicrophonePermissionRequester.self,
+-                resolve: promise.legacyResolver,
++                resolve: promise.resolver,
+                 reject: promise.legacyRejecter
+             )
+         }

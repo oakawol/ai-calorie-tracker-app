@@ -47,6 +47,8 @@ describe('AI Coach voice conversation', () => {
   it('declares native audio permissions and module', () => {
     const pkg = JSON.parse(read('package.json'));
     expect(pkg.dependencies['@equationalapplications/expo-two-way-audio']).toBeTruthy();
+    expect(pkg.scripts.postinstall).toBe('patch-package');
+    expect(read('patches/@equationalapplications+expo-two-way-audio+0.2.1.patch')).toContain('promise.resolver');
     const app = JSON.parse(read('app.json')).expo;
     expect(app.android.permissions).toContain('android.permission.RECORD_AUDIO');
     expect(app.android.permissions).toContain('android.permission.MODIFY_AUDIO_SETTINGS');
