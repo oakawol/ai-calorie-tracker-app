@@ -661,7 +661,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       }} />
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <Button title="Edit words" secondary style={{ flex: 1 }} onPress={() => setStage('check')} />
-        <Button title="More options" secondary style={{ flex: 1 }} onPress={() => onPreview(foodFromEstimate(estimate))} />
+        <Button title="More options" secondary style={{ flex: 1 }} onPress={() => { onPreview(foodFromEstimate(estimate)); reset(); }} />
       </View>
     </Card>;
   }

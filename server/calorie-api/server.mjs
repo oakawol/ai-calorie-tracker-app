@@ -351,12 +351,6 @@ Unknown printed values stay unknown. Set source_badges to ["front", "back_label"
 Return ONLY valid JSON with no markdown or extra text:
 {"food_name":"exact brand exact product variant","brand":"exact brand","quantity":"50 g","serving_description":"1 pack (50 g)","serving_grams":50,"pack_weight_grams":50,"needs_pack_weight":false,"estimated_calories":0,"protein_g":0,"carbs_g":0,"fat_g":0,"fiber_g":0,"sugar_g":0,"sodium_mg":0,"saturated_fat_g":0,"source_badges":["front","back_label"],"confidence":"high"}
 Round calories to the nearest integer and grams to one decimal. Confidence must be high, medium, or low.`;
-const VOICE_TRANSCRIPT_PROMPT = `Transcribe this meal recording exactly.
-The speaker may use Hindi, English, or Hinglish. Keep the words they actually said.
-Preserve every number, quantity word, food name, and serving word exactly. Examples of quantity words are ek, do, teen, char, paanch, aadha, thoda sa, one, two, half, and some.
-Do not translate quantities into different numbers. Do not add, remove, guess, or correct any food.
-If a word is unclear, write the closest heard word and do not invent a meal item.
-Return ONLY valid JSON with no markdown: {"transcript":"exact words heard"}`;
 const VOICE_SCHEMA = {
   ...SCANNER_SCHEMA,
   type: ['object', 'null'],
