@@ -65,30 +65,139 @@ const JOINED_CAPTION_WORDS: Record<string, string> = {
   youcan: 'you can',
   wecan: 'we can',
   letus: 'let us',
+  yourremaining: 'your remaining',
+  remainingprotein: 'remaining protein',
+  toreach: 'to reach',
+  reachyour: 'reach your',
+  youcould: 'you could',
+  couldadd: 'could add',
+  additems: 'add items',
+  itemslike: 'items like',
+  proteintoday: 'protein today',
+  todaytowards: 'today towards',
+  towardyour: 'toward your',
+  towardsyour: 'towards your',
+  gramgoal: 'gram goal',
+  gramstoday: 'grams today',
 };
 
-export function appendCaption(current: string, fragment: string, typed = false): string {
-  const needsSpace = Boolean(
-    current
-    && fragment
-    && !/\s$/.test(current)
-    && !/^\s/.test(fragment)
-    && /[.!?,:;]$/.test(current)
-    && /^[\p{L}\p{N}]/u.test(fragment),
-  );
-  const next = typed ? fragment.trim() : `${current}${needsSpace ? ' ' : ''}${fragment}`;
-  return next
+const CAPTION_COMMON_WORDS = new Set([
+  'a', 'add', 'already', 'am', 'and', 'are', 'at', 'banana', 'breakfast', 'can', 'could',
+  'dal', 'dinner', 'eat', 'fiber', 'for', 'goal', 'gram', 'grams', 'greek', 'had', 'have',
+  'i', 'in', 'is', 'item', 'items', 'like', 'lunch', 'meal', 'meals', 'moong', 'of', 'or',
+  'paneer', 'protein', 'reach', 'remaining', 'snack', 'snacks', 'sugar', 'target', 'the',
+  'to', 'today', 'toward', 'towards', 'want', 'water', 'with', 'yogurt', 'you', 'your',
+]);
+
+function splitJoinedCaptionWord(word: string): string {
+  const lower = word.toLowerCase();
+  const known = JOINED_CAPTION_WORDS[lower];
+  if (known) return /^[A-Z]/.test(word) ? `${known.charAt(0).toUpperCase()}${known.slice(1)}` : known;
+  if (!/^[a-z]{7,}$/.test(lower) || CAPTION_COMMON_WORDS.has(lower)) return word;
+  for (let index = 2; index <= lower.length - 2; index += 1) {
+    const left = lower.slice(0, index);
+    const right = lower.slice(index);
+    if (CAPTION_COMMON_WORDS.has(left) && CAPTION_COMMON_WORDS.has(right)) return `${left} ${right}`;
+  }
+  return word;
+}
+
+export function normalizeCaptionSpacing(value: string): string {
+  return String(value || '')
+    .replace(/\u0000/g, '')
+    .replace(/([.!?])(?=[\p{L}\p{N}])/gu, '$1 ')
+    .replace(/([,;:])(?=[\p{L}\p{N}])/gu, '$1 ')
+    .replace(/(\d)(?=(?:grams?|kgs?|mg|ml|litres?|liters?|kcal|calories|protein|fiber|sugar)\b)/gi, '$1 ')
+    .replace(/\b[\p{L}]{7,}\b/gu, word => splitJoinedCaptionWord(word))
+    .replace(/\s+([,.!?;:])/g, '$1')
     .replace(/\s+/g, ' ')
-    .replace(/\b(greatto|thankyou|howcan|youcan|wecan|letus)\b/gi, match => {
-      const fixed = JOINED_CAPTION_WORDS[match.toLowerCase()] || match;
-      return /^[A-Z]/.test(match) ? `${fixed.charAt(0).toUpperCase()}${fixed.slice(1)}` : fixed;
-    })
-    .trim()
-    .slice(-500);
+    .trim();
+}
+
+export function appendCaption(current: string, fragment: string, typed = false): string {
+  if (typed) return normalizeCaptionSpacing(fragment).slice(-500);
+  const left = String(current || '');
+  const right = String(fragment || '');
+  const needsSpace = Boolean(
+    left
+    && right
+    && !/\s$/.test(left)
+    && !/^\s/.test(right)
+    && (
+      /[.!?,:;]$/.test(left)
+      || (/[\p{L}\p{N}]$/u.test(left) && /^[A-Z0-9]/u.test(right))
+      || (/\d$/.test(left) && /^[\p{L}]/u.test(right))
+      || (/[\p{L}]$/u.test(left) && /^\d/u.test(right))
+    ),
+  );
+  return normalizeCaptionSpacing(`${left}${needsSpace ? ' ' : ''}${right}`).slice(-500);
 }
 
 export function splitCaptionWords(caption: string): string[] {
-  return caption.trim().split(/\s+/).filter(Boolean);
+  return normalizeCaptionSpacing(caption).split(/\s+/).filter(Boolean);
+}
+
+export function nextCaptionWordIndex(
+  current: number,
+  total: number,
+  state: CoachVoiceState,
+  complete: boolean,
+): number {
+  if (total <= 0) return 0;
+  if (complete || state === 'listening' || state === 'thinking') {
+    return Math.min(current + 1, total + 2);
+  }
+  if (state === 'speaking') return Math.min(current + 1, total - 1);
+  return current;
+}
+
+export interface Pcm16Level {
+  rms: number;
+  peak: number;
+}
+
+export function pcm16Level(bytes: Uint8Array): Pcm16Level {
+  const samples = Math.floor(bytes.length / 2);
+  if (!samples) return { rms: 0, peak: 0 };
+  let sum = 0;
+  let peak = 0;
+  for (let index = 0; index < samples; index += 1) {
+    const raw = (bytes[index * 2] ?? 0) | ((bytes[index * 2 + 1] ?? 0) << 8);
+    const signed = raw >= 32768 ? raw - 65536 : raw;
+    const value = signed / 32768;
+    sum += value * value;
+    peak = Math.max(peak, Math.abs(value));
+  }
+  return { rms: Math.sqrt(sum / samples), peak };
+}
+
+export function isStrongInterruptLevel(level: Pcm16Level): boolean {
+  return level.rms >= 0.16 && level.peak >= 0.42;
+}
+
+function captionTokens(value: string): string[] {
+  return normalizeCaptionSpacing(value).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+}
+
+export function isEchoCaption(userText: string, assistantText: string): boolean {
+  const user = captionTokens(userText);
+  const assistant = captionTokens(assistantText);
+  if (user.length < 2 || assistant.length < 2) return false;
+  const userJoined = user.join(' ');
+  const assistantJoined = assistant.join(' ');
+  if (assistantJoined.includes(userJoined)) return true;
+  const assistantSet = new Set(assistant);
+  const overlap = user.filter(word => assistantSet.has(word)).length;
+  return overlap >= 2 && overlap / user.length >= 0.66;
+}
+
+export function mergeTranscriptText(existing: string, next: string): string {
+  const left = normalizeCaptionSpacing(existing);
+  const right = normalizeCaptionSpacing(next);
+  if (!left) return right;
+  if (!right || left === right || left.toLowerCase().includes(right.toLowerCase())) return left;
+  if (right.toLowerCase().includes(left.toLowerCase())) return right;
+  return appendCaption(left, right);
 }
 
 export interface CaptionWordVisual {

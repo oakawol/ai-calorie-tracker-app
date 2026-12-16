@@ -6,11 +6,13 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { requireOptionalNativeModule } from 'expo-modules-core';
-import { Camera, Captions, Image as ImageIcon, Mic, MicOff, Plus, Send, Settings2, Share2, X } from 'lucide-react-native';
+import { Camera, Captions, Check, Image as ImageIcon, Mic, MicOff, Plus, Send, Settings2, Share2, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   appendCaption, base64ToBytes, bytesToBase64, captionWordVisual, coachVoiceHeading,
-  coachVoiceNativeLoadMessage, coachVoiceStatus, coachVoiceSubtitle, splitCaptionWords,
+  coachVoiceNativeLoadMessage, coachVoiceStatus, coachVoiceSubtitle, isEchoCaption,
+  isStrongInterruptLevel, mergeTranscriptText, nextCaptionWordIndex, normalizeCaptionSpacing,
+  pcm16Level, splitCaptionWords,
   initializeCoachVoiceAudio, loadCoachVoiceExpoAudio, loadCoachVoiceNativeAudio,
   COACH_VOICE_START_FAILED_MESSAGE,
   type CoachVoiceAudioMode, type CoachVoiceState,
@@ -255,6 +257,17 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
   const assistantCaptionRef = useRef('');
   const userCaptionRef = useRef('');
   const assistantTurnClosedRef = useRef(true);
+  const userTurnClosedRef = useRef(true);
+  const assistantCompleteRef = useRef(false);
+  const [assistantComplete, setAssistantComplete] = useState(false);
+  const stateRef = useRef<CoachVoiceState>('connecting');
+  const speakingUntilRef = useRef(0);
+  const lastAssistantCaptionRef = useRef('');
+  const lastAssistantAtRef = useRef(0);
+  const strongMicChunksRef = useRef(0);
+  const interruptOpenUntilRef = useRef(0);
+  const pendingUserCaptionRef = useRef('');
+  const pendingUserFinalRef = useRef(false);
   const closeFinishedRef = useRef(false);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeConversationRef = useRef<string | null>(conversationId);
@@ -295,21 +308,30 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
   }, []);
 
   const captionWords = useMemo(() => splitCaptionWords(assistantCaption), [assistantCaption]);
+  useEffect(() => { stateRef.current = state; }, [state]);
   useEffect(() => {
     if (!visible || !captionWords.length) return;
-    if (reducedMotion) {
+    if (captionWordIndex >= captionWords.length + 2) {
+      const clearTimer = setTimeout(() => {
+        assistantCaptionRef.current = '';
+        setAssistantCaption('');
+        setCaptionWordIndex(0);
+        assistantCompleteRef.current = false;
+        setAssistantComplete(false);
+      }, reducedMotion ? 0 : 520);
+      return () => clearTimeout(clearTimer);
+    }
+    if (reducedMotion && !assistantComplete && state === 'speaking') {
       setCaptionWordIndex(Math.max(0, captionWords.length - 1));
       return;
     }
-    const speaking = state === 'speaking';
-    const finished = state === 'listening' && captionWordIndex >= captionWords.length - 1;
-    if (!speaking && !finished) return;
-    if (captionWordIndex >= captionWords.length + 2) return;
-    const timer = setTimeout(() => {
-      setCaptionWordIndex(index => Math.min(index + 1, captionWords.length + 2));
-    }, speaking ? 310 : 520);
+    const shouldAdvance = assistantComplete || state === 'speaking' || state === 'listening' || state === 'thinking';
+    if (!shouldAdvance) return;
+    const nextIndex = nextCaptionWordIndex(captionWordIndex, captionWords.length, state, assistantComplete);
+    if (nextIndex === captionWordIndex) return;
+    const timer = setTimeout(() => setCaptionWordIndex(nextIndex), assistantComplete ? 300 : 310);
     return () => clearTimeout(timer);
-  }, [captionWordIndex, captionWords.length, reducedMotion, state, visible]);
+  }, [assistantComplete, captionWordIndex, captionWords.length, reducedMotion, state, visible]);
 
   const sendSocket = useCallback((payload: Record<string, unknown>) => {
     const socket = socketRef.current;
@@ -327,6 +349,34 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     micBytesRef.current = 0;
     sendSocket({ type: 'audio', data: bytesToBase64(joined) });
   }, [sendSocket]);
+
+  const rememberTranscript = useCallback((role: 'user' | 'assistant', text: string) => {
+    const clean = normalizeCaptionSpacing(text);
+    if (!clean) return;
+    const label = role === 'user' ? 'You' : 'Coach';
+    const entries = transcriptRef.current;
+    const last = entries[entries.length - 1] || '';
+    if (last.startsWith(`${label}: `)) {
+      entries[entries.length - 1] = `${label}: ${mergeTranscriptText(last.slice(label.length + 2), clean)}`;
+    } else if (!entries.includes(`${label}: ${clean}`)) {
+      entries.push(`${label}: ${clean}`);
+    }
+  }, []);
+
+  const releasePendingUserCaption = useCallback(() => {
+    const candidate = pendingUserCaptionRef.current;
+    const final = pendingUserFinalRef.current;
+    pendingUserCaptionRef.current = '';
+    pendingUserFinalRef.current = false;
+    if (!candidate || isEchoCaption(candidate, lastAssistantCaptionRef.current)) return;
+    userCaptionRef.current = candidate;
+    userTurnClosedRef.current = final;
+    setUserCaption(candidate);
+    captionRef.current = candidate;
+    setCaptionRole('user');
+    setCaption(candidate);
+    if (final) rememberTranscript('user', candidate);
+  }, [rememberTranscript]);
 
   // Audio mode changes are serialised so a reset queued by stop can never
   // land after the next start has set recording mode under a live engine.
@@ -420,38 +470,75 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
         return;
       }
       if (type === 'audio' && typeof payload.data === 'string') {
-        try { nativeRef.current?.playPCMData(base64ToBytes(payload.data)); } catch { /* native gone */ }
+        const bytes = base64ToBytes(payload.data);
+        try { nativeRef.current?.playPCMData(bytes); } catch { /* native gone */ }
+        speakingUntilRef.current = Math.max(
+          speakingUntilRef.current,
+          Date.now() + Math.ceil(bytes.length / 32) + 350,
+        );
         setState('speaking');
         return;
       }
       if (type === 'caption' && typeof payload.text === 'string') {
         const role = payload.role === 'user' ? 'user' : 'assistant';
-        if (role === 'assistant') {
+        if (role === 'user') {
+          const candidate = appendCaption(pendingUserCaptionRef.current || (userTurnClosedRef.current ? '' : userCaptionRef.current), payload.text, payload.typed === true);
+          const echoReference = assistantCaptionRef.current || lastAssistantCaptionRef.current;
+          const echoWindow = stateRef.current === 'speaking'
+            || Date.now() < speakingUntilRef.current
+            || Date.now() - lastAssistantAtRef.current < 3000;
+          if (payload.typed !== true && echoWindow && isEchoCaption(candidate, echoReference)) {
+            pendingUserCaptionRef.current = '';
+            pendingUserFinalRef.current = false;
+            return;
+          }
+          if (payload.typed !== true && echoWindow && Date.now() >= interruptOpenUntilRef.current) {
+            pendingUserCaptionRef.current = candidate;
+            pendingUserFinalRef.current = payload.final === true;
+            return;
+          }
+          pendingUserCaptionRef.current = '';
+          pendingUserFinalRef.current = false;
+          userCaptionRef.current = candidate;
+          userTurnClosedRef.current = payload.final === true;
+          setUserCaption(candidate);
+          captionRef.current = candidate;
+          if (payload.final === true) rememberTranscript('user', candidate);
+        } else {
           const freshTurn = assistantTurnClosedRef.current;
           const base = freshTurn ? '' : assistantCaptionRef.current;
           const next = appendCaption(base, payload.text, payload.typed === true);
           assistantTurnClosedRef.current = false;
           assistantCaptionRef.current = next;
+          lastAssistantCaptionRef.current = next;
+          lastAssistantAtRef.current = Date.now();
+          if (pendingUserCaptionRef.current && isEchoCaption(pendingUserCaptionRef.current, next)) {
+            pendingUserCaptionRef.current = '';
+            pendingUserFinalRef.current = false;
+          }
           setAssistantCaption(next);
           if (freshTurn) {
+            assistantCompleteRef.current = false;
+            setAssistantComplete(false);
             setCaptionTurn(turn => turn + 1);
             setCaptionWordIndex(0);
           }
-          captionRef.current = next;
-        } else {
-          const next = appendCaption(userCaptionRef.current, payload.text, payload.typed === true);
-          userCaptionRef.current = next;
-          setUserCaption(next);
+          if (payload.final === true) rememberTranscript('assistant', next);
           captionRef.current = next;
         }
         captionRoleRef.current = role;
         setCaptionRole(role);
         setCaption(captionRef.current);
-        if (payload.final === true) transcriptRef.current.push(`${role === 'user' ? 'You' : 'Coach'}: ${payload.text}`);
         return;
       }
       if (type === 'interrupted') {
         assistantTurnClosedRef.current = true;
+        assistantCompleteRef.current = true;
+        setAssistantComplete(true);
+        speakingUntilRef.current = 0;
+        strongMicChunksRef.current = 0;
+        rememberTranscript('assistant', assistantCaptionRef.current);
+        releasePendingUserCaption();
         try { nativeRef.current?.bargeIn(); } catch { /* gone */ }
         setState('listening');
         void hapticStrongSelection();
@@ -459,6 +546,12 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
       }
       if (type === 'turn_complete') {
         assistantTurnClosedRef.current = true;
+        assistantCompleteRef.current = true;
+        setAssistantComplete(true);
+        speakingUntilRef.current = Math.max(speakingUntilRef.current, Date.now() + 500);
+        lastAssistantAtRef.current = Date.now();
+        rememberTranscript('assistant', assistantCaptionRef.current);
+        releasePendingUserCaption();
         setState('listening');
         return;
       }
@@ -509,7 +602,7 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
       readyRef.current = false;
       if (socketRef.current === socket) socketRef.current = null;
     };
-  }, [finishClose, onConversation]);
+  }, [finishClose, onConversation, releasePendingUserCaption, rememberTranscript]);
 
   const start = useCallback(async () => {
     const generation = startGenerationRef.current + 1;
@@ -522,6 +615,16 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     assistantCaptionRef.current = '';
     userCaptionRef.current = '';
     assistantTurnClosedRef.current = true;
+    userTurnClosedRef.current = true;
+    assistantCompleteRef.current = false;
+    setAssistantComplete(false);
+    speakingUntilRef.current = 0;
+    lastAssistantCaptionRef.current = '';
+    lastAssistantAtRef.current = 0;
+    strongMicChunksRef.current = 0;
+    interruptOpenUntilRef.current = 0;
+    pendingUserCaptionRef.current = '';
+    pendingUserFinalRef.current = false;
     setCaption('');
     setCaptionRole('assistant');
     setAssistantCaption('');
@@ -577,6 +680,32 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
         const data = event.data;
         const bytes = data instanceof Uint8Array ? data : Array.isArray(data) ? new Uint8Array(data as number[]) : null;
         if (!bytes?.length || mutedRef.current) return;
+        const nowMs = Date.now();
+        const assistantSpeaking = stateRef.current === 'speaking' || nowMs < speakingUntilRef.current;
+        if (assistantSpeaking && nowMs >= interruptOpenUntilRef.current) {
+          if (!isStrongInterruptLevel(pcm16Level(bytes))) {
+            strongMicChunksRef.current = 0;
+            micBufferRef.current = [];
+            micBytesRef.current = 0;
+            return;
+          }
+          strongMicChunksRef.current += 1;
+          micBufferRef.current.push(bytes);
+          micBytesRef.current += bytes.length;
+          if (strongMicChunksRef.current < 2) return;
+          strongMicChunksRef.current = 0;
+          interruptOpenUntilRef.current = nowMs + 1800;
+          speakingUntilRef.current = 0;
+          assistantTurnClosedRef.current = true;
+          assistantCompleteRef.current = true;
+          setAssistantComplete(true);
+          try { nativeRef.current?.bargeIn(); } catch { /* gone */ }
+          setState('listening');
+          void hapticStrongSelection();
+          flushMic();
+          return;
+        }
+        strongMicChunksRef.current = 0;
         micBufferRef.current.push(bytes);
         micBytesRef.current += bytes.length;
         if (micBytesRef.current >= 3200) flushMic();
@@ -715,6 +844,16 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     assistantCaptionRef.current = '';
     userCaptionRef.current = '';
     assistantTurnClosedRef.current = true;
+    userTurnClosedRef.current = true;
+    assistantCompleteRef.current = false;
+    setAssistantComplete(false);
+    speakingUntilRef.current = 0;
+    lastAssistantCaptionRef.current = '';
+    lastAssistantAtRef.current = 0;
+    strongMicChunksRef.current = 0;
+    interruptOpenUntilRef.current = 0;
+    pendingUserCaptionRef.current = '';
+    pendingUserFinalRef.current = false;
     setCaption('');
     setAssistantCaption('');
     setUserCaption('');
@@ -769,6 +908,10 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
                 try { nativeRef.current?.bargeIn(); } catch { /* gone */ }
                 if (state === 'speaking') {
                   assistantTurnClosedRef.current = true;
+                  assistantCompleteRef.current = true;
+                  setAssistantComplete(true);
+                  speakingUntilRef.current = 0;
+                  interruptOpenUntilRef.current = Date.now() + 1800;
                   setState('listening');
                 }
                 void hapticStrongSelection();
@@ -779,6 +922,22 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
           </View>
 
           <View style={{ minHeight: 184, alignItems: 'center', justifyContent: 'flex-start', paddingHorizontal: 4 }}>
+            {state === 'speaking' ? (
+              <View
+                accessible
+                accessibilityLabel="Echo blocked. Mic gated"
+                style={{
+                  minHeight: 30, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6,
+                  flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8,
+                  backgroundColor: dark ? '#14532D' : '#DCFCE7',
+                }}
+              >
+                <Check size={15} color={dark ? '#BBF7D0' : '#166534'} />
+                <Text style={{ color: dark ? '#BBF7D0' : '#166534', fontSize: 12, fontWeight: '900' }}>
+                  Echo blocked · Mic gated
+                </Text>
+              </View>
+            ) : null}
             <Text accessibilityLiveRegion="polite" style={{ color: surfaceText, fontSize: 16, lineHeight: 21, textAlign: 'center', fontWeight: '900' }}>
               {heading}
             </Text>

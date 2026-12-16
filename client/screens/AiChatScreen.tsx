@@ -961,16 +961,12 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         </Pressable>
         <View style={{ width: 48, height: 48, flexShrink: 0, borderRadius: 24, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: C.cardInner }}>
           <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={40} pose="standing" />
-          <View accessibilityLabel="Active now" style={{ position: 'absolute', right: -1, bottom: 1, width: 13, height: 13, borderRadius: 7, backgroundColor: '#22C55E', borderWidth: 2, borderColor: C.bg }} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
             <Text numberOfLines={1} style={{ color: C.text, fontSize: 20, lineHeight: 24, fontWeight: '900' }}>AI Coach</Text>
             <Sparkles size={15} color="#F59E0B" />
           </View>
-          <Text numberOfLines={1} style={{ color: C.muted, fontSize: 11, lineHeight: 15 }}>
-            <Text style={{ color: '#22C55E', fontWeight: '900' }}>● Active now</Text> · Your personal coach
-          </Text>
         </View>
         <Pressable accessibilityLabel="Start voice conversation" onPress={() => { setVoiceOpen(true); void hapticStrongSelection(); }} style={{ width: 40, height: 40, flexShrink: 0, borderRadius: 20, overflow: 'hidden' }}>
           <LinearGradient colors={['#1D4ED8', '#38BDF8']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>

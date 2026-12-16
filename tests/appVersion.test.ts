@@ -39,8 +39,8 @@ describe('app version scheme', () => {
 
   it('reads the target version from OTA manifest metadata and config', () => {
     expect(appVersionFromManifest({ metadata: { appVersion: '1.0.2' } })).toBe('1.0.2');
-    expect(appVersionFromManifest({ extra: { appVersion: { otaVersion: '1.0.4' } } })).toBe('1.0.4');
-    expect(appVersionFromManifest({ extra: { expoClient: { version: '1.0.4' } } })).toBe('1.0.4');
+    expect(appVersionFromManifest({ extra: { appVersion: { otaVersion: '1.0.7' } } })).toBe('1.0.7');
+    expect(appVersionFromManifest({ extra: { expoClient: { version: '1.0.7' } } })).toBe('1.0.7');
     expect(appVersionFromManifest({ metadata: { appVersion: 'latest' } })).toBeNull();
   });
 

@@ -35,6 +35,93 @@ export function cleanVoiceText(value, max = 4000) {
   return typeof value === 'string' ? value.replace(/\u0000/g, '').trim().slice(0, max) : '';
 }
 
+
+const JOINED_CAPTION_WORDS = {
+  greatto: 'great to', thankyou: 'thank you', howcan: 'how can', youcan: 'you can',
+  wecan: 'we can', letus: 'let us', yourremaining: 'your remaining',
+  remainingprotein: 'remaining protein', toreach: 'to reach', reachyour: 'reach your',
+  youcould: 'you could', couldadd: 'could add', additems: 'add items',
+  itemslike: 'items like', proteintoday: 'protein today', todaytowards: 'today towards',
+  towardyour: 'toward your', towardsyour: 'towards your', gramgoal: 'gram goal',
+  gramstoday: 'grams today',
+};
+const CAPTION_COMMON_WORDS = new Set([
+  'a', 'add', 'already', 'am', 'and', 'are', 'at', 'banana', 'breakfast', 'can', 'could',
+  'dal', 'dinner', 'eat', 'fiber', 'for', 'goal', 'gram', 'grams', 'greek', 'had', 'have',
+  'i', 'in', 'is', 'item', 'items', 'like', 'lunch', 'meal', 'meals', 'moong', 'of', 'or',
+  'paneer', 'protein', 'reach', 'remaining', 'snack', 'snacks', 'sugar', 'target', 'the',
+  'to', 'today', 'toward', 'towards', 'want', 'water', 'with', 'yogurt', 'you', 'your',
+]);
+function splitJoinedCaptionWord(word) {
+  const lower = word.toLowerCase();
+  const known = JOINED_CAPTION_WORDS[lower];
+  if (known) return /^[A-Z]/.test(word) ? `${known.charAt(0).toUpperCase()}${known.slice(1)}` : known;
+  if (!/^[a-z]{7,}$/.test(lower) || CAPTION_COMMON_WORDS.has(lower)) return word;
+  for (let index = 2; index <= lower.length - 2; index += 1) {
+    const left = lower.slice(0, index);
+    const right = lower.slice(index);
+    if (CAPTION_COMMON_WORDS.has(left) && CAPTION_COMMON_WORDS.has(right)) return `${left} ${right}`;
+  }
+  return word;
+}
+export function normalizeVoiceCaption(value) {
+  return String(value || '')
+    .replace(/\u0000/g, '')
+    .replace(/([.!?])(?=[\p{L}\p{N}])/gu, '$1 ')
+    .replace(/([,;:])(?=[\p{L}\p{N}])/gu, '$1 ')
+    .replace(/(\d)(?=(?:grams?|kgs?|mg|ml|litres?|liters?|kcal|calories|protein|fiber|sugar)\b)/gi, '$1 ')
+    .replace(/\b[\p{L}]{7,}\b/gu, word => splitJoinedCaptionWord(word))
+    .replace(/\s+([,.!?;:])/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+export function appendVoiceCaption(current, fragment) {
+  const left = String(current || '');
+  const right = String(fragment || '');
+  const needsSpace = Boolean(left && right && !/\s$/.test(left) && !/^\s/.test(right) && (
+    /[.!?,:;]$/.test(left)
+    || (/[\p{L}\p{N}]$/u.test(left) && /^[A-Z0-9]/u.test(right))
+    || (/\d$/.test(left) && /^[\p{L}]/u.test(right))
+    || (/[\p{L}]$/u.test(left) && /^\d/u.test(right))
+  ));
+  return normalizeVoiceCaption(`${left}${needsSpace ? ' ' : ''}${right}`);
+}
+export function mergeVoiceTranscript(existing, next) {
+  const left = normalizeVoiceCaption(existing);
+  const right = normalizeVoiceCaption(next);
+  if (!left) return right;
+  if (!right || left === right || left.toLowerCase().includes(right.toLowerCase())) return left;
+  if (right.toLowerCase().includes(left.toLowerCase())) return right;
+  return appendVoiceCaption(left, right);
+}
+function captionTokens(value) {
+  return normalizeVoiceCaption(value).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+}
+export function isEchoTranscript(userText, assistantText) {
+  const user = captionTokens(userText);
+  const assistant = captionTokens(assistantText);
+  if (user.length < 2 || assistant.length < 2) return false;
+  if (assistant.join(' ').includes(user.join(' '))) return true;
+  const assistantSet = new Set(assistant);
+  const overlap = user.filter(word => assistantSet.has(word)).length;
+  return overlap >= 2 && overlap / user.length >= 0.66;
+}
+export function pcm16Level(buffer) {
+  const samples = Math.floor(buffer.length / 2);
+  if (!samples) return { rms: 0, peak: 0 };
+  let sum = 0;
+  let peak = 0;
+  for (let index = 0; index < samples; index += 1) {
+    const value = buffer.readInt16LE(index * 2) / 32768;
+    sum += value * value;
+    peak = Math.max(peak, Math.abs(value));
+  }
+  return { rms: Math.sqrt(sum / samples), peak };
+}
+export function isStrongInterruptLevel(level) {
+  return level.rms >= 0.16 && level.peak >= 0.42;
+}
+
 export function buildGeminiLiveSetup({ model = GEMINI_LIVE_MODEL, systemInstruction, voiceName = 'Aoede', language = 'auto' } = {}) {
   const voices = new Set(['Aoede', 'Kore', 'Puck', 'Charon', 'Fenrir']);
   const languageCode = language === 'hindi' ? 'hi-IN' : language === 'english' ? 'en-IN' : undefined;
