@@ -173,7 +173,7 @@ export default React.memo(function IndoreWeather() {
         <View style={{ width: 42, height: 10, borderRadius: 999, backgroundColor: C.cardInner }} />
         <View style={{ width: 24, height: 10, borderRadius: 999, backgroundColor: C.cardInner }} />
       </> : weather ? <>
-        <AnimatedWeatherIcon kind={weather.icon} size={27} active={focused && !open} fallback={<WeatherIcon kind={weather.icon} size={20} />} />
+        <AnimatedWeatherIcon kind={weather.icon} condition={weather.condition} size={27} active={focused && !open} fallback={<WeatherIcon kind={weather.icon} size={20} />} />
         <Text numberOfLines={1} style={{ color: C.text, fontSize: 13.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>Indore</Text>
         <Text numberOfLines={1} style={{ color: C.text, fontSize: 14.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{rounded(weather.temperature)}</Text>
       </> : <>
@@ -196,7 +196,7 @@ export default React.memo(function IndoreWeather() {
 
             {weather ? <>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                <AnimatedWeatherIcon kind={weather.icon} size={68} active={open} fallback={<WeatherIcon kind={weather.icon} size={48} />} />
+                <AnimatedWeatherIcon kind={weather.icon} condition={weather.condition} size={68} active={open} fallback={<WeatherIcon kind={weather.icon} size={48} />} />
                 <Text style={{ color: C.text, fontSize: 54, lineHeight: 60, fontWeight: '900', letterSpacing: -2, includeFontPadding: true }}>{rounded(weather.temperature)}</Text>
                 <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                   <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: C.text, fontSize: 18, lineHeight: 23, fontWeight: '900', includeFontPadding: true }}>{weather.condition}</Text>

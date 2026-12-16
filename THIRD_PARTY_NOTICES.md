@@ -48,3 +48,8 @@ The search to close animation in assets/animations/search-to-x.json was supplied
 Source: @rive-app/react-native by Rive.
 Licence: MIT.
 The Rive test animation in assets/rive was created for Oakawol Calorie Tracker.
+
+## Rive weather icons
+
+The weather animation in assets/rive/weather-icons.riv was supplied by the app owner for Oakawol Calorie Tracker.
+Only the icon area of each artboard is shown. Baked card values are clipped out.
