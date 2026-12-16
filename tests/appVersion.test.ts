@@ -15,13 +15,13 @@ import {
 const read = (path: string) => readFileSync(path, 'utf8');
 
 describe('app version scheme', () => {
-  it('starts this OTA at 1.0.4 on native 1.0.0 build 1', () => {
-    expect(BUNDLED_APP_VERSION).toEqual({ nativeVersion: '1.0.0', nativeBuild: 1, otaVersion: '1.0.4' });
+  it('starts this OTA at 1.0.7 on native 1.0.0 build 1', () => {
+    expect(BUNDLED_APP_VERSION).toEqual({ nativeVersion: '1.0.0', nativeBuild: 1, otaVersion: '1.0.7' });
     expect(validAppVersionData(BUNDLED_APP_VERSION)).toEqual(BUNDLED_APP_VERSION);
   });
 
   it('increments only the patch for every OTA', () => {
-    expect(bumpOtaVersion(BUNDLED_APP_VERSION).otaVersion).toBe('1.0.5');
+    expect(bumpOtaVersion(BUNDLED_APP_VERSION).otaVersion).toBe('1.0.8');
     expect(bumpOtaVersion({ nativeVersion: '1.1.0', nativeBuild: 2, otaVersion: '1.1.2' }).otaVersion).toBe('1.1.3');
     expect(compareAppVersions('1.0.2', '1.0.1')).toBeGreaterThan(0);
     expect(compareAppVersions('1.1.0', '1.0.9')).toBeGreaterThan(0);
@@ -39,8 +39,8 @@ describe('app version scheme', () => {
 
   it('reads the target version from OTA manifest metadata and config', () => {
     expect(appVersionFromManifest({ metadata: { appVersion: '1.0.2' } })).toBe('1.0.2');
-    expect(appVersionFromManifest({ extra: { appVersion: { otaVersion: '1.0.4' } } })).toBe('1.0.4');
-    expect(appVersionFromManifest({ extra: { expoClient: { version: '1.0.4' } } })).toBe('1.0.4');
+    expect(appVersionFromManifest({ extra: { appVersion: { otaVersion: '1.0.7' } } })).toBe('1.0.7');
+    expect(appVersionFromManifest({ extra: { expoClient: { version: '1.0.7' } } })).toBe('1.0.7');
     expect(appVersionFromManifest({ metadata: { appVersion: 'latest' } })).toBeNull();
   });
 
@@ -84,10 +84,10 @@ describe('app version surfaces', () => {
     expect(config).toContain('expo.version = appVersion.otaVersion');
     expect(config).toContain('versionCode: appVersion.nativeBuild');
     expect(config).toContain('buildNumber: String(appVersion.nativeBuild)');
-    expect(app.version).toBe('1.0.4');
+    expect(app.version).toBe('1.0.7');
     expect(app.ios.buildNumber).toBe('1');
     expect(app.android.versionCode).toBe(1);
-    expect(packageJson.version).toBe('1.0.4');
+    expect(packageJson.version).toBe('1.0.7');
     expect(read('.github/workflows/android-apk.yml')).toContain('npm run version:check-native');
     expect(read('.github/workflows/ios-unsigned-ipa.yml')).toContain('npm run version:check-native');
   });
