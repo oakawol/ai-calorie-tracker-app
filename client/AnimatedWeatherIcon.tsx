@@ -1,22 +1,12 @@
-import React, { useEffect, useRef } from 'react';
-import { Animated, Easing, View } from 'react-native';
+import React from 'react';
+import { View } from 'react-native';
 import type { WeatherIconKind } from '../shared/weather';
-import LottiePlayer, { hasLottieNativeView, type LottieMotion } from './LottiePlayer';
+import LottiePlayer, { hasLottieNativeView } from './LottiePlayer';
 import RivePlayer, { hasRiveNativePlayer } from './RivePlayer';
 
-// Meteocons loops run six seconds, far too subtle at pill size. Play them
-// fast and add strong wrapper motion so the icon clearly reads as animated.
-// Strong motion stays on weather only. Other app animations stay calm.
-const MOTION: Record<WeatherIconKind, LottieMotion> = {
-  sun: 'spinPulse',
-  moon: 'sway',
-  cloud: 'drift',
-  rain: 'bob',
-  thunderstorm: 'pulse',
-  snow: 'sway',
-  fog: 'drift',
-  haze: 'pulse',
-};
+// The icon tile stays stable. Only the animation inside the Rive or Lottie
+// file moves. No whole icon wrapper motion. Meteocons loops run six
+// seconds so the Lottie fallback plays fast to read clearly at pill size.
 
 const SOURCES: Record<WeatherIconKind, unknown> = {
   sun: require('../assets/weather/sun.json'),
@@ -62,26 +52,6 @@ function RiveWeatherTile({
   active: boolean;
   fallback: React.ReactNode;
 }) {
-  const motionValue = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    if (!active) {
-      motionValue.stopAnimation();
-      motionValue.setValue(0);
-      return undefined;
-    }
-    const loop = Animated.loop(Animated.sequence([
-      Animated.timing(motionValue, {
-        toValue: 1, duration: 550, easing: Easing.inOut(Easing.quad), useNativeDriver: true,
-      }),
-      Animated.timing(motionValue, {
-        toValue: 0, duration: 550, easing: Easing.inOut(Easing.quad), useNativeDriver: true,
-      }),
-    ]));
-    loop.start();
-    return () => loop.stop();
-  }, [active, motionValue]);
-
   // Clip to the icon area only. The artboard is scaled up and shifted so
   // the baked card temperature and label stay outside the viewport.
   const inner = size * 1.8;
@@ -95,18 +65,13 @@ function RiveWeatherTile({
         overflow: 'hidden',
       }}
     >
-      <Animated.View
+      <View
         style={{
           position: 'absolute',
           left: -size * 0.4,
           top: -size * 0.15,
           width: inner,
           height: inner,
-          transform: [
-            { translateY: motionValue.interpolate({ inputRange: [0, 1], outputRange: [size * 0.05, -size * 0.05] }) },
-            { scale: motionValue.interpolate({ inputRange: [0, 1], outputRange: [1, 1.07] }) },
-            { rotate: motionValue.interpolate({ inputRange: [0, 1], outputRange: ['-3deg', '3deg'] }) },
-          ],
         }}
       >
         <RivePlayer
@@ -118,7 +83,7 @@ function RiveWeatherTile({
           stateMachineName="State Machine 1"
           fallback={fallback}
         />
-      </Animated.View>
+      </View>
     </View>
   );
 }
@@ -145,7 +110,6 @@ export default React.memo(function AnimatedWeatherIcon({
       active={active}
       loop
       speed={2.8}
-      motion={MOTION[kind]}
       stillProgress={0.18}
       fallback={fallback}
     />

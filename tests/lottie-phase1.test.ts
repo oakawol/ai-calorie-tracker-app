@@ -43,17 +43,16 @@ describe('Phase 1 animations', () => {
     expect(player).toContain('return <>{fallback}</>');
   });
 
-  it('keeps strong motion on weather only and calm Phase 1 moments', () => {
+  it('keeps weather tile stable with internal animation only and calm Phase 1 moments', () => {
     const phase = read('client/PhaseOneAnimation.tsx');
     const player = read('client/LottiePlayer.tsx');
     const weather = read('client/AnimatedWeatherIcon.tsx');
-    // Weather loops are six seconds in the source files, so playback is fast
-    // and every kind gets strong wrapper motion.
+    // Weather loops are six seconds in the source files so playback is fast.
+    // The whole icon never shakes. Only the file animation inside moves.
     expect(weather).toContain('speed={2.8}');
-    for (const kind of ['sun', 'moon', 'cloud', 'rain', 'thunderstorm', 'snow', 'fog', 'haze']) {
-      expect(weather).toContain(kind + ':');
-    }
-    expect(player).toContain('spinPulse');
+    expect(weather).not.toContain('motion=');
+    expect(weather).not.toContain('Animated.View');
+    expect(weather).not.toContain('spinPulse');
     expect(player).toContain('useNativeDriver: true');
     expect(player).toContain('motionValue.interpolate');
     // Phase 1 moments stay on the calmer original files at normal speed with

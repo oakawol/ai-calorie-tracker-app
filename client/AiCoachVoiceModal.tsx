@@ -20,6 +20,8 @@ import { CALORIE_API_URL, oracleSessionToken, type ChatConversation, type ChatMe
 import { hapticStrongSelection } from '../src/utils/haptics';
 import { preparePhotoBase64 } from '../src/services/preparePhoto';
 import { C } from './ui';
+import AiBotVoiceAvatar from './AiBotVoiceAvatar';
+import { hasRiveNativePlayer } from './RivePlayer';
 
 type NativeAudio = {
   initialize: () => Promise<unknown>;
@@ -814,7 +816,11 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
                 void hapticStrongSelection();
               }}
             >
-              <SoftCloudMorph cloud={cloud} breathe={breathe} volume={volume} state={state} />
+              {hasRiveNativePlayer() ? (
+                <AiBotVoiceAvatar state={state} volume={volume} reducedMotion={reducedMotion} />
+              ) : (
+                <SoftCloudMorph cloud={cloud} breathe={breathe} volume={volume} state={state} />
+              )}
             </Pressable>
           </View>
 
