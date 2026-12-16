@@ -20,6 +20,14 @@ describe('Rive support', () => {
 
   it('loads the native player safely with a fallback for older builds', () => {
     const player = read('client/RivePlayer.tsx');
+    const version = read('src/services/appVersion.ts');
+    expect(version).toContain('export function hasRiveNativeBuild()');
+    expect(version).toContain('nativeBuild >= 4');
+    expect(player).toContain("import { hasRiveNativeBuild } from '../src/services/appVersion';");
+    expect(player.indexOf('if (!hasRiveNativeBuild())')).toBeGreaterThan(-1);
+    expect(player.indexOf('if (!hasRiveNativeBuild())')).toBeLessThan(
+      player.indexOf("require('@rive-app/react-native')"),
+    );
     expect(player).toContain("require('@rive-app/react-native')");
     expect(player).toContain('cachedRive = null');
     expect(player).toContain('if (!rive) return <>{fallback}</>;');

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState } from 'react-native';
+import { hasRiveNativeBuild } from '../src/services/appVersion';
 
 export type RiveDiagnostic = {
   nativePlayer: boolean;
@@ -23,6 +24,13 @@ let cachedRive: RiveModule | null | undefined;
 
 export function loadRiveModule(): RiveModule | null {
   if (cachedRive !== undefined) return cachedRive;
+  // The Rive package creates native Nitro objects while its JS module loads.
+  // Older native builds must never require it because that can abort the app
+  // before a JS try catch can run. Fail closed before the require.
+  if (!hasRiveNativeBuild()) {
+    cachedRive = null;
+    return cachedRive;
+  }
   try {
     const mod = require('@rive-app/react-native') as RiveModule;
     cachedRive = mod && typeof mod.RiveView === 'function' && typeof mod.useRiveFile === 'function' ? mod : null;
