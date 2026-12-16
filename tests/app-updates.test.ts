@@ -6,8 +6,10 @@ const state = vi.hoisted(() => ({
   check: vi.fn(),
   fetchUpdate: vi.fn(),
   reload: vi.fn(),
+  setItem: vi.fn(),
 }));
 vi.mock('react-native', () => ({ Platform: { get OS() { return state.os; } } }));
+vi.mock('@react-native-async-storage/async-storage', () => ({ default: { setItem: state.setItem } }));
 vi.mock('expo-updates', () => ({
   get isEnabled() { return state.isEnabled; },
   runtimeVersion: '1.0.0',
@@ -46,7 +48,9 @@ describe('app updates service', () => {
     state.fetchUpdate.mockResolvedValue({ isNew: true, isRollBackToEmbedded: false });
     await expect(downloadAppUpdate()).resolves.toBe('ready');
     state.reload.mockResolvedValue(undefined);
+    state.setItem.mockResolvedValue(undefined);
     await expect(applyAppUpdate()).resolves.toBeUndefined();
+    expect(state.setItem).toHaveBeenCalledWith('@oakawol/app-open-haptic-suppress/v1', expect.any(String));
     expect(state.reload).toHaveBeenCalledTimes(1);
   });
 

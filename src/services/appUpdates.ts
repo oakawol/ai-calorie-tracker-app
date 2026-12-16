@@ -1,5 +1,7 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import * as Updates from 'expo-updates';
+import { APP_OPEN_HAPTIC_SUPPRESS_KEY } from '../../shared/appOpenHaptic';
 
 export type AppUpdateState =
   | 'unsupported'
@@ -76,6 +78,9 @@ export async function applyAppUpdate(): Promise<void> {
     throw new Error('Updates need a fresh app install built with OTA support. This build cannot apply updates.');
   }
   try {
+    // An OTA reload is not a fresh app open. Suppress the Android open
+    // pulse for the splash that follows this reload.
+    await AsyncStorage.setItem(APP_OPEN_HAPTIC_SUPPRESS_KEY, String(Date.now())).catch(() => undefined);
     await Updates.reloadAsync();
   } catch (error) {
     throw friendlyError(error, 'The update is downloaded but could not restart the app. Close and reopen the app to apply it.');

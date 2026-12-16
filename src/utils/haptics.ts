@@ -78,6 +78,22 @@ export function hapticStrongSelection(): Promise<void> {
     await safely(() => notification(Haptics.NotificationFeedbackType.Success));
   });
 }
+/**
+ * Very strong Android app open pulse. Three direct Heavy impacts land
+ * with the splash logo on a cold start and again on a real warm reopen.
+ * Other platforms keep their existing splash feel.
+ */
+export function hapticAppOpenStrong(): Promise<void> {
+  if (Platform.OS !== 'android') return Promise.resolve();
+  return enqueue(async () => {
+    await safely(() => impact(Haptics.ImpactFeedbackStyle.Heavy));
+    await new Promise<void>(resolve => setTimeout(resolve, 70));
+    await safely(() => impact(Haptics.ImpactFeedbackStyle.Heavy));
+    await new Promise<void>(resolve => setTimeout(resolve, 70));
+    await safely(() => impact(Haptics.ImpactFeedbackStyle.Heavy));
+  });
+}
+
 let lastStrongSnap = -Infinity;
 /** Immediate tagda snap for sliders. Throttled so dragging stays crisp. */
 export async function hapticStrongSnap(): Promise<void> {

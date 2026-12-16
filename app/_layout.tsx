@@ -5,7 +5,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { Animated, Easing, Text, View } from 'react-native';
+import { Animated, AppState, Easing, Platform, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NutritionProvider } from '../src/store';
@@ -20,7 +20,8 @@ import WidgetSync from '../client/WidgetSync';
 import ChatNotificationBridge from '../client/ChatNotificationBridge';
 import VideoUploadBridge from '../client/VideoUploadBridge';
 import { AiProcessingProvider } from '../client/AiProcessing';
-import { hapticGoalCelebration, hapticWheelTick } from '../src/utils/haptics';
+import { hapticAppOpenStrong, hapticGoalCelebration, hapticWheelTick } from '../src/utils/haptics';
+import { APP_OPEN_HAPTIC_SUPPRESS_KEY, isAppOpenHapticSuppressed, shouldFireWarmOpenHaptic } from '../shared/appOpenHaptic';
 import { getInstalledAppVersion } from '../src/services/appVersion';
 import './global.css';
 // Side effect only: defines the Android background step task and the
@@ -67,12 +68,16 @@ function SplashOverlay() {
 
     const run = async () => {
       let firstLaunch = false;
+      let openHapticSuppressed = false;
       try {
-        const [seen, splashIcon] = await Promise.all([
+        const [seen, splashIcon, suppressOpenHaptic] = await Promise.all([
           AsyncStorage.getItem(SPLASH_SEEN_KEY),
           getSplashAppIconSlug().catch(() => 'default' as AppIconSlug),
+          AsyncStorage.getItem(APP_OPEN_HAPTIC_SUPPRESS_KEY).catch(() => null),
         ]);
         firstLaunch = seen !== 'true';
+        openHapticSuppressed = isAppOpenHapticSuppressed(suppressOpenHaptic);
+        if (suppressOpenHaptic) void AsyncStorage.removeItem(APP_OPEN_HAPTIC_SUPPRESS_KEY).catch(() => undefined);
         if (!cancelled) setIconSlug(splashIcon);
       } catch {
         firstLaunch = false;
@@ -80,8 +85,12 @@ function SplashOverlay() {
       if (cancelled) return;
       const duration = firstLaunch ? 4000 : 1500;
 
-      void hapticWheelTick();
-      timers.push(setTimeout(() => { void hapticGoalCelebration(); }, Math.max(0, duration - 500)));
+      if (Platform.OS === 'android') {
+        if (!openHapticSuppressed) void hapticAppOpenStrong();
+      } else {
+        void hapticWheelTick();
+        timers.push(setTimeout(() => { void hapticGoalCelebration(); }, Math.max(0, duration - 500)));
+      }
 
       Animated.timing(stars, { toValue: 1, duration: 500, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
       Animated.spring(logo, { toValue: 1, damping: 14, stiffness: 120, mass: 0.9, useNativeDriver: true }).start();
@@ -194,6 +203,25 @@ function SplashOverlay() {
   );
 }
 
+function AppOpenHapticBridge() {
+  const previousState = useRef<string | null>(AppState.currentState);
+  const hasBeenActive = useRef(AppState.currentState === 'active');
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return undefined;
+    const subscription = AppState.addEventListener('change', nextState => {
+      if (shouldFireWarmOpenHaptic(previousState.current, nextState, hasBeenActive.current)) {
+        void hapticAppOpenStrong();
+      }
+      if (nextState === 'active') hasBeenActive.current = true;
+      previousState.current = nextState;
+    });
+    return () => subscription.remove();
+  }, []);
+
+  return null;
+}
+
 function RootNavigatorInner() {
   const { isDark, colors } = useAppTheme();
   return (
@@ -206,6 +234,7 @@ function RootNavigatorInner() {
       <VideoUploadBridge />
       <WidgetSync />
       <UpdatePill />
+      <AppOpenHapticBridge />
       <SplashOverlay />
     </AiProcessingProvider>
   );
