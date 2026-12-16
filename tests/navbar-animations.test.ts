@@ -68,6 +68,19 @@ describe('smooth chat chrome slide', () => {
   });
 });
 
+describe('top header navbar pill', () => {
+  it('shows the mobile header as one floating pill like the bottom navbar', () => {
+    const layout = readFileSync('app/(tabs)/_layout.tsx', 'utf8');
+    expect(layout).toContain('height: 52, marginTop: 3, marginHorizontal: 12');
+    expect(layout).toContain('borderRadius: 26, borderWidth: 1');
+    expect(layout).toContain('backgroundColor: colors.card');
+    expect(layout).toContain('accessibilityLabel="Oakawol Calorie Tracker"');
+    expect(layout).toContain('>TRACKER</Text>');
+    expect(layout).toContain('kind="streakFlame" size={23} active={!immersive}');
+    expect(layout).toContain('accessibilityLabel="Open your profile"');
+  });
+});
+
 describe('immersive chat header visibility', () => {
   it('does not leave a solid app header band over the chat header', () => {
     const layout = readFileSync('app/(tabs)/_layout.tsx', 'utf8');
