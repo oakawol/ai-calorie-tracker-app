@@ -18,6 +18,7 @@ import {
 } from '../shared/coachVoice';
 import type { Food, MealType, ScannerEstimate } from '../shared/types';
 import { Card, Button, s, C } from './ui';
+import IngredientBreakdown from './IngredientBreakdown';
 import { hapticStrongSelection } from '../src/utils/haptics';
 
 type Stage = 'idle' | 'listening' | 'check' | 'ingredients' | 'fallback' | 'offline';
@@ -497,6 +498,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     fiber: result.fiber_g,
     sugar: result.sugar_g,
     ingredients: result.ingredients,
+    ...(result.unknown_nutrients?.length ? { missingNutrients: [...result.unknown_nutrients] } : {}),
     macros: {
       calories: result.estimated_calories,
       protein: result.protein_g,
@@ -619,31 +621,21 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   }
 
   if (stage === 'ingredients' && estimate) {
-    const unknownSugar = estimate.ingredients?.some(item => item.sugar_g === null);
+    const food = foodFromEstimate(estimate);
     return <Card style={{ gap: 14 }}>
       {header}
-      <Text style={{ color: C.text, fontSize: 20, fontWeight: '900' }}>Check ingredients</Text>
-      {(estimate.ingredients ?? []).map((item, index) => <View key={`${item.name}-${index}`}
-        style={{ borderRadius: 20, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner, padding: 15, gap: 5 }}>
-        <View style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
-          <Text style={{ color: C.text, fontSize: 18, lineHeight: 24, fontWeight: '900', flex: 1 }}>{item.name} · {item.quantity}</Text>
-          <Text style={{ color: C.orange, fontSize: 18, fontWeight: '900' }}>{Math.round(item.calories)} kcal</Text>
-        </View>
-        {!!item.source && <Text style={s.sub}>{item.source}</Text>}
-        <Text style={{ color: C.green, fontSize: 15, fontWeight: '800' }}>P {oneDecimal(item.protein_g)}  C {oneDecimal(item.carbs_g)}  F {oneDecimal(item.fat_g)}</Text>
-        <Text style={{ color: C.pink, fontSize: 14, fontWeight: '700' }}>Fiber {oneDecimal(item.fiber_g)}  Sugar {item.sugar_g === null ? '—' : oneDecimal(item.sugar_g)}</Text>
-      </View>)}
-      <View style={{ borderRadius: 20, borderWidth: 2, borderColor: C.orange, backgroundColor: C.cardInner, padding: 15, gap: 6 }}>
-        <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-          <Text style={[s.sub, { flex: 1 }]}>Correct total · estimate</Text>
-          <Text style={{ color: C.orange, fontSize: 25, fontWeight: '900' }}>{Math.round(estimate.estimated_calories)} kcal</Text>
-        </View>
-        <Text style={{ color: C.text, fontSize: 15, fontWeight: '800' }}>Protein {oneDecimal(estimate.protein_g)}g   Carbs {oneDecimal(estimate.carbs_g)}g   Fat {oneDecimal(estimate.fat_g)}g</Text>
-        <Text style={s.sub}>Fiber {oneDecimal(estimate.fiber_g ?? 0)}g   Sugar {oneDecimal(estimate.sugar_g ?? 0)}g{unknownSugar ? ' + unknown' : ''}</Text>
-      </View>
-      <View style={{ borderRadius: 15, borderWidth: 1, borderColor: C.green, backgroundColor: C.cardInner, paddingHorizontal: 12, paddingVertical: 10, alignItems: 'center' }}>
-        <Text style={{ color: C.green, fontSize: 14, fontWeight: '900', textAlign: 'center' }}>✓ Totals and macro math checked</Text>
-      </View>
+      <IngredientBreakdown
+        food={food}
+        multiplier={1}
+        draft={{
+          calories: estimate.estimated_calories,
+          protein: estimate.protein_g,
+          carbs: estimate.carbs_g,
+          fat: estimate.fat_g,
+          fiber: estimate.fiber_g,
+          sugar: estimate.sugar_g,
+        }}
+      />
       <View style={{ flexDirection: 'row', gap: 8 }}>
         {MEALS.map(item => {
           const selected = meal === item.id;
@@ -656,12 +648,12 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       </View>
       <Button title={`+ Add to ${mealLabel}`} onPress={() => {
         void hapticStrongSelection();
-        onAdd(foodFromEstimate(estimate), meal);
+        onAdd(food, meal);
         reset();
       }} />
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <Button title="Edit words" secondary style={{ flex: 1 }} onPress={() => setStage('check')} />
-        <Button title="More options" secondary style={{ flex: 1 }} onPress={() => { onPreview(foodFromEstimate(estimate)); reset(); }} />
+        <Button title="More options" secondary style={{ flex: 1 }} onPress={() => { onPreview(food); reset(); }} />
       </View>
     </Card>;
   }

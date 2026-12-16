@@ -66,7 +66,7 @@ test('Hinglish voice text requires a reviewed preview and explicit diary confirm
   const requests: unknown[] = [];
   await page.route('https://generativelanguage.googleapis.com/**', async route => {
     requests.push(route.request().postDataJSON());
-    await route.fulfill({ json: { candidates: [{ content: { parts: [{ text: JSON.stringify({ food_name: 'QA Roti aur dal', serving_description: '2 roti, 1 katori dal', estimated_calories: 420, protein_g: 16, carbs_g: 65, fat_g: 11, fiber_g: 8, sugar_g: 2, confidence: 'medium', ingredients: [{ name: 'Roti', quantity: '2 roti', calories: 210, protein_g: 6, carbs_g: 36, fat_g: 2, fiber_g: 4, sugar_g: 1 }, { name: 'Dal', quantity: '1 katori', calories: 210, protein_g: 10, carbs_g: 29, fat_g: 9, fiber_g: 4, sugar_g: 1 }] }) }] } }] } });
+    await route.fulfill({ json: { candidates: [{ content: { parts: [{ text: JSON.stringify({ food_name: 'QA Roti aur dal', serving_description: '2 roti, 1 katori dal', estimated_calories: 420, protein_g: 16, carbs_g: 65, fat_g: 11, fiber_g: 8, sugar_g: 2, confidence: 'medium', ingredients: [{ name: 'Roti', quantity: '2 roti', source: 'Typical recipe estimate', estimated_calories: 210, protein_g: 6, carbs_g: 36, fat_g: 2, fiber_g: 4, sugar_g: 1 }, { name: 'Dal', quantity: '1 katori', source: 'Typical recipe estimate', estimated_calories: 210, protein_g: 10, carbs_g: 29, fat_g: 9, fiber_g: 4, sugar_g: 1 }] }) }] } }] } });
   });
   await page.goto('/profile');
   await page.getByRole('button', { name: 'Use my Gemini key', exact: true }).click();

@@ -38,8 +38,10 @@ describe('food confirm fiber and sugar fields', () => {
   });
 
   it('carries fiber and sugar from AI voice text and correction estimates', () => {
-    expect(screen).toContain('fiber: estimate.fiber_g, sugar: estimate.sugar_g');
-    expect(screen).toContain('fiber: estimate.fiber_g ?? snapshot.fiber, sugar: estimate.sugar_g ?? snapshot.sugar');
+    expect(screen).toContain('openPreview(foodFromEstimate(estimate, {}))');
+    expect(screen).toContain('fiber: estimate.fiber_g,');
+    expect(screen).toContain('sugar: estimate.sugar_g,');
+    expect(screen).toContain('ingredients: next.ingredients');
   });
 });
 
@@ -47,8 +49,9 @@ describe('food confirm fiber and sugar fields', () => {
 describe('fiber and sugar generation', () => {
   it('requires structured fiber and sugar in voice text correction and ordinary photo prompts', () => {
     expect(buildVoiceParsePrompt('chia seeds')).toContain('"fiber_g":0,"sugar_g":0');
-    expect(buildVoiceParsePrompt('chia seeds')).toContain('must never be omitted');
-    expect(AI_MEAL_PROMPT).toContain('always estimate fiber_g and sugar_g');
+    expect(buildVoiceParsePrompt('chia seeds')).toContain('one ingredient object for every distinct food');
+    expect(buildVoiceParsePrompt('chia seeds')).toContain('Never use fake zero for unknown');
+    expect(AI_MEAL_PROMPT).toContain('estimate fiber_g and sugar_g for every ingredient');
     expect(AI_MEAL_PROMPT).toContain('front pack photo with unknown pack weight');
   });
 

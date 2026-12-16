@@ -4,10 +4,7 @@ vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
 vi.mock('../src/lib/scannerSettings', () => ({ getScannerCredentials: state.credentials }));
 vi.mock('../src/lib/oracleAuth', () => ({ oracleScannerRequest: state.oracle }));
 import { audioUriToPayload, estimateVoiceMeal, transcribeVoiceMeal } from '../src/services/voiceMealLogger';
-const estimate = { food_name: 'Roti aur dal', serving_description: '2 roti, 1 katori dal', estimated_calories: 420, protein_g: 16, carbs_g: 65, fat_g: 11, fiber_g: 8, sugar_g: 2, confidence: 'medium', transcript: '2 roti aur ek katori dal', ingredients: [
-  { name: 'Roti', quantity: '2 roti', source: 'Standard serving estimate', calories: 210, protein_g: 6, carbs_g: 36, fat_g: 2, fiber_g: 4, sugar_g: 1 },
-  { name: 'Dal', quantity: '1 katori', source: 'Standard serving estimate', calories: 210, protein_g: 10, carbs_g: 29, fat_g: 9, fiber_g: 4, sugar_g: 1 },
-] };
+const estimate = { food_name: 'Roti aur dal', serving_description: '2 roti, 1 katori dal', estimated_calories: 420, protein_g: 16, carbs_g: 65, fat_g: 11, fiber_g: 8, sugar_g: 2, ingredients: [{ name: 'Roti', quantity: '2 roti', source: 'typical recipe estimate', estimated_calories: 240, protein_g: 6, carbs_g: 44, fat_g: 4, fiber_g: 4, sugar_g: 1 }, { name: 'Dal', quantity: '1 katori dal', source: 'typical recipe estimate', estimated_calories: 180, protein_g: 10, carbs_g: 21, fat_g: 7, fiber_g: 4, sugar_g: 1 }], confidence: 'medium', transcript: '2 roti aur ek katori dal' };
 const audio = 'AAAA'.repeat(30);
 const key = 'test-secret';
 let request: ReturnType<typeof vi.fn>;
@@ -25,10 +22,7 @@ describe('voice meal service with mocked transports', () => {
     expect(url).not.toContain(key); expect(options.headers['x-goog-api-key']).toBe(key);
     expect(JSON.parse(options.body).contents[0].parts[0].text).toContain('Transcript as JSON data: "2 roti aur ek katori dal"');
     request.mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'char roti aur thoda sa chawal' }] } }] })));
-    request.mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ food_name: '4 rotis and rice', serving_description: '4 roti, thoda sa chawal', estimated_calories: 470, protein_g: 14, carbs_g: 80, fat_g: 10, fiber_g: 7, sugar_g: 1, confidence: 'high', ingredients: [
-      { name: 'Roti', quantity: '4 roti', calories: 420, protein_g: 12, carbs_g: 72, fat_g: 9, fiber_g: 6, sugar_g: 1 },
-      { name: 'Rice', quantity: 'thoda sa chawal', calories: 50, protein_g: 2, carbs_g: 8, fat_g: 1, fiber_g: 1, sugar_g: 0 },
-    ] }) }] } }] })));
+    request.mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ food_name: '4 rotis and rice', serving_description: '4 roti, thoda sa chawal', estimated_calories: 470, protein_g: 14, carbs_g: 80, fat_g: 10, fiber_g: 7, sugar_g: 1, ingredients: [{ name: 'Roti', quantity: '4 roti', source: 'typical recipe estimate', estimated_calories: 320, protein_g: 10, carbs_g: 56, fat_g: 6, fiber_g: 6, sugar_g: 1 }, { name: 'Rice', quantity: 'thoda sa chawal', source: 'typical recipe estimate', estimated_calories: 150, protein_g: 4, carbs_g: 24, fat_g: 4, fiber_g: 1, sugar_g: 0 }], confidence: 'high' }) }] } }] })));
     const heard = await estimateVoiceMeal({ audioBase64: audio, mimeType: 'audio/mp4' });
     expect(heard.transcript).toBe('char roti aur thoda sa chawal');
     expect(heard.food_name).toContain('4 rotis');
@@ -53,9 +47,7 @@ describe('voice meal service with mocked transports', () => {
     await expect(estimateVoiceMeal({ text: 'dal' })).rejects.toThrow('Profile');
     state.credentials.mockResolvedValue({ mode: 'proxy', apiKey: '' });
     await expect(estimateVoiceMeal({ text: 'dal' })).rejects.toThrow('Sign in');
-    const dalEstimate = { ...estimate, food_name: 'Dal', serving_description: '1 katori dal', transcript: 'dal', ingredients: [
-      { name: 'Dal', quantity: '1 katori', source: 'Standard serving estimate', calories: 420, protein_g: 16, carbs_g: 65, fat_g: 11, fiber_g: 8, sugar_g: 2 },
-    ] };
+    const dalEstimate = { ...estimate, food_name: 'Dal', serving_description: '1 katori dal', estimated_calories: 180, protein_g: 10, carbs_g: 21, fat_g: 7, fiber_g: 4, sugar_g: 1, ingredients: [estimate.ingredients[1]], transcript: 'dal' };
     state.oracle.mockResolvedValue(dalEstimate);
     expect(await estimateVoiceMeal({ text: ' dal ' })).toEqual(dalEstimate);
     expect(state.oracle).toHaveBeenCalledWith('/scanner/voice', { text: 'dal', correction: false }, expect.any(AbortSignal));

@@ -209,9 +209,14 @@ function ingredientText(entry: FoodLog): string {
   return serving;
 }
 function ingredientEstimate(entry: FoodLog, index: CatalogueIndex): Estimate | null {
+  const breakdownClauses = entry.ingredients?.length
+    ? entry.ingredients.map(item => parseClause(`${item.quantity} ${item.name}`)).filter((clause): clause is IngredientClause => Boolean(clause))
+    : [];
   const text = ingredientText(entry);
-  const clauses = text.split(/\s*(?:,|;|\+)\s*/).map(parseClause).filter((clause): clause is IngredientClause => Boolean(clause));
-  const multiplier = servingMultiplier(entry);
+  const clauses = breakdownClauses.length
+    ? breakdownClauses
+    : text.split(/\s*(?:,|;|\+)\s*/).map(parseClause).filter((clause): clause is IngredientClause => Boolean(clause));
+  const multiplier = breakdownClauses.length ? 1 : servingMultiplier(entry);
   const parsed: { food: IndianFood; grams: number }[] = [];
   let totalGrams = 0;
   for (const clause of clauses) {
@@ -287,6 +292,14 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
     for (const target of MICRO_TARGETS) {
       const stored = entry.micronutrients?.[target.key];
       if (valid(stored)) { values[target.key] = stored; coverage[target.key] = 1; }
+    }
+    if (entry.ingredients?.some(item => item.fiber_g === undefined) && !valid(entry.fiber)) {
+      delete values.fiber_g;
+      delete coverage.fiber_g;
+    }
+    if (entry.ingredients?.some(item => item.sugar_g === undefined) && !valid(entry.sugar)) {
+      delete values.sugar_g;
+      delete coverage.sugar_g;
     }
     const direct: [NutrientKey, number | undefined][] = [
       ['fiber_g', valid(entry.fiber) ? entry.fiber : per100Value(entry, 'fiber')],

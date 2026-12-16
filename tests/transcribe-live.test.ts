@@ -35,7 +35,7 @@ describe('Gemini Transcribe Live voice logging', () => {
       'What you said', 'Gemini Transcribe Live writes the words.',
       'Gemma then finds food and quantity.', '✕  Cancel', '■  Stop',
       'What AI heard', 'Edit transcript', 'Re-record', 'Use this',
-      'Check ingredients', '✓ Totals and macro math checked',
+      'IngredientBreakdown',
       'Breakfast', 'Lunch', 'Snacks', 'Dinner', '+ Add to',
       'Live transcription paused', 'No need to speak again.',
       'Voice logging needs internet.', 'Nothing fake is added.',
@@ -43,6 +43,9 @@ describe('Gemini Transcribe Live voice logging', () => {
       'We store no raw voice.', '/scanner/voice/live/socket',
       'pcm16ChunksToWavBase64', 'transcribeVoiceMeal',
     ]) expect(card).toContain(text);
+    const breakdown = readFileSync('client/IngredientBreakdown.tsx', 'utf8');
+    expect(breakdown).toContain('Check ingredients');
+    expect(breakdown).toContain('✓ Totals and macro math checked');
     const settings = readFileSync('client/screens/SettingsScreen.tsx', 'utf8');
     expect(settings).toContain('Gemini Transcribe Live 1');
     expect(settings).toContain('Gemini Transcribe 1');

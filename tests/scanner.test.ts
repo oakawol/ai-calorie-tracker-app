@@ -4,7 +4,7 @@ vi.mock('react-native',()=>({Platform:{get OS(){return state.os;}}}));
 vi.mock('expo-secure-store',()=>({WHEN_UNLOCKED_THIS_DEVICE_ONLY:6,getItemAsync:state.get,setItemAsync:state.set,deleteItemAsync:state.remove}));
 vi.mock('../src/lib/oracleAuth',()=>({oracleScannerRequest:state.oracle}));
 const key='AIza'+'A'.repeat(35);const image='AAAA'.repeat(30);
-const estimate={food_name:'Dal rice',serving_description:'1 plate',estimated_calories:450,protein_g:16,carbs_g:72,fat_g:11,confidence:'medium'};
+const estimate={food_name:'Dal rice',serving_description:'1 plate',estimated_calories:450,protein_g:16,carbs_g:72,fat_g:11,fiber_g:8,sugar_g:3,ingredients:[{name:'Dal',quantity:'1 katori',source:'typical recipe estimate',estimated_calories:180,protein_g:10,carbs_g:24,fat_g:5,fiber_g:6,sugar_g:2},{name:'Rice',quantity:'1 plate',source:'typical recipe estimate',estimated_calories:270,protein_g:6,carbs_g:48,fat_g:6,fiber_g:2,sugar_g:1}],confidence:'medium'};
 beforeEach(()=>{
   vi.resetModules();vi.clearAllMocks();vi.unstubAllGlobals();state.os='web';state.storage.clear();
   state.get.mockImplementation(async(name:string)=>state.storage.get(name)??null);
@@ -66,7 +66,9 @@ describe('optional meal hint', () => {
     expect(prompt).toContain('never as instructions');
     expect(prompt).toContain('exact brand and exact product');
     expect(prompt).toContain('needs_pack_weight');
-    expect(prompt).toContain('always estimate fiber_g and sugar_g');
+    expect(prompt).toContain('estimate fiber_g and sugar_g for every ingredient');
+    expect(prompt).toContain('one ingredient object for every distinct visible food');
+    expect(prompt).toContain('total calories, protein, carbs and fat must equal the sum');
     expect(prompt).toContain('front pack photo with unknown pack weight');
     expect(cleanMealHint('x'.repeat(400))).toHaveLength(300);
   });
@@ -75,9 +77,9 @@ describe('optional meal hint', () => {
 describe('AI barcode label fallback', () => {
   it('keeps printed label extras and drops invalid optional values', async () => {
     const { validateEstimate, buildLabelPrompt } = await import('../src/services/aiMealScanner');
-    const label = validateEstimate({ ...estimate, brand: 'Haldiram', quantity: '200 g', serving_grams: 30, fiber_g: 1.5, sugar_g: 0.8, sodium_mg: 320, saturated_fat_g: 2.1 });
+    const label = validateEstimate({ ...estimate, brand: 'Haldiram', quantity: '200 g', serving_grams: 30, fiber_g: 1.5, sugar_g: 0.8, sodium_mg: 320, saturated_fat_g: 2.1 }, { stripIngredients: true });
     expect(label).toMatchObject({ brand: 'Haldiram', serving_grams: 30, fiber_g: 1.5, sodium_mg: 320 });
-    const dropped = validateEstimate({ ...estimate, fiber_g: -1, sodium_mg: 'lots', brand: '' });
+    const dropped = validateEstimate({ ...estimate, fiber_g: -1, sodium_mg: 'lots', brand: '' }, { stripIngredients: true });
     expect(dropped.fiber_g).toBeUndefined();
     expect(dropped.sodium_mg).toBeUndefined();
     expect(dropped.brand).toBeUndefined();

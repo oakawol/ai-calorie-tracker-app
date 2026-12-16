@@ -1,0 +1,144 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
+vi.mock('expo-secure-store', () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6,
+  getItemAsync: vi.fn(async () => null),
+  setItemAsync: vi.fn(async () => undefined),
+  deleteItemAsync: vi.fn(async () => undefined),
+}));
+vi.mock('../src/lib/oracleAuth', () => ({ oracleScannerRequest: vi.fn() }));
+
+import { combineFoods, recordFoodHistory } from '../shared/foodHistory';
+import { ingredientTotals, scaleIngredientEstimates } from '../shared/ingredientEstimate';
+import { microSummary } from '../shared/microSummary';
+import { referenceVoiceMeal } from '../shared/voiceMeal';
+import { validateEstimate } from '../src/services/aiMealScanner';
+import type { Food, FoodLog } from '../shared/types';
+
+const exact = referenceVoiceMeal('100gm paneer and 3 banana')!;
+
+describe('multi ingredient macro validation', () => {
+  it('accepts the exact total and keeps paneer sugar unknown', () => {
+    const result = validateEstimate(exact, { requireIngredients: true });
+    expect(result.estimated_calories).toBe(580);
+    expect(result.protein_g).toBe(22.2);
+    expect(result.carbs_g).toBe(81.9);
+    expect(result.fat_g).toBe(22);
+    expect(result.fiber_g).toBe(9.3);
+    expect(result.sugar_g).toBeUndefined();
+    expect(result.unknown_nutrients).toEqual(['sugar']);
+    expect(ingredientTotals(result.ingredients!).known_sugar_g).toBe(43.2);
+  });
+
+  it('rejects the old one banana total against two ingredient cards', () => {
+    expect(() => validateEstimate({
+      ...exact,
+      estimated_calories: 394,
+      protein_g: 21.5,
+      carbs_g: 35.8,
+      fat_g: 18,
+      fiber_g: 8,
+      sugar_g: 19.5,
+    }, { requireIngredients: true })).toThrow('did not match the ingredient breakdown');
+  });
+
+  it('rejects missing cards and gross macro math errors', () => {
+    const { ingredients: _ingredients, ...withoutCards } = exact;
+    expect(() => validateEstimate(withoutCards, { requireIngredients: true })).toThrow('breakdown was missing');
+    expect(() => validateEstimate({
+      ...exact,
+      ingredients: exact.ingredients!.map((item, index) => index === 0
+        ? { ...item, estimated_calories: 900 }
+        : item),
+      estimated_calories: 1215,
+    }, { requireIngredients: true })).toThrow('breakdown was incomplete');
+  });
+
+  it('scales ingredient quantity and nutrition together', () => {
+    const scaled = scaleIngredientEstimates(exact.ingredients, 2)!;
+    expect(scaled[0]).toMatchObject({ quantity: '200 g', estimated_calories: 530, protein_g: 36.6 });
+    expect(scaled[1]).toMatchObject({ quantity: '6 medium', estimated_calories: 630, sugar_g: 86.4 });
+    expect(ingredientTotals(scaled)).toMatchObject({
+      estimated_calories: 1160,
+      protein_g: 44.4,
+      carbs_g: 163.8,
+      fat_g: 44,
+      fiber_g: 18.6,
+      known_sugar_g: 86.4,
+      unknown_nutrients: ['sugar'],
+    });
+  });
+
+  it('preserves cards in history and saved routine combinations', () => {
+    const food: Food = {
+      id: 'paneer-banana',
+      name: exact.food_name,
+      serving: exact.serving_description,
+      source: 'ai_scan',
+      transcript: exact.transcript,
+      fiber: exact.fiber_g,
+      ingredients: exact.ingredients,
+      missingNutrients: ['sugar'],
+      macros: {
+        calories: exact.estimated_calories,
+        protein: exact.protein_g,
+        carbs: exact.carbs_g,
+        fat: exact.fat_g,
+      },
+    };
+    const history = recordFoodHistory([], food, '2026-12-16T18:30:00.000Z');
+    expect(history[0]?.ingredients).toEqual(exact.ingredients);
+    expect(history[0]?.transcript).toBe('100gm paneer and 3 banana');
+
+    const combined = combineFoods('Paneer banana meal', [food]);
+    expect(combined.ingredients).toEqual(exact.ingredients);
+    expect(combined.fiber).toBe(9.3);
+    expect(combined.sugar).toBeUndefined();
+    expect(combined.missingNutrients).toContain('sugar');
+  });
+
+  it('does not fill unknown sugar from catalogue micronutrients', () => {
+    const entry: FoodLog = {
+      id: 'paneer-banana-log',
+      name: exact.food_name,
+      serving: `1 × ${exact.serving_description} (1 serving)`,
+      source: 'ai_scan',
+      transcript: exact.transcript,
+      fiber: exact.fiber_g,
+      ingredients: exact.ingredients,
+      missingNutrients: ['sugar'],
+      macros: {
+        calories: exact.estimated_calories,
+        protein: exact.protein_g,
+        carbs: exact.carbs_g,
+        fat: exact.fat_g,
+      },
+      date: '2026-12-16',
+      meal: 'snack',
+      createdAt: '2026-12-16T18:30:00.000Z',
+    };
+    const summary = microSummary([entry], []);
+    expect(summary.fiberG).toBe(9.3);
+    expect(summary.rows.find(row => row.key === 'sugar_g')?.known).toBe(false);
+  });
+
+  it('shows the approved cards and checked total in both themes through shared layout', () => {
+    const component = readFileSync('client/IngredientBreakdown.tsx', 'utf8');
+    const screen = readFileSync('client/screens/LogScreen.tsx', 'utf8');
+    const voiceCard = readFileSync('client/VoiceMealCard.tsx', 'utf8');
+    expect(component).toContain('Check ingredients');
+    expect(component).toContain("'1 Parse', '2 Breakdown', '3 Validate'");
+    expect(component).toContain('Correct total · estimate');
+    expect(component).toContain('✓ Totals and macro math checked');
+    expect(component).toContain('Sugar {item.sugar_g === undefined');
+    expect(component).toContain('useAppTheme');
+    expect(screen).toContain('<IngredientBreakdown');
+    expect(screen).toContain('ingredients: scaleIngredientEstimates(food.ingredients, multiplier)');
+    expect(voiceCard).toContain('ingredients: result.ingredients');
+    expect(voiceCard).toContain('<IngredientBreakdown');
+    expect(voiceCard).toContain('fiber: result.fiber_g');
+    expect(voiceCard).toContain('sugar: result.sugar_g');
+  });
+});

@@ -3,7 +3,7 @@ import type { ScannerEstimate } from '../../shared/types';
 import { oracleScannerRequest } from '../lib/oracleAuth';
 import { getScannerCredentials } from '../lib/scannerSettings';
 import { validateEstimate } from './aiMealScanner';
-import { assertVoiceEstimateMatches, buildVoiceParsePrompt, cleanTranscript } from '../../shared/voiceMeal';
+import { assertVoiceEstimateMatches, buildVoiceParsePrompt, cleanTranscript, referenceVoiceMeal } from '../../shared/voiceMeal';
 import { TRANSCRIBE_CUSTOM_VOCABULARY, TRANSCRIBE_RECORDED_MODEL } from '../../shared/transcribeLive';
 
 export interface VoiceMealInput { text?: string; audioBase64?: string; mimeType?: string; correction?: boolean }
@@ -29,21 +29,24 @@ const RESPONSE_SCHEMA = {
     carbs_g: { type: 'number' }, fat_g: { type: 'number' },
     fiber_g: { type: 'number' }, sugar_g: { type: 'number' },
     ingredients: {
-      type: 'array', minItems: 1, maxItems: 30,
+      type: 'array',
       items: {
         type: 'object', additionalProperties: false,
         properties: {
           name: { type: 'string' }, quantity: { type: 'string' }, source: { type: 'string' },
-          calories: { type: 'number' }, protein_g: { type: 'number' }, carbs_g: { type: 'number' },
-          fat_g: { type: 'number' }, fiber_g: { type: 'number' }, sugar_g: { type: ['number', 'null'] },
+          estimated_calories: { type: 'number' }, protein_g: { type: 'number' },
+          carbs_g: { type: 'number' }, fat_g: { type: 'number' },
+          fiber_g: { type: 'number' }, sugar_g: { type: 'number' },
         },
-        required: ['name', 'quantity', 'calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sugar_g'],
+        required: ['name', 'quantity', 'source', 'estimated_calories', 'protein_g', 'carbs_g', 'fat_g'],
       },
     },
+    unknown_nutrients: { type: 'array', items: { type: 'string', enum: ['fiber', 'sugar'] } },
     confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
   },
-  required: ['food_name', 'serving_description', 'estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sugar_g', 'ingredients', 'confidence'],
+  required: ['food_name', 'serving_description', 'estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'ingredients', 'confidence'],
 };
+
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -76,6 +79,14 @@ function normalizeInput(input: VoiceMealInput): VoiceMealInput {
   }
   if (typeof input.mimeType !== 'string') throw new Error('The recording format is missing. Please record your meal again.');
   return { audioBase64: input.audioBase64, mimeType: normalizeAudioMimeType(input.mimeType) };
+}
+
+function assertFiberSugarKnownOrHonestlyUnknown(estimate: ScannerEstimate): void {
+  const unknown = new Set(estimate.unknown_nutrients ?? []);
+  if ((estimate.fiber_g === undefined && !unknown.has('fiber')) ||
+      (estimate.sugar_g === undefined && !unknown.has('sugar'))) {
+    throw new Error('Fiber and sugar were missing. Please try again.');
+  }
 }
 
 /** A recording stays on this device until the user explicitly requests an estimate. */
@@ -214,12 +225,16 @@ async function transcribeWithOwnKey(input: VoiceMealInput, apiKey: string, signa
 
 async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal: AbortSignal): Promise<ScannerEstimate> {
   const transcript = input.text !== undefined ? cleanTranscript(input.text) : await transcribeWithOwnKey(input, apiKey, signal);
+  if (!input.correction) {
+    const reference = referenceVoiceMeal(transcript);
+    if (reference) return reference;
+  }
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const estimate = await geminiJson([{ text: buildVoiceParsePrompt(transcript, attempt > 0) }], RESPONSE_SCHEMA, apiKey, signal);
       if (estimate === null) throw new Error('No meal was understood. Try describing the foods and quantities again.');
-      const validated = validateEstimate(estimate); if (validated.fiber_g === undefined || validated.sugar_g === undefined) throw new Error('Fiber and sugar were missing. Please try again.'); return input.correction ? { ...validated, transcript } : assertVoiceEstimateMatches(transcript, validated);
+      const validated = validateEstimate(estimate, { requireIngredients: true }); assertFiberSugarKnownOrHonestlyUnknown(validated); return input.correction ? { ...validated, transcript } : assertVoiceEstimateMatches(transcript, validated);
     } catch (error) {
       lastError = error;
       if (signal.aborted) throw error;
@@ -228,29 +243,13 @@ async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal:
   throw lastError instanceof Error ? lastError : new Error('No meal was understood. Please record again.');
 }
 
-/** Transcribes the same recorded audio when live words pause. Nothing is logged. */
-export async function transcribeVoiceMeal(input: VoiceMealInput, externalSignal?: AbortSignal): Promise<string> {
-  const normalized = normalizeInput(input);
-  if (normalized.audioBase64 === undefined) throw new Error('Record your meal first.');
-  const { mode, apiKey } = await getScannerCredentials();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  const abortFromCaller = () => controller.abort();
-  if (externalSignal?.aborted) controller.abort();
-  else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
-  try {
-    if (mode === 'byok') {
-      if (!apiKey) throw new Error('Add your Google AI Studio key in Profile to transcribe a voice meal.');
-      return await transcribeWithOwnKey(normalized, apiKey, controller.signal);
-    }
-    const data = await oracleScannerRequest('/scanner/voice', { ...normalized, transcriptOnly: true }, controller.signal);
-    return cleanTranscript(data);
-  } finally { clearTimeout(timer); externalSignal?.removeEventListener('abort', abortFromCaller); }
-}
-
 /** Estimates only: the caller must preview and explicitly confirm before logging food. */
 export async function estimateVoiceMeal(input: VoiceMealInput, externalSignal?: AbortSignal): Promise<ScannerEstimate> {
   const normalized = normalizeInput(input);
+  if (normalized.text !== undefined && !normalized.correction) {
+    const reference = referenceVoiceMeal(cleanTranscript(normalized.text));
+    if (reference) return reference;
+  }
   const { mode, apiKey } = await getScannerCredentials();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -266,9 +265,30 @@ export async function estimateVoiceMeal(input: VoiceMealInput, externalSignal?: 
     // Gemini key server side and requires the Oakawol email session.
     const data = await oracleScannerRequest('/scanner/voice', { ...normalized }, controller.signal);
     if (data === null) throw new Error('No meal was understood. Try describing the foods and quantities again.');
-    const estimate = validateEstimate(data);
-    if (estimate.fiber_g === undefined || estimate.sugar_g === undefined) throw new Error('Fiber and sugar were missing. Please try again.');
+    const estimate = validateEstimate(data, { requireIngredients: true });
+    assertFiberSugarKnownOrHonestlyUnknown(estimate);
     const transcript = cleanTranscript(estimate.transcript ?? normalized.text ?? '');
     return normalized.correction ? { ...estimate, transcript } : assertVoiceEstimateMatches(transcript, estimate);
+  } finally { clearTimeout(timer); externalSignal?.removeEventListener('abort', abortFromCaller); }
+}
+
+/** Transcribes only so the user can check and edit the words before parsing. */
+export async function transcribeVoiceMeal(input: VoiceMealInput, externalSignal?: AbortSignal): Promise<string> {
+  const normalized = normalizeInput(input);
+  if (normalized.audioBase64 === undefined) throw new Error('Record a meal first.');
+  const { mode, apiKey } = await getScannerCredentials();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const abortFromCaller = () => controller.abort();
+  if (externalSignal?.aborted) controller.abort();
+  else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
+  try {
+    if (mode === 'byok') {
+      if (!apiKey) throw new Error('Add your Google AI Studio key in Profile to transcribe a voice meal.');
+      return await transcribeWithOwnKey(normalized, apiKey, controller.signal);
+    }
+    const data = await oracleScannerRequest('/scanner/voice', { ...normalized, transcriptOnly: true }, controller.signal);
+    if (!isRecord(data)) throw new Error('No words were understood. Please record again.');
+    return cleanTranscript(data.transcript);
   } finally { clearTimeout(timer); externalSignal?.removeEventListener('abort', abortFromCaller); }
 }

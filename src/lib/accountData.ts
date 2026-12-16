@@ -77,6 +77,10 @@ export function foodSnapshot(food: Food): Food {
     completeness: food.completeness,
     missingNutrients: food.missingNutrients ? [...food.missingNutrients] : undefined,
     nutritionWarnings: food.nutritionWarnings ? [...food.nutritionWarnings] : undefined,
+    transcript: food.transcript,
+    needsPackWeight: food.needsPackWeight,
+    scanSourceBadges: food.scanSourceBadges ? [...food.scanSourceBadges] : undefined,
+    ingredients: food.ingredients ? food.ingredients.map(item => ({ ...item })) : undefined,
     macros: { ...food.macros },
   };
 }

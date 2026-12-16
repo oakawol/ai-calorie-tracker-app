@@ -139,12 +139,12 @@ test('scanner requires login, then reports missing GEMINI_API_KEY clearly', asyn
 test('voice logging transcribes recorded audio then parses ingredients with Gemma', async t => {
   const calls = [];
   const estimate = {
-    food_name: 'Paneer and bananas', serving_description: '100 g paneer and 3 medium banana',
-    estimated_calories: 580, protein_g: 22.2, carbs_g: 81.9, fat_g: 22,
-    fiber_g: 9.3, sugar_g: 43.2, confidence: 'high',
+    food_name: 'Roti aur dal', serving_description: '2 roti, 1 katori dal',
+    estimated_calories: 420, protein_g: 16, carbs_g: 65, fat_g: 11,
+    fiber_g: 8, sugar_g: 2, confidence: 'medium',
     ingredients: [
-      { name: 'Paneer', quantity: '100 g', source: 'Whole milk estimate · label unknown', calories: 265, protein_g: 18.3, carbs_g: 1.2, fat_g: 20.8, fiber_g: 0, sugar_g: null },
-      { name: 'Banana', quantity: '3 medium', source: '354 g peeled · USDA', calories: 315, protein_g: 3.9, carbs_g: 80.7, fat_g: 1.2, fiber_g: 9.3, sugar_g: 43.2 },
+      { name: 'Roti', quantity: '2 roti', source: 'Typical recipe estimate', estimated_calories: 240, protein_g: 6, carbs_g: 44, fat_g: 4, fiber_g: 4, sugar_g: 1 },
+      { name: 'Dal', quantity: '1 katori dal', source: 'Typical recipe estimate', estimated_calories: 180, protein_g: 10, carbs_g: 21, fat_g: 7, fiber_g: 4, sugar_g: 1 },
     ],
   };
   const upstream = http.createServer((req, res) => {
@@ -156,10 +156,10 @@ test('voice logging transcribes recorded audio then parses ingredients with Gemm
         assert.deepEqual(parsed.generationConfig.audioTranscriptionConfig.languageCodes, ['hi-IN', 'en-IN']);
         assert.equal(parsed.contents[0].parts[0].inlineData.mimeType, 'audio/wav');
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: '100gm paneer and 3 banana' }] } }] }));
+        return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: '2 roti aur ek katori dal' }] } }] }));
       }
       assert.match(req.url, /gemma-4-26b-a4b-it/);
-      assert.match(parsed.messages[0].content, /100gm paneer and 3 banana/);
+      assert.match(parsed.messages[0].content, /2 roti aur ek katori dal/);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ success: true, result: { choices: [{ message: { content: JSON.stringify(estimate) } }] } }));
     });
@@ -179,14 +179,13 @@ test('voice logging transcribes recorded audio then parses ingredients with Gemm
   const transcriptOnly = await (await fetch(`${base}/scanner/voice`, {
     method: 'POST', headers, body: JSON.stringify({ audioBase64, mimeType: 'audio/wav', transcriptOnly: true }),
   })).json();
-  assert.equal(transcriptOnly.transcript, '100gm paneer and 3 banana');
+  assert.equal(transcriptOnly.transcript, '2 roti aur ek katori dal');
   const result = await (await fetch(`${base}/scanner/voice`, {
     method: 'POST', headers, body: JSON.stringify({ text: transcriptOnly.transcript }),
   })).json();
-  assert.equal(result.estimated_calories, 580);
+  assert.equal(result.estimated_calories, 420);
   assert.equal(result.ingredients.length, 2);
-  assert.equal(result.ingredients[0].sugar_g, null);
-  assert.equal(result.transcript, '100gm paneer and 3 banana');
+  assert.equal(result.transcript, '2 roti aur ek katori dal');
   assert.match(calls[0], /gemini-transcribe-1/);
   assert.match(calls[1], /gemma-4-26b-a4b-it/);
 });
@@ -546,7 +545,7 @@ test('food photo and label go straight to Gemini', async t => {
       const parsed = JSON.parse(body);
       assert.ok(parsed.contents[0].parts.some(part => part.inlineData));
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ food_name: 'Gemini Apple', serving_description: '1 apple', estimated_calories: 96, protein_g: 0.5, carbs_g: 25, fat_g: 0.3, confidence: 'medium' }) }] } }] }));
+      return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ food_name: 'Gemini Apple', serving_description: '1 apple', estimated_calories: 96, protein_g: 0.5, carbs_g: 25, fat_g: 0.3, fiber_g: 4.4, sugar_g: 19, ingredients: [{ name: 'Apple', quantity: '1 apple', source: 'USDA', estimated_calories: 96, protein_g: 0.5, carbs_g: 25, fat_g: 0.3, fiber_g: 4.4, sugar_g: 19 }], confidence: 'medium' }) }] } }] }));
     });
   });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
@@ -586,7 +585,7 @@ test('meal photo starts with Cloudflare Gemma then Gemini models then Gemma agai
         return res.end(JSON.stringify({ success: true, result: { choices: [{ message: { content: JSON.stringify({ food_name: 'null', serving_description: 'null', estimated_calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0, confidence: 'low' }) } }] } }));
       }
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ success: true, result: { choices: [{ message: { content: '```json\n' + JSON.stringify({ food_name: 'Banana', serving_description: '1 medium', estimated_calories: 105, protein_g: 1.3, carbs_g: 27, fat_g: 0.4, confidence: 'high' }) + '\n```' } }] } }));
+      return res.end(JSON.stringify({ success: true, result: { choices: [{ message: { content: '```json\n' + JSON.stringify({ food_name: 'Banana', serving_description: '1 medium', estimated_calories: 105, protein_g: 1.3, carbs_g: 26.9, fat_g: 0.4, fiber_g: 3.1, sugar_g: 14.4, ingredients: [{ name: 'Banana', quantity: '1 medium', source: '118 g peeled · USDA', estimated_calories: 105, protein_g: 1.3, carbs_g: 26.9, fat_g: 0.4, fiber_g: 3.1, sugar_g: 14.4 }], confidence: 'high' }) + '\n```' } }] } }));
     });
   });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
@@ -786,6 +785,47 @@ test('packet scan fallback sends both photos to Gemini and unknown values stay u
   assert.equal(result.sodium_mg, undefined);
   assert.equal(result.saturated_fat_g, undefined);
   assert.deepEqual(result.source_badges, ['front', 'back_label', 'unknown']);
+});
+
+test('voice text paneer and banana returns ingredient cards and honest unknown sugar', async t => {
+  const { base } = await startServer(t, { GEMINI_API_KEY: 'test-gemini-key' });
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const response = await fetch(`${base}/scanner/voice`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ text: '100gm paneer and 3 banana' }),
+  });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.estimated_calories, 580);
+  assert.equal(result.protein_g, 22.2);
+  assert.equal(result.carbs_g, 81.9);
+  assert.equal(result.fat_g, 22);
+  assert.equal(result.fiber_g, 9.3);
+  assert.equal(result.sugar_g, undefined);
+  assert.deepEqual(result.unknown_nutrients, ['sugar']);
+  assert.equal(result.ingredients.length, 2);
+  assert.deepEqual(result.ingredients[0], {
+    name: 'Paneer',
+    quantity: '100 g',
+    source: 'Whole milk estimate · label unknown',
+    estimated_calories: 265,
+    protein_g: 18.3,
+    carbs_g: 1.2,
+    fat_g: 20.8,
+    fiber_g: 0,
+  });
+  assert.deepEqual(result.ingredients[1], {
+    name: 'Banana',
+    quantity: '3 medium',
+    source: '354 g peeled · USDA',
+    estimated_calories: 315,
+    protein_g: 3.9,
+    carbs_g: 80.7,
+    fat_g: 1.2,
+    fiber_g: 9.3,
+    sugar_g: 43.2,
+  });
 });
 
 test('chat rooms create join message media react and member only access', async t => {
