@@ -41,3 +41,24 @@ export function roomImageSizeLabel(bytes: number): string {
   if (bytes < 1024 * 1024) return `HD · ${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `HD · ${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
+
+export function isRoomStickerImage(message: { mimeType?: string; width?: number; height?: number; fileName?: string }): boolean {
+  if (String(message.fileName || '').toLowerCase().includes('sticker')) return true;
+  const mimeType = String(message.mimeType || '').split(';')[0]!.trim().toLowerCase();
+  if (!['image/png', 'image/webp', 'image/gif'].includes(mimeType)) return false;
+  const width = message.width ?? 0;
+  const height = message.height ?? 0;
+  const longest = Math.max(width, height);
+  if (!longest || longest > 1024 || !width || !height) return false;
+  const ratio = width / height;
+  return ratio >= 0.5 && ratio <= 2;
+}
+
+export function roomImageFullLabel(message: { bytes?: number; width?: number; height?: number }): string {
+  const parts = ['HD'];
+  const bytes = message.bytes ?? 0;
+  if (bytes >= 1024 * 1024) parts.push(`${(bytes / 1024 / 1024).toFixed(1)} MB`);
+  else if (bytes >= 1024) parts.push(`${Math.max(1, Math.round(bytes / 1024))} KB`);
+  if ((message.width ?? 0) > 0 && (message.height ?? 0) > 0) parts.push(`${message.width} × ${message.height}`);
+  return parts.join(' · ');
+}

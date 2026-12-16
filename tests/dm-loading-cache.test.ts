@@ -10,12 +10,13 @@ import {
   mergeCachedWithFresh,
   roomCacheKey,
   ROOM_CACHE_FIRST_PAGE,
+  type CacheRoomLike,
 } from '../shared/roomCacheLogic';
 
 const msg = (id: string, createdAt: number, extra: Record<string, unknown> = {}) => ({
   id, roomId: 'room1', userId: 'other', createdAt, ...extra,
 });
-const room = (id: string, unread = 0) => ({
+const room = (id: string, unread = 0): CacheRoomLike => ({
   id, unread, mentionUnread: 0, lastMessage: null, wallpaper: null, icon: null, pinnedMessageIds: [] as string[],
 });
 

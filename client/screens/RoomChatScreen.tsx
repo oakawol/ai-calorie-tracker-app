@@ -6,7 +6,7 @@ import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
-import { Ban, Camera, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreVertical, Music, Copy, Pause, Play, Share2, Square, Video, Plus, Search, Send, Smile, Trash2, Users, X, Footprints } from 'lucide-react-native';
+import { Ban, Camera, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreVertical, Music, Copy, Pause, Play, Square, Video, Plus, Search, Send, Smile, Trash2, Users, X, Footprints } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
@@ -30,7 +30,7 @@ import AiChatScreen from './AiChatScreen';
 import RoomMusicParty from '../RoomMusicParty';
 import { oracleChatConversations } from '../../src/lib/oracleAuth';
 import { copyRoomImage, copyRoomText, saveRoomImageToGallery, shareRoomImage } from '../../src/lib/roomImageActions';
-import { roomImageMimeType, roomImageSizeLabel } from '../../shared/roomImage';
+import { isRoomStickerImage, roomImageFullLabel, roomImageMimeType } from '../../shared/roomImage';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 import ProfileAvatar from '../ProfileAvatar';
 import RoomProfile from '../RoomProfile';
@@ -765,19 +765,17 @@ function ImageBubble({ roomId, message, onOpen, onLongPress }: { roomId: string;
       .catch(() => { if (alive) setFailed(true); });
     return () => { alive = false; };
   }, [roomId, message.id, message.localUri]);
+  const sticker = isRoomStickerImage(message);
   if (failed) return <Text style={{ color: '#FF967D', fontSize: 13 }}>Photo could not load.</Text>;
-  if (!uri) return <View style={[styles.imageBox, { alignItems: 'center', justifyContent: 'center' }]}><ActivityIndicator /></View>;
+  if (!uri) return <View style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }, { alignItems: 'center', justifyContent: 'center' }]}><ActivityIndicator /></View>;
   return (
-    <Pressable accessibilityLabel="Open photo full screen. Hold for save and share options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)}>
-      <Image source={{ uri }} style={styles.imageBox} resizeMode="cover" />
-      {isHdRoomImage(message) && (
-        <View style={{ position: 'absolute', left: 8, bottom: 8, backgroundColor: 'rgba(20,14,8,0.78)', borderWidth: 1, borderColor: 'transparent', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 }}>
-          <Text style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '900', letterSpacing: 0.6 }}>HD</Text>
+    <Pressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)}>
+      <Image source={{ uri }} style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }]} resizeMode={sticker ? 'contain' : 'cover'} />
+      {isHdRoomImage(message) && !sticker && (
+        <View style={{ position: 'absolute', right: 8, bottom: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
+          <Text style={{ color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '900', letterSpacing: 0.6, includeFontPadding: true }}>HD</Text>
         </View>
       )}
-      <View style={{ position: 'absolute', right: 8, bottom: 8, backgroundColor: 'rgba(0,0,0,0.62)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
-        <Text style={{ color: '#fff', fontSize: 10, fontWeight: '800' }}>{roomImageSizeLabel(message.bytes)}</Text>
-      </View>
     </Pressable>
   );
 }
@@ -806,7 +804,6 @@ function VideoBubble({ roomId, message, colors }: { roomId: string; message: Roo
   if (message.mediaStatus === 'failed') {
     return <Text style={{ color: colors.danger, fontSize: 13 }}>Video could not be processed. Please send it again.</Text>;
   }
-  const sizeMb = (message.bytes / 1024 / 1024).toFixed(1);
   if (playing && source && playerModule) {
     const { VideoView, useVideoPlayer } = playerModule;
     const Player = () => {
@@ -832,9 +829,14 @@ function VideoBubble({ roomId, message, colors }: { roomId: string; message: Roo
           <Play size={24} color="#fff" />
         </View>
       </View>
-      <Text style={{ color: '#fff', fontSize: 11, fontWeight: '700', margin: 8 }}>
-        {durationLabel(message.durationMs)} · {sizeMb} MB{unavailable ? ' · You need the latest app update for video' : ''}
-      </Text>
+      {!!unavailable && (
+        <Text style={{ position: 'absolute', left: 8, top: 8, maxWidth: '72%', color: '#FFFFFF', fontSize: 11, lineHeight: 14, fontWeight: '700', backgroundColor: 'rgba(0,0,0,0.68)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, overflow: 'hidden', includeFontPadding: true }}>
+          You need the latest app update for video
+        </Text>
+      )}
+      <View style={{ position: 'absolute', right: 8, bottom: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
+        <Text style={{ color: '#FFFFFF', fontSize: 11, lineHeight: 14, fontWeight: '800', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{durationLabel(message.durationMs)}</Text>
+      </View>
     </Pressable>
   );
 }
@@ -3146,31 +3148,40 @@ export default function RoomChatScreen() {
         colors={{ accent: colors.coral, onAccent: colors.onAccent, surface: colors.card, text: colors.text }}
       />
       <Modal visible={!!fullImage} transparent animationType="fade" onRequestClose={() => setFullImage(null)}>
-        <View style={styles.fullImageWrap}>
-          <Pressable accessibilityLabel="Close full screen photo" onPress={() => setFullImage(null)} style={{ flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center' }}>
+        <View style={[styles.fullImageWrap, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 14 }]}>
+          {!!fullImage && (
+            <View style={{ alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: 12, paddingBottom: 12 }}>
+              <Pressable accessibilityLabel="Close full screen photo" onPress={() => setFullImage(null)} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: '#242424', alignItems: 'center', justifyContent: 'center' }}>
+                <X size={22} color="#FFFFFF" strokeWidth={2.4} />
+              </Pressable>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: '#FFFFFF', fontSize: 20, lineHeight: 25, fontWeight: '900', includeFontPadding: true }}>Photo</Text>
+                <Text style={{ color: '#A8A8A8', fontSize: 13, lineHeight: 17, fontWeight: '600', includeFontPadding: true }}>Original quality</Text>
+              </View>
+            </View>
+          )}
+          <Pressable
+            accessibilityLabel="Original photo preview"
+            accessibilityHint="Hold to save the original photo to your gallery"
+            onLongPress={() => { if (fullImage) runImageAction(fullImage.message, 'save'); }}
+            style={{ flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center' }}
+          >
             {fullImage?.uri && !fullImageFailed
               ? <Image source={{ uri: fullImage.uri }} style={{ width: '100%', height: '100%' }} resizeMode="contain" onError={() => setFullImageFailed(true)} />
               : (
                 <View style={{ alignItems: 'center', gap: 10 }}>
                   {!fullImageFailed && <ActivityIndicator color="#fff" />}
-                  <Text style={{ color: '#fff', fontWeight: '700', textAlign: 'center', paddingHorizontal: 24 }}>{fullImageFailed ? 'This original format cannot be previewed on this phone. Use Save or Share below to get the original file.' : 'Loading original HD photo'}</Text>
+                  <Text style={{ color: '#fff', fontWeight: '700', textAlign: 'center', paddingHorizontal: 24 }}>{fullImageFailed ? 'This original format cannot be previewed on this phone. Use Save to Gallery below to get the original file.' : 'Loading original HD photo'}</Text>
                 </View>
               )}
           </Pressable>
           {!!fullImage && (
-            <View style={{ flexDirection: 'row', gap: 8, marginTop: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
-              <Text style={{ color: '#fff', alignSelf: 'center', fontWeight: '800', fontSize: 12 }}>{roomImageSizeLabel(fullImage.message.bytes)}</Text>
-              <Pressable accessibilityLabel="Save photo to gallery" onPress={() => runImageAction(fullImage.message, 'save')} style={[styles.headerButton, { backgroundColor: dm.accent }]}>
-                <Download size={17} color={colors.onAccent} /><Text style={{ color: colors.onAccent, fontWeight: '800', fontSize: 13 }}>Save</Text>
-              </Pressable>
-              <Pressable accessibilityLabel="Share photo" onPress={() => runImageAction(fullImage.message, 'share')} style={[styles.headerButton, { backgroundColor: colors.cardInner }]}>
-                <Share2 size={17} color={colors.text} /><Text style={{ color: colors.text, fontWeight: '800', fontSize: 13 }}>Share</Text>
-              </Pressable>
-              <Pressable accessibilityLabel="Copy photo" onPress={() => runImageAction(fullImage.message, 'copy')} style={[styles.headerButton, { backgroundColor: colors.cardInner }]}>
-                <Copy size={17} color={colors.text} /><Text style={{ color: colors.text, fontWeight: '800', fontSize: 13 }}>Copy</Text>
-              </Pressable>
-              <Pressable accessibilityLabel="Close full screen photo" onPress={() => setFullImage(null)} style={[styles.headerButton, { backgroundColor: colors.cardInner }]}>
-                <X size={17} color={colors.text} /><Text style={{ color: colors.text, fontWeight: '800', fontSize: 13 }}>Close</Text>
+            <View style={{ alignSelf: 'stretch', gap: 10, paddingTop: 12 }}>
+              <View style={{ alignSelf: 'flex-start', backgroundColor: '#2A2A2A', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
+                <Text style={{ color: '#FFFFFF', fontSize: 12, lineHeight: 16, fontWeight: '800', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{roomImageFullLabel(fullImage.message)}</Text>
+              </View>
+              <Pressable accessibilityLabel="Save to Gallery" onPress={() => runImageAction(fullImage.message, 'save')} style={{ minHeight: 54, borderRadius: 999, backgroundColor: '#43D68A', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 }}>
+                <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '900', includeFontPadding: true }}>Save to Gallery</Text>
               </Pressable>
             </View>
           )}
