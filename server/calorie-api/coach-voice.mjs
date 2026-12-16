@@ -4,6 +4,16 @@ import tls from 'node:tls';
 
 export const GEMINI_LIVE_MODEL = process.env.GEMINI_LIVE_MODEL || 'gemini-4-live';
 export const GEMINI_LIVE_FALLBACK_MODEL = process.env.GEMINI_LIVE_FALLBACK_MODEL || 'gemini-3.8-live';
+export const GEMINI_TRANSCRIBE_LIVE_MODEL = process.env.GEMINI_TRANSCRIBE_LIVE_MODEL || 'gemini-transcribe-live-1';
+export const GEMINI_TRANSCRIBE_MODEL = process.env.GEMINI_TRANSCRIBE_MODEL || 'gemini-transcribe-1';
+export const TRANSCRIBE_CUSTOM_VOCABULARY = [
+  'paneer', 'banana', 'kela', 'roti', 'chapati', 'dal', 'chawal', 'sabzi',
+  'paratha', 'dosa', 'idli', 'biryani', 'khichdi', 'poha', 'upma', 'katori',
+  'thoda sa', 'aadha', 'ek', 'do', 'teen', 'char', 'chaar', 'paanch',
+  'gram', 'gm', 'millilitre', 'ml', 'tablespoon', 'teaspoon', 'handful',
+  'chia seeds', 'oats', 'milk', 'doodh', 'curd', 'dahi', 'egg', 'anda',
+  'chicken', 'rajma', 'chole', 'samosa', 'pakoda', 'chai', 'coffee',
+];
 
 export function resamplePcm16(input, fromRate = 24000, toRate = 16000) {
   const samples = Math.floor(input.length / 2);
@@ -56,6 +66,30 @@ export function buildGeminiLiveSetup({ model = GEMINI_LIVE_MODEL, systemInstruct
   };
 }
 
+export function buildGeminiTranscribeLiveSetup({ model = GEMINI_TRANSCRIBE_LIVE_MODEL } = {}) {
+  return {
+    setup: {
+      model: model.startsWith('models/') ? model : `models/${model}`,
+      generationConfig: { responseModalities: ['TEXT'] },
+      inputAudioTranscription: {
+        languageCodes: ['hi-IN', 'en-IN'],
+        customVocabulary: [...TRANSCRIBE_CUSTOM_VOCABULARY],
+        mode: 'VERBATIM',
+      },
+      realtimeInputConfig: {
+        automaticActivityDetection: {
+          disabled: false,
+          startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
+          endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
+          prefixPaddingMs: 120,
+          silenceDurationMs: 650,
+        },
+      },
+      sessionResumption: {},
+    },
+  };
+}
+
 export function normalizeGeminiLiveEvent(payload) {
   const events = [];
   if (!payload || typeof payload !== 'object') return events;
@@ -66,10 +100,20 @@ export function normalizeGeminiLiveEvent(payload) {
   }
   const content = payload.serverContent;
   if (!content || typeof content !== 'object') return events;
+  if (content.interimInputTranscription?.text) {
+    events.push({
+      type: 'interim_transcript',
+      text: String(content.interimInputTranscription.text),
+      languageCode: content.interimInputTranscription.languageCode || null,
+    });
+  }
   if (content.inputTranscription?.text) {
     events.push({
       type: 'caption', role: 'user', text: String(content.inputTranscription.text),
       final: content.inputTranscription.finished === true,
+      languageCode: content.inputTranscription.languageCode || null,
+      startOffset: content.inputTranscription.startOffset || null,
+      endOffset: content.inputTranscription.endOffset || null,
     });
   }
   if (content.outputTranscription?.text) {

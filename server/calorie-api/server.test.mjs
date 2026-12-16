@@ -136,6 +136,60 @@ test('scanner requires login, then reports missing GEMINI_API_KEY clearly', asyn
   assert.match(body.error, /not configured/);
 });
 
+test('voice logging transcribes recorded audio then parses ingredients with Gemma', async t => {
+  const calls = [];
+  const estimate = {
+    food_name: 'Roti aur dal', serving_description: '2 roti, 1 katori dal',
+    estimated_calories: 420, protein_g: 16, carbs_g: 65, fat_g: 11,
+    fiber_g: 8, sugar_g: 2, confidence: 'medium',
+    ingredients: [
+      { name: 'Roti', quantity: '2 roti', source: 'Typical recipe estimate', estimated_calories: 240, protein_g: 6, carbs_g: 44, fat_g: 4, fiber_g: 4, sugar_g: 1 },
+      { name: 'Dal', quantity: '1 katori dal', source: 'Typical recipe estimate', estimated_calories: 180, protein_g: 10, carbs_g: 21, fat_g: 7, fiber_g: 4, sugar_g: 1 },
+    ],
+  };
+  const upstream = http.createServer((req, res) => {
+    let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
+      calls.push(req.url);
+      const parsed = JSON.parse(body);
+      if (String(req.url).includes('gemini-transcribe-1')) {
+        assert.equal(parsed.generationConfig.audioTranscriptionConfig.mode, 'VERBATIM');
+        assert.deepEqual(parsed.generationConfig.audioTranscriptionConfig.languageCodes, ['hi-IN', 'en-IN']);
+        assert.equal(parsed.contents[0].parts[0].inlineData.mimeType, 'audio/wav');
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: '2 roti aur ek katori dal' }] } }] }));
+      }
+      assert.match(req.url, /gemma-4-26b-a4b-it/);
+      assert.match(parsed.messages[0].content, /2 roti aur ek katori dal/);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ success: true, result: { choices: [{ message: { content: JSON.stringify(estimate) } }] } }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
+  const { base } = await startServer(t, {
+    GEMINI_API_KEY: 'test-key',
+    GEMINI_API_BASE: upstreamBase,
+    CLOUDFLARE_API_TOKEN: 'test-token',
+    CLOUDFLARE_ACCOUNT_ID: 'test-account',
+    CLOUDFLARE_AI_BASE_URL: upstreamBase,
+  });
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const audioBase64 = Buffer.alloc(3200, 4).toString('base64');
+  const transcriptOnly = await (await fetch(`${base}/scanner/voice`, {
+    method: 'POST', headers, body: JSON.stringify({ audioBase64, mimeType: 'audio/wav', transcriptOnly: true }),
+  })).json();
+  assert.equal(transcriptOnly.transcript, '2 roti aur ek katori dal');
+  const result = await (await fetch(`${base}/scanner/voice`, {
+    method: 'POST', headers, body: JSON.stringify({ text: transcriptOnly.transcript }),
+  })).json();
+  assert.equal(result.estimated_calories, 420);
+  assert.equal(result.ingredients.length, 2);
+  assert.equal(result.transcript, '2 roti aur ek katori dal');
+  assert.match(calls[0], /gemini-transcribe-1/);
+  assert.match(calls[1], /gemma-4-26b-a4b-it/);
+});
+
 test('food sprite requires login, then reports missing GEMINI_API_KEY clearly', async t => {
   const { base } = await startServer(t);
   const anonymous = await fetch(`${base}/food-sprite`, {

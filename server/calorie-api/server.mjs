@@ -15,7 +15,11 @@ import {
   roomDocumentPreview, roomMediaExtensionForMime, roomMediaFormatForMime,
   roomMediaSignatureOk, roomMediaTypesForKind, validateRoomDocumentFile,
 } from './room-media-formats.mjs';
-import { GEMINI_LIVE_FALLBACK_MODEL, GEMINI_LIVE_MODEL, GeminiLiveSocket, buildGeminiLiveSetup, cleanVoiceText, resamplePcm16 } from './coach-voice.mjs';
+import {
+  GEMINI_LIVE_FALLBACK_MODEL, GEMINI_LIVE_MODEL, GEMINI_TRANSCRIBE_LIVE_MODEL,
+  GEMINI_TRANSCRIBE_MODEL, GeminiLiveSocket, TRANSCRIBE_CUSTOM_VOCABULARY,
+  buildGeminiLiveSetup, buildGeminiTranscribeLiveSetup, cleanVoiceText, resamplePcm16,
+} from './coach-voice.mjs';
 import { pushConfigured, sendPushMessages } from './push.mjs';
 import { FCM_UPLOAD_MAX_BYTES, consumeFcmUploadAttempt, fcmUploadTokenValid, installFcmServiceAccount } from './fcm-upload.mjs';
 import {
@@ -361,12 +365,6 @@ Do not invent an ingredient breakdown for a packaged product. Unknown printed va
 Return ONLY valid JSON with no markdown or extra text:
 {"food_name":"exact brand exact product variant","brand":"exact brand","quantity":"50 g","serving_description":"1 pack (50 g)","serving_grams":50,"pack_weight_grams":50,"needs_pack_weight":false,"estimated_calories":0,"protein_g":0,"carbs_g":0,"fat_g":0,"fiber_g":0,"sugar_g":0,"sodium_mg":0,"saturated_fat_g":0,"source_badges":["front","back_label"],"confidence":"high"}
 Round calories to the nearest integer and grams to one decimal. Confidence must be high, medium, or low.`;
-const VOICE_TRANSCRIPT_PROMPT = `Transcribe this meal recording exactly.
-The speaker may use Hindi, English, or Hinglish. Keep the words they actually said.
-Preserve every number, quantity word, food name, and serving word exactly. Examples of quantity words are ek, do, teen, char, paanch, aadha, thoda sa, one, two, half, and some.
-Do not translate quantities into different numbers. Do not add, remove, guess, or correct any food.
-If a word is unclear, write the closest heard word and do not invent a meal item.
-Return ONLY valid JSON with no markdown: {"transcript":"exact words heard"}`;
 const VOICE_SCHEMA = {
   ...SCANNER_SCHEMA,
   type: ['object', 'null'],
@@ -823,17 +821,123 @@ async function geminiEstimate(parts, allowNull = false, schemaOverride = null, o
   }
   throw lastError;
 }
-async function geminiTranscript(parts) {
-  const models = [...new Set([GEMINI_MODEL, GEMINI_FALLBACK_MODEL].filter(Boolean))];
+async function geminiTranscribeRecorded(mimeType, audioBase64) {
+  if (!GEMINI_API_KEY) {
+    throw new ScannerError(503, 'Voice transcription is not available right now. Please try again.', 'scanner_not_configured');
+  }
+  let response;
+  try {
+    response = await fetch(`${GEMINI_API_BASE}/v1beta/models/${GEMINI_TRANSCRIBE_MODEL}:generateContent`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(SCANNER_ATTEMPT_TIMEOUT_MS),
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ inlineData: { mimeType, data: audioBase64 } }] }],
+        generationConfig: {
+          audioTranscriptionConfig: {
+            languageCodes: ['hi-IN', 'en-IN'],
+            customVocabulary: [...TRANSCRIBE_CUSTOM_VOCABULARY],
+            mode: 'VERBATIM',
+          },
+        },
+      }),
+    });
+  } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      throw new ScannerError(504, 'Voice transcription timed out. Please try again.', 'scanner_timeout');
+    }
+    throw new ScannerError(502, 'Voice transcription could not be reached. Please try again shortly.', 'scanner_unreachable');
+  }
+  if (!response.ok) {
+    if (response.status === 429) throw new ScannerError(429, 'Voice transcription is busy. Try again shortly.', 'scanner_quota');
+    if ([400, 401, 403].includes(response.status)) throw new ScannerError(502, 'Voice transcription was rejected by Google. Please try again shortly.', 'scanner_key_rejected');
+    throw new ScannerError(502, 'Voice transcription is temporarily unavailable. Please try again.', 'scanner_upstream');
+  }
+  let payload;
+  try {
+    const text = await response.text();
+    if (text.length > 262144) throw new Error('too large');
+    payload = JSON.parse(text);
+  } catch {
+    throw new ScannerError(502, 'Voice transcription returned an unreadable result. Please try again.', 'scanner_bad_response');
+  }
+  const candidate = Array.isArray(payload?.candidates) ? payload.candidates[0] : null;
+  const parts = Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [];
+  const answer = parts.filter(part => part && part.thought !== true).map(part => {
+    if (typeof part.text === 'string') return part.text;
+    return typeof part.audioTranscription?.text === 'string' ? part.audioTranscription.text : '';
+  }).join(' ').trim();
+  let transcript;
+  try { transcript = cleanTranscript(JSON.parse(answer)); }
+  catch { transcript = cleanTranscript(answer); }
+  console.log(`voice transcript provider=gemini model=${GEMINI_TRANSCRIBE_MODEL}`);
+  return transcript;
+}
+async function cloudflareTextEstimate(prompt) {
+  if (!CLOUDFLARE_API_TOKEN || !CLOUDFLARE_ACCOUNT_ID) {
+    throw new ScannerError(503, 'Meal parsing is not available right now. Please try again.', 'scanner_not_configured');
+  }
+  let response;
+  try {
+    response = await fetch(`${CHAT_API_BASE}/accounts/${encodeURIComponent(CLOUDFLARE_ACCOUNT_ID)}/ai/run/${SCANNER_CLOUDFLARE_MODEL}`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(SCANNER_CLOUDFLARE_TIMEOUT_MS),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${CLOUDFLARE_API_TOKEN}` },
+      body: JSON.stringify({
+        messages: [{ role: 'user', content: `${prompt}\nReturn only the JSON object. No markdown. No explanation.` }],
+        max_tokens: 1000,
+        temperature: 0.1,
+        chat_template_kwargs: { enable_thinking: false },
+      }),
+    });
+  } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      throw new ScannerError(504, 'Meal parsing timed out. Please try again.', 'scanner_timeout');
+    }
+    throw new ScannerError(502, 'Meal parsing could not be reached. Please try again shortly.', 'scanner_unreachable');
+  }
+  if (!response.ok) {
+    if (response.status === 429) throw new ScannerError(429, 'Meal parsing is busy right now. Please try again shortly.', 'scanner_quota');
+    throw new ScannerError(502, 'Meal parsing is temporarily unavailable. Please try again.', 'scanner_upstream');
+  }
+  let payload;
+  try {
+    const text = await response.text();
+    if (text.length > 262144) throw new Error('too large');
+    payload = JSON.parse(text);
+  } catch {
+    throw new ScannerError(502, 'Meal parsing returned an unreadable estimate. Please try again.', 'scanner_bad_response');
+  }
+  const answer = extractChatReply(payload).replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  let estimate;
+  try { estimate = JSON.parse(answer); } catch {
+    const match = answer.match(/\{[\s\S]*\}/);
+    try { estimate = match ? JSON.parse(match[0]) : null; } catch { estimate = null; }
+  }
+  if (!estimate) throw new ScannerError(502, 'No meal estimate was returned. Try a clearer description.', 'scanner_no_estimate');
+  const validated = validateScannerEstimate(estimate, true, { requireIngredients: true });
+  console.log(`voice parse provider=cloudflare model=${SCANNER_CLOUDFLARE_MODEL}`);
+  return validated;
+}
+async function voiceTextEstimate(transcript, correction = false) {
+  const attempts = [
+    () => cloudflareTextEstimate(voiceParsePrompt(transcript, false)),
+    () => geminiEstimate([{ text: voiceParsePrompt(transcript, false) }], true, VOICE_SCHEMA, { requireIngredients: true }),
+    () => cloudflareTextEstimate(voiceParsePrompt(transcript, true)),
+  ];
   let lastError;
-  for (const model of models) {
+  for (const attempt of attempts) {
     try {
-      const transcript = cleanTranscript(await geminiJson(parts, TRANSCRIPT_SCHEMA, model));
-      console.log(`voice transcript provider=gemini model=${model}`);
-      return transcript;
+      const estimate = await attempt();
+      if (estimate === null) throw new ScannerError(422, 'No meal was understood. Try describing the foods and quantities again.', 'meal_not_understood');
+      assertFiberSugarKnownOrHonestlyUnknown(estimate);
+      if (!correction && voiceEstimateMismatch(transcript, estimate)) {
+        throw new ScannerError(422, `AI answer did not match what you said. Transcript: ${transcript}`, 'voice_mismatch');
+      }
+      return { ...estimate, transcript };
     } catch (error) {
       lastError = error;
-      console.log(`voice transcript fallback from=gemini model=${model} code=${error?.code || 'unknown'}`);
+      console.log(`voice parse fallback code=${error?.code || 'unknown'}`);
     }
   }
   throw lastError;
@@ -950,7 +1054,7 @@ async function photoEstimate(prompt, images, kind = 'photo') {
 }
 function scannerGate(req, res, user, ip) {
   if (!user) { json(res, 401, { error: 'Sign in with your Oakawol email account to use the server scanner, or add your own Gemini key in Settings.', code: 'scanner_sign_in_required' }); return false; }
-  if ((!GEMINI_API_KEY && !(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)) || (req.url?.startsWith('/scanner/voice') && !GEMINI_API_KEY)) {
+  if (!GEMINI_API_KEY && !(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)) {
     json(res, 503, { error: 'Server scanner is not configured yet. Use your own Gemini key in Settings for now.', code: 'scanner_not_configured' });
     return false;
   }
@@ -4036,6 +4140,185 @@ function decodeRoomMedia(base64, maxBytes) {
   return buffer.length >= 100 && buffer.length <= maxBytes ? buffer : null;
 }
 
+const transcribeLiveSockets = new Map();
+function handleTranscribeLiveSocket(req, socket) {
+  const key = req.headers['sec-websocket-key'];
+  if (!key) { socket.destroy(); return; }
+  const accept = crypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+  socket.write(['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n'));
+  socket.setNoDelay(true);
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  let user = null;
+  let upstream = null;
+  let upstreamReady = false;
+  let buffer = Buffer.alloc(0);
+  let fragments = [];
+  let fragmentOpcode = 0;
+  let finished = false;
+  let audioBytes = 0;
+  let finalText = '';
+  let interimText = '';
+  let authTimer = null;
+  let maxTimer = null;
+  let idleTimer = null;
+  let setupTimer = null;
+  let endTimer = null;
+  const send = payload => wsSend(socket, payload);
+  const finish = (reason = 'ended', message = '') => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(authTimer); clearTimeout(maxTimer); clearTimeout(idleTimer); clearTimeout(setupTimer); clearTimeout(endTimer);
+    if (user && transcribeLiveSockets.get(user.id) === socket) transcribeLiveSockets.delete(user.id);
+    if (message || reason !== 'ended') send({ type: 'error', code: reason, message: message || 'Live transcription paused.' });
+    else send({ type: 'ended', transcript: cleanVoiceText(finalText || interimText, 2000) });
+    try { upstream?.close(); } catch { /* already gone */ }
+    setTimeout(() => { try { socket.end(); } catch { /* already gone */ } }, 80).unref?.();
+  };
+  const armIdle = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => finish('idle', 'Live transcription paused because nothing was heard.'), 30000);
+    idleTimer.unref?.();
+  };
+  authTimer = setTimeout(() => finish('auth_timeout', 'Live transcription could not sign in. Please try again.'), 10000);
+  authTimer.unref?.();
+  const startUpstream = () => {
+    upstream = new GeminiLiveSocket({
+      apiKey: GEMINI_API_KEY,
+      model: GEMINI_TRANSCRIBE_LIVE_MODEL,
+      onEvent: event => {
+        if (finished) return;
+        if (event.type === 'socket_open') {
+          upstream.sendJson(buildGeminiTranscribeLiveSetup());
+          return;
+        }
+        if (event.type === 'setup_complete') {
+          upstreamReady = true;
+          clearTimeout(setupTimer);
+          send({ type: 'ready', model: GEMINI_TRANSCRIBE_LIVE_MODEL, maxSeconds: 60 });
+          armIdle();
+          maxTimer = setTimeout(() => finish('time_limit', 'Voice logging reached 60 seconds.'), 65000);
+          maxTimer.unref?.();
+          return;
+        }
+        if (event.type === 'interim_transcript') {
+          interimText = cleanVoiceText(event.text, 2000);
+          send({ type: 'interim', text: interimText, languageCode: event.languageCode || null });
+          armIdle();
+          return;
+        }
+        if (event.type === 'caption' && event.role === 'user') {
+          const fragment = cleanVoiceText(event.text, 2000);
+          if (fragment) {
+            if (fragment.toLowerCase().startsWith(finalText.toLowerCase()) && finalText) finalText = fragment;
+            else if (!finalText.toLowerCase().endsWith(fragment.toLowerCase())) finalText = cleanVoiceText(`${finalText} ${fragment}`, 2000);
+            interimText = '';
+            send({ type: 'final', text: finalText, fragment, languageCode: event.languageCode || null });
+          }
+          armIdle();
+          return;
+        }
+        if (event.type === 'go_away') finish('reconnect', 'Live transcription paused.');
+      },
+      onError: () => {
+        if (!finished) finish('upstream_error', 'Live transcription paused.');
+      },
+      onClose: () => {
+        if (!finished && upstreamReady) finish('upstream_closed', 'Live transcription paused.');
+      },
+    });
+    setupTimer = setTimeout(() => finish('setup_timeout', 'Live transcription paused.'), 15000);
+    setupTimer.unref?.();
+    upstream.connect();
+  };
+  const handleEvent = event => {
+    if (!user) {
+      if (event?.type !== 'auth' || typeof event.token !== 'string') { finish('auth_error', 'Sign in again to use voice logging.'); return; }
+      const row = db.prepare('SELECT users.id, users.email, sessions.expires_at FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.token_hash = ?').get(sha(event.token));
+      if (!row || row.expires_at < now()) { finish('auth_error', 'Sign in again to use voice logging.'); return; }
+      if (!GEMINI_API_KEY) { finish('not_configured', 'Voice logging is not switched on on the server yet.'); return; }
+      user = { id: row.id, email: row.email };
+      if (transcribeLiveSockets.has(user.id)) { finish('already_active', 'Voice logging is already open on another screen.'); return; }
+      if (transcribeLiveSockets.size >= 3) { finish('busy', 'Voice logging is busy right now. Please try again shortly.'); return; }
+      if (!rateLimit(`transcribe-live-user-hour:${user.id}`, 40, 3600000) ||
+          !rateLimit(`transcribe-live-user-day:${user.id}`, 200, 86400000) ||
+          !rateLimit(`transcribe-live-ip-hour:${ip}`, 80, 3600000)) {
+        finish('rate_limited', 'Too many voice logs too quickly. Wait a while and try again.');
+        return;
+      }
+      transcribeLiveSockets.set(user.id, socket);
+      clearTimeout(authTimer);
+      send({ type: 'connecting' });
+      startUpstream();
+      return;
+    }
+    if (event?.type === 'cancel') { finish('cancelled', 'Voice logging cancelled.'); return; }
+    if (!upstreamReady || !upstream) return;
+    if (event?.type === 'audio' && typeof event.data === 'string' && event.data.length <= 180000) {
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(event.data)) return;
+      const pcm = Buffer.from(event.data, 'base64');
+      if (pcm.length < 2 || pcm.length > 65536 || pcm.length % 2 !== 0) return;
+      audioBytes += pcm.length;
+      if (audioBytes > 16000 * 2 * 62) { finish('time_limit', 'Voice logging reached 60 seconds.'); return; }
+      upstream.sendJson({ realtimeInput: { audio: { data: event.data, mimeType: 'audio/pcm;rate=16000' } } });
+      armIdle();
+      return;
+    }
+    if (event?.type === 'audio_end') {
+      upstream.sendJson({ realtimeInput: { audioStreamEnd: true } });
+      clearTimeout(endTimer);
+      endTimer = setTimeout(() => finish('ended'), 1800);
+      endTimer.unref?.();
+    }
+  };
+  socket.on('close', () => finish('ended'));
+  socket.on('error', () => finish('ended'));
+  socket.on('data', chunk => {
+    buffer = Buffer.concat([buffer, chunk]);
+    if (buffer.length > 1024 * 1024) { finish('too_large', 'Live transcription paused.'); socket.destroy(); return; }
+    for (;;) {
+      if (buffer.length < 2) return;
+      const fin = (buffer[0] & 0x80) !== 0;
+      const opcode = buffer[0] & 0x0f;
+      const masked = (buffer[1] & 0x80) !== 0;
+      let length = buffer[1] & 0x7f;
+      let offset = 2;
+      if (length === 126) {
+        if (buffer.length < 4) return;
+        length = buffer.readUInt16BE(2);
+        offset = 4;
+      } else if (length === 127) {
+        if (buffer.length < 10) return;
+        const bigLength = buffer.readBigUInt64BE(2);
+        if (bigLength > BigInt(1024 * 1024)) { socket.destroy(); return; }
+        length = Number(bigLength);
+        offset = 10;
+      }
+      if (length > 1024 * 1024) { socket.destroy(); return; }
+      const maskLength = masked ? 4 : 0;
+      if (buffer.length < offset + maskLength + length) return;
+      const mask = masked ? buffer.subarray(offset, offset + 4) : null;
+      const payload = Buffer.from(buffer.subarray(offset + maskLength, offset + maskLength + length));
+      buffer = buffer.subarray(offset + maskLength + length);
+      if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
+      if (opcode === 0x8) { finish('ended'); return; }
+      if (opcode === 0x9) { try { socket.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); } catch { /* gone */ } continue; }
+      if (opcode === 0x0a) continue;
+      if (opcode !== 0x0) { fragmentOpcode = opcode; fragments = [payload]; }
+      else fragments.push(payload);
+      if (!fin) continue;
+      const full = Buffer.concat(fragments);
+      const fullOpcode = fragmentOpcode;
+      fragments = [];
+      fragmentOpcode = 0;
+      if (fullOpcode !== 0x1) continue;
+      let event;
+      try { event = JSON.parse(full.toString('utf8')); } catch { continue; }
+      handleEvent(event);
+      if (finished) return;
+    }
+  });
+}
+
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin || '';
   if (['https://oakawol.online', 'https://www.oakawol.online'].includes(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
@@ -4052,7 +4335,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/secure/cohere-key') return handleCohereInstall(req, res, url);
     if (url.pathname === '/secure/fcm-key') return handleFcmInstall(req, res, url);
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: SCANNER_CLOUDFLARE_MODEL, scannerVisionFallbackConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), scannerMultiImage: true, scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), videoCompression: { preset: 'faster', crf: 20, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs } });
+      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: SCANNER_CLOUDFLARE_MODEL, scannerVisionFallbackConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), scannerMultiImage: true, scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: SCANNER_CLOUDFLARE_MODEL, voiceLoggingParserFallbackModel: GEMINI_MODEL, cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), videoCompression: { preset: 'faster', crf: 20, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs } });
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/updates/assets/')) return serveUpdateAsset(req, res, url);
@@ -5717,32 +6000,23 @@ const server = http.createServer(async (req, res) => {
           const mimeType = normalizeAudioMime(body.mimeType);
           if (!mimeType) return json(res, 400, { error: 'Use a supported audio recording, such as M4A, WAV, MP3, or WebM.' });
           const audioBase64 = decodeScannerMedia(body.audioBase64, 'recording');
-          transcript = await geminiTranscript([
-            { text: VOICE_TRANSCRIPT_PROMPT },
-            { inlineData: { mimeType, data: audioBase64 } },
-          ]);
+          transcript = await geminiTranscribeRecorded(mimeType, audioBase64);
+        }
+        if (body.transcriptOnly === true) {
+          if (!hasAudio) return json(res, 400, { error: 'Record a meal first.' });
+          return json(res, 200, { transcript });
         }
         if (body.correction !== true) {
           const reference = referenceVoiceMeal(transcript);
           if (reference) return json(res, 200, reference);
         }
-        let lastError;
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          try {
-            const estimate = await geminiEstimate([{ text: voiceParsePrompt(transcript, attempt > 0) }], true, VOICE_SCHEMA, { requireIngredients: true });
-            if (estimate === null) throw new ScannerError(422, 'No meal was understood. Try describing the foods and quantities again.', 'meal_not_understood');
-            assertFiberSugarKnownOrHonestlyUnknown(estimate);
-            if (body.correction !== true && voiceEstimateMismatch(transcript, estimate)) {
-              throw new ScannerError(422, `AI answer did not match what you said. Transcript: ${transcript}`, 'voice_mismatch');
-            }
-            return json(res, 200, { ...estimate, transcript });
-          } catch (error) {
-            lastError = error;
-            if (!(error instanceof ScannerError) || !['voice_mismatch', 'scanner_bad_estimate', 'meal_not_understood'].includes(error.code)) throw error;
-          }
+        try {
+          const estimate = await voiceTextEstimate(transcript, body.correction === true);
+          return json(res, 200, estimate);
+        } catch (error) {
+          if (error instanceof ScannerError) return json(res, error.status, { error: error.message, code: error.code, transcript });
+          throw error;
         }
-        if (lastError instanceof ScannerError) return json(res, lastError.status, { error: lastError.message, code: lastError.code, transcript });
-        throw lastError;
       } catch (error) {
         if (error instanceof ScannerError) return json(res, error.status, { error: error.message, code: error.code });
         if (error?.message === 'too large') return json(res, 413, { error: 'The scan request is too large. Use a smaller photo or a recording under 60 seconds.', code: 'scanner_request_too_large' });
@@ -6032,6 +6306,7 @@ server.on('upgrade', (req, socket) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/rooms/socket') return handleRoomSocket(req, socket);
   if (url.pathname === '/chat/voice/socket') return handleCoachVoiceSocket(req, socket);
+  if (url.pathname === '/scanner/voice/live/socket') return handleTranscribeLiveSocket(req, socket);
   socket.destroy();
 });
 try { db.prepare("UPDATE room_messages SET media_status = 'failed' WHERE media_status = 'processing'").run(); } catch {}
