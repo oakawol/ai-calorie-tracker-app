@@ -194,8 +194,9 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
   useEffect(() => {
     if (!recording) return;
     const id = setInterval(() => {
-      setRecordSeconds(Math.floor((Date.now() - recordStartRef.current) / 1000));
-    }, 200);
+      const next = Math.floor((Date.now() - recordStartRef.current) / 1000);
+      setRecordSeconds(current => current === next ? current : next);
+    }, 250);
     return () => clearInterval(id);
   }, [recording]);
 

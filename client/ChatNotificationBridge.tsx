@@ -3,7 +3,7 @@ import { AppState, Platform } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { useNutrition } from '../src/store';
-import { connectRoomSocket, listRooms, markRoomDelivered, syncRoomDeliveryReceipts } from '../src/lib/roomChat';
+import { connectRoomSocket, listRooms, queueRoomDelivered, syncRoomDeliveryReceipts } from '../src/lib/roomChat';
 import { syncBackgroundSteps } from '../src/services/backgroundSteps';
 import { registerFestivalIconBackgroundTask, syncFestivalAppIcon } from '../src/services/appIcon';
 import { addNotificationTapListener, checkStepMilestones, clearChatBadge, getActiveChatRoom, notifyChatMessage, notifyMusicInvite, parseChatDeepLink, refreshNtfyCompanionStatus, registerChatNotifications, setPendingChatRoom } from '../src/services/chatNotifications';
@@ -50,15 +50,28 @@ export default function ChatNotificationBridge() {
     void registerChatNotifications({ ask: Platform.OS === 'android' }).catch(() => undefined);
     void refreshNtfyCompanionStatus().catch(() => undefined);
     void clearChatBadge();
+    let roomLookup: Promise<{ rooms: Awaited<ReturnType<typeof listRooms>>['rooms']; me: string }> | null = null;
+    let roomLookupAt = 0;
+    const lookupRooms = () => {
+      const now = Date.now();
+      if (!roomLookup || now - roomLookupAt > 5000) {
+        roomLookupAt = now;
+        roomLookup = listRooms().catch(error => {
+          roomLookup = null;
+          throw error;
+        });
+      }
+      return roomLookup;
+    };
     const socket = connectRoomSocket(event => {
       if (event.type === 'music') {
         if (event.music.invite) void notifyMusicInvite(event.roomId, event.music.invite, owner);
         return;
       }
       if (event.type !== 'message') return;
-      void markRoomDelivered(event.roomId, event.message.createdAt).catch(() => undefined);
+      queueRoomDelivered(event.roomId, event.message.createdAt);
       if (pathnameRef.current === '/chat' && getActiveChatRoom() === event.roomId) return;
-      void listRooms()
+      void lookupRooms()
         .then(({ rooms, me }) => {
           const room = rooms.find(item => item.id === event.roomId);
           return notifyChatMessage(room?.name ?? 'Chat', event.message, me);

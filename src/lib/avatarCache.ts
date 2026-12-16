@@ -26,6 +26,7 @@ export interface AvatarDownload {
 
 let activeAccountId: string | null = null;
 const memory = new Map<string, string>();
+const fallbackMemory = new Map<string, string | null>();
 const pending = new Map<string, Promise<string>>();
 
 export function setActiveAvatarCacheAccount(accountId: string | null): void {
@@ -87,10 +88,16 @@ export function cachedAvatarUriSync(
   const key = avatarCacheMemoryKey(accountId, kind, id, version);
   const remembered = memory.get(key);
   if (remembered) return remembered;
+  if (fallbackMemory.has(key)) return fallbackMemory.get(key) ?? null;
   const file = exactFile(accountId, kind, id, version) ?? newestStoredFile(accountId, kind, id);
-  if (!file) return null;
+  if (!file) {
+    fallbackMemory.set(key, null);
+    return null;
+  }
   if (file.name === avatarCacheFileName(kind, id, version, file.name.split('.').pop() || 'jpg')) {
     memory.set(key, file.uri);
+  } else {
+    fallbackMemory.set(key, file.uri);
   }
   return file.uri;
 }
@@ -135,6 +142,7 @@ export async function loadCachedAvatarUri(
   const stored = exactFile(accountId, kind, id, version);
   if (stored) {
     memory.set(key, stored.uri);
+    fallbackMemory.delete(key);
     return stored.uri;
   }
   const running = pending.get(key);
@@ -151,6 +159,7 @@ export async function loadCachedAvatarUri(
       }
       const uri = `data:${mimeType || 'image/jpeg'};base64,${btoa(binary)}`;
       memory.set(key, uri);
+      fallbackMemory.delete(key);
       return uri;
     }
     ensureDirectory(directory);
@@ -160,6 +169,7 @@ export async function loadCachedAvatarUri(
     file.create();
     file.write(bytes);
     memory.set(key, file.uri);
+    fallbackMemory.delete(key);
     pruneOlderVersions(directory, kind, id, fileName);
     return file.uri;
   })();
@@ -176,6 +186,9 @@ export function clearAvatarCache(accountId: string | null | undefined): void {
   if (!accountId) return;
   for (const key of [...memory.keys()]) {
     if (key.startsWith(`${accountId}|`)) memory.delete(key);
+  }
+  for (const key of [...fallbackMemory.keys()]) {
+    if (key.startsWith(`${accountId}|`)) fallbackMemory.delete(key);
   }
   for (const key of [...pending.keys()]) {
     if (key.startsWith(`${accountId}|`)) pending.delete(key);

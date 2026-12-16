@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ActivityIndicator, Alert, Animated, AppState, BackHandler, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -341,9 +341,9 @@ function durationLabel(ms: number): string {
   const total = Math.max(0, Math.round(ms / 1000));
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
-function RichMessageText({ text, own, memberNames, big, fontSize = 16 }: { text: string; own: boolean; memberNames: string[]; big?: boolean; fontSize?: number }) {
+const RichMessageText = React.memo(function RichMessageText({ text, own, memberNames, big, fontSize = 16 }: { text: string; own: boolean; memberNames: string[]; big?: boolean; fontSize?: number }) {
   const dm = dmChatTheme(useColorScheme());
-  const segments = parseRichTextSegments(text, memberNames);
+  const segments = useMemo(() => parseRichTextSegments(text, memberNames), [memberNames, text]);
   const emojiCount = big ? Math.max(1, Array.from(text.trim().replace(/\s+/g, '')).length) : 0;
   const emojiSize = emojiCount <= 1 ? 54 : emojiCount === 2 ? 46 : emojiCount === 3 ? 40 : 34;
   return (
@@ -363,7 +363,7 @@ function RichMessageText({ text, own, memberNames, big, fontSize = 16 }: { text:
       ))}
     </Text>
   );
-}
+});
 function LinkPreviewCard({ message, own }: { message: RoomMessage; own: boolean }) {
   const dm = dmChatTheme(useColorScheme());
   const preview = message.linkPreview;
@@ -798,11 +798,12 @@ function ImageBubble({ roomId, message, onOpen, onLongPress }: { roomId: string;
     return () => { alive = false; };
   }, [roomId, message.id, message.localUri]);
   const sticker = isRoomStickerImage(message);
+  const source = useMemo(() => ({ uri: uri ?? '' }), [uri]);
   if (failed) return <Text style={{ color: '#FF967D', fontSize: 13 }}>Photo could not load.</Text>;
   if (!uri) return <View style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }, { alignItems: 'center', justifyContent: 'center' }]}><ActivityIndicator /></View>;
   return (
     <Pressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)}>
-      <Image source={{ uri }} style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }]} resizeMode={sticker ? 'contain' : 'cover'} />
+      <Image source={source} fadeDuration={0} style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }]} resizeMode={sticker ? 'contain' : 'cover'} />
       {isHdRoomImage(message) && !sticker && (
         <View style={{ position: 'absolute', right: 8, bottom: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
           <Text style={{ color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '900', letterSpacing: 0.6, includeFontPadding: true }}>HD</Text>
@@ -826,9 +827,10 @@ function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { 
       .catch(() => undefined);
     return () => { alive = false; };
   }, [roomId, message.id, message.localUri]);
+  const source = useMemo(() => ({ uri: uri ?? '' }), [uri]);
   return (
     <Pressable accessibilityLabel="Open album photo" onPress={onPress} onLongPress={onLongPress} style={[style, { overflow: 'hidden', backgroundColor: '#111111' }]}>
-      {!!uri && <Image source={{ uri }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />}
+      {!!uri && <Image source={source} fadeDuration={0} style={{ width: '100%', height: '100%' }} resizeMode="cover" />}
       {!!overlay && (
         <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.52)', alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ color: '#FFFFFF', fontSize: 26, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{overlay}</Text>
@@ -844,7 +846,7 @@ function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { 
 }
 
 function AlbumBubble({ roomId, messages, onOpen, onLongPress }: { roomId: string; messages: RoomMessage[]; onOpen: (message: RoomMessage, album: RoomMessage[]) => void; onLongPress: (message: RoomMessage) => void }) {
-  const sorted = [...messages].sort((a, b) => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt);
+  const sorted = useMemo(() => [...messages].sort((a, b) => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt), [messages]);
   const shown = sorted.slice(0, 5);
   const extra = sorted.length - shown.length;
   const width = 264;
@@ -907,7 +909,8 @@ function VideoBubble({ roomId, message, colors, onOpen }: { roomId: string; mess
     if (saved) { setThumb(saved); return () => { alive = false; }; }
     roomVideoThumbDataUri(roomId, message.id, message).then(value => { if (alive) setThumb(value); }).catch(() => undefined);
     return () => { alive = false; };
-  }, [roomId, message, message.id, message.mediaStatus]);
+  }, [roomId, message.id, message.mediaStatus]);
+  const thumbSource = useMemo(() => ({ uri: thumb ?? '' }), [thumb]);
   if (message.mediaStatus === 'processing') {
     return (
       <View style={[styles.imageBox, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
@@ -923,7 +926,7 @@ function VideoBubble({ roomId, message, colors, onOpen }: { roomId: string; mess
   return (
     <Pressable accessibilityLabel="Open video full screen" onPress={() => onOpen(message)} style={styles.imageBox}>
       {thumb
-        ? <Image source={{ uri: thumb }} style={[styles.imageBox, { position: 'absolute' }]} resizeMode="cover" />
+        ? <Image source={thumbSource} fadeDuration={0} style={[styles.imageBox, { position: 'absolute' }]} resizeMode="cover" />
         : <View style={[styles.imageBox, { position: 'absolute', backgroundColor: 'rgba(0,0,0,0.35)' }]} />}
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
         <View style={[styles.voicePlay, { backgroundColor: 'rgba(0,0,0,0.55)', width: 52, height: 52, borderRadius: 26 }]}>
@@ -1162,12 +1165,159 @@ function SlideInMessage({ fresh, children }: { fresh: boolean; children: React.R
   );
 }
 
+
+type RoomComposerHandle = {
+  setText: (value: string) => void;
+};
+
+function mentionQueryForDraft(value: string): string | null {
+  const match = value.match(/@([\p{L}\p{N} ]{0,40})$/u);
+  return match ? (match[1] ?? '').trim().toLowerCase() : null;
+}
+
+const RoomComposer = forwardRef<RoomComposerHandle, {
+  initialValue: string;
+  busy: boolean;
+  composerBottom: number;
+  dm: ReturnType<typeof dmChatTheme>;
+  floatingGlass: ReturnType<typeof floatingChatGlass>;
+  onChangeText: (value: string) => void;
+  onCamera: () => void;
+  onSend: () => void;
+  onRecord: () => void;
+  onGallery: () => void;
+  onEmoji: () => void;
+  onAttach: () => void;
+}>(function RoomComposer({
+  initialValue, busy, composerBottom, dm, floatingGlass,
+  onChangeText, onCamera, onSend, onRecord, onGallery, onEmoji, onAttach,
+}, ref) {
+  const [text, setText] = useState(initialValue);
+  useImperativeHandle(ref, () => ({
+    setText: value => setText(value),
+  }), []);
+  const hasText = text.trim().length > 0;
+  return (
+    <View style={[styles.composer, styles.floatingGlass, { backgroundColor: floatingGlass.composer, borderColor: floatingGlass.border, marginBottom: composerBottom }]}>
+      <Pressable accessibilityLabel="Camera" onPress={onCamera} style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: dm.accent, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        <Camera size={23} color="#FFFFFF" fill="#FFFFFF" />
+      </Pressable>
+      <TextInput
+        accessibilityLabel="Type a message"
+        value={text}
+        multiline
+        maxLength={2000}
+        placeholder="Message"
+        placeholderTextColor={dm.placeholder}
+        selectionColor={dm.accent}
+        style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: dm.inputText, ...CHAT_INPUT_STYLE, fontSize: 16, lineHeight: 22, minHeight: 40, maxHeight: 104, paddingTop: 8, paddingBottom: 8, paddingHorizontal: 4 }}
+        onChangeText={value => {
+          setText(value);
+          onChangeText(value);
+        }}
+      />
+      {hasText ? (
+        <Pressable accessibilityLabel="Send message" disabled={busy} onPress={onSend} style={{ minWidth: 52, height: 42, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          <Text style={{ color: dm.accent, fontSize: 16, fontWeight: '800' }}>Send</Text>
+        </Pressable>
+      ) : (
+        <>
+          <Pressable accessibilityLabel="Record voice note" disabled={busy} onPress={onRecord} style={[styles.iconButton, styles.composerIcon]}>
+            <Mic size={25} color={dm.icon} strokeWidth={2.1} />
+          </Pressable>
+          <Pressable accessibilityLabel="Gallery" onPress={onGallery} style={[styles.iconButton, styles.composerIcon]}>
+            <ImageIcon size={25} color={dm.icon} strokeWidth={2.1} />
+          </Pressable>
+          <Pressable accessibilityLabel="Stickers and emoji" onPress={onEmoji} style={[styles.iconButton, styles.composerIcon]}>
+            <Smile size={25} color={dm.icon} strokeWidth={2.1} />
+          </Pressable>
+          <Pressable accessibilityLabel="More attachments" onPress={onAttach} style={[styles.iconButton, styles.composerIcon]}>
+            <Plus size={26} color={dm.icon} strokeWidth={2.1} />
+          </Pressable>
+        </>
+      )}
+    </View>
+  );
+});
+
+function RecordingComposer({ recorder, paused, busy, composerBottom, dm, dataRef, onStopPreview, onCancel, onTogglePause, onSend, onAutoStop }: {
+  recorder: ReturnType<typeof useAudioRecorder>;
+  paused: boolean;
+  busy: boolean;
+  composerBottom: number;
+  dm: ReturnType<typeof dmChatTheme>;
+  dataRef: React.MutableRefObject<{ durationMs: number; samples: number[] }>;
+  onStopPreview: () => void;
+  onCancel: () => void;
+  onTogglePause: () => void;
+  onSend: () => void;
+  onAutoStop: () => void;
+}) {
+  const recorderState = useAudioRecorderState(recorder, 80);
+  const [recordElapsedMs, setRecordElapsedMs] = useState(0);
+  const [recordSamples, setRecordSamples] = useState<number[]>([]);
+  const samplesRef = useRef<number[]>([]);
+  const autoStoppedRef = useRef(false);
+
+  useEffect(() => {
+    const elapsed = Math.min(300000, recorderState.durationMillis || 0);
+    setRecordElapsedMs(elapsed);
+    if (!paused) {
+      const nextSamples = [...samplesRef.current.slice(-119), meteringToLevel(recorderState.metering)];
+      samplesRef.current = nextSamples;
+      setRecordSamples(nextSamples);
+      dataRef.current = { durationMs: elapsed, samples: nextSamples };
+    } else {
+      dataRef.current = { durationMs: elapsed, samples: samplesRef.current };
+    }
+  }, [dataRef, paused, recorderState.durationMillis, recorderState.metering]);
+
+  useEffect(() => {
+    if (recordElapsedMs >= 300000 && !autoStoppedRef.current) {
+      autoStoppedRef.current = true;
+      onAutoStop();
+    }
+  }, [onAutoStop, recordElapsedMs]);
+
+  return (
+    <View style={{ marginHorizontal: 10, marginBottom: composerBottom }}>
+      <LinearGradient
+        colors={['#5B21D6', '#7C3AED', '#9333EA']}
+        start={{ x: 0, y: 0.5 }}
+        end={{ x: 1, y: 0.5 }}
+        style={{ flexDirection: 'row', alignItems: 'center', gap: 9, borderRadius: 999, paddingHorizontal: 15, paddingVertical: 10, minHeight: 62, shadowColor: '#7C3AED', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.28, shadowRadius: 12, elevation: 6 }}
+      >
+        <View accessibilityLabel={paused ? 'Recording paused' : 'Recording'} style={{ width: 11, height: 11, borderRadius: 6, backgroundColor: '#FF453A', flexShrink: 0, opacity: paused ? 0.45 : 1 }} />
+        <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '800', fontVariant: ['tabular-nums'], minWidth: 42, flexShrink: 0 }}>{durationLabel(recordElapsedMs)}</Text>
+        <LiveRecordingWaveform samples={recordSamples} paused={paused} />
+        <Pressable accessibilityLabel="Stop and preview voice note" disabled={busy} onPress={onStopPreview} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          <View style={{ width: 19, height: 19, borderRadius: 5, backgroundColor: '#FFFFFF' }} />
+        </Pressable>
+      </LinearGradient>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingTop: 10 }}>
+        <Pressable accessibilityLabel="Cancel voice note" onPress={onCancel} style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: dm.surfaceStrong, borderWidth: 1, borderColor: dm.line, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          <Trash2 size={23} color="#FF453A" strokeWidth={2} />
+        </Pressable>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Pressable accessibilityLabel={paused ? 'Resume recording' : 'Pause recording'} onPress={onTogglePause} style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: dm.surfaceStrong, borderWidth: 1, borderColor: dm.line, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            {paused ? <Play size={24} color={dm.text} fill={dm.text} /> : <Pause size={24} color={dm.text} fill={dm.text} />}
+          </Pressable>
+          <Pressable accessibilityLabel="Send voice note" disabled={busy} onPress={onSend} style={{ minWidth: 104, height: 52, borderRadius: 999, backgroundColor: '#7C3AED', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, paddingHorizontal: 18, opacity: busy ? 0.55 : 1 }}>
+            <Send size={21} color="#FFFFFF" fill="#FFFFFF" />
+            <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '800' }}>Send</Text>
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
+}
+
 export default function RoomChatScreen() {
   const n = useNutrition();
   const colorScheme = useColorScheme();
-  const dm = dmChatTheme(colorScheme);
+  const dm = useMemo(() => dmChatTheme(colorScheme), [colorScheme]);
   const { colors: appColors } = useAppTheme();
-  const colors = {
+  const colors = useMemo(() => ({
     ...appColors,
     bg: dm.bg,
     card: dm.bg,
@@ -1181,7 +1331,7 @@ export default function RoomChatScreen() {
     yellow: dm.muted,
     danger: dm.danger,
     onAccent: '#FFFFFF',
-  };
+  }), [appColors, dm]);
   const signedIn = n.authKind === 'oracle' && !!n.user;
   const coachSummary = useMemo(() => {
     const today = localDate();
@@ -1209,7 +1359,20 @@ export default function RoomChatScreen() {
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [hasMore, setHasMore] = useState(false);
-  const [draft, setDraft] = useState('');
+  const draftRef = useRef('');
+  const composerRef = useRef<RoomComposerHandle | null>(null);
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const mentionQueryRef = useRef<string | null>(null);
+  const setDraft = useCallback((value: string | ((current: string) => string)) => {
+    const next = typeof value === 'function' ? value(draftRef.current) : value;
+    draftRef.current = next;
+    composerRef.current?.setText(next);
+    const nextMentionQuery = mentionQueryForDraft(next);
+    if (nextMentionQuery !== mentionQueryRef.current) {
+      mentionQueryRef.current = nextMentionQuery;
+      setMentionQuery(nextMentionQuery);
+    }
+  }, []);
   const [search, setSearch] = useState('');
   const [roomSearch, setRoomSearch] = useState('');
   const [loading, setLoading] = useState(false);
@@ -1218,7 +1381,14 @@ export default function RoomChatScreen() {
   const [freshIds, setFreshIds] = useState<Set<string>>(new Set());
   const [unreadAnchor, setUnreadAnchor] = useState<(UnreadAnchor & { roomId: string }) | null>(null);
   const [unreadHighlight, setUnreadHighlight] = useState<Set<string>>(new Set());
-  const [newBelowCount, setNewBelowCount] = useState(0);
+  const [newBelowCount, setNewBelowCountState] = useState(0);
+  const newBelowCountRef = useRef(0);
+  const setNewBelowCount = useCallback((value: number | ((current: number) => number)) => {
+    const next = typeof value === 'function' ? value(newBelowCountRef.current) : value;
+    if (next === newBelowCountRef.current) return;
+    newBelowCountRef.current = next;
+    setNewBelowCountState(next);
+  }, []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [live, setLive] = useState(false);
@@ -1281,6 +1451,21 @@ export default function RoomChatScreen() {
   const applyMusic = useCallback((next: RoomMusicState) => {
     const current = musicRef.current;
     if (current && current.roomId === next.roomId && next.version < current.version) return;
+    if (current && current.roomId === next.roomId
+      && current.version === next.version
+      && current.status === next.status
+      && current.currentQueueId === next.currentQueueId
+      && current.positionMs === next.positionMs
+      && current.updatedAt === next.updatedAt
+      && current.durationMs === next.durationMs
+      && current.hostUserId === next.hostUserId
+      && current.hostOnline === next.hostOnline
+      && current.notice === next.notice
+      && JSON.stringify(current.queue) === JSON.stringify(next.queue)
+      && JSON.stringify(current.invite) === JSON.stringify(next.invite)) {
+      musicRef.current = { ...current, serverNow: next.serverNow, effectivePositionMs: next.effectivePositionMs };
+      return;
+    }
     musicRef.current = next;
     setMusic(next);
   }, []);
@@ -1297,15 +1482,17 @@ export default function RoomChatScreen() {
   const applyRoomsRef = useRef<(next: ChatRoom[], nextMe?: string) => void>(() => undefined);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true });
-  const recorderState = useAudioRecorderState(recorder, 80);
   const [recording, setRecording] = useState(false);
   const [recordPaused, setRecordPaused] = useState(false);
-  const [recordElapsedMs, setRecordElapsedMs] = useState(0);
-  const [recordSamples, setRecordSamples] = useState<number[]>([]);
+  const recordDataRef = useRef<{ durationMs: number; samples: number[] }>({ durationMs: 0, samples: [] });
   const [voicePreview, setVoicePreview] = useState<{ uri: string; durationMs: number; waveform: number[] } | null>(null);
   const [uploadLabel, setUploadLabel] = useState('Uploading video');
   const [expandedStacks, setExpandedStacks] = useState<Set<string>>(new Set());
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const reportUploadProgress = useCallback((value: number) => {
+    const next = Math.round(Math.min(1, Math.max(0, value)) * 100) / 100;
+    setUploadProgress(current => current === next ? current : next);
+  }, []);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const { width: windowWidth } = useWindowDimensions();
@@ -1317,10 +1504,12 @@ export default function RoomChatScreen() {
   useEffect(() => {
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', event => {
       setKeyboardOpen(true);
-      setKeyboardHeight(event.endCoordinates?.height ?? 0);
+      const nextHeight = event.endCoordinates?.height ?? 0;
+      setKeyboardHeight(current => Math.abs(current - nextHeight) > 0.5 ? nextHeight : current);
     });
     const frame = Keyboard.addListener('keyboardWillChangeFrame', event => {
-      setKeyboardHeight(event.endCoordinates?.height ?? 0);
+      const nextHeight = event.endCoordinates?.height ?? 0;
+      setKeyboardHeight(current => Math.abs(current - nextHeight) > 0.5 ? nextHeight : current);
     });
     const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => {
       setKeyboardOpen(false);
@@ -1329,16 +1518,9 @@ export default function RoomChatScreen() {
     return () => { show.remove(); frame.remove(); hide.remove(); };
   }, []);
   const recordStartRef = useRef(0);
-  useEffect(() => {
-    if (!recording) return;
-    setRecordElapsedMs(Math.min(300000, recorderState.durationMillis || 0));
-    if (!recordPaused) {
-      setRecordSamples(current => [...current.slice(-119), meteringToLevel(recorderState.metering)]);
-    }
-  }, [recording, recordPaused, recorderState.durationMillis, recorderState.metering]);
-  useEffect(() => {
-    if (recording && recordElapsedMs >= 300000) void stopRecordingToPreview();
-  }, [recording, recordElapsedMs]);
+  const primedMediaSignatureRef = useRef('');
+  const typingActiveRef = useRef(false);
+  const lastTypingSentAtRef = useRef(0);
 
   useEffect(() => {
     const timer = setInterval(() => { setVoiceRecorders(current => pruneVoiceRecorders(current)); setTypersByRoom(current => pruneTypers(current)); }, 1000);
@@ -1664,9 +1846,15 @@ export default function RoomChatScreen() {
         if (event.receipts?.length) {
           setMessages(current => applyRoomReceipts(current, event.receipts!));
         } else if (event.type === 'delivered') {
-          setMessages(current => current.map(item => !item.queued && item.userId !== event.userId && item.createdAt <= event.at
-            ? { ...item, delivered: true }
-            : item));
+          setMessages(current => {
+            let changed = false;
+            const next = current.map(item => {
+              if (item.queued || item.delivered || item.userId === event.userId || item.createdAt > event.at) return item;
+              changed = true;
+              return { ...item, delivered: true };
+            });
+            return changed ? next : current;
+          });
         }
       }
       if (event.type === 'presence') {
@@ -1682,10 +1870,16 @@ export default function RoomChatScreen() {
             }
           : room));
         if (activeRoomRef.current === event.roomId) {
-          setMessages(current => current.map(item => ({
-            ...item,
-            senderName: names.get(item.userId) ?? item.senderName,
-          })));
+          setMessages(current => {
+            let changed = false;
+            const next = current.map(item => {
+              const senderName = names.get(item.userId) ?? item.senderName;
+              if (senderName === item.senderName) return item;
+              changed = true;
+              return { ...item, senderName };
+            });
+            return changed ? next : current;
+          });
         }
       }
       if (event.type === 'read' && event.userId === meRef.current && activeRoomRef.current !== event.roomId) {
@@ -1752,6 +1946,12 @@ export default function RoomChatScreen() {
 
   useEffect(() => {
     if (!activeRoomId || !messages.length) return;
+    const signature = `${activeRoomId}|${messages
+      .filter(message => message.kind === 'image' || message.kind === 'video')
+      .map(message => `${message.id}:${message.deleted ? 1 : 0}:${message.mediaStatus ?? ''}`)
+      .join('|')}`;
+    if (signature === primedMediaSignatureRef.current) return;
+    primedMediaSignatureRef.current = signature;
     for (const message of messages) {
       if (message.deleted) removeCachedRoomMedia(activeRoomId, message);
     }
@@ -1895,7 +2095,7 @@ export default function RoomChatScreen() {
             try {
               message = await uploadRoomDocument(
                 entry.roomId, entry.fileUri, entry.mimeType || 'application/octet-stream',
-                entry.fileName || 'document.bin', entry.text, entry.replyTo, entry.clientId, setUploadProgress,
+                entry.fileName || 'document.bin', entry.text, entry.replyTo, entry.clientId, reportUploadProgress,
               );
             } finally { setUploadProgress(null); }
           } else if (entry.kind === 'image') {
@@ -1905,7 +2105,7 @@ export default function RoomChatScreen() {
             try {
               message = await uploadRoomImage(
                 entry.roomId, entry.fileUri, entry.mimeType || 'image/jpeg',
-                entry.text, entry.replyTo, setUploadProgress,
+                entry.text, entry.replyTo, reportUploadProgress,
                 {
                   filter: entry.filter as RoomMediaFilter | undefined,
                   filterIntensity: entry.filterIntensity,
@@ -2068,15 +2268,15 @@ export default function RoomChatScreen() {
 
 
   const sendText = () => act(async () => {
-    if (!activeRoom || !draft.trim()) return;
+    if (!activeRoom || !draftRef.current.trim()) return;
     if (editing) {
-      const updated = await editRoomMessage(activeRoom.id, editing.id, draft.trim());
+      const updated = await editRoomMessage(activeRoom.id, editing.id, draftRef.current.trim());
       setMessages(current => current.map(item => item.id === updated.id ? updated : item));
       setEditing(null);
     } else {
       await enqueueMessage({
         clientId: newClientMessageId(), roomId: activeRoom.id, kind: 'text',
-        text: draft.trim(), replyTo: replyTo?.id, createdAt: Date.now(), attempts: 0,
+        text: draftRef.current.trim(), replyTo: replyTo?.id, createdAt: Date.now(), attempts: 0,
       });
       setReplyTo(null);
     }
@@ -2128,7 +2328,7 @@ export default function RoomChatScreen() {
         setUploadLabel('Uploading video');
         setUploadProgress(0);
         try {
-          const message = await uploadRoomVideo(activeRoom.id, asset.uri, mimeType, draft.trim(), asset.duration ?? 0, replyTo?.id, setUploadProgress);
+          const message = await uploadRoomVideo(activeRoom.id, asset.uri, mimeType, draftRef.current.trim(), asset.duration ?? 0, replyTo?.id, reportUploadProgress);
           setMessages(current => [...current, message]);
           setDraft(''); setReplyTo(null);
           void refreshRooms().catch(() => undefined);
@@ -2140,14 +2340,14 @@ export default function RoomChatScreen() {
         const photo = photos[0]!;
         await enqueueMessage({
           clientId: newClientMessageId(), roomId: activeRoom.id, kind: 'image',
-          text: draft.trim(), replyTo: replyTo?.id, mimeType: photo.mimeType, fileUri: photo.uri,
+          text: draftRef.current.trim(), replyTo: replyTo?.id, mimeType: photo.mimeType, fileUri: photo.uri,
           fileName: photo.fileName, size: photo.size, width: photo.width, height: photo.height,
           original: true, createdAt: Date.now(), attempts: 0,
         });
         setDraft(''); setReplyTo(null);
         return;
       }
-      setAlbumDraft({ photos, caption: draft.trim() });
+      setAlbumDraft({ photos, caption: draftRef.current.trim() });
     });
   };
 
@@ -2251,8 +2451,7 @@ export default function RoomChatScreen() {
       throw new Error('Recording could not start 🐣 Please try again.');
     }
     recordStartRef.current = Date.now();
-    setRecordSamples([]);
-    setRecordElapsedMs(0);
+    recordDataRef.current = { durationMs: 0, samples: [] };
     setRecordPaused(false);
     setVoicePreview(null);
     setRecording(true);
@@ -2274,7 +2473,7 @@ export default function RoomChatScreen() {
   };
 
   const stopRecordingToPreview = (sendAfter = false) => act(async () => {
-    const durationMs = Math.max(recordElapsedMs, recorderState.durationMillis || 0);
+    const durationMs = recordDataRef.current.durationMs;
     let uri: string | null = null;
     try {
       try { await recorder.stop(); } catch { /* stop errors must not crash */ }
@@ -2286,7 +2485,7 @@ export default function RoomChatScreen() {
     }
     if (!uri) throw new Error('Voice note could not be recorded 🐣 Please try again.');
     if (durationMs < 700) throw new Error('Voice note is too short 🐣');
-    const waveform = normalizeWaveform(recordSamples, 32);
+    const waveform = normalizeWaveform(recordDataRef.current.samples, 32);
     if (sendAfter && activeRoom) {
       const ext = uri.split(/[?#]/)[0]?.split('.').pop()?.toLowerCase();
       const mimeType = ext === 'wav' ? 'audio/wav' : ext === 'mp3' ? 'audio/mpeg'
@@ -2307,8 +2506,7 @@ export default function RoomChatScreen() {
     try { await recorder.stop(); } catch { /* already stopped */ }
     setRecording(false);
     setRecordPaused(false);
-    setRecordSamples([]);
-    setRecordElapsedMs(0);
+    recordDataRef.current = { durationMs: 0, samples: [] };
     await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
   });
 
@@ -2367,7 +2565,7 @@ export default function RoomChatScreen() {
       }
       await enqueueMessage({
         clientId: newClientMessageId(), roomId: activeRoom.id, kind: 'document',
-        text: draft.trim(), replyTo: replyTo?.id,
+        text: draftRef.current.trim(), replyTo: replyTo?.id,
         mimeType: asset.mimeType || 'application/octet-stream',
         fileUri: asset.uri, fileName: asset.name, size: size || undefined,
         createdAt: Date.now(), attempts: 0,
@@ -2497,7 +2695,7 @@ export default function RoomChatScreen() {
       setUploadLabel('Uploading video');
       setUploadProgress(0);
       try {
-        const message = await uploadRoomVideo(activeRoom.id, result.uri, result.mimeType, result.caption, result.durationMs, replyTo?.id, setUploadProgress);
+        const message = await uploadRoomVideo(activeRoom.id, result.uri, result.mimeType, result.caption, result.durationMs, replyTo?.id, reportUploadProgress);
         setMessages(current => [...current, message]);
         setDraft(''); setReplyTo(null);
         void refreshRooms().catch(() => undefined);
@@ -2582,19 +2780,24 @@ export default function RoomChatScreen() {
     });
   };
 
-  const visibleRooms = rooms.filter(room => room.name.toLowerCase().includes(search.trim().toLowerCase()));
-  const visibleMessages = roomSearch.trim()
-    ? (searchResults ?? messages.filter(message => message.text.toLowerCase().includes(roomSearch.trim().toLowerCase()) || message.senderName.toLowerCase().includes(roomSearch.trim().toLowerCase()) || (message.fileName ?? '').toLowerCase().includes(roomSearch.trim().toLowerCase())))
-    : messages;
-  const mentionQuery = (() => {
-    const match = draft.match(/@([\p{L}\p{N} ]{0,40})$/u);
-    return match ? (match[1] ?? '').trim().toLowerCase() : null;
-  })();
-  const mentionSuggestions = mentionQuery === null || !activeRoom
+  const visibleRooms = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return query ? rooms.filter(room => room.name.toLowerCase().includes(query)) : rooms;
+  }, [rooms, search]);
+  const visibleMessages = useMemo(() => {
+    const query = roomSearch.trim().toLowerCase();
+    if (!query) return messages;
+    return searchResults ?? messages.filter(message => message.text.toLowerCase().includes(query) || message.senderName.toLowerCase().includes(query) || (message.fileName ?? '').toLowerCase().includes(query));
+  }, [messages, roomSearch, searchResults]);
+  const memberNames = useMemo(
+    () => activeRoom?.members.map(member => memberDisplayName(member)) ?? [],
+    [activeRoom?.members],
+  );
+  const mentionSuggestions = useMemo(() => mentionQuery === null || !activeRoom
     ? []
     : activeRoom.members
       .filter(member => member.userId !== me && memberDisplayName(member).toLowerCase().includes(mentionQuery))
-      .slice(0, 5);
+      .slice(0, 5), [activeRoom, me, mentionQuery]);
   const displayItems = useMemo(() => {
     const items: ChatDisplayItem[] = [];
     let dividerPlaced = false;
@@ -2623,7 +2826,7 @@ export default function RoomChatScreen() {
   displayItemsRef.current = displayItems;
   const sharedWallpaper = activeRoom?.wallpaper ?? null;
   const showWallpaperPhoto = sharedWallpaper?.kind === 'photo' && !!wallpaperPhotoUri;
-  const floatingGlass = floatingChatGlass(colorScheme !== 'light', showWallpaperPhoto);
+  const floatingGlass = useMemo(() => floatingChatGlass(colorScheme !== 'light', showWallpaperPhoto), [colorScheme, showWallpaperPhoto]);
 
   if (!signedIn) {
     const openSignIn = () => {
@@ -3215,17 +3418,17 @@ export default function RoomChatScreen() {
                   ) : albumMessages ? (
                     <View>
                       <AlbumBubble roomId={activeRoom.id} messages={albumMessages} onOpen={openFullImage} onLongPress={entry => { if (!entry.deleted) { void hapticTabSelect(); setActionFor(entry); } }} />
-                      {!!albumMessages[0]?.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={albumMessages[0].text} own={own} memberNames={activeRoom.members.map(member => memberDisplayName(member))} fontSize={chatFontSize} /></View>}
+                      {!!albumMessages[0]?.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={albumMessages[0].text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
                     </View>
                   ) : message.kind === 'image' ? (
                     <View>
                       <ImageBubble roomId={activeRoom.id} message={message} onOpen={openFullImage} onLongPress={item => { if (!item.deleted) { void hapticTabSelect(); setActionFor(item); } }} />
-                      {!!message.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={activeRoom.members.map(member => memberDisplayName(member))} fontSize={chatFontSize} /></View>}
+                      {!!message.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
                     </View>
                   ) : message.kind === 'video' ? (
                     <View>
                       <VideoBubble roomId={activeRoom.id} message={message} colors={colors} onOpen={openFullVideo} />
-                      {!!message.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={activeRoom.members.map(member => memberDisplayName(member))} fontSize={chatFontSize} /></View>}
+                      {!!message.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
                     </View>
                   ) : message.kind === 'voice' ? (
                     <VoiceBubble roomId={activeRoom.id} message={message} own={own} colors={colors} localPhotoUri={own ? n.profile.profilePhotoDataUri : undefined} />
@@ -3234,11 +3437,11 @@ export default function RoomChatScreen() {
                   ) : message.kind === 'document' ? (
                     <View>
                       <DocumentBubble roomId={activeRoom.id} message={message} own={own} colors={colors} onLongPress={() => { if (!message.deleted) { void hapticTabSelect(); setActionFor(message); } }} />
-                      {!!message.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={activeRoom.members.map(member => memberDisplayName(member))} fontSize={chatFontSize} /></View>}
+                      {!!message.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
                     </View>
                   ) : (
                     <View style={hasReply ? { paddingHorizontal: 6, paddingBottom: 3 } : undefined}>
-                      <RichMessageText text={message.text} own={own} memberNames={activeRoom.members.map(member => memberDisplayName(member))} big={!hasReply && isEmojiOnly(message.text)} fontSize={chatFontSize} />
+                      <RichMessageText text={message.text} own={own} memberNames={memberNames} big={!hasReply && isEmojiOnly(message.text)} fontSize={chatFontSize} />
                       <LinkPreviewCard message={message} own={own} />
                     </View>
                   )}
@@ -3401,77 +3604,59 @@ export default function RoomChatScreen() {
           />
         </View>
       ) : recording ? (
-        <View style={{ marginHorizontal: 10, marginBottom: composerBottom }}>
-          <LinearGradient
-            colors={['#5B21D6', '#7C3AED', '#9333EA']}
-            start={{ x: 0, y: 0.5 }}
-            end={{ x: 1, y: 0.5 }}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 9, borderRadius: 999, paddingHorizontal: 15, paddingVertical: 10, minHeight: 62, shadowColor: '#7C3AED', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.28, shadowRadius: 12, elevation: 6 }}
-          >
-            <View accessibilityLabel={recordPaused ? 'Recording paused' : 'Recording'} style={{ width: 11, height: 11, borderRadius: 6, backgroundColor: '#FF453A', flexShrink: 0, opacity: recordPaused ? 0.45 : 1 }} />
-            <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '800', fontVariant: ['tabular-nums'], minWidth: 42, flexShrink: 0 }}>{durationLabel(recordElapsedMs)}</Text>
-            <LiveRecordingWaveform samples={recordSamples} paused={recordPaused} />
-            <Pressable accessibilityLabel="Stop and preview voice note" disabled={busy} onPress={() => { void hapticButtonPress(); void stopRecordingToPreview(); }} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              <View style={{ width: 19, height: 19, borderRadius: 5, backgroundColor: '#FFFFFF' }} />
-            </Pressable>
-          </LinearGradient>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingTop: 10 }}>
-            <Pressable accessibilityLabel="Cancel voice note" onPress={() => { void hapticButtonPress(); void cancelRecording(); }} style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: dm.surfaceStrong, borderWidth: 1, borderColor: dm.line, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              <Trash2 size={23} color="#FF453A" strokeWidth={2} />
-            </Pressable>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Pressable accessibilityLabel={recordPaused ? 'Resume recording' : 'Pause recording'} onPress={() => { void hapticButtonPress(); toggleRecordingPause(); }} style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: dm.surfaceStrong, borderWidth: 1, borderColor: dm.line, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                {recordPaused ? <Play size={24} color={dm.text} fill={dm.text} /> : <Pause size={24} color={dm.text} fill={dm.text} />}
-              </Pressable>
-              <Pressable accessibilityLabel="Send voice note" disabled={busy} onPress={() => { void hapticButtonPress(); void stopRecordingToPreview(true); }} style={{ minWidth: 104, height: 52, borderRadius: 999, backgroundColor: '#7C3AED', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, paddingHorizontal: 18, opacity: busy ? 0.55 : 1 }}>
-                <Send size={21} color="#FFFFFF" fill="#FFFFFF" />
-                <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '800' }}>Send</Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
+        <RecordingComposer
+          recorder={recorder}
+          paused={recordPaused}
+          busy={busy}
+          composerBottom={composerBottom}
+          dm={dm}
+          dataRef={recordDataRef}
+          onStopPreview={() => { void hapticButtonPress(); void stopRecordingToPreview(); }}
+          onCancel={() => { void hapticButtonPress(); void cancelRecording(); }}
+          onTogglePause={() => { void hapticButtonPress(); toggleRecordingPause(); }}
+          onSend={() => { void hapticButtonPress(); void stopRecordingToPreview(true); }}
+          onAutoStop={() => { void stopRecordingToPreview(); }}
+        />
       ) : (
-        <View style={[styles.composer, styles.floatingGlass, { backgroundColor: floatingGlass.composer, borderColor: floatingGlass.border, marginBottom: composerBottom }]}>
-          <Pressable accessibilityLabel="Camera" onPress={() => setShowCamera(true)} style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: dm.accent, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <Camera size={23} color="#FFFFFF" fill="#FFFFFF" />
-          </Pressable>
-          <TextInput
-            accessibilityLabel="Type a message"
-            value={draft}
-            multiline
-            maxLength={2000}
-            placeholder="Message"
-            placeholderTextColor={dm.placeholder}
-            selectionColor={dm.accent}
-            style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: dm.inputText, ...CHAT_INPUT_STYLE, fontSize: 16, lineHeight: 22, minHeight: 40, maxHeight: 104, paddingTop: 8, paddingBottom: 8, paddingHorizontal: 4 }}
-            onChangeText={value => {
-              setDraft(value);
-              socketRef.current?.sendTyping(activeRoom.id, value.trim().length > 0);
-              if (typingTimer.current) clearTimeout(typingTimer.current);
-              typingTimer.current = setTimeout(() => socketRef.current?.sendTyping(activeRoom.id, false), 2500);
-            }}
-          />
-          {draft.trim() ? (
-            <Pressable accessibilityLabel="Send message" disabled={busy} onPress={() => { void hapticButtonPress(); void sendText(); }} style={{ minWidth: 52, height: 42, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              <Text style={{ color: dm.accent, fontSize: 16, fontWeight: '800' }}>Send</Text>
-            </Pressable>
-          ) : (
-            <>
-              <Pressable accessibilityLabel="Record voice note" disabled={busy} onPress={() => void startRecording()} style={[styles.iconButton, styles.composerIcon]}>
-                <Mic size={25} color={dm.icon} strokeWidth={2.1} />
-              </Pressable>
-              <Pressable accessibilityLabel="Gallery" onPress={() => void sendGalleryMedia()} style={[styles.iconButton, styles.composerIcon]}>
-                <ImageIcon size={25} color={dm.icon} strokeWidth={2.1} />
-              </Pressable>
-              <Pressable accessibilityLabel="Stickers and emoji" onPress={() => setShowEmoji(current => !current)} style={[styles.iconButton, styles.composerIcon]}>
-                <Smile size={25} color={dm.icon} strokeWidth={2.1} />
-              </Pressable>
-              <Pressable accessibilityLabel="More attachments" onPress={() => setShowAttach(true)} style={[styles.iconButton, styles.composerIcon]}>
-                <Plus size={26} color={dm.icon} strokeWidth={2.1} />
-              </Pressable>
-            </>
-          )}
-        </View>
+        <RoomComposer
+          ref={composerRef}
+          initialValue={draftRef.current}
+          busy={busy}
+          composerBottom={composerBottom}
+          dm={dm}
+          floatingGlass={floatingGlass}
+          onChangeText={value => {
+            draftRef.current = value;
+            const nextMentionQuery = mentionQueryForDraft(value);
+            if (nextMentionQuery !== mentionQueryRef.current) {
+              mentionQueryRef.current = nextMentionQuery;
+              setMentionQuery(nextMentionQuery);
+            }
+            const roomId = activeRoom.id;
+            if (typingTimer.current) clearTimeout(typingTimer.current);
+            if (!value.trim()) {
+              if (typingActiveRef.current) socketRef.current?.sendTyping(roomId, false);
+              typingActiveRef.current = false;
+              return;
+            }
+            const now = Date.now();
+            if (!typingActiveRef.current || now - lastTypingSentAtRef.current >= 2000) {
+              socketRef.current?.sendTyping(roomId, true);
+              typingActiveRef.current = true;
+              lastTypingSentAtRef.current = now;
+            }
+            typingTimer.current = setTimeout(() => {
+              socketRef.current?.sendTyping(roomId, false);
+              typingActiveRef.current = false;
+            }, 2500);
+          }}
+          onCamera={() => setShowCamera(true)}
+          onSend={() => { void hapticButtonPress(); void sendText(); }}
+          onRecord={() => void startRecording()}
+          onGallery={() => void sendGalleryMedia()}
+          onEmoji={() => setShowEmoji(current => !current)}
+          onAttach={() => setShowAttach(true)}
+        />
       )}
       {!!toastText && (
         <View style={{ position: 'absolute', alignSelf: 'center', bottom: 130, flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: dm.system, borderColor: 'transparent', borderWidth: 0, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9, maxWidth: '92%' }}>
@@ -3734,7 +3919,7 @@ export default function RoomChatScreen() {
       </SheetModal>
       <ChatCamera
         visible={showCamera}
-        initialCaption={draft.trim()}
+        initialCaption={draftRef.current.trim()}
         roomName={activeRoom?.name ?? 'room'}
         onClose={() => setShowCamera(false)}
         onPhoto={sendCameraPhoto}

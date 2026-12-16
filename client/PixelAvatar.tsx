@@ -6,6 +6,7 @@ import Animated, {
   Easing,
   interpolate,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withRepeat,
   withSequence,
@@ -166,7 +167,8 @@ function PhotoPixelAvatar({
   const scale = useSharedValue(1);
   const progress = useSharedValue(0);
   const motion = activityMotion(activity, realRow !== undefined);
-  const live = animated && breathing;
+  const reducedMotion = useReducedMotion();
+  const live = animated && breathing && !reducedMotion;
   const frameLive = live && size >= 44;
 
   useEffect(() => {

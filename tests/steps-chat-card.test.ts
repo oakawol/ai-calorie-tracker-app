@@ -49,7 +49,8 @@ describe('chat steps card', () => {
     expect(sheet).not.toContain('Photo or video from camera');
     expect(sheet).not.toContain('Video from gallery');
     expect(sheet).not.toContain('Record a video');
-    expect(roomChat).toContain('accessibilityLabel="Camera" onPress={() => setShowCamera(true)}');
+    expect(roomChat).toContain('accessibilityLabel="Camera" onPress={onCamera}');
+    expect(roomChat).toContain('onCamera={() => setShowCamera(true)}');
     expect(roomChat).toContain("mediaTypes: ['images', 'videos']");
     expect(roomChat).toContain('quality: 1');
     expect(sheet).toContain("flex: 1, minWidth: 0");

@@ -21,8 +21,10 @@ describe('AI Coach instant typing', () => {
   it('does not poll the recorder or rerender the screen while typing', () => {
     expect(screen).not.toContain('useAudioRecorderState');
     expect(screen).toContain('const CoachPlanHeader = memo(function CoachPlanHeader');
-    expect(screen).toContain('const messageRows = useMemo(() => {');
-    expect(screen).toContain('{messageRows}');
+    expect(screen).toContain('const messageItems = useMemo(() => {');
+    expect(screen).toContain('const renderMessage = useCallback');
+    expect(screen).toContain('data={signedIn ? messageItems : []}');
+    expect(screen).toContain('renderItem={renderMessage}');
   });
 
   it('keeps dictation paste send and clear working through the composer handle', () => {

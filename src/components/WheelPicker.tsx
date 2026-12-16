@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { hapticWheelTick } from '../utils/haptics';
 import { wheelValues } from '../../shared/wheel';
@@ -53,7 +53,10 @@ export function WheelPicker({ label, value, min, max, step = 1, unit, onChange, 
     scrollRef.current?.scrollTo({ y: next * ITEM_HEIGHT, animated: true });
   };
 
-  const display = (item: number) => formatValue ? formatValue(item) : `${item}`;
+  const display = useCallback((item: number) => formatValue ? formatValue(item) : `${item}`, [formatValue]);
+  const windowStart = Math.max(0, index - 14);
+  const windowEnd = Math.min(values.length, index + 15);
+  const visibleValues = useMemo(() => values.slice(windowStart, windowEnd), [values, windowEnd, windowStart]);
 
   return (
     <View style={{ flex: fill ? 1 : undefined, alignSelf: 'stretch', gap: 8, minWidth: 132 }}>
@@ -90,7 +93,9 @@ export function WheelPicker({ label, value, min, max, step = 1, unit, onChange, 
           onScroll={fromScroll}
           scrollEventThrottle={16}
         >
-          {values.map((item, itemIndex) => {
+          {windowStart > 0 && <View style={{ height: windowStart * ITEM_HEIGHT }} />}
+          {visibleValues.map((item, visibleIndex) => {
+            const itemIndex = windowStart + visibleIndex;
             const distance = Math.abs(itemIndex - index);
             return (
               <View key={`${item}-${itemIndex}`} style={{ height: ITEM_HEIGHT, alignItems: 'center', justifyContent: 'center', transform: [{ scale: distance === 0 ? 1.08 : distance === 1 ? 0.94 : 0.84 }] }}>
@@ -101,6 +106,7 @@ export function WheelPicker({ label, value, min, max, step = 1, unit, onChange, 
               </View>
             );
           })}
+          {windowEnd < values.length && <View style={{ height: (values.length - windowEnd) * ITEM_HEIGHT }} />}
         </ScrollView>
         <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 34, backgroundColor: `${colors.cardInner}B8` }} />
         <View pointerEvents="none" style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 34, backgroundColor: `${colors.cardInner}B8` }} />

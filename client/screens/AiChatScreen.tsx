@@ -1,6 +1,6 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
@@ -299,7 +299,8 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [actionCards, setActionCards] = useState<Record<string, ActionCardState>>({});
-  const scrollRef = useRef<ScrollView | null>(null);
+  const scrollRef = useRef<FlatList<{ message: ChatMessage; day: string; showDay: boolean }> | null>(null);
+  const coachAtBottomRef = useRef(true);
   const edgeScroll = useScrollEdgeHaptics();
   const drawerScroll = useScrollEdgeHaptics();
   const sendingRef = useRef(false);
@@ -821,8 +822,10 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
 
   const firstName = firstNameFrom(n.profile.displayName);
   const activeConversation = conversations.find(item => item.id === activeId) ?? null;
-  const visibleConversations = conversations.filter(item =>
-    item.title.toLowerCase().includes(drawerSearch.trim().toLowerCase()));
+  const visibleConversations = useMemo(() => {
+    const query = drawerSearch.trim().toLowerCase();
+    return query ? conversations.filter(item => item.title.toLowerCase().includes(query)) : conversations;
+  }, [conversations, drawerSearch]);
   function renderActionCard(messageId: string) {
     const card = actionCards[messageId];
     if (!card) return null;
@@ -890,56 +893,65 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
     );
   }
 
-  // Memoized message rows. Markdown parsing and avatars rebuild only when
-  // the messages or action cards actually change.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const messageRows = useMemo(() => {
+  const messageItems = useMemo(() => {
     let lastDay = '';
     return messages.map(message => {
-              const day = dayLabel(message.createdAt);
-              const showDay = day !== lastDay;
-              lastDay = day;
-              return (
-                <View key={message.id} style={{ gap: 8 }}>
-                  {showDay && (
-                    <View style={{ alignSelf: 'center', backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 5 }}>
-                      <Text style={{ color: C.muted, fontSize: 11, fontWeight: '700' }}>{day}</Text>
-                    </View>
-                  )}
-                  {message.role === 'user' ? (
-                    <View style={{ alignSelf: 'flex-end', maxWidth: compactChat ? '94%' : '90%', minWidth: 0, flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
-                      <View style={{ flexShrink: 1, minWidth: 0 }}>
-                        <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 21, borderBottomRightRadius: 7, paddingHorizontal: 16, paddingVertical: 12 }}>
-                          <Text style={{ color: '#FFFFFF', fontSize: 14, lineHeight: 20, fontWeight: '700' }}>{message.content}</Text>
-                        </LinearGradient>
-                        <Text style={{ color: C.muted, fontSize: 10, textAlign: 'right', marginTop: 3 }}>{timeLabel(message.createdAt)}</Text>
-                      </View>
-                      <ProfileAvatar name={n.profile.displayName} userId={n.user?.id} photoUpdatedAt={n.profile.profilePhotoUpdatedAt} localPhotoUri={n.profile.profilePhotoDataUri} size={34} />
-                    </View>
-                  ) : (
-                    <View style={{ flexDirection: 'row', gap: 9, alignItems: 'flex-end', maxWidth: '98%', minWidth: 0 }}>
-                      <View style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 14, padding: 3 }}>
-                        <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={38} pose="idle" />
-                      </View>
-                      <View style={{ flex: 1, minWidth: 0 }}>
-                        <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 21, borderBottomLeftRadius: 7, paddingHorizontal: 16, paddingVertical: 12 }}>
-                          <Text style={{ color: '#22C55E', fontSize: 10, lineHeight: 14, fontWeight: '900', marginBottom: 4 }}>● Based on today's log</Text>
-                          <Text style={{ color: C.text, fontSize: 14, lineHeight: 21 }}>
-                            {parseChatMarkdown(message.content).map((segment, index) => (
-                              <Text key={`${message.id}-${index}`} style={segment.bold ? { fontWeight: '800' } : undefined}>{segment.text}</Text>
-                            ))}
-                          </Text>
-                        </View>
-                        {renderActionCard(message.id)}
-                        <Text style={{ color: C.muted, fontSize: 10, marginTop: 3 }}>{timeLabel(message.createdAt)}</Text>
-                      </View>
-                    </View>
-                  )}
-                </View>
-              );
-            });
-  }, [messages, actionCards, themeMode, compactChat, spriteId, owner, activeId, today, n.profile.displayName, n.user?.id, n.profile.profilePhotoUpdatedAt, n.profile.profilePhotoDataUri]);
+      const day = dayLabel(message.createdAt);
+      const showDay = day !== lastDay;
+      lastDay = day;
+      return { message, day, showDay };
+    });
+  }, [messages]);
 
+  const renderMessage = useCallback(({ item }: { item: { message: ChatMessage; day: string; showDay: boolean } }) => {
+    const { message, day, showDay } = item;
+    return (
+      <View style={{ gap: 8 }}>
+        {showDay && (
+          <View style={{ alignSelf: 'center', backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 5 }}>
+            <Text style={{ color: C.muted, fontSize: 11, fontWeight: '700' }}>{day}</Text>
+          </View>
+        )}
+        {message.role === 'user' ? (
+          <View style={{ alignSelf: 'flex-end', maxWidth: compactChat ? '94%' : '90%', minWidth: 0, flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
+            <View style={{ flexShrink: 1, minWidth: 0 }}>
+              <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 21, borderBottomRightRadius: 7, paddingHorizontal: 16, paddingVertical: 12 }}>
+                <Text style={{ color: '#FFFFFF', fontSize: 14, lineHeight: 20, fontWeight: '700' }}>{message.content}</Text>
+              </LinearGradient>
+              <Text style={{ color: C.muted, fontSize: 10, textAlign: 'right', marginTop: 3 }}>{timeLabel(message.createdAt)}</Text>
+            </View>
+            <ProfileAvatar name={n.profile.displayName} userId={n.user?.id} photoUpdatedAt={n.profile.profilePhotoUpdatedAt} localPhotoUri={n.profile.profilePhotoDataUri} size={34} />
+          </View>
+        ) : (
+          <View style={{ flexDirection: 'row', gap: 9, alignItems: 'flex-end', maxWidth: '98%', minWidth: 0 }}>
+            <View style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 14, padding: 3 }}>
+              <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={38} pose="idle" />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 21, borderBottomLeftRadius: 7, paddingHorizontal: 16, paddingVertical: 12 }}>
+                <Text style={{ color: '#22C55E', fontSize: 10, lineHeight: 14, fontWeight: '900', marginBottom: 4 }}>● Based on today's log</Text>
+                <Text style={{ color: C.text, fontSize: 14, lineHeight: 21 }}>
+                  {parseChatMarkdown(message.content).map((segment, index) => (
+                    <Text key={`${message.id}-${index}`} style={segment.bold ? { fontWeight: '800' } : undefined}>{segment.text}</Text>
+                  ))}
+                </Text>
+              </View>
+              {renderActionCard(message.id)}
+              <Text style={{ color: C.muted, fontSize: 10, marginTop: 3 }}>{timeLabel(message.createdAt)}</Text>
+            </View>
+          </View>
+        )}
+      </View>
+    );
+  // renderActionCard reads the current action card state.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actionCards, compactChat, n.profile.displayName, n.profile.profilePhotoDataUri, n.profile.profilePhotoUpdatedAt, n.user?.id, owner, spriteId, themeMode]);
+
+  const handleCoachScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    edgeScroll(event);
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    coachAtBottomRef.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 90;
+  }, [edgeScroll]);
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: C.bg }} behavior={chatKeyboardBehavior(Platform.OS)}>
@@ -995,17 +1007,23 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         )}
       </View>
 
-      <ScrollView
+      <FlatList
         ref={scrollRef}
+        data={signedIn ? messageItems : []}
+        keyExtractor={item => item.message.id}
+        renderItem={renderMessage}
         style={{ flex: 1, backgroundColor: C.bg }}
         contentContainerStyle={{ paddingHorizontal: compactChat ? 12 : 16, paddingTop: 14, paddingBottom: 20, gap: 12 }}
         keyboardShouldPersistTaps="handled"
-        onScroll={edgeScroll}
+        onScroll={handleCoachScroll}
         scrollEventThrottle={8}
         bounces
-        onContentSizeChange={() => { if (messages.length) scrollToEnd(); }}
-      >
-        {!signedIn ? (
+        initialNumToRender={12}
+        maxToRenderPerBatch={8}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS === 'android'}
+        onContentSizeChange={() => { if (messages.length && coachAtBottomRef.current) scrollToEnd(); }}
+        ListHeaderComponent={!signedIn ? (
           <Card>
             <View style={{ alignItems: 'center', gap: 12, paddingVertical: 8 }}>
               <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={76} pose="standing" />
@@ -1014,19 +1032,19 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
             </View>
           </Card>
         ) : (
-          <>
+          <View style={{ gap: 12 }}>
             <CoachPlanHeader themeMode={themeMode} coachSummary={coachSummary} compactChat={compactChat} busy={busy} onQuickAction={handleQuickAction} />
-
             {loading && (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 }}>
                 <ActivityIndicator color={C.coral} />
                 <Text style={s.sub}>Loading your coach history…</Text>
               </View>
             )}
-
-            {messageRows}
-
-            {busy && (
+          </View>
+        )}
+        ListFooterComponent={(
+          <View style={{ gap: 12 }}>
+            {signedIn && busy && (
               <View style={{ flexDirection: 'row', gap: 9, alignItems: 'center' }}>
                 <View style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 14, padding: 3 }}>
                   <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={38} pose="sitting" />
@@ -1037,17 +1055,15 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
                 </View>
               </View>
             )}
-          </>
+            {!!error && (
+              <Card>
+                <Text accessibilityRole="alert" style={s.error}>{error}</Text>
+                {!!failedSend && signedIn && <Button title="Send again" secondary disabled={busy} onPress={() => void send(failedSend.content, failedSend)} />}
+              </Card>
+            )}
+          </View>
         )}
-
-        {!!error && (
-          <Card>
-            <Text accessibilityRole="alert" style={s.error}>{error}</Text>
-            {!!failedSend && signedIn && <Button title="Send again" secondary disabled={busy} onPress={() => void send(failedSend.content, failedSend)} />}
-          </Card>
-        )}
-      </ScrollView>
-
+      />
       {signedIn && (
         <View style={{ paddingHorizontal: compactChat ? 8 : 12, paddingTop: 8, paddingBottom: keyboardOpen ? chatComposerBottomPadding(true) : Math.max(14, insets.bottom + 8), backgroundColor: C.bg }}>
           {!!voiceNote && <Text style={{ color: C.muted, fontSize: 11, textAlign: 'center', marginBottom: 6 }}>{voiceNote}</Text>}
@@ -1116,10 +1132,29 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
               <TextInput accessibilityLabel="Search coach history" value={drawerSearch} onChangeText={setDrawerSearch} placeholder="Search history"
                 placeholderTextColor={C.muted} style={{ flex: 1, color: C.text, fontSize: 14 }} />
             </View>
-            <ScrollView onScroll={drawerScroll} scrollEventThrottle={8} bounces contentContainerStyle={{ gap: 8, paddingBottom: 30 }}>
-              {visibleConversations.length === 0 && <Text style={s.sub}>No coach chats yet. Tap New coach chat to start.</Text>}
-              {visibleConversations.map(conversation => (
-                <Pressable key={conversation.id} accessibilityLabel={`Open chat ${conversation.title}`}
+            <FlatList
+              data={visibleConversations}
+              keyExtractor={conversation => conversation.id}
+              onScroll={drawerScroll}
+              scrollEventThrottle={8}
+              bounces
+              initialNumToRender={12}
+              maxToRenderPerBatch={8}
+              windowSize={7}
+              removeClippedSubviews={Platform.OS === 'android'}
+              contentContainerStyle={{ gap: 8, paddingBottom: 30 }}
+              ListEmptyComponent={<Text style={s.sub}>No coach chats yet. Tap New coach chat to start.</Text>}
+              ListFooterComponent={(
+                <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 20, padding: 16, gap: 6, marginTop: 8 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                    <Sparkles size={15} color="#F59E0B" />
+                    <Text style={{ color: C.text, fontSize: 14, fontWeight: '900' }}>Your old AI Chat history</Text>
+                  </View>
+                  <Text style={{ color: C.muted, fontSize: 12, lineHeight: 18 }}>All previous chats stay here after the name changes to AI Coach.</Text>
+                </View>
+              )}
+              renderItem={({ item: conversation }) => (
+                <Pressable accessibilityLabel={`Open chat ${conversation.title}`}
                   onPress={() => void openConversation(conversation.id)}
                   style={{ backgroundColor: conversation.id === activeId ? C.cardInner : 'transparent', borderColor: conversation.id === activeId ? '#EC4899' : 'transparent', borderWidth: conversation.id === activeId ? 1.5 : 1, borderRadius: 18, padding: 13 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -1131,15 +1166,8 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
                   </View>
                   {!!conversation.lastMessage && <Text numberOfLines={1} style={{ color: C.muted, fontSize: 12, marginTop: 3 }}>{conversation.lastMessage}</Text>}
                 </Pressable>
-              ))}
-              <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 20, padding: 16, gap: 6, marginTop: 8 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                  <Sparkles size={15} color="#F59E0B" />
-                  <Text style={{ color: C.text, fontSize: 14, fontWeight: '900' }}>Your old AI Chat history</Text>
-                </View>
-                <Text style={{ color: C.muted, fontSize: 12, lineHeight: 18 }}>All previous chats stay here after the name changes to AI Coach.</Text>
-              </View>
-            </ScrollView>
+              )}
+            />
           </Animated.View>
           <Pressable accessibilityLabel="Close coach history" onPress={() => setDrawer(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }} />
         </View>

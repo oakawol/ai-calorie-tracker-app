@@ -31,6 +31,7 @@ export interface ChatMediaCacheStats {
 
 let activeAccountId: string | null = null;
 const memory = new Map<string, string>();
+const misses = new Set<string>();
 const pending = new Map<string, Promise<string>>();
 const accountGenerations = new Map<string, number>();
 const roomGenerations = new Map<string, number>();
@@ -116,11 +117,20 @@ function pruneDirectory(
       }
     }
   }
+  const remainingIdentities = new Set(
+    listFiles(directory)
+      .map(file => parseChatMediaCacheFileName(file.name)?.identity)
+      .filter((identity): identity is string => Boolean(identity)),
+  );
   for (const key of [...memory.keys()]) {
     if (!key.startsWith(`${accountId}|${roomId}|${kind}|`)) continue;
     const messageId = key.split('|').pop() || '';
     const isThumb = key.includes('|thumb|');
-    if (!storedFile(accountId, roomId, kind, messageId, isThumb)) memory.delete(key);
+    if (isThumb !== thumb) continue;
+    if (!remainingIdentities.has(chatMediaCacheIdentity(messageId))) {
+      memory.delete(key);
+      misses.add(key);
+    }
   }
 }
 
@@ -155,8 +165,12 @@ export function cachedChatMediaUriSync(
   const key = memoryKey(accountId, roomId, kind, messageId, false);
   const remembered = memory.get(key);
   if (remembered) return remembered;
+  if (misses.has(key)) return null;
   const file = storedFile(accountId, roomId, kind, messageId);
-  if (!file) return null;
+  if (!file) {
+    misses.add(key);
+    return null;
+  }
   memory.set(key, file.uri);
   return file.uri;
 }
@@ -171,8 +185,12 @@ export function cachedChatMediaThumbUriSync(
   const key = memoryKey(accountId, roomId, kind, messageId, true);
   const remembered = memory.get(key);
   if (remembered) return remembered;
+  if (misses.has(key)) return null;
   const file = storedFile(accountId, roomId, kind, messageId, true);
-  if (!file) return null;
+  if (!file) {
+    misses.add(key);
+    return null;
+  }
   memory.set(key, file.uri);
   return file.uri;
 }
@@ -199,6 +217,7 @@ async function loadCachedFile(options: {
       ? touchFile(accountId, options.roomId, options.kind, options.messageId, existing)
       : existing;
     memory.set(key, ready.uri);
+    misses.delete(key);
     return ready.uri;
   }
   const running = pending.get(key);
@@ -223,6 +242,7 @@ async function loadCachedFile(options: {
       }
       const uri = `data:${mimeType || 'application/octet-stream'};base64,${btoa(binary)}`;
       memory.set(key, uri);
+      misses.delete(key);
       return uri;
     }
     ensureDirectory(directory);
@@ -235,10 +255,12 @@ async function loadCachedFile(options: {
     file.create();
     file.write(bytes);
     memory.set(key, file.uri);
+    misses.delete(key);
     pruneDirectory(accountId, options.roomId, options.kind, thumb);
     const ready = storedFile(accountId, options.roomId, options.kind, options.messageId, thumb);
     if (!ready) throw new Error('This media could not be saved on this phone. Please try again.');
     memory.set(key, ready.uri);
+    misses.delete(key);
     return ready.uri;
   })();
   pending.set(key, job);
@@ -283,6 +305,8 @@ export function removeCachedChatMedia(
   if (!accountId) return;
   memory.delete(memoryKey(accountId, roomId, kind, messageId, false));
   memory.delete(memoryKey(accountId, roomId, kind, messageId, true));
+  misses.add(memoryKey(accountId, roomId, kind, messageId, false));
+  misses.add(memoryKey(accountId, roomId, kind, messageId, true));
   const identity = chatMediaCacheIdentity(messageId);
   for (const thumb of [false, true]) {
     for (const file of listFiles(mediaDirectory(accountId, roomId, kind, thumb))) {

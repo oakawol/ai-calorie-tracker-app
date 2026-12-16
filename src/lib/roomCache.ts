@@ -22,6 +22,13 @@ export interface CachedRoomMessages {
 const indexKey = (userId: string) => roomCacheKey(userId, 'index');
 const roomsKey = (userId: string) => roomCacheKey(userId, 'rooms');
 const roomKey = (userId: string, roomId: string) => roomCacheKey(userId, `room.${roomId}`);
+const knownIndexByUser = new Map<string, string[]>();
+const pendingRoomsSave = new Map<string, {
+  timer: ReturnType<typeof setTimeout>;
+  rooms: ChatRoom[];
+  me: string;
+  resolvers: (() => void)[];
+}>();
 
 async function readJson<T>(key: string): Promise<T | null> {
   try {
@@ -41,6 +48,19 @@ async function writeJson(key: string, value: unknown): Promise<void> {
   }
 }
 
+async function knownRoomIds(userId: string): Promise<string[]> {
+  const cached = knownIndexByUser.get(userId);
+  if (cached) return cached;
+  const known = (await readJson<string[]>(indexKey(userId))) ?? [];
+  knownIndexByUser.set(userId, known);
+  return known;
+}
+
+async function writeKnownRoomIds(userId: string, roomIds: string[]): Promise<void> {
+  knownIndexByUser.set(userId, roomIds);
+  await writeJson(indexKey(userId), roomIds);
+}
+
 export async function loadCachedRooms(userId: string): Promise<CachedRooms | null> {
   if (!userId) return null;
   const cached = await readJson<CachedRooms>(roomsKey(userId));
@@ -48,17 +68,37 @@ export async function loadCachedRooms(userId: string): Promise<CachedRooms | nul
   return cached;
 }
 
-export async function saveCachedRooms(userId: string, rooms: ChatRoom[], me: string): Promise<void> {
-  if (!userId) return;
+async function writeCachedRooms(userId: string, rooms: ChatRoom[], me: string): Promise<void> {
   await writeJson(roomsKey(userId), { rooms, me, savedAt: Date.now() } satisfies CachedRooms);
   // Prune message caches for rooms the account no longer belongs to.
   const keep = new Set(rooms.map(room => room.id));
-  const known = (await readJson<string[]>(indexKey(userId))) ?? [];
+  const known = await knownRoomIds(userId);
   const stale = known.filter(roomId => !keep.has(roomId));
   if (stale.length) {
     await AsyncStorage.multiRemove(stale.map(roomId => roomKey(userId, roomId))).catch(() => undefined);
-    await writeJson(indexKey(userId), known.filter(roomId => keep.has(roomId)));
+    await writeKnownRoomIds(userId, known.filter(roomId => keep.has(roomId)));
   }
+}
+
+export function saveCachedRooms(userId: string, rooms: ChatRoom[], me: string): Promise<void> {
+  if (!userId) return Promise.resolve();
+  const pending = pendingRoomsSave.get(userId);
+  if (pending) {
+    clearTimeout(pending.timer);
+    pending.rooms = rooms;
+    pending.me = me;
+  }
+  const entry = pending ?? { timer: null as unknown as ReturnType<typeof setTimeout>, rooms, me, resolvers: [] };
+  if (!pending) pendingRoomsSave.set(userId, entry);
+  return new Promise(resolve => {
+    entry.resolvers.push(resolve);
+    entry.timer = setTimeout(() => {
+      pendingRoomsSave.delete(userId);
+      void writeCachedRooms(userId, entry.rooms, entry.me).finally(() => {
+        entry.resolvers.forEach(done => done());
+      });
+    }, 800);
+  });
 }
 
 export async function loadCachedRoomMessages(userId: string, roomId: string): Promise<CachedRoomMessages | null> {
@@ -83,20 +123,27 @@ export async function saveCachedRoomMessages(
     pinnedMessageIds,
     savedAt: Date.now(),
   } satisfies CachedRoomMessages);
-  const known = (await readJson<string[]>(indexKey(userId))) ?? [];
-  if (!known.includes(roomId)) await writeJson(indexKey(userId), [...known, roomId]);
+  const known = await knownRoomIds(userId);
+  if (!known.includes(roomId)) await writeKnownRoomIds(userId, [...known, roomId]);
 }
 
 export async function removeCachedRoom(userId: string, roomId: string): Promise<void> {
   if (!userId || !roomId) return;
   await AsyncStorage.removeItem(roomKey(userId, roomId)).catch(() => undefined);
-  const known = (await readJson<string[]>(indexKey(userId))) ?? [];
-  await writeJson(indexKey(userId), known.filter(id => id !== roomId));
+  const known = await knownRoomIds(userId);
+  await writeKnownRoomIds(userId, known.filter(id => id !== roomId));
 }
 
 export async function clearRoomCache(userId: string): Promise<void> {
   if (!userId) return;
-  const known = (await readJson<string[]>(indexKey(userId))) ?? [];
+  const pending = pendingRoomsSave.get(userId);
+  if (pending) {
+    clearTimeout(pending.timer);
+    pendingRoomsSave.delete(userId);
+    pending.resolvers.forEach(done => done());
+  }
+  const known = await knownRoomIds(userId);
+  knownIndexByUser.delete(userId);
   await AsyncStorage.multiRemove([
     roomsKey(userId),
     indexKey(userId),

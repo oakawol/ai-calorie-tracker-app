@@ -1,34 +1,20 @@
-const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-
 export function bytesToBase64(bytes: Uint8Array): string {
-  let out = '';
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i] ?? 0;
-    const b = bytes[i + 1] ?? 0;
-    const c = bytes[i + 2] ?? 0;
-    out += BASE64[a >> 2];
-    out += BASE64[((a & 3) << 4) | (b >> 4)];
-    out += i + 1 < bytes.length ? BASE64[((b & 15) << 2) | (c >> 6)] : '=';
-    out += i + 2 < bytes.length ? BASE64[c & 63] : '=';
+  let binary = '';
+  for (let index = 0; index < bytes.length; index += 8192) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
   }
-  return out;
+  return btoa(binary);
 }
 
 export function base64ToBytes(value: string): Uint8Array {
   const clean = value.replace(/[^A-Za-z0-9+/=]/g, '');
-  const out: number[] = [];
-  for (let i = 0; i < clean.length; i += 4) {
-    const a = BASE64.indexOf(clean[i] ?? 'A');
-    const b = BASE64.indexOf(clean[i + 1] ?? 'A');
-    const cRaw = clean[i + 2] ?? '=';
-    const dRaw = clean[i + 3] ?? '=';
-    const c = cRaw === '=' ? 0 : BASE64.indexOf(cRaw);
-    const d = dRaw === '=' ? 0 : BASE64.indexOf(dRaw);
-    out.push(((a << 2) | (b >> 4)) & 255);
-    if (cRaw !== '=') out.push((((b & 15) << 4) | (c >> 2)) & 255);
-    if (dRaw !== '=') out.push((((c & 3) << 6) | d) & 255);
+  if (!clean) return new Uint8Array();
+  const binary = atob(clean);
+  const out = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    out[index] = binary.charCodeAt(index);
   }
-  return new Uint8Array(out);
+  return out;
 }
 
 export type CoachVoiceState = 'connecting' | 'listening' | 'thinking' | 'speaking' | 'reconnecting' | 'error' | 'permission';

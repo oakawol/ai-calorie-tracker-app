@@ -5,14 +5,20 @@ import type { IndianFood } from '../../shared/types';
 export { searchIndianFoods } from '../utils/foodSearch';
 
 const catalogueKey = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim();
-function enrichMissingMicronutrients(food: IndianFood, candidates: readonly IndianFood[]): IndianFood {
+function enrichMissingMicronutrients(
+  food: IndianFood,
+  candidatesByName: ReadonlyMap<string, IndianFood[]>,
+): IndianFood {
   if (food.micronutrients?.sugar_g !== undefined || food.serving_grams <= 0) return food;
   const names = new Set([food.name, ...food.local_names].map(catalogueKey));
   const density = food.calories / food.serving_grams;
-  const match = candidates
+  const candidates = new Map<string, IndianFood>();
+  for (const name of names) {
+    for (const candidate of candidatesByName.get(name) ?? []) candidates.set(candidate.id, candidate);
+  }
+  const match = [...candidates.values()]
     .filter(candidate => candidate.id !== food.id && candidate.serving_grams > 0 &&
-      candidate.micronutrients?.sugar_g !== undefined &&
-      [candidate.name, ...candidate.local_names].some(name => names.has(catalogueKey(name))))
+      candidate.micronutrients?.sugar_g !== undefined)
     .sort((a, b) => Math.abs(a.calories / a.serving_grams - density) - Math.abs(b.calories / b.serving_grams - density))[0];
   if (!match?.micronutrients) return food;
   const matchDensity = match.calories / match.serving_grams;
@@ -40,7 +46,15 @@ function mergeCatalogues(...groups: IndianFood[][]): IndianFood[] {
       byName.set(key, { ...current, local_names: aliases });
     }
   }
-  return [...byName.values()].map(food => enrichMissingMicronutrients(food, all));
+  const candidatesByName = new Map<string, IndianFood[]>();
+  for (const candidate of all) {
+    for (const name of new Set([candidate.name, ...candidate.local_names].map(catalogueKey))) {
+      const matches = candidatesByName.get(name);
+      if (matches) matches.push(candidate);
+      else candidatesByName.set(name, [candidate]);
+    }
+  }
+  return [...byName.values()].map(food => enrichMissingMicronutrients(food, candidatesByName));
 }
 
 const bundled = mergeCatalogues(

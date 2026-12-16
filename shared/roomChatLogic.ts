@@ -25,16 +25,24 @@ export function applyRoomReceipts<T extends { userId: string; createdAt: number;
   receipts: RoomReceipt[],
 ): T[] {
   if (!receipts.length) return messages;
-  return messages.map(message => {
-    if (message.queued) return { ...message, delivered: false, read: false };
+  let changed = false;
+  const next = messages.map(message => {
+    if (message.queued) {
+      if (!message.delivered && !message.read) return message;
+      changed = true;
+      return { ...message, delivered: false, read: false };
+    }
     const others = receipts.filter(receipt => receipt.userId !== message.userId
       && (receipt.joinedAt === undefined || receipt.joinedAt <= message.createdAt));
     if (!others.length) return message;
     const read = message.read || others.every(receipt => receipt.readAt >= message.createdAt);
     const delivered = message.delivered || read
       || others.every(receipt => Math.max(receipt.deliveredAt, receipt.readAt) >= message.createdAt);
+    if (delivered === message.delivered && read === message.read) return message;
+    changed = true;
     return { ...message, delivered, read };
   });
+  return changed ? next : messages;
 }
 
 export function mergeRoomMessageReceiptState<T extends { queued?: boolean; delivered: boolean; read: boolean }>(

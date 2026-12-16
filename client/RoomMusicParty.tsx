@@ -1351,10 +1351,10 @@ class RoomMusicErrorBoundary extends React.Component<
   }
 }
 
-export default function RoomMusicParty(props: RoomMusicPartyProps) {
+export default React.memo(function RoomMusicParty(props: RoomMusicPartyProps) {
   return (
     <RoomMusicErrorBoundary key={props.roomId} {...props}>
       <RoomMusicPartyInner {...props} />
     </RoomMusicErrorBoundary>
   );
-}
+});

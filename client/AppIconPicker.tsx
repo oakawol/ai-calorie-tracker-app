@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Image, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { FlatList, Image, Platform, Pressable, Text, View } from 'react-native';
 import { chooseManualAppIcon, getAppIconState, setFestivalAppIconAuto } from '../src/services/appIcon';
 import type { AppIconSlug } from '../src/data/appIcons';
 import { useAppTheme } from '../src/theme/ThemeContext';
@@ -74,15 +74,24 @@ export default function AppIconPicker() {
       <Pressable accessibilityRole="switch" accessibilityLabel="Auto festival app icon" accessibilityState={{ checked: auto }} onPress={() => void toggleAuto()} style={{ alignSelf: 'flex-start', borderWidth: 1, borderColor: auto ? colors.coral : colors.line, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 }}>
         <Text style={{ color: auto ? colors.coral : colors.muted, fontSize: 13, lineHeight: 18, fontWeight: '900' }}>{auto ? 'Auto festival icon ON' : 'Auto festival icon OFF'}</Text>
       </Pressable>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingVertical: 4 }}>
-        {ICONS.map(([slug, label]) => (
-          <Pressable key={slug} accessibilityRole="button" accessibilityLabel={`${label} app icon`} accessibilityState={{ selected: selected === slug }}
+      <FlatList
+        horizontal
+        data={ICONS}
+        keyExtractor={([slug]) => slug}
+        showsHorizontalScrollIndicator={false}
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS === 'android'}
+        contentContainerStyle={{ gap: 12, paddingVertical: 4 }}
+        renderItem={({ item: [slug, label] }) => (
+          <Pressable accessibilityRole="button" accessibilityLabel={`${label} app icon`} accessibilityState={{ selected: selected === slug }}
             onPress={() => void choose(slug, label)} style={{ width: 76, alignItems: 'center', gap: 6 }}>
-            <Image source={APP_ICON_SOURCES[slug]} style={{ width: 64, height: 64, borderRadius: 16, borderWidth: selected === slug ? 3 : 1, borderColor: selected === slug ? colors.coral : colors.line }} />
+            <Image source={APP_ICON_SOURCES[slug]} fadeDuration={0} style={{ width: 64, height: 64, borderRadius: 16, borderWidth: selected === slug ? 3 : 1, borderColor: selected === slug ? colors.coral : colors.line }} />
             <Text numberOfLines={1} style={{ color: selected === slug ? colors.coral : colors.muted, fontSize: 11, lineHeight: 15, fontWeight: '800' }}>{label}</Text>
           </Pressable>
-        ))}
-      </ScrollView>
+        )}
+      />
       {!!message && <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 17 }}>{message}</Text>}
     </View>
   );

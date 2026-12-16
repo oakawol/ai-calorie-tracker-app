@@ -28,7 +28,7 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'permission' | 'error';
 type VideoModule = typeof import('expo-video');
 type VideoSource = { uri: string; headers: Record<string, string> };
 
-function VideoPlayer({ source, module, durationFallbackSeconds, bottomInset }: {
+const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFallbackSeconds, bottomInset }: {
   source: VideoSource;
   module: VideoModule;
   durationFallbackSeconds: number;
@@ -285,7 +285,7 @@ function VideoPlayer({ source, module, durationFallbackSeconds, bottomInset }: {
       </View>
     </View>
   );
-}
+});
 
 export default function RoomVideoModal({ roomId, message, autoSave = false, onClose, onSaved }: {
   roomId: string;
@@ -316,7 +316,12 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
     setSaveError('');
     setProgress({ writtenBytes: 0, totalBytes: current.bytes, fraction: 0 });
     const task = startRoomVideoSave(roomId, current, next => {
-      if (messageRef.current?.id === current.id) setProgress(next);
+      if (messageRef.current?.id !== current.id) return;
+      setProgress(currentProgress => {
+        const percentChanged = Math.round(currentProgress.fraction * 100) !== Math.round(next.fraction * 100);
+        const sizeChanged = Math.abs(currentProgress.writtenBytes - next.writtenBytes) >= 262144;
+        return percentChanged || sizeChanged || next.fraction >= 1 ? next : currentProgress;
+      });
     });
     saveTaskRef.current = task;
     try {
@@ -357,12 +362,10 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
     setSaveState('idle');
     setSaveError('');
     setProgress({ writtenBytes: 0, totalBytes: message.bytes, fraction: 0 });
-    if (message.localUri) {
+    if (savedUri) {
       void import('expo-video')
         .then(mod => {
-          if (!alive) return;
-          setVideoModule(mod);
-          setSource({ uri: message.localUri!, headers: {} });
+          if (alive) setVideoModule(mod);
         })
         .catch(() => { if (alive) setLoadError('Video could not be opened.'); });
     } else {

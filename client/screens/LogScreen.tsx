@@ -428,13 +428,23 @@ export default function LogScreen() {
   };
 
   const entries = useMemo(() => n.logs.filter(l => l.date === n.selectedDate), [n.logs, n.selectedDate]);
-  const total = sumMacros(entries);
+  const total = useMemo(() => sumMacros(entries), [entries]);
   const micros = useMemo(() => microSummary(entries), [entries]);
-  const waterTotal = waterTotalMl(n.waterLogs, entries, n.selectedDate);
-  let waterGoal = n.goals.waterMl ?? 0;
-  if (!waterGoal) { try { waterGoal = waterGoalMl(n.profile); } catch { waterGoal = 2500; } }
-  let fiberGoal = n.goals.fiber ?? 0;
-  if (!fiberGoal) { try { fiberGoal = fiberGoalG(n.profile); } catch { fiberGoal = 30; } }
+  const waterTotal = useMemo(() => waterTotalMl(n.waterLogs, entries, n.selectedDate), [entries, n.selectedDate, n.waterLogs]);
+  const waterGoal = useMemo(() => {
+    if (n.goals.waterMl) return n.goals.waterMl;
+    try { return waterGoalMl(n.profile); } catch { return 2500; }
+  }, [n.goals.waterMl, n.profile]);
+  const fiberGoal = useMemo(() => {
+    if (n.goals.fiber) return n.goals.fiber;
+    try { return fiberGoalG(n.profile); } catch { return 30; }
+  }, [n.goals.fiber, n.profile]);
+  const entriesByMeal = useMemo(() => {
+    const grouped = new Map<MealType, typeof entries>();
+    for (const mealOption of MEALS) grouped.set(mealOption.id, []);
+    for (const entry of entries) grouped.get(entry.meal)?.push(entry);
+    return grouped;
+  }, [entries]);
   const yesterday = shiftDate(n.selectedDate, -1);
   const yesterdayEntries = useMemo(() => n.logs.filter(l => l.date === yesterday), [n.logs, yesterday]);
 
@@ -1113,14 +1123,14 @@ export default function LogScreen() {
     let hours: number | null = null;
     let note = 'Log a meal to start the fasting clock from logged times.';
     if (n.selectedDate === today) {
-      const last = [...n.logs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+      const last = n.logs.reduce<typeof n.logs[number] | undefined>((latest, log) => !latest || log.createdAt > latest.createdAt ? log : latest, undefined);
       if (last) {
         hours = Math.max(0, (Date.now() - Date.parse(last.createdAt)) / 3600000);
         note = 'Since last logged meal: ' + last.name + '. Based on logged times.';
       }
     } else {
-      const first = [...entries].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
-      const prev = n.logs.filter(l => l.date === yesterday).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+      const first = entries.reduce<typeof entries[number] | undefined>((earliest, log) => !earliest || log.createdAt < earliest.createdAt ? log : earliest, undefined);
+      const prev = yesterdayEntries.reduce<typeof yesterdayEntries[number] | undefined>((latest, log) => !latest || log.createdAt > latest.createdAt ? log : latest, undefined);
       if (first && prev) {
         hours = Math.max(0, (Date.parse(first.createdAt) - Date.parse(prev.createdAt)) / 3600000);
         note = 'Gap between yesterday last logged meal and this day first logged meal.';
@@ -1176,7 +1186,7 @@ export default function LogScreen() {
   </View>;
 
   const nutritionMealCards = MEALS.map(m => {
-    const foods = entries.filter(e => e.meal === m.id);
+    const foods = entriesByMeal.get(m.id) ?? [];
     return <Card key={m.id} style={tabletLandscape ? { padding: 16, gap: 10 } : undefined}>
       <View style={s.row}>
         <Text style={s.label}>{m.label} · {Math.round(sumMacros(foods).calories).toLocaleString()} kcal</Text>

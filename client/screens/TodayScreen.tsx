@@ -36,7 +36,7 @@ const MEALS: { id: MealType; label: string }[] = [
   { id: 'snack', label: 'Snacks' },
 ];
 
-function TargetRing({ label, value, fraction, done, color }: { label: string; value: string; fraction: number; done: boolean; color: string }) {
+const TargetRing = React.memo(function TargetRing({ label, value, fraction, done, color }: { label: string; value: string; fraction: number; done: boolean; color: string }) {
   const { width } = useWindowDimensions();
   const size = width < 350 ? 54 : width < 430 ? 60 : 64;
   const radius = size / 2 - 6;
@@ -60,9 +60,9 @@ function TargetRing({ label, value, fraction, done, color }: { label: string; va
     <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: C.text, fontSize: 11, lineHeight: 15, fontWeight: '800', textAlign: 'center', includeFontPadding: true }}>{label}</Text>
     <Text style={[s.sub, { fontSize: 10, lineHeight: 14, textAlign: 'center' }]}>{value}</Text>
   </View>;
-}
+});
 
-function StepsPremiumCard({ steps, goal, burnKcal, distanceKm, spriteId, onPress }: {
+const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, burnKcal, distanceKm, spriteId, onPress }: {
   steps: number | null; goal: number; burnKcal: number | null; distanceKm: number | null; spriteId: string; onPress: () => void;
 }) {
   const { width } = useWindowDimensions();
@@ -115,7 +115,7 @@ function StepsPremiumCard({ steps, goal, burnKcal, distanceKm, spriteId, onPress
       {steps === null && <Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}>Connect {HEALTH_PROVIDER_NAME}. Tap for details.</Text>}
     </View>
   </Pressable>;
-}
+});
 
 export default function TodayScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
@@ -147,35 +147,39 @@ export default function TodayScreen() {
   }, [owner, today, n.healthSyncMessage]));
 
   const entries = useMemo(() => n.logs.filter(l => l.date === today), [n.logs, today]);
-  const total = sumMacros(entries);
+  const total = useMemo(() => sumMacros(entries), [entries]);
   const goal = n.goals;
-  const waterTotal = waterTotalMl(n.waterLogs, entries, today);
-  let waterGoal = goal.waterMl ?? 0;
-  if (!waterGoal) { try { waterGoal = waterGoalMl(n.profile); } catch { waterGoal = 2500; } }
-  let fiberGoal = goal.fiber ?? 0;
-  if (!fiberGoal) { try { fiberGoal = fiberGoalG(n.profile); } catch { fiberGoal = 30; } }
+  const waterTotal = useMemo(() => waterTotalMl(n.waterLogs, entries, today), [entries, n.waterLogs, today]);
+  const waterGoal = useMemo(() => {
+    if (goal.waterMl) return goal.waterMl;
+    try { return waterGoalMl(n.profile); } catch { return 2500; }
+  }, [goal.waterMl, n.profile]);
+  const fiberGoal = useMemo(() => {
+    if (goal.fiber) return goal.fiber;
+    try { return fiberGoalG(n.profile); } catch { return 30; }
+  }, [goal.fiber, n.profile]);
   const micros = useMemo(() => microSummary(entries), [entries]);
   const stepsGoal = n.profile.dailyStepsGoal ?? 10000;
   const steps = health?.steps ?? null;
-  const sleepLog = n.sleepLogs.find(l => l.date === today);
+  const sleepLog = useMemo(() => n.sleepLogs.find(l => l.date === today), [n.sleepLogs, today]);
   const sleepHours = sleepLog?.hours ?? (health?.sleepMinutes != null ? Math.round(health.sleepMinutes / 6) / 10 : null);
-  const scores = balanceScores({
+  const scores = useMemo(() => balanceScores({
     entries, goals: goal, waterMl: waterTotal, waterTargetMl: waterGoal, fiberG: micros.fiberG,
     steps, stepsGoal,
     sleepMinutes: sleepHours === null ? null : Math.round(sleepHours * 60),
-  });
+  }), [entries, goal, micros.fiberG, sleepHours, steps, stepsGoal, waterGoal, waterTotal]);
   const burn = useMemo(() => {
     try {
       return calculateMinBurnToday(n.profile, { steps: steps ?? 0, eaten: { calories: total.calories, protein: total.protein, carbs: total.carbs, fat: total.fat } });
     } catch { return null; }
   }, [n.profile, steps, total.calories, total.protein, total.carbs, total.fat]);
 
-  const targets = [
+  const targets = useMemo(() => [
     { label: 'Calories', value: Math.round(total.calories).toLocaleString() + ' / ' + goal.calories.toLocaleString(), fraction: goal.calories ? total.calories / goal.calories : 0, done: goal.calories > 0 && total.calories >= goal.calories * 0.9 && total.calories <= goal.calories * 1.1, color: C.blue },
     { label: 'Protein', value: Math.round(total.protein) + ' / ' + goal.protein + ' g', fraction: goal.protein ? total.protein / goal.protein : 0, done: total.protein >= goal.protein, color: C.peach },
     { label: 'Steps', value: steps === null ? 'goal ' + stepsGoal.toLocaleString() : steps.toLocaleString() + ' / ' + stepsGoal.toLocaleString(), fraction: steps === null ? 0 : steps / Math.max(1, stepsGoal), done: steps !== null && steps >= stepsGoal, color: C.red },
     { label: 'Water', value: (waterTotal / 1000).toFixed(1) + ' / ' + (waterGoal / 1000).toFixed(1) + ' L', fraction: waterGoal ? waterTotal / waterGoal : 0, done: waterTotal >= waterGoal, color: C.blue },
-  ];
+  ], [goal.calories, goal.protein, steps, stepsGoal, total.calories, total.protein, waterGoal, waterTotal]);
   const doneCount = targets.filter(t => t.done).length;
   const left = Math.round(goal.calories - total.calories);
   const zoneMax = Math.max(goal.calories * 1.25, total.calories * 1.05, 1);
@@ -189,6 +193,7 @@ export default function TodayScreen() {
     try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Please try again.'); } finally { setBusy(false); }
   };
   const go = (path: '/log' | '/profile') => { void hapticTabSelect(); router.push(path as never); };
+  const openSteps = useCallback(() => setStepsOpen(true), []);
 
   return <>
     <Page>
@@ -198,7 +203,7 @@ export default function TodayScreen() {
       </View>
       <FestivalHomeDecoration />
       <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={health?.activeCalories ?? burn?.steps ?? null}
-        distanceKm={steps === null ? null : stepsDistanceKm(steps, n.profile.height)} spriteId={avatarId} onPress={() => setStepsOpen(true)} />
+        distanceKm={steps === null ? null : stepsDistanceKm(steps, n.profile.height)} spriteId={avatarId} onPress={openSteps} />
       <Card style={{ alignItems: 'center', gap: 10, paddingTop: 20 }}>
         <Text style={[s.eyebrow, { alignSelf: 'flex-start', color: C.blue, lineHeight: 18 }]}>TODAY CALORIES</Text>
         <CalorieRing consumed={total.calories} goal={goal.calories} dateKey={today} />

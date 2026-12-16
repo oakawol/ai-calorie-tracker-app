@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useMemo, useRef } from 'react';
 import { Animated, PanResponder, StyleSheet, View } from 'react-native';
 import { Reply, Smile } from 'lucide-react-native';
 import { hapticStrongSnap } from '../src/utils/haptics';
@@ -42,19 +42,23 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, iconC
     },
   })).current;
 
-  if (disabled) return <>{children}</>;
+  const swipeMotion = useMemo(() => ({
+    replyOpacity: translateX.interpolate({ inputRange: [0, 8, MESSAGE_SWIPE_TRIGGER], outputRange: [0, 0.45, 1], extrapolate: 'clamp' }),
+    reactOpacity: translateX.interpolate({ inputRange: [-MESSAGE_SWIPE_TRIGGER, -8, 0], outputRange: [1, 0.45, 0], extrapolate: 'clamp' }),
+    replyScale: translateX.interpolate({ inputRange: [0, MESSAGE_SWIPE_TRIGGER, MESSAGE_SWIPE_MAX], outputRange: [0.72, 1, 1.08], extrapolate: 'clamp' }),
+    reactScale: translateX.interpolate({ inputRange: [-MESSAGE_SWIPE_MAX, -MESSAGE_SWIPE_TRIGGER, 0], outputRange: [1.08, 1, 0.72], extrapolate: 'clamp' }),
+    replyShift: translateX.interpolate({ inputRange: [0, MESSAGE_SWIPE_MAX], outputRange: [-12, 0], extrapolate: 'clamp' }),
+    reactShift: translateX.interpolate({ inputRange: [-MESSAGE_SWIPE_MAX, 0], outputRange: [0, 12], extrapolate: 'clamp' }),
+  }), [translateX]);
 
-  const replyOpacity = translateX.interpolate({ inputRange: [0, 8, MESSAGE_SWIPE_TRIGGER], outputRange: [0, 0.45, 1], extrapolate: 'clamp' });
-  const reactOpacity = translateX.interpolate({ inputRange: [-MESSAGE_SWIPE_TRIGGER, -8, 0], outputRange: [1, 0.45, 0], extrapolate: 'clamp' });
-  const replyScale = translateX.interpolate({ inputRange: [0, MESSAGE_SWIPE_TRIGGER, MESSAGE_SWIPE_MAX], outputRange: [0.72, 1, 1.08], extrapolate: 'clamp' });
-  const reactScale = translateX.interpolate({ inputRange: [-MESSAGE_SWIPE_MAX, -MESSAGE_SWIPE_TRIGGER, 0], outputRange: [1.08, 1, 0.72], extrapolate: 'clamp' });
+  if (disabled) return <>{children}</>;
 
   return (
     <View style={styles.wrap}>
-      <Animated.View pointerEvents="none" style={[styles.icon, styles.leftIcon, { backgroundColor: iconBackground, opacity: replyOpacity, transform: [{ translateX: translateX.interpolate({ inputRange: [0, MESSAGE_SWIPE_MAX], outputRange: [-12, 0], extrapolate: 'clamp' }) }, { scale: replyScale }] }]}>
+      <Animated.View pointerEvents="none" style={[styles.icon, styles.leftIcon, { backgroundColor: iconBackground, opacity: swipeMotion.replyOpacity, transform: [{ translateX: swipeMotion.replyShift }, { scale: swipeMotion.replyScale }] }]}>
         <Reply size={21} color="#FF7A1A" strokeWidth={2.3} />
       </Animated.View>
-      <Animated.View pointerEvents="none" style={[styles.icon, styles.rightIcon, { backgroundColor: iconBackground, opacity: reactOpacity, transform: [{ translateX: translateX.interpolate({ inputRange: [-MESSAGE_SWIPE_MAX, 0], outputRange: [0, 12], extrapolate: 'clamp' }) }, { scale: reactScale }] }]}>
+      <Animated.View pointerEvents="none" style={[styles.icon, styles.rightIcon, { backgroundColor: iconBackground, opacity: swipeMotion.reactOpacity, transform: [{ translateX: swipeMotion.reactShift }, { scale: swipeMotion.reactScale }] }]}>
         <Smile size={21} color={iconColor} strokeWidth={2.3} />
       </Animated.View>
       <Animated.View {...pan.panHandlers} style={{ transform: [{ translateX }] }}>

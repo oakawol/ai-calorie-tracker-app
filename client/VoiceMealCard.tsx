@@ -9,7 +9,7 @@ import {useAiProcessing} from './AiProcessing';
 import {aiJobKey} from '../shared/aiProcessing';
 export default function VoiceMealCard({onPreview}: {onPreview: (food:Food)=>void}) {
  const aiProcessing=useAiProcessing();
- const recorder=useAudioRecorder(RecordingPresets.HIGH_QUALITY), state=useAudioRecorderState(recorder,150);
+ const recorder=useAudioRecorder(RecordingPresets.HIGH_QUALITY), state=useAudioRecorderState(recorder,250);
  const [text,setText]=useState(''), [busy,setBusy]=useState(false), [error,setError]=useState(''), [uri,setUri]=useState<string|null>(null);
  const focused=useRef(false), recording=useRef(false);
  const stop=useCallback(async()=>{try{if(recorder.isRecording)await recorder.stop();}finally{recording.current=false;await setAudioModeAsync({allowsRecording:false}).catch(()=>{});if(focused.current)setUri(recorder.uri);}},[recorder]);

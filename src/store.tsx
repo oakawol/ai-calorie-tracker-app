@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState } from 'react-native';
 
@@ -465,6 +465,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   // Runs on first ready load and every foreground return.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, foregroundTick, user?.id]);
+  const frequent = useMemo(() => frequentFoods(data.foodHistory), [data.foodHistory]);
+  const streak = useMemo(() => calculateStreak(data.logs, today), [data.logs, today]);
   const value: NutritionContext = { ...data, ready, user, selectedDate, authKind: authKindState,
     async addSleep(log) { await mutate(current => ({ ...current, sleepLogs: [...current.sleepLogs.filter(x => x.date !== log.date), { ...log, id: id() }] })); },
     async addRoutine(name, time) { await mutate(current => ({ ...current, routines: [...current.routines, { id: id(), name, time, doneDates: [] }] })); },
@@ -497,7 +499,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (result) void hapticRingTick();
     },
     async syncHealth() { await syncHealthInternal(true); },
-    recentFoods: data.foodHistory, frequentFoods: frequentFoods(data.foodHistory), streak: calculateStreak(data.logs, today),
+    recentFoods: data.foodHistory, frequentFoods: frequent, streak,
     setSelectedDate: date => { parseLocalDate(date); setSelectedDate(date); }, syncStatus, error, dismissError: () => setError(null), mealAddStatus, dismissMealAddStatus: () => setMealAddStatus(null),
     async addFood(food, meal, date = selectedDate, options) {
       parseLocalDate(date);

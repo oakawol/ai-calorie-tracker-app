@@ -1,5 +1,5 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image, Modal, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Line, Path, Text as SvgText } from 'react-native-svg';
@@ -42,23 +42,42 @@ export default function ProgressScreen() {
   const [photoBusy, setPhotoBusy] = useState(false);
 
   const rangeStart = shiftDate(today, -range + 1);
-  const data = n.weights.filter((item) => item.date >= rangeStart && item.date <= today).sort((a, b) => a.date.localeCompare(b.date));
-  const chart = buildWeightChart(data, n.profile.targetWeight);
-  const formatChartDate = (date: string) => new Date(date + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  const data = useMemo(
+    () => n.weights.filter((item) => item.date >= rangeStart && item.date <= today).sort((a, b) => a.date.localeCompare(b.date)),
+    [n.weights, rangeStart, today],
+  );
+  const chart = useMemo(() => buildWeightChart(data, n.profile.targetWeight), [data, n.profile.targetWeight]);
+  const formatChartDate = useCallback((date: string) => new Date(date + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }), []);
   const middleDate = data.length > 2 ? data[Math.floor((data.length - 1) / 2)]!.date : null;
-  const week = calculateWeeklySummary(n.logs, n.goals);
-  const latestWeight = [...n.weights].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
+  const week = useMemo(() => calculateWeeklySummary(n.logs, n.goals), [n.goals, n.logs]);
+  const latestWeight = useMemo(() => [...n.weights].sort((a, b) => a.date.localeCompare(b.date)).at(-1), [n.weights]);
   const current = latestWeight?.weight ?? n.profile.weight;
-  const weekLogs = n.logs.filter((log) => log.date >= shiftDate(today, -6) && log.date <= today);
-  const todayLogs = n.logs.filter((log) => log.date === today);
-  const todayMacros = sumMacros(todayLogs);
-  const avgProteinG = week.loggedDays ? weekLogs.reduce((acc, log) => acc + log.macros.protein, 0) / week.loggedDays : 0;
+  const weekLogs = useMemo(
+    () => n.logs.filter((log) => log.date >= shiftDate(today, -6) && log.date <= today),
+    [n.logs, today],
+  );
+  const todayLogs = useMemo(() => n.logs.filter((log) => log.date === today), [n.logs, today]);
+  const todayMacros = useMemo(() => sumMacros(todayLogs), [todayLogs]);
+  const avgProteinG = useMemo(
+    () => week.loggedDays ? weekLogs.reduce((acc, log) => acc + log.macros.protein, 0) / week.loggedDays : 0,
+    [week.loggedDays, weekLogs],
+  );
   const weightDeltaKg = chart.change ?? 0;
-  const todayWater = n.waterLogs.filter((log) => log.date === today).reduce((sum, log) => sum + log.amountMl, 0);
+  const todayWater = useMemo(
+    () => n.waterLogs.filter((log) => log.date === today).reduce((sum, log) => sum + log.amountMl, 0),
+    [n.waterLogs, today],
+  );
   const waterGoal = n.profile.waterGoalMl ?? n.goals.waterMl ?? 2500;
-  const latestBody = [...n.bodyLogs].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
-  const latestPhoto = [...n.progressPhotos].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
-  const topFood = Object.entries(weekLogs.reduce<Record<string, number>>((acc, log) => { acc[log.name] = (acc[log.name] ?? 0) + 1; return acc; }, {})).sort((a, b) => b[1] - a[1])[0]?.[0];
+  const latestBody = useMemo(() => [...n.bodyLogs].sort((a, b) => a.date.localeCompare(b.date)).at(-1), [n.bodyLogs]);
+  const latestPhoto = useMemo(() => [...n.progressPhotos].sort((a, b) => a.date.localeCompare(b.date)).at(-1), [n.progressPhotos]);
+  const recentPhotos = useMemo(
+    () => [...n.progressPhotos].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6),
+    [n.progressPhotos],
+  );
+  const topFood = useMemo(
+    () => Object.entries(weekLogs.reduce<Record<string, number>>((acc, log) => { acc[log.name] = (acc[log.name] ?? 0) + 1; return acc; }, {})).sort((a, b) => b[1] - a[1])[0]?.[0],
+    [weekLogs],
+  );
 
   const loadSteps = useCallback(async () => {
     try {
@@ -236,9 +255,9 @@ export default function ProgressScreen() {
           <ImagePlus color={C.coral} size={24} />
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-          {[...n.progressPhotos].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6).map((photo) => (
+          {recentPhotos.map((photo) => (
             photo.image
-              ? <Image key={photo.id} source={{ uri: photo.image }} accessibilityLabel={`Progress photo ${photo.date}`} style={{ width: photoTile, height: Math.round(photoTile * 1.26), borderRadius: 14 }} />
+              ? <Image key={photo.id} source={{ uri: photo.image }} fadeDuration={0} accessibilityLabel={`Progress photo ${photo.date}`} style={{ width: photoTile, height: Math.round(photoTile * 1.26), borderRadius: 14 }} />
               : <View key={photo.id} style={{ width: photoTile, height: Math.round(photoTile * 1.26), borderRadius: 14, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', padding: 8 }}>
                   <Camera color={C.muted} size={22} />
                   <Text style={[s.sub, { textAlign: 'center', fontSize: 11 }]}>{photo.date}</Text>

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
 import { Bell, CalendarRange, ChartNoAxesCombined, CircleUserRound, ImagePlus, PencilLine, Settings as SettingsIcon, ShieldCheck, Sparkles, Target, TriangleAlert } from 'lucide-react-native';
@@ -60,23 +60,23 @@ export default function ProfileScreen() {
     }
   }, [goalDirty, n.profile, savedGoalProfile]);
 
-  let finalTargets: ReturnType<typeof calculateDailyTargets> | null = null;
-  let minBurn: ReturnType<typeof calculateMinBurnToday> | null = null;
-  try {
-    finalTargets = calculateDailyTargets(p);
-    minBurn = calculateMinBurnToday(p, { steps: 0 });
-  } catch {
-    finalTargets = null;
-    minBurn = null;
-  }
-  let bmr: number | null = null;
-  let bmiValue: number | null = null;
-  try {
-    bmr = calculateBmr(n.profile);
-    bmiValue = bmi(n.profile);
-  } catch {
-    bmr = null;
-  }
+  const { finalTargets, minBurn } = useMemo(() => {
+    try {
+      return {
+        finalTargets: calculateDailyTargets(p),
+        minBurn: calculateMinBurnToday(p, { steps: 0 }),
+      };
+    } catch {
+      return { finalTargets: null, minBurn: null };
+    }
+  }, [p]);
+  const { bmr, bmiValue } = useMemo(() => {
+    try {
+      return { bmr: calculateBmr(n.profile), bmiValue: bmi(n.profile) };
+    } catch {
+      return { bmr: null, bmiValue: null };
+    }
+  }, [n.profile]);
 
   const act = async (fn: () => Promise<unknown>, success: string) => {
     setBusy(true);
@@ -91,8 +91,9 @@ export default function ProfileScreen() {
     }
   };
 
-  const latestWeight = [...n.weights].sort((a, b) => a.date.localeCompare(b.date)).at(-1)?.weight ?? n.profile.weight;
-  const startWeight = n.profile.startWeight ?? [...n.weights].sort((a, b) => a.date.localeCompare(b.date))[0]?.weight ?? n.profile.weight;
+  const sortedWeights = useMemo(() => [...n.weights].sort((a, b) => a.date.localeCompare(b.date)), [n.weights]);
+  const latestWeight = sortedWeights.at(-1)?.weight ?? n.profile.weight;
+  const startWeight = n.profile.startWeight ?? sortedWeights[0]?.weight ?? n.profile.weight;
   const goalWeight = n.profile.targetWeight;
   const journeyTotal = Math.abs(startWeight - goalWeight);
   const journeyDone = journeyTotal > 0 ? Math.min(1, Math.max(0, (startWeight - latestWeight) / (startWeight - goalWeight))) : 0;
@@ -102,8 +103,7 @@ export default function ProfileScreen() {
     ? shiftDate(localDate(), Math.ceil((remainingKg / weeklyRate) * 7))
     : null;
   const goalName = n.profile.goal === 'lose' ? 'Lose weight' : n.profile.goal === 'gain' ? 'Healthy gain' : 'Maintain journey';
-  const sortedWeights = [...n.weights].sort((a, b) => a.date.localeCompare(b.date));
-  const stableDays = (() => {
+  const stableDays = useMemo(() => {
     if (n.profile.goal !== 'maintain' || sortedWeights.length === 0) return 0;
     const low = goalWeight - 0.5;
     const high = goalWeight + 0.5;
@@ -116,7 +116,7 @@ export default function ProfileScreen() {
     if (!firstStableDate) return 0;
     const days = Math.round((new Date(`${localDate()}T12:00:00Z`).getTime() - new Date(`${firstStableDate}T12:00:00Z`).getTime()) / 86400000) + 1;
     return Math.max(1, days);
-  })();
+  }, [goalWeight, n.profile.goal, sortedWeights]);
   const scrollSectionIntoView = (id: string) => {
     const y = sectionOffsets.current[id];
     if (y === undefined) return;
@@ -140,13 +140,22 @@ export default function ProfileScreen() {
       if (y !== undefined) profileScrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
     });
   };
-  const firstMealDate = [...n.logs].sort((a, b) => a.date.localeCompare(b.date))[0]?.date;
-  const stats: [string, string, string][] = [
-    ['Longest streak', `${n.streak.longest} days`, `Current ${n.streak.current} days`],
-    ['Meals logged', String(n.logs.length), firstMealDate ? `First meal ${firstMealDate}` : 'No meals yet'],
-    ['Calories consumed', `${Math.round(n.logs.reduce((sum, log) => sum + log.macros.calories, 0)).toLocaleString()} kcal`, 'All time from your diary'],
-    ['Protein consumed', `${Math.round(n.logs.reduce((sum, log) => sum + log.macros.protein, 0)).toLocaleString()} g`, 'All time from your diary'],
-  ];
+  const stats = useMemo<[string, string, string][]>(() => {
+    let firstMealDate: string | undefined;
+    let calories = 0;
+    let protein = 0;
+    for (const log of n.logs) {
+      if (!firstMealDate || log.date < firstMealDate) firstMealDate = log.date;
+      calories += log.macros.calories;
+      protein += log.macros.protein;
+    }
+    return [
+      ['Longest streak', `${n.streak.longest} days`, `Current ${n.streak.current} days`],
+      ['Meals logged', String(n.logs.length), firstMealDate ? `First meal ${firstMealDate}` : 'No meals yet'],
+      ['Calories consumed', `${Math.round(calories).toLocaleString()} kcal`, 'All time from your diary'],
+      ['Protein consumed', `${Math.round(protein).toLocaleString()} g`, 'All time from your diary'],
+    ];
+  }, [n.logs, n.streak.current, n.streak.longest]);
   const weekStart = shiftDate(localDate(), -6);
   const hasProfilePhoto = Boolean(n.profile.profilePhotoDataUri || n.profile.profilePhotoUpdatedAt);
 

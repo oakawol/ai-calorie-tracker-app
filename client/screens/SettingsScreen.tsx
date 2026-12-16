@@ -23,7 +23,7 @@ import { C, s, Page, Card, Heading, Button, Field } from '../ui';
 const HOME_NUTRIENTS = ['Protein', 'Fiber', 'Carbs', 'Fat', 'Sugar', 'Sodium', 'Iron', 'Calcium', 'Vitamin C', 'Vitamin D', 'Potassium', 'Magnesium'];
 const LOCAL_KEY = 'oakawol.settings.local.v1';
 
-function ToggleRow({ label, detail, value, onChange }: { label: string; detail: string; value: boolean; onChange: (value: boolean) => void }) {
+const ToggleRow = React.memo(function ToggleRow({ label, detail, value, onChange }: { label: string; detail: string; value: boolean; onChange: (value: boolean) => void }) {
   return (
     <View style={s.row}>
       <View style={{ flex: 1, minWidth: 0 }}>
@@ -42,9 +42,9 @@ function ToggleRow({ label, detail, value, onChange }: { label: string; detail: 
       </View>
     </View>
   );
-}
+});
 
-function ChoiceRow({ label, options, value, onChange }: { label: string; options: string[]; value: string; onChange: (value: string) => void }) {
+const ChoiceRow = React.memo(function ChoiceRow({ label, options, value, onChange }: { label: string; options: string[]; value: string; onChange: (value: string) => void }) {
   return (
     <View style={{ gap: 8 }}>
       <Text style={s.sub}>{label}</Text>
@@ -57,9 +57,9 @@ function ChoiceRow({ label, options, value, onChange }: { label: string; options
       </View>
     </View>
   );
-}
+});
 
-function SegmentSlider({ label, value, min, max, step, format, onChange }: {
+const SegmentSlider = React.memo(function SegmentSlider({ label, value, min, max, step, format, onChange }: {
   label: string; value: number; min: number; max: number; step: number; format: (value: number) => string; onChange: (value: number) => void;
 }) {
   const steps = Math.round((max - min) / step);
@@ -85,7 +85,7 @@ function SegmentSlider({ label, value, min, max, step, format, onChange }: {
       </View>
     </View>
   );
-}
+});
 
 export default function SettingsScreen() {
   const n = useNutrition();
@@ -123,9 +123,13 @@ export default function SettingsScreen() {
     'Personal Info', 'App Settings', 'Chat Media', 'App Updates', 'Body Fat Precision', 'Gemini API Key', 'Reset Password',
     'Manage Subscription', 'Help and Support', 'Refer a Friend', 'Sources', 'About', 'Log Out',
   ], []);
-  const visibleSections = sections.filter((section) => section.toLowerCase().includes(search.trim().toLowerCase())
-    || (section === 'App Settings' && 'system features nutrition notifications integrations language glass fasting'.includes(search.trim().toLowerCase()))
-    || (section === 'Chat Media' && 'chat media cache storage photos videos phone offline clear'.includes(search.trim().toLowerCase())));
+  const visibleSections = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) return sections;
+    return sections.filter((section) => section.toLowerCase().includes(query)
+      || (section === 'App Settings' && 'system features nutrition notifications integrations language glass fasting'.includes(query))
+      || (section === 'Chat Media' && 'chat media cache storage photos videos phone offline clear'.includes(query)));
+  }, [search, sections]);
 
   useEffect(() => {
     if (openSection === 'Chat Media') setChatMediaStats(chatMediaCacheStats(n.user?.id));
