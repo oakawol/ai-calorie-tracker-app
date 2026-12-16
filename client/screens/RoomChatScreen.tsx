@@ -6,7 +6,7 @@ import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
-import { Ban, Camera, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreHorizontal, Music, Copy, Pause, Play, Square, Video, Plus, Search, Send, Smile, Trash2, Users, X, Footprints } from 'lucide-react-native';
+import { Ban, Bell, BellOff, Camera, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreHorizontal, Music, Copy, Pause, Play, Square, Video, Plus, Search, Send, Smile, Trash2, Users, X, Footprints } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
@@ -1526,6 +1526,8 @@ export default function RoomChatScreen() {
   const [showEmoji, setShowEmoji] = useState(false);
   const [showAttach, setShowAttach] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
+  const [notificationRoomId, setNotificationRoomId] = useState<string | null>(null);
+  const [notificationBusy, setNotificationBusy] = useState(false);
   const [showJoin, setShowJoin] = useState(false);
   const [showMembers, setShowMembers] = useState(false);
   const [chatFontSize, setChatFontSize] = useState(16);
@@ -2207,6 +2209,25 @@ export default function RoomChatScreen() {
     setToastAction(action ?? null);
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => { setToastText(''); setToastAction(null); }, action ? 6000 : 2200);
+  }
+
+  async function updateRoomNotifications(room: ChatRoom, muted: boolean, mentionNotifications: boolean) {
+    if (notificationBusy) return;
+    const previous = roomsRef.current;
+    setNotificationBusy(true);
+    setError('');
+    applyRooms(previous.map(item => item.id === room.id ? { ...item, muted, mentionNotifications } : item));
+    void hapticStrongSelection();
+    try {
+      const result = await muteChatRoom(room.id, muted, mentionNotifications);
+      applyRooms(roomsRef.current.map(item => item.id === room.id ? { ...item, ...result.room, unread: item.unread, mentionUnread: item.mentionUnread } : item));
+      showToast(muted ? `Notifications off for ${roomDisplayTitle(room, me)}` : `Notifications on for ${roomDisplayTitle(room, me)}`);
+    } catch (e) {
+      applyRooms(previous);
+      setError(e instanceof Error ? e.message : 'Notifications could not be changed.');
+    } finally {
+      setNotificationBusy(false);
+    }
   }
 
   const persistQueue = useCallback((entries: QueuedRoomEntry[]) => {
@@ -3513,13 +3534,8 @@ export default function RoomChatScreen() {
           renderItem={({ item: room }) => {
             const other = room.members.find(member => member.userId !== me);
             return (
-              <Pressable accessibilityLabel={`Open room ${roomDisplayTitle(room, me)}. Long press for room options`} onPress={() => void openRoom(room)}
-                onLongPress={() => Alert.alert(roomDisplayTitle(room, me), 'Room options', [
-                  { text: room.pinned ? 'Unpin room' : 'Pin room', onPress: () => void act(async () => { await pinChatRoom(room.id, !room.pinned); await refreshRooms(); }) },
-                  { text: room.muted ? 'Unmute notifications' : 'Mute notifications', onPress: () => void act(async () => { await muteChatRoom(room.id, !room.muted); await refreshRooms(); }) },
-                  { text: 'Leave room', style: 'destructive', onPress: () => void act(async () => { await leaveRoom(room.id); clearChatMediaRoomCache(room.id, accountRef.current); if (accountRef.current) await removeCachedRoom(accountRef.current, room.id); await refreshRooms(); }) },
-                  { text: 'Cancel', style: 'cancel' },
-                ])}
+              <Pressable accessibilityLabel={`Open room ${roomDisplayTitle(room, me)}. Long press for chat notifications`} onPress={() => void openRoom(room)}
+                onLongPress={() => { void hapticStrongSelection(); setNotificationRoomId(room.id); }}
                 style={[styles.roomRow, { backgroundColor: colors.card, borderColor: room.unread > 0 ? dm.accent : 'transparent', borderWidth: room.unread > 0 ? 1.5 : 0 }]}>
                 <View style={[styles.roomAvatar, { backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
                   <RoomIconView room={room} accountId={me} fallbackName={other ? memberDisplayName(other) : room.name} fallbackUserId={other?.userId} fallbackAvatarRef={other?.avatarId} size={44} />
@@ -3527,7 +3543,9 @@ export default function RoomChatScreen() {
                 </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <Text numberOfLines={1} style={{ flex: 1, color: colors.text, fontSize: 16, fontWeight: room.unread > 0 ? '900' : '700' }}>{roomDisplayTitle(room, me)}</Text>
+                    <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: colors.text, fontSize: 16, fontWeight: room.unread > 0 ? '900' : '700' }}>{roomDisplayTitle(room, me)}</Text>
+                    {!!room.muted && <BellOff accessibilityLabel="Notifications off" size={17} color="#FF5C5C" strokeWidth={2.5} />}
+                    <View style={{ flex: 1 }} />
                     <Text style={{ color: room.unread ? colors.green : colors.muted, fontSize: 12, fontWeight: room.unread ? '800' : '400' }}>
                       {room.lastMessage ? timeLabel(room.lastMessage.createdAt) : ''}
                     </Text>
@@ -3549,6 +3567,11 @@ export default function RoomChatScreen() {
                         );
                       })();
                     })()}
+                    <Pressable accessibilityRole="button" accessibilityLabel={`Chat notifications for ${roomDisplayTitle(room, me)}`} accessibilityState={{ selected: !room.muted }} hitSlop={8}
+                      onPress={event => { event.stopPropagation(); void hapticButtonPress(); setNotificationRoomId(room.id); }}
+                      style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: room.muted ? 'rgba(255,92,92,0.14)' : colors.cardInner, borderColor: colors.line, borderWidth: 1 }}>
+                      {room.muted ? <BellOff size={17} color="#FF5C5C" strokeWidth={2.5} /> : <Bell size={17} color="#7C5CFF" strokeWidth={2.5} />}
+                    </Pressable>
                     {(room.mentionUnread ?? 0) > 0 && (
                       <View style={[styles.unreadBadge, { backgroundColor: dm.accent }]}>
                         <Text style={{ color: '#fff', fontSize: 11, fontWeight: '900' }}>@</Text>
@@ -3565,6 +3588,72 @@ export default function RoomChatScreen() {
             );
           }}
         />
+        {!!toastText && (
+          <View pointerEvents="none" style={{ position: 'absolute', left: 42, right: 42, bottom: 104, zIndex: 20, borderRadius: 20, paddingHorizontal: 18, paddingVertical: 13, backgroundColor: 'rgba(20,22,32,0.94)', alignItems: 'center' }}>
+            <Text numberOfLines={2} style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 18, fontWeight: '900', textAlign: 'center' }}>{toastText}</Text>
+          </View>
+        )}
+        {(() => {
+          const room = rooms.find(item => item.id === notificationRoomId) ?? null;
+          const other = room?.members.find(member => member.userId !== me);
+          const mentionsOn = room?.mentionNotifications !== false;
+          const toggle = (on: boolean) => (
+            <View style={{ width: 58, height: 32, borderRadius: 16, padding: 4, backgroundColor: on ? '#23CD69' : '#969DAA', alignItems: on ? 'flex-end' : 'flex-start', justifyContent: 'center' }}>
+              <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: '#FFFFFF' }} />
+            </View>
+          );
+          return (
+            <SheetModal visible={!!room} onClose={() => setNotificationRoomId(null)}>
+              {!!room && (
+                <View style={[styles.sheet, { backgroundColor: colors.bg === '#000000' ? '#12141E' : '#FFFFFF', borderColor: colors.line, gap: 14 }]}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+                    <View style={[styles.roomAvatar, { width: 52, height: 52, borderRadius: 26, backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
+                      <RoomIconView room={room} accountId={me} fallbackName={other ? memberDisplayName(other) : room.name} fallbackUserId={other?.userId} fallbackAvatarRef={other?.avatarId} size={44} />
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text numberOfLines={1} style={{ color: colors.text, fontSize: 21, lineHeight: 26, fontWeight: '900' }}>{roomDisplayTitle(room, me)}</Text>
+                      <Text style={{ color: colors.muted, fontSize: 14, lineHeight: 19 }}>Chat notifications</Text>
+                    </View>
+                  </View>
+                  <Pressable accessibilityRole="switch" accessibilityLabel={`Notifications for ${roomDisplayTitle(room, me)}`} accessibilityState={{ checked: !room.muted, disabled: notificationBusy }} disabled={notificationBusy}
+                    onPress={() => void updateRoomNotifications(room, !room.muted, mentionsOn)}
+                    style={{ minHeight: 62, borderRadius: 22, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1, opacity: notificationBusy ? 0.65 : 1 }}>
+                    {room.muted ? <BellOff size={22} color="#FF5C5C" strokeWidth={2.5} /> : <Bell size={22} color="#7C5CFF" strokeWidth={2.5} />}
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={{ color: colors.text, fontSize: 17, lineHeight: 22, fontWeight: '900' }}>Notifications</Text>
+                      <Text style={{ color: room.muted ? '#FF5C5C' : '#23CD69', fontSize: 13, lineHeight: 18, fontWeight: '900' }}>{room.muted ? 'Off' : 'On'}</Text>
+                    </View>
+                    {toggle(!room.muted)}
+                  </Pressable>
+                  <Pressable accessibilityRole="switch" accessibilityLabel="Mentions still notify" accessibilityState={{ checked: mentionsOn, disabled: notificationBusy }} disabled={notificationBusy}
+                    onPress={() => void updateRoomNotifications(room, !!room.muted, !mentionsOn)}
+                    style={{ minHeight: 62, borderRadius: 22, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1, opacity: notificationBusy ? 0.65 : 1 }}>
+                    <Text style={{ color: '#7C5CFF', fontSize: 22, lineHeight: 26, fontWeight: '900', width: 22, textAlign: 'center' }}>@</Text>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={{ color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '900' }}>Mentions still notify</Text>
+                      <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 17 }}>Only when someone tags you</Text>
+                    </View>
+                    {toggle(mentionsOn)}
+                  </Pressable>
+                  <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 18, fontWeight: '800', textAlign: 'center' }}>Unread and double tick stay same</Text>
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <Pressable accessibilityLabel={room.pinned ? 'Unpin room' : 'Pin room'} onPress={() => void act(async () => { await pinChatRoom(room.id, !room.pinned); setNotificationRoomId(null); await refreshRooms(); })}
+                      style={{ flex: 1, minHeight: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1 }}>
+                      <Text style={{ color: colors.text, fontSize: 14, fontWeight: '900' }}>{room.pinned ? 'Unpin room' : 'Pin room'}</Text>
+                    </Pressable>
+                    <Pressable accessibilityLabel="Leave room" onPress={() => Alert.alert(roomDisplayTitle(room, me), 'Leave this room?', [
+                      { text: 'Cancel', style: 'cancel' },
+                      { text: 'Leave room', style: 'destructive', onPress: () => void act(async () => { await leaveRoom(room.id); clearChatMediaRoomCache(room.id, accountRef.current); if (accountRef.current) await removeCachedRoom(accountRef.current, room.id); setNotificationRoomId(null); await refreshRooms(); }) },
+                    ])}
+                      style={{ flex: 1, minHeight: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,92,92,0.12)', borderColor: 'rgba(255,92,92,0.35)', borderWidth: 1 }}>
+                      <Text style={{ color: '#FF5C5C', fontSize: 14, fontWeight: '900' }}>Leave room</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              )}
+            </SheetModal>
+          );
+        })()}
         <SheetModal visible={showCreate} onClose={() => {
           if (!newRoomName.trim()) { setShowCreate(false); return; }
           Alert.alert('Room name entered', 'Closing will discard the room name you entered. Close anyway?', [

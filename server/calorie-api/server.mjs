@@ -245,6 +245,7 @@ const roomMemberColumns = db.prepare('PRAGMA table_info(room_members)').all().ma
 if (roomMemberColumns.length && !roomMemberColumns.includes('nickname')) db.exec('ALTER TABLE room_members ADD COLUMN nickname TEXT');
 if (roomMemberColumns.length && !roomMemberColumns.includes('pinned')) db.exec('ALTER TABLE room_members ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
 if (roomMemberColumns.length && !roomMemberColumns.includes('muted')) db.exec('ALTER TABLE room_members ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');
+if (roomMemberColumns.length && !roomMemberColumns.includes('mention_notifications')) db.exec('ALTER TABLE room_members ADD COLUMN mention_notifications INTEGER NOT NULL DEFAULT 1');
 if (roomMemberColumns.length && !roomMemberColumns.includes('last_delivered_at')) {
   db.exec('ALTER TABLE room_members ADD COLUMN last_delivered_at INTEGER NOT NULL DEFAULT 0');
   db.exec('UPDATE room_members SET last_delivered_at = last_read_at WHERE last_read_at > 0');
@@ -2419,7 +2420,7 @@ function roomMember(roomId, userId) {
   return db.prepare('SELECT * FROM room_members WHERE room_id = ? AND user_id = ?').get(roomId, userId) || null;
 }
 function roomMembers(roomId) {
-  return db.prepare('SELECT user_id, display_name, nickname, avatar_id, joined_at, last_read_at, last_delivered_at, last_seen_at, pinned, muted FROM room_members WHERE room_id = ? ORDER BY joined_at ASC').all(roomId);
+  return db.prepare('SELECT user_id, display_name, nickname, avatar_id, joined_at, last_read_at, last_delivered_at, last_seen_at, pinned, muted, mention_notifications FROM room_members WHERE room_id = ? ORDER BY joined_at ASC').all(roomId);
 }
 function memberName(row) {
   return String(row?.nickname || '').trim() || row?.display_name || 'Friend';
@@ -2568,6 +2569,7 @@ function roomSummary(room, userId, onlineIds) {
     icon: serializeRoomIcon(room),
     pinned: me?.pinned === 1,
     muted: me?.muted === 1,
+    mentionNotifications: me?.mention_notifications !== 0,
     pinnedMessageIds: pinnedMessageIds(room.id, userId),
     pinnedMessages: pinnedMessageIds(room.id, userId).slice(-10).map(id => {
       const row = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(id, room.id);
@@ -4178,7 +4180,7 @@ async function sendRoomPush(room, message) {
   const mentioned = new Set(message.mentions || []);
   const members = roomMembers(room.id).filter(member => member.user_id !== senderId);
   if (!members.length) return;
-  const alertAllowed = member => member.muted !== 1 || mentioned.has(member.user_id);
+  const alertAllowed = member => member.muted !== 1 || (mentioned.has(member.user_id) && member.mention_notifications !== 0);
   const preview = message.kind === 'image' ? '📷 Photo sent' : message.kind === 'video' ? '🎬 Video sent' : message.kind === 'voice' ? '🎤 Voice note received' : message.kind === 'document' ? `📄 ${message.fileName || 'Document'} sent` : message.kind === 'steps' ? `👣 ${message.text}` : String(message.text || '').slice(0, 120);
   const companionPreview = message.kind === 'document' ? '📄 Document sent'
     : message.kind === 'steps' ? '👣 Steps shared'
@@ -5391,8 +5393,11 @@ const server = http.createServer(async (req, res) => {
       if (section === 'mute-room' && !messageId && !action && req.method === 'POST') {
         const body = await readBody(req);
         if (typeof body.muted !== 'boolean') return json(res, 400, { error: 'That mute value is not valid.' });
-        db.prepare('UPDATE room_members SET muted = ? WHERE room_id = ? AND user_id = ?').run(body.muted ? 1 : 0, roomId, user.id);
-        return json(res, 200, { ok: true, muted: body.muted, room: roomSummary(room, user.id, onlineUserIds()) });
+        if (body.mentionNotifications !== undefined && typeof body.mentionNotifications !== 'boolean') return json(res, 400, { error: 'That mention value is not valid.' });
+        const current = roomMember(roomId, user.id);
+        const mentionNotifications = body.mentionNotifications === undefined ? current?.mention_notifications !== 0 : body.mentionNotifications;
+        db.prepare('UPDATE room_members SET muted = ?, mention_notifications = ? WHERE room_id = ? AND user_id = ?').run(body.muted ? 1 : 0, mentionNotifications ? 1 : 0, roomId, user.id);
+        return json(res, 200, { ok: true, muted: body.muted, mentionNotifications, room: roomSummary(room, user.id, onlineUserIds()) });
       }
       if (req.method === 'POST' && section === 'leave' && !messageId) {
         db.prepare('DELETE FROM room_members WHERE room_id = ? AND user_id = ?').run(roomId, user.id);

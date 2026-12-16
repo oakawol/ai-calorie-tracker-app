@@ -123,6 +123,7 @@ export interface ChatRoom {
   icon: RoomIcon | null;
   pinned: boolean;
   muted?: boolean;
+  mentionNotifications?: boolean;
   pinnedMessageIds: string[];
   pinnedMessages?: RoomMessage[];
 }
@@ -662,9 +663,9 @@ export async function pinChatRoom(roomId: string, pinned: boolean): Promise<{ pi
   return { pinned: body.pinned === true, room: body.room as ChatRoom };
 }
 
-export async function muteChatRoom(roomId: string, muted: boolean): Promise<{ muted: boolean; room: ChatRoom }> {
-  const body = await post(`/rooms/${roomId}/mute-room`, { muted });
-  return { muted: body.muted === true, room: body.room as ChatRoom };
+export async function muteChatRoom(roomId: string, muted: boolean, mentionNotifications = true): Promise<{ muted: boolean; mentionNotifications: boolean; room: ChatRoom }> {
+  const body = await post(`/rooms/${roomId}/mute-room`, { muted, mentionNotifications });
+  return { muted: body.muted === true, mentionNotifications: body.mentionNotifications !== false, room: body.room as ChatRoom };
 }
 
 const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
