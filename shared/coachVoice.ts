@@ -32,9 +32,82 @@ export function coachVoiceStatus(state: CoachVoiceState, muted: boolean): string
   }
 }
 
+export function coachVoiceHeading(state: CoachVoiceState, muted: boolean): string {
+  if (muted && state === 'listening') return 'Muted';
+  switch (state) {
+    case 'connecting': return 'Connecting';
+    case 'listening': return 'Listening';
+    case 'thinking': return 'Thinking';
+    case 'speaking': return 'Speaking';
+    case 'reconnecting': return 'Reconnecting';
+    case 'permission': return 'Microphone permission needed';
+    default: return 'Voice chat paused';
+  }
+}
+
+export function coachVoiceSubtitle(state: CoachVoiceState, muted: boolean): string {
+  if (muted && state === 'listening') return 'Tap the microphone to talk again';
+  switch (state) {
+    case 'connecting': return 'Starting your voice coach';
+    case 'listening': return 'Speak naturally';
+    case 'thinking': return 'Understanding you';
+    case 'speaking': return 'Talk anytime to interrupt';
+    case 'reconnecting': return 'Keeping your conversation safe';
+    case 'permission': return 'Allow microphone access to continue';
+    default: return 'Tap Retry to talk again';
+  }
+}
+
+const JOINED_CAPTION_WORDS: Record<string, string> = {
+  greatto: 'great to',
+  thankyou: 'thank you',
+  howcan: 'how can',
+  youcan: 'you can',
+  wecan: 'we can',
+  letus: 'let us',
+};
+
 export function appendCaption(current: string, fragment: string, typed = false): string {
-  const next = typed ? fragment.trim() : `${current}${fragment}`;
-  return next.replace(/\s+/g, ' ').trim().slice(-500);
+  const needsSpace = Boolean(
+    current
+    && fragment
+    && !/\s$/.test(current)
+    && !/^\s/.test(fragment)
+    && /[.!?,:;]$/.test(current)
+    && /^[\p{L}\p{N}]/u.test(fragment),
+  );
+  const next = typed ? fragment.trim() : `${current}${needsSpace ? ' ' : ''}${fragment}`;
+  return next
+    .replace(/\s+/g, ' ')
+    .replace(/\b(greatto|thankyou|howcan|youcan|wecan|letus)\b/gi, match => {
+      const fixed = JOINED_CAPTION_WORDS[match.toLowerCase()] || match;
+      return /^[A-Z]/.test(match) ? `${fixed.charAt(0).toUpperCase()}${fixed.slice(1)}` : fixed;
+    })
+    .trim()
+    .slice(-500);
+}
+
+export function splitCaptionWords(caption: string): string[] {
+  return caption.trim().split(/\s+/).filter(Boolean);
+}
+
+export interface CaptionWordVisual {
+  opacity: number;
+  translateY: number;
+  scale: number;
+  highlighted: boolean;
+}
+
+export function captionWordVisual(age: number): CaptionWordVisual {
+  if (age === 0) return { opacity: 1, translateY: 0, scale: 1, highlighted: true };
+  if (age < 0) return { opacity: 0.22, translateY: 0, scale: 0.985, highlighted: false };
+  const steps = Math.min(age, 5);
+  return {
+    opacity: Math.max(0, 0.78 - steps * 0.16),
+    translateY: -steps * 4,
+    scale: 1 - steps * 0.014,
+    highlighted: false,
+  };
 }
 
 export const COACH_VOICE_FRESH_BUILD_MESSAGE =

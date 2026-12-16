@@ -1,1 +1,5 @@
-{"nativeBuild":1,"nativeVersion":"1.0.0","otaVersion":"1.0.1"}
+{
+  "nativeBuild": 1,
+  "nativeVersion": "1.0.0",
+  "otaVersion": "1.0.4"
+}

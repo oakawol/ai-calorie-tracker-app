@@ -66,3 +66,14 @@ is saved outside git with owner only permissions. The installer sets
 FCM_SERVICE_ACCOUNT_FILE and FCM_PROJECT_ID in the server env file and the
 service restarts so health reports androidDirect true. Never ask for the
 private key in chat and never commit it.
+
+
+## Chat video storage
+
+Photos and thumbnails and database rows stay on the private server. Final chat videos use a private Cloudflare R2 bucket when the server values below are installed. Without those values videos stay on the private server and chat keeps working.
+
+Required server values are R2_ACCOUNT_ID and R2_BUCKET and R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY. R2_ACCOUNT_ID may use the existing CLOUDFLARE_ACCOUNT_ID value. Create one private bucket. Create one R2 API token with Object Read and Write access for that bucket only. Install every value only through secure server entry. Never send a value in chat. Never commit a value. Never put a value in an app variable.
+
+The server compresses large videos with preset faster and CRF 20. It keeps resolution up to 1080p. It copies AAC audio when the audio already fits. It uploads the final MP4 to R2 and verifies size and SHA256 metadata before marking the object as cloud stored. The local copy stays for one hour after a new upload. Migrated old videos keep the local copy for 24 hours. Playback asks the private server first. The server checks room membership and returns a signed R2 link for ten minutes. Range requests go direct to R2. Save to Gallery uses the same signed link. The last ten videos on the phone still play offline.
+
+Storage alerts start at 7 GB and 8.5 GB. New R2 uploads stop at 9.5 GB so storage stays inside the 10 GB free allowance. Videos after that point stay on the private server. Health reports aggregate video storage only. It never reports a key or a signed link or a user.

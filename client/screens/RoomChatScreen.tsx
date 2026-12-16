@@ -11,7 +11,7 @@ import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
   connectRoomSocket, createRoom, deleteRoomMessage, deleteRoomMessageForMe, undoDeleteRoomMessageForMe, downloadRoomDocument, downloadRoomOriginal, roomDocumentPreview, uploadRoomAudio, roomImagePreviewFileUri, roomImageUsesSafePreview, type RoomDocumentPreview, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, listRooms,
-  markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, removeRoomIcon, pinChatRoom, pinRoomMessage, reactToMessage, roomIconBytes, roomImageBase64, roomImageDataUri, roomImageFileUri, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, primeRoomMediaCache, primeRoomMediaCacheFromLibrary, removeCachedRoomMedia, removeCachedRoomMediaById, roomMediaCachedUriSync, roomMediaThumbCachedUriSync, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
+  markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, removeRoomIcon, pinChatRoom, pinRoomMessage, reactToMessage, roomIconBytes, roomImageBase64, roomImageDataUri, roomImageFileInfo, roomImageFileUri, roomImageLocalBase64, roomImageLocalInfo, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, primeRoomMediaCache, primeRoomMediaCacheFromLibrary, removeCachedRoomMedia, removeCachedRoomMediaById, roomMediaCachedUriSync, roomMediaThumbCachedUriSync, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
   updateRoomProfile, type ChatRoom, type RoomMediaFilter, type RoomMessage, type RoomMusicState, type RoomSocket, type RoomWallpaperPresetId,
 } from '../../src/lib/roomChat';
 import { consumePendingChatRoom, registerChatNotifications, setActiveChatRoom } from '../../src/services/chatNotifications';
@@ -30,7 +30,7 @@ import AiChatScreen from './AiChatScreen';
 import RoomMusicParty from '../RoomMusicParty';
 import { oracleChatConversations } from '../../src/lib/oracleAuth';
 import { copyRoomImage, copyRoomText, saveRoomImageToGallery, shareRoomImage } from '../../src/lib/roomImageActions';
-import { isRoomStickerImage, roomImageFullLabel, roomImageMimeType, roomImageNeedsSafePreview } from '../../shared/roomImage';
+import { isRoomStickerImage, isSupportedRoomImageMimeType, resolveRoomImageMimeType, roomImageFormatLabel, roomImageFullLabel, roomImageMimeType, roomImageNeedsSafePreview } from '../../shared/roomImage';
 import { classifyRoomMediaFile, ROOM_MEDIA_LIMITS } from '../../shared/roomMediaFormats';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 import ProfileAvatar from '../ProfileAvatar';
@@ -72,6 +72,18 @@ function isEmojiOnly(text: string): boolean {
 const EMOJIS = ['😀', '😂', '❤️', '👍', '🙏', '😮', '😢', '🔥', '💪', '🥗', '🍎', '☕', '🎉', '👏', '😴', '🤔'];
 type ChatDisplayItem = { kind: 'message'; message: RoomMessage } | { kind: 'stack'; key: string; messages: RoomMessage[] } | { kind: 'album'; key: string; message: RoomMessage; messages: RoomMessage[] } | { kind: 'unread'; key: string; count: number };
 interface PickedAlbumPhoto { uri: string; mimeType: string; fileName: string; size?: number; width: number; height: number }
+interface FullImageState {
+  message: RoomMessage;
+  album?: RoomMessage[];
+  previewUri: string | null;
+  uri: string | null;
+  originalLoaded: boolean;
+  detectedMimeType: string | null;
+  status: 'loading' | 'ready' | 'failed' | 'unsupported';
+  attempt: number;
+  showDetected: boolean;
+  usingPreview: boolean;
+}
 const WALLPAPERS = [
   { id: 'farm-night', label: 'Farm Night', bg: '#241631', dot: '#3A2450' },
   { id: 'parchment', label: 'Parchment', bg: '#EFE3C8', dot: '#E2D2AC' },
@@ -1540,13 +1552,17 @@ export default function RoomChatScreen() {
   const [joinCode, setJoinCode] = useState('');
   const [joinError, setJoinError] = useState('');
   const joinShake = useRef(new Animated.Value(0)).current;
-  const [fullImage, setFullImage] = useState<{ message: RoomMessage; uri: string | null; album?: RoomMessage[] } | null>(null);
+  const [fullImage, setFullImage] = useState<FullImageState | null>(null);
   const [fullVideo, setFullVideo] = useState<{ message: RoomMessage; autoSave: boolean } | null>(null);
   const [albumDraft, setAlbumDraft] = useState<{ photos: PickedAlbumPhoto[]; caption: string } | null>(null);
   const [activeAlbumUpload, setActiveAlbumUpload] = useState<{ albumId: string; total: number } | null>(null);
-  const [fullImageFailed, setFullImageFailed] = useState(false);
-  const [fullImageLoadingOriginal, setFullImageLoadingOriginal] = useState(false);
-  const [fullImageUsingPreview, setFullImageUsingPreview] = useState(false);
+  const fullImageRequestRef = useRef(0);
+  const fullImageDetectedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fullImageScale = useRef(new Animated.Value(1)).current;
+  const fullImageTranslateX = useRef(new Animated.Value(0)).current;
+  const fullImageTranslateY = useRef(new Animated.Value(0)).current;
+  const fullImageScaleValueRef = useRef(1);
+  const fullImageTranslateValueRef = useRef({ x: 0, y: 0 });
   const [wallpaper, setWallpaper] = useState<Wallpaper>({ kind: 'preset', id: 'farm-night' });
   const socketRef = useRef<RoomSocket | null>(null);
   const queueRef = useRef<QueuedRoomEntry[]>([]);
@@ -2874,33 +2890,196 @@ export default function RoomChatScreen() {
     setFullVideo({ message, autoSave });
   };
 
+  const resetFullImageZoom = () => {
+    fullImageScaleValueRef.current = 1;
+    fullImageTranslateValueRef.current = { x: 0, y: 0 };
+    Animated.parallel([
+      Animated.spring(fullImageScale, { toValue: 1, speed: 18, bounciness: 3, useNativeDriver: true }),
+      Animated.spring(fullImageTranslateX, { toValue: 0, speed: 18, bounciness: 3, useNativeDriver: true }),
+      Animated.spring(fullImageTranslateY, { toValue: 0, speed: 18, bounciness: 3, useNativeDriver: true }),
+    ]).start();
+  };
+
+  const closeFullImage = () => {
+    fullImageRequestRef.current += 1;
+    if (fullImageDetectedTimerRef.current) clearTimeout(fullImageDetectedTimerRef.current);
+    fullImageDetectedTimerRef.current = null;
+    resetFullImageZoom();
+    setFullImage(null);
+  };
+
+  const loadFullImage = (
+    message: RoomMessage,
+    album?: RoomMessage[],
+    attempt = 0,
+    refresh = false,
+    previewOverride?: string | null,
+  ) => {
+    if (!activeRoom) return;
+    const roomId = activeRoom.id;
+    const request = fullImageRequestRef.current + 1;
+    fullImageRequestRef.current = request;
+    if (fullImageDetectedTimerRef.current) clearTimeout(fullImageDetectedTimerRef.current);
+    fullImageDetectedTimerRef.current = null;
+    resetFullImageZoom();
+    const labelMimeType = resolveRoomImageMimeType({
+      mimeType: message.originalMimeType || message.mimeType,
+      fileName: message.fileName,
+      uri: message.localUri,
+    });
+    const usingPreview = !message.queued && roomImageUsesSafePreview(message);
+    const localNeedsPreview = Boolean(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType));
+    const previewUri = previewOverride !== undefined
+      ? previewOverride
+      : message.queued && message.localUri && !localNeedsPreview
+        ? message.localUri
+        : roomMediaThumbCachedUriSync(roomId, message);
+    setFullImage({
+      message,
+      album,
+      previewUri,
+      uri: null,
+      originalLoaded: false,
+      detectedMimeType: labelMimeType,
+      status: 'loading',
+      attempt,
+      showDetected: false,
+      usingPreview,
+    });
+    const isCurrent = () => fullImageRequestRef.current === request;
+    if (message.queued && message.localUri && localNeedsPreview) {
+      setFullImage(current => current?.message.id === message.id ? {
+        ...current,
+        status: 'unsupported',
+        usingPreview: true,
+      } : current);
+      return;
+    }
+    if (message.queued && message.localUri) {
+      roomImageLocalInfo(message.localUri, message)
+        .then(info => {
+          if (!isCurrent()) return;
+          setFullImage(current => current?.message.id === message.id ? {
+            ...current,
+            uri: info.uri,
+            detectedMimeType: info.mimeType,
+            status: info.mimeType ? 'loading' : 'unsupported',
+          } : current);
+        })
+        .catch(() => {
+          if (!isCurrent()) return;
+          setFullImage(current => current?.message.id === message.id ? {
+            ...current,
+            status: labelMimeType ? 'failed' : 'unsupported',
+          } : current);
+        });
+      return;
+    }
+    if (!previewUri) {
+      roomImageThumbDataUri(roomId, message.id, message)
+        .then(uri => {
+          if (!isCurrent()) return;
+          setFullImage(current => current?.message.id === message.id && !current.originalLoaded
+            ? { ...current, previewUri: uri }
+            : current);
+        })
+        .catch(() => undefined);
+    }
+    roomImageFileInfo(roomId, message, refresh)
+      .then(info => {
+        if (!isCurrent()) return;
+        setFullImage(current => current?.message.id === message.id ? {
+          ...current,
+          uri: info.uri,
+          detectedMimeType: usingPreview ? labelMimeType : info.mimeType ?? current.detectedMimeType,
+          status: info.mimeType || current.detectedMimeType ? 'loading' : 'unsupported',
+        } : current);
+      })
+      .catch(() => roomImagePreviewFileUri(roomId, message)
+        .then(uri => {
+          if (!isCurrent()) return;
+          setFullImage(current => current?.message.id === message.id ? {
+            ...current,
+            uri,
+            detectedMimeType: labelMimeType,
+            status: 'loading',
+            usingPreview: true,
+          } : current);
+        })
+        .catch(() => {
+          if (!isCurrent()) return;
+          setFullImage(current => current?.message.id === message.id ? {
+            ...current,
+            status: 'failed',
+          } : current);
+        }));
+  };
+
   const openFullImage = (message: RoomMessage, album?: RoomMessage[]) => {
     if (!activeRoom) return;
     void hapticButtonPress();
-    setFullImageFailed(false);
-    setFullImageUsingPreview(roomImageUsesSafePreview(message));
     const sortedAlbum = album ? [...album].sort((a, b) => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt) : undefined;
-    const localNeedsPreview = Boolean(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType));
-    const instantUri = localNeedsPreview ? null : message.localUri ?? roomMediaCachedUriSync(activeRoom.id, message) ?? roomMediaThumbCachedUriSync(activeRoom.id, message);
-    setFullImage({ message, uri: instantUri, album: sortedAlbum });
-    if (message.localUri && !localNeedsPreview) { setFullImageLoadingOriginal(false); return; }
-    if (message.queued) { setFullImageLoadingOriginal(false); return; }
-    setFullImageLoadingOriginal(true);
-    roomImageFileUri(activeRoom.id, message)
-      .then(uri => {
-        setFullImage(current => current?.message.id === message.id ? { ...current, message, uri } : current);
-        setFullImageLoadingOriginal(false);
-      })
-      .catch(() => roomImagePreviewFileUri(activeRoom.id, message)
+    loadFullImage(message, sortedAlbum);
+  };
+
+  const retryFullImage = () => {
+    if (!fullImage) return;
+    void hapticButtonPress();
+    loadFullImage(fullImage.message, fullImage.album, fullImage.attempt + 1, true, fullImage.previewUri);
+  };
+
+  const handleFullImageLoad = (messageId: string) => {
+    if (fullImage?.message.id !== messageId) return;
+    setFullImage(current => current?.message.id === messageId ? {
+      ...current,
+      originalLoaded: true,
+      status: 'ready',
+      showDetected: Boolean(roomImageFormatLabel(current.detectedMimeType)),
+    } : current);
+    if (fullImageDetectedTimerRef.current) clearTimeout(fullImageDetectedTimerRef.current);
+    fullImageDetectedTimerRef.current = setTimeout(() => {
+      setFullImage(current => current?.message.id === messageId ? { ...current, showDetected: false } : current);
+    }, 1600);
+  };
+
+  const handleFullImageError = (messageId: string) => {
+    if (!fullImage || fullImage.message.id !== messageId) return;
+    // A supported photo gets one fresh original download before any error.
+    // This repairs an old partial file or a wrong cache extension.
+    if (!fullImage.message.queued && !fullImage.usingPreview && fullImage.attempt === 0) {
+      loadFullImage(fullImage.message, fullImage.album, 1, true, fullImage.previewUri);
+      return;
+    }
+    if (!fullImage.message.queued && !fullImage.usingPreview && activeRoom) {
+      const roomId = activeRoom.id;
+      const message = fullImage.message;
+      const previewUri = fullImage.previewUri;
+      void roomImagePreviewFileUri(roomId, message)
         .then(uri => {
-          setFullImage(current => current?.message.id === message.id ? { ...current, message, uri } : current);
-          setFullImageUsingPreview(true);
-          setFullImageLoadingOriginal(false);
+          setFullImage(current => current?.message.id === messageId ? {
+            ...current,
+            uri,
+            previewUri,
+            usingPreview: true,
+            originalLoaded: false,
+            status: 'loading',
+            attempt: current.attempt + 1,
+          } : current);
         })
         .catch(() => {
-          setFullImageLoadingOriginal(false);
-          setFullImageFailed(true);
-        }));
+          setFullImage(current => current?.message.id === messageId ? {
+            ...current,
+            originalLoaded: false,
+            status: 'failed',
+          } : current);
+        });
+      return;
+    }
+    setFullImage(current => current?.message.id === messageId ? {
+      ...current,
+      originalLoaded: false,
+      status: isSupportedRoomImageMimeType(current.detectedMimeType) ? 'failed' : 'unsupported',
+    } : current);
   };
 
   const navigateFullImage = (direction: 1 | -1) => {
@@ -2911,25 +3090,80 @@ export default function RoomChatScreen() {
   };
   const navigateFullImageRef = useRef(navigateFullImage);
   navigateFullImageRef.current = navigateFullImage;
+  const fullImagePinchDistanceRef = useRef<number | null>(null);
+  const fullImagePinchScaleRef = useRef(1);
+  const fullImagePanStartRef = useRef({ x: 0, y: 0 });
   const fullImagePan = useRef(PanResponder.create({
-    onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dx) > 24 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.4,
+    onMoveShouldSetPanResponder: (event, gesture) => event.nativeEvent.touches.length === 2
+      || fullImageScaleValueRef.current > 1.01
+      || (Math.abs(gesture.dx) > 24 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.4),
+    onPanResponderGrant: event => {
+      const [first, second] = event.nativeEvent.touches;
+      fullImagePanStartRef.current = { ...fullImageTranslateValueRef.current };
+      if (first && second) {
+        fullImagePinchDistanceRef.current = Math.hypot(first.pageX - second.pageX, first.pageY - second.pageY);
+        fullImagePinchScaleRef.current = fullImageScaleValueRef.current;
+      }
+    },
+    onPanResponderMove: (event, gesture) => {
+      const [first, second] = event.nativeEvent.touches;
+      if (first && second && fullImagePinchDistanceRef.current) {
+        const distance = Math.hypot(first.pageX - second.pageX, first.pageY - second.pageY);
+        const next = Math.max(1, Math.min(4, fullImagePinchScaleRef.current * (distance / fullImagePinchDistanceRef.current)));
+        fullImageScaleValueRef.current = next;
+        fullImageScale.setValue(next);
+        if (next <= 1.01) {
+          fullImageTranslateValueRef.current = { x: 0, y: 0 };
+          fullImageTranslateX.setValue(0);
+          fullImageTranslateY.setValue(0);
+        }
+        return;
+      }
+      if (fullImageScaleValueRef.current > 1.01) {
+        const limitX = 180 * (fullImageScaleValueRef.current - 1);
+        const limitY = 260 * (fullImageScaleValueRef.current - 1);
+        const next = {
+          x: Math.max(-limitX, Math.min(limitX, fullImagePanStartRef.current.x + gesture.dx)),
+          y: Math.max(-limitY, Math.min(limitY, fullImagePanStartRef.current.y + gesture.dy)),
+        };
+        fullImageTranslateValueRef.current = next;
+        fullImageTranslateX.setValue(next.x);
+        fullImageTranslateY.setValue(next.y);
+      }
+    },
     onPanResponderRelease: (_event, gesture) => {
+      const wasPinching = fullImagePinchDistanceRef.current !== null;
+      fullImagePinchDistanceRef.current = null;
+      if (wasPinching) {
+        if (fullImageScaleValueRef.current <= 1.01) resetFullImageZoom();
+        return;
+      }
+      if (fullImageScaleValueRef.current > 1.01) return;
       if (gesture.dx <= -56) navigateFullImageRef.current(1);
       else if (gesture.dx >= 56) navigateFullImageRef.current(-1);
     },
+    onPanResponderTerminate: () => { fullImagePinchDistanceRef.current = null; },
   })).current;
 
   const runImageAction = (message: RoomMessage, action: 'save' | 'share' | 'copy') => {
     if (!activeRoom) return;
     setActionFor(null);
     void act(async () => {
-      const mimeType = message.originalMimeType || message.mimeType || 'image/jpeg';
+      const info = message.queued && message.localUri
+        ? await roomImageLocalInfo(message.localUri, message)
+        : await roomImageFileInfo(activeRoom.id, message);
+      const mimeType = resolveRoomImageMimeType({
+        mimeType: message.originalMimeType || message.mimeType,
+        fileName: message.fileName,
+        uri: message.localUri,
+      }) || info.mimeType || 'image/jpeg';
       if (action === 'copy') {
-        const base64 = await roomImageBase64(activeRoom.id, message.id, message);
+        const base64 = message.queued && message.localUri
+          ? await roomImageLocalBase64(info.uri)
+          : await roomImageBase64(activeRoom.id, message.id, message);
         const copied = await copyRoomImage(base64).catch(() => false);
         if (!copied) {
-          const fileUri = await roomImageFileUri(activeRoom.id, message);
-          await shareRoomImage(fileUri, mimeType);
+          await shareRoomImage(info.uri, mimeType);
           showToast('You need the latest app update to copy. The share sheet is open 🐣');
           return;
         }
@@ -3876,7 +4110,7 @@ export default function RoomChatScreen() {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={[styles.sheetTitle, { color: colors.text }]}>Send album</Text>
-                <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 2 }}>{albumDraft.photos.length} / {ROOM_ALBUM_MAX_PHOTOS} selected · Max 30 · {fullImageUsingPreview ? 'Safe preview · Original preserved' : 'Original quality'}</Text>
+                <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 2 }}>{albumDraft.photos.length} / {ROOM_ALBUM_MAX_PHOTOS} selected · Max 30 · Original quality</Text>
               </View>
               <Pressable accessibilityLabel="Close album" onPress={() => setAlbumDraft(null)} style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
                 <X size={20} color={colors.text} />
@@ -4101,74 +4335,106 @@ export default function RoomChatScreen() {
         onClose={() => setFullVideo(null)}
         onSaved={() => showToast('Saved to Gallery')}
       />
-      <Modal visible={!!fullImage} transparent animationType="fade" onRequestClose={() => setFullImage(null)}>
-        <View {...fullImagePan.panHandlers} style={[styles.fullImageWrap, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 14 }]}>
+      <Modal visible={!!fullImage} transparent animationType="fade" onRequestClose={closeFullImage}>
+        <View {...fullImagePan.panHandlers} style={[styles.fullImageWrap, { backgroundColor: colors.bg, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 14 }]}>
           {!!fullImage && (
             <View style={{ alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: 12, paddingBottom: 12 }}>
-              <Pressable accessibilityLabel="Close full screen photo" onPress={() => setFullImage(null)} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: '#242424', alignItems: 'center', justifyContent: 'center' }}>
-                <X size={22} color="#FFFFFF" strokeWidth={2.4} />
+              <Pressable accessibilityLabel="Close full screen photo" onPress={closeFullImage} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
+                <X size={22} color={colors.text} strokeWidth={2.4} />
               </Pressable>
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={{ color: '#FFFFFF', fontSize: 20, lineHeight: 25, fontWeight: '900', includeFontPadding: true }}>{fullImage.album?.length ? `Photo ${(fullImage.album.findIndex(item => item.id === fullImage.message.id) + 1)} of ${fullImage.album.length}` : 'Photo'}</Text>
-                <Text style={{ color: '#A8A8A8', fontSize: 13, lineHeight: 17, fontWeight: '600', includeFontPadding: true }}>{fullImageUsingPreview ? 'Safe preview · Original preserved' : 'Original quality'}</Text>
+                <Text style={{ color: colors.text, fontSize: 20, lineHeight: 25, fontWeight: '900', includeFontPadding: true }}>{fullImage.album?.length ? `Photo ${(fullImage.album.findIndex(item => item.id === fullImage.message.id) + 1)} of ${fullImage.album.length}` : 'Photo'}</Text>
+                <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 17, fontWeight: '600', includeFontPadding: true }}>{fullImage.usingPreview ? 'Safe preview · Original preserved' : 'Original quality'}</Text>
               </View>
             </View>
           )}
           {!!fullImage?.album && fullImage.album.length > 1 && (
             <View style={{ alignSelf: 'stretch', flexDirection: 'row', justifyContent: 'space-between', paddingBottom: 8 }}>
-              <Pressable accessibilityLabel="Previous photo" onPress={() => navigateFullImage(-1)} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: '#242424', alignItems: 'center', justifyContent: 'center' }}>
-                <ChevronLeft size={22} color="#FFFFFF" strokeWidth={2.4} />
+              <Pressable accessibilityLabel="Previous photo" onPress={() => navigateFullImage(-1)} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
+                <ChevronLeft size={22} color={colors.text} strokeWidth={2.4} />
               </Pressable>
-              <Pressable accessibilityLabel="Next photo" onPress={() => navigateFullImage(1)} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: '#242424', alignItems: 'center', justifyContent: 'center' }}>
-                <ChevronRight size={22} color="#FFFFFF" strokeWidth={2.4} />
+              <Pressable accessibilityLabel="Next photo" onPress={() => navigateFullImage(1)} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
+                <ChevronRight size={22} color={colors.text} strokeWidth={2.4} />
               </Pressable>
             </View>
           )}
           <Pressable
             accessibilityLabel="Original photo preview"
-            accessibilityHint="Hold to save the original photo to your gallery"
+            accessibilityHint="Pinch to zoom. Swipe for the next photo. Hold to save the original photo to your gallery"
             onLongPress={() => { if (fullImage) runImageAction(fullImage.message, 'save'); }}
-            style={{ flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center' }}
+            style={{ flex: 1, width: '100%', borderRadius: 24, overflow: 'hidden', backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}
           >
-            {fullImage?.uri && !fullImageFailed
-              ? <Image source={{ uri: fullImage.uri }} style={{ width: '100%', height: '100%' }} resizeMode="contain" onError={() => {
-                  if (!activeRoom || fullImageUsingPreview || fullImage.message.queued) { setFullImageFailed(true); return; }
-                  setFullImageLoadingOriginal(true);
-                  void roomImagePreviewFileUri(activeRoom.id, fullImage.message)
-                    .then(uri => {
-                      setFullImage(current => current?.message.id === fullImage.message.id ? { ...current, uri } : current);
-                      setFullImageUsingPreview(true);
-                      setFullImageFailed(false);
-                    })
-                    .catch(() => setFullImageFailed(true))
-                    .finally(() => setFullImageLoadingOriginal(false));
-                }} />
-              : (
-                <View style={{ alignItems: 'center', gap: 10 }}>
-                  {!fullImageFailed && <ActivityIndicator color="#fff" />}
-                  <Text style={{ color: '#fff', fontWeight: '700', textAlign: 'center', paddingHorizontal: 24 }}>{fullImageFailed ? 'This photo preview could not load. Use Save original to Gallery below to get the original file.' : 'Loading photo preview'}</Text>
-                </View>
-              )}
+            {!!fullImage && (
+              <Animated.View style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, transform: [{ translateX: fullImageTranslateX }, { translateY: fullImageTranslateY }, { scale: fullImageScale }] }}>
+                {!!fullImage.previewUri && fullImage.previewUri !== fullImage.uri && fullImage.status !== 'unsupported' && (
+                  <Image
+                    source={{ uri: fullImage.previewUri }}
+                    style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
+                    resizeMode="contain"
+                    fadeDuration={0}
+                    onError={() => setFullImage(current => current?.message.id === fullImage.message.id ? { ...current, previewUri: null } : current)}
+                  />
+                )}
+                {!!fullImage.uri && (fullImage.status === 'loading' || fullImage.status === 'ready') && (
+                  <Image
+                    key={`${fullImage.message.id}-${fullImage.attempt}-${fullImage.uri}`}
+                    source={{ uri: fullImage.uri }}
+                    style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: fullImage.originalLoaded ? 1 : 0 }}
+                    resizeMode="contain"
+                    fadeDuration={0}
+                    onLoad={() => handleFullImageLoad(fullImage.message.id)}
+                    onError={() => handleFullImageError(fullImage.message.id)}
+                  />
+                )}
+              </Animated.View>
+            )}
+            {!!fullImage && fullImage.status === 'loading' && !!fullImage.previewUri && !fullImage.originalLoaded && (
+              <View pointerEvents="none" style={{ position: 'absolute', top: 14, alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.66)', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7 }}>
+                <Text style={{ color: '#FFFFFF', fontSize: 12, lineHeight: 16, fontWeight: '800', includeFontPadding: true }}>{fullImage.usingPreview ? 'Safe preview' : 'Preview · loading original'}</Text>
+              </View>
+            )}
+            {!!fullImage && fullImage.status === 'ready' && fullImage.showDetected && !!roomImageFormatLabel(fullImage.detectedMimeType) && (
+              <View pointerEvents="none" style={{ position: 'absolute', top: 14, alignSelf: 'center', backgroundColor: '#16A05A', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7 }}>
+                <Text style={{ color: '#FFFFFF', fontSize: 12, lineHeight: 16, fontWeight: '900', includeFontPadding: true }}>✓ {roomImageFormatLabel(fullImage.detectedMimeType)} detected</Text>
+              </View>
+            )}
+            {!!fullImage && fullImage.status === 'loading' && !fullImage.previewUri && !fullImage.originalLoaded && (
+              <View style={{ alignItems: 'center', gap: 10, paddingHorizontal: 24 }}>
+                <ActivityIndicator color={colors.text} />
+                <Text style={{ color: colors.text, fontWeight: '700', textAlign: 'center' }}>{fullImage.usingPreview ? 'Loading safe preview' : 'Loading original HD photo'}</Text>
+              </View>
+            )}
+            {!!fullImage && fullImage.status === 'unsupported' && (
+              <Text style={{ color: colors.text, fontWeight: '700', textAlign: 'center', paddingHorizontal: 24 }}>This photo preview could not load. Use Save original to Gallery below to get the original file.</Text>
+            )}
+            {!!fullImage && fullImage.status === 'failed' && (
+              <View style={{ position: 'absolute', bottom: 18, alignSelf: 'center', alignItems: 'center', gap: 10, backgroundColor: colors.bg, borderRadius: 20, paddingHorizontal: 18, paddingVertical: 14 }}>
+                <Text style={{ color: colors.text, fontWeight: '800', textAlign: 'center' }}>Photo preview could not load.</Text>
+                <Pressable accessibilityLabel="Retry original photo" onPress={retryFullImage} style={{ minHeight: 42, borderRadius: 999, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 22 }}>
+                  <Text style={{ color: '#FFFFFF', fontWeight: '900' }}>Retry</Text>
+                </Pressable>
+              </View>
+            )}
           </Pressable>
           {!!fullImage && (
             <View style={{ alignSelf: 'stretch', gap: 10, paddingTop: 12 }}>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                <View style={{ backgroundColor: '#2A2A2A', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
-                  <Text style={{ color: '#FFFFFF', fontSize: 12, lineHeight: 16, fontWeight: '800', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{roomImageFullLabel(fullImage.message)}</Text>
+                <View style={{ backgroundColor: colors.cardInner, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
+                  <Text style={{ color: colors.text, fontSize: 12, lineHeight: 16, fontWeight: '800', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{roomImageFullLabel(fullImage.message)}</Text>
                 </View>
                 {!!fullImage.message.formatLabel && (
-                  <View style={{ backgroundColor: '#2A2A2A', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
-                    <Text style={{ color: '#FFFFFF', fontSize: 12, lineHeight: 16, fontWeight: '800', includeFontPadding: true }}>{fullImage.message.formatLabel}</Text>
+                  <View style={{ backgroundColor: colors.cardInner, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
+                    <Text style={{ color: colors.text, fontSize: 12, lineHeight: 16, fontWeight: '800', includeFontPadding: true }}>{fullImage.message.formatLabel}</Text>
                   </View>
                 )}
-                {fullImageLoadingOriginal && !fullImageUsingPreview && (
-                  <View style={{ backgroundColor: '#2A2A2A', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
-                    <Text style={{ color: '#FFFFFF', fontSize: 12, lineHeight: 16, fontWeight: '800', includeFontPadding: true }}>Preview · loading original</Text>
+                {fullImage.usingPreview && (
+                  <View style={{ backgroundColor: colors.cardInner, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
+                    <Text style={{ color: colors.text, fontSize: 12, lineHeight: 16, fontWeight: '800', includeFontPadding: true }}>Safe preview · Original preserved</Text>
                   </View>
                 )}
               </View>
               <Pressable accessibilityLabel="Save to Gallery" onPress={() => runImageAction(fullImage.message, 'save')} style={{ minHeight: 54, borderRadius: 999, backgroundColor: '#43D68A', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 }}>
-                <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '900', includeFontPadding: true }}>Save original to Gallery</Text>
+                <Text style={{ color: '#063018', fontSize: 16, lineHeight: 21, fontWeight: '900', includeFontPadding: true }}>Save original to Gallery</Text>
               </Pressable>
             </View>
           )}
@@ -4231,5 +4497,5 @@ const styles = StyleSheet.create({
   systemChip: { alignSelf: 'center', borderWidth: 1, borderColor: 'transparent', borderRadius: 999, paddingHorizontal: 13, paddingVertical: 6, marginVertical: 6, maxWidth: '88%' },
   iconChoice: { width: 52, height: 52, borderRadius: 26, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   wallpaperSwatch: { width: 92, height: 92, borderRadius: 16, borderWidth: 2, alignItems: 'center', justifyContent: 'center', gap: 6, padding: 6 },
-  fullImageWrap: { flex: 1, backgroundColor: '#000000', alignItems: 'center', justifyContent: 'center', padding: 14 },
+  fullImageWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 14 },
 });

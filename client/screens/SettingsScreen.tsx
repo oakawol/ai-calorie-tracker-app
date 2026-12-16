@@ -18,6 +18,13 @@ import GenderOptions from '../GenderOptions';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { chatMediaCacheStats, clearChatMediaCache, type ChatMediaCacheStats } from '../../src/lib/chatMediaCache';
 import { chatMediaCacheSizeLabel } from '../../shared/chatMediaCacheLogic';
+import { videoStorageStatus } from '../../src/lib/roomChat';
+import {
+  videoStorageDetail,
+  videoStorageFraction,
+  videoStorageSizeLabel,
+  type VideoStorageStatus,
+} from '../../shared/videoStorage';
 import { C, s, Page, Card, Heading, Button, Field } from '../ui';
 
 const HOME_NUTRIENTS = ['Protein', 'Fiber', 'Carbs', 'Fat', 'Sugar', 'Sodium', 'Iron', 'Calcium', 'Vitamin C', 'Vitamin D', 'Potassium', 'Magnesium'];
@@ -101,6 +108,7 @@ export default function SettingsScreen() {
   const [heightInput, setHeightInput] = useState(String(n.profile.height));
   const [bodyFat, setBodyFat] = useState(Math.round(n.profile.bodyFatPct ?? 20));
   const [chatMediaStats, setChatMediaStats] = useState<ChatMediaCacheStats>({ photos: 0, videos: 0, bytes: 0, chats: 0 });
+  const [cloudVideoStorage, setCloudVideoStorage] = useState<VideoStorageStatus | null>(null);
 
   useEffect(() => {
     void AsyncStorage.getItem(LOCAL_KEY).then((raw) => {
@@ -128,11 +136,17 @@ export default function SettingsScreen() {
     if (!query) return sections;
     return sections.filter((section) => section.toLowerCase().includes(query)
       || (section === 'App Settings' && 'system features nutrition notifications integrations language glass fasting'.includes(query))
-      || (section === 'Chat Media' && 'chat media cache storage photos videos phone offline clear'.includes(query)));
+      || (section === 'Chat Media' && 'chat media cache storage photos videos phone offline clear cloudflare r2 cloud'.includes(query)));
   }, [search, sections]);
 
   useEffect(() => {
-    if (openSection === 'Chat Media') setChatMediaStats(chatMediaCacheStats(n.user?.id));
+    if (openSection !== 'Chat Media') return;
+    setChatMediaStats(chatMediaCacheStats(n.user?.id));
+    let alive = true;
+    void videoStorageStatus().then(status => {
+      if (alive) setCloudVideoStorage(status);
+    });
+    return () => { alive = false; };
   }, [n.user?.id, openSection]);
 
   const sectionHeader = (title: string) => (
@@ -319,6 +333,32 @@ export default function SettingsScreen() {
                       setMessage('Chat media cache cleared. Photos and videos will save again when you open a chat.');
                     }}
                   />
+                  <View style={{ backgroundColor: C.cardInner, borderRadius: 16, padding: 16, gap: 8 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                      <Text style={{ flex: 1, minWidth: 0, color: C.text, fontWeight: '900', fontSize: 17, lineHeight: 22, includeFontPadding: true }}>
+                        Cloud video storage
+                      </Text>
+                      <Text style={{ color: cloudVideoStorage?.alertLevel ? '#FF505A' : C.coral, fontWeight: '900', fontSize: 14, lineHeight: 19, fontVariant: ['tabular-nums'], includeFontPadding: true }}>
+                        {cloudVideoStorage
+                          ? `${videoStorageSizeLabel(cloudVideoStorage.usedBytes)} of ${videoStorageSizeLabel(cloudVideoStorage.freeBytes)}`
+                          : 'Checking'}
+                      </Text>
+                    </View>
+                    <View style={{ height: 8, borderRadius: 999, overflow: 'hidden', backgroundColor: C.card }}>
+                      <View style={{
+                        width: `${cloudVideoStorage ? Math.round(videoStorageFraction(cloudVideoStorage) * 100) : 0}%`,
+                        height: '100%',
+                        borderRadius: 999,
+                        backgroundColor: cloudVideoStorage?.alertLevel ? '#FF505A' : '#23B469',
+                      }} />
+                    </View>
+                    <Text style={s.sub}>{videoStorageDetail(cloudVideoStorage)}</Text>
+                    {!!cloudVideoStorage?.configured && (
+                      <Text style={s.sub}>
+                        {cloudVideoStorage.cloudVideos} cloud videos · {cloudVideoStorage.serverVideos} server videos
+                      </Text>
+                    )}
+                  </View>
                   <Text style={s.sub}>Saved media stays private inside this app for your account. It clears when you log out or switch account.</Text>
                 </>
               ) : (
@@ -444,7 +484,7 @@ export default function SettingsScreen() {
               <Text style={{ color: C.text, fontWeight: '800' }}>Companion and profile photo</Text>
               <Text style={s.sub}>The companion sprite was generated for Oakawol Calorie Tracker and finished by Oakawol. Your profile photo is stored privately with your account and is shown only to you and members of chat rooms you join.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Chat media on phone</Text>
-              <Text style={s.sub}>The last 10 photos and last 10 videos from every chat are saved in private app storage for your account so they open offline. Older media saves after you open it once. You can clear this cache in Settings. It also clears on logout, account switch and account deletion.</Text>
+              <Text style={s.sub}>Chat photos stay on the private server. Final chat videos use private Cloudflare storage when it is connected and stay on the private server when it is not. Only room members can ask the server for a short signed video link. The last 10 photos and last 10 videos from every chat are saved in private app storage for your account so they open offline. Older media saves after you open it once. You can clear this cache in Settings. It also clears on logout, account switch and account deletion.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Food database sources</Text>
               <Text style={s.sub}>Barcode and packaged product data: Open Food Facts contributors. Database licence: Open Database License. Product page: world.openfoodfacts.org. Crowd sourced label data can be wrong or incomplete, so the app shows warnings and lets you correct it.</Text>
               <Text style={s.sub}>Generic food nutrition: U.S. Department of Agriculture, Agricultural Research Service, FoodData Central. Data are public domain under CC0 1.0. Source: fdc.nal.usda.gov.</Text>

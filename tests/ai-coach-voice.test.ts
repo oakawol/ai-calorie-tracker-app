@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  appendCaption, base64ToBytes, bytesToBase64, coachVoiceNativeLoadMessage, coachVoiceStatus,
+  appendCaption, base64ToBytes, bytesToBase64, captionWordVisual, coachVoiceHeading,
+  coachVoiceNativeLoadMessage, coachVoiceStatus, coachVoiceSubtitle, splitCaptionWords,
   initializeCoachVoiceAudio, loadCoachVoiceExpoAudio, loadCoachVoiceNativeAudio,
   COACH_VOICE_EXPO_AUDIO_MISSING_MESSAGE, COACH_VOICE_FRESH_BUILD_MESSAGE,
   COACH_VOICE_PACKAGE_IMPORT_FAILED_MESSAGE, COACH_VOICE_PACKAGE_SHAPE_INVALID_MESSAGE,
@@ -18,16 +19,40 @@ describe('AI Coach voice conversation', () => {
     expect([...base64ToBytes(bytesToBase64(bytes))]).toEqual([...bytes]);
     expect(appendCaption('28 g ', 'protein bacha hai.')).toBe('28 g protein bacha hai.');
     expect(coachVoiceStatus('speaking', false)).toContain('interrupt');
+    expect(coachVoiceHeading('speaking', false)).toBe('Speaking');
+    expect(coachVoiceSubtitle('speaking', false)).toBe('Talk anytime to interrupt');
+    expect(coachVoiceSubtitle('listening', false)).toBe('Speak naturally');
+    expect(appendCaption("Hello! It's great", 'to hear from you.')).toBe("Hello! It's great to hear from you.");
+    expect(splitCaptionWords('Hello I am going')).toEqual(['Hello', 'I', 'am', 'going']);
+    expect(captionWordVisual(0)).toEqual({ opacity: 1, translateY: 0, scale: 1, highlighted: true });
+    expect(captionWordVisual(1).opacity).toBeLessThan(captionWordVisual(0).opacity);
+    expect(captionWordVisual(3).translateY).toBeLessThan(captionWordVisual(1).translateY);
+    expect(captionWordVisual(-1).highlighted).toBe(false);
   });
 
-  it('keeps the approved minimal blue orb screen on both themes', () => {
+  it('keeps Design 1 Soft Cloud Morph exact on both themes', () => {
     const modal = read('client/AiCoachVoiceModal.tsx');
     expect(modal).toContain("dark ? '#000000' : '#FFFFFF'");
-    expect(modal).toContain("colors={['#1D4ED8', '#3B82F6', '#93C5FD', '#DBEAFE']}");
-    expect(modal).toContain("backgroundColor: 'rgba(255,255,255,0.16)'");
-    expect(modal).toContain("backgroundColor: 'rgba(255,255,255,0.24)'");
+    expect(modal).toContain('function SoftCloudMorph');
+    expect(modal).toContain("width: 320, height: 202");
+    expect(modal).toContain("rgba(37,99,235,0.62)");
+    expect(modal).toContain("rgba(0,210,255,0.52)");
+    expect(modal).toContain("rgba(130,90,255,0.48)");
+    expect(modal).toContain("rgba(255,90,190,0.34)");
+    expect(modal).toContain("rgba(190,235,255,0.72)");
+    expect(modal).not.toContain('width: 238, height: 238, borderRadius: 119');
     expect(modal).not.toContain("backgroundColor: 'rgba(255,255,255,0.88)'");
-    expect(modal).not.toContain("backgroundColor: 'rgba(219,234,254,0.82)'");
+    expect(modal).toContain('AI Coach');
+    expect(modal).toContain('function CaptionWord');
+    expect(modal).toContain("backgroundColor: visual.highlighted ? '#3791FF' : 'transparent'");
+    expect(modal).toContain('age={captionWordIndex - index}');
+    expect(modal).toContain('textShadowRadius');
+    expect(modal).toContain('assistantCaption');
+    expect(modal).toContain('userCaption');
+    expect(modal).toContain('You said ${userCaption}');
+    expect(modal).toContain('I am listening…');
+    expect(modal).toContain('One moment…');
+    expect(modal).toContain("backgroundColor: '#FF4655'");
     expect(modal).toContain('Ask AI Coach');
     expect(modal).toContain('More voice options');
     expect(modal).toContain('Share transcript');
