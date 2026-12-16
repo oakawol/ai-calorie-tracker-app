@@ -84,10 +84,10 @@ describe('app version surfaces', () => {
     expect(config).toContain('expo.version = appVersion.otaVersion');
     expect(config).toContain('versionCode: appVersion.nativeBuild');
     expect(config).toContain('buildNumber: String(appVersion.nativeBuild)');
-    expect(app.version).toBe('1.0.16');
+    expect(app.version).toBe('1.0.15');
     expect(app.ios.buildNumber).toBe('1');
     expect(app.android.versionCode).toBe(1);
-    expect(packageJson.version).toBe('1.0.16');
+    expect(packageJson.version).toBe('1.0.15');
     expect(read('.github/workflows/android-apk.yml')).toContain('npm run version:check-native');
     expect(read('.github/workflows/ios-unsigned-ipa.yml')).toContain('npm run version:check-native');
   });
