@@ -15,6 +15,7 @@ import MicronutrientsCard, { microSummary } from '../MicronutrientsCard';
 import PrivateMealPhoto from '../PrivateMealPhoto';
 import IngredientBreakdown from '../IngredientBreakdown';
 import VoiceMealCard from '../VoiceMealCard';
+import PhaseOneAnimation from '../PhaseOneAnimation';
 import { useAiProcessing } from '../AiProcessing';
 import { aiJobKey } from '../../shared/aiProcessing';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
@@ -48,7 +49,8 @@ function MealAddStatusPill({ status, onDismiss }: { status: MealAddStatus | null
   const color = status.state === 'saved' ? C.green : status.state === 'offline' ? C.coral : status.state === 'failed' ? C.danger : C.blue;
   return <View style={{ gap: 8 }}>
     <Pressable accessibilityRole="button" accessibilityLabel={status.message + '. Dismiss'} accessibilityLiveRegion="polite" onPress={onDismiss}
-      style={{ alignSelf: 'center', maxWidth: '100%', minHeight: 34, borderRadius: 999, borderWidth: 1, borderColor: color, backgroundColor: C.cardInner, paddingHorizontal: 16, paddingVertical: 7, alignItems: 'center', justifyContent: 'center' }}>
+      style={{ alignSelf: 'center', maxWidth: '100%', minHeight: 42, borderRadius: 999, borderWidth: 1, borderColor: color, backgroundColor: C.cardInner, paddingHorizontal: 14, paddingVertical: 5, flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center' }}>
+      {status.state === 'saved' && <PhaseOneAnimation kind="mealCheck" size={30} active loop={false} fallback={<Check color={color} size={17} strokeWidth={3} />} />}
       <Text numberOfLines={1} style={{ color, fontSize: 13, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{status.message}</Text>
     </Pressable>
     {status.state === 'failed' && <View accessibilityRole="alert" style={{ alignSelf: 'center', width: '100%', maxWidth: 420, borderRadius: 18, backgroundColor: C.text, paddingHorizontal: 18, paddingVertical: 13, alignItems: 'center', gap: 2 }}>
@@ -1239,6 +1241,7 @@ export default function LogScreen() {
           <Text style={s.label}>{entry.name}</Text>
           <Text style={s.sub}>{entry.serving} · P {entry.macros.protein} · C {entry.macros.carbs} · F {entry.macros.fat}</Text>
         </View>
+        {n.mealAddStatus?.logId === entry.id && n.mealAddStatus.state === 'saved' && <PhaseOneAnimation kind="mealCheck" size={28} active loop={false} fallback={<Check color={C.green} size={16} strokeWidth={3} />} />}
         <Text style={{ color: C.text, fontWeight: '800' }}>{Math.round(entry.macros.calories)} kcal</Text>
         {heartButton(entry)}
         <Pressable accessibilityRole="button" accessibilityLabel={'Delete ' + entry.name}

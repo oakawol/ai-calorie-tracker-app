@@ -32,3 +32,9 @@ SOFTWARE.
 
 Source: lottie-react-native.
 Licence: Apache License 2.0.
+
+## Phase 1 app animations
+
+Goal celebration and meal check and footprints and water drop and streak flame and AI thinking and scanner animations were created for Oakawol Calorie Tracker.
+Selected original Lottie files live in assets/animations.
+No third party animation pack is bundled for Phase 1.

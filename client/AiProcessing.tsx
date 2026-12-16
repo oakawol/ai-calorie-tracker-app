@@ -21,6 +21,7 @@ import {
   type AiJobSnapshot,
 } from '../shared/aiProcessing';
 import { useAppTheme } from '../src/theme/ThemeContext';
+import PhaseOneAnimation from './PhaseOneAnimation';
 import { hapticButtonPress, hapticDelete, hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 
 export interface AiJobOptions<T> {
@@ -246,7 +247,9 @@ function AiSheet({
           </Pressable>
         </View>
 
-        <AiBlob size={blobSize} danger={job.status === 'error'} />
+        {job.status === 'processing' && /meal|label|packet/i.test(job.title)
+          ? <PhaseOneAnimation kind="scanner" size={blobSize} active fallback={<AiBlob size={blobSize} />} />
+          : <AiBlob size={blobSize} danger={job.status === 'error'} />}
 
         <View accessibilityLiveRegion="polite" style={{ width: '100%', alignItems: 'center', gap: 6, paddingHorizontal: 4 }}>
           <Text
@@ -351,7 +354,7 @@ function AiPill({ job, onPress }: { job: AiJobSnapshot; onPress: () => void }) {
         borderColor: colors.line, borderWidth: 1,
       }}>
         {ready
-          ? <Check color={colors.onAccent} size={19} strokeWidth={3} />
+          ? <PhaseOneAnimation kind="mealCheck" size={32} active loop={false} fallback={<Check color={colors.onAccent} size={19} strokeWidth={3} />} />
           : error
             ? <AlertCircle color="#FFFFFF" size={19} strokeWidth={2.5} />
             : <Sparkles color={colors.coral} size={18} strokeWidth={2.4} />}

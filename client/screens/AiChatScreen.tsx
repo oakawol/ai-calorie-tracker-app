@@ -40,6 +40,7 @@ import { useAiProcessing } from '../AiProcessing';
 import { aiJobKey } from '../../shared/aiProcessing';
 import { Button, C, Card, s } from '../ui';
 import AiCoachVoiceModal, { type CoachVoiceResult } from '../AiCoachVoiceModal';
+import PhaseOneAnimation from '../PhaseOneAnimation';
 
 const QUICK_ACTION_ICONS = { plan: CalendarDays, protein: Egg, weight: TrendingUp, review: ClipboardList } as const;
 
@@ -1047,7 +1048,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
                   <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={38} pose="sitting" />
                 </View>
                 <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9, flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                  <ActivityIndicator color={C.coral} size="small" />
+                  <PhaseOneAnimation kind="aiThinking" size={44} active fallback={<ActivityIndicator color={C.coral} size="small" />} />
                   <Text style={s.sub}>Thinking…</Text>
                 </View>
               </View>

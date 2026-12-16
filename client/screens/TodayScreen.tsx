@@ -1,8 +1,9 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
-import React, { useCallback, useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo, Animated, Easing, Modal, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router, useFocusEffect } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { router, useFocusEffect, useIsFocused } from 'expo-router';
 import Svg, { Circle, G } from 'react-native-svg';
 import {
   Activity, Apple, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp,
@@ -17,10 +18,11 @@ import { useUserPixelSprite } from '../PixelAvatarPicker';
 import StepsDetailModal from '../StepsDetailModal';
 import FestivalHomeDecoration from '../FestivalHomeDecoration';
 import IndoreWeather from '../IndoreWeather';
+import PhaseOneAnimation from '../PhaseOneAnimation';
 import CalorieRing from '../../src/components/CalorieRing';
 import { getHealthStatus, readHealthSummary, type HealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { useNutrition } from '../../src/store';
-import { hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
+import { hapticGoalCelebration, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { localDate } from '../../shared/dates';
 import { homeGreeting, nightLine } from '../../shared/greeting';
 import { balanceScores, stepsDistanceKm } from '../../shared/insights';
@@ -67,9 +69,29 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
   steps: number | null; goal: number; burnKcal: number | null; distanceKm: number | null; spriteId: string; onPress: () => void;
 }) {
   const { width } = useWindowDimensions();
+  const focused = useIsFocused();
   const compact = width < 380;
   const percent = steps === null ? 0 : Math.min(100, Math.round(steps / Math.max(1, goal) * 100));
   const fill = steps === null || steps <= 0 ? 0 : Math.max(7, Math.min(100, steps / Math.max(1, goal) * 100));
+  const fillAnim = React.useRef(new Animated.Value(0)).current;
+  React.useEffect(() => {
+    let alive = true;
+    if (!focused) {
+      fillAnim.stopAnimation();
+      return;
+    }
+    void AccessibilityInfo.isReduceMotionEnabled().then(reduced => {
+      if (!alive) return;
+      fillAnim.stopAnimation();
+      if (reduced) {
+        fillAnim.setValue(fill);
+        return;
+      }
+      fillAnim.setValue(0);
+      Animated.timing(fillAnim, { toValue: fill, duration: 900, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
+    }).catch(() => fillAnim.setValue(fill));
+    return () => { alive = false; fillAnim.stopAnimation(); };
+  }, [fill, fillAnim, focused]);
   return <Pressable accessibilityRole="button" accessibilityLabel="Open steps detail" accessibilityValue={{ min: 0, max: 100, now: percent, text: percent + ' percent of steps goal' }}
     onPress={() => { void hapticTabSelect(); onPress(); }}
     style={({ pressed }) => ({ borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: C.line, backgroundColor: C.card, shadowOpacity: 0, elevation: 0, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
@@ -80,7 +102,7 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Footprints color={C.red} size={17} />
+            <PhaseOneAnimation kind="footprints" size={30} active={focused} loop={false} fallback={<Footprints color={C.red} size={17} />} />
             <Text style={{ color: C.muted, fontSize: compact ? 10 : 11, lineHeight: 15, fontWeight: '900', letterSpacing: compact ? 0.9 : 1.4, includeFontPadding: true }}>TODAY’S STEPS</Text>
           </View>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.12} style={{ color: C.text, fontSize: compact ? 23 : 27, lineHeight: compact ? 29 : 32, includeFontPadding: true, fontWeight: '900', letterSpacing: -0.7 }}>
@@ -95,7 +117,7 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
 
       <View>
         <View style={{ height: 18, borderRadius: 999, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, overflow: 'hidden' }}>
-          <View style={{ width: (fill + '%') as `${number}%`, minWidth: fill ? 22 : 0, height: '100%', borderRadius: 999, backgroundColor: C.coral }} />
+          <Animated.View style={{ width: fillAnim.interpolate({ inputRange: [0, 100], outputRange: ['0%', '100%'] }), minWidth: fill ? 22 : 0, height: '100%', borderRadius: 999, backgroundColor: C.coral }} />
           {[25, 50, 75].map(mark => <View key={mark} style={{ position: 'absolute', left: (mark + '%') as `${number}%`, top: 2, bottom: 2, width: 2, marginLeft: -1, borderRadius: 2, backgroundColor: C.line }} />)}
         </View>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 5, paddingHorizontal: 1 }}>
@@ -127,6 +149,8 @@ export default function TodayScreen() {
   const [burnOpen, setBurnOpen] = useState(false);
   const [stepsOpen, setStepsOpen] = useState(false);
   const [sheet, setSheet] = useState<'resources' | 'rewards' | null>(null);
+  const [celebration, setCelebration] = useState<string | null>(null);
+  const celebrationCheckedRef = useRef('');
   const [routineInput, setRoutineInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -182,6 +206,31 @@ export default function TodayScreen() {
     { label: 'Water', value: (waterTotal / 1000).toFixed(1) + ' / ' + (waterGoal / 1000).toFixed(1) + ' L', fraction: waterGoal ? waterTotal / waterGoal : 0, done: waterTotal >= waterGoal, color: C.blue },
   ], [goal.calories, goal.protein, steps, stepsGoal, total.calories, total.protein, waterGoal, waterTotal]);
   const doneCount = targets.filter(t => t.done).length;
+  const completedGoals = targets.filter(t => t.done).map(t => t.label).join('|');
+  useEffect(() => {
+    if (!completedGoals) return;
+    const checkKey = today + ':' + completedGoals;
+    if (celebrationCheckedRef.current === checkKey) return;
+    celebrationCheckedRef.current = checkKey;
+    let alive = true;
+    const storageKey = 'oakawol.phase1.goalCelebrations.' + (owner ?? 'guest') + '.' + today;
+    void AsyncStorage.getItem(storageKey).then(async raw => {
+      const seen = new Set<string>(raw ? JSON.parse(raw) as string[] : []);
+      const next = completedGoals.split('|').find(label => !seen.has(label));
+      if (!next) return;
+      seen.add(next);
+      await AsyncStorage.setItem(storageKey, JSON.stringify([...seen]));
+      if (!alive) return;
+      setCelebration(next);
+      void hapticGoalCelebration();
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [completedGoals, owner, today]);
+  useEffect(() => {
+    if (!celebration) return;
+    const timer = setTimeout(() => setCelebration(null), 2400);
+    return () => clearTimeout(timer);
+  }, [celebration]);
   const left = Math.round(goal.calories - total.calories);
   const zoneMax = Math.max(goal.calories * 1.25, total.calories * 1.05, 1);
   const hour = new Date().getHours();
@@ -390,6 +439,13 @@ export default function TodayScreen() {
 
       <View style={{ height: 18 }} />
     </Page>
+    {!!celebration && <View pointerEvents="none" accessibilityLiveRegion="polite" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 80, elevation: 80, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 }}>
+      <View style={{ width: '100%', maxWidth: 330, alignItems: 'center', gap: 4, borderRadius: 30, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, paddingHorizontal: 22, paddingTop: 14, paddingBottom: 20 }}>
+        <PhaseOneAnimation kind="goalCelebration" size={168} active loop={false} fallback={<Sparkles color={C.green} size={64} />} />
+        <Text style={{ color: C.text, fontSize: 22, lineHeight: 28, fontWeight: '900', textAlign: 'center' }}>{celebration} goal complete</Text>
+        <Text style={[s.sub, { textAlign: 'center' }]}>Beautiful work. This one is yours.</Text>
+      </View>
+    </View>}
     <FloatingAdd />
     <StepsDetailModal visible={stepsOpen} onClose={() => setStepsOpen(false)} owner={owner} stepsGoal={stepsGoal} />
     <Modal visible={sheet !== null} transparent animationType="slide" onRequestClose={() => setSheet(null)}>
@@ -409,7 +465,7 @@ export default function TodayScreen() {
           </> : <>
             <Text style={{ color: C.text, fontSize: 22, fontWeight: '900' }}>Rewards</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Flame color={C.orange} size={22} />
+              <PhaseOneAnimation kind="streakFlame" size={34} active={sheet === 'rewards'} fallback={<Flame color={C.orange} size={22} />} />
               <Text style={{ color: C.text, fontSize: 17, fontWeight: '900' }}>{n.streak.current} day streak</Text>
             </View>
             <Text style={s.sub}>Best streak {n.streak.longest} days. You hold {n.streak.freezes} freeze{n.streak.freezes === 1 ? '' : 's'}.</Text>

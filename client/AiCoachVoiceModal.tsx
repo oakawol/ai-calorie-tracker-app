@@ -7,6 +7,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import { Camera, Captions, Check, Image as ImageIcon, Mic, MicOff, Plus, Send, Settings2, Share2, X } from 'lucide-react-native';
+import PhaseOneAnimation from './PhaseOneAnimation';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   appendCaption, base64ToBytes, bytesToBase64, captionWordVisual, coachVoiceHeading,
@@ -940,7 +941,7 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
                   backgroundColor: dark ? '#14532D' : '#DCFCE7',
                 }}
               >
-                <Check size={15} color={dark ? '#BBF7D0' : '#166534'} />
+                <PhaseOneAnimation kind="aiThinking" size={30} active fallback={<Check size={15} color={dark ? '#BBF7D0' : '#166534'} />} />
                 <Text style={{ color: dark ? '#BBF7D0' : '#166534', fontSize: 12, fontWeight: '900' }}>
                   {state === 'speaking' ? 'Echo protected · Talk to interrupt' : 'Listening for your voice'}
                 </Text>

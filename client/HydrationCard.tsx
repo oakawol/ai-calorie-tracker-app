@@ -6,6 +6,7 @@ import { useIsFocused } from 'expo-router';
 import { useNutrition } from '../src/store';
 import { hapticStrongSelection, hapticWaterDrop } from '../src/utils/haptics';
 import HydrationLiquid from './HydrationLiquid';
+import PhaseOneAnimation from './PhaseOneAnimation';
 import { C, Card, s } from './ui';
 
 export function waterTotalMl(
@@ -41,7 +42,7 @@ export default function HydrationCard({ date }: { date?: string }) {
         <Text style={s.label}>Water</Text>
         <Text style={s.sub}>Food water counts in this total.</Text>
       </View>
-      <Droplets color={C.blue} size={22} />
+      <PhaseOneAnimation kind="waterDrop" size={38} active={focused} fallback={<Droplets color={C.blue} size={22} />} />
     </View>
     <View style={[s.row, { alignItems: 'flex-end', flexWrap: 'wrap' }]}>
       <Text style={{ color: C.blue, fontSize: 32, fontWeight: '900' }}>{(total / 1000).toFixed(1)}<Text style={{ color: C.muted, fontSize: 15, fontWeight: '700' }}> / {(goal / 1000).toFixed(1)} L</Text></Text>
