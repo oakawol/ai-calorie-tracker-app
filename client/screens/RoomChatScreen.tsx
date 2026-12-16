@@ -39,6 +39,7 @@ import ProfileAvatar from '../ProfileAvatar';
 import RoomProfile from '../RoomProfile';
 import RoomVideoModal from '../RoomVideoModal';
 import MessageActionOverlay from '../MessageActionOverlay';
+import { AnimatedBell, EnterMotion, MotionPressable, PopValue } from '../Motion';
 import MessageSwipe from '../MessageSwipe';
 import ReplyPreviewBar from '../ReplyPreviewBar';
 import { memberDisplayName, roomDisplayTitle } from '../../shared/chatProfile';
@@ -453,11 +454,11 @@ function LinkPreviewCard({ roomId, message, own, onLongPress }: { roomId: string
       onLongPress={onLongPress}
       style={{ marginTop: 7, width: 248, maxWidth: '100%', borderRadius: 14, overflow: 'hidden', backgroundColor: cardBackground }}
     >
-      {!!imageUri && <Image source={{ uri: imageUri }} style={{ width: '100%', height: 132 }} resizeMode="cover" />}
+      {!!imageUri && <Image fadeDuration={0} source={{ uri: imageUri }} style={{ width: '100%', height: 132 }} resizeMode="cover" />}
       <View style={{ paddingHorizontal: 11, paddingVertical: 9 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           {faviconUri ? (
-            <Image source={{ uri: faviconUri }} style={{ width: 16, height: 16, borderRadius: 4 }} resizeMode="contain" />
+            <Image fadeDuration={0} source={{ uri: faviconUri }} style={{ width: 16, height: 16, borderRadius: 4 }} resizeMode="contain" />
           ) : (
             <Globe size={15} color={own ? '#FFFFFF' : dm.accent} strokeWidth={2.2} />
           )}
@@ -575,7 +576,7 @@ function RoomIconView({ room, accountId, fallbackName, fallbackUserId, fallbackA
     return () => { alive = false; };
   }, [accountId, icon?.kind, room.id, version]);
   if (icon?.kind === 'emoji' && icon.value) return <Text style={{ fontSize: size * 0.62 }}>{icon.value}</Text>;
-  if (icon?.kind === 'photo' && uri) return <Image source={{ uri }} style={{ width: size, height: size, borderRadius: size / 2 }} resizeMode="cover" />;
+  if (icon?.kind === 'photo' && uri) return <Image fadeDuration={0} source={{ uri }} style={{ width: size, height: size, borderRadius: size / 2 }} resizeMode="cover" />;
   return <ProfileAvatar name={fallbackName || room.name} userId={fallbackUserId} avatarRef={fallbackAvatarRef} size={size} />;
 }
 
@@ -1010,7 +1011,7 @@ function ImageBubble({ roomId, message, onOpen, onLongPress }: { roomId: string;
   );
   return (
     <Pressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)}>
-      <Image source={source} fadeDuration={0} style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }]} resizeMode={sticker ? 'contain' : 'cover'} />
+      <EnterMotion><Image source={source} fadeDuration={0} style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }]} resizeMode={sticker ? 'contain' : 'cover'} /></EnterMotion>
       {isHdRoomImage(message) && !sticker && (
         <View style={{ position: 'absolute', right: 8, bottom: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
           <Text style={{ color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '900', letterSpacing: 0.6, includeFontPadding: true }}>HD</Text>
@@ -1294,7 +1295,7 @@ function ReplyComposerCard({ roomId, message, editing, onCancel }: {
       {summary.showThumbnail && (
         <View style={styles.replyThumb}>
           {thumb
-            ? <Image source={{ uri: thumb }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+            ? <Image fadeDuration={0} source={{ uri: thumb }} style={StyleSheet.absoluteFill} resizeMode="cover" />
             : <LinearGradient colors={message.kind === 'video' ? ['#06B6D4', '#8B5CF6'] : ['#F59E0B', '#EC4899']} style={StyleSheet.absoluteFill} />}
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
             {message.kind === 'video'
@@ -3678,7 +3679,7 @@ export default function RoomChatScreen() {
             </Pressable>
           )}
           ListEmptyComponent={!loading ? (
-            <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: dm.line }]}>
+            <EnterMotion><View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: dm.line }]}>
               <View style={[styles.emptyIcon, { backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
                 <Users size={34} color={dm.accent} />
               </View>
@@ -3686,7 +3687,7 @@ export default function RoomChatScreen() {
               <Text style={{ color: colors.muted, textAlign: 'center', lineHeight: 21 }}>
                 Tap Room above to create your first room and send the invite code to friends, or tap Join and enter a code to join a room.
               </Text>
-            </View>
+            </View></EnterMotion>
           ) : null}
           renderItem={({ item: room }) => {
             const other = room.members.find(member => member.userId !== me);
@@ -3895,7 +3896,7 @@ export default function RoomChatScreen() {
   return (
     <ChatTransition leaving={leavingChat} onExited={() => { setActiveRoomId(null); setLeavingChat(false); setNewBelowCount(0); setUnreadAnchor(null); anchorRef.current = null; void refreshRooms().catch(() => undefined); }}>
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: dm.bg }} behavior={undefined}>
-      {showWallpaperPhoto && <Image source={{ uri: wallpaperPhotoUri ?? '' }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
+      {showWallpaperPhoto && <Image fadeDuration={0} source={{ uri: wallpaperPhotoUri ?? '' }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
       <LinearGradient
         pointerEvents="none"
         colors={[...floatingGlass.gradient]}
@@ -4187,9 +4188,9 @@ export default function RoomChatScreen() {
                     </View>
                   )}
                   {(message.reactions ?? []).length > 0 && (
-                    <View style={[styles.reactionChip, { backgroundColor: dm.surface, borderColor: dm.line, left: 16 }]}>
+                    <PopValue trigger={(message.reactions ?? []).map(r => r.emoji).join('')}><View style={[styles.reactionChip, { backgroundColor: dm.surface, borderColor: dm.line, left: 16 }]}>
                       <Text style={{ fontSize: 12.5, color: dm.text }}>{(message.reactions ?? []).map(r => r.emoji).join(' ')}{(message.reactions ?? []).length > 1 ? ` ${(message.reactions ?? []).length}` : ''}</Text>
-                    </View>
+                    </View></PopValue>
                   )}
                   </Pressable>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, alignSelf: own ? 'flex-end' : 'flex-start', marginTop: hasReactions ? 17 : 3, minHeight: showWallpaperPhoto ? 22 : 15, paddingHorizontal: showWallpaperPhoto ? 9 : 4, paddingVertical: showWallpaperPhoto ? 3 : 0, borderRadius: 999, backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : 'transparent' }}>
@@ -4252,10 +4253,10 @@ export default function RoomChatScreen() {
       />
       {showEmoji && (
         <View style={[styles.emojiRow, { backgroundColor: colors.card, borderColor: colors.line }]}>
-          {EMOJIS.map(emoji => (
-            <Pressable key={emoji} accessibilityLabel={`Add emoji ${emoji}`} onPress={() => setDraft(current => current + emoji)} style={styles.emojiButton}>
+          {EMOJIS.map((emoji, index) => (
+            <EnterMotion key={emoji} delay={index * 22}><MotionPressable accessibilityLabel={`Add emoji ${emoji}`} onPress={() => setDraft(current => current + emoji)} style={styles.emojiButton}>
               <Text style={{ fontSize: 22 }}>{emoji}</Text>
-            </Pressable>
+            </MotionPressable></EnterMotion>
           ))}
           <Pressable accessibilityLabel="Close" onPress={() => setShowEmoji(false)} style={[styles.emojiButton, { borderWidth: 0, borderColor: 'transparent', borderRadius: 999, backgroundColor: colors.cardInner, width: 92 }]}>
             <Text style={{ color: colors.text, fontWeight: '900', fontSize: 13 }}>Close</Text>
@@ -4499,7 +4500,7 @@ export default function RoomChatScreen() {
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingVertical: 2 }}>
               {albumDraft.photos.map((photo, index) => (
                 <View key={`${photo.uri}-${index}`} style={{ width: 86, height: 104, borderRadius: 16, overflow: 'hidden', backgroundColor: colors.cardInner }}>
-                  <Image source={{ uri: photo.displayUri ?? photo.uri }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+                  <Image fadeDuration={0} source={{ uri: photo.displayUri ?? photo.uri }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
                   <View style={{ position: 'absolute', left: 6, top: 6, minWidth: 24, height: 24, borderRadius: 12, backgroundColor: dm.accent, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}>
                     <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>{index + 1}</Text>
                   </View>

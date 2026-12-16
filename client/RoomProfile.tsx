@@ -36,6 +36,7 @@ import {
 } from 'lucide-react-native';
 import { dmChatTheme } from '../shared/chatContrast';
 import { CHAT_PROFILE_TABS, extractRoomLinks, memberDisplayName, type RoomLibraryKind } from '../shared/chatProfile';
+import { EmptyState, MotionPressable } from './Motion';
 import {
   downloadRoomDocument,
   primeRoomMediaCache,
@@ -106,7 +107,7 @@ function LinkPreviewThumb({ roomId, message }: { roomId: string; message: RoomMe
     }
     return () => { alive = false; };
   }, [hasImage, message.id, roomId]);
-  if (uri) return <Image source={{ uri }} resizeMode="cover" style={{ width: 52, height: 52 }} />;
+  if (uri) return <Image fadeDuration={0} source={{ uri }} resizeMode="cover" style={{ width: 52, height: 52 }} />;
   return <Link2 size={24} color="#FFFFFF" />;
 }
 
@@ -140,7 +141,7 @@ function MediaThumb({ roomId, message, size, onPress }: {
       style={{ width: size, height: size, backgroundColor: dm.surfaceStrong, overflow: 'hidden' }}
     >
       {uri ? (
-        <Image source={{ uri }} resizeMode="cover" style={{ width: size, height: size }} />
+        <Image fadeDuration={0} source={{ uri }} resizeMode="cover" style={{ width: size, height: size }} />
       ) : (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
           <ImageIcon size={26} color={dm.muted} />
@@ -443,14 +444,7 @@ export default function RoomProfile({
           </Pressable>
         </>
       ) : (
-        <>
-          <Text style={{ color: dm.text, fontSize: 16, lineHeight: 21, fontWeight: '800', textAlign: 'center', includeFontPadding: true }}>
-            {tab === 'documents' ? 'No documents yet' : tab === 'media' ? 'No images or videos yet' : 'No links yet'}
-          </Text>
-          <Text style={{ color: dm.muted, fontSize: 13, lineHeight: 18, textAlign: 'center', includeFontPadding: true }}>
-            {tab === 'documents' ? 'Documents shared in this chat will appear here.' : tab === 'media' ? 'Images and videos shared in this chat will appear here.' : 'Links shared in this chat will appear here.'}
-          </Text>
-        </>
+        <EmptyState title={tab === 'documents' ? 'No documents yet' : tab === 'media' ? 'No images or videos yet' : 'No links yet'} message={tab === 'documents' ? 'Documents shared in this chat will appear here.' : tab === 'media' ? 'Images and videos shared in this chat will appear here.' : 'Links shared in this chat will appear here.'} />
       )}
     </View>
   );

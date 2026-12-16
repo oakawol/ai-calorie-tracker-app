@@ -40,7 +40,7 @@ interface NutritionContext extends AccountData {
   completeOnboarding(profile: Profile): Promise<void>;
   addWater(amountMl: number, date?: string): Promise<WaterLog>; deleteWater(id: string): Promise<void>;
   runWeeklyCoach(): Promise<CoachCheckin>;
-  healthSyncMessage: string | null; syncHealth(): Promise<void>;
+  healthSyncMessage: string | null; syncHealth(): Promise<void>; refreshData(): Promise<void>;
   authKind: 'guest' | 'oracle';
   uploadMealPhoto(imageBase64: string): Promise<string | null>;
   deleteAccount(): Promise<void>;
@@ -435,6 +435,32 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   // A failed network attempt is retried when diary data changes or the app reopens.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, today, data]);
+  async function refreshDataInternal(): Promise<void> {
+    setToday(localDate());
+    const owner = userRef.current?.id;
+    if (authKind.current === 'oracle' && owner) {
+      const dirty = Boolean(await AsyncStorage.getItem(dirtyKey(owner)).catch(() => null));
+      if (dirty) {
+        scheduleOracleSync(dataRef.current, 0);
+      } else {
+        try {
+          setSyncStatus('syncing');
+          const remoteResult = await oracleLoadDiary<AccountData>();
+          if (userRef.current?.id !== owner) return;
+          const parsed = remoteResult.data ? readData(JSON.stringify(remoteResult.data)) : null;
+          if (parsed && (remoteResult.updatedAt ?? 0) >= (diaryUpdatedAtRef.current ?? 0)) {
+            diaryUpdatedAtRef.current = remoteResult.updatedAt;
+            await persist(parsed, accountKey(owner));
+            if (userRef.current?.id === owner) apply(parsed);
+          }
+          setSyncStatus('synced');
+        } catch {
+          setSyncStatus('error');
+        }
+      }
+    }
+    await syncHealthInternal(false).catch(() => undefined);
+  }
   async function syncHealthInternal(manual = true): Promise<void> {
     if (healthSyncing.current) return;
     const owner = userRef.current?.id; const turn = revision.current;
@@ -500,6 +526,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (result) void hapticRingTick();
     },
     async syncHealth() { await syncHealthInternal(true); },
+    async refreshData() { await refreshDataInternal(); },
     recentFoods: data.foodHistory, frequentFoods: frequent, streak,
     setSelectedDate: date => { parseLocalDate(date); setSelectedDate(date); }, syncStatus, error, dismissError: () => setError(null), mealAddStatus, dismissMealAddStatus: () => setMealAddStatus(null),
     async addFood(food, meal, date = selectedDate, options) {

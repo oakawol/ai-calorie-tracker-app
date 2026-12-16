@@ -379,7 +379,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
   const previewPhotoHeight = previewPhotoWidth ? previewPhotoWidth / previewAspect : undefined;
   const capturePreview = captured && (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: darkPreview ? '#000000' : '#FFFFFF' }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <Image source={{ uri: captured.uri }} resizeMode="cover" blurRadius={28}
+      <Image fadeDuration={0} source={{ uri: captured.uri }} resizeMode="cover" blurRadius={28}
         style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
       <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#000000', opacity: darkPreview ? 0.48 : 0.30 }} />
       <View style={{ paddingTop: insets.top + 10, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -426,7 +426,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
             { scale: previewScale },
           ],
         }}>
-          <Image source={{ uri: captured.uri }} resizeMode="contain" style={{ width: '100%', height: '100%' }} />
+          <Image fadeDuration={0} source={{ uri: captured.uri }} resizeMode="contain" style={{ width: '100%', height: '100%' }} />
         </Animated.View>
         <View pointerEvents="none" style={{ position: 'absolute', bottom: 14, alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.82)', borderColor: 'rgba(255,255,255,0.38)', borderWidth: 1, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 8 }}>
           <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '800' }}>
@@ -530,7 +530,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
           <Pressable accessibilityRole="button" accessibilityLabel="Choose from gallery" onPress={() => void pickGallery()}
             style={{ width: 54, height: 54, borderRadius: 14, overflow: 'hidden', borderColor: '#FFFFFF', borderWidth: 2, backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' }}>
             {lastThumb
-              ? <Image source={{ uri: lastThumb }} resizeMode="cover" style={{ width: '100%', height: '100%' }} />
+              ? <Image fadeDuration={0} source={{ uri: lastThumb }} resizeMode="cover" style={{ width: '100%', height: '100%' }} />
               : <Images size={26} color="#FFFFFF" />}
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel="Take photo" disabled={busy} onPress={() => void capture()}

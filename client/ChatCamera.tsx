@@ -602,7 +602,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
           >
             <View style={[styles.previewMedia, { marginTop: insets.top + 8 }]}>
               {preview.kind === 'photo' ? (
-                <Image source={{ uri: preview.displayUri ?? preview.uri }} style={StyleSheet.absoluteFill} resizeMode="contain" />
+                <Image fadeDuration={0} source={{ uri: preview.displayUri ?? preview.uri }} style={StyleSheet.absoluteFill} resizeMode="contain" />
               ) : preview.kind === 'video' ? (
                 <CapturedVideo uri={preview.uri} />
               ) : preview.kind === 'text' ? (
@@ -611,7 +611,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                 </View>
               ) : (
                 <View style={styles.layoutGrid}>
-                  {preview.photos.map((photo) => <Image key={photo.uri} source={{ uri: photo.displayUri ?? photo.uri }} style={styles.layoutCell} resizeMode="cover" />)}
+                  {preview.photos.map((photo) => <Image fadeDuration={0} key={photo.uri} source={{ uri: photo.displayUri ?? photo.uri }} style={styles.layoutCell} resizeMode="cover" />)}
                 </View>
               )}
               <View style={[styles.previewTop, { paddingTop: 14 }]}>
@@ -765,7 +765,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                   style={({ pressed }) => [styles.galleryButton, recording && styles.dimmed, pressed && styles.pressed]}
                 >
                   {lastCaptureUri ? (
-                    <Image source={{ uri: lastCaptureUri }} style={styles.galleryThumb} resizeMode="cover" />
+                    <Image fadeDuration={0} source={{ uri: lastCaptureUri }} style={styles.galleryThumb} resizeMode="cover" />
                   ) : (
                     <ImageIcon size={23} color="#FFFFFF" />
                   )}

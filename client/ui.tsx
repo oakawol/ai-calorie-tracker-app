@@ -1,10 +1,11 @@
 import React from 'react';
-import { Platform, View, Text, Pressable, TextInput, ScrollView, useWindowDimensions, type TextStyle, type ViewStyle } from 'react-native';
+import { Animated, Easing, Platform, RefreshControl, View, Text, TextInput, ScrollView, useWindowDimensions, type TextStyle, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getCurrentPalette, useAppTheme, type AppPalette } from '../src/theme/ThemeContext';
 import { useScrollEdgeHaptics } from '../src/utils/scrollEdgeHaptics';
 import { hapticButtonPress } from '../src/utils/haptics';
 import { isTabletLandscape, TABLET_CONTENT_MAX_WIDTH } from '../shared/tabletLayout';
+import { MotionPressable, useReducedMotion } from './Motion';
 
 export const C: AppPalette = new Proxy({} as AppPalette, {
   get: (_target, property) => getCurrentPalette()[property as keyof AppPalette],
@@ -78,7 +79,7 @@ export const s: SharedStyles = new Proxy({} as SharedStyles, {
   }),
 });
 
-export function Page({ children, onScrollActivity, footer, safeArea = false, scrollRef, onScrollOffset, onViewportHeight }: { children: React.ReactNode; onScrollActivity?: () => void; footer?: React.ReactNode; safeArea?: boolean; scrollRef?: React.RefObject<ScrollView | null>; onScrollOffset?: (offset: number) => void; onViewportHeight?: (height: number) => void }) {
+export function Page({ children, onScrollActivity, footer, safeArea = false, scrollRef, onScrollOffset, onViewportHeight, refreshing = false, onRefresh }: { children: React.ReactNode; onScrollActivity?: () => void; footer?: React.ReactNode; safeArea?: boolean; scrollRef?: React.RefObject<ScrollView | null>; onScrollOffset?: (offset: number) => void; onViewportHeight?: (height: number) => void; refreshing?: boolean; onRefresh?: () => void }) {
   const onScroll = useScrollEdgeHaptics((event) => { onScrollActivity?.(); onScrollOffset?.(event.nativeEvent.contentOffset.y); });
   const { width, height } = useWindowDimensions();
   const tabletLandscape = isTabletLandscape(width, height, Platform.OS);
@@ -95,6 +96,7 @@ export function Page({ children, onScrollActivity, footer, safeArea = false, scr
         scrollEventThrottle={16}
         bounces
         alwaysBounceVertical
+        refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.coral} colors={[colors.coral, colors.green]} progressBackgroundColor={colors.card} /> : undefined}
       >
         {children}
       </ScrollView>
@@ -127,26 +129,16 @@ export function Card({ children, style }: { children: React.ReactNode; style?: V
 export function Button({ title, onPress, secondary = false, disabled = false, style, accessibilityLabel, selected }: { title: string; onPress: () => void; secondary?: boolean; disabled?: boolean; style?: ViewStyle; accessibilityLabel?: string; selected?: boolean }) {
   const { colors } = useAppTheme();
   return (
-    <Pressable
+    <MotionPressable
       accessibilityRole={selected === undefined ? 'button' : 'radio'}
-      accessibilityState={selected === undefined ? { disabled } : { disabled, checked: selected }}
       accessibilityLabel={accessibilityLabel ?? title}
+      accessibilityState={selected === undefined ? { disabled } : { disabled, checked: selected }}
       disabled={disabled}
       onPress={() => { void hapticButtonPress(); onPress(); }}
-      style={({ pressed }) => [
-        s.button,
-        {
-          backgroundColor: disabled ? colors.cardInner : secondary ? colors.cardInner : colors.coral,
-          borderWidth: 1,
-          borderColor: disabled ? colors.line : secondary ? colors.line : colors.coral,
-          opacity: pressed && !disabled ? 0.82 : 1,
-          transform: [{ scale: pressed && !disabled ? 0.985 : 1 }],
-        },
-        style,
-      ]}
+      style={[s.button, { backgroundColor: disabled ? colors.cardInner : secondary ? colors.cardInner : colors.coral, borderWidth: 1, borderColor: disabled ? colors.line : secondary ? colors.line : colors.coral }, style] as ViewStyle[]}
     >
       <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8} style={[s.buttonText, { color: disabled ? colors.muted : secondary ? colors.text : colors.onAccent, textAlign: 'center', flexShrink: 1 }]}>{title}</Text>
-    </Pressable>
+    </MotionPressable>
   );
 }
 
@@ -189,9 +181,18 @@ export function Field({ label, value, onChange, keyboard = false, onFocus, onBlu
 
 export function Progress({ value, color }: { value: number; color: string }) {
   const { colors } = useAppTheme();
+  const reduced = useReducedMotion();
+  const animated = React.useRef(new Animated.Value(Math.min(1, Math.max(0, value)))).current;
+  React.useEffect(() => {
+    const target = Math.min(1, Math.max(0, value));
+    if (reduced) { animated.setValue(target); return; }
+    const animation = Animated.timing(animated, { toValue: target, duration: 620, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [animated, reduced, value]);
   return (
     <View style={{ height: 6, backgroundColor: colors.cardInner, borderRadius: 8, overflow: 'hidden' }}>
-      <View style={{ height: 6, width: (Math.min(100, Math.max(0, value * 100)) + '%') as `${number}%`, backgroundColor: color, borderRadius: 8 }} />
+      <Animated.View style={{ height: 6, width: '100%', backgroundColor: color, borderRadius: 8, transformOrigin: 'left center', transform: [{ scaleX: animated }] }} />
     </View>
   );
 }

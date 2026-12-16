@@ -15,6 +15,8 @@ import { hapticGoalCelebration, hapticStrongSelection } from '../../src/utils/ha
 import WeeklyWrappedModal from '../WeeklyWrappedModal';
 import PixelGardenCard from '../PixelGardenCard';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
+import { EmptyState, EnterMotion, FeedbackBanner, MotionPressable, PopValue } from '../Motion';
+import PhaseOneAnimation from '../PhaseOneAnimation';
 
 export default function ProgressScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
@@ -40,6 +42,8 @@ export default function ProgressScreen() {
   const [permission, requestPermission] = useCameraPermissions();
   const camera = useRef<CameraView>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [goalCelebration, setGoalCelebration] = useState(0);
 
   const rangeStart = shiftDate(today, -range + 1);
   const data = useMemo(
@@ -79,6 +83,13 @@ export default function ProgressScreen() {
     [weekLogs],
   );
 
+  const badges = [
+    { label: 'First flame', detail: '1 day streak', unlocked: n.streak.longest >= 1, color: C.orange },
+    { label: 'Steady week', detail: '7 day streak', unlocked: n.streak.longest >= 7, color: C.green },
+    { label: 'Protein pro', detail: 'Protein goal today', unlocked: todayMacros.protein >= n.goals.protein, color: C.peach },
+    { label: 'Hydration hero', detail: 'Water goal today', unlocked: todayWater >= waterGoal, color: C.blue },
+  ];
+  const goalReached = n.profile.goal === 'lose' ? current <= n.profile.targetWeight : n.profile.goal === 'gain' ? current >= n.profile.targetWeight : Math.abs(current - n.profile.targetWeight) < 0.05;
   const loadSteps = useCallback(async () => {
     try {
       const status = await getHealthStatus(n.user?.id);
@@ -118,7 +129,7 @@ export default function ProgressScreen() {
   };
 
   return (
-    <Page>
+    <Page refreshing={refreshing} onRefresh={() => { setRefreshing(true); void Promise.allSettled([n.refreshData(), loadSteps()]).finally(() => setRefreshing(false)); }}>
       <Heading eyebrow="THE BIGGER PICTURE" title="Small steps. Real progress." subtitle="Weight, body, water, steps and your weekly story in one garden." action={<Button title="＋ Log weight" onPress={() => setOpen(true)} />} />
       <View style={[s.row, { flexWrap: 'wrap' }]}>
         {[
@@ -141,9 +152,9 @@ export default function ProgressScreen() {
           </View>
           <View style={{ flexDirection: 'row', gap: 6, alignSelf: compact ? 'flex-start' : 'auto' }}>
             {[7, 30, 90].map((days) => (
-              <Pressable key={days} accessibilityLabel={`${days} day weight trend`} accessibilityState={{ selected: range === days }} onPress={() => { if (range !== days) void hapticStrongSelection(); setRange(days); }} style={[s.pill, range === days && { backgroundColor: C.orange, borderColor: C.orange }]}>
+              <MotionPressable key={days} accessibilityLabel={`${days} day weight trend`} accessibilityState={{ selected: range === days }} onPress={() => { if (range !== days) void hapticStrongSelection(); setRange(days); }} style={[s.pill, range === days && { backgroundColor: C.orange, borderColor: C.orange }]}>
                 <Text style={[s.pillText, range === days && { color: C.onAccent, fontWeight: '900' }]}>{days}D</Text>
-              </Pressable>
+              </MotionPressable>
             ))}
           </View>
         </View>
@@ -189,9 +200,8 @@ export default function ProgressScreen() {
             {data.length === 1 && <Text style={[s.sub, { textAlign: 'center', fontSize: 12 }]}>One entry so far. Add another weight to see your trend line.</Text>}
           </View>
         ) : (
-          <View style={{ alignItems: 'center', gap: 6, paddingVertical: 24, paddingHorizontal: 18, borderRadius: 18, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner }}>
-            <Text style={{ color: C.text, fontSize: 15, lineHeight: 21, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>No weight entries in this range</Text>
-            <Text style={[s.sub, { fontSize: 12, lineHeight: 18, textAlign: 'center' }]}>Add your weight and your clear orange trend will appear here.</Text>
+          <View style={{ borderRadius: 18, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner }}>
+            <EmptyState title="No weight entries in this range" message="Add your weight and your clear orange trend will appear here." />
           </View>
         )}
         <Button title="Add weight" secondary onPress={() => setOpen(true)} />
@@ -211,11 +221,27 @@ export default function ProgressScreen() {
           <Progress value={todayWater / waterGoal} color={C.blue} />
         </Card>
         <Card style={{ flexGrow: 1, flexBasis: compact ? '100%' : '30%', minWidth: 0, gap: 10 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Flame color={C.orange} size={20} /><Text style={s.label}>Streak</Text></View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><PhaseOneAnimation kind="streakFlame" size={28} fallback={<Flame color={C.orange} size={20} />} /><Text style={s.label}>Streak</Text></View>
           <Text style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{n.streak.current} days</Text>
           <Text style={s.sub}>Longest {n.streak.longest} days · {n.streak.freezes} freezes ready.</Text>
         </Card>
       </View>
+
+      <Card>
+        <View style={s.row}><Text style={s.label}>Badges</Text><Text style={s.sub}>{badges.filter(badge => badge.unlocked).length} of {badges.length} unlocked</Text></View>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+          {badges.map((badge, index) => (
+            <EnterMotion key={badge.label} delay={index * 55} style={{ flexGrow: 1, flexBasis: compact ? '47%' : '22%', minWidth: 0 }}>
+              <View style={{ alignItems: 'center', gap: 5, padding: 13, borderRadius: 18, borderWidth: 1, borderColor: badge.unlocked ? badge.color : C.line, backgroundColor: C.cardInner, opacity: badge.unlocked ? 1 : 0.55 }}>
+                <PopValue trigger={badge.unlocked ? 1 : 0}>{badge.unlocked ? <PhaseOneAnimation kind="goalCelebration" size={44} loop={false} fallback={<Sparkles color={badge.color} size={28} />} /> : <Sparkles color={C.muted} size={28} />}</PopValue>
+                <Text style={{ color: C.text, fontSize: 13, lineHeight: 18, fontWeight: '900', textAlign: 'center' }}>{badge.label}</Text>
+                <Text style={[s.sub, { fontSize: 11, lineHeight: 15, textAlign: 'center' }]}>{badge.unlocked ? 'Unlocked' : badge.detail}</Text>
+              </View>
+            </EnterMotion>
+          ))}
+        </View>
+        {(goalReached || goalCelebration > 0) && <View style={{ alignItems: 'center', gap: 4 }}><PhaseOneAnimation key={goalCelebration} kind="goalCelebration" size={96} loop={false} /><Text style={{ color: C.green, fontSize: 16, lineHeight: 22, fontWeight: '900' }}>Weight goal reached</Text></View>}
+      </Card>
 
       <Card>
         <Text style={s.label}>Body</Text>
@@ -293,7 +319,7 @@ export default function ProgressScreen() {
       </Card>
 
       <PixelGardenCard calories={todayMacros.calories} calorieGoal={n.goals.calories} protein={todayMacros.protein} proteinGoal={n.goals.protein} waterMl={todayWater} waterGoalMl={waterGoal} mealsLogged={todayLogs.length} />
-      {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
+      {!!error && <FeedbackBanner kind="error" message={error} />}
 
       <WeeklyWrappedModal
         visible={wrappedOpen}
@@ -313,11 +339,11 @@ export default function ProgressScreen() {
           <Card style={{ width: '100%', maxWidth: 440, alignSelf: 'center' }}>
             <Text style={s.label}>A moment to check in</Text>
             <Field label="Weight (kg)" value={weight} onChange={setWeight} keyboard />
-            {!!error && <Text style={s.error}>{error}</Text>}
+            {!!error && <FeedbackBanner kind="error" message={error} />}
             <Button title="Save weight" onPress={() => {
               const value = Number(weight);
               if (!Number.isFinite(value) || value < 30 || value > 400) { setError('Enter a weight between 30 and 400 kg.'); return; }
-              void n.addWeight(value).then(() => { setOpen(false); setWeight(''); setError(''); }).catch((saveError) => setError(String(saveError.message)));
+              void n.addWeight(value).then(() => { const reached = n.profile.goal === 'lose' ? value <= n.profile.targetWeight : n.profile.goal === 'gain' ? value >= n.profile.targetWeight : Math.abs(value - n.profile.targetWeight) < 0.05; if (reached) { setGoalCelebration(count => count + 1); void hapticGoalCelebration(); } setOpen(false); setWeight(''); setError(''); }).catch((saveError) => setError(String(saveError.message)));
             }} />
             <Button title="Cancel" secondary onPress={() => setOpen(false)} />
           </Card>
@@ -329,7 +355,7 @@ export default function ProgressScreen() {
           <Text style={s.label}>Progress photo</Text>
           <Text style={s.sub}>Same light and same pose each time makes change easy to see.</Text>
           {permission?.granted && <CameraView ref={camera} style={{ height: Math.min(460, Math.max(320, width * 1.18)), width: '100%', borderRadius: 20, overflow: 'hidden' }} facing="back" />}
-          {!!error && <Text style={s.error}>{error}</Text>}
+          {!!error && <FeedbackBanner kind="error" message={error} />}
           <Button title={photoBusy ? 'Saving photo' : 'Capture and save'} disabled={photoBusy} onPress={() => void capturePhoto()} />
           <Button title="Cancel" secondary onPress={() => setCameraOpen(false)} />
         </View>

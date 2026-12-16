@@ -41,6 +41,7 @@ import { aiJobKey } from '../../shared/aiProcessing';
 import { Button, C, Card, s } from '../ui';
 import AiCoachVoiceModal, { type CoachVoiceResult } from '../AiCoachVoiceModal';
 import PhaseOneAnimation from '../PhaseOneAnimation';
+import { EmptyState, FeedbackBanner } from '../Motion';
 
 const QUICK_ACTION_ICONS = { plan: CalendarDays, protein: Egg, weight: TrendingUp, review: ClipboardList } as const;
 
@@ -1060,7 +1061,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
             )}
             {!!error && (
               <Card>
-                <Text accessibilityRole="alert" style={s.error}>{error}</Text>
+                <FeedbackBanner kind="error" message={error} />
                 {!!failedSend && signedIn && <Button title="Send again" secondary disabled={busy} onPress={() => void send(failedSend.content, failedSend)} />}
               </Card>
             )}
@@ -1072,7 +1073,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
           {!!voiceNote && <Text style={{ color: C.muted, fontSize: 11, textAlign: 'center', marginBottom: 6 }}>{voiceNote}</Text>}
           {!!photo && (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-              <Image source={{ uri: photo.uri }} style={{ width: 54, height: 54, borderRadius: 14 }} resizeMode="cover" />
+              <Image fadeDuration={0} source={{ uri: photo.uri }} style={{ width: 54, height: 54, borderRadius: 14 }} resizeMode="cover" />
               <Text style={{ color: C.text, fontSize: 13, flex: 1 }}>Photo attached. Write your question and send it 📷</Text>
               <Pressable accessibilityLabel="Remove photo" hitSlop={12} onPress={() => setPhoto(null)} style={({ pressed }) => ({ opacity: pressed ? 0.55 : 1 })}><X size={19} color={C.muted} /></Pressable>
             </View>
@@ -1141,7 +1142,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
               windowSize={7}
               removeClippedSubviews={Platform.OS === 'android'}
               contentContainerStyle={{ gap: 8, paddingBottom: 30 }}
-              ListEmptyComponent={<Text style={s.sub}>No coach chats yet. Tap New coach chat to start.</Text>}
+              ListEmptyComponent={<EmptyState title="No coach chats yet" message="Tap New coach chat to start." />}
               ListFooterComponent={(
                 <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 20, padding: 16, gap: 6, marginTop: 8 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>

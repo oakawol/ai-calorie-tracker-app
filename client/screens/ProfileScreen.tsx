@@ -21,12 +21,14 @@ import { bulkPlan, snapPace } from '../../shared/pace';
 import { TdeeBreakdown } from '../../src/components/TdeeBreakdown';
 import type { Profile } from '../../shared/types';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
+import { usePullRefresh } from '../usePullRefresh';
 
 const GOAL_FIELDS = ['displayName', 'age', 'height', 'weight', 'targetWeight', 'bodyFatPct', 'weeklyRateKg', 'dailyStepsGoal', 'sex', 'calculationBasis', 'activity', 'goal'] as const;
 const sameGoalProfile = (a: Profile, b: Profile) => GOAL_FIELDS.every((field) => (a[field] ?? null) === (b[field] ?? null));
 
 export default function ProfileScreen() {
   const n = useNutrition();
+  const pullRefresh = usePullRefresh();
   const [p, setP] = useState<Profile>(n.profile);
   const [savedGoalProfile, setSavedGoalProfile] = useState<Profile>(n.profile);
   const goalDirty = !sameGoalProfile(p, savedGoalProfile);
@@ -173,7 +175,7 @@ export default function ProfileScreen() {
   }, 'Journey targets saved.');
 
   return (
-    <Page scrollRef={profileScrollRef} onScrollOffset={(offset) => { profileScrollOffset.current = offset; }} onViewportHeight={(height) => { profileViewportHeight.current = height; }}>
+    <Page refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh} scrollRef={profileScrollRef} onScrollOffset={(offset) => { profileScrollOffset.current = offset; }} onViewportHeight={(height) => { profileViewportHeight.current = height; }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
         <ThemeLogo size={52} />
         <View style={{ flex: 1, minWidth: 0 }}>

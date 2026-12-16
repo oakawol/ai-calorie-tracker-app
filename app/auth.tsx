@@ -6,6 +6,7 @@ import { ArrowLeft, ArrowUpRight, MailCheck, ShieldCheck, Sparkles } from 'lucid
 import { useNutrition } from '../src/store';
 import { hapticButtonPress, hapticDelete, hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 import { Button, C, Card, Page, s } from '../client/ui';
+import { FeedbackBanner } from '../client/Motion';
 
 export default function AuthScreen() {
   const n = useNutrition();
@@ -15,6 +16,7 @@ export default function AuthScreen() {
   const [codeSent, setCodeSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [messageKind, setMessageKind] = useState<'success' | 'error'>('success');
   useEffect(() => {
     if (n.ready && n.user) router.replace(n.profile.onboardingCompleted ? '/' : '/onboarding');
   }, [n.ready, n.user, n.profile.onboardingCompleted]);
@@ -23,8 +25,8 @@ export default function AuthScreen() {
     if (busy || !n.ready) return;
     void hapticButtonPress();
     setBusy(true); setMessage('');
-    try { await action(); if (success) setMessage(success); void hapticGoalCelebration(); }
-    catch (error) { void hapticDelete(); setMessage(error instanceof Error ? error.message : 'Sign in could not finish. Please try again.'); }
+    try { await action(); if (success) { setMessageKind('success'); setMessage(success); } void hapticGoalCelebration(); }
+    catch (error) { void hapticDelete(); setMessageKind('error'); setMessage(error instanceof Error ? error.message : 'Sign in could not finish. Please try again.'); }
     finally { setBusy(false); }
   };
   const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
@@ -50,7 +52,7 @@ export default function AuthScreen() {
           <Button title="Verify and sign in" disabled={busy || code.length !== 6} onPress={() => void run(() => n.verifyOtp(email, code))} />
           <Button title="Send a new code" secondary disabled={busy} onPress={() => void run(() => n.requestOtp(email), 'New code sent.')} />
         </>}
-      {!!message && <Text accessibilityRole="alert" style={s.error}>{message}</Text>}
+      {!!message && <FeedbackBanner kind={messageKind} message={message} />}
       {busy && <ActivityIndicator color={C.coral} />}
     </Card>
     <Pressable accessibilityRole="button" accessibilityLabel="Continue without an account" disabled={busy || !n.ready} onPress={() => { void hapticTabSelect(); router.replace('/onboarding'); }} style={{ alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12 }}><Text style={{ color: C.text, fontSize: 13 }}>Continue without an account</Text><ArrowUpRight color={C.coral} size={15} /></Pressable>

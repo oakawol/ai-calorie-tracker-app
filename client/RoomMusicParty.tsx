@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppState, Appearance, Image, Linking, NativeModules, Platform, Pressable, ScrollView, Text, TextInput, TurboModuleRegistry, View, useWindowDimensions } from 'react-native';
 import { ChevronDown, ExternalLink, Music, Pause, Play, RotateCcw, SkipForward, Trash2, X } from 'lucide-react-native';
 import { useAppTheme } from '../src/theme/ThemeContext';
+import { EmptyState, Equalizer, MotionPressable } from './Motion';
 import {
   addRoomMusicSong, claimRoomMusicHost, controlRoomMusic, reactRoomMusic,
   removeRoomMusicSong, requestRoomMusic, resetRoomMusic, respondRoomMusicInvite, searchRoomMusic,
@@ -795,7 +796,7 @@ function RoomMusicPartyInner({
             ) : null}
             {expanded && playerPhase === 'loading' && posterVisible && current.thumbnailUrl ? (
               <View pointerEvents="none" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: '#000' }}>
-                <Image source={{ uri: current.thumbnailUrl }} style={{ width: '100%', height: '100%', opacity: 0.82 }} resizeMode="cover" />
+                <Image fadeDuration={0} source={{ uri: current.thumbnailUrl }} style={{ width: '100%', height: '100%', opacity: 0.82 }} resizeMode="cover" />
                 <View style={{ position: 'absolute', left: 12, bottom: 12, borderRadius: 999, backgroundColor: 'rgba(0,0,0,0.72)', paddingHorizontal: 12, paddingVertical: 7 }}>
                   <Text style={{ color: '#FFF8E7', fontSize: 12, fontWeight: '900' }}>Loading song</Text>
                 </View>
@@ -822,7 +823,7 @@ function RoomMusicPartyInner({
 
   const playerPlaceholder = current?.thumbnailUrl ? (
     <View style={{ width: '100%', aspectRatio: 16 / 9, borderRadius: 14, overflow: 'hidden', backgroundColor: '#000' }}>
-      <Image source={{ uri: current.thumbnailUrl }} style={{ width: '100%', height: '100%', opacity: 0.86 }} resizeMode="cover" />
+      <Image fadeDuration={0} source={{ uri: current.thumbnailUrl }} style={{ width: '100%', height: '100%', opacity: 0.86 }} resizeMode="cover" />
       {joined ? (
         <Pressable
           accessibilityLabel="Open music player"
@@ -847,7 +848,7 @@ function RoomMusicPartyInner({
     <>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           {current?.thumbnailUrl ? (
-            <Image source={{ uri: current.thumbnailUrl }} style={{ width: 64, height: 38, borderRadius: 9 }} resizeMode="cover" />
+            <Image fadeDuration={0} source={{ uri: current.thumbnailUrl }} style={{ width: 64, height: 38, borderRadius: 9 }} resizeMode="cover" />
           ) : (
             <View style={{ width: 64, height: 38, borderRadius: 9, backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
               <Music size={20} color={colors.coral} />
@@ -861,7 +862,8 @@ function RoomMusicPartyInner({
               {current ? (music.status === 'playing' ? 'A song is on. Tap to open the player.' : 'Song is ready.') : `${music.queue.length} ${music.queue.length === 1 ? 'song' : 'songs'} in the queue`}
             </Text>
           </View>
-          <Pressable
+          {!!current && <Equalizer playing={music.status === 'playing'} color={colors.green} />}
+          <MotionPressable
             accessibilityLabel={current ? 'Open music player' : 'Open music queue'}
             onPress={current
               ? invite && !isInviteHost && myInviteStatus !== 'accepted'
@@ -876,7 +878,7 @@ function RoomMusicPartyInner({
               : () => onExpandedChange(true)}
             style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: colors.green, alignItems: 'center', justifyContent: 'center' }}>
             <Play size={18} color="#10231A" />
-          </Pressable>
+          </MotionPressable>
           {current && canReset ? (
             <Pressable
               accessibilityLabel="Reset stuck music"
@@ -934,7 +936,7 @@ function RoomMusicPartyInner({
     <>
       <View style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 2, backgroundColor: colors.card }}>
         <Music size={18} color={colors.coral} />
-        <Text style={{ flex: 1, color: colors.text, fontWeight: '900', fontSize: 14 }}>Music party</Text>
+        <Text style={{ flex: 1, color: colors.text, fontWeight: '900', fontSize: 14 }}>Music party</Text><Equalizer playing={music.status === 'playing'} color={colors.green} />
         <Pressable accessibilityLabel="Minimise music player" onPress={() => onExpandedChange(false)} style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' }}>
           <ChevronDown size={20} color={colors.text} />
         </Pressable>
@@ -1210,7 +1212,7 @@ function RoomMusicPartyInner({
                 {searchResults.map(result => (
                   <View key={result.videoId} style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
                     {result.thumbnailUrl ? (
-                      <Image source={{ uri: result.thumbnailUrl }} style={{ width: 84, height: 47, borderRadius: 8 }} resizeMode="cover" />
+                      <Image fadeDuration={0} source={{ uri: result.thumbnailUrl }} style={{ width: 84, height: 47, borderRadius: 8 }} resizeMode="cover" />
                     ) : null}
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text numberOfLines={2} style={{ color: colors.text, fontWeight: '800', fontSize: 13 }}>{result.title}</Text>
@@ -1275,7 +1277,7 @@ function RoomMusicPartyInner({
               ) : null}
             </View>
             {music.queue.length === 0 ? (
-              <Text style={{ color: colors.muted, fontSize: 12 }}>The queue is empty. Add the first song.</Text>
+              <EmptyState title="The queue is empty" message="Add the first song." />
             ) : music.queue.map((song, index) => {
               const isCurrent = song.id === music.currentQueueId;
               const canRemove = song.addedBy === me || canControl;
@@ -1283,7 +1285,7 @@ function RoomMusicPartyInner({
                 <View key={song.id} style={{ flexDirection: 'row', gap: 10, alignItems: 'center', padding: 8, borderRadius: 14, backgroundColor: isCurrent ? colors.cardInner : 'transparent' }}>
                   <Text style={{ color: colors.muted, fontWeight: '900', width: 20 }}>{index + 1}</Text>
                   {song.thumbnailUrl ? (
-                    <Image source={{ uri: song.thumbnailUrl }} style={{ width: 72, height: 40, borderRadius: 8 }} resizeMode="cover" />
+                    <Image fadeDuration={0} source={{ uri: song.thumbnailUrl }} style={{ width: 72, height: 40, borderRadius: 8 }} resizeMode="cover" />
                   ) : null}
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text numberOfLines={2} style={{ color: colors.text, fontWeight: isCurrent ? '900' : '700', fontSize: 13 }}>
