@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { requireOptionalNativeModule } from 'expo-modules-core';
-import { APP_ICON_SLUGS, appIconNeedsSync, festivalForDate, type AppIconSlug } from '../data/appIcons';
+import { APP_ICON_SLUGS, appIconNeedsSync, festivalForDate, resolveSplashAppIcon, type AppIconSlug } from '../data/appIcons';
 import { localDate } from '../../shared/dates';
 export const APP_ICON_AUTO_KEY = '@oakawol/app-icon-auto/v1';
 export const APP_ICON_BASE_KEY = '@oakawol/app-icon/v1';
@@ -19,6 +19,14 @@ export async function getAppIconState() {
     AsyncStorage.getItem(APP_ICON_AUTO_KEY), AsyncStorage.getItem(APP_ICON_BASE_KEY), AsyncStorage.getItem(APP_ICON_CURRENT_KEY), nativeCurrentIcon(),
   ]);
   return { auto: auto !== '0', base: valid(base), current: valid(nativeCurrent ?? current) };
+}
+export async function getSplashAppIconSlug(date = localDate()): Promise<AppIconSlug> {
+  const [auto, base, current] = await Promise.all([
+    AsyncStorage.getItem(APP_ICON_AUTO_KEY),
+    AsyncStorage.getItem(APP_ICON_BASE_KEY),
+    AsyncStorage.getItem(APP_ICON_CURRENT_KEY),
+  ]);
+  return resolveSplashAppIcon(auto !== '0', valid(base ?? current), date);
 }
 export async function setNativeAppIcon(slug: AppIconSlug): Promise<boolean> {
   if (Platform.OS === 'web') return false;

@@ -9,6 +9,8 @@ import { NutritionProvider } from '../src/store';
 import { ThemeProvider, useAppTheme } from '../src/theme/ThemeContext';
 import { GlobalCompanion } from '../src/components/GlobalCompanion';
 import ThemeLogo from '../client/ThemeLogo';
+import { getSplashAppIconSlug } from '../src/services/appIcon';
+import type { AppIconSlug } from '../src/data/appIcons';
 import ReminderPrompt from '../client/ReminderPrompt';
 import UpdatePill from '../client/UpdatePill';
 import WidgetSync from '../client/WidgetSync';
@@ -43,6 +45,7 @@ const FIREFLIES = [
 function SplashOverlay() {
   const { colors } = useAppTheme();
   const [visible, setVisible] = useState(true);
+  const [iconSlug, setIconSlug] = useState<AppIconSlug>('default');
   const fade = useRef(new Animated.Value(1)).current;
   const stars = useRef(new Animated.Value(0)).current;
   const logo = useRef(new Animated.Value(0)).current;
@@ -58,7 +61,12 @@ function SplashOverlay() {
     const run = async () => {
       let firstLaunch = false;
       try {
-        firstLaunch = await AsyncStorage.getItem(SPLASH_SEEN_KEY) !== 'true';
+        const [seen, splashIcon] = await Promise.all([
+          AsyncStorage.getItem(SPLASH_SEEN_KEY),
+          getSplashAppIconSlug().catch(() => 'default' as AppIconSlug),
+        ]);
+        firstLaunch = seen !== 'true';
+        if (!cancelled) setIconSlug(splashIcon);
       } catch {
         firstLaunch = false;
       }
@@ -138,7 +146,7 @@ function SplashOverlay() {
       ))}
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, gap: 16 }}>
         <Animated.View style={{ transform: [{ translateY: logoLift }, { scale: logoScale }] }}>
-          <ThemeLogo size={116} />
+          <ThemeLogo size={116} iconSlug={iconSlug} />
         </Animated.View>
         <Animated.Text
           style={{

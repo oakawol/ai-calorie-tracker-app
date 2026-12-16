@@ -22,7 +22,7 @@ describe('primary app icon logo', () => {
   });
 
   it('shows the primary logo on header splash onboarding profile and settings', () => {
-    expect(readFileSync('app/_layout.tsx', 'utf8')).toContain('<ThemeLogo size={116} />');
+    expect(readFileSync('app/_layout.tsx', 'utf8')).toContain('<ThemeLogo size={116} iconSlug={iconSlug} />');
     expect(readFileSync('app/(tabs)/_layout.tsx', 'utf8')).toContain('width: 34, height: 34, marginRight: 8, flexShrink: 0');
     expect(readFileSync('app/onboarding.tsx', 'utf8')).toContain('<ThemeLogo size={34} />');
     expect(readFileSync('client/screens/ProfileScreen.tsx', 'utf8')).toContain('<ThemeLogo size={52} />');
@@ -37,6 +37,10 @@ describe('primary app icon logo', () => {
       expect(config[platform].splash.dark.image).toBe('./assets/splash-icon.png');
       expect(config[platform].splash.dark.backgroundColor).toBe('#000000');
     }
+    const splashPlugin = config.plugins.find((plugin: unknown) => Array.isArray(plugin) && plugin[0] === 'expo-splash-screen');
+    expect(splashPlugin[1].image).toBe('./assets/splash-icon.png');
+    expect(splashPlugin[1].backgroundColor).toBe('#FFFFFF');
+    expect(splashPlugin[1].dark.backgroundColor).toBe('#000000');
     expect(config.web.favicon).toBe('./assets/favicon.png');
     expect(existsSync('plugins/widget/ios/OakawolLogo.png')).toBe(true);
     expect(existsSync('plugins/widget/android/oakawol_logo.png')).toBe(true);

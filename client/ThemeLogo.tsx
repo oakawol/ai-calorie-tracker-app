@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { Image, Text, View } from 'react-native';
 import type { ThemeId } from '../src/theme/ThemeContext';
+import type { AppIconSlug } from '../src/data/appIcons';
+import { APP_ICON_SOURCES } from './appIconSources';
 
 const PRIMARY_LOGO = require('../assets/logos/logo-primary-256.png');
 
@@ -8,7 +10,8 @@ export function themeLogoSource(_mode?: ThemeId): number {
   return PRIMARY_LOGO;
 }
 
-export default function ThemeLogo({ size = 56 }: { size?: number; mode?: ThemeId }) {
+export default function ThemeLogo({ size = 56, iconSlug }: { size?: number; mode?: ThemeId; iconSlug?: AppIconSlug }) {
+  const source = iconSlug ? APP_ICON_SOURCES[iconSlug] : PRIMARY_LOGO;
   const [failed, setFailed] = useState(false);
   const radius = Math.max(6, size * 0.18);
   return (
@@ -31,9 +34,9 @@ export default function ThemeLogo({ size = 56 }: { size?: number; mode?: ThemeId
         <Text style={{ fontSize: Math.max(14, size * 0.55), lineHeight: Math.max(16, size * 0.65) }}>🍎</Text>
       ) : (
         <Image
-          source={PRIMARY_LOGO}
+          source={source}
           defaultSource={PRIMARY_LOGO}
-          accessibilityLabel="Oakawol primary app icon logo"
+          accessibilityLabel="Oakawol app icon logo"
           accessibilityRole="image"
           onError={() => setFailed(true)}
           style={{ width: size, height: size, flexShrink: 0 }}

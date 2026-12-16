@@ -1,10 +1,17 @@
 import { existsSync, readFileSync } from 'fs';
 import { describe, expect, it } from 'vitest';
-import { APP_ICON_SLUGS, appIconNeedsSync, festivalForDate } from '../src/data/appIcons';
+import { APP_ICON_SLUGS, appIconNeedsSync, festivalForDate, resolveSplashAppIcon } from '../src/data/appIcons';
 describe('festival app icons', () => {
   it('has 28 icons and no birthday', () => {
     expect(APP_ICON_SLUGS).toHaveLength(28);
     expect(APP_ICON_SLUGS).not.toContain('birthday');
+  });
+  it('uses the selected or festival icon on the JS splash', () => {
+    expect(resolveSplashAppIcon(false, 'winter', '2026-11-08')).toBe('winter');
+    expect(resolveSplashAppIcon(true, 'winter', '2026-11-08')).toBe('diwali');
+    expect(resolveSplashAppIcon(true, 'winter', '2026-06-15')).toBe('winter');
+    const sources = readFileSync('client/appIconSources.ts', 'utf8');
+    for (const slug of APP_ICON_SLUGS) expect(sources).toContain(`assets/app-icons/thumbs/${slug}.png`);
   });
   it('syncs native icon state on both platforms', () => {
     expect(appIconNeedsSync('default', 'default', 'theme-stardew-night', 'ios')).toBe(true);

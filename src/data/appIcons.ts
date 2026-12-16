@@ -44,6 +44,9 @@ export const FESTIVAL_WINDOWS: FestivalWindow[] = [
   w('diwali','Diwali','Happy Diwali','2026-11-06','2026-11-11',90), w('diwali','Diwali','Happy Diwali','2027-10-27','2027-10-31',90), w('diwali','Diwali','Happy Diwali','2028-10-15','2028-10-19',90),
   w('christmas','Christmas','Merry Christmas','2026-12-24','2026-12-26'), w('christmas','Christmas','Merry Christmas','2027-12-24','2027-12-26'), w('christmas','Christmas','Merry Christmas','2028-12-24','2028-12-26'),
 ];
+export function resolveSplashAppIcon(auto: boolean, base: AppIconSlug, date: string): AppIconSlug {
+  return auto ? festivalForDate(date)?.slug ?? base : base;
+}
 export function festivalForDate(date: string): FestivalWindow | null {
   return FESTIVAL_WINDOWS.filter(item => date >= item.start && date <= item.end)
     .sort((a, b) => b.priority - a.priority || a.start.localeCompare(b.start))[0] ?? null;

@@ -3,37 +3,38 @@ import { Image, Platform, Pressable, ScrollView, Text, View } from 'react-native
 import { chooseManualAppIcon, getAppIconState, setFestivalAppIconAuto } from '../src/services/appIcon';
 import type { AppIconSlug } from '../src/data/appIcons';
 import { useAppTheme } from '../src/theme/ThemeContext';
+import { APP_ICON_SOURCES } from './appIconSources';
 import { hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 
 const ICONS = [
-  ['default', 'Default', require('../assets/app-icons/thumbs/default.png')],
-  ['diwali', 'Diwali', require('../assets/app-icons/thumbs/diwali.png')],
-  ['holi', 'Holi', require('../assets/app-icons/thumbs/holi.png')],
-  ['eid', 'Eid', require('../assets/app-icons/thumbs/eid.png')],
-  ['christmas', 'Christmas', require('../assets/app-icons/thumbs/christmas.png')],
-  ['new-year', 'New Year', require('../assets/app-icons/thumbs/new-year.png')],
-  ['independence-day', '15 August', require('../assets/app-icons/thumbs/independence-day.png')],
-  ['republic-day', '26 January', require('../assets/app-icons/thumbs/republic-day.png')],
-  ['raksha-bandhan', 'Rakhi', require('../assets/app-icons/thumbs/raksha-bandhan.png')],
-  ['janmashtami', 'Janmashtami', require('../assets/app-icons/thumbs/janmashtami.png')],
-  ['navratri', 'Navratri', require('../assets/app-icons/thumbs/navratri.png')],
-  ['halloween', 'Halloween', require('../assets/app-icons/thumbs/halloween.png')],
-  ['mango-summer', 'Mango', require('../assets/app-icons/thumbs/mango-summer.png')],
-  ['monsoon', 'Monsoon', require('../assets/app-icons/thumbs/monsoon.png')],
-  ['winter', 'Winter', require('../assets/app-icons/thumbs/winter.png')],
-  ['makar-sankranti', 'Sankranti', require('../assets/app-icons/thumbs/makar-sankranti.png')],
-  ['lohri', 'Lohri', require('../assets/app-icons/thumbs/lohri.png')],
-  ['pongal', 'Pongal', require('../assets/app-icons/thumbs/pongal.png')],
-  ['basant-panchami', 'Basant', require('../assets/app-icons/thumbs/basant-panchami.png')],
-  ['maha-shivratri', 'Shivratri', require('../assets/app-icons/thumbs/maha-shivratri.png')],
-  ['ram-navami', 'Ram Navami', require('../assets/app-icons/thumbs/ram-navami.png')],
-  ['hanuman-jayanti', 'Hanuman', require('../assets/app-icons/thumbs/hanuman-jayanti.png')],
-  ['ganesh-chaturthi', 'Ganesh', require('../assets/app-icons/thumbs/ganesh-chaturthi.png')],
-  ['durga-puja', 'Durga Puja', require('../assets/app-icons/thumbs/durga-puja.png')],
-  ['dussehra', 'Dussehra', require('../assets/app-icons/thumbs/dussehra.png')],
-  ['valentine', 'Valentine', require('../assets/app-icons/thumbs/valentine.png')],
-  ['ramadan', 'Ramadan', require('../assets/app-icons/thumbs/ramadan.png')],
-  ['eid-al-adha', 'Eid al Adha', require('../assets/app-icons/thumbs/eid-al-adha.png')],
+  ['default', 'Default'],
+  ['diwali', 'Diwali'],
+  ['holi', 'Holi'],
+  ['eid', 'Eid'],
+  ['christmas', 'Christmas'],
+  ['new-year', 'New Year'],
+  ['independence-day', '15 August'],
+  ['republic-day', '26 January'],
+  ['raksha-bandhan', 'Rakhi'],
+  ['janmashtami', 'Janmashtami'],
+  ['navratri', 'Navratri'],
+  ['halloween', 'Halloween'],
+  ['mango-summer', 'Mango'],
+  ['monsoon', 'Monsoon'],
+  ['winter', 'Winter'],
+  ['makar-sankranti', 'Sankranti'],
+  ['lohri', 'Lohri'],
+  ['pongal', 'Pongal'],
+  ['basant-panchami', 'Basant'],
+  ['maha-shivratri', 'Shivratri'],
+  ['ram-navami', 'Ram Navami'],
+  ['hanuman-jayanti', 'Hanuman'],
+  ['ganesh-chaturthi', 'Ganesh'],
+  ['durga-puja', 'Durga Puja'],
+  ['dussehra', 'Dussehra'],
+  ['valentine', 'Valentine'],
+  ['ramadan', 'Ramadan'],
+  ['eid-al-adha', 'Eid al Adha'],
 ] as const;
 
 export default function AppIconPicker() {
@@ -74,10 +75,10 @@ export default function AppIconPicker() {
         <Text style={{ color: auto ? colors.coral : colors.muted, fontSize: 13, lineHeight: 18, fontWeight: '900' }}>{auto ? 'Auto festival icon ON' : 'Auto festival icon OFF'}</Text>
       </Pressable>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingVertical: 4 }}>
-        {ICONS.map(([slug, label, source]) => (
+        {ICONS.map(([slug, label]) => (
           <Pressable key={slug} accessibilityRole="button" accessibilityLabel={`${label} app icon`} accessibilityState={{ selected: selected === slug }}
             onPress={() => void choose(slug, label)} style={{ width: 76, alignItems: 'center', gap: 6 }}>
-            <Image source={source} style={{ width: 64, height: 64, borderRadius: 16, borderWidth: selected === slug ? 3 : 1, borderColor: selected === slug ? colors.coral : colors.line }} />
+            <Image source={APP_ICON_SOURCES[slug]} style={{ width: 64, height: 64, borderRadius: 16, borderWidth: selected === slug ? 3 : 1, borderColor: selected === slug ? colors.coral : colors.line }} />
             <Text numberOfLines={1} style={{ color: selected === slug ? colors.coral : colors.muted, fontSize: 11, lineHeight: 15, fontWeight: '800' }}>{label}</Text>
           </Pressable>
         ))}
