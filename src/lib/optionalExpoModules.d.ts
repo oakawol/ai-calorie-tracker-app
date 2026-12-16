@@ -8,6 +8,7 @@ declare module 'expo-media-library' {
     status: string;
   }
   export function requestPermissionsAsync(writeOnly?: boolean, granularPermissions?: string[]): Promise<PermissionResponse>;
+  export function getPermissionsAsync(writeOnly?: boolean, granularPermissions?: string[]): Promise<PermissionResponse>;
   export function saveToLibraryAsync(localUri: string): Promise<void>;
 }
 

@@ -21,7 +21,7 @@ import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { dmChatTheme } from '../../shared/chatContrast';
 import { liveRecordingBars, LIVE_RECORDING_BAR_COUNT, smoothVoiceAmplitude, smoothVoiceProgress } from '../../shared/voiceWaveform';
 import { applyVoicePlaybackRate, getSessionVoicePlaybackRate, loadVoicePlaybackRateForMessage, nextVoicePlaybackRate, saveVoicePlaybackRateForMessage, setSessionVoicePlaybackRate, voicePlaybackProgress, type VoicePlaybackRate } from '../../shared/voicePlaybackRate';
-import { hapticButtonPress, hapticTabSelect } from '../../src/utils/haptics';
+import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
 import ChatTransition from '../ChatTransition';
 import PixelAvatar from '../PixelAvatar';
@@ -34,6 +34,7 @@ import { isRoomStickerImage, roomImageFullLabel, roomImageMimeType } from '../..
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 import ProfileAvatar from '../ProfileAvatar';
 import RoomProfile from '../RoomProfile';
+import RoomVideoModal from '../RoomVideoModal';
 import MessageActionOverlay from '../MessageActionOverlay';
 import MessageSwipe from '../MessageSwipe';
 import ReplyPreviewBar from '../ReplyPreviewBar';
@@ -892,13 +893,9 @@ function AlbumBubble({ roomId, messages, onOpen, onLongPress }: { roomId: string
   );
 }
 
-function VideoBubble({ roomId, message, colors }: { roomId: string; message: RoomMessage; colors: ReturnType<typeof useAppTheme>['colors'] }) {
+function VideoBubble({ roomId, message, colors, onOpen }: { roomId: string; message: RoomMessage; colors: ReturnType<typeof useAppTheme>['colors']; onOpen: (message: RoomMessage) => void }) {
   const dm = dmChatTheme(useColorScheme());
   const [thumb, setThumb] = useState<string | null>(null);
-  const [playing, setPlaying] = useState(false);
-  const [source, setSource] = useState<{ uri: string; headers: Record<string, string> } | null>(null);
-  const [playerModule, setPlayerModule] = useState<typeof import('expo-video') | null>(null);
-  const [unavailable, setUnavailable] = useState(false);
   useEffect(() => {
     let alive = true;
     roomVideoThumbDataUri(roomId, message.id).then(value => { if (alive) setThumb(value); }).catch(() => undefined);
@@ -916,23 +913,8 @@ function VideoBubble({ roomId, message, colors }: { roomId: string; message: Roo
   if (message.mediaStatus === 'failed') {
     return <Text style={{ color: colors.danger, fontSize: 13 }}>Video could not be processed. Please send it again.</Text>;
   }
-  if (playing && source && playerModule) {
-    const { VideoView, useVideoPlayer } = playerModule;
-    const Player = () => {
-      const player = useVideoPlayer(source, instance => { instance.play(); });
-      return <VideoView player={player} style={styles.imageBox} contentFit="contain" nativeControls />;
-    };
-    return <Player />;
-  }
   return (
-    <Pressable accessibilityLabel="Play video" onPress={() => void (async () => {
-      try {
-        const [mod, src] = await Promise.all([import('expo-video'), roomVideoSource(roomId, message.id)]);
-        setPlayerModule(mod);
-        setSource(src);
-        setPlaying(true);
-      } catch { setUnavailable(true); }
-    })()} style={styles.imageBox}>
+    <Pressable accessibilityLabel="Open video full screen" onPress={() => onOpen(message)} style={styles.imageBox}>
       {thumb
         ? <Image source={{ uri: thumb }} style={[styles.imageBox, { position: 'absolute' }]} resizeMode="cover" />
         : <View style={[styles.imageBox, { position: 'absolute', backgroundColor: 'rgba(0,0,0,0.35)' }]} />}
@@ -941,11 +923,6 @@ function VideoBubble({ roomId, message, colors }: { roomId: string; message: Roo
           <Play size={24} color="#fff" />
         </View>
       </View>
-      {!!unavailable && (
-        <Text style={{ position: 'absolute', left: 8, top: 8, maxWidth: '72%', color: '#FFFFFF', fontSize: 11, lineHeight: 14, fontWeight: '700', backgroundColor: 'rgba(0,0,0,0.68)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, overflow: 'hidden', includeFontPadding: true }}>
-          You need the latest app update for video
-        </Text>
-      )}
       <View style={{ position: 'absolute', right: 8, bottom: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
         <Text style={{ color: '#FFFFFF', fontSize: 11, lineHeight: 14, fontWeight: '800', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{durationLabel(message.durationMs)}</Text>
       </View>
@@ -1272,6 +1249,7 @@ export default function RoomChatScreen() {
   const [joinError, setJoinError] = useState('');
   const joinShake = useRef(new Animated.Value(0)).current;
   const [fullImage, setFullImage] = useState<{ message: RoomMessage; uri: string | null; album?: RoomMessage[] } | null>(null);
+  const [fullVideo, setFullVideo] = useState<{ message: RoomMessage; autoSave: boolean } | null>(null);
   const [albumDraft, setAlbumDraft] = useState<{ photos: PickedAlbumPhoto[]; caption: string } | null>(null);
   const [activeAlbumUpload, setActiveAlbumUpload] = useState<{ albumId: string; total: number } | null>(null);
   const [fullImageFailed, setFullImageFailed] = useState(false);
@@ -2495,6 +2473,13 @@ export default function RoomChatScreen() {
     } catch { /* user cancelled share */ }
   };
 
+  const openFullVideo = (message: RoomMessage, autoSave = false) => {
+    if (message.deleted || message.mediaStatus === 'processing' || message.mediaStatus === 'failed') return;
+    void hapticButtonPress();
+    setActionFor(null);
+    setFullVideo({ message, autoSave });
+  };
+
   const openFullImage = (message: RoomMessage, album?: RoomMessage[]) => {
     if (!activeRoom) return;
     void hapticButtonPress();
@@ -3159,7 +3144,7 @@ export default function RoomChatScreen() {
                 <View style={{ maxWidth: '84%', minWidth: 0, alignItems: own ? 'flex-end' : 'flex-start' }}>
                 <Pressable
                   accessibilityLabel={message.deleted ? 'Deleted message' : 'Message options'}
-                  onLongPress={message.deleted ? undefined : () => { void hapticTabSelect(); setActionFor(message); }}
+                  onLongPress={message.deleted ? undefined : () => { if (message.kind === 'video') void hapticStrongSelection(); else void hapticTabSelect(); setActionFor(message); }}
                   style={[styles.bubble, { maxWidth: '100%' }, own ? { borderBottomRightRadius: 7 } : { borderBottomLeftRadius: 7 }, bareMedia ? { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: 'transparent' } : hasReply ? { paddingHorizontal: 7, paddingVertical: 7 } : message.kind === 'voice' ? { paddingHorizontal: 10, paddingVertical: 8 } : isEmojiOnly(message.text) && !message.deleted ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' } : null, unreadHighlight.has(message.id) ? { borderColor: UNREAD_ACCENT, borderWidth: 2 } : highlightId === message.id || message.mentions?.includes(me) ? { borderColor: dm.accent, borderWidth: 2 } : null, own
                     ? { backgroundColor: bareMedia || (!hasReply && isEmojiOnly(message.text) && !message.deleted) ? 'transparent' : dm.own, borderColor: 'transparent', borderWidth: 0 }
                     : { backgroundColor: bareMedia || (!hasReply && isEmojiOnly(message.text) && !message.deleted) ? 'transparent' : dm.other, borderColor: 'transparent', borderWidth: 0 }]}>
@@ -3197,7 +3182,7 @@ export default function RoomChatScreen() {
                     </View>
                   ) : message.kind === 'video' ? (
                     <View>
-                      <VideoBubble roomId={activeRoom.id} message={message} colors={colors} />
+                      <VideoBubble roomId={activeRoom.id} message={message} colors={colors} onOpen={openFullVideo} />
                       {!!message.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={activeRoom.members.map(member => memberDisplayName(member))} fontSize={chatFontSize} /></View>}
                     </View>
                   ) : message.kind === 'voice' ? (
@@ -3559,6 +3544,7 @@ export default function RoomChatScreen() {
           setActionFor(null);
         })}
         onReply={() => { if (actionFor && !actionFor.deleted) { setReplyTo(actionFor); setEditing(null); } setActionFor(null); }}
+        onSaveVideo={() => { if (actionFor && !actionFor.deleted) openFullVideo(actionFor, true); }}
         onPin={() => void act(async () => {
           if (!actionFor) return;
           const pinning = !pinnedIds.includes(actionFor.id);
@@ -3711,6 +3697,13 @@ export default function RoomChatScreen() {
         onPhoto={sendCameraPhoto}
         onVideo={sendCameraVideo}
         colors={{ accent: colors.coral, onAccent: colors.onAccent, surface: colors.card, text: colors.text }}
+      />
+      <RoomVideoModal
+        roomId={activeRoom.id}
+        message={fullVideo?.message ?? null}
+        autoSave={!!fullVideo?.autoSave}
+        onClose={() => setFullVideo(null)}
+        onSaved={() => showToast('Saved to Gallery')}
       />
       <Modal visible={!!fullImage} transparent animationType="fade" onRequestClose={() => setFullImage(null)}>
         <View {...fullImagePan.panHandlers} style={[styles.fullImageWrap, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 14 }]}>

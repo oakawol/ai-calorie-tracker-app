@@ -40,7 +40,6 @@ import {
   downloadRoomDocument,
   roomImageThumbDataUri,
   roomLibrary,
-  roomVideoSource,
   roomVideoThumbDataUri,
   setRoomNickname,
   type ChatRoom,
@@ -49,6 +48,7 @@ import {
 } from '../src/lib/roomChat';
 import { hapticButtonPress, hapticTabSelect } from '../src/utils/haptics';
 import ProfileAvatar from './ProfileAvatar';
+import RoomVideoModal from './RoomVideoModal';
 
 type LibraryState = {
   items: RoomMessage[];
@@ -189,8 +189,6 @@ export default function RoomProfile({
   const [savingNickname, setSavingNickname] = useState('');
   const [openingDocument, setOpeningDocument] = useState('');
   const [videoMessage, setVideoMessage] = useState<RoomMessage | null>(null);
-  const [videoSource, setVideoSource] = useState<{ uri: string; headers: Record<string, string> } | null>(null);
-  const [videoModule, setVideoModule] = useState<typeof import('expo-video') | null>(null);
 
   const loadLibrary = useCallback(async (kind: RoomLibraryKind, reset = false) => {
     const current = libraryRef.current[kind];
@@ -286,17 +284,9 @@ export default function RoomProfile({
     }
   };
 
-  const openVideo = async (message: RoomMessage) => {
+  const openVideo = (message: RoomMessage) => {
+    void hapticButtonPress();
     setVideoMessage(message);
-    setVideoSource(null);
-    try {
-      const [mod, source] = await Promise.all([import('expo-video'), roomVideoSource(room.id, message.id)]);
-      setVideoModule(mod);
-      setVideoSource(source);
-    } catch {
-      onToast('Video could not be opened.');
-      setVideoMessage(null);
-    }
   };
 
   const current = library[tab];
@@ -514,16 +504,6 @@ export default function RoomProfile({
     );
   };
 
-  const VideoPlayer = () => {
-    if (!videoModule || !videoSource) return <ActivityIndicator color="#FFFFFF" />;
-    const { VideoView, useVideoPlayer } = videoModule;
-    const Player = () => {
-      const player = useVideoPlayer(videoSource, instance => { instance.play(); });
-      return <VideoView player={player} style={{ width: '100%', height: '100%' }} contentFit="contain" nativeControls />;
-    };
-    return <Player />;
-  };
-
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} presentationStyle="fullScreen">
       <View style={{ flex: 1, backgroundColor: dm.bg, paddingTop: insets.top }}>
@@ -549,7 +529,7 @@ export default function RoomProfile({
                 roomId={room.id}
                 message={item}
                 size={mediaSize}
-                onPress={() => item.kind === 'video' ? void openVideo(item) : onOpenImage(item)}
+                onPress={() => item.kind === 'video' ? openVideo(item) : onOpenImage(item)}
               />
             )}
           />
@@ -691,21 +671,12 @@ export default function RoomProfile({
         </KeyboardAvoidingView>
       </Modal>
 
-      <Modal visible={!!videoMessage} animationType="fade" onRequestClose={() => setVideoMessage(null)} presentationStyle="fullScreen">
-        <View style={{ flex: 1, backgroundColor: '#000000', paddingTop: insets.top, paddingBottom: insets.bottom }}>
-          <View style={{ height: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14 }}>
-            <Text numberOfLines={1} style={{ flex: 1, color: '#FFFFFF', fontSize: 15, lineHeight: 20, fontWeight: '800', includeFontPadding: true }}>
-              {videoMessage?.senderName || 'Video'}
-            </Text>
-            <Pressable accessibilityLabel="Close video" onPress={() => setVideoMessage(null)} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: '#1C1C1E', alignItems: 'center', justifyContent: 'center' }}>
-              <X size={23} color="#FFFFFF" />
-            </Pressable>
-          </View>
-          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-            <VideoPlayer />
-          </View>
-        </View>
-      </Modal>
+      <RoomVideoModal
+        roomId={room.id}
+        message={videoMessage}
+        onClose={() => setVideoMessage(null)}
+        onSaved={() => onToast('Saved to Gallery')}
+      />
     </Modal>
   );
 }

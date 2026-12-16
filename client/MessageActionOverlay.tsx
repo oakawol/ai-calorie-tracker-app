@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Modal, Pressable, StyleSheet, Text, useColorScheme, View } from 'react-native';
-import { Pin, PinOff, Plus, Reply, RotateCcw, Trash2 } from 'lucide-react-native';
+import { Download, Pin, PinOff, Plus, Reply, RotateCcw, Trash2 } from 'lucide-react-native';
 import { dmChatTheme } from '../shared/chatContrast';
 import type { RoomMessage } from '../src/lib/roomChat';
-import { hapticButtonPress, hapticTabSelect } from '../src/utils/haptics';
+import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 
 export const MESSAGE_REACTIONS = ['❤️', '😂', '😮', '😢', '😡', '👍'];
 const MORE_REACTIONS = ['🙏', '🔥', '👏', '🎉', '💪', '🥗', '🍎', '☕', '🤔', '😴', '🥹', '🫶'];
@@ -17,7 +17,7 @@ function previewLabel(message: RoomMessage): string {
   return message.text;
 }
 
-export default function MessageActionOverlay({ message, own, pinned, reactionsOnly = false, onClose, onReact, onReply, onPin, onDeleteForMe, onUnsend }: {
+export default function MessageActionOverlay({ message, own, pinned, reactionsOnly = false, onClose, onReact, onReply, onPin, onDeleteForMe, onUnsend, onSaveVideo }: {
   message: RoomMessage | null;
   own: boolean;
   pinned: boolean;
@@ -28,6 +28,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   onPin: () => void;
   onDeleteForMe: () => void;
   onUnsend: () => void;
+  onSaveVideo?: () => void;
 }) {
   const scheme = useColorScheme();
   const dm = dmChatTheme(scheme);
@@ -90,6 +91,12 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
           </View>}
 
           {!reactionsOnly && <View style={[styles.menu, { alignSelf: align, backgroundColor: menuBackground, shadowColor: dark ? '#000000' : '#888888' }]}>
+            {message.kind === 'video' && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed' && onSaveVideo && (
+              <Pressable accessibilityLabel="Save video" onPress={() => { void hapticStrongSelection(); onSaveVideo(); }} style={({ pressed }) => [styles.menuRow, { backgroundColor: '#FFA637', marginHorizontal: 8, marginTop: 2, borderRadius: 18 }, pressed && { opacity: 0.82 }]}>
+                <Download size={25} color="#2D1E05" strokeWidth={2.4} />
+                <Text style={[styles.menuText, { color: '#2D1E05', fontWeight: '800' }]}>Save video</Text>
+              </Pressable>
+            )}
             <Pressable accessibilityLabel="Reply" onPress={() => { void hapticButtonPress(); onReply(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
               <Reply size={25} color={textColor} strokeWidth={2.1} />
               <Text style={[styles.menuText, { color: textColor }]}>Reply</Text>
