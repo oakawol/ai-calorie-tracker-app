@@ -3,7 +3,8 @@ import type { ScannerEstimate } from '../../shared/types';
 import { oracleScannerRequest } from '../lib/oracleAuth';
 import { getScannerCredentials } from '../lib/scannerSettings';
 import { validateEstimate } from './aiMealScanner';
-import { assertVoiceEstimateMatches, buildVoiceParsePrompt, cleanTranscript, referenceVoiceMeal, VOICE_TRANSCRIPT_PROMPT } from '../../shared/voiceMeal';
+import { assertVoiceEstimateMatches, buildVoiceParsePrompt, cleanTranscript, referenceVoiceMeal } from '../../shared/voiceMeal';
+import { TRANSCRIBE_CUSTOM_VOCABULARY, TRANSCRIBE_RECORDED_MODEL } from '../../shared/transcribeLive';
 
 export interface VoiceMealInput { text?: string; audioBase64?: string; mimeType?: string; correction?: boolean }
 export interface VoiceAudioPayload { audioBase64: string; mimeType: string }
@@ -11,6 +12,7 @@ export interface VoiceAudioPayload { audioBase64: string; mimeType: string }
 export const VOICE_MEAL_PROMPT = buildVoiceParsePrompt('char roti aur thoda sa chawal');
 
 const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
+const GEMINI_TRANSCRIBE_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${TRANSCRIBE_RECORDED_MODEL}:generateContent`;
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 const MAX_AUDIO_BYTES = 6 * 1024 * 1024 - 16384;
 const MAX_AUDIO_BASE64 = 4 * Math.ceil(MAX_AUDIO_BYTES / 3);
@@ -45,7 +47,6 @@ const RESPONSE_SCHEMA = {
   required: ['food_name', 'serving_description', 'estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'ingredients', 'confidence'],
 };
 
-const TRANSCRIPT_SCHEMA = { type: 'object', additionalProperties: false, properties: { transcript: { type: 'string' } }, required: ['transcript'] };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -172,11 +173,58 @@ async function geminiJson(parts: unknown[], schema: unknown, apiKey: string, sig
   try { return JSON.parse(answer); } catch { throw new Error('No meal was understood. Try describing the foods and quantities again.'); }
 }
 
+async function transcribeWithOwnKey(input: VoiceMealInput, apiKey: string, signal: AbortSignal): Promise<string> {
+  const body = JSON.stringify({
+    contents: [{ role: 'user', parts: [{ inlineData: { mimeType: input.mimeType, data: input.audioBase64 } }] }],
+    generationConfig: {
+      audioTranscriptionConfig: {
+        languageCodes: ['hi-IN', 'en-IN'],
+        customVocabulary: [...TRANSCRIBE_CUSTOM_VOCABULARY],
+        mode: 'VERBATIM',
+      },
+    },
+  });
+  if (body.length > MAX_REQUEST_BYTES) throw new Error('The recording is too large. Keep it under 60 seconds.');
+  let response: Response;
+  try {
+    response = await fetch(GEMINI_TRANSCRIBE_ENDPOINT, {
+      method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey }, body,
+    });
+  } catch {
+    throw new Error(signal.aborted ? 'Voice transcription timed out. Please try again.' : 'Could not reach voice transcription. Check your connection and try again.');
+  }
+  if (!response.ok) {
+    if ([400, 401, 403].includes(response.status)) throw new Error('Google could not authorize this transcription. Check your AI Studio key in Profile.');
+    if (response.status === 429) throw new Error('Your Gemini quota is unavailable. Check your plan or try again later.');
+    throw new Error('Voice transcription is temporarily unavailable. Please try again.');
+  }
+  let payload: unknown;
+  try {
+    const result = await response.text();
+    if (result.length > 262144) throw new Error('Response too large');
+    payload = JSON.parse(result);
+  } catch {
+    throw new Error(signal.aborted ? 'Voice transcription timed out. Please try again.' : 'Voice transcription returned an unreadable result. Please try again.');
+  }
+  const candidate: unknown = isRecord(payload) && Array.isArray(payload.candidates) ? payload.candidates[0] : null;
+  const content = isRecord(candidate) && isRecord(candidate.content) ? candidate.content : null;
+  const parts: unknown[] = content && Array.isArray(content.parts) ? content.parts : [];
+  const text = parts.map(part => {
+    if (!isRecord(part) || part.thought === true) return '';
+    if (typeof part.text === 'string') return part.text;
+    const transcription = isRecord(part.audioTranscription) ? part.audioTranscription : null;
+    return typeof transcription?.text === 'string' ? transcription.text : '';
+  }).join(' ').trim();
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    return cleanTranscript(parsed);
+  } catch {
+    return cleanTranscript(text);
+  }
+}
+
 async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal: AbortSignal): Promise<ScannerEstimate> {
-  const transcript = input.text !== undefined ? cleanTranscript(input.text) : cleanTranscript(await geminiJson([
-    { text: VOICE_TRANSCRIPT_PROMPT },
-    { inlineData: { mimeType: input.mimeType, data: input.audioBase64 } },
-  ], TRANSCRIPT_SCHEMA, apiKey, signal));
+  const transcript = input.text !== undefined ? cleanTranscript(input.text) : await transcribeWithOwnKey(input, apiKey, signal);
   if (!input.correction) {
     const reference = referenceVoiceMeal(transcript);
     if (reference) return reference;
@@ -221,5 +269,26 @@ export async function estimateVoiceMeal(input: VoiceMealInput, externalSignal?: 
     assertFiberSugarKnownOrHonestlyUnknown(estimate);
     const transcript = cleanTranscript(estimate.transcript ?? normalized.text ?? '');
     return normalized.correction ? { ...estimate, transcript } : assertVoiceEstimateMatches(transcript, estimate);
+  } finally { clearTimeout(timer); externalSignal?.removeEventListener('abort', abortFromCaller); }
+}
+
+/** Transcribes only so the user can check and edit the words before parsing. */
+export async function transcribeVoiceMeal(input: VoiceMealInput, externalSignal?: AbortSignal): Promise<string> {
+  const normalized = normalizeInput(input);
+  if (normalized.audioBase64 === undefined) throw new Error('Record a meal first.');
+  const { mode, apiKey } = await getScannerCredentials();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const abortFromCaller = () => controller.abort();
+  if (externalSignal?.aborted) controller.abort();
+  else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
+  try {
+    if (mode === 'byok') {
+      if (!apiKey) throw new Error('Add your Google AI Studio key in Profile to transcribe a voice meal.');
+      return await transcribeWithOwnKey(normalized, apiKey, controller.signal);
+    }
+    const data = await oracleScannerRequest('/scanner/voice', { ...normalized, transcriptOnly: true }, controller.signal);
+    if (!isRecord(data)) throw new Error('No words were understood. Please record again.');
+    return cleanTranscript(data.transcript);
   } finally { clearTimeout(timer); externalSignal?.removeEventListener('abort', abortFromCaller); }
 }

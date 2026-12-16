@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { buildGeminiLiveSetup, isEchoTranscript, isStrongInterruptLevel, mergeVoiceTranscript, normalizeGeminiLiveEvent, normalizeVoiceCaption, pcm16Level, resamplePcm16 } from './coach-voice.mjs';
+import { buildGeminiLiveSetup, buildGeminiTranscribeLiveSetup, isEchoTranscript, isStrongInterruptLevel, mergeVoiceTranscript, normalizeGeminiLiveEvent, normalizeVoiceCaption, pcm16Level, resamplePcm16 } from './coach-voice.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const TOKEN = 'voice-test-token';
@@ -86,6 +86,20 @@ test('voice helpers build setup normalize events and resample audio', () => {
     },
   });
   assert.deepEqual(events.map(event => event.type), ['caption', 'caption', 'audio', 'turn_complete']);
+  const transcribeSetup = buildGeminiTranscribeLiveSetup();
+  assert.equal(transcribeSetup.setup.model, 'models/gemini-transcribe-live-1');
+  assert.deepEqual(transcribeSetup.setup.generationConfig.responseModalities, ['TEXT']);
+  assert.deepEqual(transcribeSetup.setup.inputAudioTranscription.languageCodes, ['hi-IN', 'en-IN']);
+  assert.equal(transcribeSetup.setup.inputAudioTranscription.mode, 'VERBATIM');
+  assert.equal(transcribeSetup.setup.inputAudioTranscription.customVocabulary.includes('paneer'), true);
+  const transcribeEvents = normalizeGeminiLiveEvent({
+    serverContent: {
+      interimInputTranscription: { text: '100gm paneer and', languageCode: 'en-IN' },
+      inputTranscription: { text: '100gm paneer and 3 banana', finished: true, languageCode: 'en-IN', startOffset: '0s', endOffset: '2s' },
+    },
+  });
+  assert.deepEqual(transcribeEvents.map(event => event.type), ['interim_transcript', 'caption']);
+  assert.equal(transcribeEvents[1].languageCode, 'en-IN');
   const pcm24 = Buffer.alloc(4800);
   for (let i = 0; i < 2400; i += 1) pcm24.writeInt16LE(i % 1000, i * 2);
   assert.equal(resamplePcm16(pcm24, 24000, 16000).length, 3200);
@@ -172,6 +186,9 @@ test('voice socket proxies synthetic audio and saves transcript history', async 
       if (health.ok) {
         assert.equal(health.coachVoiceConfigured, true);
         assert.equal(health.coachVoiceModel, 'gemini-4-live');
+        assert.equal(health.voiceLoggingConfigured, true);
+        assert.equal(health.voiceLoggingLiveModel, 'gemini-transcribe-live-1');
+        assert.equal(health.voiceLoggingFallbackModel, 'gemini-transcribe-1');
         break;
       }
     } catch { /* starting */ }
@@ -228,4 +245,111 @@ test('voice socket proxies synthetic audio and saves transcript history', async 
     "You've had 32 grams today towards your remaining 105 gram goal. To reach your target add paneer.",
   ]);
   assert.equal(events.some(event => event.type === 'caption' && event.role === 'user' && event.text === 'To reach your'), false);
+});
+
+test('transcribe live socket streams interim and final food words', async t => {
+  const upstreamMessages = [];
+  const upstream = http.createServer();
+  upstream.on('upgrade', (req, socket) => {
+    upgrade(socket, req.headers['sec-websocket-key']);
+    socket.on('data', frameReader(message => {
+      upstreamMessages.push(message);
+      if (message.setup) socket.write(encodeFrame({ setupComplete: {} }));
+      if (message.realtimeInput?.audio) {
+        socket.write(encodeFrame({
+          serverContent: {
+            interimInputTranscription: { text: '100gm paneer and', languageCode: 'en-IN' },
+          },
+        }));
+      }
+      if (message.realtimeInput?.audioStreamEnd) {
+        socket.write(encodeFrame({
+          serverContent: {
+            inputTranscription: {
+              text: '100gm paneer and 3 banana', finished: true,
+              languageCode: 'en-IN', startOffset: '0s', endOffset: '2s',
+            },
+          },
+        }));
+      }
+    }));
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamPort = upstream.address().port;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'transcribe-live-test-'));
+  const dbPath = path.join(dir, 'calorie.db');
+  const db = new DatabaseSync(dbPath);
+  db.exec('CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL); CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL);');
+  db.prepare('INSERT INTO users VALUES (?, ?, ?)').run('voice-user', 'voice@example.com', Date.now());
+  db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)').run(
+    crypto.createHash('sha256').update(TOKEN).digest('hex'), 'voice-user', Date.now() + 86400000, Date.now(),
+  );
+  db.close();
+  const port = 24000 + Math.floor(Math.random() * 10000);
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    cwd: dir,
+    env: {
+      ...process.env,
+      PORT: String(port),
+      DB_PATH: dbPath,
+      PHOTO_DIR: path.join(dir, 'photos'),
+      CHAT_MEDIA_DIR: path.join(dir, 'chat-media'),
+      FOOD_SPRITE_DIR: path.join(dir, 'sprites'),
+      UPDATES_DIR: path.join(dir, 'updates'),
+      AUTH_SECRET: 'test-secret-that-is-long-enough-for-voice',
+      GEMINI_API_KEY: 'synthetic-test-key',
+      GEMINI_LIVE_WS_URL: `ws://127.0.0.1:${upstreamPort}/live`,
+      COHERE_API_KEY: '',
+      CLOUDFLARE_API_TOKEN: '',
+      CLOUDFLARE_ACCOUNT_ID: '',
+      RESEND_API_KEY: '',
+      SMTP_HOST: '',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  t.after(() => { child.kill('SIGKILL'); fs.rmSync(dir, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 50; i += 1) {
+    try {
+      const health = await (await fetch(`${base}/health`)).json();
+      if (health.ok) break;
+    } catch { /* starting */ }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  const events = [];
+  let resolveEnded;
+  const ended = new Promise(resolve => { resolveEnded = resolve; });
+  const client = http.request({
+    host: '127.0.0.1', port, path: '/scanner/voice/live/socket',
+    headers: {
+      Connection: 'Upgrade', Upgrade: 'websocket',
+      'Sec-WebSocket-Key': crypto.randomBytes(16).toString('base64'),
+      'Sec-WebSocket-Version': '13',
+    },
+  });
+  client.on('upgrade', (res, socket) => {
+    socket.on('data', frameReader(message => {
+      events.push(message);
+      if (message.type === 'ready') {
+        socket.write(encodeFrame({ type: 'audio', data: Buffer.alloc(3200, 3).toString('base64') }, true));
+      }
+      if (message.type === 'interim') {
+        socket.write(encodeFrame({ type: 'audio_end' }, true));
+      }
+      if (message.type === 'ended') resolveEnded(message);
+    }));
+    socket.write(encodeFrame({ type: 'auth', token: TOKEN }, true));
+  });
+  client.end();
+  const endEvent = await Promise.race([
+    ended,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('transcribe live test timed out')), 8000)),
+  ]);
+  assert.equal(endEvent.transcript, '100gm paneer and 3 banana');
+  assert.equal(events.some(event => event.type === 'interim' && event.text === '100gm paneer and'), true);
+  assert.equal(events.some(event => event.type === 'final' && event.text === '100gm paneer and 3 banana'), true);
+  assert.equal(upstreamMessages[0].setup.model, 'models/gemini-transcribe-live-1');
+  assert.deepEqual(upstreamMessages[0].setup.generationConfig.responseModalities, ['TEXT']);
+  assert.equal(JSON.stringify(events).includes('synthetic-test-key'), false);
 });

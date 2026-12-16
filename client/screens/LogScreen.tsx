@@ -1025,13 +1025,18 @@ export default function LogScreen() {
       </>}
     />}
 
-    {mode === 'Voice' && <>
-      <Card style={{ padding: 16, gap: 6 }}>
-        <Text style={s.label}>Voice meal</Text>
-        <Text style={s.sub}>For example: two rotis, one bowl of dal and some rice. You confirm the quantity before saving.</Text>
-      </Card>
-      <VoiceMealCard key={n.user?.id ?? 'guest'} onPreview={openPreview} />
-    </>}
+    {mode === 'Voice' && <VoiceMealCard
+      key={n.user?.id ?? 'guest'}
+      meal={meal}
+      onMealChange={setMeal}
+      onPreview={openPreview}
+      onAdd={(foodToAdd, mealAtTap) => {
+        setMessage('');
+        void n.addFood(foodToAdd, mealAtTap, n.selectedDate)
+          .then(() => setMessage(`Added to ${mealLabel(mealAtTap)}.`))
+          .catch(error => setMessage(error instanceof Error ? error.message : 'Could not save. Food removed. Totals restored.'));
+      }}
+    />}
 
     {mode === 'QuickAdd' && <Card>
       <Pressable accessibilityRole="button" accessibilityLabel="Back to search" onPress={() => {

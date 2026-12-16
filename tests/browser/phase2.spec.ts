@@ -66,7 +66,7 @@ test('Hinglish voice text requires a reviewed preview and explicit diary confirm
   const requests: unknown[] = [];
   await page.route('https://generativelanguage.googleapis.com/**', async route => {
     requests.push(route.request().postDataJSON());
-    await route.fulfill({ json: { candidates: [{ content: { parts: [{ text: JSON.stringify({ food_name: 'QA Roti aur dal', serving_description: '2 roti, 1 katori dal', estimated_calories: 420, protein_g: 16, carbs_g: 65, fat_g: 11, confidence: 'medium' }) }] } }] } });
+    await route.fulfill({ json: { candidates: [{ content: { parts: [{ text: JSON.stringify({ food_name: 'QA Roti aur dal', serving_description: '2 roti, 1 katori dal', estimated_calories: 420, protein_g: 16, carbs_g: 65, fat_g: 11, fiber_g: 8, sugar_g: 2, confidence: 'medium', ingredients: [{ name: 'Roti', quantity: '2 roti', source: 'Typical recipe estimate', estimated_calories: 210, protein_g: 6, carbs_g: 36, fat_g: 2, fiber_g: 4, sugar_g: 1 }, { name: 'Dal', quantity: '1 katori', source: 'Typical recipe estimate', estimated_calories: 210, protein_g: 10, carbs_g: 29, fat_g: 9, fiber_g: 4, sugar_g: 1 }] }) }] } }] } });
   });
   await page.goto('/profile');
   await page.getByRole('button', { name: 'Use my Gemini key', exact: true }).click();
@@ -75,15 +75,17 @@ test('Hinglish voice text requires a reviewed preview and explicit diary confirm
   await expect(page.getByText('Scanner settings saved.', { exact: true })).toBeVisible();
   await page.getByRole('tab', { name: 'Log / Scan', exact: true }).click();
   await page.getByRole('tab', { name: 'Voice', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Estimate typed meal', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Check typed meal', exact: true })).toBeDisabled();
   await page.getByLabel('Meal description', { exact: true }).fill('2 roti aur ek katori dal');
-  await page.getByRole('button', { name: 'Estimate typed meal', exact: true }).click();
-  await expect(page.getByText('QA Roti aur dal', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Check typed meal', exact: true }).click();
+  await expect(page.getByText('What AI heard', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Use this  →', exact: true }).click();
+  await expect(page.getByText('Check ingredients', { exact: true })).toBeVisible();
   const before = await page.evaluate(() => JSON.parse(localStorage.getItem('@reshape/guest/v1')!).logs);
   expect(before.some((log: { name: string }) => log.name === 'QA Roti aur dal')).toBe(false);
-  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await page.getByRole('button', { name: 'Estimate typed meal', exact: true }).click();
-  await page.getByRole('button', { name: 'Add to diary', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit words', exact: true }).click();
+  await page.getByRole('button', { name: 'Use this  →', exact: true }).click();
+  await page.getByRole('button', { name: /Add to/, exact: false }).click();
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('@reshape/guest/v1')!));
   expect(saved.logs.filter((log: { name: string }) => log.name === 'QA Roti aur dal')).toHaveLength(1);
   expect(saved.logs.find((log: { name: string }) => log.name === 'QA Roti aur dal').macros).toEqual({ calories: 420, protein: 16, carbs: 65, fat: 11 });
