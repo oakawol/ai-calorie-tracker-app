@@ -43,7 +43,7 @@ describe('Phase 1 animations', () => {
     expect(player).toContain('return <>{fallback}</>');
   });
 
-  it('uses strong clearly visible motion everywhere', () => {
+  it('keeps strong motion on weather only and calm Phase 1 moments', () => {
     const phase = read('client/PhaseOneAnimation.tsx');
     const player = read('client/LottiePlayer.tsx');
     const weather = read('client/AnimatedWeatherIcon.tsx');
@@ -56,19 +56,15 @@ describe('Phase 1 animations', () => {
     expect(player).toContain('spinPulse');
     expect(player).toContain('useNativeDriver: true');
     expect(player).toContain('motionValue.interpolate');
-    // The streak flame keeps burning with embers and three flickering tongues.
-    expect(phase).toContain("streakFlame: 'burn'");
-    expect(phase).toContain('streakFlame: 1.7');
+    // Phase 1 moments stay on the calmer original files at normal speed with
+    // no wrapper motion. The streak flame still loops so it keeps burning.
+    expect(phase).not.toContain('motion=');
+    expect(phase).not.toContain('LottieMotion');
+    expect(phase).toContain('speed = 1');
+    expect(phase).toContain('loop = true');
     const flame = JSON.parse(read('assets/animations/streak-flame.json')) as { layers: { nm: string }[] };
     const names = flame.layers.map(layer => layer.nm);
-    expect(names).toContain('outer flame');
-    expect(names).toContain('mid flame');
-    expect(names).toContain('inner flame');
-    expect(names.filter(name => name.startsWith('ember')).length).toBeGreaterThanOrEqual(5);
-    // Every Phase 1 moment has wrapper motion and a lively speed.
-    for (const kind of ['goalCelebration', 'mealCheck', 'footprints', 'waterDrop', 'aiThinking', 'scanner']) {
-      expect(phase).toContain(kind + ':');
-    }
+    expect(names).toEqual(['outer flame', 'inner flame']);
   });
 
   it('wires every approved Phase 1 moment', () => {
