@@ -31,6 +31,8 @@ import { calculateMinBurnToday, fiberGoalG, sumMacros, waterGoalMl } from '../..
 import { dailyQuote } from '../../shared/quotes';
 import type { MealType } from '../../shared/types';
 import { Button, C, Card, Page, Progress, s } from '../ui';
+import { usePullRefresh } from '../usePullRefresh';
+import { AnimatedRing, EmptyState, FeedbackBanner, MotionPressable, PopValue } from '../Motion';
 
 const MEALS: { id: MealType; label: string }[] = [
   { id: 'breakfast', label: 'Breakfast' },
@@ -43,21 +45,14 @@ const TargetRing = React.memo(function TargetRing({ label, value, fraction, done
   const { width } = useWindowDimensions();
   const size = width < 350 ? 54 : width < 430 ? 60 : 64;
   const radius = size / 2 - 6;
-  const circumference = 2 * Math.PI * radius;
   const safe = Math.max(0, Math.min(1, fraction));
   return <View style={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 4 }}>
     <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-      <Svg width={size} height={size} style={{ position: 'absolute' }}>
-        <Circle cx={size / 2} cy={size / 2} r={radius} stroke={C.cardInner} strokeWidth={6} fill="none" />
-        <G transform={'rotate(-90 ' + size / 2 + ' ' + size / 2 + ')'}>
-          <Circle cx={size / 2} cy={size / 2} r={radius} stroke={color} strokeWidth={6} fill="none" strokeLinecap="round"
-            strokeDasharray={String(circumference)} strokeDashoffset={circumference * (1 - safe)} />
-        </G>
-      </Svg>
+      <AnimatedRing size={size} radius={radius} fraction={safe} color={color} trackColor={C.cardInner} strokeWidth={6} />
       {done
-        ? <View style={{ width: 24, height: 24, borderRadius: 8, backgroundColor: C.coral, borderColor: C.line, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' }}>
+        ? <PopValue trigger={done ? 1 : 0}><View style={{ width: 24, height: 24, borderRadius: 8, backgroundColor: C.coral, borderColor: C.line, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' }}>
             <Check color={C.onAccent} size={15} strokeWidth={3.4} />
-          </View>
+          </View></PopValue>
         : <Text style={{ color: C.text, fontSize: 12, fontWeight: '900' }}>{Math.round(safe * 100)}%</Text>}
     </View>
     <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: C.text, fontSize: 11, lineHeight: 15, fontWeight: '800', textAlign: 'center', includeFontPadding: true }}>{label}</Text>
@@ -152,6 +147,7 @@ function RoutineAddRow({ compact, busy, onAdd }: { compact: boolean; busy: boole
 export default function TodayScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutrition();
+  const pullRefresh = usePullRefresh();
   const today = localDate();
   const owner = n.user?.id;
   const [health, setHealth] = useState<HealthSummary | null>(null);
@@ -254,7 +250,7 @@ export default function TodayScreen() {
   const openSteps = useCallback(() => setStepsOpen(true), []);
 
   return <>
-    <Page>
+    <Page refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh}>
       <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.82} style={{ color: C.text, fontSize: width < 350 ? 20 : 22, lineHeight: width < 350 ? 26 : 28, includeFontPadding: true, fontWeight: '900', letterSpacing: -0.5 }}>{greeting}</Text>
@@ -404,7 +400,7 @@ export default function TodayScreen() {
         <RoutineAddRow compact={compact} busy={busy} onAdd={async name => { let done = false; await act(async () => { await n.addRoutine(name); done = true; }); return done; }} />
       </Card>
 
-      {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
+      {!!error && <FeedbackBanner kind="error" message={error} />}
 
       <View style={{ flexDirection: 'row', gap: 12 }}>
         {([['resources', 'Resources', BookOpen, C.blue], ['rewards', 'Rewards', Gift, C.yellow]] as const).map(([id, label, Icon, color]) => <Pressable key={id}

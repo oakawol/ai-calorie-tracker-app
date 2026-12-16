@@ -30,7 +30,7 @@ export default function FestivalHomeDecoration({ date = localDate() }: { date?: 
   if (!festival) return null;
   return (
     <View accessibilityLabel={`${festival.name} decoration`} style={{ flexDirection: 'row', alignItems: 'center', gap: width < 350 ? 9 : 12, borderWidth: 1, borderColor: colors.coral, backgroundColor: colors.card, borderRadius: 20, padding: 10 }}>
-      <Image source={dress ?? THUMBS[festival.slug]} resizeMode="contain" style={{ width: dress ? 62 : 52, height: dress ? 62 : 52, borderRadius: 14, flexShrink: 0 }} />
+      <Image fadeDuration={0} source={dress ?? THUMBS[festival.slug]} resizeMode="contain" style={{ width: dress ? 62 : 52, height: dress ? 62 : 52, borderRadius: 14, flexShrink: 0 }} />
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Text style={{ color: colors.text, fontSize: 15, lineHeight: 20, fontWeight: '900', includeFontPadding: true }}>{festival.name}</Text>
         <Text numberOfLines={2} style={{ color: colors.muted, fontSize: 12.5, lineHeight: 17 }}>{festival.greeting}</Text>

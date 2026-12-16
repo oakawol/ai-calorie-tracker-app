@@ -5,6 +5,7 @@ import { dmChatTheme } from '../shared/chatContrast';
 import { firstChatLinkUrl } from '../shared/linkPreview';
 import type { RoomMessage } from '../src/lib/roomChat';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
+import { EnterMotion, MotionPressable } from './Motion';
 
 export const MESSAGE_REACTIONS = ['❤️', '😂', '😮', '😢', '😡', '👍'];
 const MORE_REACTIONS = ['🙏', '🔥', '👏', '🎉', '💪', '🥗', '🍎', '☕', '🤔', '😴', '🥹', '🫶'];
@@ -67,22 +68,22 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
         <Pressable accessibilityLabel="Close message options" onPress={onClose} style={StyleSheet.absoluteFill} />
         <Animated.View style={[styles.content, { alignItems: align }, liftStyle]}>
           <View style={[styles.reactionPill, { backgroundColor: pillBackground, shadowColor: dark ? '#000000' : '#777777' }]}>
-            {MESSAGE_REACTIONS.map(emoji => (
-              <Pressable key={emoji} accessibilityLabel={`React ${emoji}`} onPress={() => { void hapticTabSelect(); onReact(emoji); }} style={({ pressed }) => [styles.reactionButton, pressed && styles.pressed]}>
+            {MESSAGE_REACTIONS.map((emoji, index) => (
+              <EnterMotion key={emoji} delay={index * 35}><MotionPressable accessibilityLabel={`React ${emoji}`} onPress={() => { void hapticTabSelect(); onReact(emoji); }} style={styles.reactionButton}>
                 <Text style={styles.reactionEmoji}>{emoji}</Text>
-              </Pressable>
+              </MotionPressable></EnterMotion>
             ))}
-            <Pressable accessibilityLabel="More reactions" onPress={() => { void hapticButtonPress(); setShowMore(current => !current); }} style={({ pressed }) => [styles.reactionButton, pressed && styles.pressed]}>
+            <Pressable accessibilityLabel="More reactions" onPress={() => { void hapticButtonPress(); setShowMore(current => !current); }} style={styles.reactionButton}>
               <Plus size={27} color={mutedColor} strokeWidth={2.2} />
             </Pressable>
           </View>
 
           {showMore && (
             <View style={[styles.morePill, { backgroundColor: pillBackground }]}>
-              {MORE_REACTIONS.map(emoji => (
-                <Pressable key={emoji} accessibilityLabel={`React ${emoji}`} onPress={() => { void hapticTabSelect(); onReact(emoji); }} style={({ pressed }) => [styles.moreButton, pressed && styles.pressed]}>
+              {MORE_REACTIONS.map((emoji, index) => (
+                <EnterMotion key={emoji} delay={index * 25}><MotionPressable accessibilityLabel={`React ${emoji}`} onPress={() => { void hapticTabSelect(); onReact(emoji); }} style={styles.moreButton}>
                   <Text style={styles.moreEmoji}>{emoji}</Text>
-                </Pressable>
+                </MotionPressable></EnterMotion>
               ))}
             </View>
           )}

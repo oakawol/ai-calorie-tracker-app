@@ -27,6 +27,7 @@ import {
   type VideoStorageStatus,
 } from '../../shared/videoStorage';
 import { C, s, Page, Card, Heading, Button, Field } from '../ui';
+import { usePullRefresh } from '../usePullRefresh';
 
 const HOME_NUTRIENTS = ['Protein', 'Fiber', 'Carbs', 'Fat', 'Sugar', 'Sodium', 'Iron', 'Calcium', 'Vitamin C', 'Vitamin D', 'Potassium', 'Magnesium'];
 const LOCAL_KEY = 'oakawol.settings.local.v1';
@@ -97,6 +98,7 @@ const SegmentSlider = React.memo(function SegmentSlider({ label, value, min, max
 
 export default function SettingsScreen() {
   const n = useNutrition();
+  const pullRefresh = usePullRefresh();
   const { mode } = useAppTheme();
   const settings = n.appSettings;
   const [search, setSearch] = useState('');
@@ -164,7 +166,7 @@ export default function SettingsScreen() {
   const glassLabel = (ml: number) => settings.waterUnit === 'floz' ? `${(ml / 29.5735).toFixed(1)} fl oz` : `${ml} ml`;
 
   return (
-    <Page safeArea>
+    <Page safeArea refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh}>
       <Heading eyebrow="YOUR FARMHOUSE RULES" title="Settings" subtitle="Personal info, app choices, sources and account in one place." />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 14, paddingHorizontal: 14 }}>
         <Search color={C.muted} size={18} />

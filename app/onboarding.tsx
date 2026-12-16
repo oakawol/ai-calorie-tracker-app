@@ -22,6 +22,8 @@ import type { CompanionFocus } from '../shared/companion';
 import { bulkPlan, paceNeedsAcknowledgement, snapPace } from '../shared/pace';
 import { getHealthStatus, HEALTH_PROVIDER_NAME, openHealthConnectSettings, requestHealthAccess, setHealthEnabled } from '../src/services/healthKit';
 import { Button, C, Card, Field, Page, s } from '../client/ui';
+import { EnterMotion, FeedbackBanner, MotionPressable } from '../client/Motion';
+import PhaseOneAnimation from '../client/PhaseOneAnimation';
 
 const TITLES = ['What brings you here?', 'Set your cozy pace.', 'Tell me about you.', 'Steps & daily rhythm.', 'Your cozy starting plan!'];
 const SUBTITLES = [
@@ -72,7 +74,7 @@ function UnitToggle({ options, value, onChange, colors }: {
       {options.map(option => {
         const active = option === value;
         return (
-          <Pressable
+          <MotionPressable
             key={option}
             accessibilityRole="radio"
             accessibilityLabel={`Unit ${option}`}
@@ -81,7 +83,7 @@ function UnitToggle({ options, value, onChange, colors }: {
             style={{ paddingHorizontal: 13, paddingVertical: 6, borderRadius: 999, backgroundColor: active ? colors.coral : 'transparent' }}
           >
             <Text style={{ color: active ? colors.onAccent : colors.muted, fontSize: 12, lineHeight: 17, fontWeight: '900', includeFontPadding: true }}>{option}</Text>
-          </Pressable>
+          </MotionPressable>
         );
       })}
     </View>
@@ -320,7 +322,7 @@ export default function OnboardingScreen() {
           </View>
           <View style={{ flexDirection: 'row', gap: 6 }}>
             {TITLES.map((_, index) => { const segmentColors = [colors.orange, colors.blue, colors.purple, colors.green, colors.pink]; return (
-              <View key={index} style={{ flex: 1, height: 6, borderRadius: 6, borderWidth: 1, borderColor: index <= step ? segmentColors[index] : colors.line, backgroundColor: index <= step ? segmentColors[index] : colors.cardInner }} />
+              <EnterMotion key={`${index}:${index <= step}`} style={{ flex: 1 }}><View style={{ height: 6, borderRadius: 6, borderWidth: 1, borderColor: index <= step ? segmentColors[index] : colors.line, backgroundColor: index <= step ? segmentColors[index] : colors.cardInner }} /></EnterMotion>
             ); })}
           </View>
         </View>
@@ -344,6 +346,7 @@ export default function OnboardingScreen() {
               <Text maxFontSizeMultiplier={1.35} style={[s.sub, { color: colors.muted, fontSize: 14, lineHeight: 22, includeFontPadding: true }]}>{SUBTITLES[step]}</Text>
             </View>
 
+            <EnterMotion key={step}>
             <Card style={{ backgroundColor: colors.card, borderColor: colors.line }}>
               {step === 0 && (
                 <>
@@ -354,7 +357,7 @@ export default function OnboardingScreen() {
                   ] as const).map(([value, title, description, Icon]) => {
                     const active = goal === value;
                     return (
-                      <Pressable
+                      <MotionPressable
                         key={value}
                         accessibilityRole="radio"
                         accessibilityLabel={title}
@@ -368,7 +371,7 @@ export default function OnboardingScreen() {
                           <Text style={[s.label, { flex: 1, fontSize: 15, lineHeight: 22, color: colors.text, includeFontPadding: true }]}>{title}</Text>
                         </View>
                         <Text style={[s.sub, { fontSize: 12, lineHeight: 19, color: colors.muted, includeFontPadding: true }]}>{description}</Text>
-                      </Pressable>
+                      </MotionPressable>
                     );
                   })}
                 </>
@@ -464,7 +467,7 @@ export default function OnboardingScreen() {
                   {ACTIVITIES.map(item => {
                     const active = activity === item.value;
                     return (
-                      <Pressable
+                      <MotionPressable
                         key={item.value}
                         accessibilityRole="radio"
                         accessibilityLabel={item.title}
@@ -486,7 +489,7 @@ export default function OnboardingScreen() {
                           <Text style={[s.sub, { fontSize: 12, lineHeight: 19, color: colors.muted, includeFontPadding: true }]}>{item.description}</Text>
                           <Text style={{ color: colors.coral, fontSize: 11, lineHeight: 16, fontWeight: '900', includeFontPadding: true }}>{item.steps.toLocaleString()} steps a day</Text>
                         </View>
-                      </Pressable>
+                      </MotionPressable>
                     );
                   })}
                   {!!activityHint && <Text style={[s.sub, { color: colors.muted, fontSize: 12 }]}>{activityHint}</Text>}
@@ -536,6 +539,7 @@ export default function OnboardingScreen() {
 
               {step === 4 && targets && minBurn && (
                 <>
+                  <View style={{ alignItems: 'center' }}><PhaseOneAnimation kind="goalCelebration" size={92} loop={false} /></View>
                   <View style={{ gap: 4 }}>
                     <View style={{ minWidth: 0, gap: 3 }}>
                       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
@@ -582,7 +586,8 @@ export default function OnboardingScreen() {
                 </>
               )}
             </Card>
-            {!!error && <Text accessibilityRole="alert" style={[s.error, { color: colors.danger }]}>{error}</Text>}
+            </EnterMotion>
+            {!!error && <FeedbackBanner kind="error" message={error} />}
           </View>
         </Page>
       </View>
