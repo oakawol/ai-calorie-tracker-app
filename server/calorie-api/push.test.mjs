@@ -20,7 +20,11 @@ test('direct push payloads keep exact room data', () => {
   const fcm = fcmPayload(message);
   assert.equal(fcm.message.android.priority, 'HIGH');
   assert.equal(fcm.message.android.notification.channel_id, 'oakawol-chat');
+  assert.equal(fcm.message.android.notification.click_action, undefined);
+  assert.equal(fcm.message.android.notification.tag, 'message-message-1');
+  assert.equal(fcm.message.android.notification.notification_count, 3);
   assert.equal(fcm.message.data.roomId, 'room-1');
+  assert.equal(fcm.message.data.channelId, 'oakawol-chat');
   const apns = apnsPayload({ ...message, platform: 'ios' });
   assert.equal(apns.aps.badge, 3);
   assert.equal(apns.aps.category, 'oakawol-chat');
@@ -63,6 +67,7 @@ test('direct FCM sender authenticates and deletes invalid token', async () => {
   });
   assert.equal(result.attempted, 1);
   assert.equal(result.accepted, 0);
+  assert.deepEqual(result.failures, { UNREGISTERED: 1 });
   assert.deepEqual(deleted, ['native-token-value']);
   assert.equal(calls.length, 2);
   assert.match(calls[1].url, /projects\/oakawol-test\/messages:send/);

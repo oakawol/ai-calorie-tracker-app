@@ -16,6 +16,51 @@ let lastRegisteredToken: string | null = null;
 let lastRegisteredTokenType: 'native' | 'expo' | null = null;
 let tokenListenerStarted = false;
 let ntfyCompanionConnected = false;
+let backgroundTaskReady: Promise<void> | undefined;
+
+export const CHAT_DELIVERED_TASK = 'oakawol-chat-delivered';
+
+/**
+ * When FCM or APNs wakes the app for a chat push, ack delivery to the
+ * server so the sender gets double grey ticks until the room is read.
+ * The task must be defined at module scope so a terminated app can run
+ * it headlessly. Only room id and message time are read. No text.
+ */
+function ensureChatDeliveredTask(): Promise<void> {
+  if (Platform.OS === 'web') return Promise.resolve();
+  backgroundTaskReady ??= (async () => {
+    try {
+      const TaskManager = await import('expo-task-manager');
+      if (!TaskManager.isTaskDefined(CHAT_DELIVERED_TASK)) {
+        TaskManager.defineTask(CHAT_DELIVERED_TASK, async ({ data }: { data?: unknown }) => {
+          try {
+            const payload = (data ?? {}) as Record<string, unknown>;
+            const nested = (payload.data ?? {}) as Record<string, unknown>;
+            const roomId = typeof payload.roomId === 'string' ? payload.roomId
+              : typeof nested.roomId === 'string' ? nested.roomId : '';
+            const createdAt = Number(payload.createdAt ?? nested.createdAt ?? 0);
+            if (!roomId || !Number.isFinite(createdAt) || createdAt <= 0) return 1;
+            const session = await oracleSessionToken().catch(() => null);
+            if (!session) return 2;
+            const response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/delivered`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session}` },
+              body: JSON.stringify({ at: Math.floor(createdAt) }),
+            }).catch(() => null);
+            return response?.ok ? 0 : 2;
+          } catch {
+            return 2;
+          }
+        });
+      }
+      const module = await notifications();
+      await module.registerTaskAsync(CHAT_DELIVERED_TASK).catch(() => undefined);
+    } catch { /* older build without the native task module */ }
+  })();
+  return backgroundTaskReady;
+}
+
+void ensureChatDeliveredTask();
 
 export function setActiveChatRoom(roomId: string | null): void {
   activeRoomId = roomId;
@@ -251,7 +296,7 @@ export type ChatPushReason =
  * Cute local notifications still work while the app is alive, and step
  * milestones work closed-app through backgroundSteps.
  */
-export async function registerChatNotifications(options?: { ask?: boolean }): Promise<{ permission: boolean; push: boolean; reason: ChatPushReason }> {
+async function registerChatNotificationsOnce(options?: { ask?: boolean }): Promise<{ permission: boolean; push: boolean; reason: ChatPushReason }> {
   if (Platform.OS === 'web') return { permission: false, push: false, reason: 'web' };
   try {
     const module = await notifications();
@@ -295,6 +340,22 @@ export async function registerChatNotifications(options?: { ask?: boolean }): Pr
   }
 }
 
+/**
+ * Registration retries transient token and server failures. A single
+ * silent failure used to leave the phone with no token on the server,
+ * so closed app chat alerts never arrived and senders stayed one tick.
+ */
+export async function registerChatNotifications(options?: { ask?: boolean }): Promise<{ permission: boolean; push: boolean; reason: ChatPushReason }> {
+  void ensureChatDeliveredTask();
+  let result = await registerChatNotificationsOnce(options);
+  for (const delay of [1500, 4000]) {
+    if (result.push || (result.reason !== 'token-error' && result.reason !== 'server-error' && result.reason !== 'no-session')) break;
+    await new Promise(resolve => setTimeout(resolve, delay));
+    result = await registerChatNotificationsOnce({ ask: false });
+  }
+  return result;
+}
+
 export async function unregisterChatNotifications(): Promise<void> {
   const token = lastRegisteredToken;
   const tokenType = lastRegisteredTokenType;
@@ -311,7 +372,7 @@ export async function unregisterChatNotifications(): Promise<void> {
 }
 
 /** Sends a real server push to this account devices. Honest result only. */
-export async function sendTestChatPush(): Promise<{ attempted: number; accepted: number; reason: string }> {
+export async function sendTestChatPush(): Promise<{ attempted: number; accepted: number; reason: string; failures?: Record<string, number> }> {
   const registration = await registerChatNotifications();
   if (!registration.push) return { attempted: 0, accepted: 0, reason: registration.reason };
   const session = await oracleSessionToken().catch(() => null);
@@ -322,8 +383,8 @@ export async function sendTestChatPush(): Promise<{ attempted: number; accepted:
     body: '{}',
   }).catch(() => null);
   if (!response?.ok) return { attempted: 0, accepted: 0, reason: 'server-error' };
-  const body = await response.json().catch(() => ({})) as { attempted?: number; accepted?: number };
-  return { attempted: body.attempted ?? 0, accepted: body.accepted ?? 0, reason: 'sent' };
+  const body = await response.json().catch(() => ({})) as { attempted?: number; accepted?: number; failures?: Record<string, number> };
+  return { attempted: body.attempted ?? 0, accepted: body.accepted ?? 0, reason: 'sent', failures: body.failures };
 }
 
 export async function clearChatBadge(): Promise<void> {

@@ -2183,6 +2183,19 @@ async function sendPush(messages) {
     deleteToken: token => db.prepare('DELETE FROM push_tokens WHERE token = ?').run(token),
   });
 }
+// Aggregate counts only for health diagnostics. No token values or users.
+function pushTokenCounts() {
+  try {
+    const rows = db.prepare('SELECT platform, token_type, COUNT(*) AS count FROM push_tokens GROUP BY platform, token_type').all();
+    const counts = { androidNative: 0, iosNative: 0, expo: 0 };
+    for (const row of rows) {
+      if (row.platform === 'android' && row.token_type === 'native') counts.androidNative += row.count;
+      else if (row.platform === 'ios' && row.token_type === 'native') counts.iosNative += row.count;
+      else counts.expo += row.count;
+    }
+    return counts;
+  } catch { return { androidNative: 0, iosNative: 0, expo: 0 }; }
+}
 
 const ntfyCompanionLocks = new Map();
 function withNtfyCompanionLock(userId, task) {
@@ -2959,7 +2972,7 @@ async function sendRoomPush(room, message) {
         body: `${message.senderName || message.sender_name || 'Friend'}: ${preview}`,
         sound: 'default', priority: 'high', ttl: 86400, categoryId: 'oakawol-chat',
         channelId: 'oakawol-chat', badge: unreadBadgeFor(member.user_id), mutableContent: true,
-        data: { url: '/chat', roomId: room.id, messageId: message.id },
+        data: { url: '/chat', roomId: room.id, messageId: message.id, createdAt: message.createdAt || message.created_at || now() },
       });
     }
   }
@@ -3008,7 +3021,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/secure/cohere-key') return handleCohereInstall(req, res, url);
     if (url.pathname === '/secure/fcm-key') return handleFcmInstall(req, res, url);
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: SCANNER_CLOUDFLARE_MODEL, scannerVisionFallbackConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), scannerMultiImage: true, scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), roomsConfigured: true, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR) });
+      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: SCANNER_CLOUDFLARE_MODEL, scannerVisionFallbackConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), scannerMultiImage: true, scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), roomsConfigured: true, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR) });
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/updates/assets/')) return serveUpdateAsset(req, res, url);
@@ -3147,7 +3160,7 @@ const server = http.createServer(async (req, res) => {
             click: ntfyChatClickUrl(),
           }),
         ]);
-        return json(res, 200, { ok: true, attempted: result.attempted, accepted: result.accepted, ntfyAccepted });
+        return json(res, 200, { ok: true, attempted: result.attempted, accepted: result.accepted, failures: result.failures || {}, ntfyAccepted });
       }
       if (req.method === 'GET' && url.pathname === '/rooms/ntfy/status') {
         res.setHeader('Cache-Control', 'private, no-store, max-age=0');

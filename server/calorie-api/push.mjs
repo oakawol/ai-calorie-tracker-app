@@ -101,19 +101,25 @@ function stringData(data = {}) {
 }
 
 export function fcmPayload(message) {
+  const channelId = message.channelId || 'oakawol-chat';
   return {
     message: {
       token: message.to,
       notification: { title: message.title, body: message.body },
-      data: stringData(message.data),
+      data: stringData({ channelId, categoryId: message.categoryId || 'oakawol-chat', ...message.data }),
       android: {
         priority: 'HIGH',
         ttl: `${Number(message.ttl || 86400)}s`,
         notification: {
-          channel_id: message.channelId || 'oakawol-chat',
+          channel_id: channelId,
           sound: 'default',
-          click_action: 'FCM_PLUGIN_ACTIVITY',
-          tag: message.data?.roomId ? `room-${message.data.roomId}` : undefined,
+          visibility: 'PUBLIC',
+          notification_count: Number(message.badge || 0) || undefined,
+          // One tag per message. A room tag replaced the previous tray
+          // notification, so a burst could hide every earlier alert.
+          // No click_action: FCM_PLUGIN_ACTIVITY belongs to a Cordova
+          // plugin this app does not ship. Expo forwards taps itself.
+          tag: message.data?.messageId ? `message-${message.data.messageId}` : undefined,
         },
       },
     },
@@ -132,6 +138,8 @@ async function sendFcm(message, config, fetchImpl) {
   const errorCode = body?.error?.details?.find?.(item => item?.errorCode)?.errorCode || body?.error?.status || '';
   return {
     ok: response.ok,
+    status: response.status,
+    errorCode: response.ok ? '' : (errorCode || `HTTP_${response.status}`),
     invalidToken: ['UNREGISTERED', 'INVALID_ARGUMENT', 'NOT_FOUND'].includes(errorCode) && response.status !== 401,
   };
 }
@@ -239,13 +247,21 @@ export async function sendPushMessages(messages, options = {}) {
   const expoMessages = [];
   let accepted = 0;
   const directJobs = [];
+  const failures = {};
+  const noteFailure = code => { failures[code] = (failures[code] || 0) + 1; };
   for (const message of messages) {
     if (message.tokenType === 'native' && message.platform === 'android' && config.fcm) {
-      directJobs.push(sendFcm(message, config.fcm, fetchImpl).catch(() => ({ ok: false, invalidToken: false })));
+      directJobs.push(sendFcm(message, config.fcm, fetchImpl).catch(error => ({
+        ok: false,
+        invalidToken: false,
+        errorCode: /authentication/i.test(String(error?.message || '')) ? 'FCM_AUTH_FAILED' : 'FCM_NETWORK_FAILED',
+      })));
     } else if (message.tokenType === 'native' && message.platform === 'ios' && config.apns) {
-      directJobs.push(sendApns(message, config.apns).catch(() => ({ ok: false, invalidToken: false })));
+      directJobs.push(sendApns(message, config.apns).catch(() => ({ ok: false, invalidToken: false, errorCode: 'APNS_FAILED' })));
     } else if (message.tokenType !== 'native' && config.expo) {
       expoMessages.push(message);
+    } else {
+      noteFailure(message.platform === 'android' ? 'FCM_NOT_CONFIGURED' : 'APNS_NOT_CONFIGURED');
     }
   }
   const directResults = await Promise.all(directJobs);
@@ -253,8 +269,14 @@ export async function sendPushMessages(messages, options = {}) {
     && ((message.platform === 'android' && config.fcm) || (message.platform === 'ios' && config.apns)));
   directResults.forEach((result, index) => {
     if (result.ok) accepted += 1;
+    else noteFailure(result.errorCode || 'PUSH_FAILED');
     if (result.invalidToken) deleteToken(directMessages[index].to);
   });
   accepted += await sendExpo(expoMessages, fetchImpl, deleteToken);
-  return { attempted: messages.length, accepted };
+  if (messages.length && (accepted < messages.length || options.logAll)) {
+    // Counts and provider error codes only. Never tokens or message text.
+    const summary = Object.entries(failures).map(([code, count]) => `${code}:${count}`).join(' ');
+    (options.logger || console.log)(`push attempted=${messages.length} accepted=${accepted}${summary ? ` failures=${summary}` : ''}`);
+  }
+  return { attempted: messages.length, accepted, failures };
 }

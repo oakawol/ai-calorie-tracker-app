@@ -72,12 +72,17 @@ export default function NtfyAlertsCard({ signedIn }: { signedIn: boolean }) {
   }, [signedIn]);
 
   useEffect(() => {
+    if (Platform.OS === 'android' && signedIn) {
+      void registerChatNotifications({ ask: false })
+        .then(result => setAndroidAlerts(result.push))
+        .catch(() => undefined);
+    }
     setDetails(null);
     setCopied(null);
     setTestSent(false);
     setMessage('');
     void refresh();
-  }, [refresh]);
+  }, [refresh, signedIn]);
 
   async function run(key: string, task: () => Promise<void>) {
     if (busy) return;
@@ -248,11 +253,14 @@ export default function NtfyAlertsCard({ signedIn }: { signedIn: boolean }) {
             void run('android-test', async () => {
               const result = await sendTestChatPush();
               setAndroidAlerts(result.accepted > 0);
+              const failure = result.failures ? Object.keys(result.failures)[0] : undefined;
               setMessage(result.accepted > 0
                 ? 'Test alert sent. It should arrive in a few seconds.'
                 : result.reason === 'permission-denied'
                   ? 'Allow Oakawol notifications in Android Settings first.'
-                  : 'Test alert could not be sent yet.');
+                  : result.attempted === 0
+                    ? 'No phone is registered for chat alerts yet. Turn the switch on and try again.'
+                    : `Test alert was not accepted${failure ? ` (${failure})` : ''}. Try again shortly.`);
             });
           }}
           style={({ pressed }) => ({

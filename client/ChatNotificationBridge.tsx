@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { useNutrition } from '../src/store';
@@ -47,7 +47,7 @@ export default function ChatNotificationBridge() {
 
   useEffect(() => {
     if (!signedIn) return;
-    void registerChatNotifications({ ask: false }).catch(() => undefined);
+    void registerChatNotifications({ ask: Platform.OS === 'android' }).catch(() => undefined);
     void refreshNtfyCompanionStatus().catch(() => undefined);
     void clearChatBadge();
     const socket = connectRoomSocket(event => {

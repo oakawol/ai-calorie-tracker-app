@@ -8,6 +8,16 @@ describe('direct closed app chat push', () => {
     expect(source.indexOf('getDevicePushTokenAsync')).toBeLessThan(source.indexOf('getExpoPushTokenAsync'));
     expect(source).toContain("tokenType: 'native' | 'expo'");
     expect(source).toContain('unregisterChatNotifications');
+    expect(source).toContain('oakawol-chat-delivered');
+    expect(source).toContain('registerTaskAsync');
+    expect(source).toContain('registerChatNotificationsOnce');
+  });
+
+  it('asks Android permission on signed in open and never re-prompts after denial', () => {
+    const bridge = readFileSync('client/ChatNotificationBridge.tsx', 'utf8');
+    expect(bridge).toContain("ask: Platform.OS === 'android'");
+    const source = readFileSync('src/services/chatNotifications.ts', 'utf8');
+    expect(source).toContain("permission.status !== 'denied'");
   });
 
   it('configures Android Firebase file only when present and iOS push mode', () => {
