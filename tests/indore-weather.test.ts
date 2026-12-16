@@ -8,6 +8,7 @@ const component = fs.readFileSync(path.join(root, 'client/IndoreWeather.tsx'), '
 const today = fs.readFileSync(path.join(root, 'client/screens/TodayScreen.tsx'), 'utf8');
 const server = fs.readFileSync(path.join(root, 'server/calorie-api/server.mjs'), 'utf8');
 const animated = fs.readFileSync(path.join(root, 'client/AnimatedWeatherIcon.tsx'), 'utf8');
+const player = fs.readFileSync(path.join(root, 'client/LottiePlayer.tsx'), 'utf8');
 const notices = fs.readFileSync(path.join(root, 'THIRD_PARTY_NOTICES.md'), 'utf8');
 
 describe('Indore compact weather', () => {
@@ -43,12 +44,14 @@ describe('Indore compact weather', () => {
       expect(Array.isArray(data.layers)).toBe(true);
     }
     expect(component).toContain('AnimatedWeatherIcon');
-    expect(animated).toContain("hasViewManagerConfig('LottieAnimationView')");
-    expect(animated).toContain('onAnimationLoaded');
+    expect(player).toContain("hasViewManagerConfig('LottieAnimationView')");
+    expect(player).toContain('onAnimationLoaded');
+    expect(player).toContain('onLayout');
+    expect(player).toContain('renderMode="SOFTWARE"');
     expect(animated).toContain('speed={1.5}');
-    expect(animated).toContain('isReduceMotionEnabled');
-    expect(animated).toContain('ExpoBattery');
-    expect(animated).toContain('AppState');
+    expect(player).toContain('isReduceMotionEnabled');
+    expect(player).toContain('ExpoBattery');
+    expect(player).toContain('AppState');
     expect(notices).toContain('Bas Milius');
     expect(notices).toContain('MIT License');
     expect(today).toContain("replace(', ', ',\\n')");

@@ -13,6 +13,7 @@ import NativeIntegrationsCard from '../NativeIntegrationsCard';
 import { IntelligenceSettings } from '../IntelligenceSettings';
 import { AppUpdateCard } from '../AppUpdateCard';
 import { AppVersionCard } from '../AppVersionCard';
+import AnimationDiagnosticCard from '../AnimationDiagnosticCard';
 import AppIconPicker from '../AppIconPicker';
 import GenderOptions from '../GenderOptions';
 import { useAppTheme } from '../../src/theme/ThemeContext';
@@ -505,6 +506,7 @@ export default function SettingsScreen() {
           {openSection === 'About' && (
             <>
               <AppVersionCard />
+              <AnimationDiagnosticCard />
               <Text style={s.sub}>A cozy pixel companion for food, training, water, recovery and steady progress.</Text>
               <Text style={s.sub}>Built first for oakawol and friends. Honest numbers, no fake connections and a garden that grows with your habits.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>License</Text>

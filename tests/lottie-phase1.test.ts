@@ -30,12 +30,16 @@ describe('Phase 1 animations', () => {
   });
 
   it('pauses safely and keeps an old build fallback', () => {
-    const player = read('client/PhaseOneAnimation.tsx');
+    const phase = read('client/PhaseOneAnimation.tsx');
+    const player = read('client/LottiePlayer.tsx');
     expect(player).toContain("hasViewManagerConfig('LottieAnimationView')");
     expect(player).toContain('isReduceMotionEnabled');
     expect(player).toContain('ExpoBattery');
     expect(player).toContain('AppState');
-    expect(player).toContain('STILL_PROGRESS');
+    expect(phase).toContain('STILL_PROGRESS');
+    expect(player).toContain('onLayout');
+    expect(player).toContain('cancelledFinishes');
+    expect(read('client/AnimationDiagnosticCard.tsx')).toContain('Animation test');
     expect(player).toContain('return <>{fallback}</>');
   });
 

@@ -102,7 +102,7 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <PhaseOneAnimation kind="footprints" size={30} active={focused} loop={false} fallback={<Footprints color={C.red} size={17} />} />
+            <PhaseOneAnimation kind="footprints" size={30} active={focused} loop fallback={<Footprints color={C.red} size={17} />} />
             <Text style={{ color: C.muted, fontSize: compact ? 10 : 11, lineHeight: 15, fontWeight: '900', letterSpacing: compact ? 0.9 : 1.4, includeFontPadding: true }}>TODAY’S STEPS</Text>
           </View>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.12} style={{ color: C.text, fontSize: compact ? 23 : 27, lineHeight: compact ? 29 : 32, includeFontPadding: true, fontWeight: '900', letterSpacing: -0.7 }}>
