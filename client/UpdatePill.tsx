@@ -1,11 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, Text, useWindowDimensions, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { AppState, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import * as Updates from 'expo-updates';
 import { usePathname } from 'expo-router';
 import { Download } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { updatePillLabel } from '../shared/appVersion';
-import { applyAppUpdate, checkForAppUpdateOnLaunch, downloadAppUpdate, downloadPercent, getAppUpdateInfo } from '../src/services/appUpdates';
+import { applyAppUpdate, BACKGROUND_CHECK_INTERVAL_MS, checkForAppUpdateInBackground, downloadAppUpdate, downloadPercent, getAppUpdateInfo } from '../src/services/appUpdates';
 import { getUpdateTargetVersion } from '../src/services/appVersion';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
@@ -21,15 +21,23 @@ export default function UpdatePill() {
   const { isChecking, isDownloading, isUpdateAvailable, isUpdatePending, downloadProgress, downloadedUpdate, availableUpdate } = Updates.useUpdates();
   const [dismissedKey, setDismissedKey] = useState('');
   const [dots, setDots] = useState(1);
-  const started = useRef(false);
   const updateKey = downloadedUpdate?.updateId ?? availableUpdate?.updateId ?? 'update';
   const targetVersion = getUpdateTargetVersion(downloadedUpdate) ?? getUpdateTargetVersion(availableUpdate);
   const state = isUpdatePending ? 'ready' : isDownloading ? 'downloading' : isChecking ? 'checking' : isUpdateAvailable ? 'available' : 'idle';
 
   useEffect(() => {
-    if (!supported || started.current) return;
-    started.current = true;
-    void checkForAppUpdateOnLaunch();
+    if (!supported) return;
+    void checkForAppUpdateInBackground();
+    const subscription = AppState.addEventListener('change', nextState => {
+      if (nextState === 'active') void checkForAppUpdateInBackground();
+    });
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active') void checkForAppUpdateInBackground();
+    }, BACKGROUND_CHECK_INTERVAL_MS);
+    return () => {
+      subscription.remove();
+      clearInterval(timer);
+    };
   }, [supported]);
 
   useEffect(() => {
