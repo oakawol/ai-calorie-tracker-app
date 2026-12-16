@@ -171,6 +171,7 @@ for (const [column, type] of [
   ['media_original', 'INTEGER NOT NULL DEFAULT 0'], ['forwarded', 'INTEGER NOT NULL DEFAULT 0'],
   ['client_message_id', 'TEXT'], ['mentions_json', 'TEXT'],
   ['link_preview_json', 'TEXT'], ['waveform_json', 'TEXT'], ['steps_json', 'TEXT'],
+  ['album_id', 'TEXT'], ['album_index', 'INTEGER'], ['album_count', 'INTEGER'],
 ]) {
   if (roomMessageColumns.length && !roomMessageColumns.includes(column)) db.exec(`ALTER TABLE room_messages ADD COLUMN ${column} ${type}`);
 }
@@ -1627,6 +1628,9 @@ function serializeRoomMessage(row, members) {
     fileName: row.media_name || undefined,
     width: row.media_width || undefined, height: row.media_height || undefined,
     original: row.media_original === 1, forwarded: row.forwarded === 1,
+    albumId: row.album_id || undefined,
+    albumIndex: Number.isInteger(row.album_index) ? row.album_index : undefined,
+    albumCount: Number.isInteger(row.album_count) ? row.album_count : undefined,
     clientMessageId: row.client_message_id || undefined,
     mentions: parseJsonColumn(row.mentions_json) || [],
     linkPreview: row.deleted ? undefined : parseJsonColumn(row.link_preview_json),
@@ -2708,7 +2712,7 @@ const server = http.createServer(async (req, res) => {
         const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
         const member = room ? roomMember(roomId, user.id) : null;
         if (!room || !member) return json(res, 404, { error: 'Room not found.' });
-        if (!rateLimit(`room-image:${user.id}`, 120, 3600000)) return json(res, 429, { error: 'Too many photos. Please wait a moment.' });
+        if (!rateLimit(`room-image:${user.id}`, 300, 3600000)) return json(res, 429, { error: 'Too many photos. Please wait a moment.' });
         const mimeType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
         if (!ROOM_IMAGE_TYPES[mimeType]) return json(res, 400, { error: 'The photo must be JPEG, PNG, WebP, GIF, HEIC or AVIF.' });
         const declared = Number(req.headers['content-length'] || 0);
@@ -2718,6 +2722,15 @@ const server = http.createServer(async (req, res) => {
         const mediaWidth = Number(url.searchParams.get('width')) > 0 ? Math.min(20000, Math.round(Number(url.searchParams.get('width')))) : null;
         const mediaHeight = Number(url.searchParams.get('height')) > 0 ? Math.min(20000, Math.round(Number(url.searchParams.get('height')))) : null;
         const mediaOriginal = url.searchParams.get('original') === '1' ? 1 : 0;
+        const albumIdRaw = String(url.searchParams.get('albumId') || '');
+        const albumCountRaw = Number(url.searchParams.get('albumCount'));
+        const albumIndexRaw = Number(url.searchParams.get('albumIndex'));
+        const albumValid = /^[A-Za-z0-9_-]{8,80}$/.test(albumIdRaw)
+          && Number.isInteger(albumCountRaw) && albumCountRaw >= 2 && albumCountRaw <= 30
+          && Number.isInteger(albumIndexRaw) && albumIndexRaw >= 0 && albumIndexRaw < albumCountRaw;
+        const albumId = albumValid ? albumIdRaw : null;
+        const albumIndex = albumValid ? albumIndexRaw : null;
+        const albumCount = albumValid ? albumCountRaw : null;
         let replyTo = null;
         const replyParam = url.searchParams.get('replyTo') || '';
         if (/^[0-9a-f-]{36}$/i.test(replyParam)) {
@@ -2731,6 +2744,7 @@ const server = http.createServer(async (req, res) => {
           bytes: 0, duration_ms: 0, created_at: now(), edited_at: null, deleted: 0,
           media_status: 'ready', media_width: mediaWidth, media_height: mediaHeight,
           media_original: mediaOriginal, client_message_id: clientMessageId,
+          album_id: albumId, album_index: albumIndex, album_count: albumCount,
           mentions_json: JSON.stringify(roomMentions(caption, roomMembers(roomId), user.id)),
         };
         const finalPath = roomMediaPath(row.id, mimeType);
@@ -2780,8 +2794,8 @@ const server = http.createServer(async (req, res) => {
           }
         }
         try {
-          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_width, media_height, media_original, client_message_id, mentions_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_width, row.media_height, row.media_original, row.client_message_id, row.mentions_json);
+          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_width, media_height, media_original, client_message_id, mentions_json, album_id, album_index, album_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_width, row.media_height, row.media_original, row.client_message_id, row.mentions_json, row.album_id, row.album_index, row.album_count);
         } catch (error) {
           try { fs.unlinkSync(finalPath); } catch {}
           try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`)); } catch {}
@@ -2791,7 +2805,7 @@ const server = http.createServer(async (req, res) => {
         db.prepare('UPDATE room_members SET last_read_at = ?, last_delivered_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, row.created_at, roomId, user.id);
         const message = serializeRoomMessage(row, roomMembers(roomId));
         broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
-        void sendRoomPush(room, message);
+        if (!albumId || albumIndex === 0) void sendRoomPush(room, message);
         return json(res, 201, { message });
       }
 

@@ -43,7 +43,7 @@ import { applyTypingEvent, pruneTypers, typingLabel, type TyperPresence, type Ty
 import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOICE_RECORDING_HEARTBEAT_MS, type VoiceRecorderPresence, type VoiceRecordersByRoom } from '../../shared/voiceRecordingPresence';
 import { headerPresenceStatus, memberPresenceLabel } from '../../shared/presenceStatus';
 import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
-import { formatFileSize, isAllowedRoomDocument, isHdRoomImage, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeRoomMessageReceiptState, roomTickState, type QueuedRoomEntry } from '../../shared/roomChatLogic';
+import { formatFileSize, isAllowedRoomDocument, isHdRoomImage, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { localDate } from '../../shared/dates';
@@ -61,7 +61,8 @@ function isEmojiOnly(text: string): boolean {
   return /^[\p{Extended_Pictographic}\p{Emoji_Presentation}\uFE0F\u200D\s]+$/u.test(trimmed);
 }
 const EMOJIS = ['😀', '😂', '❤️', '👍', '🙏', '😮', '😢', '🔥', '💪', '🥗', '🍎', '☕', '🎉', '👏', '😴', '🤔'];
-type ChatDisplayItem = { kind: 'message'; message: RoomMessage } | { kind: 'stack'; key: string; messages: RoomMessage[] };
+type ChatDisplayItem = { kind: 'message'; message: RoomMessage } | { kind: 'stack'; key: string; messages: RoomMessage[] } | { kind: 'album'; key: string; message: RoomMessage; messages: RoomMessage[] };
+interface PickedAlbumPhoto { uri: string; mimeType: string; fileName: string; size?: number; width: number; height: number }
 const WALLPAPERS = [
   { id: 'farm-night', label: 'Farm Night', bg: '#241631', dot: '#3A2450' },
   { id: 'parchment', label: 'Parchment', bg: '#EFE3C8', dot: '#E2D2AC' },
@@ -94,7 +95,7 @@ function previewText(message: RoomMessage | null, me: string, memberCount = 2): 
   const who = message.userId === me ? 'You: ' : memberCount > 2 ? `${message.senderName}: ` : '';
   if (message.kind === 'system') return message.text;
   if (message.deleted) return `${who}Message deleted`;
-  if (message.kind === 'image') return `${who}📷 ${message.text || 'Photo'}`;
+  if (message.kind === 'image') return `${who}📷 ${message.albumCount && message.albumCount > 1 ? `${message.albumCount} photos` : message.text || 'Photo'}`;
   if (message.kind === 'voice') return `${who}🎤 Voice note`;
   if (message.kind === 'video') return `${who}🎬 ${message.text || 'Video'}`;
   if (message.kind === 'document') return `${who}📄 ${message.fileName || 'Document'}`;
@@ -780,6 +781,90 @@ function ImageBubble({ roomId, message, onOpen, onLongPress }: { roomId: string;
   );
 }
 
+
+function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { roomId: string; message: RoomMessage; style: object; overlay?: string; onPress: () => void; onLongPress: () => void }) {
+  const [uri, setUri] = useState<string | null>(message.localUri ?? null);
+  useEffect(() => {
+    let alive = true;
+    if (message.localUri) { setUri(message.localUri); return () => { alive = false; }; }
+    roomImageThumbDataUri(roomId, message.id)
+      .catch(() => roomImageDataUri(roomId, message.id))
+      .then(value => { if (alive) setUri(value); })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [roomId, message.id, message.localUri]);
+  return (
+    <Pressable accessibilityLabel="Open album photo" onPress={onPress} onLongPress={onLongPress} style={[style, { overflow: 'hidden', backgroundColor: '#111111' }]}>
+      {!!uri && <Image source={{ uri }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />}
+      {!!overlay && (
+        <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.52)', alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ color: '#FFFFFF', fontSize: 26, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{overlay}</Text>
+        </View>
+      )}
+      {!!message.queued && (
+        <View style={{ position: 'absolute', left: 6, top: 6, backgroundColor: 'rgba(0,0,0,0.66)', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2 }}>
+          <Text style={{ color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '800', includeFontPadding: true }}>Queued</Text>
+        </View>
+      )}
+    </Pressable>
+  );
+}
+
+function AlbumBubble({ roomId, messages, onOpen, onLongPress }: { roomId: string; messages: RoomMessage[]; onOpen: (message: RoomMessage, album: RoomMessage[]) => void; onLongPress: (message: RoomMessage) => void }) {
+  const sorted = [...messages].sort((a, b) => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt);
+  const shown = sorted.slice(0, 5);
+  const extra = sorted.length - shown.length;
+  const width = 264;
+  const gap = 3;
+  const tile = (index: number) => {
+    const message = shown[index]!;
+    return (
+      <AlbumTile
+        key={message.id}
+        roomId={roomId}
+        message={message}
+        overlay={index === shown.length - 1 && extra > 0 ? `+${extra}` : undefined}
+        onPress={() => onOpen(message, sorted)}
+        onLongPress={() => onLongPress(message)}
+        style={{ flex: 1, height: '100%' }}
+      />
+    );
+  };
+  let grid: React.ReactNode;
+  if (sorted.length === 2) {
+    grid = <View style={{ flexDirection: 'row', gap, height: 190 }}>{tile(0)}{tile(1)}</View>;
+  } else if (sorted.length === 3) {
+    grid = (
+      <View style={{ flexDirection: 'row', gap, height: 210 }}>
+        <View style={{ flex: 1.25 }}>{tile(0)}</View>
+        <View style={{ flex: 1, gap }}><View style={{ flex: 1 }}>{tile(1)}</View><View style={{ flex: 1 }}>{tile(2)}</View></View>
+      </View>
+    );
+  } else if (sorted.length === 4) {
+    grid = (
+      <View style={{ gap, height: 250 }}>
+        <View style={{ flex: 1, flexDirection: 'row', gap }}>{tile(0)}{tile(1)}</View>
+        <View style={{ flex: 1, flexDirection: 'row', gap }}>{tile(2)}{tile(3)}</View>
+      </View>
+    );
+  } else {
+    grid = (
+      <View style={{ gap, height: 280 }}>
+        <View style={{ flex: 1.15, flexDirection: 'row', gap }}>{tile(0)}{tile(1)}</View>
+        <View style={{ flex: 1, flexDirection: 'row', gap }}>{tile(2)}{tile(3)}{tile(4)}</View>
+      </View>
+    );
+  }
+  return (
+    <View style={{ width, maxWidth: '100%', borderRadius: 22, overflow: 'hidden' }}>
+      {grid}
+      <View style={{ position: 'absolute', right: 8, bottom: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
+        <Text style={{ color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '900', letterSpacing: 0.6, includeFontPadding: true }}>HD</Text>
+      </View>
+    </View>
+  );
+}
+
 function VideoBubble({ roomId, message, colors }: { roomId: string; message: RoomMessage; colors: ReturnType<typeof useAppTheme>['colors'] }) {
   const dm = dmChatTheme(useColorScheme());
   const [thumb, setThumb] = useState<string | null>(null);
@@ -1136,7 +1221,9 @@ export default function RoomChatScreen() {
   const [joinCode, setJoinCode] = useState('');
   const [joinError, setJoinError] = useState('');
   const joinShake = useRef(new Animated.Value(0)).current;
-  const [fullImage, setFullImage] = useState<{ message: RoomMessage; uri: string | null } | null>(null);
+  const [fullImage, setFullImage] = useState<{ message: RoomMessage; uri: string | null; album?: RoomMessage[] } | null>(null);
+  const [albumDraft, setAlbumDraft] = useState<{ photos: PickedAlbumPhoto[]; caption: string } | null>(null);
+  const [activeAlbumUpload, setActiveAlbumUpload] = useState<{ albumId: string; total: number } | null>(null);
   const [fullImageFailed, setFullImageFailed] = useState(false);
   const [wallpaper, setWallpaper] = useState<Wallpaper>({ kind: 'preset', id: 'farm-night' });
   const socketRef = useRef<RoomSocket | null>(null);
@@ -1286,6 +1373,9 @@ export default function RoomChatScreen() {
       width: entry.width,
       height: entry.height,
       original: entry.original,
+      albumId: entry.albumId,
+      albumIndex: entry.albumIndex,
+      albumCount: entry.albumCount,
       clientMessageId: entry.clientId,
       waveform: entry.waveform,
       steps: entry.steps,
@@ -1617,7 +1707,7 @@ export default function RoomChatScreen() {
             } finally { setUploadProgress(null); }
           } else if (entry.kind === 'image') {
             if (!entry.fileUri) throw new Error('Media file not found.');
-            setUploadLabel('Uploading HD photo');
+            setUploadLabel(entry.albumCount && entry.albumCount > 1 ? `Uploading photo ${(entry.albumIndex ?? 0) + 1} of ${entry.albumCount}` : 'Uploading HD photo');
             setUploadProgress(0);
             try {
               message = await uploadRoomImage(
@@ -1632,6 +1722,9 @@ export default function RoomChatScreen() {
                   width: entry.width,
                   height: entry.height,
                   original: entry.original,
+                  albumId: entry.albumId,
+                  albumIndex: entry.albumIndex,
+                  albumCount: entry.albumCount,
                 },
               );
             } finally { setUploadProgress(null); }
@@ -1715,6 +1808,19 @@ export default function RoomChatScreen() {
     void flushQueue();
   }, [flushQueue, persistQueue, queuedToMessage]);
 
+
+  const enqueueAlbum = useCallback(async (entries: QueuedRoomEntry[]) => {
+    const persisted: QueuedRoomEntry[] = [];
+    for (const entry of entries) {
+      persisted.push(entry.fileUri ? { ...entry, fileUri: await persistQueuedFile(entry.fileUri, entry.clientId, entry.fileName) } : entry);
+    }
+    persistQueue([...queueRef.current.filter(item => !persisted.some(next => next.clientId === item.clientId)), ...persisted]);
+    if (persisted[0] && activeRoomRef.current === persisted[0].roomId) {
+      setMessages(current => [...current, ...persisted.filter(entry => !current.some(item => item.clientMessageId === entry.clientId)).map(entry => queuedToMessage(entry))]);
+    }
+    void flushQueue();
+  }, [flushQueue, persistQueue, queuedToMessage]);
+
   useEffect(() => {
     if (!signedIn) return;
     let alive = true;
@@ -1734,6 +1840,14 @@ export default function RoomChatScreen() {
     });
     return () => { alive = false; };
   }, [signedIn, n.user?.id, flushQueue, queuedToMessage]);
+
+  useEffect(() => {
+    if (activeAlbumUpload && !queue.some(entry => entry.albumId === activeAlbumUpload.albumId)) {
+      const timer = setTimeout(() => setActiveAlbumUpload(null), 1200);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [activeAlbumUpload, queue]);
 
   useEffect(() => {
     if (!queue.length) return;
@@ -1777,19 +1891,43 @@ export default function RoomChatScreen() {
     setShowEmoji(false);
   });
 
+  const pickGalleryAssets = async (limit: number) => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) throw new Error('Photo permission was not granted.');
+    const picked = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images', 'videos'],
+      quality: 1,
+      allowsMultipleSelection: true,
+      selectionLimit: limit,
+      orderedSelection: true,
+      preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
+    });
+    return picked.canceled ? [] : picked.assets;
+  };
+
+  const toPickedPhoto = (asset: ImagePicker.ImagePickerAsset): PickedAlbumPhoto => {
+    if ((asset.fileSize ?? 0) > ROOM_IMAGE_MAX_BYTES) throw new Error('One photo is larger than 25 MB. Remove it and try again.');
+    const mimeType = roomImageMimeType(asset.mimeType, asset.uri);
+    if (!mimeType) throw new Error('One photo format is not supported. Send JPEG, PNG, WebP, GIF, HEIC or AVIF photos.');
+    return {
+      uri: asset.uri,
+      mimeType,
+      fileName: asset.fileName || `photo.${mimeType.split('/')[1] || 'jpg'}`,
+      size: asset.fileSize ?? undefined,
+      width: asset.width,
+      height: asset.height,
+    };
+  };
+
   const sendGalleryMedia = async () => {
     setShowAttach(false);
     if (!activeRoom) return;
     await act(async () => {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) throw new Error('Photo permission was not granted.');
-      const picked = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images', 'videos'],
-        quality: 1,
-        preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
-      });
-      const asset = picked.canceled ? null : picked.assets[0];
-      if (!asset?.uri) return;
+      const assets = await pickGalleryAssets(ROOM_ALBUM_MAX_PHOTOS);
+      if (!assets.length) return;
+      const videos = assets.filter(asset => asset.type === 'video');
+      if (videos.length > 0 && assets.length > 1) throw new Error('Videos go one at a time. Select one video or up to 30 photos.');
+      const asset = assets[0]!;
       if (asset.type === 'video') {
         if ((asset.fileSize ?? 0) > 200 * 1024 * 1024) throw new Error('This video is larger than 200 MB. Please send a smaller video.');
         if ((asset.duration ?? 0) > 10 * 60 * 1000) throw new Error('This video is longer than 10 minutes.');
@@ -1804,19 +1942,77 @@ export default function RoomChatScreen() {
         } finally { setUploadProgress(null); }
         return;
       }
-      if ((asset.fileSize ?? 0) > ROOM_IMAGE_MAX_BYTES) throw new Error('This photo is larger than 25 MB. Please send a smaller photo.');
-      const mimeType = roomImageMimeType(asset.mimeType, asset.uri);
-      if (!mimeType) throw new Error('This photo format is not supported. Please send a JPEG, PNG, WebP, GIF, HEIC or AVIF photo.');
-      await enqueueMessage({
-        clientId: newClientMessageId(), roomId: activeRoom.id, kind: 'image',
-        text: draft.trim(), replyTo: replyTo?.id, mimeType, fileUri: asset.uri,
-        fileName: asset.fileName || `photo.${mimeType.split('/')[1] || 'jpg'}`,
-        size: asset.fileSize ?? undefined, width: asset.width, height: asset.height,
-        original: true,
-        createdAt: Date.now(), attempts: 0,
-      });
-      setDraft(''); setReplyTo(null);
+      const photos = assets.slice(0, ROOM_ALBUM_MAX_PHOTOS).map(toPickedPhoto);
+      if (photos.length === 1) {
+        const photo = photos[0]!;
+        await enqueueMessage({
+          clientId: newClientMessageId(), roomId: activeRoom.id, kind: 'image',
+          text: draft.trim(), replyTo: replyTo?.id, mimeType: photo.mimeType, fileUri: photo.uri,
+          fileName: photo.fileName, size: photo.size, width: photo.width, height: photo.height,
+          original: true, createdAt: Date.now(), attempts: 0,
+        });
+        setDraft(''); setReplyTo(null);
+        return;
+      }
+      setAlbumDraft({ photos, caption: draft.trim() });
     });
+  };
+
+  const addMoreAlbumPhotos = async () => {
+    if (!albumDraft) return;
+    await act(async () => {
+      const remaining = ROOM_ALBUM_MAX_PHOTOS - albumDraft.photos.length;
+      if (remaining <= 0) return;
+      const assets = await pickGalleryAssets(remaining);
+      if (!assets.length) return;
+      if (assets.some(asset => asset.type === 'video')) throw new Error('Videos go one at a time. Add photos only to this album.');
+      const additions = assets.map(toPickedPhoto).filter(photo => !albumDraft.photos.some(old => old.uri === photo.uri));
+      setAlbumDraft(current => current ? { ...current, photos: [...current.photos, ...additions].slice(0, ROOM_ALBUM_MAX_PHOTOS) } : current);
+      void hapticButtonPress();
+    });
+  };
+
+  const sendAlbumDraft = async () => {
+    if (!activeRoom || !albumDraft || albumDraft.photos.length < 2) return;
+    const albumId = `album-${newClientMessageId()}`;
+    const total = albumDraft.photos.length;
+    const baseAt = Date.now();
+    const entries: QueuedRoomEntry[] = albumDraft.photos.map((photo, index) => ({
+      clientId: newClientMessageId(),
+      roomId: activeRoom.id,
+      kind: 'image',
+      text: index === 0 ? albumDraft.caption.trim() : '',
+      replyTo: index === 0 ? replyTo?.id : undefined,
+      mimeType: photo.mimeType,
+      fileUri: photo.uri,
+      fileName: photo.fileName,
+      size: photo.size,
+      width: photo.width,
+      height: photo.height,
+      original: true,
+      albumId,
+      albumIndex: index,
+      albumCount: total,
+      createdAt: baseAt + index,
+      attempts: 0,
+    }));
+    setAlbumDraft(null);
+    setActiveAlbumUpload({ albumId, total });
+    setDraft('');
+    setReplyTo(null);
+    void hapticButtonPress();
+    await enqueueAlbum(entries);
+  };
+
+  const cancelAlbumUpload = () => {
+    if (!activeAlbumUpload) return;
+    const albumId = activeAlbumUpload.albumId;
+    const removed = queueRef.current.filter(entry => entry.albumId === albumId);
+    persistQueue(queueRef.current.filter(entry => entry.albumId !== albumId));
+    removed.forEach(entry => { void removeQueuedFile(entry.fileUri); });
+    setMessages(current => current.filter(message => !(message.queued && message.albumId === albumId)));
+    setActiveAlbumUpload(null);
+    showToast('Album upload cancelled');
   };
 
   const sendCurrentSteps = async () => {
@@ -2126,18 +2322,36 @@ export default function RoomChatScreen() {
     } catch { /* user cancelled share */ }
   };
 
-  const openFullImage = (message: RoomMessage) => {
+  const openFullImage = (message: RoomMessage, album?: RoomMessage[]) => {
     if (!activeRoom) return;
     void hapticButtonPress();
     setFullImageFailed(false);
-    setFullImage({ message, uri: null });
+    const sortedAlbum = album ? [...album].sort((a, b) => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt) : undefined;
+    setFullImage({ message, uri: message.localUri ?? null, album: sortedAlbum });
+    if (message.localUri) return;
     roomImageFileUri(activeRoom.id, message)
-      .then(uri => setFullImage(current => current?.message.id === message.id ? { message, uri } : current))
+      .then(uri => setFullImage(current => current?.message.id === message.id ? { ...current, message, uri } : current))
       .catch(() => {
         setFullImage(current => current?.message.id === message.id ? null : current);
         setError('Original photo could not load. Check your internet connection.');
       });
   };
+
+  const navigateFullImage = (direction: 1 | -1) => {
+    if (!fullImage?.album?.length) return;
+    const index = fullImage.album.findIndex(item => item.id === fullImage.message.id);
+    const next = fullImage.album[index + direction];
+    if (next) openFullImage(next, fullImage.album);
+  };
+  const navigateFullImageRef = useRef(navigateFullImage);
+  navigateFullImageRef.current = navigateFullImage;
+  const fullImagePan = useRef(PanResponder.create({
+    onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dx) > 24 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.4,
+    onPanResponderRelease: (_event, gesture) => {
+      if (gesture.dx <= -56) navigateFullImageRef.current(1);
+      else if (gesture.dx >= 56) navigateFullImageRef.current(-1);
+    },
+  })).current;
 
   const runImageAction = (message: RoomMessage, action: 'save' | 'share' | 'copy') => {
     if (!activeRoom) return;
@@ -2184,7 +2398,15 @@ export default function RoomChatScreen() {
   const displayItems = useMemo(() => {
     const items: ChatDisplayItem[] = [];
     for (const message of visibleMessages) {
-      if (message.kind === 'system') {
+      if (message.kind === 'image' && message.albumId && (message.albumCount ?? 0) > 1 && !message.deleted) {
+        const last = items[items.length - 1];
+        if (last?.kind === 'album' && last.messages[0]?.albumId === message.albumId) {
+          last.messages.push(message);
+          last.message = message;
+        } else {
+          items.push({ kind: 'album', key: `album-${message.albumId}`, message, messages: [message] });
+        }
+      } else if (message.kind === 'system') {
         const last = items[items.length - 1];
         if (last?.kind === 'stack') last.messages.push(message);
         else items.push({ kind: 'stack', key: `stack-${message.id}`, messages: [message] });
@@ -2602,7 +2824,7 @@ export default function RoomChatScreen() {
         removeClippedSubviews={Platform.OS === 'android'}
         ref={listRef}
         data={displayItems}
-        keyExtractor={item => item.kind === 'stack' ? item.key : item.message.id}
+        keyExtractor={item => item.kind === 'message' ? item.message.id : item.key}
         contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 10, paddingBottom: 12 }}
         onScrollToIndexFailed={info => { listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: true }); }}
         ListHeaderComponent={hasMore && !roomSearch ? (
@@ -2660,6 +2882,7 @@ export default function RoomChatScreen() {
           const lastOfRun = !nextMessage || nextMessage.userId !== message.userId || nextMessage.kind === 'system';
           const showGroupName = !own && activeRoom.memberCount > 2 && firstOfRun && message.kind !== 'voice';
           const hasReply = !!message.replyTo && !message.deleted;
+          const albumMessages = item.kind === 'album' ? item.messages : null;
           const bareMedia = !hasReply && (message.kind === 'image' || message.kind === 'video' || message.kind === 'steps');
           const hasReactions = (message.reactions ?? []).length > 0;
           const day = dayLabel(message.createdAt);
@@ -2719,6 +2942,11 @@ export default function RoomChatScreen() {
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, paddingVertical: 1 }}>
                       <Ban size={15} color={own ? dm.ownMeta : dm.otherMeta} strokeWidth={2.4} />
                       <Text style={{ color: own ? dm.ownMeta : dm.otherMeta, fontStyle: 'italic', fontSize: 13.5, lineHeight: 19, includeFontPadding: true }}>This message was deleted</Text>
+                    </View>
+                  ) : albumMessages ? (
+                    <View>
+                      <AlbumBubble roomId={activeRoom.id} messages={albumMessages} onOpen={openFullImage} onLongPress={entry => { if (!entry.deleted) { void hapticTabSelect(); setActionFor(entry); } }} />
+                      {!!albumMessages[0]?.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={albumMessages[0].text} own={own} memberNames={activeRoom.members.map(member => memberDisplayName(member))} fontSize={chatFontSize} /></View>}
                     </View>
                   ) : message.kind === 'image' ? (
                     <View>
@@ -2837,6 +3065,34 @@ export default function RoomChatScreen() {
           ))}
         </View>
       )}
+      {!!activeAlbumUpload && (() => {
+        const remaining = queue.filter(entry => entry.albumId === activeAlbumUpload.albumId).length;
+        const done = Math.max(0, activeAlbumUpload.total - remaining);
+        const fraction = activeAlbumUpload.total ? done / activeAlbumUpload.total : 1;
+        return (
+          <View style={{ ...styles.replyBar, backgroundColor: colors.card, borderColor: colors.line, alignItems: 'center' }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={{ color: colors.text, fontSize: 13, lineHeight: 17, fontWeight: '800' }}>
+                {remaining ? `Uploading album · ${done} of ${activeAlbumUpload.total} done` : 'Album sent'}
+              </Text>
+              <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.cardInner, marginTop: 6 }}>
+                <View style={{ height: 6, borderRadius: 3, backgroundColor: dm.accent, width: `${Math.round(fraction * 100)}%` }} />
+              </View>
+              {!!remaining && <Text style={{ color: colors.muted, fontSize: 11, lineHeight: 15, marginTop: 4 }}>Photos stay queued offline and send in order.</Text>}
+            </View>
+            {!!remaining && (
+              <>
+                <Pressable accessibilityLabel="Retry failed album photos" onPress={() => { void hapticButtonPress(); void flushQueue(); }} style={{ paddingHorizontal: 10, paddingVertical: 8 }}>
+                  <Text style={{ color: dm.accent, fontSize: 13, fontWeight: '900' }}>Retry failed</Text>
+                </Pressable>
+                <Pressable accessibilityLabel="Cancel album upload" onPress={cancelAlbumUpload} style={{ paddingHorizontal: 10, paddingVertical: 8 }}>
+                  <Text style={{ color: colors.danger, fontSize: 13, fontWeight: '900' }}>Cancel</Text>
+                </Pressable>
+              </>
+            )}
+          </View>
+        );
+      })()}
       {uploadProgress !== null && (
         <View style={{ ...styles.replyBar, backgroundColor: colors.card, borderColor: colors.line }}>
           <View style={{ flex: 1 }}>
@@ -2967,7 +3223,7 @@ export default function RoomChatScreen() {
               </View>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text numberOfLines={2} style={{ color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '800' }}>Photo or video from gallery</Text>
-                <Text numberOfLines={2} style={{ color: colors.muted, fontSize: 12.5, lineHeight: 17 }}>Original photo. Video up to 20 MB as sent.</Text>
+                <Text numberOfLines={2} style={{ color: colors.muted, fontSize: 12.5, lineHeight: 17 }}>Up to 30 photos in one album. Videos one at a time.</Text>
               </View>
             </Pressable>
             <Pressable accessibilityLabel="Send my current steps" onPress={() => void sendCurrentSteps()} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
@@ -2981,6 +3237,62 @@ export default function RoomChatScreen() {
             </Pressable>
             <CloseSheetButton onPress={() => setShowAttach(false)} colors={colors} />
           </View>
+      </SheetModal>
+      <SheetModal visible={!!albumDraft} onClose={() => setAlbumDraft(null)}>
+        {!!albumDraft && (
+          <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={[styles.sheetTitle, { color: colors.text }]}>Send album</Text>
+                <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 2 }}>{albumDraft.photos.length} / {ROOM_ALBUM_MAX_PHOTOS} selected · Max 30 · Original quality</Text>
+              </View>
+              <Pressable accessibilityLabel="Close album" onPress={() => setAlbumDraft(null)} style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
+                <X size={20} color={colors.text} />
+              </Pressable>
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingVertical: 2 }}>
+              {albumDraft.photos.map((photo, index) => (
+                <View key={`${photo.uri}-${index}`} style={{ width: 86, height: 104, borderRadius: 16, overflow: 'hidden', backgroundColor: colors.cardInner }}>
+                  <Image source={{ uri: photo.uri }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+                  <View style={{ position: 'absolute', left: 6, top: 6, minWidth: 24, height: 24, borderRadius: 12, backgroundColor: dm.accent, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}>
+                    <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>{index + 1}</Text>
+                  </View>
+                  <Pressable
+                    accessibilityLabel={`Remove photo ${index + 1}`}
+                    onPress={() => { void hapticButtonPress(); setAlbumDraft(current => current ? { ...current, photos: current.photos.filter((_item, itemIndex) => itemIndex !== index) } : current); }}
+                    style={{ position: 'absolute', right: 5, top: 5, width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(0,0,0,0.72)', alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <X size={15} color="#FFFFFF" strokeWidth={2.6} />
+                  </Pressable>
+                </View>
+              ))}
+              {albumDraft.photos.length < ROOM_ALBUM_MAX_PHOTOS && (
+                <Pressable accessibilityLabel="Add more photos" onPress={() => void addMoreAlbumPhotos()} style={{ width: 86, height: 104, borderRadius: 16, borderWidth: 1.5, borderStyle: 'dashed', borderColor: dm.accent, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                  <Plus size={26} color={dm.accent} />
+                  <Text style={{ color: dm.accent, fontSize: 12, fontWeight: '900' }}>Add more</Text>
+                </Pressable>
+              )}
+            </ScrollView>
+            <TextInput
+              accessibilityLabel="Album caption"
+              value={albumDraft.caption}
+              onChangeText={caption => setAlbumDraft(current => current ? { ...current, caption } : current)}
+              placeholder="Add a caption"
+              placeholderTextColor={colors.muted}
+              maxLength={2000}
+              style={[styles.input, { color: colors.text, borderColor: colors.line, backgroundColor: colors.cardInner }]}
+            />
+            <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 16 }}>Chat preview loads fast at quality 80. Tap any photo for the original.</Text>
+            <Pressable
+              accessibilityLabel={`Send ${albumDraft.photos.length} photos`}
+              disabled={albumDraft.photos.length < 2 || busy}
+              onPress={() => void sendAlbumDraft()}
+              style={[styles.primaryButton, { backgroundColor: dm.accent, opacity: albumDraft.photos.length < 2 || busy ? 0.5 : 1 }]}
+            >
+              <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '900' }}>Send {albumDraft.photos.length} photos</Text>
+            </Pressable>
+          </View>
+        )}
       </SheetModal>
       <MessageActionOverlay
         message={actionFor && !actionFor.deleted ? actionFor : null}
@@ -3148,16 +3460,26 @@ export default function RoomChatScreen() {
         colors={{ accent: colors.coral, onAccent: colors.onAccent, surface: colors.card, text: colors.text }}
       />
       <Modal visible={!!fullImage} transparent animationType="fade" onRequestClose={() => setFullImage(null)}>
-        <View style={[styles.fullImageWrap, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 14 }]}>
+        <View {...fullImagePan.panHandlers} style={[styles.fullImageWrap, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 14 }]}>
           {!!fullImage && (
             <View style={{ alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: 12, paddingBottom: 12 }}>
               <Pressable accessibilityLabel="Close full screen photo" onPress={() => setFullImage(null)} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: '#242424', alignItems: 'center', justifyContent: 'center' }}>
                 <X size={22} color="#FFFFFF" strokeWidth={2.4} />
               </Pressable>
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={{ color: '#FFFFFF', fontSize: 20, lineHeight: 25, fontWeight: '900', includeFontPadding: true }}>Photo</Text>
+                <Text style={{ color: '#FFFFFF', fontSize: 20, lineHeight: 25, fontWeight: '900', includeFontPadding: true }}>{fullImage.album?.length ? `Photo ${(fullImage.album.findIndex(item => item.id === fullImage.message.id) + 1)} of ${fullImage.album.length}` : 'Photo'}</Text>
                 <Text style={{ color: '#A8A8A8', fontSize: 13, lineHeight: 17, fontWeight: '600', includeFontPadding: true }}>Original quality</Text>
               </View>
+            </View>
+          )}
+          {!!fullImage?.album && fullImage.album.length > 1 && (
+            <View style={{ alignSelf: 'stretch', flexDirection: 'row', justifyContent: 'space-between', paddingBottom: 8 }}>
+              <Pressable accessibilityLabel="Previous photo" onPress={() => navigateFullImage(-1)} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: '#242424', alignItems: 'center', justifyContent: 'center' }}>
+                <ChevronLeft size={22} color="#FFFFFF" strokeWidth={2.4} />
+              </Pressable>
+              <Pressable accessibilityLabel="Next photo" onPress={() => navigateFullImage(1)} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: '#242424', alignItems: 'center', justifyContent: 'center' }}>
+                <ChevronRight size={22} color="#FFFFFF" strokeWidth={2.4} />
+              </Pressable>
             </View>
           )}
           <Pressable
@@ -3181,7 +3503,7 @@ export default function RoomChatScreen() {
                 <Text style={{ color: '#FFFFFF', fontSize: 12, lineHeight: 16, fontWeight: '800', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{roomImageFullLabel(fullImage.message)}</Text>
               </View>
               <Pressable accessibilityLabel="Save to Gallery" onPress={() => runImageAction(fullImage.message, 'save')} style={{ minHeight: 54, borderRadius: 999, backgroundColor: '#43D68A', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 }}>
-                <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '900', includeFontPadding: true }}>Save to Gallery</Text>
+                <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '900', includeFontPadding: true }}>Save original to Gallery</Text>
               </Pressable>
             </View>
           )}

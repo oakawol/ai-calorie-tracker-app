@@ -75,6 +75,9 @@ export interface RoomMessage {
   width?: number;
   height?: number;
   original?: boolean;
+  albumId?: string;
+  albumIndex?: number;
+  albumCount?: number;
   forwarded?: boolean;
   clientMessageId?: string;
   mentions?: string[];
@@ -805,7 +808,7 @@ export async function uploadRoomImage(
   caption: string,
   replyTo: string | undefined,
   onProgress: (fraction: number) => void,
-  options?: { filter?: RoomMediaFilter; filterIntensity?: number; lensSpec?: FaceLensSpec; lensOverlayBase64?: string; clientMessageId?: string; width?: number; height?: number; original?: boolean },
+  options?: { filter?: RoomMediaFilter; filterIntensity?: number; lensSpec?: FaceLensSpec; lensOverlayBase64?: string; clientMessageId?: string; width?: number; height?: number; original?: boolean; albumId?: string; albumIndex?: number; albumCount?: number },
 ): Promise<RoomMessage> {
   if (options?.lensSpec && options.lensOverlayBase64) {
     const { File } = await import('expo-file-system');
@@ -829,6 +832,11 @@ export async function uploadRoomImage(
   if (options?.width) params.set('width', String(Math.round(options.width)));
   if (options?.height) params.set('height', String(Math.round(options.height)));
   if (options?.original) params.set('original', '1');
+  if (options?.albumId && options.albumIndex !== undefined && options.albumCount !== undefined) {
+    params.set('albumId', options.albumId);
+    params.set('albumIndex', String(options.albumIndex));
+    params.set('albumCount', String(options.albumCount));
+  }
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${CALORIE_API_URL}/rooms/${roomId}/messages/image?${params.toString()}`);

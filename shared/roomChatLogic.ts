@@ -149,6 +149,16 @@ export function formatFileSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(bytes >= 10 * 1024 * 1024 ? 0 : 1)} MB`;
 }
 
+export const ROOM_ALBUM_MAX_PHOTOS = 30;
+
+export function cleanAlbumFields(value: { albumId?: unknown; albumIndex?: unknown; albumCount?: unknown }): { albumId?: string; albumIndex?: number; albumCount?: number } {
+  const albumId = typeof value.albumId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(value.albumId) ? value.albumId : undefined;
+  const albumCount = typeof value.albumCount === 'number' && Number.isInteger(value.albumCount) && value.albumCount >= 2 && value.albumCount <= ROOM_ALBUM_MAX_PHOTOS ? value.albumCount : undefined;
+  const albumIndex = typeof value.albumIndex === 'number' && Number.isInteger(value.albumIndex) && albumCount !== undefined && value.albumIndex >= 0 && value.albumIndex < albumCount ? value.albumIndex : undefined;
+  if (!albumId || albumCount === undefined || albumIndex === undefined) return {};
+  return { albumId, albumIndex, albumCount };
+}
+
 export interface QueuedRoomEntry {
   clientId: string;
   roomId: string;
@@ -164,6 +174,9 @@ export interface QueuedRoomEntry {
   width?: number;
   height?: number;
   original?: boolean;
+  albumId?: string;
+  albumIndex?: number;
+  albumCount?: number;
   filter?: string;
   filterIntensity?: number;
   lensSpec?: FaceLensSpec;
@@ -203,6 +216,7 @@ export function parseQueuedRoomEntries(raw: string | null): QueuedRoomEntry[] {
         width: typeof entry.width === 'number' ? entry.width : undefined,
         height: typeof entry.height === 'number' ? entry.height : undefined,
         original: entry.original === true,
+        ...cleanAlbumFields(entry),
         filter: typeof entry.filter === 'string' ? entry.filter : undefined,
         filterIntensity: typeof entry.filterIntensity === 'number' ? entry.filterIntensity : undefined,
         lensSpec: cleanFaceLensSpec(entry.lensSpec) ?? undefined,
