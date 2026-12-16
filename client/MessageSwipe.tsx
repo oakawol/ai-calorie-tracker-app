@@ -2,24 +2,42 @@ import React, { useMemo, useRef } from 'react';
 import { Animated, PanResponder, StyleSheet, View } from 'react-native';
 import { Reply, Smile } from 'lucide-react-native';
 import { hapticStrongSnap } from '../src/utils/haptics';
+import { messageSwipeAxis } from '../src/lib/messageSwipeAxis';
+import type { MessageSwipeAxis } from '../src/lib/messageSwipeAxis';
 
 export const MESSAGE_SWIPE_TRIGGER = 18;
 export const MESSAGE_SWIPE_MAX = 44;
 
-export default function MessageSwipe({ disabled = false, onReply, onReact, iconColor, iconBackground, children }: {
+export default function MessageSwipe({ disabled = false, onReply, onReact, onLockChange, iconColor, iconBackground, children }: {
   disabled?: boolean;
   onReply: () => void;
   onReact: () => void;
+  onLockChange?: (locked: boolean) => void;
   iconColor: string;
   iconBackground: string;
   children: React.ReactNode;
 }) {
   const translateX = useRef(new Animated.Value(0)).current;
   const triggered = useRef(false);
-  const callbacks = useRef({ onReply, onReact });
-  callbacks.current = { onReply, onReact };
+  const axis = useRef<MessageSwipeAxis>('none');
+  const callbacks = useRef({ onReply, onReact, onLockChange });
+  callbacks.current = { onReply, onReact, onLockChange };
   const pan = useRef(PanResponder.create({
-    onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dx) > 6 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.35,
+    // Capture phase decides before the chat list can start scrolling.
+    onMoveShouldSetPanResponderCapture: (_event, gesture) => {
+      axis.current = messageSwipeAxis(gesture.dx, gesture.dy, axis.current);
+      return axis.current === 'horizontal';
+    },
+    onMoveShouldSetPanResponder: (_event, gesture) => {
+      axis.current = messageSwipeAxis(gesture.dx, gesture.dy, axis.current);
+      return axis.current === 'horizontal';
+    },
+    // Once locked horizontal the list must not steal the touch back.
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderGrant: () => {
+      axis.current = 'horizontal';
+      callbacks.current.onLockChange?.(true);
+    },
     onPanResponderMove: (_event, gesture) => {
       const distance = Math.abs(gesture.dx);
       const resisted = Math.sign(gesture.dx) * (distance <= MESSAGE_SWIPE_TRIGGER ? distance * 0.94 : Math.min(MESSAGE_SWIPE_MAX, MESSAGE_SWIPE_TRIGGER * 0.94 + (distance - MESSAGE_SWIPE_TRIGGER) * 0.34));
@@ -34,10 +52,14 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, iconC
       if (gesture.dx >= MESSAGE_SWIPE_TRIGGER) callbacks.current.onReply();
       else if (gesture.dx <= -MESSAGE_SWIPE_TRIGGER) callbacks.current.onReact();
       triggered.current = false;
+      axis.current = 'none';
+      callbacks.current.onLockChange?.(false);
       Animated.spring(translateX, { toValue: 0, damping: 15, stiffness: 250, mass: 0.72, useNativeDriver: true }).start();
     },
     onPanResponderTerminate: () => {
       triggered.current = false;
+      axis.current = 'none';
+      callbacks.current.onLockChange?.(false);
       Animated.spring(translateX, { toValue: 0, damping: 15, stiffness: 250, mass: 0.72, useNativeDriver: true }).start();
     },
   })).current;
@@ -54,7 +76,12 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, iconC
   if (disabled) return <>{children}</>;
 
   return (
-    <View style={styles.wrap}>
+    <View
+      style={styles.wrap}
+      onTouchStart={() => { axis.current = 'none'; }}
+      onTouchEnd={() => { if (axis.current === 'vertical') axis.current = 'none'; }}
+      onTouchCancel={() => { if (axis.current === 'vertical') axis.current = 'none'; }}
+    >
       <Animated.View pointerEvents="none" style={[styles.icon, styles.leftIcon, { backgroundColor: iconBackground, opacity: swipeMotion.replyOpacity, transform: [{ translateX: swipeMotion.replyShift }, { scale: swipeMotion.replyScale }] }]}>
         <Reply size={21} color="#FF7A1A" strokeWidth={2.3} />
       </Animated.View>

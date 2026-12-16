@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import test from 'node:test';
-import { apnsPayload, fcmPayload, pushConfigured, sendPushMessages } from './push.mjs';
+import { apnsPayload, fcmDeliveredPayload, fcmPayload, pushConfigured, sendPushMessages } from './push.mjs';
 
 const message = {
   to: 'native-token-value',
@@ -71,4 +71,56 @@ test('direct FCM sender authenticates and deletes invalid token', async () => {
   assert.deepEqual(deleted, ['native-token-value']);
   assert.equal(calls.length, 2);
   assert.match(calls[1].url, /projects\/oakawol-test\/messages:send/);
+});
+
+
+test('delivered wake is data only with no visible text', () => {
+  const wake = fcmDeliveredPayload({
+    ...message,
+    data: { ...message.data, createdAt: 123456 },
+  });
+  assert.equal(wake.message.notification, undefined);
+  assert.equal(wake.message.data.ackType, 'chat-delivered');
+  assert.equal(wake.message.data.roomId, 'room-1');
+  assert.equal(wake.message.data.createdAt, '123456');
+  assert.equal(wake.message.data.title, undefined);
+  assert.equal(wake.message.data.body, undefined);
+  assert.equal(wake.message.data.message, undefined);
+  assert.equal(wake.message.android.priority, 'HIGH');
+  assert.equal(wake.message.android.collapse_key, 'chat-delivered-room-1');
+});
+
+test('android chat sends visible alert and silent delivered wake', async () => {
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const sent = [];
+  const fetchImpl = async (url, init) => {
+    if (String(url).includes('oauth2')) {
+      return { ok: true, status: 200, json: async () => ({ access_token: 'access', expires_in: 3600 }) };
+    }
+    sent.push(JSON.parse(init.body));
+    return { ok: true, status: 200, json: async () => ({ name: 'ok' }) };
+  };
+  const config = {
+    expo: false,
+    apns: null,
+    fcm: {
+      clientEmail: 'firebase@example.iam.gserviceaccount.com',
+      privateKey: pem,
+      projectId: 'oakawol-test',
+      tokenUri: 'https://oauth2.googleapis.com/token',
+    },
+  };
+  const chat = { ...message, data: { ...message.data, createdAt: 123456 } };
+  const visible = await sendPushMessages([chat], { config, fetchImpl });
+  assert.deepEqual(visible, { attempted: 1, accepted: 1, failures: {} });
+  assert.equal(sent.length, 2);
+  assert.equal(sent.filter(item => item.message.notification).length, 1);
+  assert.equal(sent.filter(item => !item.message.notification).length, 1);
+  sent.length = 0;
+  const muted = await sendPushMessages([{ ...chat, ackOnly: true }], { config, fetchImpl });
+  assert.deepEqual(muted, { attempted: 1, accepted: 1, failures: {} });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].message.notification, undefined);
+  assert.equal(sent[0].message.data.ackType, 'chat-delivered');
 });

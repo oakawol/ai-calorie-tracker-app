@@ -22,11 +22,14 @@ vi.mock('expo-updates', () => ({
 
 import {
   applyAppUpdate,
+  BACKGROUND_CHECK_INTERVAL_MS,
   checkForAppUpdate,
+  checkForAppUpdateInBackground,
   checkForAppUpdateOnLaunch,
   downloadAppUpdate,
   downloadPercent,
   getAppUpdateInfo,
+  shouldRunBackgroundCheck,
 } from '../src/services/appUpdates';
 
 beforeEach(() => {
@@ -63,6 +66,34 @@ describe('app updates service', () => {
     await expect(downloadAppUpdate()).resolves.toBe('unsupported');
     await expect(applyAppUpdate()).rejects.toThrow('fresh app install');
     expect(state.check).not.toHaveBeenCalled();
+  });
+});
+
+describe('background recheck', () => {
+  it('throttles foreground returns and allows the periodic recheck', () => {
+    expect(BACKGROUND_CHECK_INTERVAL_MS).toBe(120_000);
+    expect(shouldRunBackgroundCheck(1_000, null)).toBe(true);
+    expect(shouldRunBackgroundCheck(20_000, 1_000)).toBe(false);
+    expect(shouldRunBackgroundCheck(31_000, 1_000)).toBe(true);
+    expect(shouldRunBackgroundCheck(121_000, 1_000)).toBe(true);
+  });
+
+  it('shares one in flight check and downloads an update published while the app stayed open', async () => {
+    let resolveCheck: (value: { isAvailable: boolean; isRollBackToEmbedded: boolean }) => void = () => undefined;
+    state.check.mockImplementation(() => new Promise(resolve => { resolveCheck = resolve; }));
+    state.fetchUpdate.mockResolvedValue({ isNew: true, isRollBackToEmbedded: false });
+    const base = Date.now() + 60_000;
+    const first = checkForAppUpdateInBackground(base);
+    const second = checkForAppUpdateInBackground(base + 1_000);
+    expect(state.check).toHaveBeenCalledTimes(1);
+    resolveCheck({ isAvailable: true, isRollBackToEmbedded: false });
+    await Promise.all([first, second]);
+    expect(state.fetchUpdate).toHaveBeenCalledTimes(1);
+    await checkForAppUpdateInBackground(base + 10_000);
+    expect(state.check).toHaveBeenCalledTimes(1);
+    state.check.mockResolvedValue({ isAvailable: false, isRollBackToEmbedded: false });
+    await checkForAppUpdateInBackground(base + 120_000);
+    expect(state.check).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -45,5 +45,10 @@ describe('floating chat header', () => {
   it('hides right actions during typing or recording presence', () => {
     expect(roomChat.match(/hidden=\{hideHeaderPresenceActions\}/g)).toHaveLength(3);
     expect(roomChat).toContain("status.kind === 'typing' ? '#4ADE80'");
+    expect(floatingChatHeaderLayout(420).statusFontSize).toBe(13.5);
+    expect(floatingChatHeaderLayout(390).statusFontSize).toBe(13);
+    expect(floatingChatHeaderLayout(360).statusFontSize).toBe(12.5);
+    expect(roomChat).not.toContain('adjustsFontSizeToFit minimumFontScale={0.72}');
+    expect(roomChat).toContain('styles.onlineDot');
   });
 });

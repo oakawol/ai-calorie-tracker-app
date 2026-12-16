@@ -59,13 +59,13 @@ export function headerPresenceStatus(input: {
   const onlineCount = input.members.filter(member => member.online).length;
   if (input.memberCount === 2) {
     const other = input.members.find(member => member.userId !== input.me);
-    if (other?.online) return { kind: 'active', label: 'Active now', showOnlineDot: true };
+    if (other?.online) return { kind: 'active', label: 'Active now', showOnlineDot: false };
     if (other) return { kind: 'lastSeen', label: lastSeenLabel(other.lastSeenAt, input.now), showOnlineDot: false };
   }
   const memberWord = input.memberCount === 1 ? 'member' : 'members';
   return {
     kind: 'group',
     label: `${input.memberCount} ${memberWord} · ${onlineCount} online`,
-    showOnlineDot: onlineCount > 1,
+    showOnlineDot: false,
   };
 }
