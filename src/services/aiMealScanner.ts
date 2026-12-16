@@ -1,4 +1,4 @@
-import type { ScanSourceBadge, ScannerEstimate } from '../../shared/types';
+import type { IngredientEstimate, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
 import { oracleScannerRequest } from '../lib/oracleAuth';
 import { getScannerCredentials } from '../lib/scannerSettings';
 
@@ -128,6 +128,35 @@ export function validateEstimate(value: unknown): ScannerEstimate {
   const sourceBadges = Array.isArray(data.source_badges)
     ? [...new Set(data.source_badges.filter((badge): badge is ScanSourceBadge => badge === 'front' || badge === 'back_label' || badge === 'unknown'))]
     : [];
+  let ingredients: IngredientEstimate[] | undefined;
+  if (data.ingredients !== undefined) {
+    if (!Array.isArray(data.ingredients) || data.ingredients.length < 1 || data.ingredients.length > 30) {
+      throw new Error('The scan returned incomplete ingredient data. Please try again.');
+    }
+    ingredients = data.ingredients.map(item => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        throw new Error('The scan returned incomplete ingredient data. Please try again.');
+      }
+      const row = item as Record<string, unknown>;
+      const numeric = ['calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g'].every(field =>
+        typeof row[field] === 'number' && Number.isFinite(row[field]) && Number(row[field]) >= 0 && Number(row[field]) <= 20000);
+      if (typeof row.name !== 'string' || !row.name.trim() || row.name.length > 160 ||
+          typeof row.quantity !== 'string' || !row.quantity.trim() || row.quantity.length > 160 ||
+          (row.source !== undefined && (typeof row.source !== 'string' || row.source.length > 200)) ||
+          !numeric || !(Number(row.calories) > 0) ||
+          (row.sugar_g !== null && (typeof row.sugar_g !== 'number' || !Number.isFinite(row.sugar_g) || row.sugar_g < 0 || row.sugar_g > 1000))) {
+        throw new Error('The scan returned incomplete ingredient data. Please try again.');
+      }
+      return {
+        name: row.name.trim(), quantity: row.quantity.trim(),
+        ...(typeof row.source === 'string' && row.source.trim() ? { source: row.source.trim() } : {}),
+        calories: Math.round(row.calories as number), protein_g: round1(row.protein_g as number),
+        carbs_g: round1(row.carbs_g as number), fat_g: round1(row.fat_g as number),
+        fiber_g: round1(row.fiber_g as number),
+        sugar_g: row.sugar_g === null ? null : round1(row.sugar_g as number),
+      };
+    });
+  }
   return { food_name: data.food_name.trim(), serving_description: data.serving_description.trim(),
     estimated_calories: Math.round(data.estimated_calories as number), protein_g: round1(data.protein_g as number),
     carbs_g: round1(data.carbs_g as number), fat_g: round1(data.fat_g as number), confidence: data.confidence as ScannerEstimate['confidence'],
@@ -136,6 +165,7 @@ export function validateEstimate(value: unknown): ScannerEstimate {
     ...optionalNumber('serving_grams', 5000, round1), ...optionalNumber('pack_weight_grams', 5000, round1), ...optionalNumber('fiber_g', 1000, round1),
     ...optionalNumber('sugar_g', 1000, round1), ...optionalNumber('sodium_mg', 100000, Math.round),
     ...optionalNumber('saturated_fat_g', 1000, round1),
+    ...(ingredients ? { ingredients } : {}),
     ...(sourceBadges.length ? { source_badges: sourceBadges } : {}) };
 }
 

@@ -3,8 +3,11 @@ const state = vi.hoisted(() => ({ credentials: vi.fn(), oracle: vi.fn() }));
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
 vi.mock('../src/lib/scannerSettings', () => ({ getScannerCredentials: state.credentials }));
 vi.mock('../src/lib/oracleAuth', () => ({ oracleScannerRequest: state.oracle }));
-import { audioUriToPayload, estimateVoiceMeal } from '../src/services/voiceMealLogger';
-const estimate = { food_name: 'Roti aur dal', serving_description: '2 roti, 1 katori dal', estimated_calories: 420, protein_g: 16, carbs_g: 65, fat_g: 11, fiber_g: 8, sugar_g: 2, confidence: 'medium', transcript: '2 roti aur ek katori dal' };
+import { audioUriToPayload, estimateVoiceMeal, transcribeVoiceMeal } from '../src/services/voiceMealLogger';
+const estimate = { food_name: 'Roti aur dal', serving_description: '2 roti, 1 katori dal', estimated_calories: 420, protein_g: 16, carbs_g: 65, fat_g: 11, fiber_g: 8, sugar_g: 2, confidence: 'medium', transcript: '2 roti aur ek katori dal', ingredients: [
+  { name: 'Roti', quantity: '2 roti', source: 'Standard serving estimate', calories: 210, protein_g: 6, carbs_g: 36, fat_g: 2, fiber_g: 4, sugar_g: 1 },
+  { name: 'Dal', quantity: '1 katori', source: 'Standard serving estimate', calories: 210, protein_g: 10, carbs_g: 29, fat_g: 9, fiber_g: 4, sugar_g: 1 },
+] };
 const audio = 'AAAA'.repeat(30);
 const key = 'test-secret';
 let request: ReturnType<typeof vi.fn>;
@@ -21,12 +24,20 @@ describe('voice meal service with mocked transports', () => {
     const [url, options] = request.mock.calls[0]!;
     expect(url).not.toContain(key); expect(options.headers['x-goog-api-key']).toBe(key);
     expect(JSON.parse(options.body).contents[0].parts[0].text).toContain('Transcript as JSON data: "2 roti aur ek katori dal"');
-    request.mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ transcript: 'char roti aur thoda sa chawal' }) }] } }] })));
-    request.mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ food_name: '4 rotis and rice', serving_description: '4 roti, thoda sa chawal', estimated_calories: 470, protein_g: 14, carbs_g: 80, fat_g: 10, fiber_g: 7, sugar_g: 1, confidence: 'high' }) }] } }] })));
+    request.mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'char roti aur thoda sa chawal' }] } }] })));
+    request.mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ food_name: '4 rotis and rice', serving_description: '4 roti, thoda sa chawal', estimated_calories: 470, protein_g: 14, carbs_g: 80, fat_g: 10, fiber_g: 7, sugar_g: 1, confidence: 'high', ingredients: [
+      { name: 'Roti', quantity: '4 roti', calories: 420, protein_g: 12, carbs_g: 72, fat_g: 9, fiber_g: 6, sugar_g: 1 },
+      { name: 'Rice', quantity: 'thoda sa chawal', calories: 50, protein_g: 2, carbs_g: 8, fat_g: 1, fiber_g: 1, sugar_g: 0 },
+    ] }) }] } }] })));
     const heard = await estimateVoiceMeal({ audioBase64: audio, mimeType: 'audio/mp4' });
     expect(heard.transcript).toBe('char roti aur thoda sa chawal');
     expect(heard.food_name).toContain('4 rotis');
-    expect(JSON.parse(request.mock.calls[1]![1].body).contents[0].parts[1]).toEqual({ inlineData: { data: audio, mimeType: 'audio/m4a' } });
+    expect(request.mock.calls[1]![0]).toContain('gemini-transcribe-1:generateContent');
+    expect(request.mock.calls[1]![0]).not.toContain(key);
+    const transcribeBody = JSON.parse(request.mock.calls[1]![1].body);
+    expect(transcribeBody.contents[0].parts[0]).toEqual({ inlineData: { data: audio, mimeType: 'audio/m4a' } });
+    expect(transcribeBody.generationConfig.audioTranscriptionConfig.languageCodes).toEqual(['hi-IN', 'en-IN']);
+    expect(transcribeBody.generationConfig.audioTranscriptionConfig.mode).toBe('VERBATIM');
     expect(JSON.parse(request.mock.calls[2]![1].body).contents[0].parts[0].text).toContain('char roti aur thoda sa chawal');
     expect(state.oracle).not.toHaveBeenCalled();
   });
@@ -42,12 +53,17 @@ describe('voice meal service with mocked transports', () => {
     await expect(estimateVoiceMeal({ text: 'dal' })).rejects.toThrow('Profile');
     state.credentials.mockResolvedValue({ mode: 'proxy', apiKey: '' });
     await expect(estimateVoiceMeal({ text: 'dal' })).rejects.toThrow('Sign in');
-    const dalEstimate = { ...estimate, food_name: 'Dal', serving_description: '1 katori dal', transcript: 'dal' };
+    const dalEstimate = { ...estimate, food_name: 'Dal', serving_description: '1 katori dal', transcript: 'dal', ingredients: [
+      { name: 'Dal', quantity: '1 katori', source: 'Standard serving estimate', calories: 420, protein_g: 16, carbs_g: 65, fat_g: 11, fiber_g: 8, sugar_g: 2 },
+    ] };
     state.oracle.mockResolvedValue(dalEstimate);
     expect(await estimateVoiceMeal({ text: ' dal ' })).toEqual(dalEstimate);
     expect(state.oracle).toHaveBeenCalledWith('/scanner/voice', { text: 'dal', correction: false }, expect.any(AbortSignal));
     state.oracle.mockResolvedValue(null);
     await expect(estimateVoiceMeal({ text: 'dal' })).rejects.toThrow('No meal');
+    state.oracle.mockResolvedValue({ transcript: '100gm paneer and 3 banana' });
+    expect(await transcribeVoiceMeal({ audioBase64: audio, mimeType: 'audio/wav' })).toBe('100gm paneer and 3 banana');
+    expect(state.oracle).toHaveBeenLastCalledWith('/scanner/voice', { audioBase64: audio, mimeType: 'audio/wav', transcriptOnly: true }, expect.any(AbortSignal));
     expect(request).not.toHaveBeenCalled();
   });
   it('redacts upstream errors and rejects hallucinated or invalid nutrition', async () => {

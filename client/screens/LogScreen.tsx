@@ -959,7 +959,7 @@ export default function LogScreen() {
           readyLabel: 'Meal macros are ready',
           resultRoute: '/log',
           task: signal => estimateVoiceMeal({ text: mealText }, signal),
-          onResult: estimate => openPreview({ id: 'ai-text-' + Date.now(), name: estimate.food_name, serving: estimate.serving_description, transcript: estimate.transcript, source: 'ai_scan', fiber: estimate.fiber_g, sugar: estimate.sugar_g, macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } }),
+          onResult: estimate => openPreview({ id: 'ai-text-' + Date.now(), name: estimate.food_name, serving: estimate.serving_description, transcript: estimate.transcript, source: 'ai_scan', fiber: estimate.fiber_g, sugar: estimate.sugar_g, ingredients: estimate.ingredients, macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } }),
           onError: error => setMessage(error.message),
           onCancel: () => setMessage('AI meal check cancelled.'),
         });
@@ -993,13 +993,18 @@ export default function LogScreen() {
       </>}
     />}
 
-    {mode === 'Voice' && <>
-      <Card style={{ padding: 16, gap: 6 }}>
-        <Text style={s.label}>Voice meal</Text>
-        <Text style={s.sub}>For example: two rotis, one bowl of dal and some rice. You confirm the quantity before saving.</Text>
-      </Card>
-      <VoiceMealCard key={n.user?.id ?? 'guest'} onPreview={openPreview} />
-    </>}
+    {mode === 'Voice' && <VoiceMealCard
+      key={n.user?.id ?? 'guest'}
+      meal={meal}
+      onMealChange={setMeal}
+      onPreview={openPreview}
+      onAdd={(foodToAdd, mealAtTap) => {
+        setMessage('');
+        void n.addFood(foodToAdd, mealAtTap, n.selectedDate)
+          .then(() => setMessage(`Added to ${mealLabel(mealAtTap)}.`))
+          .catch(error => setMessage(error instanceof Error ? error.message : 'Could not save. Food removed. Totals restored.'));
+      }}
+    />}
 
     {mode === 'QuickAdd' && <Card>
       <Pressable accessibilityRole="button" accessibilityLabel="Back to search" onPress={() => {
@@ -1420,7 +1425,7 @@ export default function LogScreen() {
                   resultRoute: '/log',
                   task: signal => estimateVoiceMeal({ text: transcriptText }, signal),
                   onResult: estimate => {
-                    const corrected: Food = { ...snapshot, name: estimate.food_name, serving: estimate.serving_description, transcript: estimate.transcript, fiber: estimate.fiber_g ?? snapshot.fiber, sugar: estimate.sugar_g ?? snapshot.sugar, macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } };
+                    const corrected: Food = { ...snapshot, name: estimate.food_name, serving: estimate.serving_description, transcript: estimate.transcript, fiber: estimate.fiber_g ?? snapshot.fiber, sugar: estimate.sugar_g ?? snapshot.sugar, ingredients: estimate.ingredients ?? snapshot.ingredients, macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } };
                     openPreview(corrected);
                     setMessage('Checked from your transcript. Confirm the numbers before saving.');
                   },
@@ -1524,7 +1529,7 @@ export default function LogScreen() {
                         setPacketPhotos({ front: packetFront, back: packetBack });
                         openPreview(foodFromEstimate(estimate, { packet: true, dataUri: packetFront.dataUri }));
                       } else {
-                        const corrected: Food = { ...snapshot, name: estimate.food_name, serving: estimate.serving_description, fiber: estimate.fiber_g ?? snapshot.fiber, sugar: estimate.sugar_g ?? snapshot.sugar, macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } };
+                        const corrected: Food = { ...snapshot, name: estimate.food_name, serving: estimate.serving_description, fiber: estimate.fiber_g ?? snapshot.fiber, sugar: estimate.sugar_g ?? snapshot.sugar, ingredients: estimate.ingredients ?? snapshot.ingredients, macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } };
                         openPreview(corrected);
                       }
                       setCorrection('');

@@ -66,7 +66,8 @@ describe('AI processing sheet state', () => {
     expect(log).toContain('Choose back label from gallery');
     expect(log).toContain('visible={!!food && !foodCamera.open}');
     expect(log).toContain("aiJobKey('food-correction'");
-    expect(voice).toContain("aiJobKey(audio?'voice-audio':'voice-text'");
+    expect(voice).toContain('transcribeVoiceMeal');
+    expect(voice).toContain('estimateVoiceMeal({ text })');
     expect(chat).toContain("aiJobKey('ai-chat'");
     expect(chat).toContain('showAfterMs: attachedPhoto ? 1800 : 3200');
     expect(sheet).toContain('Process in Background');
