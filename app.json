@@ -6,7 +6,7 @@
       "oakawol",
       "reshape"
     ],
-    "version": "1.3.8",
+    "version": "1.4.0",
     "runtimeVersion": "1.0.0",
     "updates": {
       "url": "https://oakawol.online/calorie-api/updates/manifest",
@@ -44,7 +44,7 @@
           "group.app.reshape.nutrition.widget"
         ]
       },
-      "buildNumber": "4"
+      "buildNumber": "5"
     },
     "android": {
       "package": "app.reshape.nutrition",
@@ -82,12 +82,12 @@
       "buildArchs": [
         "arm64-v8a"
       ],
-      "versionCode": 4
+      "versionCode": 5
     },
     "web": {
       "bundler": "metro",
       "output": "single",
-      "name": "Oakawol Calorie Tracker — Nutrition, in balance.",
+      "name": "Oakawol Calorie Tracker \u2014 Nutrition, in balance.",
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
@@ -115,7 +115,6 @@
           "recordAudioAndroid": true
         }
       ],
-      "expo-web-browser",
       [
         "expo-audio",
         {

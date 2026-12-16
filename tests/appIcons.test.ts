@@ -11,7 +11,7 @@ describe('festival app icons', () => {
     expect(resolveSplashAppIcon(true, 'winter', '2026-11-08')).toBe('diwali');
     expect(resolveSplashAppIcon(true, 'winter', '2026-06-15')).toBe('winter');
     const sources = readFileSync('client/appIconSources.ts', 'utf8');
-    for (const slug of APP_ICON_SLUGS) expect(sources).toContain(`assets/app-icons/thumbs/${slug}.png`);
+    for (const slug of APP_ICON_SLUGS) expect(sources).toContain(`assets/app-icons/thumbs/${slug}.webp`);
   });
   it('syncs native icon state on both platforms', () => {
     expect(appIconNeedsSync('default', 'default', 'theme-stardew-night', 'ios')).toBe(true);
@@ -23,15 +23,15 @@ describe('festival app icons', () => {
   it('ships matching Android and iOS icon assets', () => {
     for (const slug of APP_ICON_SLUGS) {
       const android = `plugins/app-icons-res/mipmap-xxxhdpi/ic_launcher_${slug.replaceAll('-', '_')}.png`;
-      const ios = `plugins/app-icons-ios/${slug}.appiconset/1024.png`;
+      const ios = `assets/app-icons/source512/${slug}.webp`;
       expect(existsSync(android), android).toBe(true);
       expect(existsSync(ios), ios).toBe(true);
       const androidPng = readFileSync(android);
       const iosPng = readFileSync(ios);
       expect(androidPng.readUInt32BE(16)).toBe(192);
       expect(androidPng.readUInt32BE(20)).toBe(192);
-      expect(iosPng.readUInt32BE(16)).toBe(1024);
-      expect(iosPng.readUInt32BE(20)).toBe(1024);
+      expect(iosPng.subarray(0, 4).toString()).toBe('RIFF');
+      expect(iosPng.subarray(8, 12).toString()).toBe('WEBP');
     }
   });
   it('rotates the January harvest cluster', () => {

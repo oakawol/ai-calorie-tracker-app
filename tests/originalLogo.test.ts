@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 describe('primary app icon logo', () => {
   it('uses the outside primary icon inside every phone mode', () => {
     const source = readFileSync('client/ThemeLogo.tsx', 'utf8');
-    expect(source).toContain('logo-primary-256.png');
-    expect(source).not.toContain('logo-original-256.png');
+    expect(source).toContain('app-icons/thumbs/default.webp');
+    expect(source).not.toContain('logo-original');
     expect(source).toContain('width: size, height: size');
     expect(source).toContain('flexShrink: 0');
     expect(source).toContain('resizeMethod="resize"');
@@ -14,11 +14,10 @@ describe('primary app icon logo', () => {
     expect(source).not.toContain('tintColor');
     const publish = readFileSync('scripts/publish-ota.mjs', 'utf8');
     expect(publish).toContain('REQUIRED_ASSET_KEY');
-    expect(publish).toContain('logo-primary-256.png');
+    expect(publish).toContain('app-icons/thumbs/default.webp');
     expect(publish).toContain('MIN_ASSETS_PER_PLATFORM = 80');
-    expect(existsSync('assets/logos/logo-primary.png')).toBe(true);
-    expect(existsSync('assets/logos/logo-primary-256.png')).toBe(true);
-    expect(readFileSync('assets/logos/logo-primary.png').equals(readFileSync('assets/icon.png'))).toBe(true);
+    expect(existsSync('assets/icon.png')).toBe(true);
+    expect(existsSync('assets/app-icons/thumbs/default.webp')).toBe(true);
   });
 
   it('shows the primary logo on header splash onboarding profile and settings', () => {

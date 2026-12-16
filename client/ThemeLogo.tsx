@@ -4,7 +4,7 @@ import type { ThemeId } from '../src/theme/ThemeContext';
 import type { AppIconSlug } from '../src/data/appIcons';
 import { APP_ICON_SOURCES } from './appIconSources';
 
-const PRIMARY_LOGO = require('../assets/logos/logo-primary-256.png');
+const PRIMARY_LOGO = require('../assets/app-icons/thumbs/default.webp');
 
 export function themeLogoSource(_mode?: ThemeId): number {
   return PRIMARY_LOGO;
