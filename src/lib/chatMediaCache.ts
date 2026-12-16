@@ -22,6 +22,11 @@ export interface ChatMediaDownload {
   mimeType?: string | null;
 }
 
+export interface ChatMediaCacheFormat {
+  extension: string;
+  mimeType?: string | null;
+}
+
 export interface ChatMediaCacheStats {
   photos: number;
   videos: number;
@@ -100,6 +105,68 @@ function deleteFile(file: File): void {
   try { if (file.exists) file.delete(); } catch { /* Best effort cleanup. */ }
 }
 
+function rememberedUri(key: string): string | null {
+  const remembered = memory.get(key);
+  if (!remembered) return null;
+  if (!remembered.startsWith('file://')) return remembered;
+  try {
+    const file = new File(remembered);
+    if (file.exists && (file.size ?? 0) > 0) return remembered;
+  } catch {
+    // A stale remembered path falls through to a fresh folder check.
+  }
+  memory.delete(key);
+  return null;
+}
+
+function readFileHeader(file: File): Uint8Array {
+  const handle = file.open();
+  try {
+    return handle.readBytes(64);
+  } finally {
+    handle.close();
+  }
+}
+
+function deleteIdentityFiles(
+  accountId: string,
+  roomId: string,
+  kind: ChatMediaCacheKind,
+  messageId: string,
+  thumb: boolean,
+  keepUri?: string,
+): void {
+  const identity = chatMediaCacheIdentity(messageId);
+  for (const file of listFiles(mediaDirectory(accountId, roomId, kind, thumb))) {
+    if (file.uri === keepUri) continue;
+    if (parseChatMediaCacheFileName(file.name)?.identity === identity) deleteFile(file);
+  }
+}
+
+function repairExistingFile(
+  accountId: string,
+  roomId: string,
+  kind: ChatMediaCacheKind,
+  messageId: string,
+  thumb: boolean,
+  file: File,
+  repairFormat?: (header: Uint8Array) => ChatMediaCacheFormat | null,
+): File {
+  if (!repairFormat) return file;
+  const parsed = parseChatMediaCacheFileName(file.name);
+  if (!parsed) return file;
+  try {
+    const format = repairFormat(readFileHeader(file));
+    const extension = String(format?.extension || '').trim().toLowerCase().replace(/^\./, '');
+    if (!extension || extension === parsed.extension) return file;
+    deleteIdentityFiles(accountId, roomId, kind, messageId, thumb, file.uri);
+    file.rename(chatMediaCacheFileName(messageId, parsed.createdAt, parsed.lastAccessAt, extension));
+    return storedFile(accountId, roomId, kind, messageId, thumb) ?? file;
+  } catch {
+    return file;
+  }
+}
+
 function pruneDirectory(
   accountId: string,
   roomId: string,
@@ -163,7 +230,7 @@ export function cachedChatMediaUriSync(
 ): string | null {
   if (!accountId || !roomId || !messageId) return null;
   const key = memoryKey(accountId, roomId, kind, messageId, false);
-  const remembered = memory.get(key);
+  const remembered = rememberedUri(key);
   if (remembered) return remembered;
   if (misses.has(key)) return null;
   const file = storedFile(accountId, roomId, kind, messageId);
@@ -183,7 +250,7 @@ export function cachedChatMediaThumbUriSync(
 ): string | null {
   if (!accountId || !roomId || !messageId) return null;
   const key = memoryKey(accountId, roomId, kind, messageId, true);
-  const remembered = memory.get(key);
+  const remembered = rememberedUri(key);
   if (remembered) return remembered;
   if (misses.has(key)) return null;
   const file = storedFile(accountId, roomId, kind, messageId, true);
@@ -204,6 +271,9 @@ async function loadCachedFile(options: {
   expectedBytes?: number;
   thumb?: boolean;
   touch?: boolean;
+  refresh?: boolean;
+  resolveFormat?: (download: ChatMediaDownload) => ChatMediaCacheFormat | null;
+  repairFormat?: (header: Uint8Array) => ChatMediaCacheFormat | null;
   download: () => Promise<ChatMediaDownload>;
   accountId?: string | null;
 }): Promise<string> {
@@ -212,10 +282,21 @@ async function loadCachedFile(options: {
   const thumb = options.thumb === true;
   const key = memoryKey(accountId, options.roomId, options.kind, options.messageId, thumb);
   const existing = storedFile(accountId, options.roomId, options.kind, options.messageId, thumb);
-  if (existing) {
+  const existingUsable = Boolean(existing)
+    && (!options.expectedBytes || options.expectedBytes <= 0 || (existing?.size ?? 0) === options.expectedBytes);
+  if (existing && existingUsable && !options.refresh) {
+    const repaired = repairExistingFile(
+      accountId,
+      options.roomId,
+      options.kind,
+      options.messageId,
+      thumb,
+      existing,
+      options.repairFormat,
+    );
     const ready = !thumb && options.touch
-      ? touchFile(accountId, options.roomId, options.kind, options.messageId, existing)
-      : existing;
+      ? touchFile(accountId, options.roomId, options.kind, options.messageId, repaired)
+      : repaired;
     memory.set(key, ready.uri);
     misses.delete(key);
     return ready.uri;
@@ -225,7 +306,8 @@ async function loadCachedFile(options: {
   const accountGeneration = accountGenerations.get(accountId) ?? 0;
   const roomGeneration = roomGenerations.get(`${accountId}|${options.roomId}`) ?? 0;
   const job = (async () => {
-    const { bytes, mimeType } = await options.download();
+    const download = await options.download();
+    const { bytes } = download;
     if ((accountGenerations.get(accountId) ?? 0) !== accountGeneration
       || (roomGenerations.get(`${accountId}|${options.roomId}`) ?? 0) !== roomGeneration) {
       throw new Error('Chat media cache was cleared.');
@@ -234,6 +316,9 @@ async function loadCachedFile(options: {
     if (options.expectedBytes && options.expectedBytes > 0 && bytes.length !== options.expectedBytes) {
       throw new Error('This media could not be saved on this phone. Please try again.');
     }
+    const format = options.resolveFormat?.(download) ?? null;
+    const extension = String(format?.extension || options.extension).trim().toLowerCase().replace(/^\./, '') || options.extension;
+    const mimeType = format?.mimeType || download.mimeType;
     const directory = mediaDirectory(accountId, options.roomId, options.kind, thumb);
     if (!directory) {
       let binary = '';
@@ -246,15 +331,28 @@ async function loadCachedFile(options: {
       return uri;
     }
     ensureDirectory(directory);
+    const identity = chatMediaCacheIdentity(options.messageId);
+    for (const candidate of listFiles(directory)) {
+      if (candidate.name.startsWith(`.tmp-${identity}-`)) deleteFile(candidate);
+    }
     const lastAccessAt = options.touch ? Date.now() : options.createdAt;
-    const file = new File(
-      directory,
-      chatMediaCacheFileName(options.messageId, options.createdAt, lastAccessAt, options.extension),
-    );
-    if (file.exists) file.delete();
-    file.create();
-    file.write(bytes);
-    memory.set(key, file.uri);
+    const finalName = chatMediaCacheFileName(options.messageId, options.createdAt, lastAccessAt, extension);
+    const tempFile = new File(directory, `.tmp-${identity}-${Date.now()}-${Math.random().toString(36).slice(2)}.${extension}`);
+    try {
+      tempFile.create();
+      tempFile.write(bytes);
+      if ((tempFile.size ?? 0) !== bytes.length) {
+        throw new Error('This media could not be saved on this phone. Please try again.');
+      }
+      // The final name appears only after the whole file is on the phone.
+      // A viewer can never open a partly written original from the cache.
+      deleteIdentityFiles(accountId, options.roomId, options.kind, options.messageId, thumb);
+      tempFile.rename(finalName);
+    } catch (error) {
+      deleteFile(tempFile);
+      throw error;
+    }
+    memory.set(key, tempFile.uri);
     misses.delete(key);
     pruneDirectory(accountId, options.roomId, options.kind, thumb);
     const ready = storedFile(accountId, options.roomId, options.kind, options.messageId, thumb);
@@ -279,6 +377,9 @@ export function loadCachedChatMedia(options: {
   extension: string;
   expectedBytes?: number;
   touch?: boolean;
+  refresh?: boolean;
+  resolveFormat?: (download: ChatMediaDownload) => ChatMediaCacheFormat | null;
+  repairFormat?: (header: Uint8Array) => ChatMediaCacheFormat | null;
   download: () => Promise<ChatMediaDownload>;
   accountId?: string | null;
 }): Promise<string> {
@@ -290,6 +391,8 @@ export function loadCachedChatMediaThumb(options: {
   messageId: string;
   kind: ChatMediaCacheKind;
   createdAt: number;
+  resolveFormat?: (download: ChatMediaDownload) => ChatMediaCacheFormat | null;
+  repairFormat?: (header: Uint8Array) => ChatMediaCacheFormat | null;
   download: () => Promise<ChatMediaDownload>;
   accountId?: string | null;
 }): Promise<string> {

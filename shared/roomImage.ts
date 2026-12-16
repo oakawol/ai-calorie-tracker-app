@@ -13,9 +13,20 @@ export const ROOM_IMAGE_EXTENSIONS: Record<string, string> = {
   'image/avif': 'avif',
 };
 
+const MIME_ALIASES: Record<string, string> = {
+  'image/jpg': 'image/jpeg',
+  'image/pjpeg': 'image/jpeg',
+  'image/x-jpeg': 'image/jpeg',
+  'image/x-png': 'image/png',
+  'image/heic-sequence': 'image/heic',
+  'image/heif-sequence': 'image/heif',
+  'image/avif-sequence': 'image/avif',
+};
+
 const EXTENSION_MIME_TYPES: Record<string, string> = {
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
+  jfif: 'image/jpeg',
   png: 'image/png',
   webp: 'image/webp',
   gif: 'image/gif',
@@ -24,16 +35,105 @@ const EXTENSION_MIME_TYPES: Record<string, string> = {
   avif: 'image/avif',
 };
 
-export function roomImageMimeType(mimeType: string | null | undefined, uri: string | null | undefined): string | null {
-  const clean = String(mimeType || '').split(';')[0]!.trim().toLowerCase();
-  if (ROOM_IMAGE_EXTENSIONS[clean]) return clean;
-  const path = String(uri || '').split('?')[0]!.split('#')[0]!;
-  const extension = path.includes('.') ? path.slice(path.lastIndexOf('.') + 1).toLowerCase() : '';
-  return EXTENSION_MIME_TYPES[extension] ?? null;
+function cleanMimeType(mimeType: string | null | undefined): string {
+  return String(mimeType || '').split(';')[0]!.trim().toLowerCase();
 }
 
-export function roomImageExtension(mimeType: string | null | undefined): string {
-  return ROOM_IMAGE_EXTENSIONS[String(mimeType || '').toLowerCase()] ?? 'jpg';
+export function normalizeRoomImageMimeType(mimeType: string | null | undefined): string | null {
+  const clean = cleanMimeType(mimeType);
+  if (ROOM_IMAGE_EXTENSIONS[clean]) return clean;
+  return MIME_ALIASES[clean] ?? null;
+}
+
+function extensionFromName(value: string | null | undefined): string {
+  let path = String(value || '').split('?')[0]!.split('#')[0]!;
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // Keep the raw path when it is not valid URI text.
+  }
+  const name = path.split(/[\\/]/).pop() || '';
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(dot + 1).trim().toLowerCase() : '';
+}
+
+export function roomImageMimeTypeFromName(value: string | null | undefined): string | null {
+  return EXTENSION_MIME_TYPES[extensionFromName(value)] ?? null;
+}
+
+export function roomImageMimeType(mimeType: string | null | undefined, uri: string | null | undefined): string | null {
+  return normalizeRoomImageMimeType(mimeType) ?? roomImageMimeTypeFromName(uri);
+}
+
+function ascii(bytes: ArrayLike<number>, start: number, length: number): string {
+  let value = '';
+  for (let index = start; index < start + length && index < bytes.length; index += 1) {
+    value += String.fromCharCode(bytes[index] ?? 0);
+  }
+  return value;
+}
+
+function isoBrandMimeType(brand: string): string | null {
+  if (brand === 'avif' || brand === 'avis') return 'image/avif';
+  if (['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs'].includes(brand)) return 'image/heic';
+  if (['mif1', 'mif2', 'msf1'].includes(brand)) return 'image/heif';
+  return null;
+}
+
+// The file signature wins over every label that came with the file.
+// This keeps a JPEG previewable even when an older record says HEIC.
+export function detectRoomImageMimeType(bytes: ArrayLike<number> | null | undefined): string | null {
+  if (!bytes || bytes.length < 4) return null;
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (
+    bytes.length >= 8
+    && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+    && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
+  ) return 'image/png';
+  if (bytes.length >= 12 && ascii(bytes, 0, 4) === 'RIFF' && ascii(bytes, 8, 4) === 'WEBP') return 'image/webp';
+  if (bytes.length >= 6 && ['GIF87a', 'GIF89a'].includes(ascii(bytes, 0, 6))) return 'image/gif';
+  if (bytes.length >= 12 && ascii(bytes, 4, 4) === 'ftyp') {
+    const declaredSize = ((bytes[0] ?? 0) * 0x1000000)
+      + ((bytes[1] ?? 0) * 0x10000)
+      + ((bytes[2] ?? 0) * 0x100)
+      + (bytes[3] ?? 0);
+    const boxEnd = declaredSize >= 16 ? Math.min(bytes.length, declaredSize) : bytes.length;
+    const major = isoBrandMimeType(ascii(bytes, 8, 4));
+    if (major) return major;
+    for (let offset = 16; offset + 4 <= boxEnd; offset += 4) {
+      const compatible = isoBrandMimeType(ascii(bytes, offset, 4));
+      if (compatible) return compatible;
+    }
+  }
+  return null;
+}
+
+export function resolveRoomImageMimeType(options: {
+  bytes?: ArrayLike<number> | null;
+  mimeType?: string | null;
+  fileName?: string | null;
+  uri?: string | null;
+}): string | null {
+  return detectRoomImageMimeType(options.bytes)
+    ?? normalizeRoomImageMimeType(options.mimeType)
+    ?? roomImageMimeTypeFromName(options.fileName)
+    ?? roomImageMimeTypeFromName(options.uri);
+}
+
+export function isSupportedRoomImageMimeType(mimeType: string | null | undefined): boolean {
+  return normalizeRoomImageMimeType(mimeType) !== null;
+}
+
+export function roomImageFormatLabel(mimeType: string | null | undefined): string | null {
+  const normalized = normalizeRoomImageMimeType(mimeType);
+  if (!normalized) return null;
+  if (normalized === 'image/jpeg') return 'JPEG';
+  return normalized.split('/')[1]!.toUpperCase();
+}
+
+export function roomImageExtension(mimeType: string | null | undefined, fileName?: string | null): string {
+  const resolved = resolveRoomImageMimeType({ mimeType, fileName });
+  return resolved ? ROOM_IMAGE_EXTENSIONS[resolved]! : 'jpg';
 }
 
 export function roomImageSizeLabel(bytes: number): string {
@@ -44,8 +144,8 @@ export function roomImageSizeLabel(bytes: number): string {
 
 export function isRoomStickerImage(message: { mimeType?: string; width?: number; height?: number; fileName?: string }): boolean {
   if (String(message.fileName || '').toLowerCase().includes('sticker')) return true;
-  const mimeType = String(message.mimeType || '').split(';')[0]!.trim().toLowerCase();
-  if (!['image/png', 'image/webp', 'image/gif'].includes(mimeType)) return false;
+  const mimeType = normalizeRoomImageMimeType(message.mimeType);
+  if (!mimeType || !['image/png', 'image/webp', 'image/gif'].includes(mimeType)) return false;
   const width = message.width ?? 0;
   const height = message.height ?? 0;
   const longest = Math.max(width, height);

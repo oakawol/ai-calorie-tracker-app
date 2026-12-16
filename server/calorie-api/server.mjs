@@ -1366,6 +1366,20 @@ const lensStash = new Map();
 try { fs.chmodSync(CHAT_MEDIA_DIR, 0o700); } catch {}
 const ROOM_IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/heic': 'heic', 'image/heif': 'heif', 'image/avif': 'avif' };
 const ROOM_ASSET_IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+const ROOM_IMAGE_MIME_ALIASES = {
+  'image/jpg': 'image/jpeg',
+  'image/pjpeg': 'image/jpeg',
+  'image/x-jpeg': 'image/jpeg',
+  'image/x-png': 'image/png',
+  'image/heic-sequence': 'image/heic',
+  'image/heif-sequence': 'image/heif',
+  'image/avif-sequence': 'image/avif',
+};
+const ROOM_IMAGE_EXTENSION_TYPES = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', jfif: 'image/jpeg',
+  png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+  heic: 'image/heic', heif: 'image/heif', avif: 'image/avif',
+};
 const ROOM_VIDEO_TYPES = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/x-m4v': 'mp4' };
 const ROOM_VOICE_TYPES = { 'audio/m4a': 'm4a', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/ogg': 'ogg', 'audio/webm': 'webm', 'audio/wav': 'wav', 'audio/x-wav': 'wav' };
 
@@ -1725,8 +1739,39 @@ function lensTrackKeyframes(track) {
   };
 }
 function roomMediaPath(messageId, mimeType) {
-  const ext = ROOM_IMAGE_TYPES[mimeType] || ROOM_VIDEO_TYPES[mimeType] || ROOM_VOICE_TYPES[mimeType] || ROOM_DOCUMENT_TYPES[mimeType] || 'bin';
+  const normalized = normalizeRoomImageMimeType(mimeType) || mimeType;
+  const ext = ROOM_IMAGE_TYPES[normalized] || ROOM_VIDEO_TYPES[mimeType] || ROOM_VOICE_TYPES[mimeType] || ROOM_DOCUMENT_TYPES[mimeType] || 'bin';
   return path.join(CHAT_MEDIA_DIR, `${messageId}.${ext}`);
+}
+function roomMediaImagePath(row) {
+  const primary = roomMediaPath(row.id, row.mime_type);
+  if (row.kind !== 'image' || fs.existsSync(primary)) return primary;
+  for (const mimeType of Object.keys(ROOM_IMAGE_TYPES)) {
+    const candidate = roomMediaPath(row.id, mimeType);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return primary;
+}
+function readFileHeader(filePath) {
+  const head = Buffer.alloc(64);
+  let handle;
+  try {
+    handle = fs.openSync(filePath, 'r');
+    const bytes = fs.readSync(handle, head, 0, head.length, 0);
+    return head.subarray(0, bytes);
+  } catch {
+    return Buffer.alloc(0);
+  } finally {
+    if (handle !== undefined) {
+      try { fs.closeSync(handle); } catch {}
+    }
+  }
+}
+function roomMediaServedMimeType(row, filePath) {
+  if (row.kind !== 'image') return row.mime_type;
+  return detectRoomImageMimeType(readFileHeader(filePath))
+    || normalizeRoomImageMimeType(row.mime_type)
+    || row.mime_type;
 }
 function cleanRoomName(value) {
   return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 60) : '';
@@ -1799,7 +1844,7 @@ function serializeRoomMessage(row, members) {
     id: row.id, roomId: row.room_id, userId: row.user_id, senderName: members.some(member => member.user_id === row.user_id) ? memberName(members.find(member => member.user_id === row.user_id)) : row.sender_name,
     senderAvatar: profilePhotoRef(row.user_id), kind: row.deleted ? 'deleted' : row.kind,
     text: row.deleted ? '' : row.text, replyTo: reply,
-    mimeType: row.mime_type || undefined, bytes: row.bytes, durationMs: row.duration_ms,
+    mimeType: (row.kind === 'image' ? normalizeRoomImageMimeType(row.mime_type) || row.mime_type : row.mime_type) || undefined, bytes: row.bytes, durationMs: row.duration_ms,
     createdAt: row.created_at, editedAt: row.edited_at || undefined, deleted: row.deleted === 1,
     reactions: messageReactions(row.id), delivered, read, mediaStatus: row.media_status || 'ready',
     fileName: row.media_name || undefined,
@@ -3016,18 +3061,53 @@ async function sendRoomPush(room, message) {
     }, { roomId: room.id })),
   ]);
 }
-function roomImageMagicOk(buffer, mimeType) {
-  if (mimeType === 'image/jpeg') return buffer.length > 4 && buffer[0] === 0xff && buffer[1] === 0xd8;
-  if (mimeType === 'image/png') return buffer.length > 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-  if (mimeType === 'image/webp') return buffer.length > 12 && buffer.subarray(0, 4).toString() === 'RIFF' && buffer.subarray(8, 12).toString() === 'WEBP';
-  if (mimeType === 'image/gif') return buffer.length > 6 && ['GIF87a', 'GIF89a'].includes(buffer.subarray(0, 6).toString());
-  if (mimeType === 'image/heic' || mimeType === 'image/heif' || mimeType === 'image/avif') {
-    if (buffer.length <= 12 || buffer.subarray(4, 8).toString() !== 'ftyp') return false;
-    const brand = buffer.subarray(8, 12).toString();
-    if (mimeType === 'image/avif') return ['avif', 'avis'].includes(brand);
-    return ['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs', 'mif1', 'mif2', 'msf1'].includes(brand);
+function normalizeRoomImageMimeType(value) {
+  const clean = String(value || '').split(';')[0].trim().toLowerCase();
+  if (ROOM_IMAGE_TYPES[clean]) return clean;
+  return ROOM_IMAGE_MIME_ALIASES[clean] || null;
+}
+function roomImageMimeTypeFromName(value) {
+  let name = String(value || '').split('?')[0].split('#')[0];
+  try { name = decodeURIComponent(name); } catch {}
+  const base = name.split(/[\\/]/).pop() || '';
+  const dot = base.lastIndexOf('.');
+  const extension = dot > 0 ? base.slice(dot + 1).trim().toLowerCase() : '';
+  return ROOM_IMAGE_EXTENSION_TYPES[extension] || null;
+}
+function isoBrandMimeType(brand) {
+  if (brand === 'avif' || brand === 'avis') return 'image/avif';
+  if (['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs'].includes(brand)) return 'image/heic';
+  if (['mif1', 'mif2', 'msf1'].includes(brand)) return 'image/heif';
+  return null;
+}
+// The file signature wins over every label that came with the file.
+// This keeps a JPEG previewable even when an older record says HEIC.
+function detectRoomImageMimeType(buffer) {
+  if (!buffer || buffer.length < 4) return null;
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg';
+  if (buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (buffer.length >= 12 && buffer.subarray(0, 4).toString() === 'RIFF' && buffer.subarray(8, 12).toString() === 'WEBP') return 'image/webp';
+  if (buffer.length >= 6 && ['GIF87a', 'GIF89a'].includes(buffer.subarray(0, 6).toString())) return 'image/gif';
+  if (buffer.length >= 12 && buffer.subarray(4, 8).toString() === 'ftyp') {
+    const declaredSize = buffer.readUInt32BE(0);
+    const boxEnd = declaredSize >= 16 ? Math.min(buffer.length, declaredSize) : buffer.length;
+    const major = isoBrandMimeType(buffer.subarray(8, 12).toString());
+    if (major) return major;
+    for (let offset = 16; offset + 4 <= boxEnd; offset += 4) {
+      const compatible = isoBrandMimeType(buffer.subarray(offset, offset + 4).toString());
+      if (compatible) return compatible;
+    }
   }
-  return false;
+  return null;
+}
+function resolveRoomImageMimeType(buffer, declaredMimeType, fileName) {
+  return detectRoomImageMimeType(buffer)
+    || normalizeRoomImageMimeType(declaredMimeType)
+    || roomImageMimeTypeFromName(fileName);
+}
+function roomImageMagicOk(buffer, mimeType) {
+  const normalized = normalizeRoomImageMimeType(mimeType);
+  return Boolean(normalized && detectRoomImageMimeType(buffer) === normalized);
 }
 function decodeRoomMedia(base64, maxBytes) {
   if (typeof base64 !== 'string' || base64.length < 100 || base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return null;
@@ -3278,8 +3358,8 @@ const server = http.createServer(async (req, res) => {
         const member = room ? roomMember(roomId, user.id) : null;
         if (!room || !member) return json(res, 404, { error: 'Room not found.' });
         if (!rateLimit(`room-image:${user.id}`, 300, 3600000)) return json(res, 429, { error: 'Too many photos. Please wait a moment.' });
-        const mimeType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-        if (!ROOM_IMAGE_TYPES[mimeType]) return json(res, 400, { error: 'The photo must be JPEG, PNG, WebP, GIF, HEIC or AVIF.' });
+        const declaredMimeType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+        const fileName = cleanDocumentName(url.searchParams.get('fileName') || '');
         const declared = Number(req.headers['content-length'] || 0);
         if (declared > ROOM_IMAGE_MAX_BYTES) return json(res, 413, { error: 'That photo is over 25 MB. Send a smaller photo.' });
         const caption = String(url.searchParams.get('caption') || '').replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS);
@@ -3305,15 +3385,15 @@ const server = http.createServer(async (req, res) => {
         const row = {
           id: crypto.randomUUID(), room_id: roomId, user_id: user.id,
           sender_name: member.display_name, sender_avatar: member.avatar_id,
-          kind: 'image', text: caption, reply_to: replyTo, mime_type: mimeType,
+          kind: 'image', text: caption, reply_to: replyTo, mime_type: normalizeRoomImageMimeType(declaredMimeType) || roomImageMimeTypeFromName(fileName) || 'image/jpeg',
           bytes: 0, duration_ms: 0, created_at: now(), edited_at: null, deleted: 0,
           media_status: 'ready', media_width: mediaWidth, media_height: mediaHeight,
           media_original: mediaOriginal, client_message_id: clientMessageId,
           album_id: albumId, album_index: albumIndex, album_count: albumCount,
           mentions_json: JSON.stringify(roomMentions(caption, roomMembers(roomId), user.id)),
         };
-        const finalPath = roomMediaPath(row.id, mimeType);
-        const tempPath = `${finalPath}.upload-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+        let finalPath = null;
+        const tempPath = path.join(CHAT_MEDIA_DIR, `.upload-${row.id}-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
         let received = 0;
         try {
           await new Promise((resolve, reject) => {
@@ -3332,17 +3412,14 @@ const server = http.createServer(async (req, res) => {
           if (error?.message === 'too large') return json(res, 413, { error: 'That photo is over 25 MB. Send a smaller photo.' });
           return json(res, 400, { error: 'The photo upload did not finish. Please try again.' });
         }
-        const head = Buffer.alloc(16);
-        let headBytes = 0;
-        try {
-          const handle = fs.openSync(tempPath, 'r');
-          headBytes = fs.readSync(handle, head, 0, 16, 0);
-          fs.closeSync(handle);
-        } catch {}
-        if (received < 100 || !roomImageMagicOk(head.subarray(0, headBytes), mimeType)) {
+        const head = readFileHeader(tempPath);
+        const mimeType = resolveRoomImageMimeType(head, declaredMimeType, fileName);
+        if (received < 100 || !mimeType || !detectRoomImageMimeType(head)) {
           try { fs.unlinkSync(tempPath); } catch {}
-          return json(res, 400, { error: 'That photo file does not look valid. Please send it again.' });
+          return json(res, 400, { error: 'The photo must be JPEG, PNG, WebP, GIF, HEIC or AVIF.' });
         }
+        row.mime_type = mimeType;
+        finalPath = roomMediaPath(row.id, mimeType);
         // Bytes land on disk exactly as sent. Only a chosen filter bakes a new file.
         fs.renameSync(tempPath, finalPath);
         row.bytes = received;
@@ -3410,7 +3487,7 @@ const server = http.createServer(async (req, res) => {
           mentions_json: JSON.stringify(roomMentions(caption, roomMembers(roomId), user.id)),
         };
         const finalPath = roomMediaPath(row.id, mimeType);
-        const tempPath = `${finalPath}.upload-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+        const tempPath = path.join(CHAT_MEDIA_DIR, `.upload-${row.id}-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
         let received = 0;
         try {
           await new Promise((resolve, reject) => {
@@ -3689,7 +3766,7 @@ const server = http.createServer(async (req, res) => {
             .run('preset', body.id, memberName(member), updatedAt, roomId);
           removeRoomImageVariants('wallpaper', roomId);
         } else if (body.kind === 'photo') {
-          const mimeType = ROOM_ASSET_IMAGE_TYPES[body.mimeType] ? body.mimeType : null;
+          const mimeType = ROOM_ASSET_IMAGE_TYPES[normalizeRoomImageMimeType(body.mimeType)] ? normalizeRoomImageMimeType(body.mimeType) : null;
           const buffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_ASSET_IMAGE_MAX_BYTES) : null;
           if (!buffer || !roomImageMagicOk(buffer, mimeType)) return json(res, 400, { error: 'The background photo must be a JPEG, PNG or WebP under 5 MB.' });
           const finalPath = roomWallpaperPath(roomId, mimeType);
@@ -3738,7 +3815,7 @@ const server = http.createServer(async (req, res) => {
             .run('preset', value, memberName(member), updatedAt, roomId);
           removeRoomImageVariants('icon', roomId);
         } else if (body.kind === 'photo') {
-          const mimeType = ROOM_ASSET_IMAGE_TYPES[body.mimeType] ? body.mimeType : null;
+          const mimeType = ROOM_ASSET_IMAGE_TYPES[normalizeRoomImageMimeType(body.mimeType)] ? normalizeRoomImageMimeType(body.mimeType) : null;
           const buffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_ASSET_IMAGE_MAX_BYTES) : null;
           if (!buffer || !roomImageMagicOk(buffer, mimeType)) return json(res, 400, { error: 'The icon photo must be a JPEG, PNG or WebP under 5 MB.' });
           const finalPath = roomIconPath(roomId, mimeType);
@@ -3907,9 +3984,9 @@ const server = http.createServer(async (req, res) => {
         let buffer = null;
         let durationMs = 0;
         if (kind === 'image') {
-          mimeType = ROOM_IMAGE_TYPES[body.mimeType] ? body.mimeType : null;
-          buffer = mimeType ? decodeRoomMedia(body.dataBase64, ROOM_IMAGE_MAX_BYTES) : null;
-          if (!buffer || !roomImageMagicOk(buffer, mimeType)) return json(res, 400, { error: 'The photo must be JPEG, PNG, WebP, GIF, HEIC or AVIF and under 25 MB.' });
+          buffer = decodeRoomMedia(body.dataBase64, ROOM_IMAGE_MAX_BYTES);
+          mimeType = buffer ? resolveRoomImageMimeType(buffer, body.mimeType, body.fileName) : null;
+          if (!buffer || !mimeType || !detectRoomImageMimeType(buffer)) return json(res, 400, { error: 'The photo must be JPEG, PNG, WebP, GIF, HEIC or AVIF and under 25 MB.' });
         }
         if (kind === 'voice') {
           mimeType = ROOM_VOICE_TYPES[String(body.mimeType || '').split(';')[0].trim().toLowerCase()] ? String(body.mimeType).split(';')[0].trim().toLowerCase() : null;
@@ -3984,7 +4061,7 @@ const server = http.createServer(async (req, res) => {
           catch {
             // Older photos gain a thumbnail on first view. The original stays as sent.
             const made = row.kind === 'image' && row.mime_type
-              ? await makeRoomImageThumbnail(row.id, roomMediaPath(row.id, row.mime_type))
+              ? await makeRoomImageThumbnail(row.id, roomMediaImagePath(row))
               : null;
             if (!made) return json(res, 404, { error: 'Thumbnail not found.' });
             try { buffer = fs.readFileSync(made); }
@@ -4001,7 +4078,8 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'GET' && action === 'media') {
           if (!row.mime_type || row.deleted || row.media_status === 'failed') return json(res, 404, { error: 'Media not found.' });
           if (!rateLimit(`room-media:${user.id}`, 1200, 3600000)) return json(res, 429, { error: 'Too many media downloads.' });
-          const filePath = roomMediaPath(row.id, row.mime_type);
+          const filePath = roomMediaImagePath(row);
+          const servedMimeType = roomMediaServedMimeType(row, filePath);
           let stat;
           try { stat = fs.statSync(filePath); } catch { return json(res, 404, { error: 'Media not found.' }); }
           const range = String(req.headers.range || '').match(/^bytes=(\d*)-(\d*)$/);
@@ -4013,7 +4091,7 @@ const server = http.createServer(async (req, res) => {
               return res.end();
             }
             res.writeHead(206, {
-              'Content-Type': row.mime_type, 'Content-Length': end - start + 1,
+              'Content-Type': servedMimeType, 'Content-Length': end - start + 1,
               'Content-Range': `bytes ${start}-${end}/${stat.size}`, 'Accept-Ranges': 'bytes',
               'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff',
               ...(row.kind === 'document' && row.media_name ? { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(row.media_name)}` } : {}),
@@ -4021,7 +4099,7 @@ const server = http.createServer(async (req, res) => {
             return pipeFile(res, filePath, { start, end });
           }
           res.writeHead(200, {
-            'Content-Type': row.mime_type, 'Content-Length': stat.size, 'Accept-Ranges': 'bytes',
+            'Content-Type': servedMimeType, 'Content-Length': stat.size, 'Accept-Ranges': 'bytes',
             'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff',
             ...(row.kind === 'document' && row.media_name ? { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(row.media_name)}` } : {}),
           });
@@ -4053,8 +4131,9 @@ const server = http.createServer(async (req, res) => {
           };
           let copiedPath = null;
           if (row.mime_type) {
-            const sourcePath = roomMediaPath(row.id, row.mime_type);
-            copiedPath = roomMediaPath(copy.id, row.mime_type);
+            const sourcePath = roomMediaImagePath(row);
+            if (row.kind === 'image') copy.mime_type = roomMediaServedMimeType(row, sourcePath);
+            copiedPath = roomMediaPath(copy.id, copy.mime_type);
             try { fs.copyFileSync(sourcePath, copiedPath); fs.chmodSync(copiedPath, 0o600); }
             catch { return json(res, 404, { error: 'That media is no longer available.' }); }
             try { fs.copyFileSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`), path.join(CHAT_MEDIA_DIR, `${copy.id}.thumb-q80.jpg`)); } catch {}

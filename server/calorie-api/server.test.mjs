@@ -1455,12 +1455,49 @@ test('room image upload keeps original bytes with a separate thumbnail', async t
     crypto.createHash('sha256').update(heic).digest('hex'),
   );
 
-  const wrongType = await fetch(`${base}/rooms/${room.id}/messages/image`, {
+  const signatureWins = await fetch(`${base}/rooms/${room.id}/messages/image?fileName=${encodeURIComponent('photo.PNG')}`, {
     method: 'POST',
     headers: { 'Content-Type': 'image/png', Authorization: `Bearer ${TOKEN}` },
     body: heic,
   });
-  assert.equal(wrongType.status, 400);
+  assert.equal(signatureWins.status, 201);
+  const signatureMessage = (await signatureWins.json()).message;
+  assert.equal(signatureMessage.mimeType, 'image/heic');
+  const signatureMedia = await fetch(`${base}/rooms/${room.id}/messages/${signatureMessage.id}/media`, { headers: h1 });
+  assert.equal(signatureMedia.headers.get('content-type'), 'image/heic');
+
+  const jpeg = Buffer.concat([
+    Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+    crypto.randomBytes(2048),
+    Buffer.from([0xff, 0xd9]),
+  ]);
+  const jpegUpload = await fetch(`${base}/rooms/${room.id}/messages/image?fileName=${encodeURIComponent('photo.HEIC')}&albumId=album-jpegtest&albumIndex=0&albumCount=5`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'image/jpg', Authorization: `Bearer ${TOKEN}` },
+    body: jpeg,
+  });
+  assert.equal(jpegUpload.status, 201);
+  const jpegMessage = (await jpegUpload.json()).message;
+  assert.equal(jpegMessage.mimeType, 'image/jpeg');
+  assert.equal(jpegMessage.albumCount, 5);
+  const jpegMedia = await fetch(`${base}/rooms/${room.id}/messages/${jpegMessage.id}/media`, { headers: h2 });
+  assert.equal(jpegMedia.headers.get('content-type'), 'image/jpeg');
+  assert.ok(Buffer.from(await jpegMedia.arrayBuffer()).equals(jpeg));
+
+  const jpegBase64 = await fetch(`${base}/rooms/${room.id}/messages`, {
+    method: 'POST',
+    headers: h1,
+    body: JSON.stringify({ kind: 'image', mimeType: 'image/heic', fileName: 'photo.HEIC', dataBase64: jpeg.toString('base64') }),
+  });
+  assert.equal(jpegBase64.status, 201);
+  assert.equal((await jpegBase64.json()).message.mimeType, 'image/jpeg');
+
+  const unsupported = await fetch(`${base}/rooms/${room.id}/messages/image?fileName=${encodeURIComponent('photo.JPG')}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'image/jpeg', Authorization: `Bearer ${TOKEN}` },
+    body: crypto.randomBytes(2048),
+  });
+  assert.equal(unsupported.status, 400);
 });
 
 test('room image upload rejects files above the configured limit', async t => {
