@@ -71,7 +71,7 @@ function upgrade(socket, key) {
   socket.write(['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n'));
 }
 
-async function startVoiceTestServer(t, upstreamPort, seedUsage = null) {
+async function startVoiceTestServer(t, upstreamPort, seedUsage = null, extraEnv = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coach-voice-limit-test-'));
   const dbPath = path.join(dir, 'calorie.db');
   const db = new DatabaseSync(dbPath);
@@ -103,6 +103,7 @@ async function startVoiceTestServer(t, upstreamPort, seedUsage = null) {
       CLOUDFLARE_ACCOUNT_ID: '',
       RESEND_API_KEY: '',
       SMTP_HOST: '',
+      ...extraEnv,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -111,14 +112,14 @@ async function startVoiceTestServer(t, upstreamPort, seedUsage = null) {
   for (let i = 0; i < 50; i += 1) {
     try {
       const health = await (await fetch(`${base}/health`)).json();
-      if (health.ok) return { base, port, health };
+      if (health.ok) return { base, port, health, dbPath };
     } catch { /* starting */ }
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   throw new Error('voice test server did not start');
 }
 
-function connectVoiceClient(port, onEvent) {
+function connectVoiceClient(port, onEvent, auth = {}) {
   const events = [];
   const client = http.request({
     host: '127.0.0.1', port, path: '/chat/voice/socket',
@@ -139,6 +140,7 @@ function connectVoiceClient(port, onEvent) {
       type: 'auth', token: TOKEN,
       context: 'Today calories 1200 of 1800.',
       voiceName: 'Aoede', language: 'auto',
+      ...auth,
     }, true));
   });
   client.end();
@@ -518,4 +520,85 @@ test('voice has no app daily limit after heavy recorded usage', async t => {
   assert.equal(readyEvents.length, 2);
   assert.equal(readyEvents.every(event => event.model === 'gemini-4-live'), true);
   assert.equal(readyEvents.every(event => event.maxSeconds === 300), true);
+});
+
+test('voice context gets coach memories cached Indore weather and topic title preserves rename', async t => {
+  const setups = [];
+  const upstream = http.createServer((req, res) => {
+    if (req.url !== '/weather') { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      current: { time: '2026-12-17T10:00', temperature_2m: 31, relative_humidity_2m: 40, apparent_temperature: 33, is_day: 1, weather_code: 0, wind_speed_10m: 10, visibility: 10000 },
+      hourly: {
+        time: ['2026-12-17T10:00', '2026-12-17T11:00'], temperature_2m: [31, 32],
+        weather_code: [0, 0], precipitation_probability: [10, 10], is_day: [1, 1], visibility: [10000, 10000],
+      },
+      daily: {
+        weather_code: [0], temperature_2m_max: [35], temperature_2m_min: [24],
+        sunrise: ['2026-12-17T07:00'], sunset: ['2026-12-17T17:45'], precipitation_probability_max: [10],
+      },
+    }));
+  });
+  upstream.on('upgrade', (req, socket) => {
+    upgrade(socket, req.headers['sec-websocket-key']);
+    socket.on('data', frameReader(message => {
+      if (message.setup) {
+        setups.push(message.setup);
+        socket.write(encodeFrame({ setupComplete: {} }));
+      }
+    }));
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamPort = upstream.address().port;
+  const { base, port, health } = await startVoiceTestServer(t, upstreamPort, null, {
+    INDORE_WEATHER_URL: `http://127.0.0.1:${upstreamPort}/weather`,
+  });
+  assert.equal(health.coachMemoryConfigured, true);
+  assert.equal(health.coachContextVersion, 1);
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const memory = await fetch(`${base}/chat/memory`, {
+    method: 'POST', headers, body: JSON.stringify({ content: 'I am vegetarian' }),
+  });
+  assert.equal(memory.status, 201);
+
+  const runVoiceTurn = (auth, text) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('voice memory context test timed out')), 8000);
+    connectVoiceClient(port, (message, socket) => {
+      if (message.type === 'ready') {
+        socket.write(encodeFrame({ type: 'text', text }, true));
+        setTimeout(() => socket.write(encodeFrame({ type: 'end' }, true)), 100);
+      }
+      if (message.type === 'ended') {
+        clearTimeout(timer);
+        resolve(message);
+      }
+      if (message.type === 'error') {
+        clearTimeout(timer);
+        reject(new Error(message.message || 'voice memory context failed'));
+      }
+    }, auth);
+  });
+
+  const fullContext = `Today protein 28 g of 110 g. ${'x'.repeat(7000)} ENDMARKER`.slice(0, 6990) + ' ENDMARKER';
+  assert.equal(fullContext.length, 7000);
+  const first = await runVoiceTurn({ context: fullContext }, 'Protein kitna bacha hai voice me');
+  assert.equal(first.conversation.title, 'Protein kitna bacha hai voice me');
+  assert.equal(setups[0].model, 'models/gemini-4-live');
+  const instruction = setups[0].systemInstruction.parts[0].text;
+  assert.match(instruction, /ENDMARKER/);
+  assert.match(instruction, /Coach memories saved for this account/);
+  assert.match(instruction, /I am vegetarian/);
+  assert.match(instruction, /Indore weather now: Clear, 31°C/);
+  assert.match(instruction, /never fake a confirmation/);
+
+  const renamed = await (await fetch(`${base}/chat/conversations`, { method: 'POST', headers, body: '{}' })).json();
+  await fetch(`${base}/chat/conversations/${renamed.conversation.id}`, {
+    method: 'PUT', headers, body: JSON.stringify({ title: 'Voice renamed chat' }),
+  });
+  const second = await runVoiceTurn(
+    { context: 'Today protein 28 g of 110 g.', conversationId: renamed.conversation.id },
+    'Dinner me kya khaun',
+  );
+  assert.equal(second.conversation.title, 'Voice renamed chat');
 });

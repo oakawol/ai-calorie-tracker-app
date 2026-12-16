@@ -54,6 +54,11 @@ describe('premium AI Coach', () => {
     expect(screen).not.toContain('Answers are based on your logged numbers');
     expect(screen).toContain('Math.max(14, insets.bottom + 8)');
     expect(screen).toContain('Your old AI Chat history');
+    expect(screen).toContain('Coach memory');
+    expect(screen).toContain('Shared across voice and text chats');
+    expect(screen).toContain('add_saved_meal');
+    expect(screen).toContain('Confirm add');
+    expect(screen).toContain('handleVoiceTranscript');
     expect(screen).toContain("mode: chatMode");
     expect(screen).toContain('oracleChatConversations');
     expect(social).toContain('AI Coach');

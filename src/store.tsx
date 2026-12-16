@@ -21,13 +21,22 @@ import { normalizeGenderProfile } from '../shared/gender';
 import { DEFAULT_APP_SETTINGS, emptyExtras, foodSnapshot, type AccountData } from './lib/accountData';
 import { clearAvatarCache, setActiveAvatarCacheAccount } from './lib/avatarCache';
 import { clearChatMediaCache, setActiveChatMediaCacheAccount } from './lib/chatMediaCache';
+import { mergeFoodLogUpdate, updateFoodHistoryForEdit, type FoodLogPatch } from '../shared/chatActions';
 
 export interface AppUser { id: string; email?: string }
+export interface AddSavedFoodOptions {
+  /** Log the saved meal under this meal instead of its usual meal. */
+  meal?: MealType;
+  /** Wait for the local save to finish. Defaults to true. */
+  waitForSave?: boolean;
+}
+export type { FoodLogPatch };
 interface NutritionContext extends AccountData {
   ready: boolean; selectedDate: string; setSelectedDate(date: string): void; user: AppUser | null;
   syncStatus: 'local' | 'syncing' | 'synced' | 'error'; error: string | null; dismissError(): void;
   mealAddStatus: MealAddStatus | null; dismissMealAddStatus(): void;
   addFood(food: Food, meal: MealType, date?: string, options?: { waitForSave?: boolean }): Promise<FoodLog>; deleteFood(id: string): Promise<void>;
+  updateFoodLog(id: string, patch: FoodLogPatch | Food | FoodLog): Promise<FoodLog>;
   attachGeneratedFoodImage(logId: string, key: string | null): Promise<void>;
   addWeight(weight: number, date?: string): Promise<WeightLog>; deleteWeight(date?: string): Promise<void>; updateGoals(goals: Goals, profile?: Profile): Promise<void>;
   resetDemo(): Promise<void>;
@@ -36,7 +45,9 @@ interface NutritionContext extends AccountData {
   requestOtp(email: string): Promise<void>; verifyOtp(email: string, code: string): Promise<void>;
   recentFoods: FoodHistoryEntry[]; frequentFoods: FoodHistoryEntry[]; streak: Streak;
   saveRoutine(name: string, foods: Food[], meal: MealType): Promise<void>;
-  removeSavedFood(id: string): Promise<void>; addSavedFood(id: string, date?: string): Promise<void>;
+  removeSavedFood(id: string): Promise<void>;
+  addSavedFood(id: string, date?: string, options?: AddSavedFoodOptions): Promise<FoodLog>;
+  addSavedFood(id: string, options: AddSavedFoodOptions): Promise<FoodLog>;
   completeOnboarding(profile: Profile): Promise<void>;
   addWater(amountMl: number, date?: string): Promise<WaterLog>; deleteWater(id: string): Promise<void>;
   runWeeklyCoach(): Promise<CoachCheckin>;
@@ -603,10 +614,34 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       const result = await mutate(current => ({ ...current, savedFoods: current.savedFoods.filter(food => food.id !== routineId) }));
       if (result) { cleanupOrphanPhotos(result.before, result.next); void hapticDelete(); }
     },
-    async addSavedFood(routineId, date = selectedDate) {
+    async addSavedFood(routineId: string, dateOrOptions: string | AddSavedFoodOptions = selectedDate, maybeOptions?: AddSavedFoodOptions) {
+      const date = typeof dateOrOptions === 'string' ? dateOrOptions : selectedDate;
+      const options = typeof dateOrOptions === 'string' ? maybeOptions : dateOrOptions;
       const routine = dataRef.current.savedFoods.find(food => food.id === routineId);
       if (!routine) throw new Error('This routine is no longer saved.');
-      await value.addFood(combineFoods(routine.name, routine.foods), routine.meal, date);
+      const meal = options?.meal ?? routine.meal;
+      if (!['breakfast','lunch','dinner','snack'].includes(meal)) throw new Error('Choose a meal for this saved food.');
+      return value.addFood(combineFoods(routine.name, routine.foods), meal, date, { waitForSave: options?.waitForSave ?? true });
+    },
+    async updateFoodLog(logId, patch) {
+      let updated: FoodLog | undefined;
+      const result = await mutate(current => {
+        const existing = current.logs.find(log => log.id === logId);
+        if (!existing) throw new Error('This food entry is no longer in your diary.');
+        updated = mergeFoodLogUpdate(existing, patch);
+        const logs = current.logs.map(log => log.id === logId ? updated! : log);
+        return {
+          ...current,
+          logs,
+          foodHistory: updateFoodHistoryForEdit(current.foodHistory, existing, updated, logs),
+          completedDays: current.completedDays.filter(day => day !== existing.date),
+        };
+      });
+      if (!result || !updated) throw new Error('Your food could not be updated. Please try again.');
+      cleanupOrphanPhotos(result.before, result.next);
+      const owner = userRef.current?.id;
+      void healthWrite(() => writeMealToHealth(updated!, owner), owner);
+      return updated;
     },
     async completeOnboarding(profile) {
       const nextProfile = migrateProfileAvatar({ ...profile, profilePhotoUpdatedAt: dataRef.current.profile.profilePhotoUpdatedAt, profilePhotoDataUri: dataRef.current.profile.profilePhotoDataUri, displayName: profile.displayName.trim() || 'You', onboardingCompleted: true });

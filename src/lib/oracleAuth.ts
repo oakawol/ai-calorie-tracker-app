@@ -312,6 +312,82 @@ export async function oracleTranscribeChatAudio(mimeType: string, audioBase64: s
 }
 
 
+export interface CoachMemory {
+  id: string;
+  text: string;
+  createdAt: number;
+  updatedAt: number;
+}
+export type OracleCoachMemory = CoachMemory;
+export interface CoachMemoryInput { text: string }
+
+function coachMemoryText(input: string | CoachMemoryInput): string {
+  const text = (typeof input === 'string' ? input : input?.text ?? '').replace(/\s+/g, ' ').trim();
+  if (!text) throw new Error('Write the memory first.');
+  if (text.length > 1000) throw new Error('Keep each memory under 1,000 characters.');
+  return text;
+}
+
+function coachMemoryTimestamp(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
+}
+
+function parseCoachMemory(value: unknown): CoachMemory | null {
+  if (!value || typeof value !== 'object') return null;
+  const memory = value as Record<string, unknown>;
+  const text = [memory.text, memory.content, memory.memory]
+    .find(candidate => typeof candidate === 'string' && candidate.trim());
+  if (typeof memory.id !== 'string' || !memory.id || typeof text !== 'string') return null;
+  const createdAt = coachMemoryTimestamp(memory.createdAt);
+  return {
+    id: memory.id,
+    text: text.trim(),
+    createdAt,
+    updatedAt: coachMemoryTimestamp(memory.updatedAt) || createdAt,
+  };
+}
+
+function requireCoachMemory(body: Record<string, unknown>): CoachMemory {
+  const memory = parseCoachMemory(body.memory ?? body);
+  if (!memory) throw new Error('That memory could not be saved. Please try again.');
+  return memory;
+}
+
+export async function oracleListCoachMemories(): Promise<CoachMemory[]> {
+  const body = await call('/chat/memory', {}, true);
+  const memories = Array.isArray(body.memories) ? body.memories : Array.isArray(body.items) ? body.items : [];
+  return memories
+    .map(parseCoachMemory)
+    .filter((memory): memory is CoachMemory => memory !== null);
+}
+
+export async function oracleCreateCoachMemory(input: string | CoachMemoryInput): Promise<CoachMemory> {
+  const body = await call('/chat/memory', {
+    method: 'POST',
+    body: JSON.stringify({ text: coachMemoryText(input) }),
+  }, true);
+  return requireCoachMemory(body);
+}
+
+export async function oracleUpdateCoachMemory(id: string, input: string | CoachMemoryInput): Promise<CoachMemory> {
+  if (!id.trim()) throw new Error('That memory is no longer saved.');
+  const body = await call(`/chat/memory/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ text: coachMemoryText(input) }),
+  }, true);
+  return requireCoachMemory(body);
+}
+
+export async function oracleDeleteCoachMemory(id: string): Promise<void> {
+  if (!id.trim()) throw new Error('That memory is no longer saved.');
+  await call(`/chat/memory/${encodeURIComponent(id)}`, { method: 'DELETE' }, true);
+}
+
 export async function oracleUploadProfilePhoto(rawBase64: string): Promise<number> {
   let imageBase64: string;
   try { imageBase64 = stripJpegMetadataBase64(rawBase64); }

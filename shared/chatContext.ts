@@ -1,11 +1,41 @@
-import { shiftDate } from './dates';
+import { localDate, shiftDate } from './dates';
 import { balanceScores } from './insights';
 import { fiberGoalG, foodWaterEstimateMl, sumMacros, waterGoalMl } from './nutrition';
-import { genderLabel } from './gender';
-import type { FoodLog, Goals, Profile, SleepLog, Streak, WaterLog, WeightLog } from './types';
+import type { FoodLog, Goals, MealType, Profile, SavedFood, SleepLog, Streak, WaterLog, WeightLog } from './types';
+import type { IndoreWeather } from './weather';
+
+/** A saved coach memory, as returned by the memory API. Plain strings are also accepted. */
+export interface ChatContextMemory {
+  id?: string;
+  text?: string;
+  content?: string;
+  memory?: string;
+  createdAt?: number | string;
+  updatedAt?: number | string;
+}
+
+/** Weather fields the coach can use. A full IndoreWeather value fits this shape. */
+export interface ChatContextWeather {
+  city?: string;
+  temperature?: number;
+  feelsLike?: number;
+  condition?: string;
+  isDay?: boolean;
+  high?: number;
+  low?: number;
+  humidity?: number;
+  windKph?: number;
+  rainChance?: number | null;
+  sunrise?: string;
+  sunset?: string;
+  stale?: boolean;
+}
 
 export interface ChatContextInput {
-  today: string;
+  /** Diary date for "today". Derived from `now` when omitted. */
+  today?: string;
+  /** Current moment, as a Date or a millisecond timestamp. Defaults to the device clock. */
+  now?: Date | number;
   profile: Profile;
   goals: Goals;
   logs: readonly FoodLog[];
@@ -16,11 +46,19 @@ export interface ChatContextInput {
   steps: number | null;
   sleepHours: number | null;
   fiberG: number;
+  savedFoods?: readonly SavedFood[];
+  memories?: readonly (string | ChatContextMemory)[];
+  weather?: ChatContextWeather | IndoreWeather | null;
 }
 
+/** Hard cap for the whole context string sent to the coach. */
+export const CHAT_CONTEXT_MAX_CHARS = 7000;
+
+const MEALS: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 const round = (value: number) => Math.round(value);
 const oneDecimal = (value: number) => Math.round(value * 10) / 10;
 const clean = (value: string, max: number) => value.replace(/\s+/g, ' ').trim().slice(0, max);
+const finite = (value: number | undefined | null): value is number => typeof value === 'number' && Number.isFinite(value);
 
 function waterForDay(input: ChatContextInput, date: string): number {
   const logged = input.waterLogs.filter(log => log.date === date).reduce((sum, log) => sum + log.amountMl, 0);
@@ -36,12 +74,29 @@ function goalText(profile: Profile): string {
   return 'maintain weight';
 }
 
+function macroText(macros: { calories: number; protein: number; carbs: number; fat: number }): string {
+  return `${round(macros.calories)} kcal, protein ${round(macros.protein)} g, carbs ${round(macros.carbs)} g, fat ${round(macros.fat)} g`;
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
 /**
- * Compact smart summary for AI Chat. Only totals and short labels travel.
- * Raw diary rows and photos never leave the phone through this builder.
+ * Compact smart summary for AI Chat. Totals, short labels, saved meal names
+ * and saved memories travel. Raw diary rows and photos never leave the phone
+ * through this builder. Gender and the calculation basis are never included.
+ * Missing data is stated as missing instead of being filled in.
  */
 export function buildChatContext(input: ChatContextInput): string {
-  const { profile, goals, today } = input;
+  const { profile, goals } = input;
+  const now = input.now instanceof Date
+    ? input.now
+    : finite(input.now)
+      ? new Date(input.now)
+      : new Date();
+  const validNow = Number.isFinite(now.getTime()) ? now : new Date();
+  const today = input.today ?? localDate(validNow);
   const entries = input.logs.filter(log => log.date === today);
   const total = sumMacros(entries);
   let fiberGoal = goals.fiber ?? profile.fiberGoalG ?? 0;
@@ -61,30 +116,150 @@ export function buildChatContext(input: ChatContextInput): string {
     stepsGoal,
     sleepMinutes: input.sleepHours === null ? null : round(input.sleepHours * 60),
   });
-  const latestWeight = [...input.weights].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
-  const meals = entries.slice(0, 8).map(log => `${log.meal} ${clean(log.name, 48)} ${round(log.macros.calories)} kcal P${round(log.macros.protein)}g`);
+  const sortedWeights = [...input.weights]
+    .filter(weight => finite(weight.weight) && weight.weight > 0)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const latestWeight = sortedWeights.at(-1);
+
+  // Local clock plus day or night, so meal advice matches the user's moment.
+  const hour = validNow.getHours();
+  const isDay = typeof input.weather?.isDay === 'boolean' ? input.weather.isDay : hour >= 6 && hour < 19;
+  const weekday = validNow.toLocaleDateString('en-US', { weekday: 'long' });
+  const localTime = `${today} ${pad2(hour)}:${pad2(validNow.getMinutes())}`;
+
+  const name = clean(profile.displayName ?? '', 40);
+  const height = finite(profile.height) && profile.height > 0 ? `${round(profile.height)} cm` : 'not set';
+  const weightText = latestWeight
+    ? `${oneDecimal(latestWeight.weight)} kg (logged ${latestWeight.date})`
+    : finite(profile.weight) && profile.weight > 0
+      ? `${oneDecimal(profile.weight)} kg (profile weight, no weight logged yet)`
+      : 'not logged yet';
+  const targetWeight = finite(profile.targetWeight) && profile.targetWeight > 0
+    ? `${oneDecimal(profile.targetWeight)} kg`
+    : 'not set';
+
+  // Today's meals grouped by meal, with each food and its macros.
+  const mealLines: string[] = [];
+  for (const meal of MEALS) {
+    const mealEntries = entries.filter(log => log.meal === meal);
+    if (!mealEntries.length) continue;
+    const mealTotal = sumMacros(mealEntries);
+    const foods = mealEntries
+      .slice(0, 10)
+      .map(log => `${clean(log.name, 48)} (${clean(log.serving, 32)}, ${macroText(log.macros)}${finite(log.fiber) ? `, fiber ${oneDecimal(log.fiber)} g` : ''})`);
+    const extra = mealEntries.length > foods.length ? `; plus ${mealEntries.length - foods.length} more foods` : '';
+    mealLines.push(`${meal}: ${macroText(mealTotal)}. Foods: ${foods.join('; ')}${extra}.`);
+  }
+
+  // Saved meals with their usual meal, total macros and component foods.
+  const savedFoods = input.savedFoods ?? [];
+  const savedLines: string[] = [];
+  let savedChars = 0;
+  for (const saved of savedFoods) {
+    const savedTotal = sumMacros(saved.foods);
+    const foods = saved.foods
+      .slice(0, 8)
+      .map(food => `${clean(food.name, 40)} (${clean(food.serving, 28)}, ${round(food.macros.calories)} kcal, protein ${round(food.macros.protein)} g)`);
+    const extra = saved.foods.length > foods.length ? `; plus ${saved.foods.length - foods.length} more foods` : '';
+    const line = `${clean(saved.name, 48) || 'Saved meal'} (usual meal ${saved.meal}): ${macroText(savedTotal)}. Foods: ${foods.join('; ') || 'no foods saved'}${extra}.`;
+    if (savedChars + line.length > 1500 && savedLines.length) break;
+    savedLines.push(line);
+    savedChars += line.length;
+  }
+  const savedText = input.savedFoods === undefined
+    ? 'Saved meals: not provided.'
+    : savedFoods.length
+      ? `Saved meals (${savedFoods.length}): ${savedLines.join(' ')}${savedLines.length < savedFoods.length ? ` Plus ${savedFoods.length - savedLines.length} more saved meals not shown.` : ''}`
+      : 'Saved meals: none saved yet.';
+
+  // Saved coach memories, newest last as stored, within a fixed budget.
+  const memoryTexts = (input.memories ?? [])
+    .map(memory => clean(typeof memory === 'string' ? memory : memory.text ?? memory.content ?? memory.memory ?? '', 220))
+    .filter(Boolean);
+  const memoryLines: string[] = [];
+  let memoryChars = 0;
+  for (const text of memoryTexts) {
+    if (memoryChars + text.length > 1000 && memoryLines.length) break;
+    memoryLines.push(text);
+    memoryChars += text.length;
+  }
+  const memoriesText = input.memories === undefined
+    ? 'Coach memories: not provided.'
+    : memoryTexts.length
+      ? `Coach memories (${memoryTexts.length}): ${memoryLines.join(' | ')}${memoryLines.length < memoryTexts.length ? ` Plus ${memoryTexts.length - memoryLines.length} more memories not shown.` : ''}`
+      : 'Coach memories: none saved yet.';
+
+  // Previous 14 days, one honest line per day, missing days included.
   const recent: string[] = [];
-  for (let back = 1; back <= 6; back += 1) {
+  for (let back = 1; back <= 14; back += 1) {
     const date = shiftDate(today, -back);
     const dayEntries = input.logs.filter(log => log.date === date);
-    if (!dayEntries.length) continue;
-    const dayTotal = sumMacros(dayEntries);
     const daySleep = input.sleepLogs.find(log => log.date === date);
-    recent.push(
-      `${date}: ${round(dayTotal.calories)} kcal P${round(dayTotal.protein)}g water ${waterForDay(input, date)} ml${daySleep ? ` sleep ${oneDecimal(daySleep.hours)}h` : ''}`,
-    );
+    const dayWeight = sortedWeights.filter(weight => weight.date === date).at(-1);
+    const parts: string[] = [];
+    if (dayEntries.length) {
+      const dayTotal = sumMacros(dayEntries);
+      parts.push(`${macroText(dayTotal)} from ${dayEntries.length} foods`);
+    } else {
+      parts.push('no food logged');
+    }
+    parts.push(`water ${waterForDay(input, date)} ml`);
+    parts.push(daySleep ? `sleep ${oneDecimal(daySleep.hours)}h` : 'sleep not logged');
+    if (dayWeight) parts.push(`weight ${oneDecimal(dayWeight.weight)} kg`);
+    recent.push(`${date}: ${parts.join(', ')}`);
   }
+
+  // Weight trend from real logged weights only.
+  let weightTrend: string;
+  if (!sortedWeights.length) {
+    weightTrend = 'Weight trend: no weights logged yet.';
+  } else if (sortedWeights.length === 1) {
+    weightTrend = `Weight trend: only one logged weight, ${oneDecimal(sortedWeights[0]!.weight)} kg on ${sortedWeights[0]!.date}, so no trend yet.`;
+  } else {
+    const latest = sortedWeights.at(-1)!;
+    const windowStart = shiftDate(today, -30);
+    const inWindow = sortedWeights.filter(weight => weight.date >= windowStart);
+    const base = (inWindow.length >= 2 ? inWindow[0] : sortedWeights[0])!;
+    const change = oneDecimal(latest.weight - base.weight);
+    const direction = change > 0 ? `up ${oneDecimal(Math.abs(change))} kg` : change < 0 ? `down ${oneDecimal(Math.abs(change))} kg` : 'unchanged';
+    const lastFew = sortedWeights.slice(-5).map(weight => `${weight.date} ${oneDecimal(weight.weight)} kg`).join(', ');
+    weightTrend = `Weight trend: ${direction} from ${oneDecimal(base.weight)} kg on ${base.date} to ${oneDecimal(latest.weight)} kg on ${latest.date}. Recent logged weights: ${lastFew}.`;
+  }
+
+  const weather = input.weather;
+  const weatherParts: string[] = [];
+  if (weather) {
+    if (weather.city) weatherParts.push(clean(weather.city, 40));
+    if (weather.condition) weatherParts.push(clean(weather.condition, 40));
+    if (finite(weather.temperature)) weatherParts.push(`${oneDecimal(weather.temperature)} C`);
+    if (finite(weather.feelsLike)) weatherParts.push(`feels like ${oneDecimal(weather.feelsLike)} C`);
+    if (finite(weather.high) && finite(weather.low)) weatherParts.push(`high ${round(weather.high)} C, low ${round(weather.low)} C`);
+    if (finite(weather.humidity)) weatherParts.push(`humidity ${round(weather.humidity)} percent`);
+    if (finite(weather.windKph)) weatherParts.push(`wind ${round(weather.windKph)} km/h`);
+    if (finite(weather.rainChance)) weatherParts.push(`rain chance ${round(weather.rainChance)} percent`);
+    if (weather.sunrise) weatherParts.push(`sunrise ${clean(weather.sunrise, 16)}`);
+    if (weather.sunset) weatherParts.push(`sunset ${clean(weather.sunset, 16)}`);
+    if (weather.stale) weatherParts.push('weather may be stale');
+  }
+  const weatherText = weatherParts.length
+    ? `Weather: ${weatherParts.join(', ')}.`
+    : 'Weather: not available.';
+
   const lines = [
-    `Date: ${today}`,
-    `Profile: ${clean(profile.displayName, 40) || 'user'}, age ${profile.age}, ${genderLabel(profile.sex)}, height ${round(profile.height)} cm, weight ${oneDecimal(latestWeight?.weight ?? profile.weight)} kg, target weight ${oneDecimal(profile.targetWeight)} kg, goal ${goalText(profile)}${profile.weeklyRateKg ? ` at ${profile.weeklyRateKg} kg per week` : ''}, activity factor ${profile.activity}.`,
+    `Date: ${today} (${weekday}). Local time: ${localTime}, ${isDay ? 'daytime' : 'night'}.`,
+    `Profile: name ${name || 'not set'}, height ${height}, weight ${weightText}, target weight ${targetWeight}, goal ${goalText(profile)}${profile.weeklyRateKg ? ` at ${profile.weeklyRateKg} kg per week` : ''}.`,
     `Daily targets: ${round(goals.calories)} kcal, protein ${round(goals.protein)} g, carbs ${round(goals.carbs)} g, fat ${round(goals.fat)} g, fiber ${round(fiberGoal)} g, water ${round(waterGoal)} ml, steps ${stepsGoal}, sleep ${sleepGoal} hours.`,
     `Today food: ${round(total.calories)} kcal eaten, ${round(goals.calories - total.calories)} kcal left, protein ${round(total.protein)} g, carbs ${round(total.carbs)} g, fat ${round(total.fat)} g, fiber ${round(input.fiberG)} g.`,
-    `Today meals: ${meals.length ? meals.join('; ') : 'nothing logged yet'}.`,
+    mealLines.length ? `Today meals:\n${mealLines.join('\n')}` : 'Today meals: nothing logged yet.',
     `Today water: ${water} ml of ${round(waterGoal)} ml including food water.`,
     `Today steps: ${input.steps === null ? 'not connected or not available' : `${input.steps} of ${stepsGoal}`}.`,
-    `Sleep last night: ${input.sleepHours === null ? 'not logged' : `${oneDecimal(input.sleepHours)} hours`}. Recovery score ${scores.recovery} of 100. Nutrition score ${scores.nutrition} of 100. Activity score ${scores.activity} of 100.`,
+    `Sleep last night: ${input.sleepHours === null ? 'not logged' : `${oneDecimal(input.sleepHours)} hours`}. Recovery score ${scores.recovery} of 100${input.sleepHours === null ? ' (based on water only, sleep missing)' : ''}. Nutrition score ${scores.nutrition} of 100. Activity score ${input.steps === null ? 'not available, steps missing' : `${scores.activity} of 100`}.`,
     `Streak: ${input.streak.current} days current, ${input.streak.longest} days longest.`,
-    `Recent days: ${recent.length ? recent.join(' | ') : 'no earlier logged days in the last week'}.`,
+    weatherText,
+    savedText,
+    memoriesText,
+    weightTrend,
+    `Recent 14 days:\n${recent.join('\n')}`,
   ];
-  return lines.join('\n').slice(0, 3500);
+  return lines.join('\n').slice(0, CHAT_CONTEXT_MAX_CHARS);
 }

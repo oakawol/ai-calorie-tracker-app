@@ -4,7 +4,7 @@ import { ActivityIndicator, Alert, Animated, FlatList, Image, Keyboard, Keyboard
 import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
-import { ArrowLeft, ArrowUp, CalendarDays, Check, ClipboardList, Egg, Image as ImageIcon, AudioLines, Menu, Mic, MoreVertical, Copy, Plus, Search, Sparkles, Square, TrendingUp, Undo2, X, Zap } from 'lucide-react-native';
+import { ArrowLeft, ArrowUp, Brain, CalendarDays, Check, ClipboardList, Egg, Image as ImageIcon, AudioLines, Menu, Mic, MoreVertical, Copy, Pencil, Plus, Search, Sparkles, Square, Trash2, TrendingUp, Undo2, X, Zap } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle } from 'react-native-svg';
 import { parseChatAction, scaleChatFood, waterTotalMlForDay, type ChatAction } from '../../shared/chatActions';
@@ -16,13 +16,18 @@ import { mergeChatMessages, parseChatMarkdown } from '../../shared/chatText';
 import { localDate } from '../../shared/dates';
 import { fiberGoalG, sumMacros, waterGoalMl } from '../../shared/nutrition';
 import { AI_COACH_QUICK_ACTIONS, buildAiCoachDaySummary } from '../../shared/aiCoach';
-import type { Food, MealType } from '../../shared/types';
+import type { Food, FoodLog, MealType, SavedFood } from '../../shared/types';
+import { combineFoods } from '../../shared/foodHistory';
 import { firstNameFrom } from '../../shared/name';
+import { isIndoreWeather, type IndoreWeather } from '../../shared/weather';
 import {
   oracleChatConversationMessages, oracleChatConversations, oracleCreateChatConversation,
-  oracleDeleteChatConversation, oracleRenameChatConversation, oracleSendChat, oracleTranscribeChatAudio,
-  type ChatConversation, type ChatMessage,
+  oracleCreateCoachMemory, oracleDeleteChatConversation, oracleDeleteCoachMemory,
+  oracleListCoachMemories, oracleRenameChatConversation, oracleSendChat, oracleTranscribeChatAudio,
+  oracleUpdateCoachMemory,
+  type ChatConversation, type ChatMessage, type CoachMemory,
 } from '../../src/lib/oracleAuth';
+import { CALORIE_API_URL } from '../../src/lib/oracleAuth';
 import { pasteClipboardText } from '../../src/lib/roomChat';
 import { getHealthStatus, readHealthSummary } from '../../src/services/healthKit';
 import { getBundledIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
@@ -72,6 +77,13 @@ interface AttachedPhoto { uri: string; base64: string; mimeType: string }
 type ActionCardState =
   | { kind: 'water'; status: 'done' | 'busy' | 'undone'; amountMl: number; totalMl: number; waterLogId: string; date: string }
   | { kind: 'food'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; food: Food; meal: MealType; foodLogId?: string }
+  | { kind: 'savedMeal'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; savedMeal: SavedFood; food: Food; meal: MealType; foodLogId?: string }
+  | { kind: 'deleteFood'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; log: FoodLog }
+  | { kind: 'editFood'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; log: FoodLog; nextFood: Food }
+  | { kind: 'deleteWater'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; waterLogId: string; amountMl: number; date: string }
+  | { kind: 'deleteWeight'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; weightKg: number; date: string }
+  | { kind: 'memory'; status: 'done' | 'busy' | 'undone' | 'error'; memory: CoachMemory }
+  | { kind: 'forgetMemory'; status: 'pending' | 'busy' | 'done' | 'cancelled' | 'undone' | 'error'; memory: CoachMemory }
   | { kind: 'weight'; status: 'done' | 'busy' | 'undone'; weightKg: number; previousWeightKg?: number; date: string }
   | { kind: 'steps'; status: 'done' | 'busy' | 'undone'; stepsGoal: number; previousStepsGoal?: number };
 const MEAL_LABELS: Record<MealType, string> = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snacks' };
@@ -301,6 +313,13 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [actionCards, setActionCards] = useState<Record<string, ActionCardState>>({});
+  const [memories, setMemories] = useState<CoachMemory[]>([]);
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [memoryDraft, setMemoryDraft] = useState('');
+  const [editingMemory, setEditingMemory] = useState<CoachMemory | null>(null);
+  const [memoryBusy, setMemoryBusy] = useState(false);
+  const [voiceActionMessageId, setVoiceActionMessageId] = useState<string | null>(null);
+  const [weather, setWeather] = useState<IndoreWeather | null>(null);
   const scrollRef = useRef<FlatList<{ message: ChatMessage; day: string; showDay: boolean }> | null>(null);
   const coachAtBottomRef = useRef(true);
   const edgeScroll = useScrollEdgeHaptics();
@@ -312,6 +331,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   const attachRef = useRef<(fromCamera: boolean) => Promise<void>>(async () => undefined);
   const localMessagesRef = useRef<Map<string, ChatMessage[]>>(new Map());
   const actionBusyRef = useRef<Set<string>>(new Set());
+  const lastAssistantMessageIdRef = useRef<string | null>(null);
   const drawerAnim = useRef(new Animated.Value(0)).current;
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
 
@@ -343,6 +363,12 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
     return result.conversations;
   }, []);
 
+  const refreshMemories = useCallback(async () => {
+    const result = await oracleListCoachMemories();
+    setMemories(result);
+    return result;
+  }, []);
+
   const openConversation = useCallback(async (id: string) => {
     setActiveId(id);
     setDrawer(false);
@@ -365,7 +391,12 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       setSteps(summary.steps ?? null);
       setHealthSleepHours(summary.sleepMinutes != null ? Math.round(summary.sleepMinutes / 6) / 10 : null);
     }).catch(() => undefined);
+    void fetch(`${CALORIE_API_URL}/weather/indore`)
+      .then(response => response.ok ? response.json() : null)
+      .then(body => { if (active && isIndoreWeather(body)) setWeather(body); })
+      .catch(() => undefined);
     if (signedIn) {
+      void refreshMemories().catch(() => undefined);
       setLoading(true);
       void refreshConversations()
         .then(async list => {
@@ -381,10 +412,11 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
 
   const sleepHours = n.sleepLogs.find(log => log.date === today)?.hours ?? healthSleepHours;
   const context = useMemo(() => buildChatContext({
-    today, profile: n.profile, goals: n.goals, logs: n.logs, waterLogs: n.waterLogs,
+    today, now: new Date(), profile: n.profile, goals: n.goals, logs: n.logs, waterLogs: n.waterLogs,
     weights: n.weights, sleepLogs: n.sleepLogs, streak: n.streak, steps, sleepHours,
+    savedFoods: n.savedFoods, memories: memories.map(memory => memory.text), weather,
     fiberG: microSummary(n.logs.filter(log => log.date === today)).fiberG,
-  }), [n.goals, n.logs, n.profile, n.sleepLogs, n.streak, n.waterLogs, n.weights, sleepHours, steps, today]);
+  }), [memories, weather, n.goals, n.logs, n.profile, n.savedFoods, n.sleepLogs, n.streak, n.waterLogs, n.weights, sleepHours, steps, today]);
 
   const coachSummary = useMemo(() => {
     const todayLogs = n.logs.filter(log => log.date === today);
@@ -456,6 +488,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
 
   function assistantMessage(content: string): ChatMessage {
     const clientMessageId = newClientId();
+    lastAssistantMessageIdRef.current = `local-action-${clientMessageId}`;
     return {
       id: `local-action-${clientMessageId}`,
       clientMessageId: `${clientMessageId}:action`,
@@ -477,6 +510,62 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       return conversation.id;
     } catch {
       return startKey;
+    }
+  }
+
+
+  function normalizedMatch(value: string): string {
+    return value.toLowerCase().replace(/[^a-z0-9\u0900-\u097f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function matchingSavedMeals(query: string): SavedFood[] {
+    const clean = normalizedMatch(query.replace(/\b(saved meal|saved food|mera meal|my meal)\b/gi, ' '));
+    if (!clean) return n.savedFoods.length === 1 ? [...n.savedFoods] : [];
+    const exact = n.savedFoods.filter(item => normalizedMatch(item.name) === clean);
+    if (exact.length) return exact;
+    const contains = n.savedFoods.filter(item => {
+      const name = normalizedMatch(item.name);
+      return name.includes(clean) || clean.includes(name);
+    });
+    if (contains.length) return contains;
+    const tokens = new Set(clean.split(' ').filter(token => token.length > 2));
+    return n.savedFoods.filter(item => normalizedMatch(item.name).split(' ').some(token => tokens.has(token)));
+  }
+  function matchingFoodLogs(query: string): FoodLog[] {
+    const clean = normalizedMatch(query);
+    const todayLogs = n.logs.filter(log => log.date === today);
+    const exact = todayLogs.filter(log => normalizedMatch(log.name) === clean);
+    if (exact.length) return exact;
+    return todayLogs.filter(log => {
+      const name = normalizedMatch(log.name);
+      return name.includes(clean) || clean.includes(name);
+    });
+  }
+  async function saveMemoryDraft() {
+    const text = memoryDraft.trim();
+    if (!text || memoryBusy) return;
+    setMemoryBusy(true);
+    try {
+      if (editingMemory) {
+        const updated = await oracleUpdateCoachMemory(editingMemory.id, text);
+        setMemories(current => current.map(memory => memory.id === updated.id ? updated : memory));
+      } else {
+        const created = await oracleCreateCoachMemory(text);
+        setMemories(current => [created, ...current.filter(memory => memory.id !== created.id)]);
+      }
+      setMemoryDraft('');
+      setEditingMemory(null);
+      void hapticStrongSelection();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'That memory could not be saved.');
+    } finally { setMemoryBusy(false); }
+  }
+  async function deleteMemory(memory: CoachMemory) {
+    try {
+      await oracleDeleteCoachMemory(memory.id);
+      setMemories(current => current.filter(item => item.id !== memory.id));
+      void hapticDelete();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'That memory could not be deleted.');
     }
   }
 
@@ -533,6 +622,121 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       } catch {
         appendLocalMessages([assistantMessage('Weight could not be logged, so nothing was changed. Please try again in a little while.')], key);
       }
+      return;
+    }
+
+    if (action.kind === 'add_saved_meal') {
+      const matches = matchingSavedMeals(action.query);
+      if (!matches.length) {
+        appendLocalMessages([assistantMessage(n.savedFoods.length
+          ? `I could not find that saved meal, so nothing was added. Your saved meals are ${n.savedFoods.map(item => item.name).join(', ')}.`
+          : 'You do not have any saved meals yet, so nothing was added.')], key);
+        return;
+      }
+      if (matches.length > 1) {
+        appendLocalMessages([assistantMessage(`I found more than one saved meal: ${matches.map(item => item.name).join(', ')}. Tell me the exact name and I will add it.`)], key);
+        return;
+      }
+      const savedMeal = matches[0]!;
+      const food = combineFoods(savedMeal.name, savedMeal.foods);
+      const meal = action.meal ?? savedMeal.meal;
+      const reply = assistantMessage(`Add your saved meal ${savedMeal.name} to ${MEAL_LABELS[meal]}? Check the exact nutrition below, then tap Confirm.`);
+      setActionCards(current => ({ ...current, [reply.id]: { kind: 'savedMeal', status: 'pending', savedMeal, food, meal } }));
+      appendLocalMessages([reply], key);
+      return;
+    }
+    if (action.kind === 'delete_food') {
+      const matches = matchingFoodLogs(action.query);
+      const names = [...new Set(matches.map(log => log.name))];
+      if (!matches.length) {
+        appendLocalMessages([assistantMessage(`I could not find ${action.query} in today's diary, so nothing was deleted.`)], key);
+        return;
+      }
+      if (names.length > 1) {
+        appendLocalMessages([assistantMessage(`I found more than one match today: ${names.join(', ')}. Tell me the exact food name.`)], key);
+        return;
+      }
+      const log = [...matches].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]!;
+      const reply = assistantMessage(`Delete ${log.name} from ${MEAL_LABELS[log.meal]}? It has ${Math.round(log.macros.calories)} kcal. Tap Confirm delete only if this is the right entry.`);
+      setActionCards(current => ({ ...current, [reply.id]: { kind: 'deleteFood', status: 'pending', log } }));
+      appendLocalMessages([reply], key);
+      return;
+    }
+    if (action.kind === 'edit_food') {
+      const matches = matchingFoodLogs(action.query);
+      const names = [...new Set(matches.map(log => log.name))];
+      if (!matches.length) {
+        appendLocalMessages([assistantMessage(`I could not find ${action.query} in today's diary, so nothing was changed.`)], key);
+        return;
+      }
+      if (names.length > 1) {
+        appendLocalMessages([assistantMessage(`I found more than one match today: ${names.join(', ')}. Tell me the exact food name.`)], key);
+        return;
+      }
+      const log = [...matches].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]!;
+      const servingQuantity = Number(log.serving.match(/^\s*(\d+(?:\.\d+)?)/)?.[1] || 1);
+      const multiplier = action.multiplier ?? (action.quantity && servingQuantity > 0 ? action.quantity / servingQuantity : null);
+      if (!multiplier || !Number.isFinite(multiplier) || multiplier <= 0 || multiplier > 20) {
+        appendLocalMessages([assistantMessage('I could not understand the new quantity, so nothing was changed. Try: make roti double, or change roti to 4.')], key);
+        return;
+      }
+      const nextFood = scaleChatFood(log, multiplier);
+      const reply = assistantMessage(`Change ${log.name} from ${Math.round(log.macros.calories)} kcal to ${Math.round(nextFood.macros.calories)} kcal? Tap Confirm change only if this looks right.`);
+      setActionCards(current => ({ ...current, [reply.id]: { kind: 'editFood', status: 'pending', log, nextFood } }));
+      appendLocalMessages([reply], key);
+      return;
+    }
+    if (action.kind === 'delete_latest_water') {
+      const entry = [...n.waterLogs].filter(log => log.date === today).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+      if (!entry) {
+        appendLocalMessages([assistantMessage('There is no water entry today, so nothing was deleted.')], key);
+        return;
+      }
+      const reply = assistantMessage(`Delete your latest water entry of ${entry.amountMl.toLocaleString()} ml? Tap Confirm delete only if this is right.`);
+      setActionCards(current => ({ ...current, [reply.id]: { kind: 'deleteWater', status: 'pending', waterLogId: entry.id, amountMl: entry.amountMl, date: entry.date } }));
+      appendLocalMessages([reply], key);
+      return;
+    }
+    if (action.kind === 'delete_weight') {
+      const entry = n.weights.find(log => log.date === today);
+      if (!entry) {
+        appendLocalMessages([assistantMessage('There is no weight entry today, so nothing was deleted.')], key);
+        return;
+      }
+      const reply = assistantMessage(`Delete today's weight entry of ${trimNumber(entry.weight)} kg? Tap Confirm delete only if this is right.`);
+      setActionCards(current => ({ ...current, [reply.id]: { kind: 'deleteWeight', status: 'pending', weightKg: entry.weight, date: entry.date } }));
+      appendLocalMessages([reply], key);
+      return;
+    }
+    if (action.kind === 'remember_memory') {
+      try {
+        const memory = await oracleCreateCoachMemory(action.text);
+        setMemories(current => [memory, ...current.filter(item => item.id !== memory.id)]);
+        const reply = assistantMessage(`Saved to Coach memory: ${memory.text}`);
+        setActionCards(current => ({ ...current, [reply.id]: { kind: 'memory', status: 'done', memory } }));
+        appendLocalMessages([reply], key);
+      } catch {
+        appendLocalMessages([assistantMessage('That memory could not be saved, so I will not claim to remember it. Please try again.')], key);
+      }
+      return;
+    }
+    if (action.kind === 'forget_memory') {
+      const clean = normalizedMatch(action.text);
+      const matches = memories.filter(memory => {
+        const text = normalizedMatch(memory.text);
+        return text === clean || text.includes(clean) || clean.includes(text);
+      });
+      if (!matches.length) {
+        appendLocalMessages([assistantMessage('I could not find that memory, so nothing was deleted.')], key);
+        return;
+      }
+      if (matches.length > 1) {
+        appendLocalMessages([assistantMessage(`I found more than one matching memory: ${matches.map(memory => memory.text).join(' | ')}. Open Coach memory and delete the exact one.`)], key);
+        return;
+      }
+      const reply = assistantMessage(`Forget this memory? ${matches[0]!.text} Tap Confirm delete only if this is the right memory.`);
+      setActionCards(current => ({ ...current, [reply.id]: { kind: 'forgetMemory', status: 'pending', memory: matches[0]! } }));
+      appendLocalMessages([reply], key);
       return;
     }
     const previousStepsGoal = n.profile.dailyStepsGoal;
@@ -595,6 +799,63 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
     }
   }
 
+
+  async function confirmCoachAction(messageId: string, card: ActionCardState) {
+    if (card.kind === 'food') { await confirmFoodAction(messageId, card); return; }
+    if (!('status' in card) || (card.status !== 'pending' && card.status !== 'error')) return;
+    if (actionBusyRef.current.has(messageId)) return;
+    actionBusyRef.current.add(messageId);
+    setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'busy' } as ActionCardState }));
+    try {
+      let replyText = '';
+      let nextCard = card;
+      if (card.kind === 'savedMeal') {
+        const log = await n.addSavedFood(card.savedMeal.id, today, { meal: card.meal, waitForSave: true });
+        nextCard = { ...card, status: 'done', foodLogId: log.id };
+        replyText = `Done. Added your saved meal ${card.savedMeal.name} to ${MEAL_LABELS[card.meal]}. It has ${Math.round(log.macros.calories)} kcal and ${trimNumber(log.macros.protein)} g of protein.`;
+      } else if (card.kind === 'deleteFood') {
+        await n.deleteFood(card.log.id);
+        nextCard = { ...card, status: 'done' };
+        replyText = `Done. Deleted ${card.log.name} from ${MEAL_LABELS[card.log.meal]}.`;
+      } else if (card.kind === 'editFood') {
+        await n.updateFoodLog(card.log.id, card.nextFood);
+        nextCard = { ...card, status: 'done' };
+        replyText = `Done. Changed ${card.log.name} to ${Math.round(card.nextFood.macros.calories)} kcal and ${trimNumber(card.nextFood.macros.protein)} g of protein.`;
+      } else if (card.kind === 'deleteWater') {
+        await n.deleteWater(card.waterLogId);
+        nextCard = { ...card, status: 'done' };
+        replyText = `Done. Deleted ${card.amountMl.toLocaleString()} ml of water.`;
+      } else if (card.kind === 'forgetMemory') {
+        await oracleDeleteCoachMemory(card.memory.id);
+        setMemories(current => current.filter(memory => memory.id !== card.memory.id));
+        nextCard = { ...card, status: 'done' };
+        replyText = `Done. Forgot this memory: ${card.memory.text}`;
+      } else if (card.kind === 'deleteWeight') {
+        await n.deleteWeight(card.date);
+        nextCard = { ...card, status: 'done' };
+        replyText = `Done. Deleted today's weight entry of ${trimNumber(card.weightKg)} kg.`;
+      }
+      setActionCards(current => ({ ...current, [messageId]: nextCard }));
+      appendLocalMessages([assistantMessage(replyText)], activeId ?? 'local-new');
+      if (voiceOpen) setVoiceActionMessageId(lastAssistantMessageIdRef.current);
+    } catch {
+      setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'error' } as ActionCardState }));
+      appendLocalMessages([assistantMessage('That action could not be completed, so nothing was added, changed or deleted. Tap Confirm to try again.')], activeId ?? 'local-new');
+      if (voiceOpen) setVoiceActionMessageId(messageId);
+    } finally {
+      actionBusyRef.current.delete(messageId);
+      scrollToEnd();
+    }
+  }
+
+  function cancelCoachAction(messageId: string, card: ActionCardState) {
+    if (card.kind === 'food') { cancelFoodAction(messageId, card); return; }
+    if (actionBusyRef.current.has(messageId)) return;
+    setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'cancelled' } as ActionCardState }));
+    appendLocalMessages([assistantMessage('Okay, nothing was added, changed or deleted.')], activeId ?? 'local-new');
+    if (voiceOpen) setVoiceActionMessageId(lastAssistantMessageIdRef.current);
+  }
+
   function cancelFoodAction(messageId: string, card: Extract<ActionCardState, { kind: 'food' }>) {
     if (actionBusyRef.current.has(messageId)) return;
     setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'cancelled' } }));
@@ -615,6 +876,30 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         if (!card.foodLogId) throw new Error('missing food log');
         await n.deleteFood(card.foodLogId);
         replyText = `Undone. Removed ${card.food.name} from your diary.`;
+      } else if (card.kind === 'savedMeal') {
+        if (!card.foodLogId) throw new Error('missing saved meal log');
+        await n.deleteFood(card.foodLogId);
+        replyText = `Undone. Removed your saved meal ${card.savedMeal.name} from your diary.`;
+      } else if (card.kind === 'deleteFood') {
+        await n.addFood(card.log, card.log.meal, card.log.date, { waitForSave: true });
+        replyText = `Undone. Restored ${card.log.name} to ${MEAL_LABELS[card.log.meal]}.`;
+      } else if (card.kind === 'editFood') {
+        await n.updateFoodLog(card.log.id, card.log);
+        replyText = `Undone. Restored ${card.log.name} to ${Math.round(card.log.macros.calories)} kcal.`;
+      } else if (card.kind === 'deleteWater') {
+        await n.addWater(card.amountMl, card.date);
+        replyText = `Undone. Restored ${card.amountMl.toLocaleString()} ml of water.`;
+      } else if (card.kind === 'deleteWeight') {
+        await n.addWeight(card.weightKg, card.date);
+        replyText = `Undone. Restored today's weight to ${trimNumber(card.weightKg)} kg.`;
+      } else if (card.kind === 'forgetMemory') {
+        const restored = await oracleCreateCoachMemory(card.memory.text);
+        setMemories(current => [restored, ...current.filter(memory => memory.id !== restored.id)]);
+        replyText = 'Undone. That memory was restored.';
+      } else if (card.kind === 'memory') {
+        await oracleDeleteCoachMemory(card.memory.id);
+        setMemories(current => current.filter(memory => memory.id !== card.memory.id));
+        replyText = 'Undone. That memory was deleted.';
       } else if (card.kind === 'weight') {
         if (card.previousWeightKg !== undefined) await n.addWeight(card.previousWeightKg, card.date);
         else await n.deleteWeight(card.date);
@@ -810,6 +1095,20 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
 
   dictationRef.current = toggleDictation;
 
+
+  function handleVoiceTranscript(text: string) {
+    const action = parseChatAction(text, { glassSizeMl: n.appSettings.glassSizeMl });
+    if (!action) return;
+    void (async () => {
+      const key = await ensureActionConversationKey(activeId ?? 'local-new');
+      await handleChatAction(action, key);
+      setVoiceActionMessageId(lastAssistantMessageIdRef.current);
+    })().catch(() => {
+      appendLocalMessages([assistantMessage('That action could not be completed, so nothing was added or changed.')], activeId ?? 'local-new');
+      setVoiceActionMessageId(lastAssistantMessageIdRef.current);
+    });
+  }
+
   function applyVoiceResult(result: CoachVoiceResult) {
     if (result.conversationId) setActiveId(result.conversationId);
     if (result.messages.length) {
@@ -874,6 +1173,51 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
             )}
             {card.status === 'cancelled' && <Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}>Cancelled. Nothing went into your diary.</Text>}
             {card.status === 'error' && <Text style={{ color: C.danger, fontSize: 12, fontWeight: '700' }}>Could not add it. Tap Confirm to try again.</Text>}
+          </>
+        )}
+
+        {(card.kind === 'savedMeal' || card.kind === 'deleteFood' || card.kind === 'editFood' || card.kind === 'deleteWater' || card.kind === 'deleteWeight' || card.kind === 'forgetMemory') && (
+          <>
+            <Text style={{ color: C.text, fontSize: 15, fontWeight: '900' }}>
+              {card.kind === 'savedMeal' ? card.savedMeal.name
+                : card.kind === 'deleteFood' ? `Delete ${card.log.name}`
+                : card.kind === 'editFood' ? `Edit ${card.log.name}`
+                : card.kind === 'deleteWater' ? `Delete ${card.amountMl.toLocaleString()} ml water`
+                : card.kind === 'forgetMemory' ? 'Forget memory' : `Delete weight ${trimNumber(card.weightKg)} kg`}
+            </Text>
+            <Text style={{ color: C.muted, fontSize: 12, lineHeight: 18 }}>
+              {card.kind === 'savedMeal' ? `${MEAL_LABELS[card.meal]} · ${card.food.serving}`
+                : card.kind === 'deleteFood' ? `${MEAL_LABELS[card.log.meal]} · ${card.log.serving}`
+                : card.kind === 'editFood' ? `${card.log.serving} to ${card.nextFood.serving}`
+                : card.kind === 'deleteWater' ? 'Latest water entry today'
+                : card.kind === 'forgetMemory' ? card.memory.text : 'Weight entry for today'}
+            </Text>
+            {(card.kind === 'savedMeal' || card.kind === 'deleteFood' || card.kind === 'editFood') && (
+              <Text style={{ color: C.text, fontSize: 13, lineHeight: 19, fontWeight: '700' }}>
+                {Math.round(card.kind === 'savedMeal' ? card.food.macros.calories : card.kind === 'editFood' ? card.nextFood.macros.calories : card.log.macros.calories)} kcal · Protein {trimNumber(card.kind === 'savedMeal' ? card.food.macros.protein : card.kind === 'editFood' ? card.nextFood.macros.protein : card.log.macros.protein)} g · Carbs {trimNumber(card.kind === 'savedMeal' ? card.food.macros.carbs : card.kind === 'editFood' ? card.nextFood.macros.carbs : card.log.macros.carbs)} g · Fat {trimNumber(card.kind === 'savedMeal' ? card.food.macros.fat : card.kind === 'editFood' ? card.nextFood.macros.fat : card.log.macros.fat)} g
+              </Text>
+            )}
+            {(card.status === 'pending' || card.status === 'error') && (
+              <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                <Pressable accessibilityLabel={card.kind === 'savedMeal' ? `Confirm add saved meal ${card.savedMeal.name}` : card.kind === 'editFood' ? 'Confirm change' : 'Confirm delete'} disabled={busyCard} onPress={() => void confirmCoachAction(messageId, card)}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: card.kind === 'savedMeal' || card.kind === 'editFood' ? C.coral : C.danger, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 10, opacity: busyCard ? 0.55 : 1 }}>
+                  <Check size={15} color={C.onAccent} />
+                  <Text style={{ color: C.onAccent, fontSize: 13, fontWeight: '900' }}>{card.kind === 'savedMeal' ? 'Confirm add' : card.kind === 'editFood' ? 'Confirm change' : 'Confirm delete'}</Text>
+                </Pressable>
+                <Pressable accessibilityLabel="Cancel coach action" disabled={busyCard} onPress={() => cancelCoachAction(messageId, card)}
+                  style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 10, opacity: busyCard ? 0.55 : 1 }}>
+                  <Text style={{ color: C.text, fontSize: 13, fontWeight: '800' }}>Cancel</Text>
+                </Pressable>
+              </View>
+            )}
+            {card.status === 'cancelled' && <Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}>Cancelled. Nothing changed.</Text>}
+            {card.status === 'error' && <Text style={{ color: C.danger, fontSize: 12, fontWeight: '700' }}>Could not finish it. Tap Confirm to try again.</Text>}
+          </>
+        )}
+        {card.kind === 'memory' && (
+          <>
+            <Text style={{ color: C.text, fontSize: 14, fontWeight: '900' }}>Coach memory saved</Text>
+            <Text style={{ color: C.muted, fontSize: 12, lineHeight: 18 }}>{card.memory.text}</Text>
           </>
         )}
         {card.kind === 'weight' && (
@@ -979,6 +1323,9 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
           <LinearGradient colors={['#1D4ED8', '#38BDF8']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
             <AudioLines size={21} color="#FFFFFF" />
           </LinearGradient>
+        </Pressable>
+        <Pressable accessibilityLabel="Open coach memory" onPress={() => { setMemoryOpen(true); void refreshMemories().catch(() => undefined); void hapticStrongSelection(); }} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}>
+          <Brain size={20} color="#EC4899" />
         </Pressable>
         <Pressable accessibilityLabel="Open coach history" onPress={() => setDrawer(true)} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}>
           <Menu size={20} color={C.text} />
@@ -1098,8 +1445,51 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         context={context}
         conversationId={activeId}
         onConversation={applyVoiceResult}
-        onClose={result => { applyVoiceResult(result); setVoiceOpen(false); }}
+        onUserTranscript={handleVoiceTranscript}
+        actionOverlay={voiceActionMessageId ? renderActionCard(voiceActionMessageId) : null}
+        onClose={result => { applyVoiceResult(result); setVoiceOpen(false); setVoiceActionMessageId(null); }}
       />
+
+
+      <Modal visible={memoryOpen} transparent animationType="slide" onRequestClose={() => setMemoryOpen(false)}>
+        <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' }} behavior={chatKeyboardBehavior(Platform.OS)}>
+          <Pressable accessibilityLabel="Close coach memory" onPress={() => setMemoryOpen(false)} style={{ flex: 1 }} />
+          <View style={{ backgroundColor: C.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '92%', paddingHorizontal: 18, paddingTop: 20, gap: 13, paddingBottom: Math.max(24, insets.bottom + 16) }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: '#EC4899', alignItems: 'center', justifyContent: 'center' }}><Brain size={22} color="#FFFFFF" /></View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: C.text, fontSize: 20, fontWeight: '900' }}>Coach memory</Text>
+                <Text style={{ color: C.muted, fontSize: 12, lineHeight: 17 }}>Shared across voice and text chats. You control every memory.</Text>
+              </View>
+              <Pressable accessibilityLabel="Close coach memory" onPress={() => setMemoryOpen(false)} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}><X size={19} color={C.muted} /></Pressable>
+            </View>
+            <TextInput accessibilityLabel="Memory text" value={memoryDraft} onChangeText={value => setMemoryDraft(value.slice(0, 300))} placeholder="Add a preference or routine" placeholderTextColor={C.muted} multiline
+              style={{ color: C.text, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 15, paddingVertical: 13, fontSize: 15, minHeight: 54 }} />
+            <Pressable accessibilityLabel={editingMemory ? 'Save memory' : 'Add memory'} disabled={memoryBusy || !memoryDraft.trim()} onPress={() => void saveMemoryDraft()}
+              style={{ backgroundColor: '#EC4899', borderRadius: 999, paddingVertical: 14, alignItems: 'center', opacity: memoryBusy || !memoryDraft.trim() ? 0.5 : 1 }}>
+              <Text style={{ color: '#FFFFFF', fontWeight: '900' }}>{editingMemory ? 'Save memory' : 'Add memory'}</Text>
+            </Pressable>
+            {editingMemory ? <Pressable accessibilityLabel="Cancel memory edit" onPress={() => { setEditingMemory(null); setMemoryDraft(''); }} style={{ alignItems: 'center', paddingVertical: 6 }}><Text style={{ color: C.muted, fontWeight: '800' }}>Cancel edit</Text></Pressable> : null}
+            <FlatList
+              data={memories}
+              keyExtractor={memory => memory.id}
+              style={{ flexGrow: 0 }}
+              contentContainerStyle={{ gap: 9, paddingBottom: 12 }}
+              ListEmptyComponent={<Text style={s.sub}>No memories yet. Tell your coach what to remember, or add one here.</Text>}
+              renderItem={({ item: memory }) => (
+                <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 18, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <Text style={{ color: C.text, fontSize: 14, lineHeight: 20, flex: 1 }}>{memory.text}</Text>
+                  <Pressable accessibilityLabel={`Edit memory ${memory.text}`} onPress={() => { setEditingMemory(memory); setMemoryDraft(memory.text); }} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner }}><Pencil size={17} color={C.text} /></Pressable>
+                  <Pressable accessibilityLabel={`Delete memory ${memory.text}`} onPress={() => Alert.alert('Delete this memory?', 'Your coach will stop using it in future chats.', [
+                    { text: 'Cancel', style: 'cancel' },
+                    { text: 'Delete', style: 'destructive', onPress: () => void deleteMemory(memory) },
+                  ])} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner }}><Trash2 size={17} color={C.danger} /></Pressable>
+                </View>
+              )}
+            />
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
 
       <Modal visible={drawer} transparent animationType="none" onRequestClose={() => setDrawer(false)}>
         <View style={{ flex: 1, flexDirection: 'row' }}>
@@ -1124,6 +1514,11 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
                 <Plus size={18} color="#FFFFFF" />
                 <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '900' }}>New coach chat</Text>
               </LinearGradient>
+            </Pressable>
+            <Pressable accessibilityLabel="Coach memory" onPress={() => { setDrawer(false); setMemoryOpen(true); void refreshMemories().catch(() => undefined); }} style={{ minHeight: 50, borderRadius: 999, borderWidth: 1.5, borderColor: '#EC4899', backgroundColor: C.card, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+              <Brain size={18} color="#EC4899" />
+              <Text style={{ color: C.text, fontSize: 14, fontWeight: '900' }}>Coach memory</Text>
+              <Text style={{ color: C.muted, fontSize: 12, fontWeight: '800' }}>{memories.length}</Text>
             </Pressable>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 10 }}>
               <Search size={16} color={C.muted} />

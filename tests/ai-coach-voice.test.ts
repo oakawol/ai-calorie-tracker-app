@@ -107,14 +107,17 @@ describe('AI Coach voice conversation', () => {
     expect(server).not.toContain('interruptOpenUntil');
   });
 
-  it('keeps the stable soft orb exact on both themes', () => {
+  it('keeps the Orbit style bot exact on both themes', () => {
     const modal = read('client/AiCoachVoiceModal.tsx');
     expect(modal).toContain("dark ? '#000000' : '#FFFFFF'");
-    expect(modal).toContain('<SoftCloudMorph cloud={cloud} breathe={breathe} volume={volume} state={state} />');
+    expect(modal).toContain('<OrbitCoachBot state={state} volume={volume} reducedMotion={reducedMotion} size={310} />');
+    expect(modal).toContain('AI Coach voice');
+    expect(modal).toContain('Knows your full day');
+    expect(modal).not.toContain('SoftCloudMorph');
     expect(modal).not.toContain('AiBotVoiceAvatar');
     expect(modal).not.toContain('width: 238, height: 238, borderRadius: 119');
     expect(modal).not.toContain("backgroundColor: 'rgba(255,255,255,0.88)'");
-    expect(modal).toContain('AI Coach');
+    expect(modal).toContain('Ask AI Coach');
     expect(modal).toContain("backgroundColor: '#FF4655'");
     expect(modal).toContain('Ask AI Coach');
     expect(modal).toContain('More voice options');

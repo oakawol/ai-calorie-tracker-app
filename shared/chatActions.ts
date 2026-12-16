@@ -1,9 +1,17 @@
+import { foodHistoryKey } from './foodHistory';
 import { foodWaterEstimateMl, scaleMacros } from './nutrition';
-import type { Food, FoodLog, MealType, WaterLog } from './types';
+import type { Food, FoodHistoryEntry, FoodLog, Macros, MealType, WaterLog } from './types';
 
 export type ChatAction =
   | { kind: 'add_water'; amountMl: number }
   | { kind: 'add_food'; query: string; quantity: number; grams?: number; meal: MealType }
+  | { kind: 'add_saved_meal'; query: string; meal?: MealType }
+  | { kind: 'delete_food'; query: string; meal?: MealType; requiresConfirmation: true }
+  | { kind: 'edit_food'; query: string; meal?: MealType; multiplier?: number; quantity?: number }
+  | { kind: 'delete_latest_water'; requiresConfirmation: true }
+  | { kind: 'delete_weight'; requiresConfirmation: true }
+  | { kind: 'remember_memory'; text: string }
+  | { kind: 'forget_memory'; text: string; requiresConfirmation: true }
   | { kind: 'log_weight'; weightKg: number }
   | { kind: 'set_steps_goal'; stepsGoal: number }
   | { kind: 'invalid_action'; message: string };
@@ -23,6 +31,9 @@ const WORD_NUMBERS: Record<string, number> = {
 const NUM = String.raw`(\d+(?:\.\d+)?|aadha|aadhi|half|dedh|dhai|ek|one|do|two|teen|tin|three|char|chaar|four|paanch|panch|five|chhe|chhah|six|saat|seven|aath|eight|nau|nine|dus|das|ten)`;
 const ACTION_VERB = /\b(add|log|record|note|update|set|change|daalo|dalo|jodo|karo|kardo|kar do|karna hai|jod do|daal do|dal do)\b/;
 const ADVICE = /\b(kitna|kitni|kaise|kab|kyun|kyu|should|how much|how many|add karun|add karu|khana chahiye|khaun|piun|piyun|peena chahiye)\b/;
+const QUESTION_OR_ADVICE = /\b(kya|should|karun|karu|chahiye|kaise|kitna|kitni|kyun|kyu|how much|how many|delete karun|hataun|batao)\b/;
+const DELETE_VERB = /\b(delete|remove|hatao|hata do|hatado|mitao|mita do|undo)\b/;
+const NON_FOOD_NOUNS = /\b(account|profile|chat|history|photo|goal|steps|kadam|water|paani|pani|weight|wazan|vajan|memory|memories|routine|saved)\b/;
 
 function normalize(text: string): string {
   const digits = '०१२३४५६७८९';
@@ -43,6 +54,207 @@ function mealForHour(hour: number): MealType {
   if (hour >= 11 && hour < 16) return 'lunch';
   if (hour >= 19 && hour < 23) return 'dinner';
   return 'snack';
+}
+
+function extractMeal(text: string): { meal?: MealType; rest: string } {
+  let rest = ` ${text} `;
+  const mealPatterns: [MealType, RegExp][] = [
+    ['breakfast', /\b(breakfast|nashta|nashte|subah ka khana)\b/],
+    ['lunch', /\b(lunch|dopahar ka khana|dopahar)\b/],
+    ['dinner', /\b(dinner|raat ka khana|raat)\b/],
+    ['snack', /\b(snacks?|shaam ka nashta)\b/],
+  ];
+  for (const [meal, pattern] of mealPatterns) {
+    if (pattern.test(rest)) {
+      rest = rest.replace(pattern, ' ');
+      return { meal, rest: rest.replace(/\s+/g, ' ').trim() };
+    }
+  }
+  return { rest: text };
+}
+
+function cleanQuery(text: string): string {
+  return ` ${text} `
+    .replace(/\b(add karo|log karo|record karo|daal do|dal do|jod do|kar do|delete karo|remove karo|hata do|mita do|edit karo|change karo|update karo|badal do)\b/g, ' ')
+    .replace(/\b(add|log|record|daalo|dalo|jodo|karo|kardo|kar|delete|remove|hatao|hatado|mitao|undo|edit|change|update|badlo|please|bhai|diary|entry)\b/g, ' ')
+    .replace(/\b(maine|mene|main|mera|meri|mere|my|aaj|today|kal|wali|wala|wale|hai|tha|thi)\b/g, ' ')
+    .replace(/\b(mein|me|mai|ka|ki|ke|ko|se|from|for|to|the|a|an|in|on|food|khana)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function cleanMemoryText(value: string): string {
+  return value
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
+    .replace(/[.!]+$/, '')
+    .trim();
+}
+
+/**
+ * Memory commands keep the user's own wording, so these patterns run on the
+ * original text instead of the lowercased normalized text.
+ */
+function parseMemory(original: string, normalized: string): ChatAction | null {
+  if (/\b(yaad rakhun|yaad rakhu|remember karun|remember karu|bhool jaun|bhool jau)\b/.test(normalized)) return null;
+  if (/^(kya|should|do you|tumhe|aapko)\b/.test(normalized)) return null;
+  const text = original.replace(/\s+/g, ' ').trim();
+  if (/^(please )?(remember|yaad rakho)$/.test(normalized)) return { kind: 'invalid_action', message: 'Tell me what to remember. Try: remember that I am vegetarian.' };
+  if (/^(please )?(forget|bhool jao)$/.test(normalized)) return { kind: 'invalid_action', message: 'Tell me which memory to forget. Try: forget that I like paneer.' };
+  const forgetPatterns = [
+    /^(?:please\s+)?(?:forget|bhool\s+jao|bhul\s+jao|भूल\s+जाओ)(?:\s+karo|\s+kar\s+do)?(?:\s+that|\s+ki|\s+ke)?\s*[:,-]?\s*(.+)$/i,
+    /^(?:yaad\s+mat\s+rakho|mat\s+yaad\s+rakho|याद\s+मत\s+रखो)(?:\s+ki)?\s*[:,-]?\s*(.+)$/i,
+    /^(?:delete|remove|hata\s+do)\s+(?:my\s+|meri\s+)?memory\s*(?:that|ki|:)?\s*(.+)$/i,
+    /^(.+?)\s+(?:bhool\s+jao|bhul\s+jao|भूल\s+जाओ|forget\s+kar\s+do|forget\s+karo)[.!]?$/i,
+  ];
+  for (const pattern of forgetPatterns) {
+    const match = text.match(pattern);
+    if (!match) continue;
+    const memory = cleanMemoryText(match[1] ?? '');
+    if (memory.length < 3) {
+      return { kind: 'invalid_action', message: 'Tell me which memory to forget. Try: forget that I like paneer.' };
+    }
+    if (memory.length > 1000) {
+      return { kind: 'invalid_action', message: 'That memory is too long, so I did not change anything. Keep it under 1,000 characters.' };
+    }
+    return { kind: 'forget_memory', text: memory, requiresConfirmation: true };
+  }
+  const rememberPatterns = [
+    /^(?:please\s+)?(?:remember|yaad\s+rakho|yaad\s+rakhna|याद\s+रखो)(?:\s+karo|\s+kar\s+lo)?(?:\s+that|\s+ki|\s+ke)?\s*[:,-]?\s*(.+)$/i,
+    /^(?:save|add)\s+(?:this\s+)?(?:as\s+a\s+)?memory\s*(?:that|ki|:)?\s*(.+)$/i,
+    /^memory\s+(?:me|mein|mai)\s+(?:save|add)\s+(?:karo|kar\s+do)(?:\s+ki)?\s*[:,-]?\s*(.+)$/i,
+    /^(.+?)\s+(?:yaad\s+rakho|yaad\s+rakhna|याद\s+रखो|remember\s+kar\s+lo|remember\s+karo)[.!]?$/i,
+  ];
+  for (const pattern of rememberPatterns) {
+    const match = text.match(pattern);
+    if (!match) continue;
+    const memory = cleanMemoryText(match[1] ?? '');
+    if (memory.length < 3) {
+      return { kind: 'invalid_action', message: 'Tell me what to remember. Try: remember that I am vegetarian.' };
+    }
+    if (memory.length > 1000) {
+      return { kind: 'invalid_action', message: 'That memory is too long, so I did not save anything. Keep it under 1,000 characters.' };
+    }
+    return { kind: 'remember_memory', text: memory };
+  }
+  return null;
+}
+
+function parseDelete(text: string): ChatAction | null {
+  if (!DELETE_VERB.test(text)) return null;
+  if (QUESTION_OR_ADVICE.test(text)) return null;
+  const deletesAll = /\b(all|saara|sara|saari|pura|poora|total|everything|sab)\b/.test(text);
+  if (/\b(water|paani|pani)\b/.test(text) || text.includes('पानी')) {
+    if (deletesAll) {
+      return { kind: 'invalid_action', message: 'I can only delete the latest water entry from chat. I did not delete anything.' };
+    }
+    return { kind: 'delete_latest_water', requiresConfirmation: true };
+  }
+  if (/\b(weight|wazan|vajan)\b/.test(text) || text.includes('वजन')) {
+    if (deletesAll) {
+      return { kind: 'invalid_action', message: 'I can only delete one weight entry from chat. I did not delete anything.' };
+    }
+    return { kind: 'delete_weight', requiresConfirmation: true };
+  }
+  if (NON_FOOD_NOUNS.test(text)) {
+    return { kind: 'invalid_action', message: 'I cannot delete that from chat, so I did not delete anything.' };
+  }
+  const { meal, rest } = extractMeal(text);
+  let query = cleanQuery(rest);
+  query = query
+    .replace(new RegExp(`^${NUM}\\s+`), '')
+    .replace(new RegExp(`\\s${NUM}$`), '')
+    .replace(/\b(last|latest|recent|entry|log|wala|wali)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (deletesAll || !query || query.length < 2) {
+    return { kind: 'invalid_action', message: 'Tell me which food to delete. Try: delete roti. Nothing was deleted.' };
+  }
+  return { kind: 'delete_food', query, ...(meal ? { meal } : {}), requiresConfirmation: true };
+}
+
+const MULTIPLIER_WORDS: Record<string, number> = {
+  double: 2, dugna: 2, dugni: 2, dugne: 2,
+  triple: 3, tiguna: 3, tiguni: 3,
+  half: 0.5, aadha: 0.5, aadhi: 0.5,
+  quarter: 0.25, chauthai: 0.25,
+};
+
+function parseEditFood(text: string): ChatAction | null {
+  const editVerb = /\b(edit|change|update|badlo|badal do|badal)\b/.test(text);
+  const multiplierWord = text.match(/\b(double|dugna|dugni|dugne|triple|tiguna|tiguni|half|aadha|aadhi|quarter|chauthai)\b/);
+  const timesMatch = text.match(new RegExp(`${NUM}\\s*(?:times|guna|x)\\b`))
+    ?? text.match(/\bx\s*(\d+(?:\.\d+)?)\b/);
+  const quantityMatch = text.match(new RegExp(`(?:quantity|qty|servings?|pieces?)\\s*(?:to|ko|=)?\\s*${NUM}\\b`))
+    ?? text.match(new RegExp(`${NUM}\\s*(?:servings?|pieces?|plates?|bowls?|katori|cups?)\\b`))
+    ?? text.match(new RegExp(`\\b(?:to|ko)\\s+${NUM}\\b`))
+    ?? text.match(new RegExp(`\\b${NUM}\\s+(?:kar do|karo|kardo)\\b`))
+    ?? text.match(new RegExp(`\\bmake\\b.*\\b${NUM}$`));
+  const hasAmount = Boolean(multiplierWord || timesMatch || quantityMatch);
+  const makeVerb = /\b(kar do|karo|kardo|make)\b/.test(text);
+  if (!editVerb && !(hasAmount && makeVerb)) return null;
+  if (!editVerb && /\b(add|log|record|daalo|dalo|jodo)\b/.test(text)) return null;
+  if (QUESTION_OR_ADVICE.test(text)) return null;
+  if (NON_FOOD_NOUNS.test(text)) return null;
+
+  const { meal, rest } = extractMeal(text);
+  let query = rest;
+  let multiplier: number | undefined;
+  let quantity: number | undefined;
+  if (multiplierWord) {
+    multiplier = MULTIPLIER_WORDS[multiplierWord[1]!];
+    query = query.replace(multiplierWord[0], ' ');
+  } else if (timesMatch) {
+    const value = numberValue(timesMatch[1]);
+    if (value === null) {
+      return { kind: 'invalid_action', message: 'I could not understand that edit, so I did not change anything. Try: roti double kar do.' };
+    }
+    multiplier = value;
+    query = query.replace(timesMatch[0], ' ');
+  } else if (quantityMatch) {
+    const value = numberValue(quantityMatch[1]);
+    if (value === null) {
+      return { kind: 'invalid_action', message: 'I could not understand that quantity, so I did not change anything. Try: roti ko 2 kar do.' };
+    }
+    quantity = value;
+    query = query.replace(quantityMatch[0], ' ');
+  }
+  query = cleanQuery(query)
+    .replace(/\b(quantity|qty|servings?|pieces?|make|last|latest)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!query || query.length < 2) {
+    return { kind: 'invalid_action', message: 'Tell me which food to edit. Try: roti double kar do.' };
+  }
+  if (multiplier === undefined && quantity === undefined) {
+    return { kind: 'invalid_action', message: `Tell me the new quantity for ${query}. Try: ${query} ko 2 kar do, or ${query} double kar do.` };
+  }
+  const value = multiplier ?? quantity ?? 0;
+  if (!Number.isFinite(value) || value <= 0 || value > 20) {
+    return { kind: 'invalid_action', message: 'Keep the edited quantity between 0 and 20. I did not change anything.' };
+  }
+  return {
+    kind: 'edit_food',
+    query,
+    ...(meal ? { meal } : {}),
+    ...(multiplier !== undefined ? { multiplier } : { quantity }),
+  };
+}
+
+function parseSavedMeal(text: string): ChatAction | null {
+  if (!/\b(saved|routine)\b/.test(text)) return null;
+  if (!/\b(add|log|record|daalo|dalo|jodo|daal do|dal do|jod do|add karo|log karo)\b/.test(text)) return null;
+  if (QUESTION_OR_ADVICE.test(text)) return null;
+  const { meal, rest } = extractMeal(text);
+  const query = cleanQuery(rest)
+    .replace(/\b(saved|routine|meal|meals|wala|wali|wale)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!query || query.length < 2) {
+    return { kind: 'invalid_action', message: 'Tell me which saved meal to add. Try: add my saved dal roti.' };
+  }
+  return { kind: 'add_saved_meal', query, ...(meal ? { meal } : {}) };
 }
 
 function parseSteps(text: string): ChatAction | null {
@@ -75,7 +287,7 @@ function parseWeight(text: string): ChatAction | null {
   if (!ACTION_VERB.test(text) && !shortWeight) return null;
   if (ADVICE.test(text)) return null;
   const withUnit = text.match(new RegExp(`${NUM}\\s*(?:kg|kilo|kilograms?|किलो)\\b`));
-  const afterWord = text.match(new RegExp(`(?:weight|wazan|vajan)\\s*(?:hai\\s*)?${NUM}\\b`));
+  const afterWord = text.match(new RegExp(`(?:weight|wazan|vajan)\\s*(?:ko\\s*)?(?:hai\\s*)?${NUM}\\b`));
   const weight = numberValue(withUnit?.[1] ?? afterWord?.[1]);
   if (weight === null) {
     return { kind: 'invalid_action', message: 'I could not understand that weight, so I did not log anything. Try: log my weight as 68.5 kg.' };
@@ -203,7 +415,11 @@ export function parseChatAction(text: string, options: ChatActionOptions = {}): 
   if (!normalized) return null;
   const glassSizeMl = options.glassSizeMl && options.glassSizeMl > 0 ? Math.round(options.glassSizeMl) : 250;
   const hour = options.hour ?? new Date().getHours();
-  return parseSteps(normalized)
+  return parseMemory(text, normalized)
+    ?? parseDelete(normalized)
+    ?? parseEditFood(normalized)
+    ?? parseSavedMeal(normalized)
+    ?? parseSteps(normalized)
     ?? parseWeight(normalized)
     ?? parseWater(normalized, glassSizeMl)
     ?? parseFood(normalized, hour);
@@ -243,4 +459,129 @@ export function scaleChatFood(food: Food, quantity: number, grams?: number): Foo
     ...(food.micronutrients ? { micronutrients: Object.fromEntries(Object.entries(food.micronutrients).filter(([, value]) => Number.isFinite(value) && value >= 0).map(([key, value]) => [key, Math.round(value * multiplier * 1000) / 1000])) } : {}),
     waterMl: Math.round(food.waterMl !== undefined ? food.waterMl * multiplier : foodWaterEstimateMl(food.name, macros.calories)),
   };
+}
+
+/**
+ * Patch accepted by the store food editor. Identity fields are excluded from
+ * the type and also stripped at runtime, so a scaled Food or FoodLog can be
+ * passed without moving the entry to another day or meal.
+ */
+export type FoodLogPatch = Omit<Partial<FoodLog>, 'id' | 'date' | 'meal' | 'createdAt' | 'macros'> & {
+  macros?: Partial<Macros>;
+};
+
+export function mergeFoodLogUpdate(existing: FoodLog, patch: FoodLogPatch | Food | FoodLog): FoodLog {
+  const rest = { ...(patch as Partial<FoodLog>) };
+  delete rest.id;
+  delete rest.date;
+  delete rest.meal;
+  delete rest.createdAt;
+  const merged: FoodLog = {
+    ...existing,
+    ...rest,
+    macros: { ...existing.macros, ...(patch.macros ?? {}) },
+    id: existing.id,
+    date: existing.date,
+    meal: existing.meal,
+    createdAt: existing.createdAt,
+  };
+  merged.name = merged.name.trim();
+  merged.serving = merged.serving.trim();
+  if (!merged.name || merged.name.length > 300 || !merged.serving || merged.serving.length > 500
+    || !Object.values(merged.macros).every(value => Number.isFinite(value) && value >= 0)
+    || merged.macros.calories > 20000
+    || Math.max(merged.macros.protein, merged.macros.carbs, merged.macros.fat) > 3000) {
+    throw new RangeError('Enter a food name and valid nutrition values.');
+  }
+  return merged;
+}
+
+function historyKeyOf(food: Food): string | null {
+  try { return foodHistoryKey(food); } catch { return null; }
+}
+
+function historyEntryFor(log: FoodLog, lastLoggedAt: string, logCount: number): FoodHistoryEntry {
+  const food: Partial<FoodLog> = { ...log };
+  delete food.date;
+  delete food.meal;
+  delete food.createdAt;
+  return {
+    ...(food as Food),
+    id: foodHistoryKey(log),
+    macros: { ...log.macros },
+    ...(log.micronutrients ? { micronutrients: { ...log.micronutrients } } : {}),
+    lastLoggedAt,
+    logCount,
+  };
+}
+
+/**
+ * Reconcile food history after an in-place edit without recounting the log.
+ * The edited entry keeps its original count and last-logged time when it is
+ * the only log with that identity. When other logs share the old identity,
+ * one count moves to the new identity and the old entry stays for them.
+ */
+export function updateFoodHistoryForEdit(
+  history: readonly FoodHistoryEntry[],
+  before: FoodLog,
+  after: FoodLog,
+  logsAfter: readonly FoodLog[],
+): FoodHistoryEntry[] {
+  const oldKey = historyKeyOf(before);
+  const newKey = historyKeyOf(after);
+  if (!oldKey || !newKey) return [...history];
+  const matches = (entry: FoodHistoryEntry, key: string) => entry.id === key || historyKeyOf(entry) === key;
+  const oldEntry = history.find(entry => matches(entry, oldKey));
+  const newEntry = oldKey === newKey ? oldEntry : history.find(entry => matches(entry, newKey));
+  const otherOldLogs = logsAfter.filter(log => log.id !== after.id && historyKeyOf(log) === oldKey).length;
+
+  let next: FoodHistoryEntry[];
+  if (oldKey === newKey) {
+    const updated = historyEntryFor(after, oldEntry?.lastLoggedAt ?? after.createdAt, oldEntry?.logCount ?? 1);
+    next = oldEntry
+      ? history.map(entry => (matches(entry, oldKey) ? updated : entry))
+      : [...history, updated];
+  } else if (!oldEntry && !newEntry) {
+    next = [...history, historyEntryFor(after, after.createdAt, 1)];
+  } else if (!oldEntry && newEntry) {
+    const updated = historyEntryFor(
+      after,
+      Date.parse(newEntry.lastLoggedAt) >= Date.parse(after.createdAt) ? newEntry.lastLoggedAt : after.createdAt,
+      newEntry.logCount + 1,
+    );
+    next = history.map(entry => (matches(entry, newKey) ? updated : entry));
+  } else if (oldEntry && !newEntry && otherOldLogs === 0) {
+    const updated = historyEntryFor(after, oldEntry.lastLoggedAt, oldEntry.logCount);
+    next = history.map(entry => (matches(entry, oldKey) ? updated : entry));
+  } else if (oldEntry && !newEntry) {
+    const keptOld = { ...oldEntry, logCount: Math.max(otherOldLogs, oldEntry.logCount - 1) };
+    next = [
+      ...history.map(entry => (matches(entry, oldKey) ? keptOld : entry)),
+      historyEntryFor(after, after.createdAt, 1),
+    ];
+  } else if (oldEntry && newEntry && otherOldLogs === 0) {
+    const updated = historyEntryFor(
+      after,
+      Date.parse(newEntry.lastLoggedAt) >= Date.parse(oldEntry.lastLoggedAt) ? newEntry.lastLoggedAt : oldEntry.lastLoggedAt,
+      newEntry.logCount + oldEntry.logCount,
+    );
+    next = history
+      .filter(entry => !matches(entry, oldKey))
+      .map(entry => (matches(entry, newKey) ? updated : entry));
+  } else {
+    const keptOld = { ...oldEntry!, logCount: Math.max(otherOldLogs, oldEntry!.logCount - 1) };
+    const updated = historyEntryFor(
+      after,
+      Date.parse(newEntry!.lastLoggedAt) >= Date.parse(after.createdAt) ? newEntry!.lastLoggedAt : after.createdAt,
+      newEntry!.logCount + 1,
+    );
+    next = history.map(entry => {
+      if (matches(entry, oldKey)) return keptOld;
+      if (matches(entry, newKey)) return updated;
+      return entry;
+    });
+  }
+  return next.sort((a, b) => Date.parse(b.lastLoggedAt) - Date.parse(a.lastLoggedAt)
+    || b.logCount - a.logCount
+    || a.id.localeCompare(b.id));
 }

@@ -1539,6 +1539,211 @@ test('AI chat photo question uses Gemini and transcribe returns transcript', asy
   assert.deepEqual(await transcribed.json(), { transcript: 'do roti aur dal khaya' });
 });
 
+test('coach memory CRUD explicit remember forget preference learning full context and account deletion', async t => {
+  const prompts = [];
+  let weatherCalls = 0;
+  const upstream = http.createServer((req, res) => {
+    if (req.url === '/weather') {
+      weatherCalls += 1;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        current: { time: '2026-12-17T10:00', temperature_2m: 31, relative_humidity_2m: 40, apparent_temperature: 33, is_day: 1, weather_code: 0, wind_speed_10m: 10, visibility: 10000 },
+        hourly: {
+          time: ['2026-12-17T10:00', '2026-12-17T11:00'], temperature_2m: [31, 32],
+          weather_code: [0, 0], precipitation_probability: [10, 10], is_day: [1, 1], visibility: [10000, 10000],
+        },
+        daily: {
+          weather_code: [0], temperature_2m_max: [35], temperature_2m_min: [24],
+          sunrise: ['2026-12-17T07:00'], sunset: ['2026-12-17T17:45'], precipitation_probability_max: [10],
+        },
+      }));
+      return;
+    }
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      const parsed = JSON.parse(body);
+      const textPart = parsed.contents[0].parts.find(part => part.text)?.text || '';
+      prompts.push(textPart);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ reply: 'I like mushrooms. Coach reply with your real context.' }) }] } }] }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
+  const { base, dbPath } = await startServer(t, {
+    GEMINI_API_KEY: 'test-key',
+    GEMINI_API_BASE: upstreamBase,
+    INDORE_WEATHER_URL: `${upstreamBase}/weather`,
+  });
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const h2 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN2}` };
+
+  const health = await (await fetch(`${base}/health`)).json();
+  assert.equal(health.coachMemoryConfigured, true);
+  assert.equal(health.coachContextVersion, 1);
+  assert.equal(health.coachContextMaxChars, 7000);
+  assert.equal(health.coachMemoryMax, 100);
+  assert.equal(health.chatModel, 'gemini-3.5-flash-lite');
+  assert.equal(health.chatFallbackModel, '@cf/google/gemma-4-26b-a4b-it');
+  assert.equal(health.coachVoiceModel, 'gemini-4-live');
+  assert.equal(health.coachVoiceFallbackModel, 'gemini-3.8-live');
+  assert.equal(health.coachVoiceDailyLimit, false);
+  assert.equal(health.coachVoiceHourlyLimit, false);
+
+  assert.equal((await fetch(`${base}/chat/memory`)).status, 401);
+  assert.equal((await fetch(`${base}/chat/memory`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"content":"I like dal"}' })).status, 401);
+  assert.equal((await fetch(`${base}/chat/memory/some-id`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{"content":"I like dal"}' })).status, 401);
+  assert.equal((await fetch(`${base}/chat/memory/some-id`, { method: 'DELETE' })).status, 401);
+
+  const created = await fetch(`${base}/chat/memory`, { method: 'POST', headers: h1, body: JSON.stringify({ content: 'I prefer home food' }) });
+  assert.equal(created.status, 201);
+  const createdBody = await created.json();
+  assert.equal(createdBody.memory.content, 'I prefer home food');
+  assert.equal(createdBody.count, 1);
+  const duplicate = await fetch(`${base}/chat/memory`, { method: 'POST', headers: h1, body: JSON.stringify({ content: '  i prefer home food. ' }) });
+  assert.equal(duplicate.status, 200);
+  assert.equal((await duplicate.json()).duplicate, true);
+
+  for (const secret of [
+    'My password is hunter2',
+    'My OTP is 123456',
+    'My API key is sk-1234567890abcdefghij',
+    'My card number is 4111 1111 1111 1111',
+    'My UPI pin is 4321',
+  ]) {
+    const blocked = await fetch(`${base}/chat/memory`, { method: 'POST', headers: h1, body: JSON.stringify({ content: secret }) });
+    assert.equal(blocked.status, 400, secret);
+    assert.equal((await blocked.json()).code, 'coach_memory_blocked_secret');
+  }
+  for (const bad of ['', 'x'.repeat(1001), 42, null]) {
+    const invalid = await fetch(`${base}/chat/memory`, { method: 'POST', headers: h1, body: JSON.stringify({ content: bad }) });
+    assert.equal(invalid.status, 400);
+  }
+  let listed = await (await fetch(`${base}/chat/memory`, { headers: h1 })).json();
+  assert.equal(listed.count, 1);
+  assert.ok(!JSON.stringify(listed).includes('hunter2'));
+  assert.deepEqual((await (await fetch(`${base}/chat/memory`, { headers: h2 })).json()).memories, []);
+  assert.equal((await fetch(`${base}/chat/memory/${createdBody.memory.id}`, { method: 'PUT', headers: h2, body: JSON.stringify({ content: 'Chori' }) })).status, 404);
+  assert.equal((await fetch(`${base}/chat/memory/${createdBody.memory.id}`, { method: 'DELETE', headers: h2 })).status, 404);
+
+  const updated = await fetch(`${base}/chat/memory/${createdBody.memory.id}`, {
+    method: 'PUT', headers: h1, body: JSON.stringify({ content: 'I prefer less spicy home food' }),
+  });
+  assert.equal(updated.status, 200);
+  assert.equal((await updated.json()).memory.content, 'I prefer less spicy home food');
+  const second = await (await fetch(`${base}/chat/memory`, { method: 'POST', headers: h1, body: JSON.stringify({ content: 'I walk after dinner' }) })).json();
+  const conflict = await fetch(`${base}/chat/memory/${second.memory.id}`, {
+    method: 'PUT', headers: h1, body: JSON.stringify({ content: 'I prefer less spicy home food' }),
+  });
+  assert.equal(conflict.status, 409);
+  assert.equal((await fetch(`${base}/chat/memory/${second.memory.id}`, { method: 'DELETE', headers: h1 })).status, 200);
+
+  const sendChat = async payload => {
+    const res = await fetch(`${base}/chat`, { method: 'POST', headers: h1, body: JSON.stringify({ context: 'Today protein 28 g of 110 g.', sessionId: 'memory-test', ...payload }) });
+    return { status: res.status, body: await res.json() };
+  };
+  const promptsBeforeMemory = prompts.length;
+  const remembered = await sendChat({ message: 'Remember that I am vegetarian', clientMessageId: 'memory-remember-1' });
+  assert.equal(remembered.status, 200);
+  assert.equal(remembered.body.provider, 'memory');
+  assert.equal(remembered.body.memoryAction.status, 'saved');
+  assert.match(remembered.body.reply, /Saved to your coach memory: I am vegetarian/);
+  assert.equal(remembered.body.conversation.title, 'I am vegetarian');
+  assert.equal(prompts.length, promptsBeforeMemory, 'pure memory command needs no AI call');
+  const sensitiveExplicit = await sendChat({ message: 'Remember that I have diabetes', clientMessageId: 'memory-remember-2', conversationId: remembered.body.conversationId });
+  assert.equal(sensitiveExplicit.body.memoryAction.status, 'saved', 'sensitive health is allowed only when explicit');
+
+  const fullContext = `Today protein 28 g of 110 g. ${'x'.repeat(7000)} ENDMARKER`.slice(0, 6990) + ' ENDMARKER';
+  assert.equal(fullContext.length, 7000);
+  const learned = await sendChat({
+    message: 'I like paneer. What dinner should I eat?',
+    context: fullContext,
+    clientMessageId: 'memory-learn-1',
+    conversationId: remembered.body.conversationId,
+  });
+  assert.equal(learned.status, 200);
+  assert.ok(learned.body.learnedMemories.some(memory => memory.content === 'I like paneer'));
+  const fullPrompt = prompts.at(-1);
+  assert.match(fullPrompt, /ENDMARKER/, 'full 7000 char app context reaches the model');
+  assert.match(fullPrompt, /Coach memories saved for this account/);
+  assert.match(fullPrompt, /I prefer less spicy home food/);
+  assert.match(fullPrompt, /I am vegetarian/);
+  assert.match(fullPrompt, /I have diabetes/);
+  assert.match(fullPrompt, /I like paneer/);
+  assert.match(fullPrompt, /Indore weather now: Clear, 31°C/);
+  assert.match(fullPrompt, /never fake a confirmation/);
+  assert.match(fullPrompt, /app itself handles supported actions locally and confirms them itself/);
+  assert.ok(weatherCalls >= 1);
+
+  const sensitiveAuto = await sendChat({
+    message: 'I am allergic to peanuts. What snack is safe?',
+    clientMessageId: 'memory-sensitive-1',
+    conversationId: remembered.body.conversationId,
+  });
+  assert.equal(sensitiveAuto.status, 200);
+  listed = await (await fetch(`${base}/chat/memory`, { headers: h1 })).json();
+  assert.ok(!listed.memories.some(memory => /allergic|peanuts/i.test(memory.content)), 'sensitive health is not learned automatically');
+  assert.ok(!listed.memories.some(memory => /mushrooms/i.test(memory.content)), 'assistant text is never learned');
+
+  const forgotten = await sendChat({ message: 'Forget that I like paneer', clientMessageId: 'memory-forget-1', conversationId: remembered.body.conversationId });
+  assert.equal(forgotten.body.memoryAction.status, 'removed');
+  assert.match(forgotten.body.reply, /Removed from your coach memory: I like paneer/);
+  const forgottenAgain = await sendChat({ message: 'Forget that I like paneer', clientMessageId: 'memory-forget-2', conversationId: remembered.body.conversationId });
+  assert.equal(forgottenAgain.body.memoryAction.status, 'not_found');
+  assert.match(forgottenAgain.body.reply, /Nothing was deleted/);
+  const blockedForget = await sendChat({ message: 'Forget my password is hunter2', clientMessageId: 'memory-forget-3', conversationId: remembered.body.conversationId });
+  assert.equal(blockedForget.body.memoryAction.status, 'blocked');
+  const storedChat = await (await fetch(`${base}/chat/conversations/${remembered.body.conversationId}`, { headers: h1 })).json();
+  assert.ok(!JSON.stringify(storedChat).includes('hunter2'), 'blocked secret is not stored in chat history or title');
+
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(300, 3)]);
+  const photo = await sendChat({
+    message: 'Is this thali good for me?',
+    clientMessageId: 'memory-photo-1',
+    conversationId: remembered.body.conversationId,
+    image: { mimeType: 'image/png', dataBase64: png.toString('base64') },
+  });
+  assert.equal(photo.status, 200);
+  assert.equal(photo.body.modeUsed, 'photo');
+  assert.match(prompts.at(-1), /I am vegetarian/);
+  assert.match(prompts.at(-1), /Indore weather now: Clear, 31°C/);
+
+  const renamedChat = await (await fetch(`${base}/chat/conversations`, { method: 'POST', headers: h1, body: '{}' })).json();
+  await fetch(`${base}/chat/conversations/${renamedChat.conversation.id}`, {
+    method: 'PUT', headers: h1, body: JSON.stringify({ title: 'My renamed chat' }),
+  });
+  const renamedSend = await sendChat({
+    message: 'Protein kitna bacha hai?',
+    clientMessageId: 'memory-renamed-1',
+    conversationId: renamedChat.conversation.id,
+  });
+  assert.equal(renamedSend.body.conversation.title, 'My renamed chat', 'renamed title is preserved');
+
+  listed = await (await fetch(`${base}/chat/memory`, { headers: h1 })).json();
+  const seedDb = new DatabaseSync(dbPath);
+  const insert = seedDb.prepare('INSERT INTO coach_memories (id, user_id, content, normalized, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  for (let index = listed.count; index < 100; index += 1) {
+    insert.run(`seed-memory-${index}`, 'user-1', `Seed memory ${index}`, `seed memory ${index}`, 'manual', Date.now(), Date.now());
+  }
+  seedDb.close();
+  const overLimit = await fetch(`${base}/chat/memory`, { method: 'POST', headers: h1, body: JSON.stringify({ content: 'One memory too many' }) });
+  assert.equal(overLimit.status, 409);
+  assert.equal((await overLimit.json()).code, 'coach_memory_limit');
+  const duplicateAtLimit = await fetch(`${base}/chat/memory`, { method: 'POST', headers: h1, body: JSON.stringify({ content: 'I am vegetarian' }) });
+  assert.equal(duplicateAtLimit.status, 200, 'dedupe still works at the limit');
+
+  await fetch(`${base}/chat/memory`, { method: 'POST', headers: h2, body: JSON.stringify({ content: 'Second account memory' }) });
+  assert.equal((await fetch(`${base}/account`, { method: 'DELETE', headers: h1 })).status, 200);
+  assert.equal((await fetch(`${base}/chat/memory`, { headers: h1 })).status, 401);
+  const checkDb = new DatabaseSync(dbPath, { readOnly: true });
+  assert.equal(checkDb.prepare("SELECT COUNT(*) AS count FROM coach_memories WHERE user_id = 'user-1'").get().count, 0, 'account deletion deletes coach memories');
+  checkDb.close();
+  const secondAccount = await (await fetch(`${base}/chat/memory`, { headers: h2 })).json();
+  assert.deepEqual(secondAccount.memories.map(memory => memory.content), ['Second account memory']);
+});
+
 test('room image upload keeps original bytes with a separate thumbnail', async t => {
   const { base } = await startServer(t);
   const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
