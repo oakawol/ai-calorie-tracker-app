@@ -88,9 +88,10 @@ export function validateEstimate(value: unknown): ScannerEstimate {
 }
 
 // Gemini 2.5 Flash is deprecated and routes to 3.5 Flash-Lite. Use its explicit ID.
-const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
+const GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'] as const;
+const geminiEndpoint = (model: string) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
-const REQUEST_TIMEOUT_MS = 45000;
+const REQUEST_TIMEOUT_MS = 90000;
 const RESPONSE_SCHEMA = {
   type: 'object',
   properties: {
@@ -122,7 +123,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-async function scanWithOwnKey(imageBase64: string, mimeType: string, apiKey: string, signal: AbortSignal, prompt: string): Promise<ScannerEstimate> {
+async function scanWithOwnKeyModel(imageBase64: string, mimeType: string, apiKey: string, signal: AbortSignal, prompt: string, model: string): Promise<ScannerEstimate> {
   const body = JSON.stringify({
     contents: [{ role: 'user', parts: [{ text: prompt }, { inlineData: { mimeType, data: imageBase64 } }] }],
     generationConfig: { maxOutputTokens: 2048, responseMimeType: 'application/json', responseJsonSchema: RESPONSE_SCHEMA },
@@ -130,7 +131,7 @@ async function scanWithOwnKey(imageBase64: string, mimeType: string, apiKey: str
   if (body.length > MAX_BODY_BYTES) throw new Error('The photo is too large. Take a smaller meal photo.');
   let response: Response;
   try {
-    response = await fetch(GEMINI_ENDPOINT, {
+    response = await fetch(geminiEndpoint(model), {
       method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey }, body,
     });
   } catch {
@@ -162,6 +163,15 @@ async function scanWithOwnKey(imageBase64: string, mimeType: string, apiKey: str
     throw new Error('No meal estimate was returned. Try a clearer photo of your food.');
   }
   return validateEstimate(estimate);
+}
+
+async function scanWithOwnKey(imageBase64: string, mimeType: string, apiKey: string, signal: AbortSignal, prompt: string): Promise<ScannerEstimate> {
+  let lastError: unknown;
+  for (const model of GEMINI_MODELS) {
+    try { return await scanWithOwnKeyModel(imageBase64, mimeType, apiKey, signal, prompt, model); }
+    catch (error) { lastError = error; if (signal.aborted) throw error; }
+  }
+  throw lastError instanceof Error ? new Error('Meal scanning could not finish. Please tap Analyze meal again.') : lastError;
 }
 
 async function scanWithOpenAiCompatible(imageBase64: string, mimeType: string, config: { key: string; baseUrl: string; model: string }, signal: AbortSignal, prompt: string): Promise<ScannerEstimate> {

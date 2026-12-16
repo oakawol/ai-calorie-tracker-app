@@ -37,9 +37,14 @@ const PHOTO_USER_MAX_COUNT = Number(process.env.PHOTO_USER_MAX_COUNT || 2000);
 // Server scanner: the Gemini key lives only in this process environment on
 // Oracle. It is never sent to the app and must never be committed.
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
-const GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.1-flash-lite';
+const SCANNER_CLOUDFLARE_MODEL = process.env.SCANNER_CLOUDFLARE_MODEL || '@cf/google/gemma-4-26b-a4b-it';
+const SCANNER_ATTEMPT_TIMEOUT_MS = Number(process.env.SCANNER_ATTEMPT_TIMEOUT_MS || 20000);
+const SCANNER_CLOUDFLARE_TIMEOUT_MS = Number(process.env.SCANNER_CLOUDFLARE_TIMEOUT_MS || 25000);
 const GEMINI_API_BASE = (process.env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
-// Food photo, label photo and voice use Gemini only.
+// Food photo and label photo try Gemini first, then a Gemini alternate
+// model, then Cloudflare Workers AI vision. The user never chooses.
 const SCANNER_BODY_MAX_BYTES = 8 * 1024 * 1024;
 const SCANNER_MEDIA_MAX_BYTES = 6 * 1024 * 1024;
 const SCANNER_USER_HOURLY_LIMIT = Number(process.env.SCANNER_USER_HOURLY_LIMIT || 40);
@@ -402,12 +407,12 @@ function decodeScannerMedia(base64, label) {
   }
   return base64;
 }
-async function geminiJson(parts, schema) {
+async function geminiJson(parts, schema, model = GEMINI_MODEL) {
   let response;
   try {
-    response = await fetch(`${GEMINI_API_BASE}/v1beta/models/${GEMINI_MODEL}:generateContent`, {
+    response = await fetch(`${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`, {
       method: 'POST',
-      signal: AbortSignal.timeout(45000),
+      signal: AbortSignal.timeout(SCANNER_ATTEMPT_TIMEOUT_MS),
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
       body: JSON.stringify({
         contents: [{ role: 'user', parts }],
@@ -446,17 +451,101 @@ async function geminiJson(parts, schema) {
 }
 async function geminiEstimate(parts, allowNull = false) {
   const schema = allowNull ? { ...SCANNER_SCHEMA, type: ['object', 'null'], additionalProperties: false } : SCANNER_SCHEMA;
-  return validateScannerEstimate(await geminiJson(parts, schema), allowNull);
+  const models = [...new Set([GEMINI_MODEL, GEMINI_FALLBACK_MODEL].filter(Boolean))];
+  let lastError;
+  for (const model of models) {
+    try {
+      const estimate = validateScannerEstimate(await geminiJson(parts, schema, model), allowNull);
+      console.log(`meal scan provider=gemini model=${model}`);
+      return estimate;
+    } catch (error) {
+      lastError = error;
+      console.log(`meal scan fallback from=gemini model=${model} code=${error?.code || 'unknown'}`);
+    }
+  }
+  throw lastError;
 }
-
+async function geminiTranscript(parts) {
+  const models = [...new Set([GEMINI_MODEL, GEMINI_FALLBACK_MODEL].filter(Boolean))];
+  let lastError;
+  for (const model of models) {
+    try {
+      const transcript = cleanTranscript(await geminiJson(parts, TRANSCRIPT_SCHEMA, model));
+      console.log(`voice transcript provider=gemini model=${model}`);
+      return transcript;
+    } catch (error) {
+      lastError = error;
+      console.log(`voice transcript fallback from=gemini model=${model} code=${error?.code || 'unknown'}`);
+    }
+  }
+  throw lastError;
+}
+async function cloudflareVisionEstimate(prompt, mimeType, imageBase64) {
+  if (!CLOUDFLARE_API_TOKEN || !CLOUDFLARE_ACCOUNT_ID) {
+    throw new ScannerError(503, 'Meal scanning is not available right now. Please try again.', 'scanner_not_configured');
+  }
+  let response;
+  try {
+    response = await fetch(`${CHAT_API_BASE}/accounts/${encodeURIComponent(CLOUDFLARE_ACCOUNT_ID)}/ai/run/${SCANNER_CLOUDFLARE_MODEL}`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(SCANNER_CLOUDFLARE_TIMEOUT_MS),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${CLOUDFLARE_API_TOKEN}` },
+      body: JSON.stringify({
+        messages: [{ role: 'user', content: [
+          { type: 'text', text: `${prompt}\nReturn only the JSON object. No markdown. No explanation.` },
+          { type: 'image_url', image_url: { url: `data:${mimeType};base64,${imageBase64}` } },
+        ] }],
+        max_tokens: 700,
+        temperature: 0.1,
+        chat_template_kwargs: { enable_thinking: false },
+      }),
+    });
+  } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      throw new ScannerError(504, 'Meal scanning timed out. Please try again.', 'scanner_timeout');
+    }
+    throw new ScannerError(502, 'The meal scanner could not be reached. Please try again shortly.', 'scanner_unreachable');
+  }
+  if (!response.ok) {
+    if (response.status === 429) throw new ScannerError(429, 'Meal scanning is busy right now. Please try again shortly.', 'scanner_quota');
+    throw new ScannerError(502, 'Meal scanning is temporarily unavailable. Please try again.', 'scanner_upstream');
+  }
+  let payload;
+  try {
+    const text = await response.text();
+    if (text.length > 262144) throw new Error('too large');
+    payload = JSON.parse(text);
+  } catch {
+    throw new ScannerError(502, 'The scanner returned an unreadable estimate. Please try again.', 'scanner_bad_response');
+  }
+  const answer = extractChatReply(payload).replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  let estimate;
+  try { estimate = JSON.parse(answer); } catch {
+    const match = answer.match(/\{[\s\S]*\}/);
+    try { estimate = match ? JSON.parse(match[0]) : null; } catch { estimate = null; }
+  }
+  if (!estimate) throw new ScannerError(502, 'No meal estimate was returned. Try a clearer photo.', 'scanner_no_estimate');
+  const validated = validateScannerEstimate(estimate);
+  console.log(`meal scan provider=cloudflare model=${SCANNER_CLOUDFLARE_MODEL}`);
+  return validated;
+}
 async function photoEstimate(prompt, mimeType, imageBase64) {
-  console.log('photo scan provider=gemini');
-  return geminiEstimate([{ text: prompt }, { inlineData: { mimeType, data: imageBase64 } }]);
+  const parts = [{ text: prompt }, { inlineData: { mimeType, data: imageBase64 } }];
+  let geminiError;
+  if (GEMINI_API_KEY) {
+    try { return await geminiEstimate(parts); } catch (error) { geminiError = error; }
+  }
+  try {
+    return await cloudflareVisionEstimate(prompt, mimeType, imageBase64);
+  } catch (error) {
+    console.log(`meal scan failed code=${error?.code || geminiError?.code || 'unknown'}`);
+    throw new ScannerError(502, 'Meal scanning could not finish. Please tap Analyze meal again. If it still fails, try a clearer photo.', 'scanner_retry');
+  }
 }
 function scannerGate(req, res, user, ip) {
   if (!user) { json(res, 401, { error: 'Sign in with your Oakawol email account to use the server scanner, or add your own Gemini key in Settings.', code: 'scanner_sign_in_required' }); return false; }
-  if (!GEMINI_API_KEY) {
-    json(res, 503, { error: 'Server scanner is not configured yet. GEMINI_API_KEY is missing on the Oracle server. Use your own Gemini key in Settings for now.', code: 'scanner_not_configured' });
+  if ((!GEMINI_API_KEY && !(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)) || (req.url?.startsWith('/scanner/voice') && !GEMINI_API_KEY)) {
+    json(res, 503, { error: 'Server scanner is not configured yet. Use your own Gemini key in Settings for now.', code: 'scanner_not_configured' });
     return false;
   }
   if (!rateLimit(`scanner-ip:${ip}`, SCANNER_IP_HOURLY_LIMIT, 3600000) ||
@@ -2500,7 +2589,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/secure/cohere-key') return handleCohereInstall(req, res, url);
     if (url.pathname === '/secure/fcm-key') return handleFcmInstall(req, res, url);
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY), scannerModel: GEMINI_MODEL, scannerProvider: 'google-gemini', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), roomsConfigured: true, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR) });
+      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: GEMINI_MODEL, scannerFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: SCANNER_CLOUDFLARE_MODEL, scannerVisionFallbackConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), scannerProvider: 'google-gemini', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), roomsConfigured: true, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR) });
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/updates/assets/')) return serveUpdateAsset(req, res, url);
@@ -3843,10 +3932,10 @@ const server = http.createServer(async (req, res) => {
           const mimeType = normalizeAudioMime(body.mimeType);
           if (!mimeType) return json(res, 400, { error: 'Use a supported audio recording, such as M4A, WAV, MP3, or WebM.' });
           const audioBase64 = decodeScannerMedia(body.audioBase64, 'recording');
-          transcript = cleanTranscript(await geminiJson([
+          transcript = await geminiTranscript([
             { text: VOICE_TRANSCRIPT_PROMPT },
             { inlineData: { mimeType, data: audioBase64 } },
-          ], TRANSCRIPT_SCHEMA));
+          ]);
         }
         let lastError;
         for (let attempt = 0; attempt < 2; attempt += 1) {

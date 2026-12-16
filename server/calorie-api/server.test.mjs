@@ -98,6 +98,8 @@ test('health reports scanner not configured and published update', async t => {
   assert.equal(health.scannerConfigured, false);
   assert.equal(health.scannerModel, 'gemini-3.5-flash-lite');
   assert.equal(health.scannerProvider, 'google-gemini');
+  assert.equal(health.scannerFallbackModel, 'gemini-3.1-flash-lite');
+  assert.equal(health.scannerVisionFallbackConfigured, false);
   assert.equal(health.foodSpriteConfigured, false);
   assert.equal(health.foodSpriteModel, 'gemini-2.5-flash-image');
   assert.equal(health.updatesPublished.ios.id, UPDATE_ID);
@@ -118,7 +120,7 @@ test('scanner requires login, then reports missing GEMINI_API_KEY clearly', asyn
   assert.equal(signedIn.status, 503);
   const body = await signedIn.json();
   assert.equal(body.code, 'scanner_not_configured');
-  assert.match(body.error, /GEMINI_API_KEY is missing/);
+  assert.match(body.error, /not configured/);
 });
 
 test('food sprite requires login, then reports missing GEMINI_API_KEY clearly', async t => {
@@ -477,6 +479,46 @@ test('food photo and label go straight to Gemini', async t => {
   const second = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/png', imageBase64, kind: 'label' }) })).json();
   assert.equal(second.food_name, 'Gemini Apple');
   assert.equal(geminiCalls, 2);
+});
+
+test('meal photo falls back through Gemini alternate to Cloudflare vision', async t => {
+  const calls = [];
+  const upstream = http.createServer((req, res) => {
+    let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
+      calls.push(req.url);
+      if (String(req.url).includes('gemini-3.5-flash-lite')) {
+        res.writeHead(429, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: { message: 'quota' } }));
+      }
+      if (String(req.url).includes('gemini-3.1-flash-lite')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ food_name: 'null', serving_description: 'null', estimated_calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0, confidence: 'low' }) }] } }] }));
+      }
+      const parsed = JSON.parse(body);
+      assert.equal(parsed.messages[0].content[1].type, 'image_url');
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ success: true, result: { choices: [{ message: { content: '```json\n' + JSON.stringify({ food_name: 'Banana', serving_description: '1 medium', estimated_calories: 105, protein_g: 1.3, carbs_g: 27, fat_g: 0.4, confidence: 'high' }) + '\n```' } }] } }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
+  const { base } = await startServer(t, {
+    GEMINI_API_KEY: 'test-gemini-key',
+    GEMINI_API_BASE: upstreamBase,
+    CLOUDFLARE_API_TOKEN: 'test-cloudflare-token',
+    CLOUDFLARE_ACCOUNT_ID: 'test-account',
+    CLOUDFLARE_AI_BASE_URL: upstreamBase,
+  });
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const imageBase64 = Buffer.alloc(300, 7).toString('base64');
+  const result = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/png', imageBase64 }) })).json();
+  assert.equal(result.food_name, 'Banana');
+  assert.equal(result.estimated_calories, 105);
+  assert.equal(calls.length, 3);
+  assert.match(calls[0], /gemini-3.5-flash-lite/);
+  assert.match(calls[1], /gemini-3.1-flash-lite/);
+  assert.match(calls[2], /gemma-4-26b-a4b-it/);
 });
 
 
