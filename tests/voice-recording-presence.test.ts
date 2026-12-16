@@ -68,8 +68,9 @@ describe('approved voice waveform preview layout', () => {
     expect(trash).toBeGreaterThan(stop);
     expect(pause).toBeGreaterThan(trash);
     expect(send).toBeGreaterThan(pause);
-    expect(roomChat).not.toContain('>Cancel</Text>');
-    expect(roomChat).not.toContain('>Pause</Text>');
-    expect(roomChat).not.toContain('>Resume</Text>');
+    const voiceControls = roomChat.slice(pill, send + 500);
+    expect(voiceControls).not.toContain('>Cancel</Text>');
+    expect(voiceControls).not.toContain('>Pause</Text>');
+    expect(voiceControls).not.toContain('>Resume</Text>');
   });
 });

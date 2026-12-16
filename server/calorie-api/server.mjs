@@ -189,7 +189,7 @@ CREATE TABLE IF NOT EXISTS room_video_uploads (
   caption TEXT NOT NULL DEFAULT '', reply_to TEXT, mime_type TEXT NOT NULL,
   file_name TEXT, duration_ms INTEGER NOT NULL DEFAULT 0,
   total_bytes INTEGER NOT NULL, part_bytes INTEGER NOT NULL, part_count INTEGER NOT NULL,
-  received_json TEXT NOT NULL DEFAULT '[]', state TEXT NOT NULL DEFAULT 'uploading',
+  received_json TEXT NOT NULL DEFAULT '[]', part_hashes_json TEXT NOT NULL DEFAULT '{}', state TEXT NOT NULL DEFAULT 'uploading',
   message_id TEXT, filter_id TEXT, filter_intensity REAL, lens_stash_id TEXT,
   quality TEXT NOT NULL DEFAULT 'best', created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
@@ -198,6 +198,8 @@ CREATE TABLE IF NOT EXISTS room_video_uploads (
 CREATE INDEX IF NOT EXISTS room_video_uploads_expiry ON room_video_uploads(state, expires_at);
 CREATE INDEX IF NOT EXISTS room_video_uploads_user_state ON room_video_uploads(user_id, state, created_at);
 `);
+const videoUploadColumns = db.prepare('PRAGMA table_info(room_video_uploads)').all().map(row => row.name);
+if (videoUploadColumns.length && !videoUploadColumns.includes('part_hashes_json')) db.exec("ALTER TABLE room_video_uploads ADD COLUMN part_hashes_json TEXT NOT NULL DEFAULT '{}'");
 const musicStateColumns = db.prepare('PRAGMA table_info(room_music_state)').all().map(row => row.name);
 if (musicStateColumns.length && !musicStateColumns.includes('duration_ms')) db.exec('ALTER TABLE room_music_state ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0');
 const chatColumns = db.prepare('PRAGMA table_info(chat_history)').all().map(row => row.name);
@@ -4600,6 +4602,18 @@ function videoUploadReceived(row) {
     ? [...new Set(received.map(Number).filter(value => Number.isInteger(value) && value >= 1 && value <= row.part_count))].sort((a, b) => a - b)
     : [];
 }
+function videoUploadPartHashes(row) {
+  const hashes = parseJsonColumn(row?.part_hashes_json);
+  if (!hashes || typeof hashes !== 'object' || Array.isArray(hashes)) return {};
+  return Object.fromEntries(Object.entries(hashes)
+    .filter(([part, hash]) => Number.isInteger(Number(part)) && Number(part) >= 1 && Number(part) <= row.part_count && /^[a-f0-9]{64}$/.test(String(hash)))
+    .map(([part, hash]) => [String(Number(part)), String(hash)]));
+}
+async function sha256File(filePath) {
+  const hash = crypto.createHash('sha256');
+  for await (const chunk of fs.createReadStream(filePath)) hash.update(chunk);
+  return hash.digest('hex');
+}
 function videoUploadStatus(row) {
   const receivedParts = videoUploadReceived(row);
   return {
@@ -4611,6 +4625,7 @@ function videoUploadStatus(row) {
     partBytes: row.part_bytes,
     partCount: row.part_count,
     receivedParts,
+    partHashes: videoUploadPartHashes(row),
     receivedBytes: receivedParts.reduce((sum, part) => sum + Math.min(row.part_bytes, row.total_bytes - (part - 1) * row.part_bytes), 0),
     messageId: row.message_id || undefined,
     expiresAt: row.expires_at,
@@ -4639,7 +4654,15 @@ function cleanupExpiredVideoUploads() {
     db.prepare("UPDATE room_video_uploads SET state = 'expired', updated_at = ? WHERE id = ?").run(now(), row.id);
   }
 }
+const videoUploadCompleteLocks = new Map();
 async function completeVideoUpload(row) {
+  const existing = videoUploadCompleteLocks.get(row.id);
+  if (existing) return existing;
+  const promise = completeVideoUploadInternal(row).finally(() => videoUploadCompleteLocks.delete(row.id));
+  videoUploadCompleteLocks.set(row.id, promise);
+  return promise;
+}
+async function completeVideoUploadInternal(row) {
   const existingMessage = row.message_id
     ? db.prepare('SELECT * FROM room_messages WHERE id = ?').get(row.message_id)
     : db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?')
@@ -4685,12 +4708,27 @@ async function completeVideoUpload(row) {
       const stat = fs.statSync(partPath);
       if (!stat.isFile() || stat.size !== expected) throw new Error('Video upload part is missing.');
       assembledBytes += stat.size;
+      const partHash = crypto.createHash('sha256');
       await new Promise((resolve, reject) => {
         const input = fs.createReadStream(partPath);
+        input.on('data', chunk => partHash.update(chunk));
         input.on('error', reject);
         input.on('end', resolve);
         input.pipe(out, { end: false });
       });
+      const expectedHash = videoUploadPartHashes(row)[String(part)];
+      if (expectedHash && partHash.digest('hex') !== expectedHash) {
+        try { fs.unlinkSync(partPath); } catch {}
+        const hashes = videoUploadPartHashes(row);
+        delete hashes[String(part)];
+        const receivedParts = videoUploadReceived(row).filter(value => value !== part);
+        db.prepare("UPDATE room_video_uploads SET received_json = ?, part_hashes_json = ?, state = 'uploading', updated_at = ? WHERE id = ?")
+          .run(JSON.stringify(receivedParts), JSON.stringify(hashes), now(), row.id);
+        const error = new Error('One video part failed its safety check. It will upload again automatically.');
+        error.code = 'upload_incomplete';
+        error.receivedParts = receivedParts;
+        throw error;
+      }
     }
     await new Promise((resolve, reject) => {
       out.on('error', reject);
@@ -4799,21 +4837,38 @@ const server = http.createServer(async (req, res) => {
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
       const finalPartPath = videoUploadPartPath(upload.id, partNumber);
       if (fs.existsSync(finalPartPath) && fs.statSync(finalPartPath).size === expectedBytes) {
-        req.resume();
+        const incomingHash = crypto.createHash('sha256');
+        req.on('data', chunk => incomingHash.update(chunk));
         await new Promise(resolve => req.on('end', resolve));
-        const received = [...new Set([...videoUploadReceived(upload), partNumber])].sort((a, b) => a - b);
-        db.prepare("UPDATE room_video_uploads SET received_json = ?, state = 'uploading', updated_at = ? WHERE id = ?")
-          .run(JSON.stringify(received), now(), upload.id);
-        res.setHeader('ETag', `"${upload.id}-${partNumber}-${expectedBytes}"`);
-        return json(res, 200, { ok: true, partNumber, receivedParts: received, deduped: true });
+        const partHash = incomingHash.digest('hex');
+        const storedHash = await sha256File(finalPartPath);
+        if (partHash !== storedHash) {
+          try { fs.unlinkSync(finalPartPath); } catch {}
+          const freshUpload = db.prepare('SELECT * FROM room_video_uploads WHERE id = ?').get(upload.id) || upload;
+          const hashes = videoUploadPartHashes(freshUpload);
+          delete hashes[String(partNumber)];
+          const received = videoUploadReceived(freshUpload).filter(value => value !== partNumber);
+          db.prepare("UPDATE room_video_uploads SET received_json = ?, part_hashes_json = ?, state = 'uploading', updated_at = ? WHERE id = ?")
+            .run(JSON.stringify(received), JSON.stringify(hashes), now(), upload.id);
+          return json(res, 409, { error: 'That video part did not match. It will upload again automatically.', receivedParts: received });
+        }
+        const freshUpload = db.prepare('SELECT * FROM room_video_uploads WHERE id = ?').get(upload.id) || upload;
+        const received = [...new Set([...videoUploadReceived(freshUpload), partNumber])].sort((a, b) => a - b);
+        const hashes = { ...videoUploadPartHashes(freshUpload), [String(partNumber)]: partHash };
+        db.prepare("UPDATE room_video_uploads SET received_json = ?, part_hashes_json = ?, state = 'uploading', updated_at = ? WHERE id = ?")
+          .run(JSON.stringify(received), JSON.stringify(hashes), now(), upload.id);
+        res.setHeader('ETag', `"${partHash}"`);
+        return json(res, 200, { ok: true, partNumber, receivedParts: received, sha256: partHash, deduped: true });
       }
       const tempPartPath = `${finalPartPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
       let receivedBytes = 0;
+      const incomingHash = crypto.createHash('sha256');
       try {
         await new Promise((resolve, reject) => {
           const out = fs.createWriteStream(tempPartPath, { mode: 0o600 });
           req.on('data', chunk => {
             receivedBytes += chunk.length;
+            incomingHash.update(chunk);
             if (receivedBytes > expectedBytes) {
               req.destroy();
               out.destroy();
@@ -4836,12 +4891,14 @@ const server = http.createServer(async (req, res) => {
       }
       fs.renameSync(tempPartPath, finalPartPath);
       try { fs.chmodSync(finalPartPath, 0o600); } catch {}
+      const partHash = incomingHash.digest('hex');
       const freshUpload = db.prepare('SELECT * FROM room_video_uploads WHERE id = ?').get(upload.id) || upload;
       const received = [...new Set([...videoUploadReceived(freshUpload), partNumber])].sort((a, b) => a - b);
-      db.prepare("UPDATE room_video_uploads SET received_json = ?, state = 'uploading', updated_at = ? WHERE id = ?")
-        .run(JSON.stringify(received), now(), upload.id);
-      res.setHeader('ETag', `"${upload.id}-${partNumber}-${expectedBytes}"`);
-      return json(res, 200, { ok: true, partNumber, receivedParts: received });
+      const hashes = { ...videoUploadPartHashes(freshUpload), [String(partNumber)]: partHash };
+      db.prepare("UPDATE room_video_uploads SET received_json = ?, part_hashes_json = ?, state = 'uploading', updated_at = ? WHERE id = ?")
+        .run(JSON.stringify(received), JSON.stringify(hashes), now(), upload.id);
+      res.setHeader('ETag', `"${partHash}"`);
+      return json(res, 200, { ok: true, partNumber, receivedParts: received, sha256: partHash });
     }
     if (req.method === 'POST' && url.pathname === '/auth/otp/request') {
       const body = await readBody(req);
@@ -5297,6 +5354,24 @@ const server = http.createServer(async (req, res) => {
         }
         let upload = db.prepare('SELECT * FROM room_video_uploads WHERE room_id = ? AND user_id = ? AND client_message_id = ?')
           .get(roomId, user.id, clientMessageId);
+        const activeForUser = db.prepare(`SELECT COUNT(*) AS count FROM room_video_uploads
+          WHERE user_id = ? AND state IN ('uploading', 'processing') AND expires_at > ? AND id != ?`)
+          .get(user.id, now(), upload?.id || '').count;
+        if (activeForUser >= 3) return json(res, 429, { error: 'Three videos are already uploading. Let one finish first.' });
+        const reservedBytes = db.prepare(`SELECT COALESCE(SUM(total_bytes), 0) AS bytes FROM room_video_uploads
+          WHERE state IN ('uploading', 'processing') AND expires_at > ? AND id != ?`)
+          .get(now(), upload?.id || '').bytes;
+        if (reservedBytes + totalBytes > 20 * 1024 * 1024 * 1024) {
+          return json(res, 507, { error: 'Video upload space is busy. It will retry automatically.' });
+        }
+        try {
+          fs.mkdirSync(CHAT_MEDIA_DIR, { recursive: true, mode: 0o700 });
+          const disk = fs.statfsSync(CHAT_MEDIA_DIR);
+          const availableBytes = Number(disk.bavail) * Number(disk.bsize);
+          if (availableBytes < totalBytes + 150 * 1024 * 1024) {
+            return json(res, 507, { error: 'Server video space is low. It will retry automatically.' });
+          }
+        } catch {}
         const token = crypto.randomBytes(32).toString('base64url');
         const caption = String(body.caption || '').replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS);
         let replyTo = null;
@@ -5319,7 +5394,7 @@ const server = http.createServer(async (req, res) => {
               token_hash = excluded.token_hash, caption = excluded.caption, reply_to = excluded.reply_to,
               mime_type = excluded.mime_type, file_name = excluded.file_name, duration_ms = excluded.duration_ms,
               total_bytes = excluded.total_bytes, part_bytes = excluded.part_bytes, part_count = excluded.part_count,
-              received_json = '[]', state = 'uploading', message_id = NULL, filter_id = excluded.filter_id,
+              received_json = '[]', part_hashes_json = '{}', state = 'uploading', message_id = NULL, filter_id = excluded.filter_id,
               filter_intensity = excluded.filter_intensity, lens_stash_id = excluded.lens_stash_id,
               quality = excluded.quality, updated_at = excluded.updated_at, expires_at = excluded.expires_at`)
             .run(uploadId, roomId, user.id, clientMessageId, sha(token), caption, replyTo, declaredVideo.mimeType, fileName || null, durationMs, totalBytes, ROOM_VIDEO_UPLOAD_PART_BYTES, partCount, filterId, filterIntensity, lensStashId, quality, now(), now(), now() + ROOM_VIDEO_UPLOAD_TTL_MS);
@@ -5471,7 +5546,7 @@ const server = http.createServer(async (req, res) => {
         const sourcePath = roomOriginalMediaPath(row);
         fs.renameSync(tempPath, sourcePath);
         try {
-          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, client_message_id, mentions_json, media_original_mime, media_original_bytes, media_format) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, client_message_id, mentions_json, media_original_mime, media_original_bytes, media_format, media_source_temporary) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)')
             .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_name, row.media_width, row.media_height, row.client_message_id, row.mentions_json, row.media_original_mime, row.media_original_bytes, row.media_format);
         } catch (error) {
           deleteRoomMediaFiles(row);

@@ -1667,7 +1667,23 @@ export default function RoomChatScreen() {
   useEffect(() => {
     if (!accountId) { setVideoUploads([]); return; }
     const unsubscribe = subscribeVideoUploads(records => {
-      setVideoUploads(records.filter(record => record.accountId === accountId));
+      const mine = records.filter(record => record.accountId === accountId);
+      setVideoUploads(mine);
+      const done = mine.find(record => record.state === 'done' && record.roomId === activeRoomRef.current);
+      if (done) {
+        void roomMessages(done.roomId, undefined, undefined, ROOM_CACHE_FIRST_PAGE).then(result => {
+          if (activeRoomRef.current !== done.roomId) return;
+          setMessages(current => {
+            const merged = [...current];
+            for (const message of result.messages) {
+              const index = merged.findIndex(item => item.id === message.id || (!!message.clientMessageId && item.clientMessageId === message.clientMessageId));
+              if (index >= 0) merged[index] = mergeRoomMessageReceiptState(merged[index], message);
+              else merged.push(message);
+            }
+            return merged.sort((a, b) => a.createdAt - b.createdAt);
+          });
+        }).catch(() => undefined);
+      }
     });
     void loadVideoUploads(accountId).then(records => setVideoUploads(records));
     void reconcileVideoUploads(accountId);
