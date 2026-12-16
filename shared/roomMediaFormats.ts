@@ -136,7 +136,7 @@ export function roomMediaFormatsForKind(kind: RoomMediaFormatKind): RoomMediaFor
 
 export const ROOM_MEDIA_LIMITS = {
   image: 25 * 1024 * 1024,
-  video: 200 * 1024 * 1024,
+  video: 500 * 1024 * 1024,
   audio: 50 * 1024 * 1024,
   document: 25 * 1024 * 1024,
 } as const;

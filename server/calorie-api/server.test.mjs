@@ -2466,7 +2466,7 @@ test('cloud video signed range forward and delete reference checks', async t => 
   assert.ok(health.allFormatLabels.includes('MKV'));
   assert.equal(health.videoStorage.configured, true);
   assert.equal(health.videoCompression.preset, 'faster');
-  assert.equal(health.videoCompression.crf, 20);
+  assert.equal(health.videoCompression.crf, 18);
   assert.equal(JSON.stringify(health).includes('test-secret-key'), false);
 
   const roomId = '11111111-1111-4111-8111-111111111111';
@@ -2540,4 +2540,89 @@ test('cloud video signed range forward and delete reference checks', async t => 
   assert.equal(deletedForward.status, 200);
   await new Promise(resolve => setTimeout(resolve, 150));
   assert.equal(objects.has(key), false);
+});
+
+test('resumable video upload accepts parts and complete is idempotent', async t => {
+  const { execFileSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'room-video-upload-fixture-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'large.mp4');
+  try {
+    execFileSync('ffmpeg', [
+      '-y', '-v', 'error',
+      '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30:duration=4',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '12',
+      '-c:a', 'aac', '-shortest', file,
+    ], { timeout: 60000 });
+  } catch {
+    t.skip('ffmpeg fixture is not available');
+    return;
+  }
+  const bytes = fs.readFileSync(file);
+  assert.ok(bytes.length > 8 * 1024 * 1024);
+  const { base } = await startServer(t);
+  const headers = { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' };
+  const roomResponse = await fetch(`${base}/rooms`, {
+    method: 'POST', headers, body: JSON.stringify({ name: 'Upload room', displayName: 'Aviral' }),
+  });
+  assert.equal(roomResponse.status, 201);
+  const room = (await roomResponse.json()).room;
+  const sessionResponse = await fetch(`${base}/rooms/${room.id}/messages/video-uploads`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      clientMessageId: 'large-video-upload-one',
+      totalBytes: bytes.length,
+      durationMs: 4000,
+      mimeType: 'video/mp4',
+      fileName: 'large.mp4',
+      caption: 'Large video',
+      quality: 'best',
+    }),
+  });
+  assert.equal(sessionResponse.status, 201);
+  const session = await sessionResponse.json();
+  assert.equal(session.partBytes, 8 * 1024 * 1024);
+  assert.equal(session.partCount, Math.ceil(bytes.length / session.partBytes));
+  assert.equal(session.partUrls.length, session.partCount);
+  assert.equal(session.quality, 'best');
+  const wrongToken = await fetch(session.partUrls[0].replace(/token=[^&]+/, 'token=wrong-token-value-that-is-long-enough'), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: bytes.subarray(0, session.partBytes),
+  });
+  assert.equal(wrongToken.status, 404);
+  for (let index = 0; index < session.partUrls.length; index += 1) {
+    const start = index * session.partBytes;
+    const part = bytes.subarray(start, Math.min(bytes.length, start + session.partBytes));
+    const response = await fetch(session.partUrls[index], {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: part,
+    });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.ok(body.receivedParts.includes(index + 1));
+  }
+  const status = await (await fetch(`${base}/rooms/${room.id}/video-uploads/${session.uploadId}`, { headers })).json();
+  assert.equal(status.receivedParts.length, session.partCount);
+  const completeResponse = await fetch(`${base}/rooms/${room.id}/video-uploads/${session.uploadId}/complete`, {
+    method: 'POST', headers, body: '{}',
+  });
+  assert.equal(completeResponse.status, 200);
+  const complete = await completeResponse.json();
+  assert.equal(complete.state, 'complete');
+  assert.equal(complete.message.kind, 'video');
+  assert.equal(complete.message.text, 'Large video');
+  const duplicateResponse = await fetch(`${base}/rooms/${room.id}/video-uploads/${session.uploadId}/complete`, {
+    method: 'POST', headers, body: '{}',
+  });
+  assert.equal(duplicateResponse.status, 200);
+  assert.equal((await duplicateResponse.json()).message.id, complete.message.id);
+  const health = await (await fetch(`${base}/health`)).json();
+  assert.equal(health.videoCompression.sourceMaxBytes, 500 * 1024 * 1024);
+  assert.equal(health.videoCompression.maxStoredBytes, 100 * 1024 * 1024);
+  assert.equal(health.videoCompression.resumableUpload, true);
+  assert.equal(health.videoCompression.quality, 'best');
 });

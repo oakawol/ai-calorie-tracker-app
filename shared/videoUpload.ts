@@ -1,0 +1,86 @@
+export const VIDEO_UPLOAD_SOURCE_MAX_BYTES = 500 * 1024 * 1024;
+export const VIDEO_UPLOAD_PART_BYTES = 8 * 1024 * 1024;
+export const VIDEO_STORED_TARGET_BYTES = 100 * 1024 * 1024;
+
+export type VideoUploadState =
+  | 'preparing'
+  | 'uploading'
+  | 'paused'
+  | 'processing'
+  | 'failed'
+  | 'done'
+  | 'cancelled';
+
+export interface VideoUploadRecord {
+  accountId: string;
+  clientMessageId: string;
+  uploadId?: string;
+  roomId: string;
+  sourceUri: string;
+  sourceBytes: number;
+  mimeType: string;
+  fileName: string;
+  caption: string;
+  replyTo?: string;
+  durationMs: number;
+  filter?: string;
+  filterIntensity?: number;
+  lensStash?: string;
+  quality: 'best' | 'compact';
+  state: VideoUploadState;
+  pausedByUser: boolean;
+  bytesUploaded: number;
+  receivedParts: number[];
+  partCount: number;
+  attempts: number;
+  error?: string;
+  messageId?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export function videoUploadPartCount(totalBytes: number): number {
+  return Math.max(1, Math.ceil(Math.max(0, totalBytes) / VIDEO_UPLOAD_PART_BYTES));
+}
+
+export function videoUploadProgress(record: Pick<VideoUploadRecord, 'bytesUploaded' | 'sourceBytes' | 'state'>): number {
+  if (record.state === 'processing' || record.state === 'done') return 1;
+  if (!record.sourceBytes) return 0;
+  return Math.min(1, Math.max(0, record.bytesUploaded / record.sourceBytes));
+}
+
+export function parseVideoUploadRecords(raw: string | null): VideoUploadRecord[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is VideoUploadRecord => {
+      if (!item || typeof item !== 'object') return false;
+      const record = item as Partial<VideoUploadRecord>;
+      return typeof record.accountId === 'string'
+        && typeof record.clientMessageId === 'string'
+        && typeof record.roomId === 'string'
+        && typeof record.sourceUri === 'string'
+        && typeof record.sourceBytes === 'number'
+        && record.sourceBytes > 0
+        && record.sourceBytes <= VIDEO_UPLOAD_SOURCE_MAX_BYTES
+        && typeof record.mimeType === 'string'
+        && typeof record.fileName === 'string';
+    }).map(record => ({
+      ...record,
+      caption: record.caption || '',
+      durationMs: record.durationMs || 0,
+      quality: record.quality === 'compact' ? 'compact' : 'best',
+      state: record.state || 'uploading',
+      pausedByUser: record.pausedByUser === true,
+      bytesUploaded: Math.min(record.sourceBytes, Math.max(0, record.bytesUploaded || 0)),
+      receivedParts: Array.isArray(record.receivedParts) ? record.receivedParts : [],
+      partCount: record.partCount || videoUploadPartCount(record.sourceBytes),
+      attempts: record.attempts || 0,
+      createdAt: record.createdAt || Date.now(),
+      updatedAt: record.updatedAt || Date.now(),
+    }));
+  } catch {
+    return [];
+  }
+}

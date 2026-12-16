@@ -15,6 +15,7 @@ import ReminderPrompt from '../client/ReminderPrompt';
 import UpdatePill from '../client/UpdatePill';
 import WidgetSync from '../client/WidgetSync';
 import ChatNotificationBridge from '../client/ChatNotificationBridge';
+import VideoUploadBridge from '../client/VideoUploadBridge';
 import { AiProcessingProvider } from '../client/AiProcessing';
 import { hapticGoalCelebration, hapticWheelTick } from '../src/utils/haptics';
 import { getInstalledAppVersion } from '../src/services/appVersion';
@@ -199,6 +200,7 @@ function RootNavigatorInner() {
       <GlobalCompanion />
       <ReminderPrompt />
       <ChatNotificationBridge />
+      <VideoUploadBridge />
       <WidgetSync />
       <UpdatePill />
       <SplashOverlay />

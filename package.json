@@ -27,6 +27,7 @@
     "@equationalapplications/expo-two-way-audio": "^0.2.1",
     "@expo/config-plugins": "~55.0.5",
     "@expo/metro-runtime": "~55.0.12",
+    "@kesha-antonov/react-native-background-downloader": "5.1.1",
     "@kingstinct/react-native-healthkit": "^16.2.0",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "~55.0.32",

@@ -75,7 +75,9 @@
         "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND",
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.RECORD_AUDIO",
-        "android.permission.MODIFY_AUDIO_SETTINGS"
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_DATA_SYNC"
       ],
       "buildArchs": [
         "arm64-v8a"
@@ -175,7 +177,8 @@
       ],
       "./plugins/withAppIcons.js",
       "./plugins/withHealthCategory.js",
-      "./plugins/withPortraitLock.js"
+      "./plugins/withPortraitLock.js",
+      "@kesha-antonov/react-native-background-downloader"
     ],
     "experiments": {
       "typedRoutes": true

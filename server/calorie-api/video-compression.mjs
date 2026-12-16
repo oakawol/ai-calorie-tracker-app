@@ -1,8 +1,11 @@
 // Fast visually lossless chat video compression helpers. The server keeps
-// original resolution up to 1080p and only drops to 720p when the bitrate
-// needed to stay under the stored size limit is too low for 1080p.
+// the source resolution and frame rate. Keep best quality is the default
+// when a hard 100 MB cap would need a bitrate below the quality floor.
 
 export const VIDEO_TARGET_RATIO = 0.97;
+export const VIDEO_SOURCE_MAX_BYTES = 500 * 1024 * 1024;
+export const VIDEO_STORED_TARGET_BYTES = 100 * 1024 * 1024;
+export const VIDEO_UPLOAD_PART_BYTES = 8 * 1024 * 1024;
 
 function number(value) {
   const parsed = Number(value);
@@ -70,18 +73,31 @@ export function videoCompressionPlan({
   probe = {},
   filterChain = null,
   lens = null,
-  maxBytes = 20 * 1024 * 1024,
+  maxBytes = VIDEO_STORED_TARGET_BYTES,
   fastStart = true,
   retryScale = 1,
+  quality = 'best',
 } = {}) {
   const seconds = Math.max(1, number(durationMs) / 1000);
   const targetBytes = Math.floor(maxBytes * VIDEO_TARGET_RATIO);
   const totalKbps = Math.floor(targetBytes * 8 / seconds / 1000);
   const sourceAudioKbps = Math.ceil(number(probe.audioBitrate) / 1000);
   const audioCopy = Boolean(probe.hasAudio && probe.audioCodec === 'aac' && sourceAudioKbps > 0 && sourceAudioKbps <= 192);
-  const audioKbps = !probe.hasAudio ? 0 : audioCopy ? sourceAudioKbps : 128;
-  const videoKbps = Math.max(300, Math.floor((totalKbps - audioKbps) * retryScale));
-  const scaledTo720 = videoKbps < 1500;
+  const audioKbps = !probe.hasAudio ? 0 : audioCopy ? sourceAudioKbps : 160;
+  const cappedVideoKbps = Math.max(300, Math.floor((totalKbps - audioKbps) * retryScale));
+  const width = Math.max(0, number(probe.width));
+  const height = Math.max(0, number(probe.height));
+  const fps = Math.max(1, Math.min(240, number(probe.fps) || 30));
+  // About 0.055 bits per pixel per frame is the visually lossless floor
+  // for this H264 faster preset. A long detailed video can stay above
+  // 100 MB in Keep best quality mode instead of becoming visibly soft.
+  const qualityFloorKbps = width && height
+    ? Math.max(800, Math.ceil(width * height * fps * 0.055 / 1000))
+    : 2500;
+  const keepBestQuality = quality !== 'compact';
+  const qualityFloorApplied = Boolean(keepBestQuality && cappedVideoKbps < qualityFloorKbps && retryScale >= 1);
+  const videoKbps = qualityFloorApplied ? qualityFloorKbps : cappedVideoKbps;
+  const scaledTo720 = false;
   const isMp4 = mimeType === 'video/mp4' || String(probe.formatName || '').split(',').includes('mp4');
   const isH264 = probe.videoCodec === 'h264';
   const needsEncode = Boolean(
@@ -101,16 +117,18 @@ export function videoCompressionPlan({
     audioCopy,
     hasAudio: Boolean(probe.hasAudio),
     scaledTo720,
+    quality: keepBestQuality ? 'best' : 'compact',
+    qualityFloorKbps,
+    qualityFloorApplied,
+    cappedVideoKbps,
     preset: 'faster',
-    crf: retryScale < 1 ? 21 : 20,
-    keyframeInterval: Math.max(24, Math.min(240, Math.round((number(probe.fps) || 30) * 2))),
+    crf: retryScale < 0.85 ? 21 : retryScale < 1 ? 20 : 18,
+    keyframeInterval: Math.max(24, Math.min(480, Math.round((number(probe.fps) || 30) * 2))),
   };
 }
 
-export function videoScaleFilter(scaledTo720) {
-  return scaledTo720
-    ? "scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
-    : "scale=w='min(1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
+export function videoScaleFilter() {
+  return "scale=w='trunc(iw/2)*2':h='trunc(ih/2)*2'";
 }
 
 export function buildVideoEncodeArgs({

@@ -52,7 +52,7 @@ describe('all room media formats', () => {
 
   it('keeps clear size limits', () => {
     expect(ROOM_MEDIA_LIMITS.image).toBe(25 * 1024 * 1024);
-    expect(ROOM_MEDIA_LIMITS.video).toBe(200 * 1024 * 1024);
+    expect(ROOM_MEDIA_LIMITS.video).toBe(500 * 1024 * 1024);
     expect(ROOM_MEDIA_LIMITS.audio).toBe(50 * 1024 * 1024);
     expect(ROOM_MEDIA_LIMITS.document).toBe(25 * 1024 * 1024);
   });

@@ -1436,8 +1436,8 @@ export async function uploadRoomImage(
 
 /**
  * Raw binary upload so big videos do not bloat through base64.
- * Small H264 MP4 videos stay as they are. Bigger videos up to 200 MB are
- * compressed fast to just under 20 MB with visually lossless settings.
+ * Small H264 MP4 videos stay as they are. Bigger videos up to 500 MB are
+ * compressed fast toward 100 MB with visually lossless settings.
  */
 export async function uploadRoomVideo(
   roomId: string,

@@ -59,6 +59,8 @@ import { microSummary } from '../MicronutrientsCard';
 import { stepsSnapshotText } from '../../shared/stepsCard';
 import { REPLY_CARD_HEIGHT, WALLPAPER_CONTRAST, replyCardSummary } from '../../shared/replyCard';
 import { loadRoomQueue, newClientMessageId, persistQueuedBase64, persistQueuedFile, queuedFileBase64, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
+import { cancelVideoUpload, loadVideoUploads, pauseVideoUpload, reconcileVideoUploads, resumeVideoUpload, startVideoUpload, subscribeVideoUploads, type VideoUploadRecord } from '../../src/lib/videoUploadQueue';
+import { videoUploadProgress } from '../../shared/videoUpload';
 import { clearRoomCache, loadCachedRoomMessages, loadCachedRooms, removeCachedRoom, saveCachedRoomMessages, saveCachedRooms } from '../../src/lib/roomCache';
 import { cachedAvatarUriSync, hasExactCachedAvatar, loadCachedAvatarUri } from '../../src/lib/avatarCache';
 import { clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
@@ -1627,12 +1629,22 @@ export default function RoomChatScreen() {
   const recordDataRef = useRef<{ durationMs: number; samples: number[] }>({ durationMs: 0, samples: [] });
   const [voicePreview, setVoicePreview] = useState<{ uri: string; durationMs: number; waveform: number[] } | null>(null);
   const [uploadLabel, setUploadLabel] = useState('Uploading video');
+  const [videoUploads, setVideoUploads] = useState<VideoUploadRecord[]>([]);
   const [expandedStacks, setExpandedStacks] = useState<Set<string>>(new Set());
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const reportUploadProgress = useCallback((value: number) => {
     const next = Math.round(Math.min(1, Math.max(0, value)) * 100) / 100;
     setUploadProgress(current => current === next ? current : next);
   }, []);
+  useEffect(() => {
+    if (!accountId) { setVideoUploads([]); return; }
+    const unsubscribe = subscribeVideoUploads(records => {
+      setVideoUploads(records.filter(record => record.accountId === accountId));
+    });
+    void loadVideoUploads(accountId).then(records => setVideoUploads(records));
+    void reconcileVideoUploads(accountId);
+    return unsubscribe;
+  }, [accountId]);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -2480,19 +2492,25 @@ export default function RoomChatScreen() {
       if (videos.length > 0 && assets.length > 1) throw new Error('Videos go one at a time. Select one video or up to 30 photos.');
       const asset = assets[0]!;
       if (asset.type === 'video') {
-        if ((asset.fileSize ?? 0) > 200 * 1024 * 1024) throw new Error('This video is larger than 200 MB. Please send a smaller video.');
+        if ((asset.fileSize ?? 0) > 500 * 1024 * 1024) throw new Error('This video is larger than 500 MB. Please send a smaller video.');
         if ((asset.duration ?? 0) > 10 * 60 * 1000) throw new Error('This video is longer than 10 minutes.');
         const videoFormat = classifyRoomMediaFile(asset.mimeType, asset.fileName || asset.uri);
         if (!videoFormat || videoFormat.kind !== 'video') throw new Error('This video format is not supported. Use the file button to send it.');
         const mimeType = videoFormat.mimeType;
-        setUploadLabel('Uploading video');
-        setUploadProgress(0);
-        try {
-          const message = await uploadRoomVideo(activeRoom.id, asset.uri, mimeType, draftRef.current.trim(), asset.duration ?? 0, replyTo?.id, reportUploadProgress, { fileName: asset.fileName || `video.${videoFormat.extension}`, clientMessageId: newClientMessageId() });
-          setMessages(current => [...current, message]);
-          setDraft(''); setReplyTo(null);
-          void refreshRooms().catch(() => undefined);
-        } finally { setUploadProgress(null); }
+        await startVideoUpload({
+          accountId,
+          roomId: activeRoom.id,
+          clientMessageId: newClientMessageId(),
+          fileUri: asset.uri,
+          fileSize: asset.fileSize ?? undefined,
+          mimeType,
+          fileName: asset.fileName || `video.${videoFormat.extension}`,
+          caption: draftRef.current.trim(),
+          replyTo: replyTo?.id,
+          durationMs: asset.duration ?? 0,
+        });
+        setDraft(''); setReplyTo(null);
+        showToast('Video upload started. It will continue in the background.');
         return;
       }
       const photos = assets.slice(0, ROOM_ALBUM_MAX_PHOTOS).map(toPickedPhoto);
@@ -2727,17 +2745,19 @@ export default function RoomChatScreen() {
         throw new Error(`This ${format.kind} file is larger than ${limit} MB. Please send a smaller file.`);
       }
       if (format.kind === 'video') {
-        setUploadLabel('Uploading video');
-        setUploadProgress(0);
-        try {
-          const message = await uploadRoomVideo(
-            activeRoom.id, asset.uri, format.mimeType, draftRef.current.trim(), 0,
-            replyTo?.id, reportUploadProgress,
-            { fileName: asset.name, clientMessageId: newClientMessageId() },
-          );
-          setMessages(current => [...current, message]);
-          void refreshRooms().catch(() => undefined);
-        } finally { setUploadProgress(null); }
+        await startVideoUpload({
+          accountId,
+          roomId: activeRoom.id,
+          clientMessageId: newClientMessageId(),
+          fileUri: asset.uri,
+          fileSize: size || undefined,
+          mimeType: format.mimeType,
+          fileName: asset.name,
+          caption: draftRef.current.trim(),
+          replyTo: replyTo?.id,
+          durationMs: 0,
+        });
+        showToast('Video upload started. It will continue in the background.');
         setDraft('');
         setReplyTo(null);
         return;
@@ -2874,14 +2894,19 @@ export default function RoomChatScreen() {
     setShowCamera(false);
     if (!activeRoom) return;
     void act(async () => {
-      setUploadLabel('Uploading video');
-      setUploadProgress(0);
-      try {
-        const message = await uploadRoomVideo(activeRoom.id, result.uri, result.mimeType, result.caption, result.durationMs, replyTo?.id, reportUploadProgress, { fileName: `video.${classifyRoomMediaFile(result.mimeType, result.uri)?.extension || 'mp4'}`, clientMessageId: newClientMessageId() });
-        setMessages(current => [...current, message]);
-        setDraft(''); setReplyTo(null);
-        void refreshRooms().catch(() => undefined);
-      } finally { setUploadProgress(null); }
+      await startVideoUpload({
+        accountId,
+        roomId: activeRoom.id,
+        clientMessageId: newClientMessageId(),
+        fileUri: result.uri,
+        mimeType: result.mimeType,
+        fileName: `video.${classifyRoomMediaFile(result.mimeType, result.uri)?.extension || 'mp4'}`,
+        caption: result.caption,
+        replyTo: replyTo?.id,
+        durationMs: result.durationMs,
+      });
+      setDraft(''); setReplyTo(null);
+      showToast('Video upload started. It will continue in the background.');
     });
   };
 
@@ -4071,6 +4096,47 @@ export default function RoomChatScreen() {
           </View>
         );
       })()}
+      {videoUploads.filter(record => record.roomId === activeRoom.id && record.state !== 'done').map(record => {
+        const fraction = videoUploadProgress(record);
+        const label = record.state === 'paused'
+          ? 'Video upload paused'
+          : record.state === 'processing'
+            ? 'Preparing video'
+            : record.state === 'failed'
+              ? 'Video upload will resume automatically'
+              : 'Uploading video';
+        return (
+          <View key={record.clientMessageId} style={{ ...styles.replyBar, backgroundColor: colors.card, borderColor: colors.line, alignItems: 'center' }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={{ color: colors.text, fontSize: 13, fontWeight: '800' }}>{label} {Math.round(fraction * 100)}%</Text>
+              <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.cardInner, marginTop: 6 }}>
+                <View style={{ height: 6, borderRadius: 3, backgroundColor: dm.accent, width: `${Math.round(fraction * 100)}%` }} />
+              </View>
+              <Text style={{ color: colors.muted, fontSize: 11, lineHeight: 15, marginTop: 4 }}>
+                {record.state === 'processing' ? 'Best quality final video is being prepared.' : 'Upload continues after leaving the app and resumes without asking.'}
+              </Text>
+            </View>
+            {record.state !== 'processing' && (
+              <>
+                <Pressable
+                  accessibilityLabel={record.pausedByUser ? 'Resume video upload' : 'Pause video upload'}
+                  onPress={() => { void hapticButtonPress(); void (record.pausedByUser ? resumeVideoUpload(record) : pauseVideoUpload(record)); }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 8 }}
+                >
+                  <Text style={{ color: dm.accent, fontSize: 13, fontWeight: '900' }}>{record.pausedByUser ? 'Resume' : 'Pause'}</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityLabel="Cancel video upload"
+                  onPress={() => { void hapticButtonPress(); void cancelVideoUpload(record); }}
+                  style={{ paddingHorizontal: 10, paddingVertical: 8 }}
+                >
+                  <Text style={{ color: colors.danger, fontSize: 13, fontWeight: '900' }}>Cancel</Text>
+                </Pressable>
+              </>
+            )}
+          </View>
+        );
+      })}
       {uploadProgress !== null && (
         <View style={{ ...styles.replyBar, backgroundColor: colors.card, borderColor: colors.line }}>
           <View style={{ flex: 1 }}>

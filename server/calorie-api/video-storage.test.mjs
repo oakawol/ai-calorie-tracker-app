@@ -201,7 +201,7 @@ test('compression plan skips small H264 MP4 and encodes large or HEVC video fast
   });
   assert.equal(encode.action, 'encode');
   assert.equal(encode.preset, 'faster');
-  assert.equal(encode.crf, 20);
+  assert.equal(encode.crf, 18);
   assert.equal(encode.audioCopy, true);
   assert.equal(encode.keyframeInterval, 60);
   const args = buildVideoEncodeArgs({
@@ -212,10 +212,27 @@ test('compression plan skips small H264 MP4 and encodes large or HEVC video fast
     outputPath: 'final.mp4',
   });
   assert.ok(args.includes('faster'));
-  assert.ok(args.includes('20'));
+  assert.ok(args.includes('18'));
   assert.ok(args.includes('copy'));
   assert.ok(args.includes('+faststart'));
   assert.equal(args[args.indexOf('-threads') + 1], '2');
+  const longBest = videoCompressionPlan({
+    sourceBytes: 500 * 1024 * 1024,
+    durationMs: 10 * 60 * 1000,
+    mimeType: 'video/quicktime',
+    probe: { ...probe, videoCodec: 'hevc', width: 1920, height: 1080 },
+    quality: 'best',
+  });
+  assert.equal(longBest.qualityFloorApplied, true);
+  assert.ok(longBest.videoKbps > longBest.cappedVideoKbps);
+  const longCompact = videoCompressionPlan({
+    sourceBytes: 500 * 1024 * 1024,
+    durationMs: 10 * 60 * 1000,
+    mimeType: 'video/quicktime',
+    probe: { ...probe, videoCodec: 'hevc', width: 1920, height: 1080 },
+    quality: 'compact',
+  });
+  assert.equal(longCompact.qualityFloorApplied, false);
 });
 
 test('MP4 fast start detection reads top level boxes', () => {
