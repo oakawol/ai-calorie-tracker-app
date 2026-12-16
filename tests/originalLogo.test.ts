@@ -9,7 +9,13 @@ describe('primary app icon logo', () => {
     expect(source).toContain('width: size, height: size');
     expect(source).toContain('flexShrink: 0');
     expect(source).toContain('resizeMethod="resize"');
+    expect(source).toContain('defaultSource={PRIMARY_LOGO}');
+    expect(source).toContain('onError');
     expect(source).not.toContain('tintColor');
+    const publish = readFileSync('scripts/publish-ota.mjs', 'utf8');
+    expect(publish).toContain('REQUIRED_ASSET_KEY');
+    expect(publish).toContain('logo-primary-256.png');
+    expect(publish).toContain('MIN_ASSETS_PER_PLATFORM = 80');
     expect(existsSync('assets/logos/logo-primary.png')).toBe(true);
     expect(existsSync('assets/logos/logo-primary-256.png')).toBe(true);
     expect(readFileSync('assets/logos/logo-primary.png').equals(readFileSync('assets/icon.png'))).toBe(true);

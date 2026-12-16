@@ -104,6 +104,11 @@ fs.mkdirSync(outDir, { recursive: true });
 // iOS date parsing in expo-updates is happiest with +00:00 instead of Z.
 const createdAt = new Date().toISOString().replace('Z', '+00:00');
 const published = {};
+// Guard against incomplete exports. A partial export once shipped without
+// the primary logo asset and Android showed a blank logo box everywhere.
+// A healthy export carries well over eighty assets on each platform.
+const REQUIRED_ASSET_KEY = md5(fs.readFileSync(path.join(root, 'assets/logos/logo-primary-256.png')));
+const MIN_ASSETS_PER_PLATFORM = 80;
 
 for (const platform of ['ios', 'android']) {
   const fileMetadata = metadata.fileMetadata?.[platform];
@@ -123,6 +128,14 @@ for (const platform of ['ios', 'android']) {
     if (seen.has(asset.key)) continue;
     seen.add(asset.key);
     assets.push(asset);
+  }
+  if (!seen.has(REQUIRED_ASSET_KEY)) {
+    console.error(`${platform} export is missing the primary logo asset. Refusing to publish an incomplete update.`);
+    process.exit(1);
+  }
+  if (assets.length < MIN_ASSETS_PER_PLATFORM) {
+    console.error(`${platform} export has only ${assets.length} assets. Refusing to publish an incomplete update.`);
+    process.exit(1);
   }
   const manifest = {
     id: updateId,
