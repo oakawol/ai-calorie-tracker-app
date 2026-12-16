@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState } from 'react-native';
 
 export type RiveDiagnostic = {
@@ -44,6 +44,8 @@ function RiveInner({
   paused,
   artboardName,
   stateMachineName,
+  triggerName,
+  triggerSignal,
   onDiagnostic,
   fallback,
 }: {
@@ -54,10 +56,26 @@ function RiveInner({
   paused: boolean;
   artboardName?: string;
   stateMachineName?: string;
+  triggerName?: string;
+  triggerSignal?: number;
   onDiagnostic?: (diagnostic: Omit<RiveDiagnostic, 'nativePlayer' | 'reducedMotion' | 'appState'>) => void;
   fallback: React.ReactNode;
 }) {
   const { riveFile, isLoading, error } = rive.useRiveFile(source);
+  const viewRef = useRef<{ triggerInput?: (name: string) => void } | null>(null);
+  const [triggerFailed, setTriggerFailed] = useState(false);
+
+  useEffect(() => {
+    if (!riveFile || !triggerName || triggerFailed) return undefined;
+    const timer = setTimeout(() => {
+      try {
+        viewRef.current?.triggerInput?.(triggerName);
+      } catch {
+        setTriggerFailed(true);
+      }
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [riveFile, triggerName, triggerSignal, triggerFailed]);
   const loaded = Boolean(riveFile);
   const failed = Boolean(error);
 
@@ -65,11 +83,12 @@ function RiveInner({
     onDiagnostic?.({ loaded, failed });
   }, [loaded, failed, onDiagnostic]);
 
-  if (failed) return <>{fallback}</>;
+  if (failed || triggerFailed) return <>{fallback}</>;
   if (!riveFile || isLoading) return <>{fallback}</>;
   const RiveView = rive.RiveView;
   return (
     <RiveView
+      hybridRef={{ f: (ref: { triggerInput?: (name: string) => void } | null) => { viewRef.current = ref; } }}
       autoPlay={!paused}
       paused={paused}
       fit={rive.Fit.Contain}
@@ -89,6 +108,8 @@ export default React.memo(function RivePlayer({
   active = true,
   artboardName,
   stateMachineName,
+  triggerName,
+  triggerSignal,
   fallback = null,
   onDiagnostic,
 }: {
@@ -98,6 +119,8 @@ export default React.memo(function RivePlayer({
   active?: boolean;
   artboardName?: string;
   stateMachineName?: string;
+  triggerName?: string;
+  triggerSignal?: number;
   fallback?: React.ReactNode;
   onDiagnostic?: (diagnostic: RiveDiagnostic) => void;
 }) {
@@ -141,6 +164,8 @@ export default React.memo(function RivePlayer({
       paused={paused}
       artboardName={artboardName}
       stateMachineName={stateMachineName}
+      triggerName={triggerName}
+      triggerSignal={triggerSignal}
       onDiagnostic={setInner}
       fallback={fallback}
     />
