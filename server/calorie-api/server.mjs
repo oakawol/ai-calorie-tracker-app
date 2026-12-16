@@ -24,6 +24,7 @@ import {
 } from './coach-voice.mjs';
 import { pushConfigured, sendPushMessages } from './push.mjs';
 import { FCM_UPLOAD_MAX_BYTES, consumeFcmUploadAttempt, fcmUploadTokenValid, installFcmServiceAccount } from './fcm-upload.mjs';
+import { R2_INSTALL_BUCKET, R2_INSTALL_MAX_BYTES, consumeR2InstallAttempt, installR2Credentials, r2InstallTokenValid } from './r2-install.mjs';
 import {
   createNtfyCredentials, decryptNtfyCredentials, deleteNtfyUser,
   encryptNtfyCredentials, ntfyChatClickUrl, ntfyConfigFromEnv,
@@ -101,6 +102,7 @@ const COHERE_USER_MONTHLY_CALL_LIMIT = Number(process.env.COHERE_USER_MONTHLY_CA
 const COHERE_INSTALL_TOKEN_FILE = process.env.COHERE_INSTALL_TOKEN_FILE || './data/.cohere-install-token.json';
 const GEMINI_INSTALL_TOKEN_FILE = process.env.GEMINI_INSTALL_TOKEN_FILE || './data/.gemini-install-token.json';
 const FCM_INSTALL_TOKEN_FILE = process.env.FCM_INSTALL_TOKEN_FILE || './data/.fcm-install-token.json';
+const R2_INSTALL_TOKEN_FILE = process.env.R2_INSTALL_TOKEN_FILE || './data/.r2-install-token.json';
 const FCM_SERVICE_ACCOUNT_TARGET = process.env.FCM_SERVICE_ACCOUNT_FILE || './data/secrets/firebase-service-account.json';
 // Self hosted Expo Updates. Layout under UPDATES_DIR:
 //   production/<runtimeVersion>/<ios|android>/manifest.json
@@ -1761,6 +1763,27 @@ document.getElementById('upload').addEventListener('click', async () => {
   if (!result.ok) return json(res, 400, { error: result.error });
   fs.rmSync(FCM_INSTALL_TOKEN_FILE, { force: true });
   json(res, 200, { ok: true });
+  setTimeout(() => process.exit(0), 500);
+}
+async function handleR2Install(req, res, url) {
+  const token = url.searchParams.get('token') || '';
+  if (req.method === 'GET') {
+    if (!r2InstallTokenValid(token, R2_INSTALL_TOKEN_FILE)) return htmlPage(res, 410, 'Link expired', '<h1>Link expired</h1><p>This one time link is no longer valid. Ask for a fresh secure link.</p>');
+    return htmlPage(res, 200, 'Connect video storage', `<h1>Connect video storage</h1><p>Create one R2 API token in Cloudflare with <b>Object Read and Write</b> for the <b>${R2_INSTALL_BUCKET}</b> bucket only. Paste its two values here. They go straight to the Oakawol server and are never shown in chat.</p><p><b>Never paste these values in chat.</b> This link is one time and expires soon.</p><form method="post" action="/calorie-api/secure/r2-key?token=${encodeURIComponent(token)}"><label>Bucket<input type="text" name="bucket" value="${R2_INSTALL_BUCKET}" readonly required></label><label>Access Key ID<input type="password" name="accessKeyId" autocomplete="off" required placeholder="Access Key ID"></label><label>Secret Access Key<input type="password" name="secretAccessKey" autocomplete="off" required placeholder="Secret Access Key"></label><button type="submit">Check and install on server</button></form>`);
+  }
+  if (req.method !== 'POST') return htmlPage(res, 405, 'Not allowed', '<h1>Not allowed</h1>');
+  if (!consumeR2InstallAttempt(token, R2_INSTALL_TOKEN_FILE)) return htmlPage(res, 410, 'Link expired', '<h1>Link expired</h1><p>This one time link is no longer valid. Ask for a fresh secure link.</p>');
+  const chunks = []; let size = 0;
+  for await (const chunk of req) { size += chunk.length; if (size > R2_INSTALL_MAX_BYTES) return htmlPage(res, 413, 'Too large', '<h1>Too large</h1>'); chunks.push(chunk); }
+  const form = new URLSearchParams(Buffer.concat(chunks).toString());
+  const result = await installR2Credentials({
+    bucket: form.get('bucket') || '',
+    accessKeyId: form.get('accessKeyId') || '',
+    secretAccessKey: form.get('secretAccessKey') || '',
+  }, { env: process.env, envFile: ENV_FILE });
+  if (!result.ok) return htmlPage(res, 400, 'Values not accepted', `<h1>Values not accepted</h1><p>${result.error}</p><p>Go back and try again while this link is still valid.</p>`);
+  fs.rmSync(R2_INSTALL_TOKEN_FILE, { force: true });
+  htmlPage(res, 200, 'Video storage connected', '<h1>Done</h1><p>Video storage is connected and checked. Chat videos will now move to the private bucket. The server is restarting.</p>');
   setTimeout(() => process.exit(0), 500);
 }
 function htmlPage(res, status, title, body) {
@@ -4477,6 +4500,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/secure/gemini-key') return handleGeminiInstall(req, res, url);
     if (url.pathname === '/secure/cohere-key') return handleCohereInstall(req, res, url);
     if (url.pathname === '/secure/fcm-key') return handleFcmInstall(req, res, url);
+    if (url.pathname === '/secure/r2-key') return handleR2Install(req, res, url);
     if (req.method === 'GET' && url.pathname === '/health') {
       return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: SCANNER_CLOUDFLARE_MODEL, scannerVisionFallbackConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), scannerMultiImage: true, scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: SCANNER_CLOUDFLARE_MODEL, voiceLoggingParserFallbackModel: GEMINI_MODEL, cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), videoCompression: { preset: 'faster', crf: 20, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs } });
     }

@@ -104,34 +104,6 @@ export default function IngredientBreakdown({
           {inputText}
         </Text>
       </View>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {['1 Parse', '2 Breakdown', '3 Validate'].map(step => (
-          <View
-            key={step}
-            style={{
-              flexGrow: 1,
-              flexBasis: 92,
-              minHeight: 34,
-              borderRadius: 999,
-              backgroundColor: colors.coral,
-              alignItems: 'center',
-              justifyContent: 'center',
-              paddingHorizontal: 10,
-              paddingVertical: 7,
-            }}
-          >
-            <Text
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.82}
-              style={{ color: colors.onAccent, fontSize: 12, lineHeight: 17, fontWeight: '900', includeFontPadding: true }}
-            >
-              {step}
-            </Text>
-          </View>
-        ))}
-      </View>
-
       {ingredients.map((item, index) => (
         <View
           key={`${item.name}-${item.quantity}-${index}`}
