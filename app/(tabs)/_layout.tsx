@@ -9,7 +9,7 @@ import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { hapticRingTick, hapticScrollEdge, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { subscribeChatFullBleed, subscribeChatImmersive } from '../../shared/chatImmersive';
-import { CHAT_CHROME_ANIMATION, navbarShardMotion } from '../../shared/navbarAnimations';
+import { CHAT_CHROME_ANIMATION, chatChromeDurationMs, navbarShardMotion } from '../../shared/navbarAnimations';
 import { isTabletLandscape, TABLET_CONTENT_MAX_WIDTH, tabletNavbarLeft, tabletNavbarWidth } from '../../shared/tabletLayout';
 const TABS = [
   { path: '/', label: 'Home', accent: 'orange', icon: LayoutDashboard },
@@ -57,18 +57,26 @@ export default function TabLayout() {
       immersiveSeenRef.current = next;
       timers.forEach(clearTimeout);
       timers = [];
+      if (!next) {
+        // Leaving chat is instant. The header and navbar are already normal
+        // with no reverse animation. The back action gives one light haptic.
+        immersiveAnim.stopAnimation();
+        immersiveAnim.setValue(0);
+        return;
+      }
       AccessibilityInfo.isReduceMotionEnabled().then(reduced => {
         if (immersiveSeenRef.current !== next) return;
-        const duration = reduced ? CHAT_CHROME_ANIMATION.reducedDurationMs : CHAT_CHROME_ANIMATION.durationMs;
+        const duration = chatChromeDurationMs(true, reduced);
         immersiveAnim.stopAnimation();
-        Animated.timing(immersiveAnim, { toValue: next ? 1 : 0, duration, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }).start();
+        Animated.timing(immersiveAnim, { toValue: 1, duration, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }).start();
         if (reduced) void hapticTabSelect();
-        else (next ? [0, 425, 875, 1300] : [0, 200, 575, 1075]).forEach((delay, index) => {
-          timers.push(setTimeout(() => void hapticScrollEdge(next ? index : 3 - index), delay));
+        else [0, 425, 875, 1300].forEach((delay, index) => {
+          timers.push(setTimeout(() => void hapticScrollEdge(index), delay));
         });
       }).catch(() => {
+        if (immersiveSeenRef.current !== next) return;
         immersiveAnim.stopAnimation();
-        Animated.timing(immersiveAnim, { toValue: next ? 1 : 0, duration: CHAT_CHROME_ANIMATION.durationMs, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }).start();
+        Animated.timing(immersiveAnim, { toValue: 1, duration: CHAT_CHROME_ANIMATION.durationMs, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }).start();
       });
     });
     return () => { timers.forEach(clearTimeout); unsubscribe(); };

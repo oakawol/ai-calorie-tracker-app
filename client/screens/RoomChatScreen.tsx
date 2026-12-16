@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, AppState, BackHandler, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
@@ -1380,6 +1380,21 @@ export default function RoomChatScreen() {
   }, [signedIn, activeRoomId, showAiChat]);
   useEffect(() => { activeRoomRef.current = activeRoomId; setActiveChatRoom(activeRoomId); setChatImmersive(!!activeRoomId); setChatFullBleed(!!activeRoomId || showAiChat); }, [activeRoomId, showAiChat]);
   useEffect(() => () => { setChatImmersive(false); setChatFullBleed(false); }, []);
+  // Back is instant with no reverse animation. The back button, swipe back
+  // and Android back all land on the Social list right away.
+  const leaveChat = useCallback(() => {
+    void hapticTabSelect();
+    setChatImmersive(false);
+    setLeavingChat(true);
+  }, []);
+  useEffect(() => {
+    if (!activeRoomId && !showAiChat) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      leaveChat();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [activeRoomId, showAiChat, leaveChat]);
 
   useEffect(() => {
     void AsyncStorage.getItem(wallpaperKey).then(saved => {
@@ -2656,7 +2671,7 @@ export default function RoomChatScreen() {
     );
   }
 
-  if (showAiChat) return <ChatTransition leaving={leavingChat} onExited={() => { setShowAiChat(false); setLeavingChat(false); }}><AiChatScreen onBack={() => { setChatImmersive(false); setLeavingChat(true); }} /></ChatTransition>;
+  if (showAiChat) return <ChatTransition leaving={leavingChat} onExited={() => { setShowAiChat(false); setLeavingChat(false); }}><AiChatScreen onBack={leaveChat} /></ChatTransition>;
 
   if (!activeRoom) {
     return (
@@ -2904,7 +2919,7 @@ export default function RoomChatScreen() {
         style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top + 150, zIndex: 30, elevation: 9 }}
       />
       <View style={[styles.roomHeader, { paddingTop: insets.top + 8, paddingHorizontal: floatingHeader.paddingHorizontal }]}>
-        <Pressable accessibilityLabel="Back to Social list" onPress={() => { setChatImmersive(false); setLeavingChat(true); }} style={[styles.headerCircle, { width: floatingHeader.backSize, height: floatingHeader.backSize, borderRadius: floatingHeader.backSize / 2, backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }]}>
+        <Pressable accessibilityLabel="Back to Social list" onPress={leaveChat} style={[styles.headerCircle, { width: floatingHeader.backSize, height: floatingHeader.backSize, borderRadius: floatingHeader.backSize / 2, backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }]}>
           <ChevronLeft size={floatingHeader.backIconSize} color={floatingGlass.text} strokeWidth={2.2} />
         </Pressable>
         {showRoomSearch ? (

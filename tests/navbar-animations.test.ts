@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { CHAT_CHROME_ANIMATION, chatContainerMotion, navbarShardMotion } from '../shared/navbarAnimations';
+import { CHAT_CHROME_ANIMATION, chatChromeDurationMs, chatContainerMotion, navbarShardMotion } from '../shared/navbarAnimations';
 
 describe('original chat chrome animation', () => {
   it('uses one fixed one point five second animation', () => {
     expect(CHAT_CHROME_ANIMATION).toEqual({
       durationMs: 1500,
       reducedDurationMs: 220,
+      exitDurationMs: 0,
       headerTranslateY: -72,
       navbarTranslateY: 120,
       navbarScale: 0.94,
@@ -23,7 +24,21 @@ describe('original chat chrome animation', () => {
     const source = readFileSync('client/ChatTransition.tsx', 'utf8');
     expect(source).not.toContain('Animated.View');
     expect(source).not.toContain('transform');
-    expect(source).toContain('CHAT_CHROME_ANIMATION.durationMs');
+    expect(source).not.toContain('setTimeout');
+  });
+
+  it('leaves chat instantly with no reverse animation', () => {
+    expect(chatChromeDurationMs(true, false)).toBe(1500);
+    expect(chatChromeDurationMs(true, true)).toBe(220);
+    expect(chatChromeDurationMs(false, false)).toBe(0);
+    expect(chatChromeDurationMs(false, true)).toBe(0);
+    const layout = readFileSync('app/(tabs)/_layout.tsx', 'utf8');
+    expect(layout).toContain('immersiveAnim.setValue(0)');
+    expect(layout).not.toContain('[0, 200, 575, 1075]');
+    const room = readFileSync('client/screens/RoomChatScreen.tsx', 'utf8');
+    expect(room).toContain("BackHandler.addEventListener('hardwareBackPress'");
+    expect(room).toContain('onPress={leaveChat}');
+    expect(room).toContain('onBack={leaveChat}');
   });
 
   it('has no random or saved animation choice', () => {
@@ -46,7 +61,6 @@ describe('original chat chrome animation', () => {
     expect(layout).toContain('CHAT_CHROME_ANIMATION.navbarTranslateY');
     expect(layout).toContain('navbarShardMotion(i)');
     expect(layout).toContain('[0, 425, 875, 1300]');
-    expect(layout).toContain('[0, 200, 575, 1075]');
     expect(layout).toContain('subscribeChatFullBleed');
     expect(layout).toContain('marginTop: !desktop && fullBleed');
     expect(layout).not.toContain('navbarShardMotion(navbarAnimation');
