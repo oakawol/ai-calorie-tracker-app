@@ -210,17 +210,17 @@ export async function repairNtfyUser(config, credentials, options = {}) {
 }
 
 export function ntfyChatClickUrl(roomId) {
-  if (!roomId) return 'reshape:///chat';
-  if (!ROOM_ID_PATTERN.test(String(roomId))) return 'reshape:///chat';
-  return `reshape:///chat?roomId=${encodeURIComponent(roomId)}`;
+  if (!roomId) return 'oakawol:///chat';
+  if (!ROOM_ID_PATTERN.test(String(roomId))) return 'oakawol:///chat';
+  return `oakawol:///chat?roomId=${encodeURIComponent(roomId)}`;
 }
 
 export async function publishNtfyMessage(config, topic, message, options = {}) {
   if (!config?.configured || !TOPIC_PATTERN.test(String(topic || ''))) return false;
   const title = String(message?.title || 'Oakawol chat').slice(0, 160);
   const body = String(message?.body || 'You have a new chat message.').slice(0, 1000);
-  const click = String(message?.click || 'reshape:///chat');
-  if (!click.startsWith('reshape:///chat')) return false;
+  const click = String(message?.click || 'oakawol:///chat');
+  if (!click.startsWith('oakawol:///chat')) return false;
   try {
     const response = await ntfyRequest(config, '/', {
       token: config.publisherToken,

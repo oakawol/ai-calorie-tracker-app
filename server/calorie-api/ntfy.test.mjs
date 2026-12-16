@@ -95,9 +95,9 @@ test('ntfy publish uses publisher token exact room click and mention priority', 
   assert.equal(sent.init.headers.Authorization, `Bearer ${env.NTFY_PUBLISHER_TOKEN}`);
   assert.equal(sent.body.topic, credentials.topic);
   assert.equal(sent.body.priority, 5);
-  assert.equal(sent.body.click, `reshape:///chat?roomId=${roomId}`);
+  assert.equal(sent.body.click, `oakawol:///chat?roomId=${roomId}`);
   assert.equal(sent.body.actions[0].url, sent.body.click);
-  assert.equal(ntfyChatClickUrl('not a room'), 'reshape:///chat');
+  assert.equal(ntfyChatClickUrl('not a room'), 'oakawol:///chat');
 });
 
 test('ntfy repair recreates missing read access with same credentials', async () => {

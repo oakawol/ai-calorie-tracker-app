@@ -1793,7 +1793,7 @@ test('ntfy companion setup is private and chat alerts respect mute and mention',
   let publishes = calls.filter(call => call.url === '/' && call.authorization === `Bearer ${publisherToken}`);
   assert.equal(publishes.length, 1);
   assert.equal(publishes[0].body.topic, setup.topic);
-  assert.equal(publishes[0].body.click, `reshape:///chat?roomId=${room.id}`);
+  assert.equal(publishes[0].body.click, `oakawol:///chat?roomId=${room.id}`);
 
   await fetch(`${base}/rooms/${room.id}/messages`, {
     method: 'POST', headers: h1, body: JSON.stringify({ kind: 'text', text: 'Closed app hello' }),
