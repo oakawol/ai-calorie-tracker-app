@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Image, Text, View } from 'react-native';
 import { profileInitials, profilePhotoUpdatedAtFromAvatarRef } from '../shared/profilePhoto';
-import { oracleDownloadProfilePhotoDataUri } from '../src/lib/oracleAuth';
+import { cachedAvatarUriSync, hasExactCachedAvatar, loadCachedAvatarUri } from '../src/lib/avatarCache';
+import { oracleDownloadProfilePhotoBytes } from '../src/lib/oracleAuth';
 import { C } from './ui';
-
-const cache = new Map<string, string>();
 
 export default function ProfileAvatar({
   name,
@@ -22,33 +21,38 @@ export default function ProfileAvatar({
   size?: number;
 }) {
   const updatedAt = photoUpdatedAt ?? profilePhotoUpdatedAtFromAvatarRef(avatarRef);
-  const key = userId && updatedAt ? `${userId}:${updatedAt}` : '';
-  const [uri, setUri] = useState<string | null>(() => localPhotoUri ?? (key ? cache.get(key) ?? null : null));
+  const identity = userId || '';
+  // First frame comes from the phone file cache. No blank lazy load.
+  const [shown, setShown] = useState<{ identity: string; uri: string | null }>(() => ({
+    identity,
+    uri: localPhotoUri ?? cachedAvatarUriSync('profile', userId, updatedAt),
+  }));
+  const uri = localPhotoUri ?? (shown.identity === identity
+    ? shown.uri ?? cachedAvatarUriSync('profile', userId, updatedAt)
+    : cachedAvatarUriSync('profile', userId, updatedAt));
 
   useEffect(() => {
     let live = true;
     if (localPhotoUri) {
-      setUri(localPhotoUri);
+      setShown({ identity, uri: localPhotoUri });
       return () => { live = false; };
     }
     if (!userId || !updatedAt) {
-      setUri(null);
+      setShown({ identity, uri: null });
       return () => { live = false; };
     }
-    const cached = cache.get(key);
-    if (cached) {
-      setUri(cached);
-      return () => { live = false; };
-    }
-    setUri(null);
-    void oracleDownloadProfilePhotoDataUri(userId, updatedAt)
-      .then(next => {
-        cache.set(key, next);
-        if (live) setUri(next);
-      })
-      .catch(() => { if (live) setUri(null); });
+    const stored = cachedAvatarUriSync('profile', userId, updatedAt);
+    if (stored) setShown(current => (
+      current.identity === identity && current.uri === stored ? current : { identity, uri: stored }
+    ));
+    if (hasExactCachedAvatar('profile', userId, updatedAt)) return () => { live = false; };
+    // A newer photo downloads behind the stored older photo.
+    // The visible avatar swaps only when the new file is ready.
+    void loadCachedAvatarUri('profile', userId, updatedAt, () => oracleDownloadProfilePhotoBytes(userId, updatedAt))
+      .then(next => { if (live) setShown({ identity, uri: next }); })
+      .catch(() => { if (live && !stored) setShown({ identity, uri: null }); });
     return () => { live = false; };
-  }, [key, localPhotoUri, updatedAt, userId]);
+  }, [identity, localPhotoUri, updatedAt, userId]);
 
   return (
     <View

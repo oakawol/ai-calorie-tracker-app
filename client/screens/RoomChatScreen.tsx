@@ -11,7 +11,7 @@ import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
   connectRoomSocket, createRoom, deleteRoomMessage, deleteRoomMessageForMe, undoDeleteRoomMessageForMe, downloadRoomDocument, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, listRooms,
-  markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, removeRoomIcon, pinChatRoom, pinRoomMessage, reactToMessage, roomIconDataUri, roomImageBase64, roomImageDataUri, roomImageFileUri, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
+  markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, removeRoomIcon, pinChatRoom, pinRoomMessage, reactToMessage, roomIconBytes, roomImageBase64, roomImageDataUri, roomImageFileUri, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
   updateRoomProfile, type ChatRoom, type RoomMediaFilter, type RoomMessage, type RoomMusicState, type RoomSocket, type RoomWallpaperPresetId,
 } from '../../src/lib/roomChat';
 import { consumePendingChatRoom, registerChatNotifications, setActiveChatRoom } from '../../src/services/chatNotifications';
@@ -57,6 +57,7 @@ import { stepsSnapshotText } from '../../shared/stepsCard';
 import { REPLY_CARD_HEIGHT, WALLPAPER_CONTRAST, replyCardSummary } from '../../shared/replyCard';
 import { loadRoomQueue, newClientMessageId, persistQueuedBase64, persistQueuedFile, queuedFileBase64, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
 import { clearRoomCache, loadCachedRoomMessages, loadCachedRooms, removeCachedRoom, saveCachedRoomMessages, saveCachedRooms } from '../../src/lib/roomCache';
+import { cachedAvatarUriSync, hasExactCachedAvatar, loadCachedAvatarUri } from '../../src/lib/avatarCache';
 import { applyHiddenToRooms, applyMessageToRooms, applyRoomFieldToRooms, clearUnreadInRooms, mergeCachedWithFresh, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
 import { countNotViewed, deriveUnreadAnchor, UNREAD_ACCENT, unreadMessageIds, viewedReadAt, type UnreadAnchor } from '../../shared/unreadChat';
 
@@ -451,15 +452,35 @@ function WaveformScrub({ bars, progress, playing = false, own, onSeek }: { bars:
 }
 
 
-function RoomIconView({ room, fallbackName, fallbackUserId, fallbackAvatarRef, size }: { room: ChatRoom; fallbackName?: string; fallbackUserId?: string; fallbackAvatarRef?: string; size: number }) {
-  const [uri, setUri] = useState<string | null>(null);
+function RoomIconView({ room, accountId, fallbackName, fallbackUserId, fallbackAvatarRef, size }: { room: ChatRoom; accountId?: string; fallbackName?: string; fallbackUserId?: string; fallbackAvatarRef?: string; size: number }) {
   const icon = room.icon;
+  const version = icon?.kind === 'photo' ? icon.updatedAt || 1 : 0;
+  // First frame comes from the phone file cache. No blank lazy load.
+  const [shown, setShown] = useState<{ roomId: string; uri: string | null }>(() => ({
+    roomId: room.id,
+    uri: cachedAvatarUriSync('group', room.id, version, accountId),
+  }));
+  const uri = shown.roomId === room.id
+    ? shown.uri ?? cachedAvatarUriSync('group', room.id, version, accountId)
+    : cachedAvatarUriSync('group', room.id, version, accountId);
   useEffect(() => {
     let alive = true;
-    if (icon?.kind === 'photo') roomIconDataUri(room.id).then(value => { if (alive) setUri(value); }).catch(() => undefined);
-    else setUri(null);
+    if (icon?.kind !== 'photo' || !accountId) {
+      setShown({ roomId: room.id, uri: null });
+      return () => { alive = false; };
+    }
+    const stored = cachedAvatarUriSync('group', room.id, version, accountId);
+    if (stored) setShown(current => (
+      current.roomId === room.id && current.uri === stored ? current : { roomId: room.id, uri: stored }
+    ));
+    if (hasExactCachedAvatar('group', room.id, version, accountId)) return () => { alive = false; };
+    // A changed group icon downloads behind the stored older icon.
+    // The visible icon swaps only when the new file is ready.
+    void loadCachedAvatarUri('group', room.id, version, () => roomIconBytes(room.id), accountId)
+      .then(value => { if (alive) setShown({ roomId: room.id, uri: value }); })
+      .catch(() => undefined);
     return () => { alive = false; };
-  }, [room.id, icon?.kind, icon?.updatedAt]);
+  }, [accountId, icon?.kind, room.id, version]);
   if (icon?.kind === 'emoji' && icon.value) return <Text style={{ fontSize: size * 0.62 }}>{icon.value}</Text>;
   if (icon?.kind === 'photo' && uri) return <Image source={{ uri }} style={{ width: size, height: size, borderRadius: size / 2 }} resizeMode="cover" />;
   return <ProfileAvatar name={fallbackName || room.name} userId={fallbackUserId} avatarRef={fallbackAvatarRef} size={size} />;
@@ -2748,7 +2769,7 @@ export default function RoomChatScreen() {
                 ])}
                 style={[styles.roomRow, { backgroundColor: colors.card, borderColor: room.unread > 0 ? dm.accent : 'transparent', borderWidth: room.unread > 0 ? 1.5 : 0 }]}>
                 <View style={[styles.roomAvatar, { backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
-                  <RoomIconView room={room} fallbackName={other ? memberDisplayName(other) : room.name} fallbackUserId={other?.userId} fallbackAvatarRef={other?.avatarId} size={44} />
+                  <RoomIconView room={room} accountId={me} fallbackName={other ? memberDisplayName(other) : room.name} fallbackUserId={other?.userId} fallbackAvatarRef={other?.avatarId} size={44} />
                   {room.members.some(member => member.online && member.userId !== me) && <View accessibilityLabel="Active now" style={[styles.onlineDot, { backgroundColor: dm.online, borderColor: colors.bg }]} />}
                 </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
@@ -2900,7 +2921,7 @@ export default function RoomChatScreen() {
           <>
             <Pressable accessibilityLabel="Change group icon" onPress={() => setShowIcon(true)} style={{ width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, alignItems: 'center', justifyContent: 'center', flexShrink: 0, zIndex: 2 }}>
               <View style={[styles.floatingGlass, { width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, borderRadius: floatingHeader.avatarSize / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }]}>
-                <RoomIconView room={activeRoom} fallbackName={memberDisplayName(activeRoom.members.find(member => member.userId !== me)) || activeRoom.name} fallbackUserId={activeRoom.members.find(member => member.userId !== me)?.userId} fallbackAvatarRef={activeRoom.members.find(member => member.userId !== me)?.avatarId} size={floatingHeader.avatarSize - 6} />
+                <RoomIconView room={activeRoom} accountId={me} fallbackName={memberDisplayName(activeRoom.members.find(member => member.userId !== me)) || activeRoom.name} fallbackUserId={activeRoom.members.find(member => member.userId !== me)?.userId} fallbackAvatarRef={activeRoom.members.find(member => member.userId !== me)?.avatarId} size={floatingHeader.avatarSize - 6} />
               </View>
               {activeRecorders.length ? (
                 <View style={{ position: 'absolute', right: -7, bottom: -7 }}>
@@ -3573,6 +3594,7 @@ export default function RoomChatScreen() {
         avatar={(
           <RoomIconView
             room={activeRoom}
+            accountId={me}
             fallbackName={memberDisplayName(activeRoom.members.find(member => member.userId !== me)) || activeRoom.name}
             fallbackUserId={activeRoom.members.find(member => member.userId !== me)?.userId}
             fallbackAvatarRef={activeRoom.members.find(member => member.userId !== me)?.avatarId}
@@ -3640,7 +3662,7 @@ export default function RoomChatScreen() {
           <Text style={[styles.sheetTitle, { color: colors.text }]}>Change group icon</Text>
           <View style={{ alignItems: 'center' }}>
             <View style={[styles.roomAvatar, { width: 84, height: 84, borderRadius: 42, backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
-              <RoomIconView room={activeRoom} fallbackName={memberDisplayName(activeRoom.members.find(member => member.userId !== me)) || activeRoom.name} fallbackUserId={activeRoom.members.find(member => member.userId !== me)?.userId} fallbackAvatarRef={activeRoom.members.find(member => member.userId !== me)?.avatarId} size={66} />
+              <RoomIconView room={activeRoom} accountId={me} fallbackName={memberDisplayName(activeRoom.members.find(member => member.userId !== me)) || activeRoom.name} fallbackUserId={activeRoom.members.find(member => member.userId !== me)?.userId} fallbackAvatarRef={activeRoom.members.find(member => member.userId !== me)?.avatarId} size={66} />
             </View>
             <Text style={{ color: colors.muted, fontSize: 12, marginTop: 8 }}>The icon will be visible to the whole group</Text>
           </View>

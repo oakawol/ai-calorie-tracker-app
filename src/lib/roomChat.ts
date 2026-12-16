@@ -658,7 +658,7 @@ export async function roomImageBase64(roomId: string, messageId: string): Promis
   return bytesToBase64(bytes);
 }
 
-async function roomPhotoDataUri(path: string, errorText: string): Promise<string> {
+async function roomPhotoBytes(path: string, errorText: string): Promise<{ bytes: Uint8Array; mimeType: string }> {
   const token = await oracleSessionToken();
   if (!token) throw new Error('Sign in again.');
   const response = await fetch(`${CALORIE_API_URL}${path}`, {
@@ -667,6 +667,11 @@ async function roomPhotoDataUri(path: string, errorText: string): Promise<string
   if (!response.ok) throw new Error(errorText);
   const mimeType = response.headers.get('content-type')?.split(';')[0] || 'image/jpeg';
   const bytes = new Uint8Array(await response.arrayBuffer());
+  return { bytes, mimeType };
+}
+
+async function roomPhotoDataUri(path: string, errorText: string): Promise<string> {
+  const { bytes, mimeType } = await roomPhotoBytes(path, errorText);
   return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
 }
 
@@ -676,6 +681,10 @@ export async function roomWallpaperDataUri(roomId: string): Promise<string> {
 
 export async function roomIconDataUri(roomId: string): Promise<string> {
   return roomPhotoDataUri(`/rooms/${roomId}/icon/media`, 'Group icon photo not found.');
+}
+
+export async function roomIconBytes(roomId: string): Promise<{ bytes: Uint8Array; mimeType: string }> {
+  return roomPhotoBytes(`/rooms/${roomId}/icon/media`, 'Group icon photo not found.');
 }
 
 export async function roomVoiceFileUri(roomId: string, message: RoomMessage): Promise<string> {

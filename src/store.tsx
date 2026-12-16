@@ -18,6 +18,7 @@ import { hasInlineMealPhoto, inlinePhotoBase64, orphanedPhotoIds } from '../shar
 import { migrateProfileAvatar } from '../shared/profilePhoto';
 import { normalizeGenderProfile } from '../shared/gender';
 import { DEFAULT_APP_SETTINGS, emptyExtras, foodSnapshot, type AccountData } from './lib/accountData';
+import { clearAvatarCache, setActiveAvatarCacheAccount } from './lib/avatarCache';
 
 export interface AppUser { id: string; email?: string }
 interface NutritionContext extends AccountData {
@@ -175,6 +176,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   }
   async function loadOracleAccount(oracleUser: AppUser) {
     cancelOracleSync();
+    if (userRef.current && userRef.current.id !== oracleUser.id) clearAvatarCache(userRef.current.id);
+    setActiveAvatarCacheAccount(oracleUser.id);
     diaryLoadedRef.current = false;
     const turn = ++revision.current;
     void AsyncStorage.setItem(LAST_ORACLE_USER_KEY, JSON.stringify(oracleUser)).catch(() => undefined);
@@ -221,6 +224,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   }
   async function loadGuestAccount() {
     cancelOracleSync();
+    if (userRef.current) clearAvatarCache(userRef.current.id);
+    setActiveAvatarCacheAccount(null);
     const turn = ++revision.current;
     setAuthKind('guest');
     userRef.current = null; setUser(null); setReady(false); setError(null);
@@ -372,7 +377,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async uploadMealPhoto(imageBase64) { if (authKind.current !== 'oracle') return null; return oracleUploadPhoto(imageBase64); },
     async weeklyReportEmail() { if (authKind.current !== 'oracle') return false; return oracleWeeklyReportPreference(); },
     async setWeeklyReportEmail(enabled) { if (authKind.current !== 'oracle') throw new Error('Sign in with your Oakawol email account first.'); return oracleSetWeeklyReportPreference(enabled); },
-    async deleteAccount() { if (authKind.current !== 'oracle' || !userRef.current) throw new Error('Account deletion is available for your Oakawol email account.'); const owner = userRef.current.id; await oracleDeleteAccount(); await AsyncStorage.removeItem(accountKey(owner)); await loadGuestAccount(); },
+    async deleteAccount() { if (authKind.current !== 'oracle' || !userRef.current) throw new Error('Account deletion is available for your Oakawol email account.'); const owner = userRef.current.id; await oracleDeleteAccount(); clearAvatarCache(owner); await AsyncStorage.removeItem(accountKey(owner)); await loadGuestAccount(); },
     healthSyncMessage, runWeeklyCoach,
     async addWater(amountMl, date = selectedDate) {
       parseLocalDate(date);
@@ -452,6 +457,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async verifyOtp(email, code) { const oracleUser = await verifyEmailOtp(email, code); await loadOracleAccount(oracleUser); },
     async signOut() {
       cancelOracleSync();
+      if (userRef.current) clearAvatarCache(userRef.current.id);
       if (authKind.current === 'oracle') await unregisterChatNotifications().catch(() => undefined);
       if (authKind.current === 'oracle') await oracleLogout();
       await loadGuestAccount();

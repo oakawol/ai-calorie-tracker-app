@@ -325,7 +325,7 @@ export async function oracleDeleteProfilePhoto(): Promise<void> {
   await call('/profile-photo', { method: 'DELETE' }, true);
 }
 
-export async function oracleDownloadProfilePhotoDataUri(userId: string, updatedAt: number): Promise<string> {
+export async function oracleDownloadProfilePhotoBytes(userId: string, updatedAt: number): Promise<{ bytes: Uint8Array; mimeType: string }> {
   const token = await getToken();
   if (!token) throw new Error('Sign in again.');
   let response: Response;
@@ -334,5 +334,10 @@ export async function oracleDownloadProfilePhotoDataUri(userId: string, updatedA
   } catch { throw new Error('Could not reach the Oakawol server.'); }
   if (!response.ok) throw new Error('This profile photo is not available.');
   const bytes = new Uint8Array(await response.arrayBuffer());
+  return { bytes, mimeType: response.headers.get('content-type')?.split(';')[0] || 'image/jpeg' };
+}
+
+export async function oracleDownloadProfilePhotoDataUri(userId: string, updatedAt: number): Promise<string> {
+  const { bytes } = await oracleDownloadProfilePhotoBytes(userId, updatedAt);
   return `data:image/jpeg;base64,${bytesToBase64(bytes)}`;
 }
