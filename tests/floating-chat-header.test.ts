@@ -1,0 +1,49 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../shared/floatingChatHeader';
+
+const roomChat = readFileSync('client/screens/RoomChatScreen.tsx', 'utf8');
+
+describe('floating chat header', () => {
+  it('matches the approved preview sizes on a wide phone', () => {
+    expect(floatingChatHeaderLayout(420)).toMatchObject({
+      backSize: 52,
+      avatarSize: 52,
+      pillHeight: 56,
+      actionSize: 48,
+      paddingHorizontal: 16,
+      actionGap: 4,
+    });
+    expect(floatingChatHeaderClearance(420, 47)).toBe(123);
+  });
+
+  it('keeps every action available on compact phones and tablets', () => {
+    expect(floatingChatHeaderLayout(360)).toMatchObject({ backSize: 42, avatarSize: 42, actionSize: 42 });
+    expect(floatingChatHeaderLayout(834)).toMatchObject({ backSize: 52, avatarSize: 52, actionSize: 48 });
+    expect(roomChat).not.toContain('{!compactChat && (');
+    expect(roomChat).toContain('accessibilityLabel="Music party"');
+    expect(roomChat).toContain('accessibilityLabel="Search in room"');
+    expect(roomChat).toContain('<MoreHorizontal');
+  });
+
+  it('uses translucent glass in pure black and pure white', () => {
+    expect(floatingChatGlass(true, false).circle).toBe('rgba(28,28,34,0.80)');
+    expect(floatingChatGlass(false, false).circle).toBe('rgba(255,255,255,0.80)');
+    expect(floatingChatGlass(false, true).text).toBe('#FFFFFF');
+    expect(roomChat).toContain("backgroundColor: 'transparent'");
+    expect(roomChat).toContain('styles.floatingNamePill');
+    expect(roomChat).toContain('floatingGlass.composer');
+  });
+
+  it('lets messages scroll under the header and clears the unread divider', () => {
+    expect(roomChat).toContain("roomHeader: { position: 'absolute'");
+    expect(roomChat).toContain('paddingTop: floatingHeaderClearance');
+    expect(roomChat).toContain('viewOffset: floatingHeaderClearance');
+    expect(roomChat).toContain('height: insets.top + 150');
+  });
+
+  it('hides right actions during typing or recording presence', () => {
+    expect(roomChat.match(/hidden=\{hideHeaderPresenceActions\}/g)).toHaveLength(3);
+    expect(roomChat).toContain("status.kind === 'typing' ? '#4ADE80'");
+  });
+});
