@@ -60,7 +60,7 @@ export function startRoomVideoSave(
       fileUri = `${fileSystem.cacheDirectory}room-video-${message.id}.${extension}`;
       const existing = await fileSystem.getInfoAsync(fileUri).catch(() => null);
       if (!existing?.exists || message.bytes <= 0 || existing.size !== message.bytes) {
-        const source = await roomVideoSource(roomId, message.id);
+        const source = await roomVideoSource(roomId, message.id, message, { primeCache: false });
         if (cancelled) return 'cancelled';
         const download = fileSystem.createDownloadResumable(
           source.uri,

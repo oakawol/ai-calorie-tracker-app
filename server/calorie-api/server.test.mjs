@@ -2122,3 +2122,153 @@ test('weekly report recalculates Jhatva ingredients and coverage', async () => {
   assert.equal(report.microRows.find(row => row.key === 'sugar_g').coveragePct, 100);
   assert.ok(report.microCoveragePct > 0);
 });
+
+test('cloud video signed range forward and delete reference checks', async t => {
+  const objects = new Map();
+  const r2 = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const key = decodeURIComponent(url.pathname.replace(/^\/oakawol-videos\//, ''));
+    if (req.method === 'PUT') {
+      const chunks = [];
+      req.on('data', chunk => chunks.push(chunk));
+      req.on('end', () => {
+        objects.set(key, { bytes: Buffer.concat(chunks), sha256: req.headers['x-amz-meta-sha256'] || '' });
+        res.writeHead(200, { ETag: '"fake-etag"' });
+        res.end();
+      });
+      return;
+    }
+    const object = objects.get(key);
+    if (!object) {
+      res.writeHead(404, { 'Content-Type': 'application/xml' });
+      res.end('<Error><Code>NoSuchKey</Code></Error>');
+      return;
+    }
+    if (req.method === 'HEAD') {
+      res.writeHead(200, {
+        'Content-Length': object.bytes.length,
+        'Content-Type': 'video/mp4',
+        'x-amz-meta-sha256': object.sha256,
+        ETag: '"fake-etag"',
+      });
+      res.end();
+      return;
+    }
+    if (req.method === 'DELETE') {
+      objects.delete(key);
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    if (req.method === 'GET') {
+      const range = String(req.headers.range || '').match(/^bytes=(\d+)-(\d+)$/);
+      if (range) {
+        const start = Number(range[1]);
+        const end = Math.min(object.bytes.length - 1, Number(range[2]));
+        res.writeHead(206, {
+          'Content-Type': 'video/mp4',
+          'Content-Length': end - start + 1,
+          'Content-Range': `bytes ${start}-${end}/${object.bytes.length}`,
+          'Accept-Ranges': 'bytes',
+        });
+        res.end(object.bytes.subarray(start, end + 1));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': object.bytes.length });
+      res.end(object.bytes);
+      return;
+    }
+    res.writeHead(405);
+    res.end();
+  });
+  await new Promise(resolve => r2.listen(0, '127.0.0.1', resolve));
+  t.after(() => r2.close());
+  const endpoint = `http://127.0.0.1:${r2.address().port}`;
+  const { base, dbPath } = await startServer(t, {
+    R2_ACCOUNT_ID: '123456789abcdef0123456789abcdef0',
+    R2_BUCKET: 'oakawol-videos',
+    R2_ACCESS_KEY_ID: 'test-access-key',
+    R2_SECRET_ACCESS_KEY: 'test-secret-key',
+    R2_ENDPOINT: endpoint,
+    R2_ALLOW_LOCAL_ENDPOINT: '1',
+    R2_MIGRATION_ENABLED: '0',
+    R2_ORPHAN_CLEANUP_ENABLED: '0',
+  });
+  const health = await (await fetch(`${base}/health`)).json();
+  assert.equal(health.videoStorage.configured, true);
+  assert.equal(health.videoCompression.preset, 'faster');
+  assert.equal(health.videoCompression.crf, 20);
+  assert.equal(JSON.stringify(health).includes('test-secret-key'), false);
+
+  const roomId = '11111111-1111-4111-8111-111111111111';
+  const targetRoomId = '22222222-2222-4222-8222-222222222222';
+  const messageId = '33333333-3333-4333-8333-333333333333';
+  const key = 'videos/2026/12/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.mp4';
+  const bytes = Buffer.from('0123456789abcdef');
+  const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+  objects.set(key, { bytes, sha256 });
+  const db = new DatabaseSync(dbPath);
+  const now = Date.now();
+  db.prepare('INSERT INTO rooms (id, name, invite_code, owner_id, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(roomId, 'Video room', 'VIDEOONE', 'user-1', now);
+  db.prepare('INSERT INTO rooms (id, name, invite_code, owner_id, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(targetRoomId, 'Target room', 'VIDEOTWO', 'user-1', now);
+  db.prepare('INSERT INTO room_members (room_id, user_id, display_name, joined_at) VALUES (?, ?, ?, ?)')
+    .run(roomId, 'user-1', 'Aviral', now);
+  db.prepare('INSERT INTO room_members (room_id, user_id, display_name, joined_at) VALUES (?, ?, ?, ?)')
+    .run(targetRoomId, 'user-1', 'Aviral', now);
+  db.prepare(`INSERT INTO room_messages
+    (id, room_id, user_id, sender_name, kind, text, mime_type, bytes, duration_ms, created_at, media_status, media_storage, media_r2_key, media_sha256)
+    VALUES (?, ?, ?, ?, 'video', '', 'video/mp4', ?, 1000, ?, 'ready', 'r2', ?, ?)`)
+    .run(messageId, roomId, 'user-1', 'Aviral', bytes.length, now, key, sha256);
+  db.close();
+
+  const memberHeaders = { Authorization: `Bearer ${TOKEN}` };
+  const signedResponse = await fetch(`${base}/rooms/${roomId}/messages/${messageId}/video-url`, { headers: memberHeaders });
+  assert.equal(signedResponse.status, 200);
+  const signed = await signedResponse.json();
+  assert.equal(signed.storage, 'cloud');
+  assert.match(signed.url, /X-Amz-Signature=[a-f0-9]{64}/);
+  assert.equal(signed.url.includes('test-secret-key'), false);
+  const rangeResponse = await fetch(signed.url, { headers: { Range: 'bytes=2-5' } });
+  assert.equal(rangeResponse.status, 206);
+  assert.equal(rangeResponse.headers.get('content-range'), 'bytes 2-5/16');
+  assert.equal(await rangeResponse.text(), '2345');
+
+  const outsider = await fetch(`${base}/rooms/${roomId}/messages/${messageId}/video-url`, {
+    headers: { Authorization: `Bearer ${TOKEN2}` },
+  });
+  assert.equal(outsider.status, 404);
+
+  const media = await fetch(`${base}/rooms/${roomId}/messages/${messageId}/media`, {
+    headers: memberHeaders,
+    redirect: 'manual',
+  });
+  assert.equal(media.status, 307);
+  assert.match(media.headers.get('location'), /X-Amz-Signature=[a-f0-9]{64}/);
+
+  const forwardedResponse = await fetch(`${base}/rooms/${roomId}/messages/${messageId}/forward`, {
+    method: 'POST',
+    headers: { ...memberHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ targetRoomId, clientMessageId: 'forward-cloud-video-one' }),
+  });
+  assert.equal(forwardedResponse.status, 201);
+  const forwarded = (await forwardedResponse.json()).message;
+  assert.equal(forwarded.mediaStorage, 'cloud');
+
+  const deletedOriginal = await fetch(`${base}/rooms/${roomId}/messages/${messageId}`, {
+    method: 'DELETE',
+    headers: memberHeaders,
+  });
+  assert.equal(deletedOriginal.status, 200);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(objects.has(key), true);
+
+  const deletedForward = await fetch(`${base}/rooms/${targetRoomId}/messages/${forwarded.id}`, {
+    method: 'DELETE',
+    headers: memberHeaders,
+  });
+  assert.equal(deletedForward.status, 200);
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(objects.has(key), false);
+});

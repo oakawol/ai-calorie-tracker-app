@@ -13,6 +13,7 @@ import {
 } from './chatMediaCache';
 import { sanitizeRoomMusicState } from '../../shared/roomMusic';
 import type { StepsSnapshot } from '../../shared/stepsCard';
+import { parseVideoStorageStatus, trustedVideoSourceUrl, type VideoStorageStatus } from '../../shared/videoStorage';
 
 export type { FaceLensSpec, FaceLensTrack };
 export type { StepsSnapshot };
@@ -81,6 +82,7 @@ export interface RoomMessage {
   delivered: boolean;
   read: boolean;
   mediaStatus?: 'ready' | 'processing' | 'failed';
+  mediaStorage?: 'cloud' | 'server';
   fileName?: string;
   width?: number;
   height?: number;
@@ -610,6 +612,77 @@ export async function roomMediaBytes(roomId: string, messageId: string): Promise
   return { bytes: new Uint8Array(await response.arrayBuffer()), mimeType };
 }
 
+async function fetchRoomVideoSource(
+  roomId: string,
+  messageId: string,
+): Promise<{ uri: string; headers: Record<string, string>; storage: 'cloud' | 'server'; expiresAt: number | null }> {
+  const token = await oracleSessionToken();
+  if (!token) throw new Error('Sign in again.');
+  const fallback = {
+    uri: `${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/media`,
+    headers: { Authorization: `Bearer ${token}` },
+    storage: 'server' as const,
+    expiresAt: null,
+  };
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    let response: Response;
+    try {
+      response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/video-url`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!response.ok) return fallback;
+    const body = await response.json() as {
+      url?: unknown;
+      storage?: unknown;
+      expiresAt?: unknown;
+    };
+    if (body.storage === 'cloud') {
+      const uri = trustedVideoSourceUrl(body.url, CALORIE_API_URL);
+      if (!uri) return fallback;
+      return {
+        uri,
+        headers: {},
+        storage: 'cloud',
+        expiresAt: typeof body.expiresAt === 'number' ? body.expiresAt : null,
+      };
+    }
+    if (typeof body.url === 'string' && body.url.startsWith(`/rooms/${roomId}/messages/${messageId}/media`)) {
+      return { ...fallback, uri: `${CALORIE_API_URL}${body.url}` };
+    }
+    return fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function roomVideoBytes(
+  roomId: string,
+  message: RoomMessage,
+): Promise<{ bytes: Uint8Array; mimeType: string }> {
+  const source = await fetchRoomVideoSource(roomId, message.id);
+  const response = await fetch(source.uri, { headers: source.headers });
+  if (!response.ok) throw new Error('This video is no longer available.');
+  const mimeType = response.headers.get('content-type')?.split(';')[0] || message.mimeType || 'video/mp4';
+  return { bytes: new Uint8Array(await response.arrayBuffer()), mimeType };
+}
+
+export async function videoStorageStatus(): Promise<VideoStorageStatus | null> {
+  try {
+    const response = await fetch(`${CALORIE_API_URL}/health`);
+    if (!response.ok) return null;
+    const body = await response.json() as { videoStorage?: unknown };
+    return parseVideoStorageStatus(body.videoStorage);
+  } catch {
+    return null;
+  }
+}
+
 export async function roomImageDataUri(roomId: string, messageId: string): Promise<string> {
   const { bytes, mimeType } = await roomMediaBytes(roomId, messageId);
   const resolved = resolveRoomImageMimeType({ bytes, mimeType }) || mimeType;
@@ -813,7 +886,7 @@ export async function roomVideoFileUri(roomId: string, message: RoomMessage): Pr
     extension: roomVideoExtension(message.mimeType, message.fileName),
     expectedBytes: message.bytes,
     touch: true,
-    download: () => roomMediaBytes(roomId, message.id),
+    download: () => roomVideoBytes(roomId, message),
   });
 }
 
@@ -887,7 +960,9 @@ async function runRoomMediaPrimeQueue(): Promise<void> {
             repairFormat: kind === 'photo'
               ? header => roomImageCacheFormat(header, next.message.mimeType, next.message)
               : undefined,
-            download: () => roomMediaBytes(next.roomId, next.message.id),
+            download: () => kind === 'video'
+              ? roomVideoBytes(next.roomId, next.message)
+              : roomMediaBytes(next.roomId, next.message.id),
           });
         }
       } catch {
@@ -1115,20 +1190,19 @@ export async function roomVideoSource(
   roomId: string,
   messageId: string,
   message?: RoomMessage,
+  options?: { primeCache?: boolean },
 ): Promise<{ uri: string; headers: Record<string, string> }> {
   if (message) {
     const saved = roomMediaCachedUriSync(roomId, message);
     if (saved) return { uri: saved, headers: {} };
-    // First open streams at once and saves the stored file in background.
-    // Later opens play from the phone with no download.
-    void roomVideoFileUri(roomId, message).catch(() => undefined);
+    if (options?.primeCache !== false) {
+      // First open streams at once and saves the stored file in background.
+      // Later opens play from the phone with no download.
+      void roomVideoFileUri(roomId, message).catch(() => undefined);
+    }
   }
-  const token = await oracleSessionToken();
-  if (!token) throw new Error('Sign in again.');
-  return {
-    uri: `${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/media`,
-    headers: { Authorization: `Bearer ${token}` },
-  };
+  const source = await fetchRoomVideoSource(roomId, messageId);
+  return { uri: source.uri, headers: source.headers };
 }
 
 // Raw binary upload keeps every original photo byte intact.
@@ -1199,8 +1273,8 @@ export async function uploadRoomImage(
 
 /**
  * Raw binary upload so big videos do not bloat through base64.
- * Videos up to 20 MB stay as they are. Bigger videos up to 200 MB are
- * compressed on Oracle to just under 20 MB with quality first settings.
+ * Small H264 MP4 videos stay as they are. Bigger videos up to 200 MB are
+ * compressed fast to just under 20 MB with visually lossless settings.
  */
 export async function uploadRoomVideo(
   roomId: string,

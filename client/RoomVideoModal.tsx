@@ -28,11 +28,12 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'permission' | 'error';
 type VideoModule = typeof import('expo-video');
 type VideoSource = { uri: string; headers: Record<string, string> };
 
-const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFallbackSeconds, bottomInset }: {
+const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFallbackSeconds, bottomInset, onRetrySource }: {
   source: VideoSource;
   module: VideoModule;
   durationFallbackSeconds: number;
   bottomInset: number;
+  onRetrySource: () => Promise<VideoSource>;
 }) {
   const { VideoView, useVideoPlayer } = module;
   const player = useVideoPlayer(source, instance => {
@@ -159,11 +160,15 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
   const retryPlayback = useCallback(() => {
     void hapticStrongSelection();
     setStatus('loading');
-    void player.replaceAsync(source).then(() => {
-      player.playbackRate = speedRef.current;
-      player.play();
-    }).catch(() => setStatus('error'));
-  }, [player, source]);
+    void onRetrySource()
+      .catch(() => source)
+      .then(nextSource => player.replaceAsync(nextSource))
+      .then(() => {
+        player.playbackRate = speedRef.current;
+        player.play();
+      })
+      .catch(() => setStatus('error'));
+  }, [onRetrySource, player, source]);
 
   const shownTime = scrubbing ? scrubTime : currentTime;
   const progressFraction = duration > 0 ? Math.min(1, Math.max(0, shownTime / duration)) : 0;
@@ -416,6 +421,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
             module={videoModule}
             durationFallbackSeconds={Math.max(0, (message.durationMs || 0) / 1000)}
             bottomInset={insets.bottom}
+            onRetrySource={() => roomVideoSource(roomId, message.id, message, { primeCache: false })}
           />
         ) : (
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 28 }}>
