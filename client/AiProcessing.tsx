@@ -41,6 +41,7 @@ export interface AiJobOptions<T> {
 interface AiProcessingContextValue {
   startAiJob: <T>(options: AiJobOptions<T>) => boolean;
   isAiJobActive: (key: string) => boolean;
+  setAiCoachChatOpen: (open: boolean) => void;
 }
 
 interface InternalJob extends AiJobSnapshot {
@@ -59,6 +60,7 @@ interface InternalJob extends AiJobSnapshot {
 const AiProcessingContext = createContext<AiProcessingContextValue>({
   startAiJob: () => false,
   isAiJobActive: () => false,
+  setAiCoachChatOpen: () => undefined,
 });
 
 export function useAiProcessing(): AiProcessingContextValue {
@@ -375,6 +377,11 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
   const insets = useSafeAreaInsets();
   const jobsRef = useRef(new Map<string, InternalJob>());
   const [jobs, setJobs] = useState<AiJobSnapshot[]>([]);
+  const [aiCoachChatOpenCount, setAiCoachChatOpenCount] = useState(0);
+
+  const setAiCoachChatOpen = useCallback((open: boolean) => {
+    setAiCoachChatOpenCount(current => Math.max(0, current + (open ? 1 : -1)));
+  }, []);
 
   const sync = useCallback(() => {
     setJobs([...jobsRef.current.values()].map(job => ({
@@ -545,9 +552,13 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
     jobsRef.current.clear();
   }, []);
 
-  const value = useMemo(() => ({ startAiJob, isAiJobActive }), [isAiJobActive, startAiJob]);
-  const foreground = foregroundAiJob(jobs);
-  const background = backgroundAiJobs(jobs);
+  const value = useMemo(
+    () => ({ startAiJob, isAiJobActive, setAiCoachChatOpen }),
+    [isAiJobActive, setAiCoachChatOpen, startAiJob],
+  );
+  const aiCoachChatOpen = aiCoachChatOpenCount > 0;
+  const foreground = foregroundAiJob(jobs, aiCoachChatOpen);
+  const background = backgroundAiJobs(jobs, aiCoachChatOpen);
 
   return (
     <AiProcessingContext.Provider value={value}>

@@ -44,6 +44,22 @@ describe('AI processing sheet state', () => {
     expect(backgroundAiJobs([background, foreground])).toEqual([background]);
   });
 
+  it('hides global AI overlays only while AI Coach chat is open', () => {
+    const coach = job({
+      id: 'coach',
+      key: 'ai-chat:one',
+      title: 'AI is thinking of a reply',
+      foreground: false,
+    });
+    const food = job({ id: 'food', key: 'food-photo', foreground: false, status: 'ready' });
+    const sheet = job({ id: 'sheet', key: 'ai-chat:two', foreground: true });
+
+    expect(backgroundAiJobs([coach, food], true)).toEqual([]);
+    expect(foregroundAiJob([sheet], true)).toBeUndefined();
+    expect(backgroundAiJobs([coach, food], false)).toEqual([coach, food]);
+    expect(foregroundAiJob([sheet], false)).toBe(sheet);
+  });
+
   it('wires every long AI flow through the shared sheet', () => {
     const log = readFileSync('client/screens/LogScreen.tsx', 'utf8');
     const voice = readFileSync('client/VoiceMealCard.tsx', 'utf8');
@@ -70,6 +86,10 @@ describe('AI processing sheet state', () => {
     expect(voice).toContain('estimateVoiceMeal({ text })');
     expect(chat).toContain("aiJobKey('ai-chat'");
     expect(chat).toContain('showAfterMs: attachedPhoto ? 1800 : 3200');
+    expect(chat).toContain('aiProcessing.setAiCoachChatOpen(true)');
+    expect(chat).toContain('aiProcessing.setAiCoachChatOpen(false)');
+    expect(sheet).toContain('backgroundAiJobs(jobs, aiCoachChatOpen)');
+    expect(sheet).toContain('foregroundAiJob(jobs, aiCoachChatOpen)');
     expect(sheet).toContain('Process in Background');
     expect(sheet).toContain('useReducedMotion');
     expect(sheet).toContain('controller.abort()');

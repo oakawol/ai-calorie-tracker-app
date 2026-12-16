@@ -28,10 +28,18 @@ export function findDuplicateAiJob(jobs: AiJobSnapshot[], key: string): AiJobSna
   return jobs.find(job => job.key === key);
 }
 
-export function foregroundAiJob(jobs: AiJobSnapshot[]): AiJobSnapshot | undefined {
+export function foregroundAiJob(
+  jobs: AiJobSnapshot[],
+  aiCoachChatOpen = false,
+): AiJobSnapshot | undefined {
+  if (aiCoachChatOpen) return undefined;
   return jobs.find(job => job.foreground);
 }
 
-export function backgroundAiJobs(jobs: AiJobSnapshot[]): AiJobSnapshot[] {
+export function backgroundAiJobs(
+  jobs: AiJobSnapshot[],
+  aiCoachChatOpen = false,
+): AiJobSnapshot[] {
+  if (aiCoachChatOpen) return [];
   return jobs.filter(job => !job.foreground);
 }

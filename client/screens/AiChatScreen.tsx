@@ -316,10 +316,15 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
 
   useFocusEffect(useCallback(() => {
+    aiProcessing.setAiCoachChatOpen(true);
     setChatImmersive(true);
     setChatFullBleed(true);
-    return () => { setChatImmersive(false); setChatFullBleed(false); };
-  }, []));
+    return () => {
+      aiProcessing.setAiCoachChatOpen(false);
+      setChatImmersive(false);
+      setChatFullBleed(false);
+    };
+  }, [aiProcessing]));
 
   useEffect(() => {
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setKeyboardOpen(true));
