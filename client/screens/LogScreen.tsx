@@ -19,7 +19,7 @@ import { aiJobKey } from '../../shared/aiProcessing';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { combineFoods } from '../../shared/foodHistory';
 import { fiberGoalG, foodWaterEstimateMl, scaleMacros, sumMacros, waterGoalMl } from '../../shared/nutrition';
-import type { Food, Macros, MealType, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
+import type { Food, FoodHistoryEntry, IndianFood, Macros, MealType, SavedFood, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
 import { scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
 import { getBundledIndianFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
 import { BarcodeNotFoundError, cacheBarcodeFood, getFoodByBarcode, searchFoods } from '../../src/services/openFoodFacts';
@@ -230,6 +230,117 @@ function PacketPhotoCard({ photo, number, label, onAdd, onReplace, onRemove }: {
 type AddMode = 'Photo' | 'Voice' | 'Search' | 'Barcode' | 'QuickAdd';
 type Unit = 'serving' | 'gram' | 'piece' | 'katori';
 
+
+type FoodSearchPanelProps = {
+  indianFoods: IndianFood[];
+  logs: Parameters<typeof searchIndianFoods>[2];
+  recentFoods: FoodHistoryEntry[];
+  savedFoods: SavedFood[];
+  busy: boolean;
+  renderFoodRow: (item: Food, note?: string) => React.ReactNode;
+  onAddSaved: (routine: SavedFood) => void;
+  onManual: () => void;
+  onPackagedSearch: (text: string, onFound: (found: Food[]) => void) => void;
+  onAiLog: (text: string) => void;
+  emptyContent: React.ReactNode;
+};
+
+/**
+ * Owns the search text so a keystroke rerenders only this panel.
+ * The AI log label follows every keystroke instantly, while the expensive
+ * catalogue search runs on a short debounce and its list stays memoized.
+ */
+const FoodSearchPanel = React.memo(function FoodSearchPanel({
+  indianFoods, logs, recentFoods, savedFoods, busy,
+  renderFoodRow, onAddSaved, onManual, onPackagedSearch, onAiLog, emptyContent,
+}: FoodSearchPanelProps) {
+  const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [packaged, setPackaged] = useState<Food[]>([]);
+  const queryRef = useRef('');
+
+  useEffect(() => {
+    if (!query) { setDebouncedQuery(''); return; }
+    const timer = setTimeout(() => setDebouncedQuery(query), 120);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const changeQuery = (value: string) => {
+    queryRef.current = value;
+    setQuery(value);
+    setPackaged(current => current.length ? [] : current);
+  };
+
+  const recentNames = useMemo(
+    () => recentFoods.map(food => normalizeFoodName(food.name)),
+    [recentFoods],
+  );
+  const savedNames = useMemo(
+    () => savedFoods.map(routine => normalizeFoodName(routine.name)),
+    [savedFoods],
+  );
+
+  const results = useMemo(() => {
+    const normalized = normalizeFoodName(debouncedQuery);
+    if (!normalized) return null;
+    const words = normalized.split(' ').filter(word => word.length > 2);
+    const recentMatches = recentFoods
+      .filter((_, index) => recentNames[index]!.includes(normalized) || words.some(word => recentNames[index]!.includes(word)))
+      .slice(0, 8);
+    const savedMatches = savedFoods
+      .filter((_, index) => savedNames[index]!.includes(normalized))
+      .slice(0, 6);
+    const indianResults = searchIndianFoods(debouncedQuery, indianFoods, logs, 20);
+    const packagedResults = packaged.filter(item => !indianResults.some(food => food.id === item.id));
+    return <>
+      {!!recentMatches.length && <><Text style={s.label}>Recent meals with this name</Text>{recentMatches.map(item => renderFoodRow(item, 'quantity 1.0 · ' + item.logCount + ' logs'))}</>}
+      {!!savedMatches.length && <><Text style={s.label}>Saved meals</Text>{savedMatches.map(routine => <Card key={routine.id} style={{ padding: 16 }}>
+        <View style={s.row}>
+          {routine.foods[0] && <PrivateMealPhoto food={routine.foods[0]} size={52} />}
+          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+            <Text style={s.label}>{routine.name}</Text>
+            <Text style={s.sub}>{Math.round(sumMacros(routine.foods).calories)} kcal · P {Math.round(sumMacros(routine.foods).protein)} g · quantity 1.0</Text>
+          </View>
+        </View>
+        <Button title={'Add ' + routine.name} disabled={busy} onPress={() => onAddSaved(routine)} />
+      </Card>)}</>}
+      <Text style={s.label}>Indian foods</Text>
+      {indianResults.length ? indianResults.map(item => renderFoodRow(item)) : <Text style={s.sub}>No close Indian food match. AI log above can still estimate it.</Text>}
+      {!!packagedResults.length && <><Text style={s.label}>Packaged foods</Text>{packagedResults.map(item => renderFoodRow(item))}</>}
+    </>;
+  }, [debouncedQuery, indianFoods, logs, recentFoods, recentNames, savedFoods, savedNames, packaged, busy, renderFoodRow, onAddSaved]);
+
+  return <>
+    <Card>
+      <Text style={s.label}>Search meals</Text>
+      <TextInput accessibilityLabel="Search food" placeholder="Try rice, paneer sabzi, 2 roti and dal…" placeholderTextColor={C.muted}
+        value={query} onChangeText={changeQuery}
+        style={[s.input, { backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
+      <Text style={s.sub}>Recent and saved come first. {indianFoods.length.toLocaleString()} foods are saved in the app. Spelling mistakes are okay.</Text>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+        <Button style={{ flex: 1, minWidth: 0 }} title="Search India packaged foods" secondary disabled={busy || query.trim().length < 2}
+          onPress={() => onPackagedSearch(queryRef.current.trim(), setPackaged)} />
+        <Button style={{ flex: 1, minWidth: 0 }} title="Enter manually" secondary onPress={onManual} />
+      </View>
+    </Card>
+    {normalizeFoodName(query) ? <>
+      <Pressable accessibilityRole="button" accessibilityLabel={'AI log ' + query}
+        onPress={() => onAiLog(queryRef.current.trim())}>
+        <Card style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1 }}>
+          <View style={s.row}>
+            <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+              <Text style={{ color: C.text, fontSize: 16, fontWeight: '900' }}>AI log “{query.trim()}”</Text>
+              <Text style={{ color: C.muted, fontSize: 12, fontWeight: '600' }}>AI estimates the full meal. You confirm quantity before saving.</Text>
+            </View>
+            <Sparkles color={C.text} size={23} />
+          </View>
+        </Card>
+      </Pressable>
+      {results}
+    </> : emptyContent}
+  </>;
+});
+
 export default function LogScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutrition();
@@ -244,9 +355,7 @@ export default function LogScreen() {
   const [mode, setMode] = useState<AddMode | null>(null);
   const [meal, setMeal] = useState<MealType>(autoMeal);
   const [libraryTab, setLibraryTab] = useState('Discover');
-  const [query, setQuery] = useState('');
   const [indianFoods, setIndianFoods] = useState(getBundledIndianFoods);
-  const [results, setResults] = useState<Food[]>([]);
   const [food, setFood] = useState<Food | null>(null);
   const [editName, setEditName] = useState('');
   const [baseMacros, setBaseMacros] = useState<Macros>({ calories: 0, protein: 0, carbs: 0, fat: 0 });
@@ -301,7 +410,7 @@ export default function LogScreen() {
     try { await fn(); } catch (e) { setMessage(e instanceof Error ? e.message : 'Please try again.'); } finally { setBusy(false); }
   };
 
-  const entries = n.logs.filter(l => l.date === n.selectedDate);
+  const entries = useMemo(() => n.logs.filter(l => l.date === n.selectedDate), [n.logs, n.selectedDate]);
   const total = sumMacros(entries);
   const micros = useMemo(() => microSummary(entries), [entries]);
   const waterTotal = waterTotalMl(n.waterLogs, entries, n.selectedDate);
@@ -310,7 +419,7 @@ export default function LogScreen() {
   let fiberGoal = n.goals.fiber ?? 0;
   if (!fiberGoal) { try { fiberGoal = fiberGoalG(n.profile); } catch { fiberGoal = 30; } }
   const yesterday = shiftDate(n.selectedDate, -1);
-  const yesterdayEntries = n.logs.filter(l => l.date === yesterday);
+  const yesterdayEntries = useMemo(() => n.logs.filter(l => l.date === yesterday), [n.logs, yesterday]);
 
   const multiplier = food ? (unit === 'gram' ? qty / foodBaseGrams(food) : qty) : 1;
   const effectiveCookingStyle: CookingStyle = isPackagedFood(food) ? 'normal' : cookingStyle;
@@ -693,19 +802,6 @@ export default function LogScreen() {
       onCancel: () => setMessage('AI photo check cancelled.'),
     });
   };
-  const normalizedQuery = normalizeFoodName(query);
-  const recentMatches = normalizedQuery
-    ? n.recentFoods.filter(f => normalizeFoodName(f.name).includes(normalizedQuery) || normalizedQuery.split(' ').some(word => word.length > 2 && normalizeFoodName(f.name).includes(word))).slice(0, 8)
-    : [];
-  const savedMatches = normalizedQuery
-    ? n.savedFoods.filter(r => normalizeFoodName(r.name).includes(normalizedQuery)).slice(0, 6)
-    : [];
-  const indianResults = useMemo(
-    () => normalizedQuery ? searchIndianFoods(query, indianFoods, n.logs, 20) : [],
-    [query, normalizedQuery, indianFoods, n.logs],
-  );
-  const packagedResults = results.filter(r => !indianResults.some(f => f.id === r.id));
-
   const repeatYesterday = async (onlyMeal?: MealType) => {
     const foods = yesterdayEntries.filter(e => !onlyMeal || e.meal === onlyMeal);
     if (!foods.length) return;
@@ -798,82 +894,51 @@ export default function LogScreen() {
     {mealSelector}
     {!!message && <Text accessibilityRole="alert" style={[s.error, (message.startsWith('Added') || message.startsWith('AI') || message.startsWith('Food') || message.includes('repeated') || message.includes('added.')) && { color: C.green }]}>{message}</Text>}
 
-    {mode === 'Search' && <>
-      <Card>
-        <Text style={s.label}>Search meals</Text>
-        <TextInput accessibilityLabel="Search food" placeholder="Try rice, paneer sabzi, 2 roti and dal…" placeholderTextColor={C.muted}
-          value={query} onChangeText={v => { setQuery(v); setResults([]); }}
-          style={[s.input, { backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
-        <Text style={s.sub}>Recent and saved come first. {indianFoods.length.toLocaleString()} foods are saved in the app. Spelling mistakes are okay.</Text>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-          <Button style={{ flex: 1, minWidth: 0 }} title="Search India packaged foods" secondary disabled={busy || query.trim().length < 2}
-            onPress={() => {
-              const searchText = query.trim();
-              setMessage('');
-              aiProcessing.startAiJob({
-                key: aiJobKey('packaged-search', searchText),
-                title: 'Finding packaged food',
-                detail: searchText,
-                statuses: ['Hang tight. Checking products in India.', 'Matching the label macros.', 'Almost there.'],
-                readyLabel: 'Packaged food results are ready',
-                resultRoute: '/log',
-                task: signal => searchFoods(searchText, signal),
-                onResult: found => { setResults(found); if (!found.length) setMessage('No packaged products found. Try another name.'); },
-                onError: error => setMessage(error.message),
-                onCancel: () => setMessage('Packaged food search cancelled.'),
-              });
-            }} />
-          <Button style={{ flex: 1, minWidth: 0 }} title="Enter manually" secondary onPress={() => setMode('QuickAdd')} />
-        </View>
-      </Card>
-      {normalizedQuery ? <>
-        <Pressable accessibilityRole="button" accessibilityLabel={'AI log ' + query}
-          onPress={() => {
-            const mealText = query.trim();
-            setMessage('');
-            aiProcessing.startAiJob({
-              key: aiJobKey('food-text', mealText),
-              title: 'Understanding your meal',
-              detail: mealText,
-              statuses: [
-                'Hang tight. Loading the macros.',
-                'Identifying the food and quantity.',
-                'Working out calories, protein, carbs and fat.',
-                'Almost there. Bringing you the result.',
-              ],
-              readyLabel: 'Meal macros are ready',
-              resultRoute: '/log',
-              task: signal => estimateVoiceMeal({ text: mealText }, signal),
-              onResult: estimate => openPreview({ id: 'ai-text-' + Date.now(), name: estimate.food_name, serving: estimate.serving_description, transcript: estimate.transcript, source: 'ai_scan', fiber: estimate.fiber_g, sugar: estimate.sugar_g, macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } }),
-              onError: error => setMessage(error.message),
-              onCancel: () => setMessage('AI meal check cancelled.'),
-            });
-          }}>
-          <Card style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1 }}>
-            <View style={s.row}>
-              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                <Text style={{ color: C.text, fontSize: 16, fontWeight: '900' }}>AI log “{query.trim()}”</Text>
-                <Text style={{ color: C.muted, fontSize: 12, fontWeight: '600' }}>AI estimates the full meal. You confirm quantity before saving.</Text>
-              </View>
-              <Sparkles color={C.text} size={23} />
-            </View>
-          </Card>
-        </Pressable>
-        {!!recentMatches.length && <><Text style={s.label}>Recent meals with this name</Text>{recentMatches.map(item => foodRow(item, 'quantity 1.0 · ' + item.logCount + ' logs'))}</>}
-        {!!savedMatches.length && <><Text style={s.label}>Saved meals</Text>{savedMatches.map(routine => <Card key={routine.id} style={{ padding: 16 }}>
-          <View style={s.row}>
-            {routine.foods[0] && <PrivateMealPhoto food={routine.foods[0]} size={52} />}
-            <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-              <Text style={s.label}>{routine.name}</Text>
-              <Text style={s.sub}>{Math.round(sumMacros(routine.foods).calories)} kcal · P {Math.round(sumMacros(routine.foods).protein)} g · quantity 1.0</Text>
-            </View>
-          </View>
-          <Button title={'Add ' + routine.name} disabled={busy} onPress={() => void run(async () => { await n.addSavedFood(routine.id, n.selectedDate); setMessage(routine.name + ' added.'); })} />
-        </Card>)}</>}
-        <Text style={s.label}>Indian foods</Text>
-        {indianResults.length ? indianResults.map(item => foodRow(item)) : <Text style={s.sub}>No close Indian food match. AI log above can still estimate it.</Text>}
-        {!!packagedResults.length && <><Text style={s.label}>Packaged foods</Text>{packagedResults.map(item => foodRow(item))}</>}
-      </> : <>
+    {mode === 'Search' && <FoodSearchPanel
+      indianFoods={indianFoods}
+      logs={n.logs}
+      recentFoods={n.recentFoods}
+      savedFoods={n.savedFoods}
+      busy={busy}
+      renderFoodRow={foodRow}
+      onAddSaved={routine => void run(async () => { await n.addSavedFood(routine.id, n.selectedDate); setMessage(routine.name + ' added.'); })}
+      onManual={() => setMode('QuickAdd')}
+      onPackagedSearch={(searchText, onFound) => {
+        setMessage('');
+        aiProcessing.startAiJob({
+          key: aiJobKey('packaged-search', searchText),
+          title: 'Finding packaged food',
+          detail: searchText,
+          statuses: ['Hang tight. Checking products in India.', 'Matching the label macros.', 'Almost there.'],
+          readyLabel: 'Packaged food results are ready',
+          resultRoute: '/log',
+          task: signal => searchFoods(searchText, signal),
+          onResult: found => { onFound(found); if (!found.length) setMessage('No packaged products found. Try another name.'); },
+          onError: error => setMessage(error.message),
+          onCancel: () => setMessage('Packaged food search cancelled.'),
+        });
+      }}
+      onAiLog={mealText => {
+        setMessage('');
+        aiProcessing.startAiJob({
+          key: aiJobKey('food-text', mealText),
+          title: 'Understanding your meal',
+          detail: mealText,
+          statuses: [
+            'Hang tight. Loading the macros.',
+            'Identifying the food and quantity.',
+            'Working out calories, protein, carbs and fat.',
+            'Almost there. Bringing you the result.',
+          ],
+          readyLabel: 'Meal macros are ready',
+          resultRoute: '/log',
+          task: signal => estimateVoiceMeal({ text: mealText }, signal),
+          onResult: estimate => openPreview({ id: 'ai-text-' + Date.now(), name: estimate.food_name, serving: estimate.serving_description, transcript: estimate.transcript, source: 'ai_scan', fiber: estimate.fiber_g, sugar: estimate.sugar_g, macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } }),
+          onError: error => setMessage(error.message),
+          onCancel: () => setMessage('AI meal check cancelled.'),
+        });
+      }}
+      emptyContent={<>
         {yesterdayCard}
         {!!n.savedFoods.length && <><Text style={s.label}>Saved meals</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingRight: 8 }}>
@@ -898,8 +963,9 @@ export default function LogScreen() {
           </ScrollView></>}
         <FoodLibrary meal={meal} onPreview={openPreview} onTabChange={setLibraryTab} />
         {libraryTab === 'Discover' && <Text style={s.sub}>Long press a food or tap the heart to add it to Saved ❤️</Text>}
+
       </>}
-    </>}
+    />}
 
     {mode === 'Voice' && <>
       <Card style={{ padding: 16, gap: 6 }}>
@@ -1001,7 +1067,7 @@ export default function LogScreen() {
             setMessage('Take a clear photo of the nutrition table on the packet. AI will read the printed numbers.');
           }} />
           <Button title="Enter label numbers manually" secondary onPress={() => setMode('QuickAdd')} />
-          <Button title="Search product by name" secondary onPress={() => { setMode('Search'); setQuery(''); }} />
+          <Button title="Search product by name" secondary onPress={() => setMode('Search')} />
         </View>}
       </>}
     </Card>}
