@@ -235,10 +235,13 @@ export async function updateRoomProfile(displayName: string, avatarId?: string):
   await call('/rooms/profile', { method: 'PUT', body: JSON.stringify({ displayName, avatarId }) });
 }
 
-export async function roomMessages(roomId: string, before?: number, search?: string): Promise<{ messages: RoomMessage[]; hasMore: boolean; pinnedMessageIds: string[] }> {
+// First page stays small so a DM opens fast.
+// Older pages can be bigger because the chat is already on screen.
+export async function roomMessages(roomId: string, before?: number, search?: string, limit = 30): Promise<{ messages: RoomMessage[]; hasMore: boolean; pinnedMessageIds: string[] }> {
+  const pageSize = search?.trim() ? 50 : before ? Math.max(limit, 50) : limit;
   const query = search?.trim()
-    ? `?q=${encodeURIComponent(search.trim())}&limit=50`
-    : before ? `?before=${before}&limit=50` : '?limit=50';
+    ? `?q=${encodeURIComponent(search.trim())}&limit=${pageSize}`
+    : before ? `?before=${before}&limit=${pageSize}` : `?limit=${pageSize}`;
   const body = await call(`/rooms/${roomId}/messages${query}`);
   return {
     messages: (body.messages as RoomMessage[]) ?? [],
@@ -326,11 +329,27 @@ export async function markRoomDelivered(roomId: string, at: number): Promise<voi
   await post(`/rooms/${roomId}/delivered`, { at: Math.floor(at) });
 }
 
+// Delivered receipts batch together instead of one request per room
+// on every list refresh. The newest receipt per room wins.
+const deliveredBatch = new Map<string, number>();
+let deliveredBatchTimer: ReturnType<typeof setTimeout> | null = null;
+export function queueRoomDelivered(roomId: string, at: number): void {
+  if (!Number.isFinite(at) || at <= 0) return;
+  deliveredBatch.set(roomId, Math.max(deliveredBatch.get(roomId) || 0, Math.floor(at)));
+  if (deliveredBatchTimer) return;
+  deliveredBatchTimer = setTimeout(() => {
+    deliveredBatchTimer = null;
+    const entries = [...deliveredBatch.entries()];
+    deliveredBatch.clear();
+    void Promise.all(entries.map(([id, value]) => markRoomDelivered(id, value).catch(() => undefined)));
+  }, 900);
+}
+
 export async function syncRoomDeliveryReceipts(): Promise<void> {
   const { rooms, me } = await listRooms();
-  await Promise.all(rooms
+  rooms
     .filter(room => room.lastMessage && room.lastMessage.userId !== me)
-    .map(room => markRoomDelivered(room.id, room.lastMessage!.createdAt).catch(() => undefined)));
+    .forEach(room => queueRoomDelivered(room.id, room.lastMessage!.createdAt));
 }
 
 export async function reactToMessage(roomId: string, messageId: string, emoji: string): Promise<RoomMessage> {
@@ -565,16 +584,42 @@ export async function roomImageDataUri(roomId: string, messageId: string): Promi
 }
 
 // The bubble reads this small server thumbnail only.
-// The original file stays untouched on the server.
+// The preview is a quality 80 derivative. The original file stays
+// untouched on the server and loads full HD only on tap or save.
+// One shared cache serves every bubble so scrolling never refetches.
+const thumbCache = new Map<string, Promise<string>>();
+const THUMB_CACHE_MAX = 140;
+export function clearRoomThumbCache(): void {
+  thumbCache.clear();
+}
+function cachedThumb(roomId: string, messageId: string): Promise<string> {
+  const key = `${roomId}:${messageId}`;
+  const hit = thumbCache.get(key);
+  if (hit) {
+    thumbCache.delete(key);
+    thumbCache.set(key, hit);
+    return hit;
+  }
+  const job = (async () => {
+    const token = await oracleSessionToken();
+    if (!token) throw new Error('Sign in again.');
+    const response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/thumb`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) throw new Error('Thumbnail not found.');
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    return `data:image/jpeg;base64,${bytesToBase64(bytes)}`;
+  })();
+  thumbCache.set(key, job);
+  if (thumbCache.size > THUMB_CACHE_MAX) {
+    const oldest = thumbCache.keys().next().value;
+    if (oldest) thumbCache.delete(oldest);
+  }
+  job.catch(() => { if (thumbCache.get(key) === job) thumbCache.delete(key); });
+  return job;
+}
 export async function roomImageThumbDataUri(roomId: string, messageId: string): Promise<string> {
-  const token = await oracleSessionToken();
-  if (!token) throw new Error('Sign in again.');
-  const response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/thumb`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!response.ok) throw new Error('Thumbnail not found.');
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  return `data:image/jpeg;base64,${bytesToBase64(bytes)}`;
+  return cachedThumb(roomId, messageId);
 }
 
 // Full view and gallery save read the original bytes as a file.
@@ -724,8 +769,9 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
       if (!Number.isFinite(at) || at <= 0) return;
       pendingDelivered.set(roomId, Math.max(pendingDelivered.get(roomId) || 0, Math.floor(at)));
       flushDelivered();
-      // HTTP is the durable fallback when the socket is reconnecting.
-      void markRoomDelivered(roomId, at).catch(() => undefined);
+      // HTTP is the durable fallback only while the socket is reconnecting.
+      // It batches so a burst of messages stays one small set of requests.
+      if (!ready) queueRoomDelivered(roomId, at);
     },
     close() {
       closed = true;
@@ -738,14 +784,7 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
 
 
 export async function roomVideoThumbDataUri(roomId: string, messageId: string): Promise<string> {
-  const token = await oracleSessionToken();
-  if (!token) throw new Error('Sign in again.');
-  const response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/thumb`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!response.ok) throw new Error('Thumbnail not found.');
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  return `data:image/jpeg;base64,${bytesToBase64(bytes)}`;
+  return cachedThumb(roomId, messageId);
 }
 
 export async function roomVideoSource(roomId: string, messageId: string): Promise<{ uri: string; headers: Record<string, string> }> {

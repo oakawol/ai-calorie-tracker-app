@@ -2160,25 +2160,26 @@ function probeDurationMs(filePath) {
   });
 }
 async function makeVideoThumbnail(messageId, sourcePath) {
-  const thumbPath = path.join(CHAT_MEDIA_DIR, `${messageId}.thumb.jpg`);
+  const thumbPath = path.join(CHAT_MEDIA_DIR, `${messageId}.thumb-q80.jpg`);
   try {
-    await runFfmpeg(['-y', '-ss', '1', '-i', sourcePath, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '4', thumbPath], 60000);
+    await runFfmpeg(['-y', '-ss', '1', '-i', sourcePath, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '7', thumbPath], 60000);
   } catch {
-    try { await runFfmpeg(['-y', '-i', sourcePath, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '4', thumbPath], 60000); } catch { /* thumbnail optional */ }
+    try { await runFfmpeg(['-y', '-i', sourcePath, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '7', thumbPath], 60000); } catch { /* thumbnail optional */ }
   }
   return thumbPath;
 }
-// A separate small thumbnail serves the chat bubble only.
+// A separate quality 80 thumbnail serves the chat bubble preview only.
 // The original photo file is never resized or recompressed.
+// Tap and hold save always read the original full HD file.
 const roomThumbJobs = new Map();
 async function makeRoomImageThumbnail(messageId, sourcePath) {
-  const thumbPath = path.join(CHAT_MEDIA_DIR, `${messageId}.thumb.jpg`);
+  const thumbPath = path.join(CHAT_MEDIA_DIR, `${messageId}.thumb-q80.jpg`);
   if (fs.existsSync(thumbPath)) return thumbPath;
   if (roomThumbJobs.has(messageId)) return roomThumbJobs.get(messageId);
   const job = (async () => {
     const tempPath = `${thumbPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}.jpg`;
     try {
-      await runFfmpeg(['-y', '-i', sourcePath, '-frames:v', '1', '-vf', 'scale=w=min(720\\,iw):h=-2', '-q:v', '4', tempPath], 60000);
+      await runFfmpeg(['-y', '-i', sourcePath, '-frames:v', '1', '-vf', 'scale=w=min(720\\,iw):h=-2', '-q:v', '7', tempPath], 60000);
       if (!fs.statSync(tempPath).size) throw new Error('empty thumbnail');
       fs.renameSync(tempPath, thumbPath);
       return thumbPath;
@@ -2773,6 +2774,7 @@ const server = http.createServer(async (req, res) => {
           const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
           if (existing) {
             try { fs.unlinkSync(finalPath); } catch {}
+            try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`)); } catch {}
             try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
             return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
           }
@@ -2782,7 +2784,8 @@ const server = http.createServer(async (req, res) => {
             .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_width, row.media_height, row.media_original, row.client_message_id, row.mentions_json);
         } catch (error) {
           try { fs.unlinkSync(finalPath); } catch {}
-          try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
+          try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`)); } catch {}
+            try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
           throw error;
         }
         db.prepare('UPDATE room_members SET last_read_at = ?, last_delivered_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, row.created_at, roomId, user.id);
@@ -3387,7 +3390,7 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'GET' && action === 'thumb') {
           if (row.deleted) return json(res, 404, { error: 'Thumbnail not found.' });
           let buffer;
-          try { buffer = fs.readFileSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); }
+          try { buffer = fs.readFileSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`)); }
           catch {
             // Older photos gain a thumbnail on first view. The original stays as sent.
             const made = row.kind === 'image' && row.mime_type
@@ -3397,7 +3400,12 @@ const server = http.createServer(async (req, res) => {
             try { buffer = fs.readFileSync(made); }
             catch { return json(res, 404, { error: 'Thumbnail not found.' }); }
           }
-          res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': buffer.length, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+          const etag = `"thumb-q80-${row.id}-${buffer.length}"`;
+          if (req.headers['if-none-match'] === etag) {
+            res.writeHead(304, { ETag: etag, 'Cache-Control': 'private, max-age=604800, immutable' });
+            return res.end();
+          }
+          res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': buffer.length, ETag: etag, 'Cache-Control': 'private, max-age=604800, immutable', 'X-Content-Type-Options': 'nosniff' });
           return res.end(buffer);
         }
         if (req.method === 'GET' && action === 'media') {
@@ -3459,7 +3467,7 @@ const server = http.createServer(async (req, res) => {
             copiedPath = roomMediaPath(copy.id, row.mime_type);
             try { fs.copyFileSync(sourcePath, copiedPath); fs.chmodSync(copiedPath, 0o600); }
             catch { return json(res, 404, { error: 'That media is no longer available.' }); }
-            try { fs.copyFileSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`), path.join(CHAT_MEDIA_DIR, `${copy.id}.thumb.jpg`)); } catch {}
+            try { fs.copyFileSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`), path.join(CHAT_MEDIA_DIR, `${copy.id}.thumb-q80.jpg`)); } catch {}
           }
           try {
             db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, waveform_json, steps_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -3522,7 +3530,8 @@ const server = http.createServer(async (req, res) => {
           if (wasPinned) db.prepare('DELETE FROM room_pins WHERE room_id = ? AND message_id = ?').run(roomId, messageId);
           db.prepare('UPDATE room_messages SET deleted = 1, text = ?, mentions_json = NULL, link_preview_json = NULL, steps_json = NULL WHERE id = ?').run('', messageId);
           if (row.mime_type) { try { fs.unlinkSync(roomMediaPath(row.id, row.mime_type)); } catch {} }
-          try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
+          try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`)); } catch {}
+            try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
           const message = serializeRoomMessage({ ...row, deleted: 1, text: '', steps_json: null }, roomMembers(roomId));
           if (wasPinned) broadcastToRoom(roomId, { type: 'pins', roomId, pinnedMessageIds: pinnedMessageIds(roomId) });
           broadcastToRoom(roomId, { type: 'message_update', roomId, message });
@@ -4081,7 +4090,8 @@ const server = http.createServer(async (req, res) => {
       }
       for (const row of roomMediaRows) {
         try { fs.unlinkSync(roomMediaPath(row.id, row.mime_type)); } catch {}
-        try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
+        try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`)); } catch {}
+            try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
       }
       for (const row of photoRows) {
         try { fs.unlinkSync(photoPathFor(user.id, row.id)); } catch {}
