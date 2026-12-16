@@ -31,7 +31,7 @@ describe('Gemini Transcribe Live voice logging', () => {
   it('keeps the approved voice stages and privacy copy in the app', () => {
     const card = readFileSync('client/VoiceMealCard.tsx', 'utf8');
     for (const text of [
-      'Log food by voice', 'Hindi · English', 'Listening… words appear live',
+      'Log food by voice', 'Hindi · English', 'Starting recording…', 'Recording · Listening… words appear live', 'Recording confirmed. Tap Stop when you finish speaking.', 'Analyzing recording…', 'Nothing is logged until you confirm the words and ingredients.', 'Try again', 'Open Settings', 'onPressIn',
       'What you said', 'Gemini Transcribe Live writes the words.',
       'Gemma then finds food and quantity.', '✕  Cancel', '■  Stop',
       'What AI heard', 'Edit transcript', 'Re-record', 'Use this',

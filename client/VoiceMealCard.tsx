@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, AppState, Linking, Platform, Pressable, Text, TextInput, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import { requireOptionalNativeModule } from 'expo-modules-core';
@@ -90,6 +90,8 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   const [seconds, setSeconds] = useState(0);
   const [levels, setLevels] = useState<number[]>(Array.from({ length: 28 }, () => 0.08));
   const [liveMode, setLiveMode] = useState(true);
+  const [recordingState, setRecordingState] = useState<'starting' | 'recording' | 'analyzing'>('starting');
+  const [permissionBlocked, setPermissionBlocked] = useState(false);
   const focusedRef = useRef(false);
   const generationRef = useRef(0);
   const socketRef = useRef<WebSocket | null>(null);
@@ -111,6 +113,8 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startedAtRef = useRef(0);
   const audioModeSetRef = useRef(false);
+  const recorderRef = useRef(recorder);
+  recorderRef.current = recorder;
 
   const liveText = useMemo(() => liveTranscriptText(finalRef.current, interimRef.current), [transcript, stage]);
   const displayText = stage === 'listening' ? (liveText || transcript) : transcript;
@@ -157,7 +161,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     clearTimer();
     closeSocket();
     stopNative();
-    if (recorder.isRecording) void recorder.stop().catch(() => undefined);
+    if (recorderRef.current.isRecording) void recorderRef.current.stop().catch(() => undefined);
     void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
     clearAudio();
     finalRef.current = '';
@@ -174,7 +178,8 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     setError('');
     setSeconds(0);
     setLevels(Array.from({ length: 28 }, () => 0.08));
-  }, [clearAudio, clearTimer, closeSocket, recorder, stopNative]);
+    setRecordingState('starting');
+  }, [clearAudio, clearTimer, closeSocket, stopNative]);
 
   useFocusEffect(useCallback(() => {
     focusedRef.current = true;
@@ -205,9 +210,10 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       if (generation !== generationRef.current) return;
       const elapsed = Math.floor((Date.now() - startedAtRef.current) / 1000);
       setSeconds(Math.min(60, elapsed));
+      if (elapsed < 2) pushLevel(0.16 + (Math.floor((Date.now() - startedAtRef.current) / 250) % 3) * 0.08);
       if (elapsed >= 60) void stopListeningRef.current();
     }, 250);
-  }, [clearTimer]);
+  }, [clearTimer, pushLevel]);
 
   const transcribeRecorded = useCallback(async (generation: number) => {
     if (generation !== generationRef.current || fallbackStartedRef.current) return;
@@ -255,6 +261,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       interimRef.current = '';
       setTranscript(heard);
       setStage('check');
+      setBusy(false);
       clearAudio();
       void hapticStrongSelection();
       return;
@@ -264,6 +271,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       return;
     }
     setStage('offline');
+    setBusy(false);
     setError('No meal was understood. Please record again.');
   }, [clearAudio, clearTimer, closeSocket, stopNative, transcribeRecorded]);
 
@@ -327,6 +335,9 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     });
     subscriptionsRef.current = [micSub, inputSub, interruptionSub].filter(Boolean) as Array<{ remove?: () => void }>;
     if (native.toggleRecording(true) !== true) { stopNative(); return false; }
+    setRecordingState('recording');
+    setBusy(false);
+    void hapticStrongSelection();
     const socket = new WebSocket(`${CALORIE_API_URL.replace(/^http/, 'ws')}/scanner/voice/live/socket`);
     socketRef.current = socket;
     socket.onopen = () => socket.send(JSON.stringify({ type: 'auth', token }));
@@ -378,9 +389,13 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     await recorder.prepareToRecordAsync();
     if (generation !== generationRef.current) return;
     recorder.recordForDuration(60);
+    setRecordingState('recording');
+    setBusy(false);
+    void hapticStrongSelection();
   }, [recorder]);
 
   const startListening = useCallback(async () => {
+    void hapticStrongSelection();
     const generation = generationRef.current + 1;
     generationRef.current = generation;
     clearAudio();
@@ -394,10 +409,11 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     setEstimate(null);
     setError('');
     setBusy(true);
+    setPermissionBlocked(false);
+    setRecordingState('starting');
     setStage('listening');
     setLevels(Array.from({ length: 28 }, () => 0.08));
     startTimer(generation);
-    void hapticStrongSelection();
     try {
       const settings = await getScannerSettings().catch(() => null);
       const canLive = Platform.OS !== 'web' && settings?.mode === 'proxy';
@@ -417,15 +433,19 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       stopNative();
       closeSocket();
       setStage('idle');
+      setRecordingState('starting');
+      setPermissionBlocked(caught instanceof Error && caught.message.includes('Microphone access'));
       setError(caught instanceof Error ? caught.message : 'Voice logging could not start. Type your meal below.');
     } finally {
-      if (generation === generationRef.current) setBusy(false);
+      if (generation === generationRef.current && recordingState !== 'recording') setBusy(false);
     }
-  }, [clearAudio, clearTimer, closeSocket, startLive, startRecorded, startTimer, stopNative]);
+  }, [clearAudio, clearTimer, closeSocket, recordingState, startLive, startRecorded, startTimer, stopNative]);
 
   const stopListening = useCallback(async () => {
     if (stage !== 'listening' || stoppingRef.current) return;
     stoppingRef.current = true;
+    setRecordingState('analyzing');
+    setBusy(true);
     const generation = generationRef.current;
     clearTimer();
     void hapticStrongSelection();
@@ -433,8 +453,9 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       flushMic();
       try { socketRef.current?.send(JSON.stringify({ type: 'audio_end' })); } catch { /* fallback below */ }
       stopNative();
+      setStage('fallback');
       setTimeout(() => {
-        if (generation === generationRef.current && stage === 'listening') finishLive(generation, false);
+        if (generation === generationRef.current) finishLive(generation, false);
       }, 2200);
       return;
     }
@@ -537,13 +558,13 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       {header}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
         <View style={{ width: 13, height: 13, borderRadius: 999, backgroundColor: C.red }} />
-        <Text style={{ color: C.text, fontSize: 17, fontWeight: '900', flex: 1 }}>Listening… words appear live</Text>
+        <Text accessibilityLiveRegion="polite" style={{ color: C.text, fontSize: 17, fontWeight: '900', flex: 1 }}>{recordingState === 'starting' ? 'Starting recording…' : 'Recording · Listening… words appear live'}</Text>
         <Text style={{ color: C.muted, fontSize: 17, fontWeight: '900' }}>{formatVoiceTimer(seconds)}</Text>
       </View>
       <View style={{ borderRadius: 20, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner, padding: 16, gap: 8, minHeight: 118 }}>
         <Text style={s.sub}>What you said</Text>
         <Text accessibilityLiveRegion="polite" style={{ color: C.text, fontSize: 24, lineHeight: 31, fontWeight: '900' }}>
-          {displayText || 'Speak now'}{displayText ? ' ▌' : ''}
+          {displayText || (recordingState === 'starting' ? 'Getting the microphone ready…' : 'Speak now. Words will appear here.')}{displayText ? ' ▌' : ''}
         </Text>
         <Text style={s.sub}>Mixed Hindi and English works too.</Text>
       </View>
@@ -551,20 +572,20 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       <Text style={[s.sub, { textAlign: 'center' }]}>Gemini Transcribe Live writes the words.{'\n'}Gemma then finds food and quantity.</Text>
       <View style={{ flexDirection: 'row', gap: 12 }}>
         <Button title="✕  Cancel" secondary style={{ flex: 1 }} onPress={reset} />
-        <Button title="■  Stop" style={{ flex: 1.25 }} onPress={() => void stopListening()} />
+        <Button title="■  Stop" disabled={recordingState !== 'recording'} style={{ flex: 1.25 }} onPress={() => void stopListening()} />
       </View>
       {privacy}
-      <Text style={[s.sub, { textAlign: 'center' }]}>Tap Stop when you finish speaking.</Text>
+      <Text style={[s.sub, { textAlign: 'center' }]}>{recordingState === 'starting' ? 'Recording will start in a moment. Cancel anytime.' : 'Recording confirmed. Tap Stop when you finish speaking.'}</Text>
     </Card>;
   }
 
   if (stage === 'fallback' || stage === 'offline') {
     return <Card style={{ gap: 16 }}>
       {header}
-      <Text style={{ color: C.text, fontSize: 20, fontWeight: '900' }}>{stage === 'fallback' ? 'If live words pause' : 'Offline'}</Text>
+      <Text accessibilityLiveRegion="polite" style={{ color: C.text, fontSize: 20, fontWeight: '900' }}>{stage === 'fallback' ? (busy ? 'Analyzing recording…' : 'If live words pause') : 'Offline'}</Text>
       <View style={{ borderRadius: 20, borderWidth: 1, borderColor: C.orange, backgroundColor: C.cardInner, padding: 16, gap: 7 }}>
-        <Text style={{ color: C.orange, fontSize: 17, fontWeight: '900' }}>⚠ Live transcription paused</Text>
-        <Text style={s.sub}>Your recording is safe on this phone. We will transcribe the recorded audio instead. No need to speak again.</Text>
+        <Text style={{ color: C.orange, fontSize: 17, fontWeight: '900' }}>{busy ? 'Checking your words' : '⚠ Live transcription paused'}</Text>
+        <Text style={s.sub}>{busy ? 'Analyzing the recording now. Nothing is logged until you confirm the words and ingredients.' : 'Your recording is safe on this phone. We will transcribe the recorded audio instead. No need to speak again.'}</Text>
         {busy && <ActivityIndicator color={C.orange} />}
       </View>
       {stage === 'offline' && <View style={{ borderRadius: 20, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner, padding: 16, gap: 7 }}>
@@ -661,7 +682,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   return <Card style={{ gap: 16 }}>
     {header}
     <Text style={s.sub}>Speak Hindi, English or both. Words appear live. You check the words and ingredients before anything is logged.</Text>
-    <Pressable accessibilityRole="button" accessibilityLabel="Record meal" disabled={busy} onPress={() => void startListening()}
+    <Pressable accessibilityRole="button" accessibilityLabel="Record meal" accessibilityState={{ busy }} disabled={busy} onPressIn={() => void hapticStrongSelection()} onPress={() => void startListening()}
       style={{ minHeight: 58, borderRadius: 999, backgroundColor: C.orange, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 9, opacity: busy ? 0.65 : 1 }}>
       {busy ? <ActivityIndicator color={C.onAccent} /> : <Mic color={C.onAccent} size={21} />}
       <Text style={{ color: C.onAccent, fontSize: 17, fontWeight: '900' }}>Record meal</Text>
@@ -689,7 +710,13 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       setTranscript(typed.trim());
       setStage('check');
     }} />
-    {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
+    {!!error && <View style={{ borderRadius: 18, borderWidth: 1, borderColor: C.red, backgroundColor: C.cardInner, padding: 14, gap: 10 }}>
+      <Text accessibilityRole="alert" style={s.error}>{error}</Text>
+      <View style={{ flexDirection: 'row', gap: 10 }}>
+        <Button title="↺  Try again" secondary style={{ flex: 1 }} onPress={() => void startListening()} />
+        {permissionBlocked && <Button title="Open Settings" secondary style={{ flex: 1 }} onPress={() => void Linking.openSettings()} />}
+      </View>
+    </View>}
     {privacy}
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 }}>
       <RotateCcw color={C.muted} size={14} />
