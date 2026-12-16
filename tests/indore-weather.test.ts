@@ -48,7 +48,8 @@ describe('Indore compact weather', () => {
     expect(player).toContain('onAnimationLoaded');
     expect(player).toContain('onLayout');
     expect(player).toContain('renderMode="SOFTWARE"');
-    expect(animated).toContain('speed={1.5}');
+    expect(animated).toContain('speed={2.8}');
+    expect(animated).toContain('motion={MOTION[kind]}');
     expect(player).toContain('isReduceMotionEnabled');
     expect(player).toContain('ExpoBattery');
     expect(player).toContain('AppState');

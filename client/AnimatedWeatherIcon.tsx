@@ -1,6 +1,19 @@
 import React from 'react';
 import type { WeatherIconKind } from '../shared/weather';
-import LottiePlayer, { hasLottieNativeView } from './LottiePlayer';
+import LottiePlayer, { hasLottieNativeView, type LottieMotion } from './LottiePlayer';
+
+// Meteocons loops run six seconds, far too subtle at pill size. Play them
+// fast and add strong wrapper motion so the icon clearly reads as animated.
+const MOTION: Record<WeatherIconKind, LottieMotion> = {
+  sun: 'spinPulse',
+  moon: 'sway',
+  cloud: 'drift',
+  rain: 'bob',
+  thunderstorm: 'pulse',
+  snow: 'sway',
+  fog: 'drift',
+  haze: 'pulse',
+};
 
 const SOURCES: Record<WeatherIconKind, unknown> = {
   sun: require('../assets/weather/sun.json'),
@@ -36,7 +49,8 @@ export default React.memo(function AnimatedWeatherIcon({
       height={size}
       active={active}
       loop
-      speed={1.5}
+      speed={2.8}
+      motion={MOTION[kind]}
       stillProgress={0.18}
       fallback={fallback}
     />

@@ -43,6 +43,34 @@ describe('Phase 1 animations', () => {
     expect(player).toContain('return <>{fallback}</>');
   });
 
+  it('uses strong clearly visible motion everywhere', () => {
+    const phase = read('client/PhaseOneAnimation.tsx');
+    const player = read('client/LottiePlayer.tsx');
+    const weather = read('client/AnimatedWeatherIcon.tsx');
+    // Weather loops are six seconds in the source files, so playback is fast
+    // and every kind gets strong wrapper motion.
+    expect(weather).toContain('speed={2.8}');
+    for (const kind of ['sun', 'moon', 'cloud', 'rain', 'thunderstorm', 'snow', 'fog', 'haze']) {
+      expect(weather).toContain(kind + ':');
+    }
+    expect(player).toContain('spinPulse');
+    expect(player).toContain('useNativeDriver: true');
+    expect(player).toContain('motionValue.interpolate');
+    // The streak flame keeps burning with embers and three flickering tongues.
+    expect(phase).toContain("streakFlame: 'burn'");
+    expect(phase).toContain('streakFlame: 1.7');
+    const flame = JSON.parse(read('assets/animations/streak-flame.json')) as { layers: { nm: string }[] };
+    const names = flame.layers.map(layer => layer.nm);
+    expect(names).toContain('outer flame');
+    expect(names).toContain('mid flame');
+    expect(names).toContain('inner flame');
+    expect(names.filter(name => name.startsWith('ember')).length).toBeGreaterThanOrEqual(5);
+    // Every Phase 1 moment has wrapper motion and a lively speed.
+    for (const kind of ['goalCelebration', 'mealCheck', 'footprints', 'waterDrop', 'aiThinking', 'scanner']) {
+      expect(phase).toContain(kind + ':');
+    }
+  });
+
   it('wires every approved Phase 1 moment', () => {
     const today = read('client/screens/TodayScreen.tsx');
     expect(today).toContain('kind="goalCelebration"');

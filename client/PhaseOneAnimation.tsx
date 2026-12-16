@@ -1,5 +1,5 @@
 import React from 'react';
-import LottiePlayer from './LottiePlayer';
+import LottiePlayer, { type LottieMotion } from './LottiePlayer';
 
 export type PhaseOneAnimationKind =
   | 'goalCelebration'
@@ -30,6 +30,27 @@ const STILL_PROGRESS: Record<PhaseOneAnimationKind, number> = {
   scanner: 0.45,
 };
 
+// Strong clearly visible motion per moment. The streak flame keeps burning.
+const MOTION: Record<PhaseOneAnimationKind, LottieMotion> = {
+  goalCelebration: 'pulse',
+  mealCheck: 'pulse',
+  footprints: 'march',
+  waterDrop: 'bob',
+  streakFlame: 'burn',
+  aiThinking: 'pulse',
+  scanner: 'bob',
+};
+
+const SPEED: Record<PhaseOneAnimationKind, number> = {
+  goalCelebration: 1.15,
+  mealCheck: 1.25,
+  footprints: 1.6,
+  waterDrop: 1.5,
+  streakFlame: 1.7,
+  aiThinking: 1.5,
+  scanner: 1.6,
+};
+
 export default React.memo(function PhaseOneAnimation({
   kind,
   size = 40,
@@ -37,7 +58,7 @@ export default React.memo(function PhaseOneAnimation({
   height,
   active = true,
   loop = true,
-  speed = 1,
+  speed,
   fallback = null,
   onFinish,
 }: {
@@ -59,7 +80,8 @@ export default React.memo(function PhaseOneAnimation({
       height={height ?? size}
       active={active}
       loop={loop}
-      speed={speed}
+      speed={speed ?? SPEED[kind]}
+      motion={MOTION[kind]}
       stillProgress={STILL_PROGRESS[kind]}
       fallback={fallback}
       onFinish={onFinish}
