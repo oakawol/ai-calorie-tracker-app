@@ -8,6 +8,7 @@ import { useNutrition } from '../../src/store';
 import { localDate, weekDates } from '../../shared/dates';
 import { calculateTdee, sumMacros } from '../../shared/nutrition';
 import { getBundledIndianFoods } from '../../src/services/indianFoods';
+import { microSummary } from '../../shared/microSummary';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { hapticGoalCelebration, hapticTabSelect } from '../../src/utils/haptics';
 import PixelAvatar from '../PixelAvatar';
@@ -65,17 +66,12 @@ export default function WeeklyReportScreen() {
     ? Math.max(0, ((maintenance - avgCalories) * loggedDays.length) / 7700)
     : null;
 
-  const catalogue = useMemo(() => new Map(getBundledIndianFoods().map((food) => [food.name.toLowerCase(), food])), []);
+  const catalogue = useMemo(() => getBundledIndianFoods(), []);
   const microTotals = useMemo(() => {
+    const summary = microSummary(weekLogs, catalogue);
     const acc: Record<string, number> = {};
-    let matched = 0;
-    for (const log of weekLogs) {
-      const micros = catalogue.get(log.name.toLowerCase())?.micronutrients;
-      if (!micros) continue;
-      matched += 1;
-      for (const item of MICRO_TARGETS) acc[item.key] = (acc[item.key] ?? 0) + (micros[item.key] ?? 0);
-    }
-    return { acc, matched };
+    for (const row of summary.rows) acc[row.key] = row.value;
+    return { acc, matched: summary.matched };
   }, [weekLogs, catalogue]);
   const dailyFiber = loggedDays.length ? (microTotals.acc.fiber_g ?? 0) / loggedDays.length : 0;
   const lowMicros = MICRO_TARGETS.filter((item) => loggedDays.length > 0 && (microTotals.acc[item.key] ?? 0) / loggedDays.length < item.target * 0.7);
@@ -261,7 +257,7 @@ export default function WeeklyReportScreen() {
             <Text style={s.sub}>Average {avgCalories} kcal against {n.goals.calories} kcal goal{maintenance ? ` and ${maintenance.toLocaleString()} kcal maintenance` : ''}.</Text>
             <Progress value={n.goals.calories ? avgCalories / n.goals.calories : 0} color={C.coral} />
             <Text style={s.label}>Fiber and water</Text>
-            <Text style={s.sub}>Estimated fiber {dailyFiber.toFixed(1)} g a day against {fiberGoal} g goal from matched foods. Water logged {(weekWater / 1000).toFixed(1)} L this week against {(waterGoal * 7 / 1000).toFixed(1)} L weekly goal.</Text>
+            <Text style={s.sub}>Fiber {dailyFiber.toFixed(1)} g a day against {fiberGoal} g goal from logged nutrition and matched foods. Water logged {(weekWater / 1000).toFixed(1)} L this week against {(waterGoal * 7 / 1000).toFixed(1)} L weekly goal.</Text>
             <Progress value={fiberGoal ? dailyFiber / fiberGoal : 0} color={C.yellow} />
             <Progress value={waterGoal ? weekWater / (waterGoal * 7) : 0} color={C.blue} />
           </Card>

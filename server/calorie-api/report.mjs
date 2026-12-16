@@ -49,11 +49,25 @@ function servingMultiplier(log) {
 }
 function microFor(log) {
   const values = MICRO_CATALOGUE.foods?.[log.foodId] || MICRO_CATALOGUE.foods?.[String(log.name || '').toLowerCase()];
-  if (!values) return null;
   const scale = servingMultiplier(log);
   const out = {};
-  MICRO_CATALOGUE.keys.forEach((key, i) => { out[key] = num(values[i]) * scale; });
-  return out;
+  if (values) MICRO_CATALOGUE.keys.forEach((key, i) => { out[key] = num(values[i]) * scale; });
+  const per100 = (key) => {
+    const value = log.nutritionPer100g?.[key];
+    const grams = log.servingGrams;
+    return Number.isFinite(Number(value)) && Number(value) >= 0 && Number.isFinite(Number(grams)) && Number(grams) > 0
+      ? Number(value) * Number(grams) / 100 : undefined;
+  };
+  const direct = [
+    ['fiber_g', log.fiber, 'fiber'], ['sugar_g', log.sugar, 'sugar'],
+    ['sodium_mg', log.sodiumMg, 'sodiumMg'], ['saturated_fat_g', log.saturatedFat, 'saturatedFat'],
+  ];
+  for (const [key, value, per100Key] of direct) {
+    const exact = Number.isFinite(Number(value)) && value !== undefined && value !== null && Number(value) >= 0
+      ? Number(value) : per100(per100Key);
+    if (exact !== undefined) out[key] = exact;
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 export function buildWeeklyReport(diary, range = weekRange()) {

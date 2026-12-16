@@ -1,102 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { Check, ChevronDown, ChevronUp } from 'lucide-react-native';
-import type { FoodLog, IndianFood, Micronutrients } from '../shared/types';
+import type { FoodLog } from '../shared/types';
+import { MICRO_TARGETS, microSummary as summarizeMicros, type MicroRow, type MicroSummary, type MicroTarget } from '../shared/microSummary';
 import { getBundledIndianFoods } from '../src/services/indianFoods';
 import { hapticTabSelect } from '../src/utils/haptics';
 import { C, Card, Progress, s } from './ui';
 
 const FOODS = getBundledIndianFoods();
-const BY_ID = new Map<string, IndianFood>(FOODS.map(f => [f.id, f]));
-const BY_NAME = new Map<string, IndianFood>(FOODS.map(f => [f.name.toLowerCase(), f]));
 
-export interface MicroTarget { key: keyof Micronutrients; label: string; unit: string; rda: number; group: 'vitamins' | 'minerals' | 'other' }
-
-export const MICRO_TARGETS: MicroTarget[] = [
-  { key: 'vitamin_a_mcg', label: 'Vitamin A', unit: 'mcg', rda: 900, group: 'vitamins' },
-  { key: 'vitamin_c_mg', label: 'Vitamin C', unit: 'mg', rda: 90, group: 'vitamins' },
-  { key: 'vitamin_d_mcg', label: 'Vitamin D', unit: 'mcg', rda: 15, group: 'vitamins' },
-  { key: 'vitamin_e_mg', label: 'Vitamin E', unit: 'mg', rda: 15, group: 'vitamins' },
-  { key: 'vitamin_k_mcg', label: 'Vitamin K', unit: 'mcg', rda: 120, group: 'vitamins' },
-  { key: 'vitamin_b1_mg', label: 'Vitamin B1', unit: 'mg', rda: 1.2, group: 'vitamins' },
-  { key: 'vitamin_b2_mg', label: 'Vitamin B2', unit: 'mg', rda: 1.3, group: 'vitamins' },
-  { key: 'vitamin_b3_mg', label: 'Vitamin B3', unit: 'mg', rda: 16, group: 'vitamins' },
-  { key: 'vitamin_b6_mg', label: 'Vitamin B6', unit: 'mg', rda: 1.3, group: 'vitamins' },
-  { key: 'vitamin_b12_mcg', label: 'Vitamin B12', unit: 'mcg', rda: 2.4, group: 'vitamins' },
-  { key: 'folate_mcg', label: 'Folate', unit: 'mcg', rda: 400, group: 'vitamins' },
-  { key: 'iron_mg', label: 'Iron', unit: 'mg', rda: 18, group: 'minerals' },
-  { key: 'calcium_mg', label: 'Calcium', unit: 'mg', rda: 1000, group: 'minerals' },
-  { key: 'potassium_mg', label: 'Potassium', unit: 'mg', rda: 3500, group: 'minerals' },
-  { key: 'magnesium_mg', label: 'Magnesium', unit: 'mg', rda: 400, group: 'minerals' },
-  { key: 'zinc_mg', label: 'Zinc', unit: 'mg', rda: 11, group: 'minerals' },
-  { key: 'fiber_g', label: 'Fiber', unit: 'g', rda: 30, group: 'other' },
-  { key: 'sugar_g', label: 'Sugar', unit: 'g', rda: 50, group: 'other' },
-  { key: 'sodium_mg', label: 'Sodium', unit: 'mg', rda: 2300, group: 'other' },
-  { key: 'saturated_fat_g', label: 'Saturated fat', unit: 'g', rda: 20, group: 'other' },
-];
-
-export interface MicroRow extends MicroTarget { value: number; pct: number }
-export interface MicroSummary {
-  rows: MicroRow[];
-  vitaminsPct: number;
-  mineralsPct: number;
-  low: MicroRow[];
-  fiberG: number;
-  sugarG: number;
-  matched: number;
-}
-
-function servingMultiplier(entry: FoodLog): number {
-  const match = entry.serving.match(/^\s*([\d.]+)\s*[×x]/i);
-  const value = match ? Number(match[1]) : 1;
-  return Number.isFinite(value) && value > 0 && value <= 100 ? value : 1;
-}
-
+export { MICRO_TARGETS };
+export type { MicroRow, MicroSummary, MicroTarget };
 export function microSummary(entries: readonly FoodLog[]): MicroSummary {
-  const totals = new Map<keyof Micronutrients, number>();
-  let matched = 0;
-  for (const entry of entries) {
-    const food = (entry.foodId ? BY_ID.get(entry.foodId) : undefined) ?? BY_NAME.get(entry.name.toLowerCase());
-    const micros = food?.micronutrients;
-    const scale = servingMultiplier(entry);
-    let entryMatched = false;
-    if (micros) {
-      entryMatched = true;
-      for (const target of MICRO_TARGETS) {
-        totals.set(target.key, (totals.get(target.key) ?? 0) + (micros[target.key] ?? 0) * scale);
-      }
-    } else {
-      const direct: [keyof Micronutrients, number | undefined][] = [
-        ['fiber_g', entry.fiber], ['sugar_g', entry.sugar],
-        ['sodium_mg', entry.sodiumMg], ['saturated_fat_g', entry.saturatedFat],
-      ];
-      for (const [key, value] of direct) {
-        if (value !== undefined) {
-          entryMatched = true;
-          totals.set(key, (totals.get(key) ?? 0) + value * scale);
-        }
-      }
-    }
-    if (entryMatched) matched += 1;
-  }
-  const rows = MICRO_TARGETS.map(target => {
-    const value = Math.round((totals.get(target.key) ?? 0) * 10) / 10;
-    return { ...target, value, pct: Math.min(100, Math.round(value / target.rda * 100)) };
-  });
-  const groupPct = (group: MicroTarget['group']) => {
-    const groupRows = rows.filter(row => row.group === group);
-    return groupRows.length ? Math.round(groupRows.reduce((sum, row) => sum + row.pct, 0) / groupRows.length) : 0;
-  };
-  const low = rows.filter(row => row.group !== 'other').sort((a, b) => a.pct - b.pct).slice(0, 4);
-  return {
-    rows,
-    vitaminsPct: groupPct('vitamins'),
-    mineralsPct: groupPct('minerals'),
-    low,
-    fiberG: rows.find(row => row.key === 'fiber_g')?.value ?? 0,
-    sugarG: rows.find(row => row.key === 'sugar_g')?.value ?? 0,
-    matched,
-  };
+  return summarizeMicros(entries, FOODS);
 }
 
 export function LowChips({ low, onPress }: { low: MicroRow[]; onPress?: () => void }) {

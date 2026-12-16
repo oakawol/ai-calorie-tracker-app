@@ -232,6 +232,21 @@ test('weekly report PDF is a valid binary PDF and attachment declares its type',
   assert.ok(Buffer.from(attachment.content, 'base64').equals(pdf));
 });
 
+test('weekly report uses entered dinner shake fiber exactly', async () => {
+  const { buildWeeklyReport, weekRange } = await import('./report.mjs');
+  const report = buildWeeklyReport({
+    profile: {}, goals: {}, waterLogs: [], weights: [],
+    logs: [
+      { date: '2026-12-16', name: 'Lunch', meal: 'lunch', serving: '1 serving', fiber: 4, macros: { calories: 1116, protein: 35, carbs: 127, fat: 51 } },
+      { date: '2026-12-16', name: 'Shake', meal: 'dinner', serving: '1 × 1 glass (1 serving)', fiber: 30, sugar: 5, sodiumMg: 250, saturatedFat: 1, macros: { calories: 447, protein: 30, carbs: 60, fat: 10 } },
+    ],
+  }, weekRange(new Date('2026-12-16T09:30:00Z')));
+  assert.equal(report.totals.calories, 1563);
+  assert.equal(report.totals.fiber, 34);
+  assert.equal(report.micros.sugar_g, 5);
+  assert.equal(report.micros.sodium_mg, 250);
+});
+
 test('AI chat requires login and uses Cloudflare with session affinity and history', async t => {
   const { createServer } = await import('node:http');
   let seenAffinity = '';

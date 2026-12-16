@@ -74,6 +74,19 @@ export function combineFoods(name: string, foods: readonly Food[]): Food {
   const macros = foods.reduce((sum, food) => ({ calories: sum.calories + food.macros.calories, protein: sum.protein + food.macros.protein,
     carbs: sum.carbs + food.macros.carbs, fat: sum.fat + food.macros.fat }), { calories: 0, protein: 0, carbs: 0, fat: 0 });
   if (macros.calories > 20000 || Math.max(macros.protein, macros.carbs, macros.fat) > 3000) throw new RangeError('This routine exceeds the supported meal size.');
-  const food: Food = { id: '', name: name.trim(), serving: foods.length === 1 ? foods[0]!.serving : `1 routine (${foods.length} foods)`, source: 'manual', macros, ...(foods.length === 1 ? { image: foods[0]!.image, photoId: foods[0]!.photoId } : {}) };
+  const optionalTotal = (key: 'fiber' | 'sugar' | 'sodiumMg' | 'saturatedFat' | 'waterMl') => {
+    const values = foods.map(food => food[key]).filter((value): value is number => value !== undefined && Number.isFinite(value) && value >= 0);
+    return values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) * 10) / 10 : undefined;
+  };
+  const fiber = optionalTotal('fiber');
+  const sugar = optionalTotal('sugar');
+  const sodiumMg = optionalTotal('sodiumMg');
+  const saturatedFat = optionalTotal('saturatedFat');
+  const waterMl = optionalTotal('waterMl');
+  const food: Food = { id: '', name: name.trim(), serving: foods.length === 1 ? foods[0]!.serving : `1 routine (${foods.length} foods)`, source: 'manual', macros,
+    ...(fiber !== undefined ? { fiber } : {}), ...(sugar !== undefined ? { sugar } : {}),
+    ...(sodiumMg !== undefined ? { sodiumMg: Math.round(sodiumMg) } : {}),
+    ...(saturatedFat !== undefined ? { saturatedFat } : {}), ...(waterMl !== undefined ? { waterMl: Math.round(waterMl) } : {}),
+    ...(foods.length === 1 ? { image: foods[0]!.image, photoId: foods[0]!.photoId } : {}) };
   return { ...food, id: foodHistoryKey(food) };
 }
