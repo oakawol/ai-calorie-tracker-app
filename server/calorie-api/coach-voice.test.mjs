@@ -128,7 +128,9 @@ function connectVoiceClient(port, onEvent) {
       'Sec-WebSocket-Version': '13',
     },
   });
+  client.on('error', () => {});
   client.on('upgrade', (res, socket) => {
+    socket.on('error', () => {});
     socket.on('data', frameReader(message => {
       events.push(message);
       onEvent?.(message, socket, events);
@@ -454,6 +456,7 @@ test('voice socket falls back to Gemini 3.8 Live when primary quota fails', asyn
   assert.equal(health.coachVoiceModel, 'gemini-4-live');
   assert.equal(health.coachVoiceFallbackModel, 'gemini-3.8-live');
   assert.equal(health.coachVoiceDailyLimit, false);
+  assert.equal(health.coachVoiceHourlyLimit, false);
   assert.equal(health.coachVoiceMaxSeconds, 300);
   const ready = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('fallback voice test timed out')), 8000);
@@ -490,20 +493,29 @@ test('voice has no app daily limit after heavy recorded usage', async t => {
   const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
   const day = `${values.year}-${values.month}-${values.day}`;
   const { port } = await startVoiceTestServer(t, upstream.address().port, { day, sessions: 999, seconds: 999999 });
-  const ready = await new Promise((resolve, reject) => {
+  const readyEvents = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('no daily limit voice test timed out')), 8000);
-    connectVoiceClient(port, (message, socket) => {
+    const ready = [];
+    const sockets = [];
+    const onMessage = (message, socket) => {
       if (message.type === 'ready') {
-        clearTimeout(timer);
-        resolve(message);
-        socket.write(encodeFrame({ type: 'end' }, true));
+        ready.push(message);
+        sockets.push(socket);
+        if (ready.length === 2) {
+          clearTimeout(timer);
+          resolve(ready);
+          for (const readySocket of sockets) readySocket.write(encodeFrame({ type: 'end' }, true));
+        }
       }
       if (message.type === 'error') {
         clearTimeout(timer);
-        reject(new Error(message.message || 'voice daily limit still active'));
+        reject(new Error(message.message || 'voice user block still active'));
       }
-    });
+    };
+    connectVoiceClient(port, onMessage);
+    connectVoiceClient(port, onMessage);
   });
-  assert.equal(ready.model, 'gemini-4-live');
-  assert.equal(ready.maxSeconds, 300);
+  assert.equal(readyEvents.length, 2);
+  assert.equal(readyEvents.every(event => event.model === 'gemini-4-live'), true);
+  assert.equal(readyEvents.every(event => event.maxSeconds === 300), true);
 });
