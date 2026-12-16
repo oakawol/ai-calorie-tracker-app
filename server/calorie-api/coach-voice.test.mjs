@@ -453,9 +453,8 @@ test('voice socket falls back to Gemini 3.8 Live when primary quota fails', asyn
   const { port, health } = await startVoiceTestServer(t, upstream.address().port);
   assert.equal(health.coachVoiceModel, 'gemini-4-live');
   assert.equal(health.coachVoiceFallbackModel, 'gemini-3.8-live');
-  assert.equal(health.coachVoiceDailySessions, 60);
-  assert.equal(health.coachVoiceDailySeconds, 1800);
-  assert.equal(health.coachVoiceResetTimeZone, 'Asia/Kolkata');
+  assert.equal(health.coachVoiceDailyLimit, false);
+  assert.equal(health.coachVoiceMaxSeconds, 300);
   const ready = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('fallback voice test timed out')), 8000);
     connectVoiceClient(port, (message, socket, events) => {
@@ -475,10 +474,13 @@ test('voice socket falls back to Gemini 3.8 Live when primary quota fails', asyn
   assert.equal(ready.events.some(event => event.type === 'state' && event.state === 'thinking'), true);
 });
 
-test('voice daily limit message gives exact IST reset time', async t => {
+test('voice has no app daily limit after heavy recorded usage', async t => {
   const upstream = http.createServer();
   upstream.on('upgrade', (req, socket) => {
     upgrade(socket, req.headers['sec-websocket-key']);
+    socket.on('data', frameReader(message => {
+      if (message.setup) socket.write(encodeFrame({ setupComplete: {} }));
+    }));
   });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
   t.after(() => upstream.close());
@@ -487,16 +489,21 @@ test('voice daily limit message gives exact IST reset time', async t => {
   }).formatToParts(new Date());
   const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
   const day = `${values.year}-${values.month}-${values.day}`;
-  const { port } = await startVoiceTestServer(t, upstream.address().port, { day, sessions: 60, seconds: 0 });
-  const error = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('daily limit voice test timed out')), 8000);
-    connectVoiceClient(port, message => {
-      if (message.type === 'error') {
+  const { port } = await startVoiceTestServer(t, upstream.address().port, { day, sessions: 999, seconds: 999999 });
+  const ready = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('no daily limit voice test timed out')), 8000);
+    connectVoiceClient(port, (message, socket) => {
+      if (message.type === 'ready') {
         clearTimeout(timer);
         resolve(message);
+        socket.write(encodeFrame({ type: 'end' }, true));
+      }
+      if (message.type === 'error') {
+        clearTimeout(timer);
+        reject(new Error(message.message || 'voice daily limit still active'));
       }
     });
   });
-  assert.equal(error.code, 'daily_limit');
-  assert.equal(error.message, 'Today voice chat limit is complete. It resets at 12:00 AM IST.');
+  assert.equal(ready.model, 'gemini-4-live');
+  assert.equal(ready.maxSeconds, 300);
 });
