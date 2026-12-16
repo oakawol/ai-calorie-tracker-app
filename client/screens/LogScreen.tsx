@@ -30,6 +30,7 @@ import { applyCookingStyle, COOKING_STYLE_OPTIONS, type CookingStyle } from '../
 import { normalizeFoodName } from '../../src/utils/foodSearch';
 import { hapticButtonPress, hapticGoalCelebration, hapticRingTick, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { Button, C, Card, Field, Heading, Page, Progress, s } from '../ui';
+import { isTabletLandscape, TABLET_COLUMN_GAP } from '../../shared/tabletLayout';
 
 const MEALS: { id: MealType; label: string }[] = [
   { id: 'breakfast', label: 'Breakfast' },
@@ -233,7 +234,8 @@ export default function LogScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutrition();
   const aiProcessing = useAiProcessing();
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const tabletLandscape = isTabletLandscape(windowWidth, windowHeight, Platform.OS);
   const insets = useSafeAreaInsets();
   const compact = windowWidth < 430;
   const tiny = windowWidth < 350;
@@ -963,7 +965,7 @@ export default function LogScreen() {
   </>;
 
   const nutrientCard = (label: string, value: string, target: string, fraction: number, color: string, big = false) =>
-    <View key={label} style={{ flexGrow: 1, flexBasis: big ? (compact ? '47%' : '30%') : '47%', minWidth: 0, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 20, padding: 14, gap: 7 }}>
+    <View key={label} style={{ flexGrow: 1, flexBasis: tabletLandscape ? (label === 'Calories' ? '100%' : '47%') : big ? (compact ? '47%' : '30%') : '47%', minWidth: 0, minHeight: tabletLandscape ? (label === 'Calories' ? 76 : 68) : undefined, justifyContent: tabletLandscape ? 'center' : undefined, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 20, padding: tabletLandscape ? 13 : 14, gap: tabletLandscape ? 4 : 7 }}>
       <Text style={[s.sub, { fontSize: 12, fontWeight: '800' }]}>{label}</Text>
       <Text style={{ color, fontSize: big ? 24 : 22, lineHeight: 30, includeFontPadding: true, fontWeight: '900' }}>{value}</Text>
       <Text style={[s.sub, { fontSize: 12 }]}>{target}</Text>
@@ -1007,63 +1009,98 @@ export default function LogScreen() {
     </Card>;
   })();
 
-  const nutritionView = mode === null && <>
-    <Heading eyebrow="NUTRITION" title={n.selectedDate === today ? 'Today on your plate' : 'Your plate that day'}
-      subtitle={entries.length + ' foods logged · ' + Math.round(total.calories).toLocaleString() + ' kcal eaten'} />
-    {!!message && <Text accessibilityRole="alert" style={{ color: C.green, fontSize: 13, fontWeight: '700' }}>{message}</Text>}
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingRight: 8 }}>
-      {Array.from({ length: 14 }, (_, i) => shiftDate(today, i - 13)).map(date => {
-        const selected = date === n.selectedDate;
-        const day = parseLocalDate(date);
-        return <Pressable key={date} accessibilityRole="button" accessibilityLabel={'Select ' + date} accessibilityState={{ selected }}
-          onPress={() => { void hapticRingTick(); n.setSelectedDate(date); setMessage(''); }}
-          style={{ width: 56, alignItems: 'center', gap: 3, paddingVertical: 11, borderRadius: 16, backgroundColor: selected ? C.coral : C.card, borderColor: selected ? C.coral : C.line, borderWidth: 1 }}>
-          <Text style={{ color: selected ? C.onAccent : C.muted, fontSize: 10, fontWeight: '800' }}>{date === today ? 'Today' : day.toLocaleDateString('en-US', { weekday: 'short' })}</Text>
-          <Text style={{ color: selected ? C.onAccent : C.text, fontSize: 17, fontWeight: '900' }}>{day.getDate()}</Text>
-          <Text style={{ color: selected ? C.onAccent : C.muted, fontSize: 10, fontWeight: '700' }}>{day.toLocaleDateString('en-US', { month: 'short' })}</Text>
-          {selected && <Check color={C.onAccent} size={13} strokeWidth={3.4} />}
-        </Pressable>;
-      })}
-    </ScrollView>
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-      {nutrientCard('Calories', Math.round(total.calories).toLocaleString(), 'of ' + n.goals.calories.toLocaleString() + ' kcal · ' + Math.max(0, Math.round(n.goals.calories - total.calories)).toLocaleString() + ' left', n.goals.calories ? total.calories / n.goals.calories : 0, C.blue, true)}
-      {nutrientCard('Protein', Math.round(total.protein) + ' g', 'of ' + n.goals.protein + ' g', n.goals.protein ? total.protein / n.goals.protein : 0, C.peach, true)}
-      {nutrientCard('Fiber', Math.round(micros.fiberG) + ' g', 'of ' + fiberGoal + ' g', fiberGoal ? micros.fiberG / fiberGoal : 0, C.green, true)}
-      {nutrientCard('Carbs', Math.round(total.carbs) + ' g', 'of ' + n.goals.carbs + ' g', n.goals.carbs ? total.carbs / n.goals.carbs : 0, C.blue)}
-      {nutrientCard('Added Sugar', micros.matched ? Math.round(micros.sugarG) + ' g' : '—', micros.matched ? 'estimate of 50 g guide' : 'no matched food yet', micros.sugarG / 50, C.pink)}
-      {nutrientCard('Fats', Math.round(total.fat) + ' g', 'of ' + n.goals.fat + ' g', n.goals.fat ? total.fat / n.goals.fat : 0, C.yellow)}
-      {nutrientCard('Water', (waterTotal / 1000).toFixed(1) + ' L', 'of ' + (waterGoal / 1000).toFixed(1) + ' L total', waterGoal ? waterTotal / waterGoal : 0, C.blue)}
-    </View>
-    {fasting}
-    {n.selectedDate === today && yesterdayCard}
-    {MEALS.map(m => {
-      const foods = entries.filter(e => e.meal === m.id);
-      return <Card key={m.id}>
-        <View style={s.row}>
-          <Text style={s.label}>{m.label} · {Math.round(sumMacros(foods).calories).toLocaleString()} kcal</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel={'Add ' + m.label}
-            onPress={() => { void hapticTabSelect(); setMeal(m.id); setMode('Search'); setMessage(''); }}
-            style={{ width: 38, height: 38, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
-            <Plus color={C.coral} size={19} />
-          </Pressable>
-        </View>
-        {foods.map(entry => <Pressable key={entry.id} onLongPress={() => void toggleLike(entry)} style={s.row}>
-          <PrivateMealPhoto food={entry} size={48} />
-          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-            <Text style={s.label}>{entry.name}</Text>
-            <Text style={s.sub}>{entry.serving} · P {entry.macros.protein} · C {entry.macros.carbs} · F {entry.macros.fat}</Text>
-          </View>
-          <Text style={{ color: C.text, fontWeight: '800' }}>{Math.round(entry.macros.calories)} kcal</Text>
-          {heartButton(entry)}
-          <Pressable accessibilityRole="button" accessibilityLabel={'Delete ' + entry.name}
-            onPress={() => Alert.alert(`Remove ${entry.name}? 🐣`, 'This food will be removed from your diary.', [{ text: 'Keep it', style: 'cancel' }, { text: 'Yes, remove it', style: 'destructive', onPress: () => void run(() => n.deleteFood(entry.id)) }])} style={{ padding: 6 }}>
-            <Trash2 size={17} color={C.muted} />
-          </Pressable>
-        </Pressable>)}
-        {!foods.length && <Text style={s.sub}>Nothing logged for {m.label.toLowerCase()} yet. Tap plus to add.</Text>}
-      </Card>;
+  const nutritionDateStrip = <ScrollView
+    horizontal
+    showsHorizontalScrollIndicator={false}
+    style={tabletLandscape ? { width: '100%' } : undefined}
+    contentContainerStyle={{ gap: tabletLandscape ? 6 : 8, paddingRight: tabletLandscape ? 0 : 8, width: tabletLandscape ? '100%' : undefined }}>
+    {Array.from({ length: 14 }, (_, i) => shiftDate(today, i - 13)).map(date => {
+      const selected = date === n.selectedDate;
+      const day = parseLocalDate(date);
+      return <Pressable key={date} accessibilityRole="button" accessibilityLabel={'Select ' + date} accessibilityState={{ selected }}
+        onPress={() => { void (tabletLandscape ? hapticStrongSelection() : hapticRingTick()); n.setSelectedDate(date); setMessage(''); }}
+        style={{ flex: tabletLandscape ? 1 : undefined, width: tabletLandscape ? undefined : 56, minWidth: tabletLandscape ? 64 : undefined, alignItems: 'center', gap: 3, paddingVertical: tabletLandscape ? 8 : 11, borderRadius: 16, backgroundColor: selected ? C.coral : C.card, borderColor: selected ? C.coral : C.line, borderWidth: 1 }}>
+        <Text style={{ color: selected ? C.onAccent : C.muted, fontSize: 10, fontWeight: '800' }}>{date === today ? 'Today' : day.toLocaleDateString('en-US', { weekday: 'short' })}</Text>
+        <Text style={{ color: selected ? C.onAccent : C.text, fontSize: 17, fontWeight: '900' }}>{day.getDate()}</Text>
+        <Text style={{ color: selected ? C.onAccent : C.muted, fontSize: 10, fontWeight: '700' }}>{day.toLocaleDateString('en-US', { month: 'short' })}</Text>
+        {selected && <Check color={C.onAccent} size={13} strokeWidth={3.4} />}
+      </Pressable>;
     })}
-    <MicronutrientsCard entries={entries} />
+  </ScrollView>;
+
+  const nutritionSummaryCards = <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: tabletLandscape ? 12 : 12, alignItems: 'flex-start' }}>
+    {nutrientCard('Calories', Math.round(total.calories).toLocaleString(), 'of ' + n.goals.calories.toLocaleString() + ' kcal · ' + Math.max(0, Math.round(n.goals.calories - total.calories)).toLocaleString() + ' left', n.goals.calories ? total.calories / n.goals.calories : 0, C.blue, true)}
+    {nutrientCard('Protein', Math.round(total.protein) + ' g', 'of ' + n.goals.protein + ' g', n.goals.protein ? total.protein / n.goals.protein : 0, C.peach, true)}
+    {nutrientCard('Fiber', Math.round(micros.fiberG) + ' g', 'of ' + fiberGoal + ' g', fiberGoal ? micros.fiberG / fiberGoal : 0, C.green, true)}
+    {nutrientCard('Carbs', Math.round(total.carbs) + ' g', 'of ' + n.goals.carbs + ' g', n.goals.carbs ? total.carbs / n.goals.carbs : 0, C.blue)}
+    {tabletLandscape && nutrientCard('Fats', Math.round(total.fat) + ' g', 'of ' + n.goals.fat + ' g', n.goals.fat ? total.fat / n.goals.fat : 0, C.yellow)}
+    {nutrientCard('Added Sugar', micros.matched ? Math.round(micros.sugarG) + ' g' : '—', micros.matched ? 'estimate of 50 g guide' : 'no matched food yet', micros.sugarG / 50, C.pink)}
+    {!tabletLandscape && nutrientCard('Fats', Math.round(total.fat) + ' g', 'of ' + n.goals.fat + ' g', n.goals.fat ? total.fat / n.goals.fat : 0, C.yellow)}
+    {nutrientCard('Water', (waterTotal / 1000).toFixed(1) + ' L', 'of ' + (waterGoal / 1000).toFixed(1) + ' L total', waterGoal ? waterTotal / waterGoal : 0, C.blue)}
+  </View>;
+
+  const nutritionMealCards = MEALS.map(m => {
+    const foods = entries.filter(e => e.meal === m.id);
+    return <Card key={m.id} style={tabletLandscape ? { padding: 16, gap: 10 } : undefined}>
+      <View style={s.row}>
+        <Text style={s.label}>{m.label} · {Math.round(sumMacros(foods).calories).toLocaleString()} kcal</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={'Add ' + m.label}
+          onPress={() => { void (tabletLandscape ? hapticStrongSelection() : hapticTabSelect()); setMeal(m.id); setMode('Search'); setMessage(''); }}
+          style={{ width: 38, height: 38, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
+          <Plus color={C.coral} size={19} />
+        </Pressable>
+      </View>
+      {foods.map(entry => <Pressable key={entry.id} onLongPress={() => void toggleLike(entry)} style={[s.row, tabletLandscape && { alignItems: 'flex-start' }]}>
+        <PrivateMealPhoto food={entry} size={48} />
+        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+          <Text style={s.label}>{entry.name}</Text>
+          <Text style={s.sub}>{entry.serving} · P {entry.macros.protein} · C {entry.macros.carbs} · F {entry.macros.fat}</Text>
+        </View>
+        <Text style={{ color: C.text, fontWeight: '800' }}>{Math.round(entry.macros.calories)} kcal</Text>
+        {heartButton(entry)}
+        <Pressable accessibilityRole="button" accessibilityLabel={'Delete ' + entry.name}
+          onPress={() => Alert.alert(`Remove ${entry.name}? 🐣`, 'This food will be removed from your diary.', [{ text: 'Keep it', style: 'cancel' }, { text: 'Yes, remove it', style: 'destructive', onPress: () => void run(() => n.deleteFood(entry.id)) }])} style={{ padding: 6 }}>
+          <Trash2 size={17} color={C.muted} />
+        </Pressable>
+      </Pressable>)}
+      {!foods.length && <Text style={s.sub}>Nothing logged for {m.label.toLowerCase()} yet. Tap plus to add.</Text>}
+    </Card>;
+  });
+
+  const nutritionView = mode === null && <>
+    {tabletLandscape
+      ? <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 24 }}>
+          <View style={{ gap: 5, flex: 1, minWidth: 0 }}>
+            <Text style={[s.eyebrow, { color: C.coral }]}>NUTRITION</Text>
+            <Text maxFontSizeMultiplier={1.18} style={[s.title, { color: C.text, fontSize: 38, lineHeight: 46 }]}>{n.selectedDate === today ? 'Today on your plate' : 'Your plate that day'}</Text>
+          </View>
+          <Text style={[s.sub, { textAlign: 'right', paddingBottom: 5 }]}>{entries.length} foods logged · {Math.round(total.calories).toLocaleString()} kcal eaten</Text>
+        </View>
+      : <Heading eyebrow="NUTRITION" title={n.selectedDate === today ? 'Today on your plate' : 'Your plate that day'}
+          subtitle={entries.length + ' foods logged · ' + Math.round(total.calories).toLocaleString() + ' kcal eaten'} />}
+    {!!message && <Text accessibilityRole="alert" style={{ color: C.green, fontSize: 13, fontWeight: '700' }}>{message}</Text>}
+    {nutritionDateStrip}
+    {tabletLandscape
+      ? <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: TABLET_COLUMN_GAP }}>
+          <View style={{ flex: 1.08, minWidth: 0, gap: 12 }}>
+            <Text style={{ color: C.text, fontSize: 21, lineHeight: 28, fontWeight: '900' }}>Nutrition summary</Text>
+            {nutritionSummaryCards}
+            {fasting}
+            {n.selectedDate === today && yesterdayCard}
+            <MicronutrientsCard entries={entries} />
+          </View>
+          <View style={{ flex: 0.92, minWidth: 0, gap: 12 }}>
+            <Text style={{ color: C.text, fontSize: 21, lineHeight: 28, fontWeight: '900' }}>Meals</Text>
+            {nutritionMealCards}
+          </View>
+        </View>
+      : <>
+          {nutritionSummaryCards}
+          {fasting}
+          {n.selectedDate === today && yesterdayCard}
+          {nutritionMealCards}
+          <MicronutrientsCard entries={entries} />
+        </>}
     <Text style={[s.sub, { fontSize: 12 }]}>Fiber, sugar and micronutrients are estimates from matched foods. Calories and macros come from your diary entries.</Text>
   </>;
 

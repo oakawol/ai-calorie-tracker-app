@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { Modal, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { Modal, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, usePathname } from 'expo-router';
 import { Camera, Check, Mic, Plus, ScanBarcode, Search, X } from 'lucide-react-native';
 import { localDate } from '../shared/dates';
 import { useNutrition } from '../src/store';
-import { hapticButtonPress, hapticTabSelect } from '../src/utils/haptics';
+import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
+import { isTabletLandscape } from '../shared/tabletLayout';
 import { C, s } from './ui';
 
 const ACTIONS = [
@@ -20,7 +21,8 @@ export default function FloatingAdd() {
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
   const n = useNutrition();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  const tabletLandscape = isTabletLandscape(width, height, Platform.OS);
   const compact = width < 380;
   const go = (mode: string) => {
     void hapticTabSelect();
@@ -30,8 +32,8 @@ export default function FloatingAdd() {
   };
   return <>
     <Pressable accessibilityRole="button" accessibilityLabel="Add food" accessibilityState={{ expanded: open }}
-      onPress={() => { void hapticButtonPress(); setOpen(true); }}
-      style={{ position: 'absolute', right: compact ? 14 : 18, bottom: Math.max(112, insets.bottom + 102), zIndex: 90, width: compact ? 58 : 62, height: compact ? 58 : 62, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.coral, borderWidth: 1, borderColor: C.orange, shadowColor: C.orange, shadowOpacity: 0.45, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 6 }}>
+      onPress={() => { void (tabletLandscape ? hapticStrongSelection() : hapticButtonPress()); setOpen(true); }}
+      style={{ position: 'absolute', right: tabletLandscape ? 24 : compact ? 14 : 18, bottom: Math.max(112, insets.bottom + 102), zIndex: 90, width: tabletLandscape ? 68 : compact ? 58 : 62, height: tabletLandscape ? 68 : compact ? 58 : 62, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.coral, borderWidth: 1, borderColor: C.orange, shadowColor: C.orange, shadowOpacity: 0.45, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 6 }}>
       <Plus color={C.onAccent} size={30} strokeWidth={2.8} />
     </Pressable>
     <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
