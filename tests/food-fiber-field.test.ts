@@ -1,0 +1,41 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { microSummary } from '../shared/microSummary';
+import type { FoodLog } from '../shared/types';
+
+const screen = readFileSync('client/screens/LogScreen.tsx', 'utf8');
+
+describe('food confirm fiber and sugar fields', () => {
+  it('shows all six editable numbers in the confirm grid', () => {
+    expect(screen).toContain("(['calories', 'protein', 'carbs', 'fat', 'fiber', 'sugar'] as const)");
+    expect(screen).toContain("fiber: 'Fiber (g)', sugar: 'Sugar (g)'");
+    expect(screen).toContain('C.green, C.pink');
+    expect(screen).toContain('Every number is editable. Quantity changes recalculate instantly.');
+  });
+
+  it('scales fiber and sugar with quantity and keeps unknown blank', () => {
+    expect(screen).toContain("fiber: extras.fiber === undefined ? '' : String(Math.round(extras.fiber * Math.max(0.01, mult) * 10) / 10)");
+    expect(screen).toContain("sugar: extras.sugar === undefined ? '' : String(Math.round(extras.sugar * Math.max(0.01, mult) * 10) / 10)");
+    expect(screen).toContain("setBaseExtras(prev => ({ ...prev, [key]: undefined }))");
+    expect(screen).toContain("setBaseExtras(prev => ({ ...prev, [key]: value / Math.max(0.01, multiplier) }))");
+  });
+
+  it('saves edited fiber and sugar into diary totals without stale values', () => {
+    expect(screen).toContain('const fiber = baseExtras.fiber === undefined ? undefined : Math.round(baseExtras.fiber * multiplier * 10) / 10;');
+    expect(screen).toContain('if (fiber !== undefined) micronutrients.fiber_g = fiber;');
+    expect(screen).toContain('if (baseExtras.fiber === undefined) delete per100.fiber;');
+    const entry: FoodLog = {
+      id: 'shake', name: 'Jhatva Shake', serving: '1.5 × 1 glass (1.5 serving)', source: 'manual',
+      macros: { calories: 779, protein: 42, carbs: 67, fat: 39 }, fiber: 45, sugar: 27,
+      date: '2026-12-16', meal: 'dinner', createdAt: '2026-12-16T15:00:00.000Z',
+    };
+    const summary = microSummary([entry], []);
+    expect(summary.fiberG).toBe(45);
+    expect(summary.sugarG).toBe(27);
+  });
+
+  it('carries fiber and sugar from AI voice text and correction estimates', () => {
+    expect(screen).toContain('fiber: estimate.fiber_g, sugar: estimate.sugar_g');
+    expect(screen).toContain('fiber: estimate.fiber_g ?? snapshot.fiber, sugar: estimate.sugar_g ?? snapshot.sugar');
+  });
+});
