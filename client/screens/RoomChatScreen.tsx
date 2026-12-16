@@ -3680,9 +3680,7 @@ export default function RoomChatScreen() {
                 <View style={{ position: 'absolute', right: -7, bottom: -7 }}>
                   <RecordingMicPulse size={14} />
                 </View>
-              ) : activeRoom.memberCount === 2 && activeRoom.members.some(member => member.userId !== me && member.online) && (
-                <View accessibilityLabel="Active now" style={{ position: 'absolute', right: 0, bottom: 0, width: 14, height: 14, borderRadius: 7, borderWidth: 3, borderColor: colorScheme === 'light' && !showWallpaperPhoto ? '#FFFFFF' : '#05050A', backgroundColor: dm.online }} />
-              )}
+              ) : null}
             </Pressable>
             <Pressable accessibilityLabel="Open chat profile" onPress={() => setShowMembers(true)} style={[styles.floatingGlass, styles.floatingNamePill, { height: floatingHeader.pillHeight, marginLeft: floatingHeader.pillGap, marginRight: -floatingHeader.actionOverlap, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }]}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 0 }}>
@@ -3701,8 +3699,7 @@ export default function RoomChatScreen() {
                 });
                 return (
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 }}>
-                    {status.showOnlineDot && <View accessibilityLabel="Active now" style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dm.online }} />}
-                    <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: floatingHeader.statusFontSize, lineHeight: 16, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '600', includeFontPadding: true }}>
+                    <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: floatingHeader.statusFontSize, lineHeight: 17, letterSpacing: 0.1, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '700', includeFontPadding: false }}>
                       {status.label}
                     </Text>
                   </View>

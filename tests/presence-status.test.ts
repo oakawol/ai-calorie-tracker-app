@@ -31,9 +31,9 @@ describe('header presence status', () => {
   const me = { userId: 'me', online: true };
   const other = { userId: 'other', online: true, lastSeenAt: at(2026, 11, 15, 22, 22) };
 
-  it('direct chat shows Active now with the green dot even when both are online', () => {
+  it('direct chat shows Active now text only with no green dot inside chat', () => {
     const status = headerPresenceStatus({ members: [me, other], memberCount: 2, me: 'me', now });
-    expect(status).toEqual({ kind: 'active', label: 'Active now', showOnlineDot: true });
+    expect(status).toEqual({ kind: 'active', label: 'Active now', showOnlineDot: false });
   });
 
   it('direct chat shows last seen when the other person is offline', () => {

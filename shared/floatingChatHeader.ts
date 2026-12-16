@@ -27,7 +27,7 @@ export function floatingChatHeaderLayout(width: number): FloatingChatHeaderLayou
       backIconSize: 30,
       actionIconSize: 24,
       nameFontSize: 16,
-      statusFontSize: 12.5,
+      statusFontSize: 13.5,
     };
   }
   if (width >= 380) {
@@ -43,7 +43,7 @@ export function floatingChatHeaderLayout(width: number): FloatingChatHeaderLayou
       backIconSize: 28,
       actionIconSize: 22,
       nameFontSize: 15.5,
-      statusFontSize: 12,
+      statusFontSize: 13,
     };
   }
   return {
@@ -58,7 +58,7 @@ export function floatingChatHeaderLayout(width: number): FloatingChatHeaderLayou
     backIconSize: 26,
     actionIconSize: 21,
     nameFontSize: 15,
-    statusFontSize: 11.5,
+    statusFontSize: 12.5,
   };
 }
 
@@ -75,7 +75,7 @@ export function floatingChatGlass(dark: boolean, wallpaper: boolean) {
       composer: dark ? 'rgba(24,24,30,0.88)' : 'rgba(255,255,255,0.91)',
       border: 'rgba(255,255,255,0.18)',
       text: '#FFFFFF',
-      muted: 'rgba(255,255,255,0.78)',
+      muted: 'rgba(255,255,255,0.90)',
       gradient: ['rgba(0,0,0,0.58)', 'rgba(0,0,0,0.28)', 'rgba(0,0,0,0)'] as const,
     };
   }
@@ -86,7 +86,7 @@ export function floatingChatGlass(dark: boolean, wallpaper: boolean) {
       composer: 'rgba(24,24,30,0.88)',
       border: 'rgba(255,255,255,0.15)',
       text: '#FFFFFF',
-      muted: 'rgba(205,205,218,1)',
+      muted: 'rgba(224,224,236,1)',
       gradient: ['rgba(0,0,0,0.46)', 'rgba(0,0,0,0.20)', 'rgba(0,0,0,0)'] as const,
     };
   }
@@ -96,7 +96,7 @@ export function floatingChatGlass(dark: boolean, wallpaper: boolean) {
     composer: 'rgba(255,255,255,0.91)',
     border: 'rgba(15,15,25,0.11)',
     text: '#0C0C12',
-    muted: '#5C5C6C',
+    muted: '#454556',
     gradient: ['rgba(255,255,255,0.46)', 'rgba(255,255,255,0.20)', 'rgba(255,255,255,0)'] as const,
   };
 }
