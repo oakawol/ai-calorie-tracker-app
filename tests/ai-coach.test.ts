@@ -51,6 +51,8 @@ describe('premium AI Coach', () => {
     expect(screen).toContain("Today's coach plan");
     expect(screen).toContain('Coach insight');
     expect(screen).toContain('Message your coach');
+    expect(screen).not.toContain('Answers are based on your logged numbers');
+    expect(screen).toContain('Math.max(14, insets.bottom + 8)');
     expect(screen).toContain('Your old AI Chat history');
     expect(screen).toContain("mode: chatMode");
     expect(screen).toContain('oracleChatConversations');

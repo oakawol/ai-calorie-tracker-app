@@ -1087,11 +1087,6 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
             onToggleDictation={handleToggleDictation}
             onVoicePress={handleVoicePress}
           />
-          {!keyboardOpen && (
-            <Text style={{ color: C.muted, fontSize: 10, textAlign: 'center', marginTop: 7 }}>
-              Answers are based on your logged numbers. For medical advice, please ask a doctor.
-            </Text>
-          )}
         </View>
       )}
 
