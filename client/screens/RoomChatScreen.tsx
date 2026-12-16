@@ -30,7 +30,8 @@ import AiChatScreen from './AiChatScreen';
 import RoomMusicParty from '../RoomMusicParty';
 import { oracleChatConversations } from '../../src/lib/oracleAuth';
 import { copyRoomImage, copyRoomText, saveRoomImageToGallery, shareRoomImage } from '../../src/lib/roomImageActions';
-import { isRoomStickerImage, isSupportedRoomImageMimeType, resolveRoomImageMimeType, roomImageFormatLabel, roomImageFullLabel, roomImageMimeType, roomImageNeedsSafePreview } from '../../shared/roomImage';
+import { saveRoomPhotoWithProgress, type RoomPhotoSaveProgress } from '../../src/lib/roomPhotoActions';
+import { isRoomStickerImage, isSupportedRoomImageMimeType, resolveRoomImageMimeType, roomImageFullLabel, roomImageMimeType, roomImageNeedsSafePreview } from '../../shared/roomImage';
 import { classifyRoomMediaFile, ROOM_MEDIA_LIMITS } from '../../shared/roomMediaFormats';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 import ProfileAvatar from '../ProfileAvatar';
@@ -81,9 +82,9 @@ interface FullImageState {
   detectedMimeType: string | null;
   status: 'loading' | 'ready' | 'failed' | 'unsupported';
   attempt: number;
-  showDetected: boolean;
   usingPreview: boolean;
 }
+type FullImageSaveState = 'idle' | 'saving' | 'saved' | 'permission' | 'error';
 const WALLPAPERS = [
   { id: 'farm-night', label: 'Farm Night', bg: '#241631', dot: '#3A2450' },
   { id: 'parchment', label: 'Parchment', bg: '#EFE3C8', dot: '#E2D2AC' },
@@ -1557,7 +1558,15 @@ export default function RoomChatScreen() {
   const [albumDraft, setAlbumDraft] = useState<{ photos: PickedAlbumPhoto[]; caption: string } | null>(null);
   const [activeAlbumUpload, setActiveAlbumUpload] = useState<{ albumId: string; total: number } | null>(null);
   const fullImageRequestRef = useRef(0);
-  const fullImageDetectedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [fullImageControlsVisible, setFullImageControlsVisible] = useState(true);
+  const fullImageControlsVisibleRef = useRef(true);
+  const fullImageControlsOpacity = useRef(new Animated.Value(1)).current;
+  const fullImageTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fullImageLastTapRef = useRef(0);
+  const [fullImageSaveState, setFullImageSaveState] = useState<FullImageSaveState>('idle');
+  const [fullImageSaveProgress, setFullImageSaveProgress] = useState<RoomPhotoSaveProgress>({ writtenBytes: 0, totalBytes: 0, fraction: 0 });
+  const [fullImageSaveError, setFullImageSaveError] = useState('');
+  const fullImageSaveMessageRef = useRef('');
   const fullImageScale = useRef(new Animated.Value(1)).current;
   const fullImageTranslateX = useRef(new Animated.Value(0)).current;
   const fullImageTranslateY = useRef(new Animated.Value(0)).current;
@@ -1626,7 +1635,9 @@ export default function RoomChatScreen() {
   }, []);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const fullImageWindowRef = useRef({ width: windowWidth, height: windowHeight });
+  fullImageWindowRef.current = { width: windowWidth, height: windowHeight };
   const insets = useSafeAreaInsets();
   const floatingHeader = floatingChatHeaderLayout(windowWidth);
   const floatingHeaderClearance = floatingChatHeaderClearance(windowWidth, insets.top);
@@ -2900,11 +2911,39 @@ export default function RoomChatScreen() {
     ]).start();
   };
 
+  const setFullImageControls = (visible: boolean) => {
+    fullImageControlsVisibleRef.current = visible;
+    setFullImageControlsVisible(visible);
+    Animated.timing(fullImageControlsOpacity, {
+      toValue: visible ? 1 : 0,
+      duration: 180,
+      useNativeDriver: true,
+    }).start();
+  };
+
+  const clearFullImageTap = () => {
+    if (fullImageTapTimerRef.current) clearTimeout(fullImageTapTimerRef.current);
+    fullImageTapTimerRef.current = null;
+    fullImageLastTapRef.current = 0;
+  };
+
+  const resetFullImageSave = (message?: RoomMessage) => {
+    fullImageSaveMessageRef.current = '';
+    setFullImageSaveState('idle');
+    setFullImageSaveError('');
+    setFullImageSaveProgress({
+      writtenBytes: 0,
+      totalBytes: message?.originalBytes || message?.bytes || 0,
+      fraction: 0,
+    });
+  };
+
   const closeFullImage = () => {
     fullImageRequestRef.current += 1;
-    if (fullImageDetectedTimerRef.current) clearTimeout(fullImageDetectedTimerRef.current);
-    fullImageDetectedTimerRef.current = null;
+    clearFullImageTap();
     resetFullImageZoom();
+    resetFullImageSave();
+    setFullImageControls(true);
     setFullImage(null);
   };
 
@@ -2919,8 +2958,9 @@ export default function RoomChatScreen() {
     const roomId = activeRoom.id;
     const request = fullImageRequestRef.current + 1;
     fullImageRequestRef.current = request;
-    if (fullImageDetectedTimerRef.current) clearTimeout(fullImageDetectedTimerRef.current);
-    fullImageDetectedTimerRef.current = null;
+    clearFullImageTap();
+    if (fullImage?.message.id !== message.id) resetFullImageSave(message);
+    setFullImageControls(true);
     resetFullImageZoom();
     const labelMimeType = resolveRoomImageMimeType({
       mimeType: message.originalMimeType || message.mimeType,
@@ -2943,7 +2983,6 @@ export default function RoomChatScreen() {
       detectedMimeType: labelMimeType,
       status: 'loading',
       attempt,
-      showDetected: false,
       usingPreview,
     });
     const isCurrent = () => fullImageRequestRef.current === request;
@@ -3034,12 +3073,7 @@ export default function RoomChatScreen() {
       ...current,
       originalLoaded: true,
       status: 'ready',
-      showDetected: Boolean(roomImageFormatLabel(current.detectedMimeType)),
     } : current);
-    if (fullImageDetectedTimerRef.current) clearTimeout(fullImageDetectedTimerRef.current);
-    fullImageDetectedTimerRef.current = setTimeout(() => {
-      setFullImage(current => current?.message.id === messageId ? { ...current, showDetected: false } : current);
-    }, 1600);
   };
 
   const handleFullImageError = (messageId: string) => {
@@ -3088,6 +3122,77 @@ export default function RoomChatScreen() {
     const next = fullImage.album[index + direction];
     if (next) openFullImage(next, fullImage.album);
   };
+  const handleFullImageTap = () => {
+    const now = Date.now();
+    if (now - fullImageLastTapRef.current < 300) {
+      clearFullImageTap();
+      void hapticButtonPress();
+      if (fullImageScaleValueRef.current > 1.01) {
+        resetFullImageZoom();
+      } else {
+        fullImageScaleValueRef.current = 2.5;
+        fullImageTranslateValueRef.current = { x: 0, y: 0 };
+        Animated.parallel([
+          Animated.spring(fullImageScale, { toValue: 2.5, speed: 18, bounciness: 3, useNativeDriver: true }),
+          Animated.spring(fullImageTranslateX, { toValue: 0, speed: 18, bounciness: 3, useNativeDriver: true }),
+          Animated.spring(fullImageTranslateY, { toValue: 0, speed: 18, bounciness: 3, useNativeDriver: true }),
+        ]).start();
+      }
+      return;
+    }
+    fullImageLastTapRef.current = now;
+    if (fullImageTapTimerRef.current) clearTimeout(fullImageTapTimerRef.current);
+    fullImageTapTimerRef.current = setTimeout(() => {
+      fullImageTapTimerRef.current = null;
+      fullImageLastTapRef.current = 0;
+      setFullImageControls(!fullImageControlsVisibleRef.current);
+    }, 280);
+  };
+
+  const saveFullImage = () => {
+    if (!activeRoom || !fullImage || fullImageSaveState === 'saving') return;
+    const roomId = activeRoom.id;
+    const message = fullImage.message;
+    const token = `${message.id}:${Date.now()}`;
+    fullImageSaveMessageRef.current = token;
+    void hapticStrongSelection();
+    setFullImageControls(true);
+    setFullImageSaveState('saving');
+    setFullImageSaveError('');
+    setFullImageSaveProgress({
+      writtenBytes: 0,
+      totalBytes: message.originalBytes || message.bytes || 0,
+      fraction: 0,
+    });
+    void saveRoomPhotoWithProgress(roomId, message, next => {
+      if (fullImageSaveMessageRef.current !== token) return;
+      setFullImageSaveProgress(current => {
+        const percentChanged = Math.round(current.fraction * 100) !== Math.round(next.fraction * 100);
+        return percentChanged || next.fraction >= 1 ? next : current;
+      });
+    }).then(result => {
+      if (fullImageSaveMessageRef.current !== token) return;
+      if (result === 'saved') {
+        const totalBytes = message.originalBytes || message.bytes || 0;
+        setFullImageSaveProgress({ writtenBytes: totalBytes, totalBytes, fraction: 1 });
+        setFullImageSaveState('saved');
+        void hapticStrongSelection();
+        setTimeout(() => {
+          if (fullImageSaveMessageRef.current === token) setFullImageSaveState('idle');
+        }, 2600);
+      } else if (result === 'permission') {
+        setFullImageSaveState('permission');
+      } else {
+        setFullImageSaveState('idle');
+        showToast('You need the latest app update to save. Save it from the share sheet.');
+      }
+    }).catch(error => {
+      if (fullImageSaveMessageRef.current !== token) return;
+      setFullImageSaveError(error instanceof Error ? error.message : 'Photo could not be saved. Please try again.');
+      setFullImageSaveState('error');
+    });
+  };
+
   const navigateFullImageRef = useRef(navigateFullImage);
   navigateFullImageRef.current = navigateFullImage;
   const fullImagePinchDistanceRef = useRef<number | null>(null);
@@ -3098,6 +3203,7 @@ export default function RoomChatScreen() {
       || fullImageScaleValueRef.current > 1.01
       || (Math.abs(gesture.dx) > 24 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.4),
     onPanResponderGrant: event => {
+      clearFullImageTap();
       const [first, second] = event.nativeEvent.touches;
       fullImagePanStartRef.current = { ...fullImageTranslateValueRef.current };
       if (first && second) {
@@ -3120,8 +3226,8 @@ export default function RoomChatScreen() {
         return;
       }
       if (fullImageScaleValueRef.current > 1.01) {
-        const limitX = 180 * (fullImageScaleValueRef.current - 1);
-        const limitY = 260 * (fullImageScaleValueRef.current - 1);
+        const limitX = fullImageWindowRef.current.width * (fullImageScaleValueRef.current - 1) / 2;
+        const limitY = fullImageWindowRef.current.height * (fullImageScaleValueRef.current - 1) / 2;
         const next = {
           x: Math.max(-limitX, Math.min(limitX, fullImagePanStartRef.current.x + gesture.dx)),
           y: Math.max(-limitY, Math.min(limitY, fullImagePanStartRef.current.y + gesture.dy)),
@@ -4335,34 +4441,13 @@ export default function RoomChatScreen() {
         onClose={() => setFullVideo(null)}
         onSaved={() => showToast('Saved to Gallery')}
       />
-      <Modal visible={!!fullImage} transparent animationType="fade" onRequestClose={closeFullImage}>
-        <View {...fullImagePan.panHandlers} style={[styles.fullImageWrap, { backgroundColor: colors.bg, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 14 }]}>
-          {!!fullImage && (
-            <View style={{ alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: 12, paddingBottom: 12 }}>
-              <Pressable accessibilityLabel="Close full screen photo" onPress={closeFullImage} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
-                <X size={22} color={colors.text} strokeWidth={2.4} />
-              </Pressable>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={{ color: colors.text, fontSize: 20, lineHeight: 25, fontWeight: '900', includeFontPadding: true }}>{fullImage.album?.length ? `Photo ${(fullImage.album.findIndex(item => item.id === fullImage.message.id) + 1)} of ${fullImage.album.length}` : 'Photo'}</Text>
-                <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 17, fontWeight: '600', includeFontPadding: true }}>{fullImage.usingPreview ? 'Safe preview · Original preserved' : 'Original quality'}</Text>
-              </View>
-            </View>
-          )}
-          {!!fullImage?.album && fullImage.album.length > 1 && (
-            <View style={{ alignSelf: 'stretch', flexDirection: 'row', justifyContent: 'space-between', paddingBottom: 8 }}>
-              <Pressable accessibilityLabel="Previous photo" onPress={() => navigateFullImage(-1)} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
-                <ChevronLeft size={22} color={colors.text} strokeWidth={2.4} />
-              </Pressable>
-              <Pressable accessibilityLabel="Next photo" onPress={() => navigateFullImage(1)} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
-                <ChevronRight size={22} color={colors.text} strokeWidth={2.4} />
-              </Pressable>
-            </View>
-          )}
+      <Modal visible={!!fullImage} animationType="fade" presentationStyle="fullScreen" onRequestClose={closeFullImage}>
+        <View {...fullImagePan.panHandlers} style={[styles.fullImageWrap, { backgroundColor: colors.bg }]}>
           <Pressable
-            accessibilityLabel="Original photo preview"
-            accessibilityHint="Pinch to zoom. Swipe for the next photo. Hold to save the original photo to your gallery"
-            onLongPress={() => { if (fullImage) runImageAction(fullImage.message, 'save'); }}
-            style={{ flex: 1, width: '100%', borderRadius: 24, overflow: 'hidden', backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}
+            accessibilityLabel="Full screen photo"
+            accessibilityHint="Tap to hide or show controls. Double tap to zoom. Pinch to zoom. Swipe for the next photo"
+            onPress={handleFullImageTap}
+            style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, overflow: 'hidden', backgroundColor: colors.bg }}
           >
             {!!fullImage && (
               <Animated.View style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, transform: [{ translateX: fullImageTranslateX }, { translateY: fullImageTranslateY }, { scale: fullImageScale }] }}>
@@ -4370,7 +4455,7 @@ export default function RoomChatScreen() {
                   <Image
                     source={{ uri: fullImage.previewUri }}
                     style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
-                    resizeMode="contain"
+                    resizeMode="cover"
                     fadeDuration={0}
                     onError={() => setFullImage(current => current?.message.id === fullImage.message.id ? { ...current, previewUri: null } : current)}
                   />
@@ -4380,7 +4465,7 @@ export default function RoomChatScreen() {
                     key={`${fullImage.message.id}-${fullImage.attempt}-${fullImage.uri}`}
                     source={{ uri: fullImage.uri }}
                     style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: fullImage.originalLoaded ? 1 : 0 }}
-                    resizeMode="contain"
+                    resizeMode="cover"
                     fadeDuration={0}
                     onLoad={() => handleFullImageLoad(fullImage.message.id)}
                     onError={() => handleFullImageError(fullImage.message.id)}
@@ -4388,54 +4473,130 @@ export default function RoomChatScreen() {
                 )}
               </Animated.View>
             )}
-            {!!fullImage && fullImage.status === 'loading' && !!fullImage.previewUri && !fullImage.originalLoaded && (
-              <View pointerEvents="none" style={{ position: 'absolute', top: 14, alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.66)', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7 }}>
-                <Text style={{ color: '#FFFFFF', fontSize: 12, lineHeight: 16, fontWeight: '800', includeFontPadding: true }}>{fullImage.usingPreview ? 'Safe preview' : 'Preview · loading original'}</Text>
-              </View>
-            )}
-            {!!fullImage && fullImage.status === 'ready' && fullImage.showDetected && !!roomImageFormatLabel(fullImage.detectedMimeType) && (
-              <View pointerEvents="none" style={{ position: 'absolute', top: 14, alignSelf: 'center', backgroundColor: '#16A05A', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7 }}>
-                <Text style={{ color: '#FFFFFF', fontSize: 12, lineHeight: 16, fontWeight: '900', includeFontPadding: true }}>✓ {roomImageFormatLabel(fullImage.detectedMimeType)} detected</Text>
-              </View>
-            )}
             {!!fullImage && fullImage.status === 'loading' && !fullImage.previewUri && !fullImage.originalLoaded && (
-              <View style={{ alignItems: 'center', gap: 10, paddingHorizontal: 24 }}>
+              <View pointerEvents="none" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 24 }}>
                 <ActivityIndicator color={colors.text} />
-                <Text style={{ color: colors.text, fontWeight: '700', textAlign: 'center' }}>{fullImage.usingPreview ? 'Loading safe preview' : 'Loading original HD photo'}</Text>
+                <Text style={{ color: colors.text, fontWeight: '700', textAlign: 'center', includeFontPadding: true }}>Loading photo</Text>
               </View>
             )}
             {!!fullImage && fullImage.status === 'unsupported' && (
-              <Text style={{ color: colors.text, fontWeight: '700', textAlign: 'center', paddingHorizontal: 24 }}>This photo preview could not load. Use Save original to Gallery below to get the original file.</Text>
-            )}
-            {!!fullImage && fullImage.status === 'failed' && (
-              <View style={{ position: 'absolute', bottom: 18, alignSelf: 'center', alignItems: 'center', gap: 10, backgroundColor: colors.bg, borderRadius: 20, paddingHorizontal: 18, paddingVertical: 14 }}>
-                <Text style={{ color: colors.text, fontWeight: '800', textAlign: 'center' }}>Photo preview could not load.</Text>
-                <Pressable accessibilityLabel="Retry original photo" onPress={retryFullImage} style={{ minHeight: 42, borderRadius: 999, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 22 }}>
-                  <Text style={{ color: '#FFFFFF', fontWeight: '900' }}>Retry</Text>
-                </Pressable>
+              <View pointerEvents="none" style={{ position: 'absolute', left: 24, right: 24, top: '42%', borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.48)', paddingHorizontal: 20, paddingVertical: 18 }}>
+                <Text style={{ color: '#FFFFFF', fontWeight: '800', textAlign: 'center', lineHeight: 21, includeFontPadding: true }}>This photo preview could not load. Use the download button to get the original file.</Text>
               </View>
             )}
           </Pressable>
-          {!!fullImage && (
-            <View style={{ alignSelf: 'stretch', gap: 10, paddingTop: 12 }}>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                <View style={{ backgroundColor: colors.cardInner, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
-                  <Text style={{ color: colors.text, fontSize: 12, lineHeight: 16, fontWeight: '800', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{roomImageFullLabel(fullImage.message)}</Text>
-                </View>
-                {!!fullImage.message.formatLabel && (
-                  <View style={{ backgroundColor: colors.cardInner, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
-                    <Text style={{ color: colors.text, fontSize: 12, lineHeight: 16, fontWeight: '800', includeFontPadding: true }}>{fullImage.message.formatLabel}</Text>
-                  </View>
-                )}
-                {fullImage.usingPreview && (
-                  <View style={{ backgroundColor: colors.cardInner, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
-                    <Text style={{ color: colors.text, fontSize: 12, lineHeight: 16, fontWeight: '800', includeFontPadding: true }}>Safe preview · Original preserved</Text>
-                  </View>
-                )}
-              </View>
-              <Pressable accessibilityLabel="Save to Gallery" onPress={() => runImageAction(fullImage.message, 'save')} style={{ minHeight: 54, borderRadius: 999, backgroundColor: '#43D68A', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 }}>
-                <Text style={{ color: '#063018', fontSize: 16, lineHeight: 21, fontWeight: '900', includeFontPadding: true }}>Save original to Gallery</Text>
+
+          {!!fullImage && fullImage.status === 'failed' && (
+            <View style={{ position: 'absolute', left: 24, right: 24, bottom: insets.bottom + 76, alignItems: 'center', gap: 10, borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.58)', paddingHorizontal: 18, paddingVertical: 14 }}>
+              <Text style={{ color: '#FFFFFF', fontWeight: '800', textAlign: 'center', includeFontPadding: true }}>Photo preview could not load.</Text>
+              <Pressable accessibilityLabel="Retry photo" onPress={retryFullImage} style={{ minHeight: 42, borderRadius: 999, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 22 }}>
+                <Text style={{ color: '#FFFFFF', fontWeight: '900', includeFontPadding: true }}>Retry</Text>
               </Pressable>
+            </View>
+          )}
+
+          {!!fullImage && (
+            <Animated.View
+              pointerEvents={fullImageControlsVisible ? 'box-none' : 'none'}
+              accessibilityElementsHidden={!fullImageControlsVisible}
+              importantForAccessibility={fullImageControlsVisible ? 'auto' : 'no-hide-descendants'}
+              style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: fullImageControlsOpacity }}
+            >
+              <Pressable
+                accessibilityLabel="Close full screen photo"
+                onPress={closeFullImage}
+                style={{ position: 'absolute', left: 16, top: insets.top + 12, width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center', shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}
+              >
+                <X size={22} color="#FFFFFF" strokeWidth={2.4} />
+              </Pressable>
+              <View
+                pointerEvents="none"
+                style={{ position: 'absolute', alignSelf: 'center', top: insets.top + 15, minWidth: 92, height: 38, borderRadius: 19, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}
+              >
+                <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 20, fontWeight: '900', fontVariant: ['tabular-nums'], textShadowColor: 'rgba(0,0,0,0.45)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3, includeFontPadding: true }}>
+                  {fullImage.album?.length ? `${Math.max(1, fullImage.album.findIndex(item => item.id === fullImage.message.id) + 1)} of ${fullImage.album.length}` : '1 of 1'}
+                </Text>
+              </View>
+              <Pressable
+                accessibilityLabel="Save photo to Gallery"
+                disabled={fullImageSaveState === 'saving'}
+                onPress={saveFullImage}
+                style={{ position: 'absolute', right: 16, top: insets.top + 12, width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center', opacity: fullImageSaveState === 'saving' ? 0.65 : 1, shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}
+              >
+                <Download size={22} color="#FFFFFF" strokeWidth={2.4} />
+              </Pressable>
+              <View
+                pointerEvents="none"
+                style={{ position: 'absolute', alignSelf: 'center', bottom: insets.bottom + 18, maxWidth: '92%', minHeight: 34, borderRadius: 17, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 7, shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}
+              >
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={{ color: '#FFFFFF', fontSize: 14, lineHeight: 18, fontWeight: '900', fontVariant: ['tabular-nums'], textShadowColor: 'rgba(0,0,0,0.45)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3, includeFontPadding: true }}>
+                  {roomImageFullLabel(fullImage.message)}
+                </Text>
+              </View>
+            </Animated.View>
+          )}
+
+          {!!fullImage && fullImageSaveState === 'saving' && (
+            <View style={{ position: 'absolute', left: 52, right: 52, bottom: insets.bottom + 72, borderRadius: 20, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.48)', paddingHorizontal: 16, paddingVertical: 14, gap: 10 }}>
+              <Text style={{ color: '#FFFFFF', fontSize: 15, lineHeight: 20, fontWeight: '900', textAlign: 'center', fontVariant: ['tabular-nums'], includeFontPadding: true }}>
+                Saving · {Math.round(fullImageSaveProgress.fraction * 100)}%
+              </Text>
+              <View style={{ height: 8, borderRadius: 999, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.28)' }}>
+                <View style={{ width: `${Math.round(fullImageSaveProgress.fraction * 100)}%`, height: '100%', borderRadius: 999, backgroundColor: '#FFFFFF' }} />
+              </View>
+            </View>
+          )}
+
+          {!!fullImage && fullImageSaveState === 'saved' && (
+            <View pointerEvents="none" style={{ position: 'absolute', left: 52, right: 52, bottom: insets.bottom + 72, minHeight: 50, borderRadius: 25, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.48)', paddingHorizontal: 18, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 }}>
+              <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: '#2ECC71', alignItems: 'center', justifyContent: 'center' }}>
+                <Check size={16} color="#FFFFFF" strokeWidth={3} />
+              </View>
+              <Text style={{ color: '#FFFFFF', fontSize: 15, lineHeight: 20, fontWeight: '900', includeFontPadding: true }}>Saved to Gallery</Text>
+            </View>
+          )}
+
+          {!!fullImage && fullImageSaveState === 'permission' && (
+            <View style={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + 72, borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.72)', padding: 18, alignItems: 'center', gap: 12 }}>
+              <Text style={{ color: '#FFFFFF', fontSize: 19, lineHeight: 24, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>Gallery permission is off</Text>
+              <View style={{ alignSelf: 'stretch', flexDirection: 'row', gap: 10 }}>
+                <Pressable
+                  accessibilityLabel="Dismiss gallery permission message"
+                  onPress={() => { void hapticStrongSelection(); setFullImageSaveState('idle'); }}
+                  style={{ flex: 1, minHeight: 48, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 }}
+                >
+                  <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '800', includeFontPadding: true }}>Not now</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityLabel="Open Settings"
+                  onPress={() => { void hapticStrongSelection(); void Linking.openSettings(); }}
+                  style={{ flex: 1, minHeight: 48, borderRadius: 16, backgroundColor: '#FFA637', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 }}
+                >
+                  <Text style={{ color: '#2D1E05', fontSize: 16, lineHeight: 21, fontWeight: '900', includeFontPadding: true }}>Open Settings</Text>
+                </Pressable>
+              </View>
+            </View>
+          )}
+
+          {!!fullImage && fullImageSaveState === 'error' && (
+            <View style={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + 72, borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.72)', padding: 18, gap: 12 }}>
+              <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 22, fontWeight: '800', textAlign: 'center', includeFontPadding: true }}>{fullImageSaveError}</Text>
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <Pressable
+                  accessibilityLabel="Dismiss photo save error"
+                  onPress={() => { void hapticStrongSelection(); setFullImageSaveState('idle'); }}
+                  style={{ flex: 1, minHeight: 48, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '800', includeFontPadding: true }}>Not now</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityLabel="Try saving photo again"
+                  onPress={saveFullImage}
+                  style={{ flex: 1, minHeight: 48, borderRadius: 16, backgroundColor: '#FFA637', alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <Text style={{ color: '#2D1E05', fontSize: 16, lineHeight: 21, fontWeight: '900', includeFontPadding: true }}>Try again</Text>
+                </Pressable>
+              </View>
             </View>
           )}
         </View>
@@ -4497,5 +4658,5 @@ const styles = StyleSheet.create({
   systemChip: { alignSelf: 'center', borderWidth: 1, borderColor: 'transparent', borderRadius: 999, paddingHorizontal: 13, paddingVertical: 6, marginVertical: 6, maxWidth: '88%' },
   iconChoice: { width: 52, height: 52, borderRadius: 26, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   wallpaperSwatch: { width: 92, height: 92, borderRadius: 16, borderWidth: 2, alignItems: 'center', justifyContent: 'center', gap: 6, padding: 6 },
-  fullImageWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 14 },
+  fullImageWrap: { flex: 1, overflow: 'hidden' },
 });
