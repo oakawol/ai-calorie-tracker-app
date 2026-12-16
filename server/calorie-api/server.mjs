@@ -45,6 +45,11 @@ import {
 } from './video-compression.mjs';
 import { cleanChatVoiceNote, voiceNoisePlan } from './voice-noise.mjs';
 import { createIndoreWeatherCache } from './weather.mjs';
+import {
+  extractFirstLinkUrl, fallbackLinkPreview, fetchLinkPreviewData,
+  fetchLinkPreviewImage, linkUrlMayBePublic, loadingLinkPreview,
+  normalizeLinkUrl,
+} from './link-preview.mjs';
 
 const PORT = Number(process.env.PORT || 8793);
 const DB_PATH = process.env.DB_PATH || './calorie.db';
@@ -185,6 +190,7 @@ CREATE TABLE IF NOT EXISTS room_music_invites (id TEXT PRIMARY KEY, room_id TEXT
 CREATE INDEX IF NOT EXISTS room_music_invites_room_created ON room_music_invites(room_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS room_music_invite_responses (invite_id TEXT NOT NULL, user_id TEXT NOT NULL, display_name TEXT NOT NULL, status TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (invite_id, user_id));
 CREATE TABLE IF NOT EXISTS server_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS link_preview_cache (url_hash TEXT PRIMARY KEY, url TEXT NOT NULL, preview_json TEXT NOT NULL, image_file TEXT, favicon_file TEXT, fetched_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS room_video_uploads (
   id TEXT PRIMARY KEY, room_id TEXT NOT NULL, user_id TEXT NOT NULL,
   client_message_id TEXT NOT NULL, token_hash TEXT NOT NULL,
@@ -236,7 +242,7 @@ for (const [column, type] of [
   ['media_name', 'TEXT'], ['media_width', 'INTEGER'], ['media_height', 'INTEGER'],
   ['media_original', 'INTEGER NOT NULL DEFAULT 0'], ['forwarded', 'INTEGER NOT NULL DEFAULT 0'],
   ['client_message_id', 'TEXT'], ['mentions_json', 'TEXT'],
-  ['link_preview_json', 'TEXT'], ['waveform_json', 'TEXT'], ['steps_json', 'TEXT'],
+  ['link_preview_json', 'TEXT'], ['link_preview_url_hash', 'TEXT'], ['waveform_json', 'TEXT'], ['steps_json', 'TEXT'],
   ['album_id', 'TEXT'], ['album_index', 'INTEGER'], ['album_count', 'INTEGER'],
   ['media_original_mime', 'TEXT'], ['media_original_bytes', 'INTEGER'],
   ['media_preview_mime', 'TEXT'], ['media_preview_bytes', 'INTEGER'],
@@ -254,6 +260,7 @@ for (const [column, type] of [
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS room_messages_client_unique ON room_messages(room_id, user_id, client_message_id) WHERE client_message_id IS NOT NULL');
 db.exec('CREATE INDEX IF NOT EXISTS room_messages_video_storage ON room_messages(kind, media_status, media_storage, created_at)');
 db.exec('CREATE INDEX IF NOT EXISTS room_messages_media_sha256 ON room_messages(media_sha256) WHERE media_sha256 IS NOT NULL');
+db.exec('CREATE INDEX IF NOT EXISTS room_messages_link_preview_hash ON room_messages(link_preview_url_hash) WHERE link_preview_url_hash IS NOT NULL');
 // Shared room wallpaper and room icon columns, added in place so existing
 // rooms keep working. Wallpaper kind is preset or photo. Icon kind is
 // photo, preset or emoji.
@@ -1911,147 +1918,205 @@ function roomMentions(text, members, senderId) {
   }
   return ids;
 }
-function isPrivateIp(address) {
-  const kind = net.isIP(address);
-  if (kind === 4) {
-    const parts = address.split('.').map(Number);
-    const a = parts[0];
-    const b = parts[1];
-    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
-      (a === 100 && b >= 64 && b <= 127) || a >= 224;
+// ---- Chat link preview embeds -------------------------------------------
+// The message is saved and broadcast first with a loading card. This
+// queue fetches website metadata in the background and updates the
+// same message in place for sender and receiver. Preview images are
+// downloaded and validated here. Phones only load them from the
+// authenticated room route and never from the target website.
+const LINK_PREVIEW_DIR = path.join(CHAT_MEDIA_DIR, 'link-previews');
+fs.mkdirSync(LINK_PREVIEW_DIR, { recursive: true, mode: 0o700 });
+const LINK_PREVIEW_READY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const LINK_PREVIEW_FALLBACK_TTL_MS = 24 * 60 * 60 * 1000;
+const linkPreviewJobs = new Map();
+const linkPreviewQueue = [];
+let linkPreviewActive = 0;
+
+function linkPreviewUrlHash(url) {
+  return sha(normalizeLinkUrl(url) || String(url || ''));
+}
+function initialLinkPreview(text, userId) {
+  const url = extractFirstLinkUrl(text);
+  if (!url || !linkUrlMayBePublic(url)) return null;
+  const normalized = normalizeLinkUrl(url);
+  if (!normalized) return null;
+  const allowed = rateLimit(`room-link-preview:${userId}`, 60, 3600000);
+  return {
+    preview: allowed ? loadingLinkPreview(normalized) : fallbackLinkPreview(normalized),
+    urlHash: linkPreviewUrlHash(normalized),
+    queue: allowed,
+  };
+}
+function publicLinkPreview(row) {
+  if (row.deleted) return undefined;
+  const preview = parseJsonColumn(row.link_preview_json);
+  if (!preview || typeof preview !== 'object') return undefined;
+  const { imageUrl, faviconUrl, ...safe } = preview;
+  if (imageUrl && safe.hasImage === undefined) safe.hasImage = true;
+  if (faviconUrl && safe.hasFavicon === undefined) safe.hasFavicon = true;
+  if (!safe.status) safe.status = safe.title ? 'ready' : 'fallback';
+  return safe;
+}
+function linkPreviewFilePath(fileName) {
+  if (!fileName || !/^[a-f0-9]{64}-(image|favicon)\.(jpg|png|webp|gif|avif|ico)$/.test(fileName)) return null;
+  return path.join(LINK_PREVIEW_DIR, fileName);
+}
+async function storeLinkPreviewImage(urlHash, kind, fetched) {
+  if (!fetched) return null;
+  const sourcePath = path.join(LINK_PREVIEW_DIR, `${urlHash}-${kind}.source-${process.pid}-${crypto.randomBytes(4).toString('hex')}.${fetched.extension}`);
+  const targetExtension = kind === 'favicon' ? 'png' : 'jpg';
+  const targetName = `${urlHash}-${kind}.${targetExtension}`;
+  const targetPath = path.join(LINK_PREVIEW_DIR, targetName);
+  try {
+    fs.writeFileSync(sourcePath, fetched.buffer, { mode: 0o600 });
+    const scale = kind === 'favicon'
+      ? "scale='min(64,iw)':-2"
+      : "scale='min(800,iw)':-2";
+    const args = ['-v', 'error', '-y', '-i', sourcePath, '-frames:v', '1', '-vf', scale, '-map_metadata', '-1'];
+    if (kind === 'favicon') args.push('-c:v', 'png');
+    else args.push('-c:v', 'mjpeg', '-q:v', '4');
+    args.push(targetPath);
+    await runFfmpeg(args, 30000);
+    const stat = fs.statSync(targetPath);
+    if (!stat.size || stat.size > 1024 * 1024) throw new Error('preview image too large');
+    return targetName;
+  } catch {
+    try { fs.unlinkSync(targetPath); } catch {}
+    if (fetched.extension === 'ico' && kind !== 'favicon') return null;
+    const fallbackName = `${urlHash}-${kind}.${fetched.extension}`;
+    try {
+      fs.writeFileSync(path.join(LINK_PREVIEW_DIR, fallbackName), fetched.buffer, { mode: 0o600 });
+      return fallbackName;
+    } catch {
+      return null;
+    }
+  } finally {
+    try { fs.unlinkSync(sourcePath); } catch {}
   }
-  if (kind === 6) {
-    const lower = address.toLowerCase();
-    return lower === '::1' || lower === '::' || lower.startsWith('fe8') || lower.startsWith('fe9') ||
-      lower.startsWith('fea') || lower.startsWith('feb') || lower.startsWith('fc') || lower.startsWith('fd') ||
-      lower.startsWith('ff') || lower.startsWith('::ffff:127.') || lower.startsWith('::ffff:10.') ||
-      lower.startsWith('::ffff:192.168.');
-  }
-  return true;
 }
-async function publicHttpUrl(value) {
-  let parsed;
-  try { parsed = new URL(value); } catch { return null; }
-  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return null;
-  const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
-  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return null;
-  if (net.isIP(host)) return isPrivateIp(host) ? null : { parsed, address: host, family: net.isIP(host) };
-  let records;
-  try { records = await dns.lookup(host, { all: true, verbatim: true }); } catch { return null; }
-  if (!records.length || records.some(record => isPrivateIp(record.address))) return null;
-  return { parsed, address: records[0].address, family: records[0].family };
-}
-function decodeHtmlText(value) {
-  return String(value || '')
-    .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
-    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim();
-}
-function metaContent(html, key) {
-  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const patterns = [
-    new RegExp(`<meta[^>]+(?:property|name)=["']${escaped}["'][^>]+content=["']([^"']*)["']`, 'i'),
-    new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["']${escaped}["']`, 'i'),
-  ];
-  for (const pattern of patterns) {
-    const match = html.match(pattern);
-    if (match) return decodeHtmlText(match[1]).slice(0, 300);
-  }
-  return '';
-}
-function requestPublicHtml(target) {
-  const { parsed, address, family } = target;
-  const transport = parsed.protocol === 'https:' ? https : http;
-  return new Promise((resolve, reject) => {
-    const req = transport.request({
-      protocol: parsed.protocol,
-      hostname: parsed.hostname,
-      port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
-      path: `${parsed.pathname}${parsed.search}`,
-      method: 'GET',
-      headers: {
-        Host: parsed.host,
-        Accept: 'text/html,application/xhtml+xml',
-        'Accept-Encoding': 'gzip, identity',
-        'User-Agent': 'OakawolChatPreview/1.0',
-        Connection: 'close',
-      },
-      lookup: (_hostname, options, callback) => {
-        if (options && options.all) callback(null, [{ address, family }]);
-        else callback(null, address, family);
-      },
-      servername: net.isIP(parsed.hostname) ? undefined : parsed.hostname,
-      timeout: 3000,
-    }, response => {
-      const chunks = [];
-      let total = 0;
-      let settled = false;
-      const finish = () => {
-        if (settled) return;
-        settled = true;
-        resolve({
-          status: response.statusCode || 0,
-          headers: response.headers,
-          html: Buffer.concat(chunks).toString('utf8'),
-        });
-      };
-      const stream = String(response.headers['content-encoding'] || '').includes('gzip')
-        ? response.pipe(zlib.createGunzip())
-        : response;
-      stream.on('data', chunk => {
-        total += chunk.length;
-        if (total <= 262144) chunks.push(chunk);
-        if (total > 262144 || Buffer.concat(chunks).includes('</head>')) {
-          finish();
-          req.destroy();
-        }
-      });
-      stream.on('end', finish);
-      stream.on('error', finish);
-      response.on('error', finish);
+function applyLinkPreview(urlHash, preview) {
+  const rows = db.prepare('SELECT * FROM room_messages WHERE link_preview_url_hash = ? AND deleted = 0').all(urlHash);
+  for (const row of rows) {
+    const current = parseJsonColumn(row.link_preview_json);
+    if (!current || current.status !== 'loading') continue;
+    db.prepare('UPDATE room_messages SET link_preview_json = ? WHERE id = ?')
+      .run(JSON.stringify(preview), row.id);
+    const updated = { ...row, link_preview_json: JSON.stringify(preview) };
+    broadcastToRoom(row.room_id, {
+      type: 'message_update', roomId: row.room_id,
+      message: serializeRoomMessage(updated, roomMembers(row.room_id)),
     });
-    req.on('timeout', () => req.destroy(new Error('timeout')));
-    req.on('error', reject);
-    req.end();
-  }).catch(() => null);
-}
-async function fetchLinkPreview(text) {
-  const match = String(text || '').match(/https?:\/\/[^\s<>"']+/i);
-  if (!match) return null;
-  let target = match[0].replace(/[)\].,!?;:]+$/, '');
-  for (let hop = 0; hop <= 3; hop += 1) {
-    const resolved = await publicHttpUrl(target);
-    if (!resolved) return null;
-    const response = await requestPublicHtml(resolved);
-    if (!response) return null;
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
-      const location = response.headers.location;
-      if (!location || hop === 3) return null;
-      target = new URL(location, resolved.parsed).toString();
-      continue;
-    }
-    if (response.status < 200 || response.status >= 300) return null;
-    const type = String(response.headers['content-type'] || '').toLowerCase();
-    if (!type.includes('text/html') && !type.includes('application/xhtml+xml')) return null;
-    const html = response.html;
-    const title = metaContent(html, 'og:title') || decodeHtmlText(html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1] || '').slice(0, 200);
-    if (!title) return null;
-    const description = metaContent(html, 'og:description') || metaContent(html, 'description');
-    let imageUrl = metaContent(html, 'og:image');
-    if (imageUrl) {
-      try {
-        const image = new URL(imageUrl, resolved.parsed);
-        imageUrl = image.protocol === 'https:' && !net.isIP(image.hostname) && image.hostname !== 'localhost' ? image.toString().slice(0, 600) : '';
-      } catch { imageUrl = ''; }
-    }
-    return {
-      url: resolved.parsed.toString().slice(0, 600), title,
-      description: description || undefined,
-      imageUrl: imageUrl || undefined,
-      host: resolved.parsed.hostname,
-    };
   }
-  return null;
+}
+async function buildLinkPreview(url, urlHash) {
+  const cached = db.prepare('SELECT * FROM link_preview_cache WHERE url_hash = ?').get(urlHash);
+  if (cached && cached.expires_at > now()) {
+    const preview = parseJsonColumn(cached.preview_json);
+    if (preview) return preview;
+  }
+  let data = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      data = await fetchLinkPreviewData(url);
+      break;
+    } catch (error) {
+      if (!error?.temporary || attempt === 1) { data = null; break; }
+      await new Promise(resolve => setTimeout(resolve, 1500));
+    }
+  }
+  if (!data) {
+    const preview = fallbackLinkPreview(url);
+    db.prepare(`INSERT INTO link_preview_cache (url_hash, url, preview_json, image_file, favicon_file, fetched_at, expires_at)
+      VALUES (?, ?, ?, NULL, NULL, ?, ?)
+      ON CONFLICT(url_hash) DO UPDATE SET url = excluded.url, preview_json = excluded.preview_json,
+      image_file = NULL, favicon_file = NULL, fetched_at = excluded.fetched_at, expires_at = excluded.expires_at`)
+      .run(urlHash, url, JSON.stringify(preview), now(), now() + LINK_PREVIEW_FALLBACK_TTL_MS);
+    return preview;
+  }
+  const [image, favicon] = await Promise.all([
+    fetchLinkPreviewImage(data.imageUrl),
+    fetchLinkPreviewImage(data.faviconUrl, { favicon: true }),
+  ]);
+  const [imageFile, faviconFile] = await Promise.all([
+    storeLinkPreviewImage(urlHash, 'image', image),
+    storeLinkPreviewImage(urlHash, 'favicon', favicon),
+  ]);
+  const preview = {
+    status: 'ready',
+    url: data.url,
+    finalUrl: data.finalUrl,
+    host: data.host,
+    siteName: data.siteName,
+    title: data.title,
+    description: data.description,
+    hasImage: !!imageFile,
+    hasFavicon: !!faviconFile,
+    fetchedAt: now(),
+  };
+  db.prepare(`INSERT INTO link_preview_cache (url_hash, url, preview_json, image_file, favicon_file, fetched_at, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(url_hash) DO UPDATE SET url = excluded.url, preview_json = excluded.preview_json,
+    image_file = excluded.image_file, favicon_file = excluded.favicon_file,
+    fetched_at = excluded.fetched_at, expires_at = excluded.expires_at`)
+    .run(urlHash, url, JSON.stringify(preview), imageFile, faviconFile, now(), now() + LINK_PREVIEW_READY_TTL_MS);
+  return preview;
+}
+function pumpLinkPreviewQueue() {
+  while (linkPreviewActive < 2 && linkPreviewQueue.length) {
+    const job = linkPreviewQueue.shift();
+    linkPreviewActive += 1;
+    buildLinkPreview(job.url, job.urlHash)
+      .then(preview => applyLinkPreview(job.urlHash, preview))
+      .catch(() => {
+        try { applyLinkPreview(job.urlHash, fallbackLinkPreview(job.url)); } catch {}
+      })
+      .finally(() => {
+        linkPreviewActive -= 1;
+        linkPreviewJobs.delete(job.urlHash);
+        pumpLinkPreviewQueue();
+      });
+  }
+}
+function queueLinkPreview(url) {
+  const normalized = normalizeLinkUrl(url);
+  if (!normalized || !linkUrlMayBePublic(normalized)) return;
+  const urlHash = linkPreviewUrlHash(normalized);
+  if (linkPreviewJobs.has(urlHash)) return;
+  linkPreviewJobs.set(urlHash, true);
+  linkPreviewQueue.push({ url: normalized, urlHash });
+  pumpLinkPreviewQueue();
+}
+function recoverLoadingLinkPreviews() {
+  try {
+    const rows = db.prepare(`SELECT link_preview_json FROM room_messages
+      WHERE link_preview_url_hash IS NOT NULL AND deleted = 0
+      AND link_preview_json LIKE '%"status":"loading"%'
+      ORDER BY created_at DESC LIMIT 100`).all();
+    for (const row of rows) {
+      const preview = parseJsonColumn(row.link_preview_json);
+      if (preview?.url) queueLinkPreview(preview.url);
+    }
+  } catch {}
+}
+async function linkPreviewAsset(row, kind) {
+  const preview = parseJsonColumn(row.link_preview_json);
+  if (!preview?.url) return null;
+  const urlHash = row.link_preview_url_hash || linkPreviewUrlHash(preview.url);
+  const cached = db.prepare('SELECT * FROM link_preview_cache WHERE url_hash = ?').get(urlHash);
+  const fileName = kind === 'favicon' ? cached?.favicon_file : cached?.image_file;
+  const filePath = linkPreviewFilePath(fileName);
+  if (filePath && fs.existsSync(filePath)) return filePath;
+  const sourceUrl = kind === 'favicon' ? preview.faviconUrl : preview.imageUrl;
+  if (!sourceUrl) return null;
+  const fetched = await fetchLinkPreviewImage(sourceUrl, { favicon: kind === 'favicon' });
+  const stored = await storeLinkPreviewImage(urlHash, kind, fetched);
+  if (!stored) return null;
+  const column = kind === 'favicon' ? 'favicon_file' : 'image_file';
+  db.prepare(`INSERT INTO link_preview_cache (url_hash, url, preview_json, ${column}, fetched_at, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(url_hash) DO UPDATE SET ${column} = excluded.${column}`)
+    .run(urlHash, preview.url, JSON.stringify(publicLinkPreview(row) || fallbackLinkPreview(preview.url)), stored, now(), now() + LINK_PREVIEW_READY_TTL_MS);
+  return linkPreviewFilePath(stored);
 }
 const ROOM_REACTIONS = new Set(['❤️', '😂', '😮', '😢', '😡', '👍', '🙏', '🔥', '👏', '🎉', '💪', '🥗', '🍎', '☕', '🤔', '😴', '🥹', '🫶']);
 const ROOM_WALLPAPER_PRESETS = new Set(['farm-night', 'parchment', 'matcha', 'midnight', 'sunset']);
@@ -2514,7 +2579,7 @@ function serializeRoomMessage(row, members) {
     albumCount: Number.isInteger(row.album_count) ? row.album_count : undefined,
     clientMessageId: row.client_message_id || undefined,
     mentions: parseJsonColumn(row.mentions_json) || [],
-    linkPreview: row.deleted ? undefined : parseJsonColumn(row.link_preview_json),
+    linkPreview: publicLinkPreview(row),
     waveform: parseJsonColumn(row.waveform_json),
     steps: row.deleted ? undefined : cleanStepsSnapshot(parseJsonColumn(row.steps_json)) || undefined,
   };
@@ -4840,7 +4905,7 @@ const server = http.createServer(async (req, res) => {
       }
     }
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: SCANNER_CLOUDFLARE_MODEL, scannerVisionFallbackConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), scannerMultiImage: true, scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: SCANNER_CLOUDFLARE_MODEL, voiceLoggingParserFallbackModel: GEMINI_MODEL, cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status() });
+      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: SCANNER_CLOUDFLARE_MODEL, scannerVisionFallbackConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), scannerMultiImage: true, scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: SCANNER_CLOUDFLARE_MODEL, voiceLoggingParserFallbackModel: GEMINI_MODEL, cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive } });
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/updates/assets/')) return serveUpdateAsset(req, res, url);
@@ -6098,9 +6163,7 @@ const server = http.createServer(async (req, res) => {
         }
         const membersNow = roomMembers(roomId);
         const mentions = roomMentions(messageText, membersNow, user.id);
-        const linkPreview = kind === 'text' && rateLimit(`room-link-preview:${user.id}`, 60, 3600000)
-          ? await fetchLinkPreview(messageText).catch(() => null)
-          : null;
+        const linkPreviewState = kind === 'text' ? initialLinkPreview(messageText, user.id) : null;
         const waveform = kind === 'voice' ? cleanWaveform(body.waveform) : null;
         const row = {
           id: crypto.randomUUID(), room_id: roomId, user_id: user.id,
@@ -6117,7 +6180,8 @@ const server = http.createServer(async (req, res) => {
           media_original: kind === 'image' && body.original === true ? 1 : 0,
           forwarded: 0, client_message_id: clientMessageId,
           mentions_json: JSON.stringify(mentions),
-          link_preview_json: linkPreview ? JSON.stringify(linkPreview) : null,
+          link_preview_json: linkPreviewState ? JSON.stringify(linkPreviewState.preview) : null,
+          link_preview_url_hash: linkPreviewState?.urlHash || null,
           waveform_json: waveform ? JSON.stringify(waveform) : null,
           steps_json: stepsSnapshot ? JSON.stringify(stepsSnapshot) : null,
         };
@@ -6156,8 +6220,8 @@ const server = http.createServer(async (req, res) => {
           }
         }
         try {
-          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, waveform_json, steps_json, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format, media_voice_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_name, row.media_width, row.media_height, row.media_original, row.forwarded, row.client_message_id, row.mentions_json, row.link_preview_json, row.waveform_json, row.steps_json, row.media_original_mime, row.media_original_bytes, row.media_preview_mime || null, row.media_preview_bytes || null, row.media_format, row.media_voice_note || 0);
+          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, link_preview_url_hash, waveform_json, steps_json, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format, media_voice_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_name, row.media_width, row.media_height, row.media_original, row.forwarded, row.client_message_id, row.mentions_json, row.link_preview_json, row.link_preview_url_hash, row.waveform_json, row.steps_json, row.media_original_mime, row.media_original_bytes, row.media_preview_mime || null, row.media_preview_bytes || null, row.media_format, row.media_voice_note || 0);
         } catch (error) {
           if (buffer) deleteRoomMediaFiles(row);
           throw error;
@@ -6166,12 +6230,34 @@ const server = http.createServer(async (req, res) => {
         const message = serializeRoomMessage(row, roomMembers(roomId));
         broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
         void sendRoomPush(room, message);
+        if (linkPreviewState?.queue) queueLinkPreview(linkPreviewState.preview.url);
         if (kind === 'voice' && mediaSourcePath) void finishRoomAudio(row, mediaSourcePath, waveform, { voiceNote: true });
         return json(res, 201, { message });
       }
       if (section === 'messages' && messageId) {
         const row = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(messageId, roomId);
         if (!row) return json(res, 404, { error: 'Message not found.' });
+        if (req.method === 'GET' && (action === 'link-image' || action === 'link-favicon')) {
+          if (row.deleted) return json(res, 404, { error: 'Link preview image not found.' });
+          if (!rateLimit(`room-link-image:${user.id}`, 1200, 3600000)) return json(res, 429, { error: 'Too many link preview requests.' });
+          const filePath = await linkPreviewAsset(row, action === 'link-favicon' ? 'favicon' : 'image');
+          if (!filePath || !fs.existsSync(filePath)) return json(res, 404, { error: 'Link preview image not found.' });
+          const buffer = fs.readFileSync(filePath);
+          const extension = path.extname(filePath).slice(1).toLowerCase();
+          const contentType = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif', ico: 'image/x-icon' }[extension] || 'application/octet-stream';
+          const etag = `"link-${action}-${path.basename(filePath)}-${buffer.length}"`;
+          if (req.headers['if-none-match'] === etag) {
+            res.writeHead(304, { ETag: etag, 'Cache-Control': 'private, max-age=604800, immutable' });
+            return res.end();
+          }
+          res.writeHead(200, {
+            'Content-Type': contentType, 'Content-Length': buffer.length, ETag: etag,
+            'Cache-Control': 'private, max-age=604800, immutable',
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "sandbox; default-src 'none'",
+          });
+          return res.end(buffer);
+        }
         if (req.method === 'GET' && action === 'thumb') {
           if (row.deleted) return json(res, 404, { error: 'Thumbnail not found.' });
           let buffer;
@@ -6357,8 +6443,8 @@ const server = http.createServer(async (req, res) => {
           copy.media_r2_attempts = 0;
           copy.media_r2_next_attempt = cloudVideo ? 0 : now() + 5 * 60 * 1000;
           try {
-            db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, waveform_json, steps_json, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format, media_storage, media_r2_key, media_sha256, media_local_until, media_r2_attempts, media_r2_next_attempt, media_voice_note, media_cleaned, media_clean_engine) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-              .run(copy.id, copy.room_id, copy.user_id, copy.sender_name, copy.sender_avatar, copy.kind, copy.text, copy.reply_to, copy.mime_type, copy.bytes, copy.duration_ms, copy.created_at, copy.edited_at, copy.deleted, copy.media_status || 'ready', copy.media_name || null, copy.media_width || null, copy.media_height || null, copy.media_original || 0, copy.forwarded, copy.client_message_id, copy.mentions_json, copy.link_preview_json || null, copy.waveform_json || null, copy.steps_json || null, copy.media_original_mime || null, copy.media_original_bytes || null, copy.media_preview_mime || null, copy.media_preview_bytes || null, copy.media_format || null, copy.media_storage, copy.media_r2_key, copy.media_sha256, copy.media_local_until, copy.media_r2_attempts, copy.media_r2_next_attempt, copy.media_voice_note || 0, copy.media_cleaned || 0, copy.media_clean_engine || null);
+            db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, link_preview_url_hash, waveform_json, steps_json, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format, media_storage, media_r2_key, media_sha256, media_local_until, media_r2_attempts, media_r2_next_attempt, media_voice_note, media_cleaned, media_clean_engine) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+              .run(copy.id, copy.room_id, copy.user_id, copy.sender_name, copy.sender_avatar, copy.kind, copy.text, copy.reply_to, copy.mime_type, copy.bytes, copy.duration_ms, copy.created_at, copy.edited_at, copy.deleted, copy.media_status || 'ready', copy.media_name || null, copy.media_width || null, copy.media_height || null, copy.media_original || 0, copy.forwarded, copy.client_message_id, copy.mentions_json, copy.link_preview_json || null, copy.link_preview_url_hash || null, copy.waveform_json || null, copy.steps_json || null, copy.media_original_mime || null, copy.media_original_bytes || null, copy.media_preview_mime || null, copy.media_preview_bytes || null, copy.media_format || null, copy.media_storage, copy.media_r2_key, copy.media_sha256, copy.media_local_until, copy.media_r2_attempts, copy.media_r2_next_attempt, copy.media_voice_note || 0, copy.media_cleaned || 0, copy.media_clean_engine || null);
           } catch (error) {
             deleteRoomMediaFiles(copy);
             throw error;
@@ -6367,6 +6453,7 @@ const server = http.createServer(async (req, res) => {
           const message = serializeRoomMessage(copy, roomMembers(targetRoomId));
           broadcastToRoom(targetRoomId, { type: 'message', roomId: targetRoomId, message }, user.id);
           void sendRoomPush(targetRoom, message);
+          if (message.linkPreview?.status === 'loading') queueLinkPreview(message.linkPreview.url);
           return json(res, 201, { message });
         }
         if (req.method === 'POST' && action === 'pin') {
@@ -6415,7 +6502,7 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'DELETE' && !action) {
           const wasPinned = db.prepare('SELECT message_id FROM room_pins WHERE room_id = ? AND message_id = ?').get(roomId, messageId);
           if (wasPinned) db.prepare('DELETE FROM room_pins WHERE room_id = ? AND message_id = ?').run(roomId, messageId);
-          db.prepare('UPDATE room_messages SET deleted = 1, text = ?, mentions_json = NULL, link_preview_json = NULL, steps_json = NULL WHERE id = ?').run('', messageId);
+          db.prepare('UPDATE room_messages SET deleted = 1, text = ?, mentions_json = NULL, link_preview_json = NULL, link_preview_url_hash = NULL, steps_json = NULL WHERE id = ?').run('', messageId);
           deleteRoomMediaFiles(row);
           if (row.media_r2_key) void deleteR2VideoIfUnreferenced(row.media_r2_key, row.id);
           const message = serializeRoomMessage({ ...row, deleted: 1, text: '', steps_json: null }, roomMembers(roomId));
@@ -6430,14 +6517,14 @@ const server = http.createServer(async (req, res) => {
           if (!text) return json(res, 400, { error: 'Write a message first.' });
           const editedAt = now();
           const mentionsJson = JSON.stringify(roomMentions(text, roomMembers(roomId), user.id));
-          const linkPreview = rateLimit(`room-link-preview:${user.id}`, 60, 3600000)
-            ? await fetchLinkPreview(text).catch(() => null)
-            : null;
-          const linkPreviewJson = linkPreview ? JSON.stringify(linkPreview) : null;
-          db.prepare('UPDATE room_messages SET text = ?, edited_at = ?, mentions_json = ?, link_preview_json = ? WHERE id = ?')
-            .run(text, editedAt, mentionsJson, linkPreviewJson, messageId);
-          const message = serializeRoomMessage({ ...row, text, edited_at: editedAt, mentions_json: mentionsJson, link_preview_json: linkPreviewJson }, roomMembers(roomId));
+          const linkPreviewState = initialLinkPreview(text, user.id);
+          const linkPreviewJson = linkPreviewState ? JSON.stringify(linkPreviewState.preview) : null;
+          const linkPreviewUrlHash = linkPreviewState?.urlHash || null;
+          db.prepare('UPDATE room_messages SET text = ?, edited_at = ?, mentions_json = ?, link_preview_json = ?, link_preview_url_hash = ? WHERE id = ?')
+            .run(text, editedAt, mentionsJson, linkPreviewJson, linkPreviewUrlHash, messageId);
+          const message = serializeRoomMessage({ ...row, text, edited_at: editedAt, mentions_json: mentionsJson, link_preview_json: linkPreviewJson, link_preview_url_hash: linkPreviewUrlHash }, roomMembers(roomId));
           broadcastToRoom(roomId, { type: 'message_update', roomId, message });
+          if (linkPreviewState?.queue) queueLinkPreview(linkPreviewState.preview.url);
           return json(res, 200, { message });
         }
       }
@@ -7050,4 +7137,4 @@ setTimeout(() => { try { cleanupExpiredVideoUploads(); } catch {} }, 20000).unre
 setInterval(() => { try { cleanupExpiredVideoUploads(); } catch {} }, 3600000).unref?.();
 setTimeout(() => { void runR2OrphanCleanup().catch(() => {}); }, 5 * 60 * 1000).unref?.();
 setInterval(() => { void runR2OrphanCleanup().catch(() => {}); }, 24 * 60 * 60 * 1000).unref?.();
-server.listen(PORT, '127.0.0.1', () => console.log(`calorie api on ${PORT} emailConfigured=${emailConfigured} videoStorageConfigured=${R2_CONFIG.configured}`));
+server.listen(PORT, '127.0.0.1', () => { console.log(`calorie api on ${PORT} emailConfigured=${emailConfigured} videoStorageConfigured=${R2_CONFIG.configured}`); recoverLoadingLinkPreviews(); });

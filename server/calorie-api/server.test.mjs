@@ -1731,6 +1731,33 @@ test('chat rooms whatsapp parity document forward mention ticks pin search and s
   })).json();
   assert.equal(ssrf.message.linkPreview, undefined);
 
+  const linked = await (await fetch(`${base}/rooms/${room.id}/messages`, {
+    method: 'POST', headers: h1,
+    body: JSON.stringify({ kind: 'text', text: 'dekho https://example.com/page aur https://other.example/second' }),
+  })).json();
+  assert.equal(linked.message.linkPreview.status, 'loading');
+  assert.equal(linked.message.linkPreview.host, 'example.com');
+  let settled = null;
+  for (let attempt = 0; attempt < 40 && !settled; attempt += 1) {
+    const historyNow = await (await fetch(`${base}/rooms/${room.id}/messages`, { headers: h2 })).json();
+    const found = historyNow.messages.find(item => item.id === linked.message.id);
+    if (found?.linkPreview && found.linkPreview.status !== 'loading') settled = found;
+    else await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  assert.ok(settled, 'link preview should settle without a duplicate message');
+  assert.ok(['ready', 'fallback'].includes(settled.linkPreview.status));
+  assert.equal(settled.linkPreview.host, 'example.com');
+  const editedLink = await (await fetch(`${base}/rooms/${room.id}/messages/${linked.message.id}`, {
+    method: 'PUT', headers: h1,
+    body: JSON.stringify({ text: 'ab ye https://example.org/new' }),
+  })).json();
+  assert.equal(editedLink.message.linkPreview.status, 'loading');
+  assert.equal(editedLink.message.linkPreview.host, 'example.org');
+  const deletedLink = await (await fetch(`${base}/rooms/${room.id}/messages/${linked.message.id}`, {
+    method: 'DELETE', headers: h1,
+  })).json();
+  assert.equal(deletedLink.message.linkPreview, undefined);
+
   await fetch(`${base}/rooms/${room.id}/read`, { method: 'POST', headers: h2, body: '{}' });
   const history = await (await fetch(`${base}/rooms/${room.id}/messages`, { headers: h1 })).json();
   const readMention = history.messages.find(item => item.id === mention.message.id);

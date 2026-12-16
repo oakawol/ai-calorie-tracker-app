@@ -14,6 +14,7 @@ import {
 import { sanitizeRoomMusicState } from '../../shared/roomMusic';
 import type { StepsSnapshot } from '../../shared/stepsCard';
 import { parseVideoStorageStatus, trustedVideoSourceUrl, type VideoStorageStatus } from '../../shared/videoStorage';
+import type { ChatLinkPreview } from '../../shared/linkPreview';
 
 export type { FaceLensSpec, FaceLensTrack };
 export type { StepsSnapshot };
@@ -55,13 +56,7 @@ export type RoomMediaFilter =
   | 'dreamy' | 'soft-glow' | 'vivid' | 'faded' | 'autumn' | 'winter' | 'candy'
   | 'retro-game';
 
-export interface RoomLinkPreview {
-  url: string;
-  title: string;
-  description?: string;
-  imageUrl?: string;
-  host: string;
-}
+export type RoomLinkPreview = ChatLinkPreview;
 
 export interface RoomMessage {
   id: string;
@@ -248,6 +243,45 @@ export async function joinRoom(code: string, displayName: string, avatarId?: str
   const body = await post('/rooms/join', { code: clean, displayName, avatarId });
   return { room: body.room as ChatRoom, alreadyMember: Boolean(body.alreadyMember) };
 }
+export async function copyClipboardText(text: string): Promise<boolean> {
+  const specifier: string = 'expo-clipboard';
+  const clipboard = await import(specifier).catch(() => null);
+  if (!clipboard?.setStringAsync) return false;
+  await clipboard.setStringAsync(text).catch(() => undefined);
+  return true;
+}
+
+const linkPreviewImageCache = new Map<string, Promise<string | null>>();
+
+// Preview images stay on the private server. The phone loads them
+// with the signed in session and keeps a small memory cache so a
+// scrolling chat does not refetch the same card.
+export function roomLinkPreviewImageUri(
+  roomId: string,
+  messageId: string,
+  kind: 'image' | 'favicon',
+): Promise<string | null> {
+  const key = `${roomId}:${messageId}:${kind}`;
+  const cached = linkPreviewImageCache.get(key);
+  if (cached) return cached;
+  const load = (async () => {
+    const token = await oracleSessionToken();
+    if (!token) return null;
+    const action = kind === 'favicon' ? 'link-favicon' : 'link-image';
+    const response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/${action}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch(() => null);
+    if (!response?.ok) return null;
+    const mimeType = response.headers.get('content-type')?.split(';')[0] || 'image/jpeg';
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (!bytes.length || bytes.length > 2 * 1024 * 1024) return null;
+    return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
+  })().catch(() => null);
+  if (linkPreviewImageCache.size > 80) linkPreviewImageCache.clear();
+  linkPreviewImageCache.set(key, load);
+  return load;
+}
+
 export async function pasteClipboardText(): Promise<string> {
   const specifier: string = 'expo-clipboard';
   const clipboard = await import(specifier).catch(() => null);

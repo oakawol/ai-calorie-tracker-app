@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Modal, Pressable, StyleSheet, Text, useColorScheme, View } from 'react-native';
-import { Download, Pin, PinOff, Plus, Reply, RotateCcw, Trash2 } from 'lucide-react-native';
+import { Copy, Download, ExternalLink, Pin, PinOff, Plus, Reply, RotateCcw, Share2, Trash2 } from 'lucide-react-native';
 import { dmChatTheme } from '../shared/chatContrast';
+import { firstChatLinkUrl } from '../shared/linkPreview';
 import type { RoomMessage } from '../src/lib/roomChat';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 
@@ -17,7 +18,7 @@ function previewLabel(message: RoomMessage): string {
   return message.text;
 }
 
-export default function MessageActionOverlay({ message, own, pinned, reactionsOnly = false, onClose, onReact, onReply, onPin, onDeleteForMe, onUnsend, onSaveVideo }: {
+export default function MessageActionOverlay({ message, own, pinned, reactionsOnly = false, onClose, onReact, onReply, onPin, onDeleteForMe, onUnsend, onSaveVideo, onOpenLink, onCopyLink, onShareLink }: {
   message: RoomMessage | null;
   own: boolean;
   pinned: boolean;
@@ -29,6 +30,9 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   onDeleteForMe: () => void;
   onUnsend: () => void;
   onSaveVideo?: () => void;
+  onOpenLink?: (url: string) => void;
+  onCopyLink?: (url: string) => void;
+  onShareLink?: (url: string) => void;
 }) {
   const scheme = useColorScheme();
   const dm = dmChatTheme(scheme);
@@ -44,6 +48,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
 
   if (!visible || !message) return null;
   const align = own ? 'flex-end' : 'flex-start';
+  const linkUrl = message.linkPreview?.finalUrl || message.linkPreview?.url || firstChatLinkUrl(message.text);
   const menuBackground = dark ? '#171717' : '#FFFFFF';
   const pillBackground = dark ? '#101010' : '#FFFFFF';
   const textColor = dark ? '#FFFFFF' : '#111111';
@@ -95,6 +100,24 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
               <Pressable accessibilityLabel="Save video" onPress={() => { void hapticStrongSelection(); onSaveVideo(); }} style={({ pressed }) => [styles.menuRow, { backgroundColor: '#FFA637', marginHorizontal: 8, marginTop: 2, borderRadius: 18 }, pressed && { opacity: 0.82 }]}>
                 <Download size={25} color="#2D1E05" strokeWidth={2.4} />
                 <Text style={[styles.menuText, { color: '#2D1E05', fontWeight: '800' }]}>Save video</Text>
+              </Pressable>
+            )}
+            {!!linkUrl && onOpenLink && (
+              <Pressable accessibilityLabel="Open link" onPress={() => { void hapticStrongSelection(); onOpenLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+                <ExternalLink size={24} color={textColor} strokeWidth={2.1} />
+                <Text style={[styles.menuText, { color: textColor }]}>Open link</Text>
+              </Pressable>
+            )}
+            {!!linkUrl && onCopyLink && (
+              <Pressable accessibilityLabel="Copy link" onPress={() => { void hapticStrongSelection(); onCopyLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+                <Copy size={24} color={textColor} strokeWidth={2.1} />
+                <Text style={[styles.menuText, { color: textColor }]}>Copy link</Text>
+              </Pressable>
+            )}
+            {!!linkUrl && onShareLink && (
+              <Pressable accessibilityLabel="Share link" onPress={() => { void hapticStrongSelection(); onShareLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+                <Share2 size={24} color={textColor} strokeWidth={2.1} />
+                <Text style={[styles.menuText, { color: textColor }]}>Share link</Text>
               </Pressable>
             )}
             <Pressable accessibilityLabel="Reply" onPress={() => { void hapticButtonPress(); onReply(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>

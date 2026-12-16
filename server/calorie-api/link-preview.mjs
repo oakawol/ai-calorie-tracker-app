@@ -1,0 +1,461 @@
+import http from 'node:http';
+import https from 'node:https';
+import zlib from 'node:zlib';
+import dns from 'node:dns/promises';
+import net from 'node:net';
+
+// Chat link preview fetching. Every outbound request goes through the
+// public address check below. DNS is resolved first, every answer must
+// be public, and the socket connects to that validated address while
+// TLS still verifies the real host name. Redirects repeat the check.
+
+export const LINK_PREVIEW_HTML_MAX_BYTES = 512 * 1024;
+export const LINK_PREVIEW_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
+export const LINK_PREVIEW_FAVICON_MAX_BYTES = 256 * 1024;
+export const LINK_PREVIEW_TIMEOUT_MS = 6000;
+export const LINK_PREVIEW_MAX_REDIRECTS = 3;
+
+const TRAILING_PUNCTUATION = /[)\].,!?;:'"”’]+$/;
+
+export function extractFirstLinkUrl(text) {
+  const match = String(text || '').match(/https?:\/\/[^\s<>"']+/i);
+  if (!match) return null;
+  let candidate = match[0];
+  // Trim sentence punctuation but keep a closing bracket that belongs
+  // to the URL itself, for example a Wikipedia title in brackets.
+  for (;;) {
+    const trimmed = candidate.replace(TRAILING_PUNCTUATION, '');
+    if (trimmed === candidate) break;
+    if (candidate.endsWith(')') && (candidate.match(/\(/g) || []).length >= (candidate.match(/\)/g) || []).length) break;
+    candidate = trimmed;
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (!['http:', 'https:'].includes(parsed.protocol)) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeLinkUrl(value) {
+  try {
+    const parsed = new URL(value);
+    if (!['http:', 'https:'].includes(parsed.protocol)) return null;
+    parsed.hash = '';
+    parsed.hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    if ((parsed.protocol === 'https:' && parsed.port === '443') ||
+        (parsed.protocol === 'http:' && parsed.port === '80')) parsed.port = '';
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function linkHostLabel(value) {
+  try {
+    return new URL(value).hostname.toLowerCase().replace(/^www\./, '').replace(/\.$/, '');
+  } catch {
+    return '';
+  }
+}
+
+export function isPrivateIpAddress(address) {
+  const kind = net.isIP(address);
+  if (kind === 4) {
+    const [a, b, c] = address.split('.').map(Number);
+    return a === 0 || a === 10 || a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 0 && c === 0) ||
+      (a === 192 && b === 0 && c === 2) ||
+      (a === 192 && b === 88 && c === 99) ||
+      (a === 192 && b === 168) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      (a === 198 && b === 51 && c === 100) ||
+      (a === 203 && b === 0 && c === 113) ||
+      a >= 224;
+  }
+  if (kind === 6) {
+    const lower = address.toLowerCase();
+    const mapped = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+    if (mapped) return isPrivateIpAddress(mapped[1]);
+    return lower === '::' || lower === '::1' ||
+      lower.startsWith('64:ff9b:') || lower.startsWith('100:') ||
+      lower.startsWith('2001:db8:') || lower.startsWith('2001:10:') ||
+      /^f[cd]/.test(lower) || /^fe[89ab]/.test(lower) || lower.startsWith('ff');
+  }
+  return true;
+}
+
+// Fast synchronous gate used before a loading card is created. DNS
+// answers are still checked at fetch time.
+export function linkUrlMayBePublic(value) {
+  let parsed;
+  try { parsed = new URL(value); } catch { return false; }
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return false;
+  const defaultPort = parsed.protocol === 'https:' ? '443' : '80';
+  if (parsed.port && parsed.port !== defaultPort) return false;
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!host || host === 'localhost' || host.endsWith('.local') ||
+      host.endsWith('.internal') || host.endsWith('.home') || host.endsWith('.lan')) return false;
+  if (net.isIP(host) && isPrivateIpAddress(host)) return false;
+  return true;
+}
+
+// Returns null for anything that must never be fetched: credentials in
+// the URL, nonstandard ports, local names, private addresses.
+export async function resolvePublicLinkTarget(value, lookup = dns.lookup) {
+  let parsed;
+  try { parsed = new URL(value); } catch { return null; }
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return null;
+  const defaultPort = parsed.protocol === 'https:' ? '443' : '80';
+  if (parsed.port && parsed.port !== defaultPort) return null;
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!host || host === 'localhost' || host.endsWith('.local') ||
+      host.endsWith('.internal') || host.endsWith('.home') || host.endsWith('.lan')) return null;
+  if (net.isIP(host)) {
+    return isPrivateIpAddress(host) ? null : { parsed, address: host, family: net.isIP(host) };
+  }
+  let records;
+  try { records = await lookup(host, { all: true, verbatim: true }); } catch { return null; }
+  if (!records?.length || records.some(record => isPrivateIpAddress(record.address))) return null;
+  return { parsed, address: records[0].address, family: records[0].family };
+}
+
+export function decodeHtmlText(value) {
+  return String(value || '')
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => safeCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => safeCodePoint(parseInt(dec, 10)))
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;|&#39;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function safeCodePoint(code) {
+  if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff) return ' ';
+  try { return String.fromCodePoint(code); } catch { return ' '; }
+}
+
+export function cleanPreviewText(value, maxChars) {
+  const clean = decodeHtmlText(String(value || '').replace(/<[^>]*>/g, ' '));
+  return clean.slice(0, maxChars).trim();
+}
+
+function metaContent(html, key) {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const patterns = [
+    new RegExp(`<meta[^>]+(?:property|name)\\s*=\\s*["']${escaped}["'][^>]*?content\\s*=\\s*["']([^"']*)["']`, 'i'),
+    new RegExp(`<meta[^>]+content\\s*=\\s*["']([^"']*)["'][^>]*?(?:property|name)\\s*=\\s*["']${escaped}["']`, 'i'),
+  ];
+  for (const pattern of patterns) {
+    const match = html.match(pattern);
+    if (match) return decodeHtmlText(match[1]);
+  }
+  return '';
+}
+
+function linkHref(html, relPattern) {
+  const tags = html.match(/<link[^>]+>/gi) || [];
+  for (const tag of tags) {
+    const rel = tag.match(/rel\s*=\s*["']([^"']*)["']/i)?.[1] || '';
+    if (!relPattern.test(rel)) continue;
+    const href = tag.match(/href\s*=\s*["']([^"']*)["']/i)?.[1];
+    if (href) return decodeHtmlText(href);
+  }
+  return '';
+}
+
+function absoluteHttpUrl(value, base) {
+  if (!value) return '';
+  try {
+    const parsed = new URL(value, base);
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return '';
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
+
+// Parses OpenGraph first, then Twitter Card, then plain title and
+// description. Returns null when the page gives no usable title, so
+// the caller can settle into the clean domain fallback instead of
+// inventing text.
+export function parseLinkPreviewHtml(html, finalUrl) {
+  const head = String(html || '').slice(0, LINK_PREVIEW_HTML_MAX_BYTES);
+  const title = cleanPreviewText(
+    metaContent(head, 'og:title') ||
+    metaContent(head, 'twitter:title') ||
+    head.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1] || '',
+    200,
+  );
+  if (!title) return null;
+  const description = cleanPreviewText(
+    metaContent(head, 'og:description') ||
+    metaContent(head, 'twitter:description') ||
+    metaContent(head, 'description'),
+    300,
+  );
+  const siteName = cleanPreviewText(metaContent(head, 'og:site_name'), 80);
+  const imageUrl = absoluteHttpUrl(
+    metaContent(head, 'og:image') || metaContent(head, 'og:image:url') ||
+    metaContent(head, 'twitter:image') || metaContent(head, 'twitter:image:src'),
+    finalUrl,
+  );
+  const faviconUrl = absoluteHttpUrl(
+    linkHref(head, /(^|\s)(apple-touch-icon|icon|shortcut icon)(\s|$)/i) || '/favicon.ico',
+    finalUrl,
+  );
+  return {
+    title,
+    description: description || undefined,
+    siteName: siteName || undefined,
+    imageUrl: imageUrl || undefined,
+    faviconUrl: faviconUrl || undefined,
+  };
+}
+
+function requestPinned(target, { maxBytes, accept, timeoutMs, stopAtHeadEnd = false }) {
+  const { parsed, address, family } = target;
+  const transport = parsed.protocol === 'https:' ? https : http;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = error => { if (!settled) { settled = true; reject(error); } };
+    const req = transport.request({
+      protocol: parsed.protocol,
+      hostname: parsed.hostname,
+      port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+      path: `${parsed.pathname}${parsed.search}`,
+      method: 'GET',
+      headers: {
+        Host: parsed.host,
+        Accept: accept,
+        'Accept-Encoding': 'gzip, identity',
+        'User-Agent': 'OakawolChatPreview/1.0 (+https://oakawol.online/calorie-tracker/)',
+        Connection: 'close',
+      },
+      lookup: (_hostname, options, callback) => {
+        if (options && options.all) callback(null, [{ address, family }]);
+        else callback(null, address, family);
+      },
+      servername: net.isIP(parsed.hostname) ? undefined : parsed.hostname,
+      timeout: timeoutMs,
+    }, response => {
+      const chunks = [];
+      let total = 0;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        resolve({
+          status: response.statusCode || 0,
+          headers: response.headers,
+          body: Buffer.concat(chunks),
+          truncated: total > maxBytes,
+        });
+      };
+      const stream = String(response.headers['content-encoding'] || '').toLowerCase().includes('gzip')
+        ? response.pipe(zlib.createGunzip())
+        : response;
+      stream.on('data', chunk => {
+        total += chunk.length;
+        if (total <= maxBytes) chunks.push(chunk);
+        const headDone = stopAtHeadEnd && Buffer.concat(chunks).includes('</head>');
+        if (total > maxBytes || headDone) {
+          finish();
+          req.destroy();
+        }
+      });
+      stream.on('end', finish);
+      stream.on('error', () => (total > 0 ? finish() : fail(new Error('preview stream failed'))));
+      response.on('error', () => (total > 0 ? finish() : fail(new Error('preview response failed'))));
+    });
+    req.on('timeout', () => req.destroy(new Error('preview timeout')));
+    req.on('error', fail);
+    req.end();
+  });
+}
+
+// Follows redirects by hand so every hop passes the public address
+// check again. Throws an error with temporary=true for failures that
+// are worth one retry, such as a network error or a 5xx answer.
+export async function fetchPublicLinkResource(value, options = {}) {
+  const {
+    maxBytes = LINK_PREVIEW_HTML_MAX_BYTES,
+    accept = 'text/html,application/xhtml+xml',
+    timeoutMs = LINK_PREVIEW_TIMEOUT_MS,
+    stopAtHeadEnd = false,
+    lookup,
+    request = requestPinned,
+  } = options;
+  let target = value;
+  const deadline = Date.now() + timeoutMs * (LINK_PREVIEW_MAX_REDIRECTS + 1);
+  for (let hop = 0; hop <= LINK_PREVIEW_MAX_REDIRECTS; hop += 1) {
+    const resolved = await resolvePublicLinkTarget(target, lookup);
+    if (!resolved) {
+      const error = new Error('link target is not public');
+      error.permanent = true;
+      throw error;
+    }
+    const remaining = Math.max(500, Math.min(timeoutMs, deadline - Date.now()));
+    let response;
+    try {
+      response = await request(resolved, { maxBytes, accept, timeoutMs: remaining, stopAtHeadEnd });
+    } catch (cause) {
+      const error = new Error('link fetch failed');
+      error.temporary = true;
+      error.cause = cause;
+      throw error;
+    }
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers?.location;
+      if (!location || hop === LINK_PREVIEW_MAX_REDIRECTS) {
+        const error = new Error('link redirect failed');
+        error.permanent = true;
+        throw error;
+      }
+      target = new URL(location, resolved.parsed).toString();
+      continue;
+    }
+    return { ...response, finalUrl: resolved.parsed.toString() };
+  }
+  const error = new Error('link redirect failed');
+  error.permanent = true;
+  throw error;
+}
+
+const IMAGE_SIGNATURES = [
+  { mimeType: 'image/jpeg', extension: 'jpg', test: b => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+  { mimeType: 'image/png', extension: 'png', test: b => b.length > 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) },
+  { mimeType: 'image/webp', extension: 'webp', test: b => b.length > 12 && b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP' },
+  { mimeType: 'image/gif', extension: 'gif', test: b => b.length > 6 && ['GIF87a', 'GIF89a'].includes(b.subarray(0, 6).toString()) },
+  { mimeType: 'image/avif', extension: 'avif', test: b => b.length > 12 && b.subarray(4, 8).toString() === 'ftyp' && /avif|avis/.test(b.subarray(8, 12).toString()) },
+  { mimeType: 'image/x-icon', extension: 'ico', test: b => b.length > 4 && b[0] === 0 && b[1] === 0 && (b[2] === 1 || b[2] === 2) && b[3] === 0 },
+];
+
+export function detectLinkPreviewImage(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12) return null;
+  const found = IMAGE_SIGNATURES.find(item => item.test(buffer));
+  return found ? { mimeType: found.mimeType, extension: found.extension } : null;
+}
+
+// Downloads one preview image or favicon through the same public
+// address check. SVG is rejected on purpose because it can carry
+// script. Returns null instead of throwing so a broken image never
+// breaks the text card.
+export async function fetchLinkPreviewImage(value, { favicon = false, lookup, request } = {}) {
+  if (!value) return null;
+  try {
+    const response = await fetchPublicLinkResource(value, {
+      maxBytes: favicon ? LINK_PREVIEW_FAVICON_MAX_BYTES : LINK_PREVIEW_IMAGE_MAX_BYTES,
+      accept: 'image/avif,image/webp,image/png,image/jpeg,image/gif,image/x-icon,*/*;q=0.5',
+      lookup,
+      request,
+    });
+    if (response.status < 200 || response.status >= 300 || response.truncated) return null;
+    const detected = detectLinkPreviewImage(response.body);
+    if (!detected) return null;
+    if (!favicon && detected.mimeType === 'image/x-icon') return null;
+    return { buffer: response.body, ...detected, finalUrl: response.finalUrl };
+  } catch {
+    return null;
+  }
+}
+
+function youtubeVideoId(parsed) {
+  const host = parsed.hostname.toLowerCase().replace(/^www\.|^m\./, '');
+  if (host === 'youtu.be') return parsed.pathname.slice(1).split('/')[0] || '';
+  if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+    if (parsed.pathname === '/watch') return parsed.searchParams.get('v') || '';
+    const match = parsed.pathname.match(/^\/(shorts|live|embed)\/([\w-]{6,})/);
+    if (match) return match[2];
+  }
+  return '';
+}
+
+// Full preview data for one public URL. YouTube uses its public
+// oEmbed answer for a clean title, channel and thumbnail. Everything
+// else reads page metadata. Returns null when nothing usable came
+// back. Throws with temporary=true for retryable failures.
+export async function fetchLinkPreviewData(value, { lookup, request } = {}) {
+  const normalized = normalizeLinkUrl(value);
+  if (!normalized) return null;
+  const parsed = new URL(normalized);
+  const videoId = youtubeVideoId(parsed);
+  if (/^[\w-]{6,20}$/.test(videoId)) {
+    try {
+      const oembed = `https://www.youtube.com/oembed?url=${encodeURIComponent(normalized)}&format=json`;
+      const response = await fetchPublicLinkResource(oembed, {
+        maxBytes: 64 * 1024,
+        accept: 'application/json',
+        lookup,
+        request,
+      });
+      if (response.status >= 200 && response.status < 300) {
+        const data = JSON.parse(response.body.toString('utf8'));
+        const title = cleanPreviewText(data.title, 200);
+        if (title) {
+          return {
+            url: normalized,
+            finalUrl: normalized,
+            host: linkHostLabel(normalized),
+            siteName: 'YouTube',
+            title,
+            description: cleanPreviewText(data.author_name, 120) || undefined,
+            imageUrl: absoluteHttpUrl(data.thumbnail_url, normalized) || undefined,
+            faviconUrl: 'https://www.youtube.com/favicon.ico',
+          };
+        }
+      }
+    } catch (error) {
+      if (error?.temporary) throw error;
+    }
+  }
+  const response = await fetchPublicLinkResource(normalized, {
+    maxBytes: LINK_PREVIEW_HTML_MAX_BYTES,
+    accept: 'text/html,application/xhtml+xml',
+    stopAtHeadEnd: true,
+    lookup,
+    request,
+  });
+  if (response.status >= 500) {
+    const error = new Error('link site answered with a server error');
+    error.temporary = true;
+    throw error;
+  }
+  if (response.status < 200 || response.status >= 300) return null;
+  const type = String(response.headers?.['content-type'] || '').toLowerCase();
+  if (type && !type.includes('text/html') && !type.includes('application/xhtml+xml')) return null;
+  const parsedPreview = parseLinkPreviewHtml(response.body.toString('utf8'), response.finalUrl);
+  if (!parsedPreview) return null;
+  return {
+    url: normalized,
+    finalUrl: response.finalUrl,
+    host: linkHostLabel(response.finalUrl),
+    ...parsedPreview,
+  };
+}
+
+export function fallbackLinkPreview(value) {
+  const normalized = normalizeLinkUrl(value) || value;
+  return {
+    status: 'fallback',
+    url: normalized,
+    host: linkHostLabel(normalized),
+  };
+}
+
+export function loadingLinkPreview(value) {
+  const normalized = normalizeLinkUrl(value) || value;
+  return {
+    status: 'loading',
+    url: normalized,
+    host: linkHostLabel(normalized),
+  };
+}

@@ -21,7 +21,7 @@ export interface ReplyCardMessage {
   bytes?: number;
   durationMs?: number;
   deleted?: boolean;
-  linkPreview?: { host: string; title: string } | null;
+  linkPreview?: { host: string; title?: string } | null;
   steps?: { steps: number; goal: number; distanceKm: number } | null;
 }
 

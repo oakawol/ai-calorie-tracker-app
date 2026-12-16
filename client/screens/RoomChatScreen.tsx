@@ -6,11 +6,11 @@ import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
-import { Ban, Bell, BellOff, Camera, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreHorizontal, Copy, Pause, Play, Square, Video, Plus, Search, Send, Smile, Trash2, Users, X, Footprints } from 'lucide-react-native';
+import { Ban, Bell, BellOff, Camera, Globe, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreHorizontal, Copy, Pause, Play, Square, Video, Plus, Search, Send, Smile, Trash2, Users, X, Footprints } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
-  connectRoomSocket, createRoom, deleteRoomMessage, deleteRoomMessageForMe, undoDeleteRoomMessageForMe, downloadRoomDocument, downloadRoomOriginal, roomDocumentPreview, uploadRoomAudio, roomImagePreviewFileUri, roomImageUsesSafePreview, type RoomDocumentPreview, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, listRooms,
+  connectRoomSocket, createRoom, deleteRoomMessage, deleteRoomMessageForMe, undoDeleteRoomMessageForMe, downloadRoomDocument, downloadRoomOriginal, roomDocumentPreview, uploadRoomAudio, roomImagePreviewFileUri, roomImageUsesSafePreview, type RoomDocumentPreview, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, copyClipboardText, roomLinkPreviewImageUri, listRooms,
   markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, removeRoomIcon, pinChatRoom, pinRoomMessage, reactToMessage, roomIconBytes, roomImageBase64, roomImageDataUri, roomImageFileInfo, roomImageFileUri, roomImageLocalBase64, roomImageLocalInfo, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, primeRoomMediaCache, primeRoomMediaCacheFromLibrary, removeCachedRoomMedia, removeCachedRoomMediaById, roomMediaCachedUriSync, roomMediaThumbCachedUriSync, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
   updateRoomProfile, type ChatRoom, type RoomMediaFilter, type RoomMessage, type RoomMusicState, type RoomSocket, type RoomWallpaperPresetId,
 } from '../../src/lib/roomChat';
@@ -41,6 +41,7 @@ import MessageActionOverlay from '../MessageActionOverlay';
 import MessageSwipe from '../MessageSwipe';
 import ReplyPreviewBar from '../ReplyPreviewBar';
 import { memberDisplayName, roomDisplayTitle } from '../../shared/chatProfile';
+import { linkPreviewStatus, loadingChatLinkPreview } from '../../shared/linkPreview';
 import { profilePhotoAvatarRef } from '../../shared/profilePhoto';
 import { applyTypingEvent, pruneTypers, typingLabel, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
 import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOICE_RECORDING_HEARTBEAT_MS, type VoiceRecorderPresence, type VoiceRecordersByRoom } from '../../shared/voiceRecordingPresence';
@@ -381,23 +382,95 @@ const RichMessageText = React.memo(function RichMessageText({ text, own, memberN
     </Text>
   );
 });
-function LinkPreviewCard({ message, own }: { message: RoomMessage; own: boolean }) {
+function LinkPreviewCard({ roomId, message, own, onLongPress }: { roomId: string; message: RoomMessage; own: boolean; onLongPress?: () => void }) {
   const dm = dmChatTheme(useColorScheme());
   const preview = message.linkPreview;
-  if (!preview) return null;
+  const status = linkPreviewStatus(preview);
+  const [imageUri, setImageUri] = useState<string | null>(null);
+  const [faviconUri, setFaviconUri] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setImageUri(null);
+    setFaviconUri(null);
+    if (status !== 'ready' || message.queued) return () => { alive = false; };
+    if (preview?.hasImage) {
+      void roomLinkPreviewImageUri(roomId, message.id, 'image').then(uri => { if (alive) setImageUri(uri); });
+    }
+    if (preview?.hasFavicon) {
+      void roomLinkPreviewImageUri(roomId, message.id, 'favicon').then(uri => { if (alive) setFaviconUri(uri); });
+    }
+    return () => { alive = false; };
+  }, [message.id, message.queued, preview?.hasFavicon, preview?.hasImage, roomId, status]);
+  if (!preview || !status) return null;
+  const open = () => void Linking.openURL(preview.finalUrl || preview.url).catch(() => undefined);
+  const cardBackground = own ? 'rgba(255,255,255,0.16)' : dm.surface;
+  const titleColor = own ? dm.ownText : dm.otherText;
+  const metaColor = own ? dm.ownMeta : dm.otherMeta;
+  if (status === 'loading') {
+    return (
+      <Pressable
+        accessibilityLabel={`Loading preview for ${preview.host}`}
+        onPress={open}
+        onLongPress={onLongPress}
+        style={{ marginTop: 7, width: 248, maxWidth: '100%', borderRadius: 14, overflow: 'hidden', backgroundColor: cardBackground }}
+      >
+        <View style={{ height: 92, alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: own ? 'rgba(255,255,255,0.10)' : dm.surfaceStrong }}>
+          <ActivityIndicator color={own ? '#FFFFFF' : dm.accent} />
+          <Text style={{ color: metaColor, fontSize: 12, fontWeight: '700' }}>Loading preview</Text>
+        </View>
+        <View style={{ paddingHorizontal: 11, paddingVertical: 9 }}>
+          <View style={{ height: 13, width: '82%', borderRadius: 7, backgroundColor: own ? 'rgba(255,255,255,0.28)' : dm.line }} />
+          <View style={{ height: 11, width: '58%', borderRadius: 6, marginTop: 7, backgroundColor: own ? 'rgba(255,255,255,0.20)' : dm.line }} />
+          <Text numberOfLines={1} style={{ color: own ? '#FFFFFF' : dm.accent, fontSize: 11, fontWeight: '800', marginTop: 8 }}>{preview.host}</Text>
+        </View>
+      </Pressable>
+    );
+  }
+  if (status === 'fallback') {
+    return (
+      <Pressable
+        accessibilityLabel={`Open link ${preview.host}`}
+        onPress={open}
+        onLongPress={onLongPress}
+        style={{ marginTop: 7, width: 248, maxWidth: '100%', borderRadius: 14, backgroundColor: cardBackground, paddingHorizontal: 12, paddingVertical: 11, flexDirection: 'row', alignItems: 'center', gap: 11 }}
+      >
+        <View style={{ width: 42, height: 42, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: own ? 'rgba(255,255,255,0.18)' : dm.surfaceStrong }}>
+          <Globe size={22} color={own ? '#FFFFFF' : dm.accent} strokeWidth={2.2} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text numberOfLines={1} style={{ color: titleColor, fontSize: 14, fontWeight: '800' }}>{preview.host}</Text>
+          <Text numberOfLines={1} style={{ color: metaColor, fontSize: 12, marginTop: 2 }}>Tap to open website</Text>
+        </View>
+        <ChevronRight size={19} color={metaColor} />
+      </Pressable>
+    );
+  }
   return (
     <Pressable
       accessibilityLabel={`Open link ${preview.host}`}
-      onPress={() => void Linking.openURL(preview.url).catch(() => undefined)}
-      style={{ marginTop: 7, borderRadius: 12, overflow: 'hidden', backgroundColor: own ? 'rgba(255,255,255,0.14)' : dm.surface, borderWidth: 0, borderColor: dm.line }}
+      onPress={open}
+      onLongPress={onLongPress}
+      style={{ marginTop: 7, width: 248, maxWidth: '100%', borderRadius: 14, overflow: 'hidden', backgroundColor: cardBackground }}
     >
-      {!!preview.imageUrl && <Image source={{ uri: preview.imageUrl }} style={{ width: '100%', height: 118 }} resizeMode="cover" />}
-      <View style={{ paddingHorizontal: 10, paddingVertical: 8 }}>
-        <Text numberOfLines={2} style={{ color: own ? dm.ownText : dm.otherText, fontSize: 13, fontWeight: '800' }}>{preview.title}</Text>
-        {!!preview.description && (
-          <Text numberOfLines={2} style={{ color: own ? dm.ownMeta : dm.otherMeta, fontSize: 12, marginTop: 2 }}>{preview.description}</Text>
+      {!!imageUri && <Image source={{ uri: imageUri }} style={{ width: '100%', height: 132 }} resizeMode="cover" />}
+      <View style={{ paddingHorizontal: 11, paddingVertical: 9 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          {faviconUri ? (
+            <Image source={{ uri: faviconUri }} style={{ width: 16, height: 16, borderRadius: 4 }} resizeMode="contain" />
+          ) : (
+            <Globe size={15} color={own ? '#FFFFFF' : dm.accent} strokeWidth={2.2} />
+          )}
+          <Text numberOfLines={1} style={{ flex: 1, color: own ? '#FFFFFF' : dm.accent, fontSize: 11, fontWeight: '800' }}>
+            {preview.siteName || preview.host}
+          </Text>
+        </View>
+        {!!preview.title && (
+          <Text numberOfLines={2} style={{ color: titleColor, fontSize: 14, lineHeight: 19, fontWeight: '800', marginTop: 5 }}>{preview.title}</Text>
         )}
-        <Text numberOfLines={1} style={{ color: own ? '#FFFFFF' : dm.accent, fontSize: 11, fontWeight: '700', marginTop: 3 }}>{preview.host}</Text>
+        {!!preview.description && (
+          <Text numberOfLines={2} style={{ color: metaColor, fontSize: 12, lineHeight: 16, marginTop: 3 }}>{preview.description}</Text>
+        )}
+        <Text numberOfLines={1} style={{ color: metaColor, fontSize: 11, fontWeight: '700', marginTop: 6 }}>{preview.host}</Text>
       </View>
     </Pressable>
   );
@@ -1825,6 +1898,7 @@ export default function RoomChatScreen() {
       clientMessageId: entry.clientId,
       waveform: entry.waveform,
       steps: entry.steps,
+      linkPreview: entry.kind === 'text' ? loadingChatLinkPreview(entry.text) : undefined,
       voiceNote: entry.kind === 'voice' && !entry.audioFile ? true : undefined,
       queued: true,
       localUri: entry.fileUri,
@@ -4113,7 +4187,7 @@ export default function RoomChatScreen() {
                   ) : (
                     <View style={hasReply ? { paddingHorizontal: 6, paddingBottom: 3 } : undefined}>
                       <RichMessageText text={message.text} own={own} memberNames={memberNames} big={!hasReply && isEmojiOnly(message.text)} fontSize={chatFontSize} />
-                      <LinkPreviewCard message={message} own={own} />
+                      <LinkPreviewCard roomId={activeRoom.id} message={message} own={own} onLongPress={message.deleted ? undefined : () => { void hapticTabSelect(); setActionFor(message); }} />
                     </View>
                   )}
                   {(message.reactions ?? []).length > 0 && (
@@ -4484,6 +4558,9 @@ export default function RoomChatScreen() {
         })}
         onReply={() => { if (actionFor && !actionFor.deleted) { setReplyTo(actionFor); setEditing(null); } setActionFor(null); }}
         onSaveVideo={() => { if (actionFor && !actionFor.deleted) openFullVideo(actionFor, true); }}
+        onOpenLink={url => { setActionFor(null); void Linking.openURL(url).catch(() => showToast('Link could not be opened.')); }}
+        onCopyLink={url => { setActionFor(null); void copyClipboardText(url).then(ok => showToast(ok ? 'Link copied' : 'Link could not be copied.')); }}
+        onShareLink={url => { setActionFor(null); void Share.share({ message: url, url }).catch(() => undefined); }}
         onPin={() => void act(async () => {
           if (!actionFor) return;
           const pinning = !pinnedIds.includes(actionFor.id);

@@ -42,6 +42,7 @@ import {
   roomImageThumbDataUri,
   roomMediaThumbCachedUriSync,
   roomLibrary,
+  roomLinkPreviewImageUri,
   roomVideoThumbDataUri,
   setRoomNickname,
   type ChatRoom,
@@ -93,6 +94,20 @@ function sizeLabel(bytes: number): string {
 function durationLabel(ms: number): string {
   const total = Math.max(0, Math.round(ms / 1000));
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+function LinkPreviewThumb({ roomId, message }: { roomId: string; message: RoomMessage }) {
+  const [uri, setUri] = useState<string | null>(null);
+  const hasImage = !!message.linkPreview?.hasImage;
+  useEffect(() => {
+    let alive = true;
+    if (hasImage) {
+      void roomLinkPreviewImageUri(roomId, message.id, 'image').then(value => { if (alive) setUri(value); });
+    }
+    return () => { alive = false; };
+  }, [hasImage, message.id, roomId]);
+  if (uri) return <Image source={{ uri }} resizeMode="cover" style={{ width: 52, height: 52 }} />;
+  return <Link2 size={24} color="#FFFFFF" />;
 }
 
 function MediaThumb({ roomId, message, size, onPress }: {
@@ -486,11 +501,7 @@ export default function RoomProfile({
         style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 18, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: dm.line }}
       >
         <View style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: '#0EA5E9', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-          {preview?.imageUrl ? (
-            <Image source={{ uri: preview.imageUrl }} resizeMode="cover" style={{ width: 52, height: 52 }} />
-          ) : (
-            <Link2 size={24} color="#FFFFFF" />
-          )}
+          <LinkPreviewThumb roomId={room.id} message={item.message} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ color: dm.accent, fontSize: 12, lineHeight: 16, fontWeight: '800', includeFontPadding: true }}>{host}</Text>
