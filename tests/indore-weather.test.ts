@@ -43,7 +43,9 @@ describe('Indore compact weather', () => {
       expect(Array.isArray(data.layers)).toBe(true);
     }
     expect(component).toContain('AnimatedWeatherIcon');
-    expect(animated).toContain("getViewManagerConfig('LottieAnimationView')");
+    expect(animated).toContain("hasViewManagerConfig('LottieAnimationView')");
+    expect(animated).toContain('onAnimationLoaded');
+    expect(animated).toContain('speed={1.5}');
     expect(animated).toContain('isReduceMotionEnabled');
     expect(animated).toContain('ExpoBattery');
     expect(animated).toContain('AppState');

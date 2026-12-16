@@ -21,19 +21,30 @@ type LottieComponent = React.ComponentType<{
   autoPlay?: boolean;
   loop?: boolean;
   progress?: number;
+  speed?: number;
   resizeMode?: 'contain';
+  onAnimationLoaded?: () => void;
+  onAnimationFailure?: () => void;
   style?: { width: number; height: number };
 }>;
 
 let cachedLottie: LottieComponent | null | undefined;
 
+function hasLottieNativeView(): boolean {
+  const manager = UIManager as typeof UIManager & {
+    hasViewManagerConfig?: (name: string) => boolean;
+  };
+  if (typeof manager.hasViewManagerConfig === 'function') {
+    return manager.hasViewManagerConfig('LottieAnimationView');
+  }
+  return typeof UIManager.getViewManagerConfig === 'function'
+    && Boolean(UIManager.getViewManagerConfig('LottieAnimationView'));
+}
+
 function loadLottie(): LottieComponent | null {
   if (cachedLottie !== undefined) return cachedLottie;
   try {
-    const config = typeof UIManager.getViewManagerConfig === 'function'
-      ? UIManager.getViewManagerConfig('LottieAnimationView')
-      : null;
-    if (!config) {
+    if (!hasLottieNativeView()) {
       cachedLottie = null;
       return cachedLottie;
     }
@@ -91,6 +102,7 @@ export default React.memo(function AnimatedWeatherIcon({
   const LottieView = loadLottie();
   const ref = useRef<LottieHandle | null>(null);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   const lowPower = useLowPowerMode();
   const playing = active && appActive && !reducedMotion && !lowPower;
@@ -110,12 +122,16 @@ export default React.memo(function AnimatedWeatherIcon({
   }, []);
 
   useEffect(() => {
-    if (!LottieView) return;
+    setFailed(false);
+  }, [kind]);
+
+  useEffect(() => {
+    if (!LottieView || failed) return;
     if (playing) ref.current?.play();
     else ref.current?.pause();
-  }, [LottieView, playing, kind]);
+  }, [LottieView, failed, playing, kind]);
 
-  if (!LottieView) return <>{fallback}</>;
+  if (!LottieView || failed) return <>{fallback}</>;
   return (
     <View style={{ width: size, height: size }} pointerEvents="none">
       <LottieView
@@ -124,6 +140,12 @@ export default React.memo(function AnimatedWeatherIcon({
         autoPlay={playing}
         loop
         progress={playing ? undefined : 0.18}
+        speed={1.5}
+        onAnimationLoaded={() => {
+          if (playing) ref.current?.play();
+          else ref.current?.pause();
+        }}
+        onAnimationFailure={() => setFailed(true)}
         resizeMode="contain"
         style={{ width: size, height: size }}
       />
