@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { appendCaption, base64ToBytes, bytesToBase64, coachVoiceStatus } from '../shared/coachVoice';
+import {
+  appendCaption, base64ToBytes, bytesToBase64, coachVoiceStatus, initializeCoachVoiceAudio,
+  loadCoachVoiceNativeAudio, COACH_VOICE_FRESH_BUILD_MESSAGE,
+} from '../shared/coachVoice';
 
 const root = path.resolve(__dirname, '..');
 const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -42,6 +45,86 @@ describe('AI Coach voice conversation', () => {
     expect(server).toContain("url.pathname === '/chat/voice/socket'");
     expect(server).toContain('saveVoiceTranscript');
     expect(server).toContain('coach_voice_usage');
+  });
+
+  it('checks the optional native module before loading the package', () => {
+    let packageLoads = 0;
+    const loadPackage = () => { packageLoads += 1; return { ok: true }; };
+    expect(loadCoachVoiceNativeAudio(() => null, loadPackage)).toBeNull();
+    expect(packageLoads).toBe(0);
+    expect(loadCoachVoiceNativeAudio(name => {
+      expect(name).toBe('ExpoTwoWayAudio');
+      return {};
+    }, loadPackage)).toEqual({ ok: true });
+    expect(packageLoads).toBe(1);
+    expect(loadCoachVoiceNativeAudio(() => { throw new Error('missing'); }, loadPackage)).toBeNull();
+    expect(COACH_VOICE_FRESH_BUILD_MESSAGE).toContain('fresh app build');
+    expect(COACH_VOICE_FRESH_BUILD_MESSAGE).toContain('IPA or APK');
+    const modal = read('client/AiCoachVoiceModal.tsx');
+    expect(modal.indexOf('loadCoachVoiceNativeAudio(requireOptionalNativeModule')).toBeLessThan(
+      modal.indexOf("require('@equationalapplications/expo-two-way-audio')"));
+    expect(modal).toContain("requireOptionalNativeModule('ExpoAudio')");
+    expect(modal).toContain('COACH_VOICE_FRESH_BUILD_MESSAGE');
+  });
+
+  it('asks permission then sets audio mode then initializes', async () => {
+    const order: string[] = [];
+    const result = await initializeCoachVoiceAudio({
+      requestPermission: async () => { order.push('permission'); return { granted: true }; },
+      setAudioMode: async mode => {
+        order.push('audio mode');
+        expect(mode).toEqual({
+          allowsRecording: true,
+          playsInSilentMode: true,
+          interruptionMode: 'doNotMix',
+          shouldRouteThroughEarpiece: false,
+        });
+      },
+      initialize: async () => { order.push('initialize'); return true; },
+    });
+    expect(result).toBe('ready');
+    expect(order).toEqual(['permission', 'audio mode', 'initialize']);
+  });
+
+  it('never initializes without permission and treats false initialize as failure', async () => {
+    let initializeCalls = 0;
+    const denied = await initializeCoachVoiceAudio({
+      requestPermission: async () => ({ granted: false }),
+      setAudioMode: async () => { throw new Error('audio mode must not run'); },
+      initialize: async () => { initializeCalls += 1; return true; },
+    });
+    expect(denied).toBe('permission-denied');
+    expect(initializeCalls).toBe(0);
+    const failed = await initializeCoachVoiceAudio({
+      requestPermission: async () => ({ granted: true }),
+      setAudioMode: async () => undefined,
+      initialize: async () => { initializeCalls += 1; return false; },
+    });
+    expect(failed).toBe('initialize-failed');
+    const modal = read('client/AiCoachVoiceModal.tsx');
+    const start = modal.slice(modal.indexOf('const start = useCallback'));
+    expect(start.indexOf("initialized !== 'ready'")).toBeLessThan(start.indexOf('native.toggleRecording(true)'));
+    expect(start.indexOf('native.toggleRecording(true)')).toBeLessThan(start.indexOf('await connect(false)'));
+    expect(modal).toContain('expoAudio.AudioModule.requestRecordingPermissionsAsync()');
+    expect(modal).not.toContain('native.requestMicrophonePermissionsAsync');
+  });
+
+  it('keeps the iOS engine in hardware formats with 16 kHz converters', () => {
+    const patch = read('patches/@equationalapplications+expo-two-way-audio+0.2.1.patch');
+    expect(patch).toContain('input.outputFormat(forBus: 0)');
+    expect(patch).toContain('mainMixer.outputFormat(forBus: 0)');
+    expect(patch).toContain('AVAudioConverter(from: hardwareInputFormat, to: voiceIOFormat)');
+    expect(patch).toContain('AVAudioConverter(from: voiceIOFormat, to: hardwarePlaybackFormat)');
+    expect(patch).toContain('connect(speechPlayer, to: mainMixer, format: hardwarePlaybackFormat)');
+    expect(patch).toContain('installTap(onBus: 0, bufferSize: 2048, format: hardwareInputFormat)');
+    expect(patch).toContain('installTap(onBus: 0, bufferSize: 2048, format: hardwarePlaybackFormat)');
+    expect(patch).not.toContain('+        avAudioEngine.connect(mainMixer, to: output, format: voiceIOFormat)');
+    expect(patch).not.toContain('+        input.installTap(onBus: 0, bufferSize: 2048, format: voiceIOFormat)');
+    expect(patch).not.toContain('+        mainMixer.installTap(onBus: 0, bufferSize: 2048, format: voiceIOFormat)');
+    expect(patch).not.toContain('+            try session.setPreferredSampleRate(voiceIOFormat.sampleRate)');
+    expect(patch).toContain('existingEngine.isRunning');
+    expect(patch).toContain('try self.setup()');
+    expect(patch).toContain('try self.start()');
   });
 
   it('declares native audio permissions and module', () => {

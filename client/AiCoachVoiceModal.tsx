@@ -5,9 +5,14 @@ import {
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
+import { requireOptionalNativeModule } from 'expo-modules-core';
 import { Camera, Captions, Image as ImageIcon, Mic, MicOff, Plus, Send, Settings2, Share2, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { appendCaption, base64ToBytes, bytesToBase64, coachVoiceStatus, type CoachVoiceState } from '../shared/coachVoice';
+import {
+  appendCaption, base64ToBytes, bytesToBase64, coachVoiceStatus, initializeCoachVoiceAudio,
+  loadCoachVoiceNativeAudio, COACH_VOICE_FRESH_BUILD_MESSAGE, COACH_VOICE_START_FAILED_MESSAGE,
+  type CoachVoiceAudioMode, type CoachVoiceState,
+} from '../shared/coachVoice';
 import { CALORIE_API_URL, oracleSessionToken, type ChatConversation, type ChatMessage } from '../src/lib/oracleAuth';
 import { hapticStrongSelection } from '../src/utils/haptics';
 import { C } from './ui';
@@ -18,8 +23,14 @@ type NativeAudio = {
   toggleRecording: (on: boolean) => boolean;
   playPCMData: (data: Uint8Array) => unknown;
   bargeIn: () => unknown;
-  requestMicrophonePermissionsAsync: () => Promise<{ granted: boolean; canAskAgain?: boolean }>;
   addExpoTwoWayAudioEventListener: (name: string, handler: (event: { data: unknown }) => void) => { remove?: () => void } | undefined;
+};
+
+type ExpoAudio = {
+  AudioModule: {
+    requestRecordingPermissionsAsync: () => Promise<{ granted: boolean; canAskAgain?: boolean }>;
+  };
+  setAudioModeAsync: (mode: Partial<CoachVoiceAudioMode>) => Promise<void>;
 };
 
 export interface CoachVoiceResult {
@@ -48,10 +59,20 @@ const LANGUAGES = [
 ] as const;
 
 function loadNativeAudio(): NativeAudio | null {
-  try {
-    // Dynamic require keeps Background OTA safe on older native builds.
+  // The package calls requireNativeModule at import time, so the optional
+  // check has to pass before the package is loaded at all. Dynamic require
+  // keeps Background OTA safe on older native builds.
+  return loadCoachVoiceNativeAudio(requireOptionalNativeModule, () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require('@equationalapplications/expo-two-way-audio') as NativeAudio;
+  });
+}
+
+function loadExpoAudio(): ExpoAudio | null {
+  try {
+    if (!requireOptionalNativeModule('ExpoAudio')) return null;
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('expo-audio') as ExpoAudio;
   } catch {
     return null;
   }
@@ -75,6 +96,10 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
   const [endingSoon, setEndingSoon] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
   const nativeRef = useRef<NativeAudio | null>(null);
+  const expoAudioRef = useRef<ExpoAudio | null>(null);
+  const audioModeSetRef = useRef(false);
+  const audioModeChainRef = useRef<Promise<void>>(Promise.resolve());
+  const startGenerationRef = useRef(0);
   const subscriptionsRef = useRef<Array<{ remove?: () => void }>>([]);
   const readyRef = useRef(false);
   const mutedRef = useRef(false);
@@ -138,6 +163,16 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     sendSocket({ type: 'audio', data: bytesToBase64(joined) });
   }, [sendSocket]);
 
+  // Audio mode changes are serialised so a reset queued by stop can never
+  // land after the next start has set recording mode under a live engine.
+  const queueAudioMode = useCallback((mode: Partial<CoachVoiceAudioMode>) => {
+    const audio = expoAudioRef.current;
+    if (!audio) return Promise.resolve();
+    const next = audioModeChainRef.current.then(() => audio.setAudioModeAsync(mode));
+    audioModeChainRef.current = next.catch(() => undefined);
+    return next;
+  }, []);
+
   const stopNative = useCallback(() => {
     for (const sub of subscriptionsRef.current) { try { sub.remove?.(); } catch { /* gone */ } }
     subscriptionsRef.current = [];
@@ -148,11 +183,16 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     readyRef.current = false;
     micBufferRef.current = [];
     micBytesRef.current = 0;
-  }, []);
+    if (audioModeSetRef.current) {
+      audioModeSetRef.current = false;
+      void queueAudioMode({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+    }
+  }, [queueAudioMode]);
 
   const finishClose = useCallback(() => {
     if (closeFinishedRef.current) return;
     closeFinishedRef.current = true;
+    startGenerationRef.current += 1;
     if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
     closeTimerRef.current = null;
     socketGenerationRef.current += 1;
@@ -290,6 +330,8 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
   }, [finishClose, onConversation]);
 
   const start = useCallback(async () => {
+    const generation = startGenerationRef.current + 1;
+    startGenerationRef.current = generation;
     manualCloseRef.current = false;
     closeFinishedRef.current = false;
     reconnectsRef.current = 0;
@@ -301,21 +343,41 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     setEndingSoon(false);
     setMuted(false);
     mutedRef.current = false;
+    setState('connecting');
     const native = loadNativeAudio();
-    if (!native) {
+    const expoAudio = loadExpoAudio();
+    if (!native || !expoAudio) {
       setState('error');
-      setError('Voice chat needs the fresh app build. Install the new IPA or APK over this app, then tap Voice again.');
+      setError(COACH_VOICE_FRESH_BUILD_MESSAGE);
       return;
     }
     nativeRef.current = native;
+    expoAudioRef.current = expoAudio;
     try {
-      const permission = await native.requestMicrophonePermissionsAsync();
-      if (!permission.granted) {
+      const initialized = await initializeCoachVoiceAudio({
+        requestPermission: () => expoAudio.AudioModule.requestRecordingPermissionsAsync(),
+        setAudioMode: async mode => {
+          audioModeSetRef.current = true;
+          await queueAudioMode(mode);
+        },
+        initialize: () => native.initialize(),
+      });
+      if (generation !== startGenerationRef.current) {
+        stopNative();
+        return;
+      }
+      if (initialized === 'permission-denied') {
+        stopNative();
         setState('permission');
         setError('Allow microphone access so your coach can hear you.');
         return;
       }
-      await native.initialize();
+      if (initialized !== 'ready') {
+        stopNative();
+        setState('error');
+        setError(COACH_VOICE_START_FAILED_MESSAGE);
+        return;
+      }
       const micSub = native.addExpoTwoWayAudioEventListener('onMicrophoneData', event => {
         const data = event.data;
         const bytes = data instanceof Uint8Array ? data : Array.isArray(data) ? new Uint8Array(data as number[]) : null;
@@ -337,13 +399,20 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
         }
       });
       subscriptionsRef.current = [micSub, inputSub, outputSub, interruptionSub].filter(Boolean) as Array<{ remove?: () => void }>;
-      native.toggleRecording(true);
+      if (native.toggleRecording(true) !== true) {
+        stopNative();
+        setState('error');
+        setError(COACH_VOICE_START_FAILED_MESSAGE);
+        return;
+      }
       await connect(false);
     } catch {
+      if (generation !== startGenerationRef.current) return;
+      stopNative();
       setState('error');
-      setError('Voice chat could not start on this phone. Tap Retry.');
+      setError(COACH_VOICE_START_FAILED_MESSAGE);
     }
-  }, [connect, flushMic, volume]);
+  }, [connect, flushMic, queueAudioMode, stopNative, volume]);
 
   useEffect(() => {
     if (!visible) return;
@@ -353,6 +422,7 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     void start();
     return () => {
       manualCloseRef.current = true;
+      startGenerationRef.current += 1;
       socketGenerationRef.current += 1;
       if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
@@ -432,6 +502,7 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
   };
 
   const retry = async () => {
+    startGenerationRef.current += 1;
     socketGenerationRef.current += 1;
     try { socketRef.current?.close(); } catch { /* gone */ }
     socketRef.current = null;
