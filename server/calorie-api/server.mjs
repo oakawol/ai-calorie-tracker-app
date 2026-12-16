@@ -9,6 +9,7 @@ import { execFile } from 'node:child_process';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import { weeklyReportPdf } from './report.mjs';
+import { GEMINI_LIVE_FALLBACK_MODEL, GEMINI_LIVE_MODEL, GeminiLiveSocket, buildGeminiLiveSetup, cleanVoiceText, resamplePcm16 } from './coach-voice.mjs';
 import { pushConfigured, sendPushMessages } from './push.mjs';
 import { FCM_UPLOAD_MAX_BYTES, consumeFcmUploadAttempt, fcmUploadTokenValid, installFcmServiceAccount } from './fcm-upload.mjs';
 import {
@@ -125,6 +126,7 @@ CREATE TABLE IF NOT EXISTS chat_history (id TEXT PRIMARY KEY, user_id TEXT NOT N
 CREATE INDEX IF NOT EXISTS chat_history_user_created ON chat_history(user_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS chat_usage (day TEXT NOT NULL, user_id TEXT NOT NULL, neurons INTEGER NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, user_id));
 CREATE TABLE IF NOT EXISTS chat_provider_usage (month TEXT NOT NULL, provider TEXT NOT NULL, user_id TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (month, provider, user_id));
+CREATE TABLE IF NOT EXISTS coach_voice_usage (day TEXT NOT NULL, user_id TEXT NOT NULL, sessions INTEGER NOT NULL DEFAULT 0, seconds INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, user_id));
 CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, name TEXT NOT NULL, invite_code TEXT UNIQUE NOT NULL, owner_id TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS room_members (room_id TEXT NOT NULL, user_id TEXT NOT NULL, display_name TEXT NOT NULL, avatar_id TEXT, joined_at INTEGER NOT NULL, last_read_at INTEGER NOT NULL DEFAULT 0, last_seen_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (room_id, user_id));
 CREATE TABLE IF NOT EXISTS room_messages (id TEXT PRIMARY KEY, room_id TEXT NOT NULL, user_id TEXT NOT NULL, sender_name TEXT NOT NULL, sender_avatar TEXT, kind TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', reply_to TEXT, mime_type TEXT, bytes INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, edited_at INTEGER, deleted INTEGER NOT NULL DEFAULT 0);
@@ -2428,6 +2430,356 @@ async function finishRoomVideo(row, sourcePath, filterOptions = null) {
   const updated = db.prepare('SELECT * FROM room_messages WHERE id = ?').get(row.id);
   if (updated) broadcastToRoom(row.room_id, { type: 'message_update', roomId: row.room_id, message: serializeRoomMessage(updated, roomMembers(row.room_id)) });
 }
+// AI Coach live voice. The phone talks only to this private server. The
+// Gemini key stays in the server environment and raw voice is forwarded in
+// memory only. Transcripts join the same AI Coach conversation history.
+const COACH_VOICE_MAX_SECONDS = Math.max(60, Number(process.env.COACH_VOICE_MAX_SECONDS || 300));
+const COACH_VOICE_DAILY_SESSIONS = Math.max(1, Number(process.env.COACH_VOICE_DAILY_SESSIONS || 12));
+const COACH_VOICE_DAILY_SECONDS = Math.max(60, Number(process.env.COACH_VOICE_DAILY_SECONDS || 1800));
+const COACH_VOICE_MAX_CONCURRENT = Math.max(1, Number(process.env.COACH_VOICE_MAX_CONCURRENT || 3));
+const coachVoiceSockets = new Map();
+function coachVoiceUsage(day, userId) {
+  const row = db.prepare('SELECT sessions, seconds FROM coach_voice_usage WHERE day = ? AND user_id = ?').get(day, userId);
+  return { sessions: row?.sessions ?? 0, seconds: row?.seconds ?? 0 };
+}
+function reserveCoachVoiceSession(day, userId) {
+  db.prepare('INSERT INTO coach_voice_usage (day, user_id, sessions, seconds) VALUES (?, ?, 1, 0) ON CONFLICT(day, user_id) DO UPDATE SET sessions = sessions + 1')
+    .run(day, userId);
+}
+function refundCoachVoiceSession(day, userId) {
+  db.prepare('UPDATE coach_voice_usage SET sessions = MAX(0, sessions - 1) WHERE day = ? AND user_id = ?').run(day, userId);
+}
+function recordCoachVoiceSeconds(day, userId, seconds) {
+  if (!seconds) return;
+  db.prepare('INSERT INTO coach_voice_usage (day, user_id, sessions, seconds) VALUES (?, ?, 0, ?) ON CONFLICT(day, user_id) DO UPDATE SET seconds = seconds + excluded.seconds')
+    .run(day, userId, seconds);
+}
+function saveVoiceTranscript(userId, conversationId, role, content, clientMessageId) {
+  const clean = cleanVoiceText(content, 4000);
+  if (!clean) return null;
+  const existing = db.prepare('SELECT id FROM chat_history WHERE user_id = ? AND client_message_id = ?').get(userId, clientMessageId);
+  if (existing) return null;
+  const priorUserTurns = role === 'user'
+    ? db.prepare("SELECT COUNT(*) AS count FROM chat_history WHERE user_id = ? AND conversation_id = ? AND role = 'user'").get(userId, conversationId).count
+    : 1;
+  const row = saveChatTurn(userId, role, clean, clientMessageId, conversationId);
+  const conversation = getChatConversation(userId, conversationId);
+  const title = role === 'user' && conversation?.title === CHAT_DEFAULT_TITLE && priorUserTurns === 0
+    ? cleanChatTitle(clean, 42) || conversation.title
+    : conversation?.title;
+  if (conversation) {
+    db.prepare('UPDATE chat_conversations SET title = ?, updated_at = ? WHERE id = ? AND user_id = ?')
+      .run(title, nextChatUpdatedAt(userId), conversationId, userId);
+  }
+  return row;
+}
+function handleCoachVoiceSocket(req, socket) {
+  const key = req.headers['sec-websocket-key'];
+  if (!key) { socket.destroy(); return; }
+  const accept = crypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+  socket.write(['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n'));
+  socket.setNoDelay(true);
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const sessionId = crypto.randomUUID();
+  let user = null;
+  let conversation = null;
+  let upstream = null;
+  let upstreamReady = false;
+  let triedFallback = false;
+  let modelUsed = GEMINI_LIVE_MODEL;
+  let buffer = Buffer.alloc(0);
+  let fragments = [];
+  let fragmentOpcode = 0;
+  let startedAt = 0;
+  let reservedDay = '';
+  let finished = false;
+  let turnNumber = 1;
+  let userCaption = '';
+  let assistantCaption = '';
+  let pendingTyped = '';
+  let savedMessages = [];
+  let maxTimer = null;
+  let warningTimer = null;
+  let idleTimer = null;
+  let authTimer = null;
+
+  const send = payload => wsSend(socket, payload);
+  const flushUser = () => {
+    const text = cleanVoiceText(userCaption, 4000);
+    userCaption = '';
+    if (!text || !user || !conversation) return;
+    if (pendingTyped && text.toLowerCase() === pendingTyped.toLowerCase()) { pendingTyped = ''; return; }
+    const row = saveVoiceTranscript(user.id, conversation.id, 'user', text, `voice-${sessionId}-${turnNumber}-user`);
+    if (row) savedMessages.push(row);
+  };
+  const flushAssistant = () => {
+    const text = cleanVoiceText(assistantCaption, 4000);
+    assistantCaption = '';
+    if (!text || !user || !conversation) return;
+    const row = saveVoiceTranscript(user.id, conversation.id, 'assistant', text, `voice-${sessionId}-${turnNumber}-assistant`);
+    if (row) savedMessages.push(row);
+  };
+  const finish = (reason = 'ended', message = '') => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(authTimer);
+    clearTimeout(maxTimer);
+    clearTimeout(warningTimer);
+    clearTimeout(idleTimer);
+    flushUser();
+    flushAssistant();
+    if (user && coachVoiceSockets.get(user.id) === socket) coachVoiceSockets.delete(user.id);
+    if (reservedDay && user) {
+      const seconds = startedAt ? Math.max(0, Math.ceil((now() - startedAt) / 1000)) : 0;
+      recordCoachVoiceSeconds(reservedDay, user.id, Math.min(seconds, COACH_VOICE_MAX_SECONDS));
+      if (!upstreamReady) refundCoachVoiceSession(reservedDay, user.id);
+    }
+    if (conversation && user) {
+      send({
+        type: reason === 'error' ? 'error' : 'ended',
+        code: reason,
+        message: message || undefined,
+        conversationId: conversation.id,
+        conversation: chatConversationSummary(user.id, conversation.id),
+        messages: savedMessages,
+      });
+    } else if (message) {
+      send({ type: 'error', code: reason, message });
+    }
+    try { upstream?.close(); } catch { /* already gone */ }
+    setTimeout(() => { try { socket.end(); } catch { /* already gone */ } }, 80).unref?.();
+  };
+  const armIdle = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => finish('idle', 'Voice chat paused because nothing was heard for a while.'), 100000);
+    idleTimer.unref?.();
+  };
+  authTimer = setTimeout(() => finish('auth_timeout', 'Voice chat could not sign in. Please try again.'), 10000);
+  authTimer.unref?.();
+
+  const startUpstream = (context, voiceName, language) => {
+    const history = chatHistoryRows(user.id, 12, conversation.id)
+      .map(row => `${row.role === 'user' ? 'User' : 'Coach'}: ${cleanVoiceText(row.content, 700)}`)
+      .join('\n');
+    const languageRule = language === 'hindi'
+      ? 'Reply in simple Hindi mixed with English food words.'
+      : language === 'english'
+        ? 'Reply in simple English.'
+        : 'Reply in the same language mix as the user. Hindi English mix is welcome.';
+    const systemInstruction = `${CHAT_SYSTEM_PROMPT}\n${languageRule}\nThis is a live voice call. Keep each spoken reply short and natural. Usually use one to three sentences. Ask one question at a time. Never read markdown, links, tables or long lists aloud. If the user interrupts, stop and listen.\n\nUser context summary:\n${context || 'Not provided.'}\n\nRecent conversation:\n${history || 'No recent conversation.'}`;
+    const connectModel = model => {
+      modelUsed = model;
+      upstream = new GeminiLiveSocket({
+        apiKey: GEMINI_API_KEY,
+        model,
+        onEvent: event => {
+          if (finished) return;
+          if (event.type === 'socket_open') {
+            upstream.sendJson(buildGeminiLiveSetup({ model, systemInstruction, voiceName, language }));
+            return;
+          }
+          if (event.type === 'setup_complete') {
+            upstreamReady = true;
+            startedAt = now();
+            send({
+              type: 'ready', conversationId: conversation.id, model: modelUsed,
+              maxSeconds: COACH_VOICE_MAX_SECONDS,
+              conversation: chatConversationSummary(user.id, conversation.id),
+            });
+            send({ type: 'state', state: 'listening' });
+            armIdle();
+            warningTimer = setTimeout(() => send({ type: 'ending_soon', secondsLeft: 30 }), Math.max(1000, (COACH_VOICE_MAX_SECONDS - 30) * 1000));
+            warningTimer.unref?.();
+            maxTimer = setTimeout(() => finish('time_limit', 'Voice chat reached the session limit. Tap Voice to talk again.'), COACH_VOICE_MAX_SECONDS * 1000);
+            maxTimer.unref?.();
+            return;
+          }
+          if (event.type === 'audio') {
+            armIdle();
+            const pcm24 = Buffer.from(event.data, 'base64');
+            if (pcm24.length >= 2 && pcm24.length <= 1024 * 1024) {
+              send({ type: 'audio', data: resamplePcm16(pcm24, 24000, 16000).toString('base64') });
+              send({ type: 'state', state: 'speaking' });
+            }
+            return;
+          }
+          if (event.type === 'caption') {
+            armIdle();
+            if (event.role === 'user') {
+              if (assistantCaption) { flushAssistant(); turnNumber += 1; }
+              userCaption += event.text;
+              if (event.final) send({ type: 'state', state: 'thinking' });
+            } else {
+              flushUser();
+              assistantCaption += event.text;
+            }
+            send({ type: 'caption', role: event.role, text: event.text, final: event.final === true });
+            return;
+          }
+          if (event.type === 'interrupted') {
+            flushAssistant();
+            turnNumber += 1;
+            send({ type: 'interrupted' });
+            send({ type: 'state', state: 'listening' });
+            return;
+          }
+          if (event.type === 'turn_complete') {
+            flushUser();
+            flushAssistant();
+            turnNumber += 1;
+            send({ type: 'turn_complete' });
+            send({ type: 'state', state: 'listening' });
+            return;
+          }
+          if (event.type === 'go_away') {
+            finish('reconnect', 'Voice chat is reconnecting.');
+          }
+        },
+        onError: () => {
+          if (finished) return;
+          if (!upstreamReady && !triedFallback && GEMINI_LIVE_FALLBACK_MODEL && GEMINI_LIVE_FALLBACK_MODEL !== model) {
+            triedFallback = true;
+            try { upstream?.close(); } catch { /* already gone */ }
+            connectModel(GEMINI_LIVE_FALLBACK_MODEL);
+            return;
+          }
+          finish('error', upstreamReady
+            ? 'Voice chat lost connection. Tap Voice to try again.'
+            : 'Voice chat could not connect. Please try again shortly.');
+        },
+        onClose: () => {
+          if (!finished && upstreamReady) finish('reconnect', 'Voice chat is reconnecting.');
+        },
+      });
+      upstream.connect();
+    };
+    connectModel(GEMINI_LIVE_MODEL);
+  };
+
+  const handleEvent = event => {
+    if (!user) {
+      if (event?.type !== 'auth' || typeof event.token !== 'string') { finish('auth_error', 'Sign in again to use voice chat.'); return; }
+      const row = db.prepare('SELECT users.id, users.email, sessions.expires_at FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.token_hash = ?').get(sha(event.token));
+      if (!row || row.expires_at < now()) { finish('auth_error', 'Sign in again to use voice chat.'); return; }
+      if (!GEMINI_API_KEY) { finish('not_configured', 'Voice chat is not switched on on the server yet.'); return; }
+      user = { id: row.id, email: row.email };
+      if (coachVoiceSockets.has(user.id)) { finish('already_active', 'Voice chat is already open on another screen.'); return; }
+      if (coachVoiceSockets.size >= COACH_VOICE_MAX_CONCURRENT) { finish('busy', 'Voice chat is busy right now. Please try again shortly.'); return; }
+      if (!rateLimit(`coach-voice-user-hour:${user.id}`, 12, 3600000) || !rateLimit(`coach-voice-ip-hour:${ip}`, 30, 3600000)) {
+        finish('rate_limited', 'Too many voice chats too quickly. Wait a while and try again.');
+        return;
+      }
+      const day = chatDay();
+      const usage = coachVoiceUsage(day, user.id);
+      if (usage.sessions >= COACH_VOICE_DAILY_SESSIONS || usage.seconds >= COACH_VOICE_DAILY_SECONDS) {
+        finish('daily_limit', 'Today voice chat limit is complete. Please try again tomorrow.');
+        return;
+      }
+      const requestedConversationId = typeof event.conversationId === 'string' ? event.conversationId : '';
+      conversation = getChatConversation(user.id, requestedConversationId) || createChatConversation(user.id);
+      reservedDay = day;
+      reserveCoachVoiceSession(day, user.id);
+      coachVoiceSockets.set(user.id, socket);
+      clearTimeout(authTimer);
+      send({ type: 'connecting', conversationId: conversation.id });
+      startUpstream(
+        cleanVoiceText(event.context, 3500),
+        cleanVoiceText(event.voiceName, 30) || 'Aoede',
+        ['auto', 'hindi', 'english'].includes(event.language) ? event.language : 'auto',
+      );
+      return;
+    }
+    armIdle();
+    if (event?.type === 'end') { finish('ended'); return; }
+    if (!upstreamReady || !upstream) return;
+    if (event?.type === 'audio' && typeof event.data === 'string' && event.data.length <= 180000) {
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(event.data)) return;
+      const pcm = Buffer.from(event.data, 'base64');
+      if (pcm.length < 2 || pcm.length > 65536 || pcm.length % 2 !== 0) return;
+      upstream.sendJson({ realtimeInput: { audio: { data: event.data, mimeType: 'audio/pcm;rate=16000' } } });
+      return;
+    }
+    if (event?.type === 'audio_end') {
+      upstream.sendJson({ realtimeInput: { audioStreamEnd: true } });
+      return;
+    }
+    if (event?.type === 'text') {
+      const text = cleanVoiceText(event.text, 1000);
+      if (!text) return;
+      flushAssistant();
+      pendingTyped = text;
+      const row = saveVoiceTranscript(user.id, conversation.id, 'user', text, `voice-${sessionId}-${turnNumber}-user`);
+      if (row) savedMessages.push(row);
+      send({ type: 'caption', role: 'user', text, final: true, typed: true });
+      send({ type: 'state', state: 'thinking' });
+      upstream.sendJson({ realtimeInput: { text } });
+      return;
+    }
+    if (event?.type === 'image' && typeof event.data === 'string' && event.data.length <= 5600000) {
+      const mimeType = String(event.mimeType || '').split(';')[0].trim().toLowerCase();
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) return;
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(event.data)) return;
+      const image = Buffer.from(event.data, 'base64');
+      if (image.length < 100 || image.length > 4 * 1024 * 1024) return;
+      flushAssistant();
+      const row = saveVoiceTranscript(user.id, conversation.id, 'user', '[Photo sent]', `voice-${sessionId}-${turnNumber}-user`);
+      if (row) savedMessages.push(row);
+      send({ type: 'caption', role: 'user', text: 'Photo sent', final: true, typed: true });
+      send({ type: 'state', state: 'thinking' });
+      upstream.sendJson({ realtimeInput: { video: { data: event.data, mimeType } } });
+      upstream.sendJson({ realtimeInput: { text: 'Please look at this food photo and tell me what you see. Give only an approximate nutrition range and say the label or weighing is needed for exact numbers.' } });
+    }
+  };
+
+  socket.on('close', () => finish('ended'));
+  socket.on('error', () => finish('ended'));
+  socket.on('data', chunk => {
+    buffer = Buffer.concat([buffer, chunk]);
+    if (buffer.length > 6 * 1024 * 1024) { finish('too_large', 'That photo is too large for voice chat.'); socket.destroy(); return; }
+    for (;;) {
+      if (buffer.length < 2) return;
+      const fin = (buffer[0] & 0x80) !== 0;
+      const opcode = buffer[0] & 0x0f;
+      const masked = (buffer[1] & 0x80) !== 0;
+      let length = buffer[1] & 0x7f;
+      let offset = 2;
+      if (length === 126) {
+        if (buffer.length < 4) return;
+        length = buffer.readUInt16BE(2);
+        offset = 4;
+      } else if (length === 127) {
+        if (buffer.length < 10) return;
+        const bigLength = buffer.readBigUInt64BE(2);
+        if (bigLength > BigInt(6 * 1024 * 1024)) { socket.destroy(); return; }
+        length = Number(bigLength);
+        offset = 10;
+      }
+      if (length > 6 * 1024 * 1024) { socket.destroy(); return; }
+      const maskLength = masked ? 4 : 0;
+      if (buffer.length < offset + maskLength + length) return;
+      const mask = masked ? buffer.subarray(offset, offset + 4) : null;
+      const payload = Buffer.from(buffer.subarray(offset + maskLength, offset + maskLength + length));
+      buffer = buffer.subarray(offset + maskLength + length);
+      if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
+      if (opcode === 0x8) { finish('ended'); return; }
+      if (opcode === 0x9) { try { socket.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); } catch { /* gone */ } continue; }
+      if (opcode === 0x0a) continue;
+      if (opcode !== 0x0) { fragmentOpcode = opcode; fragments = [payload]; }
+      else fragments.push(payload);
+      if (!fin) continue;
+      const full = Buffer.concat(fragments);
+      const fullOpcode = fragmentOpcode;
+      fragments = [];
+      fragmentOpcode = 0;
+      if (fullOpcode !== 0x1) continue;
+      let event;
+      try { event = JSON.parse(full.toString('utf8')); } catch { continue; }
+      handleEvent(event);
+      if (finished) return;
+    }
+  });
+}
+
 function handleRoomSocket(req, socket) {
   const key = req.headers['sec-websocket-key'];
   if (!key) { socket.destroy(); return; }
@@ -2608,7 +2960,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/secure/cohere-key') return handleCohereInstall(req, res, url);
     if (url.pathname === '/secure/fcm-key') return handleFcmInstall(req, res, url);
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: SCANNER_CLOUDFLARE_MODEL, scannerVisionFallbackConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), roomsConfigured: true, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR) });
+      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: SCANNER_CLOUDFLARE_MODEL, scannerVisionFallbackConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(GEMINI_API_KEY), foodSpriteModel: GEMINI_IMAGE_MODEL, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), roomsConfigured: true, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR) });
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/updates/assets/')) return serveUpdateAsset(req, res, url);
@@ -4214,6 +4566,7 @@ const server = http.createServer(async (req, res) => {
         db.prepare('DELETE FROM chat_conversations WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM chat_usage WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM chat_provider_usage WHERE user_id = ?').run(user.id);
+        db.prepare('DELETE FROM coach_voice_usage WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM room_reactions WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM room_pins WHERE pinned_by = ? OR message_id IN (SELECT id FROM room_messages WHERE user_id = ?)').run(user.id, user.id);
         db.prepare('DELETE FROM room_messages WHERE user_id = ?').run(user.id);
@@ -4258,6 +4611,7 @@ const server = http.createServer(async (req, res) => {
 server.on('upgrade', (req, socket) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/rooms/socket') return handleRoomSocket(req, socket);
+  if (url.pathname === '/chat/voice/socket') return handleCoachVoiceSocket(req, socket);
   socket.destroy();
 });
 try { db.prepare("UPDATE room_messages SET media_status = 'failed' WHERE media_status = 'processing'").run(); } catch {}

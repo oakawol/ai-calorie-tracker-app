@@ -1,0 +1,216 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+import { buildGeminiLiveSetup, normalizeGeminiLiveEvent, resamplePcm16 } from './coach-voice.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const TOKEN = 'voice-test-token';
+
+function encodeFrame(payload, mask = false) {
+  const data = Buffer.from(JSON.stringify(payload));
+  const maskBytes = mask ? crypto.randomBytes(4) : null;
+  let header;
+  if (data.length < 126) {
+    header = Buffer.alloc(2);
+    header[1] = (mask ? 0x80 : 0) | data.length;
+  } else if (data.length < 65536) {
+    header = Buffer.alloc(4);
+    header[1] = (mask ? 0x80 : 0) | 126;
+    header.writeUInt16BE(data.length, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[1] = (mask ? 0x80 : 0) | 127;
+    header.writeBigUInt64BE(BigInt(data.length), 2);
+  }
+  header[0] = 0x81;
+  if (!mask) return Buffer.concat([header, data]);
+  const masked = Buffer.alloc(data.length);
+  for (let i = 0; i < data.length; i += 1) masked[i] = data[i] ^ maskBytes[i % 4];
+  return Buffer.concat([header, maskBytes, masked]);
+}
+
+function frameReader(onMessage) {
+  let buffer = Buffer.alloc(0);
+  return chunk => {
+    buffer = Buffer.concat([buffer, chunk]);
+    for (;;) {
+      if (buffer.length < 2) return;
+      const opcode = buffer[0] & 0x0f;
+      const masked = (buffer[1] & 0x80) !== 0;
+      let length = buffer[1] & 0x7f;
+      let offset = 2;
+      if (length === 126) {
+        if (buffer.length < 4) return;
+        length = buffer.readUInt16BE(2);
+        offset = 4;
+      } else if (length === 127) {
+        if (buffer.length < 10) return;
+        length = Number(buffer.readBigUInt64BE(2));
+        offset = 10;
+      }
+      const maskLength = masked ? 4 : 0;
+      if (buffer.length < offset + maskLength + length) return;
+      const mask = masked ? buffer.subarray(offset, offset + 4) : null;
+      const payload = Buffer.from(buffer.subarray(offset + maskLength, offset + maskLength + length));
+      buffer = buffer.subarray(offset + maskLength + length);
+      if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
+      if (opcode === 0x1) onMessage(JSON.parse(payload.toString()));
+    }
+  };
+}
+
+function upgrade(socket, key) {
+  const accept = crypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+  socket.write(['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n'));
+}
+
+test('voice helpers build setup normalize events and resample audio', () => {
+  const setup = buildGeminiLiveSetup({ systemInstruction: 'Real context', voiceName: 'Kore', language: 'hindi' });
+  assert.equal(setup.setup.model, 'models/gemini-4-live');
+  assert.deepEqual(setup.setup.generationConfig.responseModalities, ['AUDIO']);
+  assert.equal(setup.setup.generationConfig.speechConfig.languageCode, 'hi-IN');
+  assert.deepEqual(setup.setup.inputAudioTranscription, {});
+  const events = normalizeGeminiLiveEvent({
+    serverContent: {
+      inputTranscription: { text: 'protein kitna bacha', finished: true },
+      outputTranscription: { text: '28 g protein bacha hai.' },
+      modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm', data: 'AAAA' } }] },
+      turnComplete: true,
+    },
+  });
+  assert.deepEqual(events.map(event => event.type), ['caption', 'caption', 'audio', 'turn_complete']);
+  const pcm24 = Buffer.alloc(4800);
+  for (let i = 0; i < 2400; i += 1) pcm24.writeInt16LE(i % 1000, i * 2);
+  assert.equal(resamplePcm16(pcm24, 24000, 16000).length, 3200);
+});
+
+test('voice socket proxies synthetic audio and saves transcript history', async t => {
+  const upstreamMessages = [];
+  const upstream = http.createServer();
+  upstream.on('upgrade', (req, socket) => {
+    upgrade(socket, req.headers['sec-websocket-key']);
+    socket.on('data', frameReader(message => {
+      upstreamMessages.push(message);
+      if (message.setup) {
+        socket.write(encodeFrame({ setupComplete: {} }));
+      }
+      if (message.realtimeInput?.audio) {
+        const pcm24 = Buffer.alloc(4800);
+        for (let i = 0; i < 2400; i += 1) pcm24.writeInt16LE(1200, i * 2);
+        socket.write(encodeFrame({
+          serverContent: {
+            inputTranscription: { text: 'protein kitna bacha hai', finished: true },
+            outputTranscription: { text: '28 g protein bacha hai.' },
+            modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm', data: pcm24.toString('base64') } }] },
+            turnComplete: true,
+          },
+        }));
+      }
+    }));
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamPort = upstream.address().port;
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coach-voice-test-'));
+  const dbPath = path.join(dir, 'calorie.db');
+  const db = new DatabaseSync(dbPath);
+  db.exec('CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL); CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL);');
+  db.prepare('INSERT INTO users VALUES (?, ?, ?)').run('voice-user', 'voice@example.com', Date.now());
+  db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)').run(
+    crypto.createHash('sha256').update(TOKEN).digest('hex'), 'voice-user', Date.now() + 86400000, Date.now(),
+  );
+  db.close();
+  const port = 24000 + Math.floor(Math.random() * 10000);
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    cwd: dir,
+    env: {
+      ...process.env,
+      PORT: String(port),
+      DB_PATH: dbPath,
+      PHOTO_DIR: path.join(dir, 'photos'),
+      CHAT_MEDIA_DIR: path.join(dir, 'chat-media'),
+      FOOD_SPRITE_DIR: path.join(dir, 'sprites'),
+      UPDATES_DIR: path.join(dir, 'updates'),
+      AUTH_SECRET: 'test-secret-that-is-long-enough-for-voice',
+      GEMINI_API_KEY: 'synthetic-test-key',
+      GEMINI_LIVE_WS_URL: `ws://127.0.0.1:${upstreamPort}/live`,
+      COHERE_API_KEY: '',
+      CLOUDFLARE_API_TOKEN: '',
+      CLOUDFLARE_ACCOUNT_ID: '',
+      RESEND_API_KEY: '',
+      SMTP_HOST: '',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  t.after(() => { child.kill('SIGKILL'); fs.rmSync(dir, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 50; i += 1) {
+    try {
+      const health = await (await fetch(`${base}/health`)).json();
+      if (health.ok) {
+        assert.equal(health.coachVoiceConfigured, true);
+        assert.equal(health.coachVoiceModel, 'gemini-4-live');
+        break;
+      }
+    } catch { /* starting */ }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+
+  const events = [];
+  let resolveEnded;
+  const ended = new Promise(resolve => { resolveEnded = resolve; });
+  const client = http.request({
+    host: '127.0.0.1', port, path: '/chat/voice/socket',
+    headers: {
+      Connection: 'Upgrade', Upgrade: 'websocket',
+      'Sec-WebSocket-Key': crypto.randomBytes(16).toString('base64'),
+      'Sec-WebSocket-Version': '13',
+    },
+  });
+  client.on('upgrade', (res, socket) => {
+    socket.on('data', frameReader(message => {
+      events.push(message);
+      if (message.type === 'ready') {
+        const pcm16 = Buffer.alloc(3200, 3);
+        socket.write(encodeFrame({ type: 'audio', data: pcm16.toString('base64') }, true));
+      }
+      if (message.type === 'turn_complete') {
+        socket.write(encodeFrame({ type: 'end' }, true));
+      }
+      if (message.type === 'ended') resolveEnded(message);
+    }));
+    socket.write(encodeFrame({
+      type: 'auth', token: TOKEN,
+      context: 'Today calories 1200 of 1800. Protein 82 of 110 g.',
+      voiceName: 'Aoede', language: 'auto',
+    }, true));
+  });
+  client.end();
+  const endEvent = await Promise.race([
+    ended,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('voice test timed out')), 8000)),
+  ]);
+  assert.equal(endEvent.conversationId.length > 10, true);
+  assert.equal(events.some(event => event.type === 'ready'), true);
+  assert.equal(events.some(event => event.type === 'caption' && event.role === 'assistant'), true);
+  const audio = events.find(event => event.type === 'audio');
+  assert.equal(Buffer.from(audio.data, 'base64').length, 3200);
+  assert.equal(upstreamMessages[0].setup.model, 'models/gemini-4-live');
+  assert.match(upstreamMessages[0].setup.systemInstruction.parts[0].text, /Protein 82 of 110/);
+  assert.equal(JSON.stringify(events).includes('synthetic-test-key'), false);
+  const history = await (await fetch(`${base}/chat/conversations/${endEvent.conversationId}`, {
+    headers: { Authorization: `Bearer ${TOKEN}` },
+  })).json();
+  assert.deepEqual(history.messages.map(message => message.content), [
+    'protein kitna bacha hai',
+    '28 g protein bacha hai.',
+  ]);
+});

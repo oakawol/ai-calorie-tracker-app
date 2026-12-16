@@ -2,7 +2,10 @@
   "expo": {
     "name": "Oakawol Calorie Tracker",
     "slug": "reshape-nutrition",
-    "scheme": ["oakawol", "reshape"],
+    "scheme": [
+      "oakawol",
+      "reshape"
+    ],
     "version": "1.0.0",
     "runtimeVersion": "1.0.0",
     "updates": {
@@ -33,7 +36,8 @@
         }
       },
       "infoPlist": {
-        "CFBundleDisplayName": "Oakawol Tracker"
+        "CFBundleDisplayName": "Oakawol Tracker",
+        "NSMicrophoneUsageDescription": "Allow Oakawol Calorie Tracker to hear you during AI Coach voice conversation and spoken meal descriptions."
       },
       "entitlements": {
         "com.apple.security.application-groups": [
@@ -68,7 +72,9 @@
         "android.permission.health.WRITE_NUTRITION",
         "android.permission.health.WRITE_WEIGHT",
         "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND",
-        "android.permission.POST_NOTIFICATIONS"
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS"
       ],
       "buildArchs": [
         "arm64-v8a"
@@ -101,7 +107,7 @@
         "expo-camera",
         {
           "cameraPermission": "Allow Oakawol Calorie Tracker to scan food barcodes and meal photos.",
-          "microphonePermission": "Allow Oakawol Calorie Tracker to record spoken meal descriptions when you tap Record.",
+          "microphonePermission": "Allow Oakawol Calorie Tracker to hear you during AI Coach voice conversation and spoken meal descriptions.",
           "recordAudioAndroid": true
         }
       ],
@@ -109,7 +115,7 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow Oakawol Calorie Tracker to record spoken meal descriptions when you tap Record.",
+          "microphonePermission": "Allow Oakawol Calorie Tracker to hear you during AI Coach voice conversation and spoken meal descriptions.",
           "enableBackgroundPlayback": false,
           "enableBackgroundRecording": false
         }

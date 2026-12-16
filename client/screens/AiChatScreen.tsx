@@ -4,7 +4,7 @@ import { ActivityIndicator, Alert, Animated, Image, Keyboard, KeyboardAvoidingVi
 import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
-import { ArrowLeft, ArrowUp, CalendarDays, Check, ClipboardList, Egg, Image as ImageIcon, Menu, Mic, MoreVertical, Copy, Plus, Search, Sparkles, Square, TrendingUp, Undo2, Volume2, X, Zap } from 'lucide-react-native';
+import { ArrowLeft, ArrowUp, CalendarDays, Check, ClipboardList, Egg, Image as ImageIcon, AudioLines, Menu, Mic, MoreVertical, Copy, Plus, Search, Sparkles, Square, TrendingUp, Undo2, X, Zap } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle } from 'react-native-svg';
 import { parseChatAction, scaleChatFood, waterTotalMlForDay, type ChatAction } from '../../shared/chatActions';
@@ -29,7 +29,7 @@ import { getBundledIndianFoods, searchIndianFoods } from '../../src/services/ind
 import { audioUriToPayload } from '../../src/services/voiceMealLogger';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNutrition } from '../../src/store';
-import { hapticButtonPress, hapticDelete, hapticTabSelect } from '../../src/utils/haptics';
+import { hapticButtonPress, hapticDelete, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
 import { microSummary } from '../MicronutrientsCard';
 import PixelAvatar from '../PixelAvatar';
@@ -38,6 +38,7 @@ import ProfileAvatar from '../ProfileAvatar';
 import { useAiProcessing } from '../AiProcessing';
 import { aiJobKey } from '../../shared/aiProcessing';
 import { Button, C, Card, s } from '../ui';
+import AiCoachVoiceModal, { type CoachVoiceResult } from '../AiCoachVoiceModal';
 
 const QUICK_ACTION_ICONS = { plan: CalendarDays, protein: Egg, weight: TrendingUp, review: ClipboardList } as const;
 
@@ -108,6 +109,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   const [recording, setRecording] = useState(false);
   const [voiceNote, setVoiceNote] = useState('');
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const [actionCards, setActionCards] = useState<Record<string, ActionCardState>>({});
   const scrollRef = useRef<ScrollView | null>(null);
   const edgeScroll = useScrollEdgeHaptics();
@@ -590,21 +592,21 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
     }
   }
 
-  async function speakLastReply() {
-    try {
-      // Optional native module. Present only in a future build.
-      // @ts-expect-error expo-speech is not installed in this build
-      const speech = await import('expo-speech').catch(() => null);
-      const last = [...messages].reverse().find(item => item.role === 'assistant');
-      if (!speech || typeof speech.speak !== 'function') {
-        setVoiceNote('Voice conversation needs a new app build 🐣 For now, you can speak with the mic to type.');
-        return;
-      }
-      if (!last) { setVoiceNote('Ask something first, then I will read the reply aloud 🐣'); return; }
-      speech.speak(last.content.replace(/\*\*/g, ''), { language: 'en-IN', rate: 0.98 });
-    } catch {
-      setVoiceNote('Voice playback did not work 🐣');
+  function applyVoiceResult(result: CoachVoiceResult) {
+    if (result.conversationId) setActiveId(result.conversationId);
+    if (result.messages.length) {
+      const key = result.conversationId ?? activeId ?? 'local-new';
+      localMessagesRef.current.set(key, mergeChatMessages(localMessagesRef.current.get(key) ?? [], result.messages));
+      setMessages(current => mergeChatMessages(current, result.messages));
     }
+    if (result.conversation) {
+      setConversations(current => [
+        result.conversation!,
+        ...current.filter(item => item.id !== result.conversation!.id),
+      ]);
+    }
+    void refreshConversations().catch(() => undefined);
+    scrollToEnd();
   }
 
   const firstName = firstNameFrom(n.profile.displayName);
@@ -699,6 +701,11 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
             <Text style={{ color: '#22C55E', fontWeight: '900' }}>● Active now</Text> · Your personal coach
           </Text>
         </View>
+        <Pressable accessibilityLabel="Start voice conversation" onPress={() => { setVoiceOpen(true); void hapticStrongSelection(); }} style={{ width: 40, height: 40, flexShrink: 0, borderRadius: 20, overflow: 'hidden' }}>
+          <LinearGradient colors={['#1D4ED8', '#38BDF8']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+            <AudioLines size={21} color="#FFFFFF" />
+          </LinearGradient>
+        </Pressable>
         <Pressable accessibilityLabel="Open coach history" onPress={() => setDrawer(true)} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}>
           <Menu size={20} color={C.text} />
         </Pressable>
@@ -945,9 +952,9 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
               style={{ width: 42, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: recording ? C.danger : 'transparent' }}>
               {recording ? <Square size={17} color="#fff" /> : <Mic size={22} color={C.text} />}
             </Pressable>
-            {!tinyChat && <Pressable accessibilityLabel="Read coach reply aloud" onPress={() => void speakLastReply()}
+            {!tinyChat && <Pressable accessibilityLabel="Start voice conversation" onPress={() => { setVoiceOpen(true); void hapticStrongSelection(); }}
               style={{ width: 34, height: 46, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
-              <Volume2 size={19} color={C.muted} />
+              <AudioLines size={20} color="#2563EB" />
             </Pressable>}
             <Pressable accessibilityLabel="Send message" disabled={busy || (!draft.trim() && !photo)} onPress={() => void send(draft)}
               style={{ borderRadius: 23, width: 46, height: 46, overflow: 'hidden', opacity: busy || (!draft.trim() && !photo) ? 0.45 : 1 }}>
@@ -963,6 +970,14 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
           )}
         </View>
       )}
+
+      <AiCoachVoiceModal
+        visible={voiceOpen}
+        context={context}
+        conversationId={activeId}
+        onConversation={applyVoiceResult}
+        onClose={result => { applyVoiceResult(result); setVoiceOpen(false); }}
+      />
 
       <Modal visible={drawer} transparent animationType="none" onRequestClose={() => setDrawer(false)}>
         <View style={{ flex: 1, flexDirection: 'row' }}>

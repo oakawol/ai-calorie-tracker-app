@@ -16,9 +16,10 @@
     "build:ios": "expo export --platform ios --output-dir dist-ios",
     "data:build": "node scripts/build-indian-foods.mjs",
     "ota:publish": "node scripts/publish-ota.mjs",
-    "test:server": "node --test server/calorie-api/server.test.mjs server/calorie-api/room-music.test.mjs server/calorie-api/push.test.mjs server/calorie-api/ntfy.test.mjs server/calorie-api/fcm-upload.test.mjs"
+    "test:server": "node --test server/calorie-api/server.test.mjs server/calorie-api/coach-voice.test.mjs server/calorie-api/room-music.test.mjs server/calorie-api/push.test.mjs server/calorie-api/ntfy.test.mjs server/calorie-api/fcm-upload.test.mjs"
   },
   "dependencies": {
+    "@equationalapplications/expo-two-way-audio": "^0.2.1",
     "@expo/config-plugins": "~55.0.5",
     "@expo/metro-runtime": "~55.0.12",
     "@kingstinct/react-native-healthkit": "^16.2.0",
