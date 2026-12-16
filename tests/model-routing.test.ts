@@ -1,0 +1,33 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+
+describe('approved model routing', () => {
+  it('keeps every model chain in the approved order', () => {
+    const server = readFileSync('server/calorie-api/server.mjs', 'utf8');
+    const voice = readFileSync('server/calorie-api/coach-voice.mjs', 'utf8');
+    const settings = readFileSync('client/screens/SettingsScreen.tsx', 'utf8');
+
+    expect(server).toContain("const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite'");
+    expect(server).toContain("const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.1-flash-lite'");
+    expect(server).toContain("const SCANNER_CLOUDFLARE_MODEL = process.env.SCANNER_CLOUDFLARE_MODEL || '@cf/google/gemma-4-26b-a4b-it'");
+    expect(server).toContain('() => cloudflareVisionEstimate(prompt, images, options),\n    () => geminiEstimate(parts, false, null, options),');
+    expect(server).not.toContain('() => geminiEstimate(parts, false, null, options),\n    () => cloudflareVisionEstimate');
+    expect(server).toContain('() => cloudflareTextEstimate(voiceParsePrompt(transcript, false)),\n    () => geminiEstimate');
+    expect(voice).toContain("process.env.GEMINI_LIVE_MODEL || 'gemini-4-live'");
+    expect(voice).toContain("process.env.GEMINI_LIVE_FALLBACK_MODEL || 'gemini-3.8-live'");
+    expect(voice).toContain("process.env.GEMINI_TRANSCRIBE_LIVE_MODEL || 'gemini-transcribe-live-1'");
+
+    const chatStart = server.indexOf('async function chatWithFallback');
+    const chatEnd = server.indexOf('function cleanChatTitle', chatStart);
+    const chat = server.slice(chatStart, chatEnd);
+    expect(chat.indexOf('geminiChatText')).toBeLessThan(chat.indexOf('cloudflareChat'));
+    expect(server).not.toContain('cohereChat');
+    expect(server).not.toContain('COHERE_API_KEY');
+    expect(settings).toContain('AI Coach text tries Gemini 3.5 Flash Lite first');
+    expect(settings).toContain('Cloudflare Workers AI Gemma 4 26B is the fallback');
+    expect(settings).toContain('Voice conversation uses Gemini 4 Live first with Gemini 3.8 Live as backup');
+    expect(settings).toContain('Typed food logging uses Gemma 4 first with Gemini as fallback');
+    expect(settings).toContain('Generated food images use FLUX.2 klein 4B');
+    expect(settings).not.toContain('Cohere');
+  });
+});

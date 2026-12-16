@@ -72,8 +72,8 @@ const SCANNER_CLOUDFLARE_MODEL = process.env.SCANNER_CLOUDFLARE_MODEL || '@cf/go
 const SCANNER_ATTEMPT_TIMEOUT_MS = Number(process.env.SCANNER_ATTEMPT_TIMEOUT_MS || 20000);
 const SCANNER_CLOUDFLARE_TIMEOUT_MS = Number(process.env.SCANNER_CLOUDFLARE_TIMEOUT_MS || 25000);
 const GEMINI_API_BASE = (process.env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
-// Food photo and label photo try Cloudflare Gemma vision first, then Gemini
-// 3.5 Flash Lite, Gemini 3.1 Flash Lite, then Gemma again. The user never chooses.
+// Food photo and label photo try Cloudflare Gemma vision first. Gemini
+// 3.5 Flash Lite is next. Gemini 3.1 Flash Lite is last. The user never chooses.
 const SCANNER_BODY_MAX_BYTES = 8 * 1024 * 1024;
 const SCANNER_MEDIA_MAX_BYTES = 6 * 1024 * 1024;
 const SCANNER_USER_HOURLY_LIMIT = Number(process.env.SCANNER_USER_HOURLY_LIMIT || 40);
@@ -102,12 +102,6 @@ const CHAT_DEFAULT_TITLE = 'New chat';
 const CHAT_LEGACY_TITLE = 'Earlier chat';
 const CHAT_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
 const CHAT_AUDIO_MAX_BYTES = 2 * 1024 * 1024;
-const COHERE_API_KEY = process.env.COHERE_API_KEY || '';
-const COHERE_MODEL = 'command-a-plus-05-2026';
-const COHERE_API_BASE = (process.env.COHERE_API_BASE || 'https://api.cohere.com/v2').replace(/\/+$/, '');
-const COHERE_MONTHLY_CALL_LIMIT = Number(process.env.COHERE_MONTHLY_CALL_LIMIT || 950);
-const COHERE_USER_MONTHLY_CALL_LIMIT = Number(process.env.COHERE_USER_MONTHLY_CALL_LIMIT || 200);
-const COHERE_INSTALL_TOKEN_FILE = process.env.COHERE_INSTALL_TOKEN_FILE || './data/.cohere-install-token.json';
 const GEMINI_INSTALL_TOKEN_FILE = process.env.GEMINI_INSTALL_TOKEN_FILE || './data/.gemini-install-token.json';
 const FCM_INSTALL_TOKEN_FILE = process.env.FCM_INSTALL_TOKEN_FILE || './data/.fcm-install-token.json';
 const R2_INSTALL_TOKEN_FILE = process.env.R2_INSTALL_TOKEN_FILE || './data/.r2-install-token.json';
@@ -1081,7 +1075,6 @@ async function photoEstimate(prompt, images, kind = 'photo') {
   const attempts = [
     () => cloudflareVisionEstimate(prompt, images, options),
     () => geminiEstimate(parts, false, null, options),
-    () => cloudflareVisionEstimate(prompt, images, options),
   ];
   for (const attempt of attempts) {
     try { return cleanPhotoEstimate(await attempt(), kind); }
@@ -1343,67 +1336,25 @@ async function cloudflareChat(user, sessionId, context, history, message) {
   error.attempts = 2;
   throw error;
 }
-function cohereMonth() { return new Date().toISOString().slice(0, 7); }
-function cohereCalls(month, userId) {
-  const row = db.prepare('SELECT calls FROM chat_provider_usage WHERE month = ? AND provider = ? AND user_id = ?').get(month, 'cohere', userId);
-  return row?.calls ?? 0;
-}
-function recordCohereCall(month, userId) {
-  db.prepare('INSERT INTO chat_provider_usage (month, provider, user_id, calls) VALUES (?, ?, ?, 1) ON CONFLICT(month, provider, user_id) DO UPDATE SET calls = calls + 1')
-    .run(month, 'cohere', userId);
-}
-async function cohereChat(user, context, history, message) {
-  const month = cohereMonth();
-  if (cohereCalls(month, '') >= COHERE_MONTHLY_CALL_LIMIT || cohereCalls(month, user.id) >= COHERE_USER_MONTHLY_CALL_LIMIT) return null;
-  if (!rateLimit('cohere-shared-minute', 18, 60000)) return null;
-  recordCohereCall(month, '');
-  recordCohereCall(month, user.id);
-  const response = await fetch(`${COHERE_API_BASE}/chat`, {
-    method: 'POST',
-    signal: AbortSignal.timeout(35000),
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${COHERE_API_KEY}` },
-    body: JSON.stringify({
-      model: COHERE_MODEL,
-      messages: [
-        { role: 'system', content: `${CHAT_SYSTEM_PROMPT}\n\nUser context summary:\n${context}` },
-        ...history,
-        { role: 'user', content: message },
-      ],
-      max_tokens: CHAT_MAX_OUTPUT_TOKENS,
-      temperature: 0.5,
-    }),
-  });
-  if (!response.ok) throw new Error('cohere upstream');
-  const text = await response.text();
-  if (text.length > 262144) throw new Error('cohere too large');
-  const reply = extractChatReply(JSON.parse(text));
-  if (!reply) throw new Error('cohere empty');
-  return reply;
-}
 async function chatWithFallback(user, sessionId, context, history, message, cloudflareAllowed, mode = 'smart') {
-  const smartAvailable = Boolean(COHERE_API_KEY);
-  // Fast mode is Cloudflare Gemma only, even when a Cohere key is installed.
-  // Smart mode is Cohere Command A+ first with a Cloudflare fallback. When
-  // smart is asked for but no Cohere key is installed, the answer still
-  // comes from Cloudflare and modeUsed honestly says fast.
-  if (mode === 'smart' && COHERE_API_KEY) {
+  const smartAvailable = Boolean(GEMINI_API_KEY);
+  // AI Coach text always tries Gemini 3.5 Flash Lite first. Cloudflare
+  // Gemma 4 is the fallback. The Fast and Smart labels stay compatible
+  // with older app versions while both use this same model order.
+  let geminiError = null;
+  if (GEMINI_API_KEY) {
     try {
-      const reply = await cohereChat(user, context, history, message);
-      if (reply) return { reply, attempts: 0, provider: 'cohere', modeUsed: 'smart', smartAvailable };
-    } catch { /* fall through to Cloudflare */ }
-  }
-  if (cloudflareAllowed) {
-    try {
-      const result = await cloudflareChat(user, sessionId, context, history, message);
-      return { ...result, provider: 'cloudflare', modeUsed: 'fast', smartAvailable };
+      const reply = await geminiChatText(context, history, message);
+      return { reply, attempts: 0, provider: 'gemini', modeUsed: mode, smartAvailable };
     } catch (error) {
-      if (!GEMINI_API_KEY || !['chat_quota', 'chat_upstream', 'chat_unreachable', 'chat_timeout', 'chat_empty'].includes(error?.code)) throw error;
+      geminiError = error;
     }
   }
-  if (GEMINI_API_KEY) {
-    const reply = await geminiChatText(context, history, message);
-    return { reply, attempts: 0, provider: 'gemini', modeUsed: 'fast', smartAvailable };
+  if (cloudflareAllowed) {
+    const result = await cloudflareChat(user, sessionId, context, history, message);
+    return { ...result, provider: 'cloudflare', modeUsed: 'fast', smartAvailable };
   }
+  if (geminiError) throw geminiError;
   throw new ScannerError(429, 'The AI Chat budget for today is used up. Please try again tomorrow.', 'chat_budget');
 }
 function cleanChatTitle(value, max = 80) {
@@ -1792,27 +1743,6 @@ function secureInstallValid(token, tokenFile) {
     const expected = Buffer.from(String(saved.hash || ''));
     return given.length === expected.length && crypto.timingSafeEqual(given, expected);
   } catch { return false; }
-}
-async function handleCohereInstall(req, res, url) {
-  const token = url.searchParams.get('token') || '';
-  if (!secureInstallValid(token, COHERE_INSTALL_TOKEN_FILE)) return htmlPage(res, 410, 'Link expired', '<h1>Link expired</h1><p>This one time link is no longer valid. Ask for a fresh secure link.</p>');
-  if (req.method === 'GET') {
-    return htmlPage(res, 200, 'Install Cohere key', `<h1>Oakawol server key</h1><p>Paste your Cohere trial API key. It goes straight to the Oakawol server and is never shown in chat. Trial use is noncommercial only.</p><form method="post" action="/calorie-api/secure/cohere-key?token=${encodeURIComponent(token)}"><input type="password" name="key" autocomplete="off" required placeholder="Cohere API key"><button type="submit">Install on server</button></form>`);
-  }
-  if (req.method !== 'POST') return htmlPage(res, 405, 'Not allowed', '<h1>Not allowed</h1>');
-  const chunks = []; let size = 0;
-  for await (const chunk of req) { size += chunk.length; if (size > 8192) return htmlPage(res, 413, 'Too large', '<h1>Too large</h1>'); chunks.push(chunk); }
-  const key = String(new URLSearchParams(Buffer.concat(chunks).toString()).get('key') || '').trim();
-  if (!/^[A-Za-z0-9_-]{20,200}$/.test(key)) return htmlPage(res, 400, 'Key not accepted', '<h1>Key not accepted</h1><p>That does not look like a Cohere API key. Go back and try again.</p>');
-  let env = '';
-  try { env = fs.readFileSync(ENV_FILE, 'utf8'); } catch { env = ''; }
-  const line = `COHERE_API_KEY=${key}`;
-  env = /^COHERE_API_KEY=.*$/m.test(env) ? env.replace(/^COHERE_API_KEY=.*$/m, line) : `${env.replace(/\n?$/, '\n')}${line}\n`;
-  fs.writeFileSync(ENV_FILE, env, { mode: 0o600 });
-  fs.chmodSync(ENV_FILE, 0o600);
-  fs.rmSync(COHERE_INSTALL_TOKEN_FILE, { force: true });
-  htmlPage(res, 200, 'Key installed', '<h1>Done</h1><p>Cohere key installed on the Oakawol server. AI Chat is switching on now.</p>');
-  setTimeout(() => process.exit(0), 500);
 }
 async function handleFcmInstall(req, res, url) {
   const token = url.searchParams.get('token') || '';
@@ -4974,7 +4904,6 @@ const server = http.createServer(async (req, res) => {
   const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
   try {
     if (url.pathname === '/secure/gemini-key') return handleGeminiInstall(req, res, url);
-    if (url.pathname === '/secure/cohere-key') return handleCohereInstall(req, res, url);
     if (url.pathname === '/secure/fcm-key') return handleFcmInstall(req, res, url);
     if (url.pathname === '/secure/r2-key') return handleR2Install(req, res, url);
     if (req.method === 'GET' && url.pathname === '/weather/indore') {
@@ -5003,7 +4932,7 @@ const server = http.createServer(async (req, res) => {
       return res.end(html);
     }
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: SCANNER_CLOUDFLARE_MODEL, scannerVisionFallbackConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), scannerMultiImage: true, scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(COHERE_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: SCANNER_CLOUDFLARE_MODEL, voiceLoggingParserFallbackModel: GEMINI_MODEL, cohereConfigured: Boolean(COHERE_API_KEY), chatModel: COHERE_API_KEY ? COHERE_MODEL : CHAT_MODEL, chatFallbackModel: CHAT_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicPlayerPageConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive } });
+      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackConfigured: Boolean(GEMINI_API_KEY), scannerMultiImage: true, scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: SCANNER_CLOUDFLARE_MODEL, voiceLoggingParserFallbackModel: GEMINI_MODEL, cohereConfigured: false, chatModel: GEMINI_MODEL, chatFallbackModel: CHAT_MODEL, typedLoggingModel: SCANNER_CLOUDFLARE_MODEL, typedLoggingFallbackModel: GEMINI_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicPlayerPageConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive } });
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/updates/assets/')) return serveUpdateAsset(req, res, url);
@@ -6660,9 +6589,9 @@ const server = http.createServer(async (req, res) => {
           throw error;
         }
         const created = createChatConversation(user.id);
-        return json(res, 201, { conversation: chatConversationSummary(user.id, created.id), smartAvailable: Boolean(COHERE_API_KEY) });
+        return json(res, 201, { conversation: chatConversationSummary(user.id, created.id), smartAvailable: Boolean(GEMINI_API_KEY) });
       }
-      return json(res, 200, { conversations: listChatConversations(user.id), smartAvailable: Boolean(COHERE_API_KEY) });
+      return json(res, 200, { conversations: listChatConversations(user.id), smartAvailable: Boolean(GEMINI_API_KEY) });
     }
     const chatConversationMatch = url.pathname.match(/^\/chat\/conversations\/([^/]+)$/);
     if (chatConversationMatch && ['GET', 'PUT', 'DELETE'].includes(req.method)) {
@@ -6675,7 +6604,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, {
           conversation: chatConversationSummary(user.id, conversation.id),
           messages: chatHistoryRows(user.id, 100, conversation.id),
-          smartAvailable: Boolean(COHERE_API_KEY),
+          smartAvailable: Boolean(GEMINI_API_KEY),
         });
       }
       if (req.method === 'DELETE') {
@@ -6708,8 +6637,8 @@ const server = http.createServer(async (req, res) => {
         conversations,
         conversationId: latest ? latest.id : null,
         conversation: latest,
-        model: CHAT_MODEL,
-        smartAvailable: Boolean(COHERE_API_KEY),
+        model: GEMINI_MODEL,
+        smartAvailable: Boolean(GEMINI_API_KEY),
       });
     }
     if (req.method === 'POST' && url.pathname === '/chat') {
@@ -6723,18 +6652,18 @@ const server = http.createServer(async (req, res) => {
         const context = cleanChatText(body.context, 3500);
         const sessionId = cleanChatText(body.sessionId, 80) || 'default';
         const clientMessageId = /^[A-Za-z0-9_-]{8,100}$/.test(String(body.clientMessageId || '')) ? String(body.clientMessageId) : '';
-        // No mode from an old client keeps the old routing: Cohere first
-        // when installed, Cloudflare fallback. New clients send fast/smart.
+        // No mode from an old client uses the same Gemini first routing.
+        // New clients may still send fast or smart for compatibility.
         const mode = body.mode === undefined || body.mode === null || body.mode === '' ? 'smart' : body.mode;
         if (mode !== 'fast' && mode !== 'smart') {
           return json(res, 400, { error: 'That mode is not valid.', code: 'chat_bad_mode' });
         }
         const image = validateChatImage(body.image);
         if (!message && !image) return json(res, 400, { error: 'Write a message first.', code: 'chat_empty_message' });
-        const smartAvailable = Boolean(COHERE_API_KEY);
+        const smartAvailable = Boolean(GEMINI_API_KEY);
         const cloudflareConfigured = Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID);
         const duplicateBody = existing => ({
-          ...existing, model: CHAT_MODEL, duplicate: true,
+          ...existing, model: GEMINI_MODEL, duplicate: true,
           provider: null, modeUsed: null, smartAvailable,
         });
         const existing = existingChatTurn(user.id, clientMessageId);
@@ -6742,10 +6671,7 @@ const server = http.createServer(async (req, res) => {
         if (image && !GEMINI_API_KEY) {
           return json(res, 503, { error: 'Photo replies are not switched on on the server yet.', code: 'chat_photo_unavailable' });
         }
-        if (!image && mode === 'fast' && !cloudflareConfigured) {
-          return json(res, 503, { error: 'Fast mode is not switched on on the server yet. Please try again shortly.', code: 'chat_not_configured' });
-        }
-        if (!image && !COHERE_API_KEY && !cloudflareConfigured) {
+        if (!image && !GEMINI_API_KEY && !cloudflareConfigured) {
           return json(res, 503, { error: 'AI Chat is not switched on on the server yet. Please try again shortly.', code: 'chat_not_configured' });
         }
         const requestedConversationId = typeof body.conversationId === 'string' ? body.conversationId : '';
@@ -6777,9 +6703,9 @@ const server = http.createServer(async (req, res) => {
           const userUsed = chatUsage(day, user.id).neurons;
           const cloudflareAllowed = cloudflareConfigured &&
             globalUsed + estimate * 2 <= CHAT_DAILY_NEURON_BUDGET && userUsed + estimate * 2 <= CHAT_USER_DAILY_NEURON_BUDGET;
-          // Fast mode never silently spends the Cohere allowance, and a
-          // photo on Gemini never spends the Cloudflare neuron budget.
-          if (!image && !cloudflareAllowed && !GEMINI_API_KEY && !(mode === 'smart' && COHERE_API_KEY)) {
+          // Gemini is primary. The Cloudflare neuron budget only gates
+          // the Gemma fallback and never blocks a Gemini answer.
+          if (!image && !cloudflareAllowed && !GEMINI_API_KEY) {
             return { status: 429, body: { error: 'The AI Chat budget for today is used up. Please try again tomorrow.', code: 'chat_budget' } };
           }
           try {
@@ -6792,7 +6718,7 @@ const server = http.createServer(async (req, res) => {
               ({ reply, attempts, provider, modeUsed } = await chatWithFallback(
                 user, effectiveSessionId, context, history, message, cloudflareAllowed, mode,
               ));
-              model = provider === 'cohere' ? COHERE_MODEL : provider === 'gemini' ? GEMINI_MODEL : CHAT_MODEL;
+              model = provider === 'gemini' ? GEMINI_MODEL : CHAT_MODEL;
             }
             recordChatUsage(day, '', estimate * attempts);
             recordChatUsage(day, user.id, estimate * attempts);

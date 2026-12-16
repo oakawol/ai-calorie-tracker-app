@@ -117,6 +117,15 @@ test('health reports scanner not configured and published update', async t => {
   assert.equal(health.foodSpriteModel, '@cf/black-forest-labs/flux-2-klein-4b');
   assert.equal(health.foodImageModel, '@cf/black-forest-labs/flux-2-klein-4b');
   assert.equal(health.foodImageStyleVersion, 'flux-food-v1');
+  assert.equal(health.chatModel, 'gemini-3.5-flash-lite');
+  assert.equal(health.chatFallbackModel, '@cf/google/gemma-4-26b-a4b-it');
+  assert.equal(health.typedLoggingModel, '@cf/google/gemma-4-26b-a4b-it');
+  assert.equal(health.typedLoggingFallbackModel, 'gemini-3.5-flash-lite');
+  assert.equal(health.voiceLoggingLiveModel, 'gemini-transcribe-live-1');
+  assert.equal(health.voiceLoggingParserModel, '@cf/google/gemma-4-26b-a4b-it');
+  assert.equal(health.coachVoiceModel, 'gemini-4-live');
+  assert.equal(health.coachVoiceFallbackModel, 'gemini-3.8-live');
+  assert.equal(health.cohereConfigured, false);
   assert.equal(health.updatesPublished.ios.id, UPDATE_ID);
   assert.equal(health.updatesPublished.android, null);
 });
@@ -407,7 +416,8 @@ test('AI chat requires login and uses Cloudflare with session affinity and histo
 
   const health = await (await fetch(`${base}/health`)).json();
   assert.equal(health.chatConfigured, true);
-  assert.equal(health.chatModel, '@cf/google/gemma-4-26b-a4b-it');
+  assert.equal(health.chatModel, 'gemini-3.5-flash-lite');
+  assert.equal(health.chatFallbackModel, '@cf/google/gemma-4-26b-a4b-it');
 
   const anonymous = await fetch(`${base}/chat`, {
     method: 'POST',
@@ -478,78 +488,81 @@ test('AI chat requires login and uses Cloudflare with session affinity and histo
   assert.equal(afterClear.conversationId, null);
 });
 
-test('AI chat tries Cohere first and falls back to Cloudflare', async t => {
+test('AI chat tries Gemini Flash Lite first and falls back to Gemma', async t => {
   const { createServer } = await import('node:http');
-  let cohereCalls = 0;
+  let geminiCalls = 0;
   let cloudflareCalls = 0;
+  const calls = [];
   const upstream = createServer((req, res) => {
     const chunks = [];
     req.on('data', chunk => chunks.push(chunk));
     req.on('end', () => {
       const body = JSON.parse(Buffer.concat(chunks).toString());
-      const last = body.messages.at(-1).content;
-      res.writeHead(req.url === '/chat' && last === 'fallback please' ? 429 : 200, { 'Content-Type': 'application/json' });
-      if (req.url === '/chat') {
-        cohereCalls += 1;
-        assert.equal(body.model, 'command-a-plus-05-2026');
-        if (last === 'fallback please') { res.end(JSON.stringify({ message: 'busy' })); return; }
-        res.end(JSON.stringify({ message: { role: 'assistant', content: [
-          { type: 'thinking', thinking: 'hidden' },
-          { type: 'text', text: 'Tum Monster kabhi kabhi pee sakte ho. Caffeine aur sugar check karo.' },
-        ] } }));
+      calls.push(req.url);
+      if (String(req.url).includes('gemini-3.5-flash-lite')) {
+        geminiCalls += 1;
+        const prompt = body.contents[0].parts[0].text;
+        if (prompt.includes('fallback please')) {
+          res.writeHead(429, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: 'quota' } }));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ reply: 'Gemini jawab mil gaya.' }) }] } }] }));
         return;
       }
       cloudflareCalls += 1;
-      res.end(JSON.stringify({ success: true, result: { response: 'Fallback jawab mil gaya.' } }));
+      assert.match(req.url, /gemma-4-26b-a4b-it/);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: true, result: { response: 'Gemma fallback jawab mil gaya.' } }));
     });
   });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
   t.after(() => upstream.close());
-  const upstreamPort = upstream.address().port;
+  const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
   const { base } = await startServer(t, {
-    CLOUDFLARE_API_TOKEN: 'test-token',
+    CLOUDFLARE_API_TOKEN: 'test-cloudflare-token',
     CLOUDFLARE_ACCOUNT_ID: 'test-account',
-    CLOUDFLARE_AI_BASE_URL: `http://127.0.0.1:${upstreamPort}`,
-    COHERE_API_KEY: 'test-cohere-key-1234567890',
-    COHERE_API_BASE: `http://127.0.0.1:${upstreamPort}`,
+    CLOUDFLARE_AI_BASE_URL: upstreamBase,
+    GEMINI_API_KEY: 'test-gemini-key',
+    GEMINI_API_BASE: upstreamBase,
+    COHERE_API_KEY: 'ignored-cohere-key',
   });
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.cohereConfigured, true);
-  assert.equal(health.chatModel, 'command-a-plus-05-2026');
+  assert.equal(health.cohereConfigured, false);
+  assert.equal(health.chatModel, 'gemini-3.5-flash-lite');
+  assert.equal(health.chatFallbackModel, '@cf/google/gemma-4-26b-a4b-it');
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
-  const monster = await fetch(`${base}/chat`, { method: 'POST', headers, body: JSON.stringify({ message: 'Monster peelu kya', context: 'Protein 15 g of 110 g.', sessionId: 's1', clientMessageId: 'cohere-monster-1' }) });
-  assert.equal(monster.status, 200);
-  const monsterBody = await monster.json();
-  assert.equal(monsterBody.provider, 'cohere');
-  assert.equal(monsterBody.modeUsed, 'smart');
-  assert.equal(monsterBody.smartAvailable, true);
-  assert.match(monsterBody.reply, /Caffeine/);
-  assert.doesNotMatch(monsterBody.reply, /hidden/);
-  const fallback = await fetch(`${base}/chat`, { method: 'POST', headers, body: JSON.stringify({ message: 'fallback please', context: 'ctx', sessionId: 's1', clientMessageId: 'cohere-fallback-1', conversationId: monsterBody.conversationId, mode: 'smart' }) });
+  const first = await fetch(`${base}/chat`, { method: 'POST', headers, body: JSON.stringify({ message: 'Monster peelu kya', context: 'Protein 15 g of 110 g.', sessionId: 's1', clientMessageId: 'gemini-first-1', mode: 'smart' }) });
+  assert.equal(first.status, 200);
+  const firstBody = await first.json();
+  assert.equal(firstBody.provider, 'gemini');
+  assert.equal(firstBody.model, 'gemini-3.5-flash-lite');
+  assert.equal(firstBody.modeUsed, 'smart');
+  assert.equal(firstBody.smartAvailable, true);
+  assert.equal(cloudflareCalls, 0);
+  const fallback = await fetch(`${base}/chat`, { method: 'POST', headers, body: JSON.stringify({ message: 'fallback please', context: 'ctx', sessionId: 's1', clientMessageId: 'gemma-fallback-1', conversationId: firstBody.conversationId, mode: 'smart' }) });
   assert.equal(fallback.status, 200);
   const fallbackBody = await fallback.json();
   assert.equal(fallbackBody.provider, 'cloudflare');
+  assert.equal(fallbackBody.model, '@cf/google/gemma-4-26b-a4b-it');
   assert.equal(fallbackBody.modeUsed, 'fast');
   assert.equal(fallbackBody.smartAvailable, true);
-  assert.equal(cohereCalls, 2);
+  assert.equal(geminiCalls, 2);
   assert.equal(cloudflareCalls, 1);
-  const fast = await fetch(`${base}/chat`, { method: 'POST', headers, body: JSON.stringify({ message: 'fast wala jawab do', context: 'ctx', sessionId: 's1', clientMessageId: 'cohere-fast-1', conversationId: monsterBody.conversationId, mode: 'fast' }) });
+  const fast = await fetch(`${base}/chat`, { method: 'POST', headers, body: JSON.stringify({ message: 'fast wala jawab do', context: 'ctx', sessionId: 's1', clientMessageId: 'gemini-fast-1', mode: 'fast' }) });
   assert.equal(fast.status, 200);
   const fastBody = await fast.json();
-  assert.equal(fastBody.provider, 'cloudflare');
+  assert.equal(fastBody.provider, 'gemini');
   assert.equal(fastBody.modeUsed, 'fast');
-  assert.equal(fastBody.smartAvailable, true);
-  assert.equal(cohereCalls, 2, 'fast mode must not call Cohere');
-  assert.equal(cloudflareCalls, 2);
-  const smart = await fetch(`${base}/chat`, { method: 'POST', headers, body: JSON.stringify({ message: 'smart wala jawab do', context: 'ctx', sessionId: 's1', clientMessageId: 'cohere-smart-1', conversationId: monsterBody.conversationId, mode: 'smart' }) });
-  assert.equal(smart.status, 200);
-  const smartBody = await smart.json();
-  assert.equal(smartBody.provider, 'cohere');
-  assert.equal(smartBody.modeUsed, 'smart');
-  assert.equal(cohereCalls, 3);
+  assert.equal(cloudflareCalls, 1);
+  assert.match(calls[0], /gemini-3.5-flash-lite/);
+  assert.match(calls[1], /gemini-3.5-flash-lite/);
+  assert.match(calls[2], /gemma-4-26b-a4b-it/);
+  assert.match(calls[3], /gemini-3.5-flash-lite/);
 });
 
-test('AI chat retries Cloudflare quota then falls back to Gemini without eating rate bucket', async t => {
+test('AI chat uses Gemini before Gemma without eating rate bucket', async t => {
   let cloudflareCalls = 0;
   let geminiCalls = 0;
   const upstream = http.createServer((req, res) => {
@@ -586,7 +599,7 @@ test('AI chat retries Cloudflare quota then falls back to Gemini without eating 
   const weight = await fetch(`${base}/chat`, { method: 'POST', headers, body: JSON.stringify({ message: 'mera weight kitna hai', context: 'Weight 68 kg.', sessionId: 's1', clientMessageId: 'quota-weight-1', conversationId: helloBody.conversationId, mode: 'fast' }) });
   assert.equal(weight.status, 200);
   assert.match((await weight.json()).reply, /68 kg/);
-  assert.equal(cloudflareCalls, 4);
+  assert.equal(cloudflareCalls, 0);
   assert.equal(geminiCalls, 2);
 });
 
@@ -617,7 +630,7 @@ test('food photo and label go straight to Gemini', async t => {
   assert.equal(geminiCalls, 2);
 });
 
-test('meal photo starts with Cloudflare Gemma then Gemini models then Gemma again', async t => {
+test('meal photo starts with Cloudflare Gemma then Gemini Flash Lite models', async t => {
   const calls = [];
   let cloudflareCalls = 0;
   const upstream = http.createServer((req, res) => {
@@ -634,12 +647,8 @@ test('meal photo starts with Cloudflare Gemma then Gemini models then Gemma agai
       cloudflareCalls += 1;
       const parsed = JSON.parse(body);
       assert.equal(parsed.messages[0].content.filter(part => part.type === 'image_url').length, 1);
-      if (cloudflareCalls === 1) {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ success: true, result: { choices: [{ message: { content: JSON.stringify({ food_name: 'null', serving_description: 'null', estimated_calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0, confidence: 'low' }) } }] } }));
-      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ success: true, result: { choices: [{ message: { content: '```json\n' + JSON.stringify({ food_name: 'Banana', serving_description: '1 medium', estimated_calories: 105, protein_g: 1.3, carbs_g: 26.9, fat_g: 0.4, fiber_g: 3.1, sugar_g: 14.4, ingredients: [{ name: 'Banana', quantity: '1 medium', source: '118 g peeled · USDA', estimated_calories: 105, protein_g: 1.3, carbs_g: 26.9, fat_g: 0.4, fiber_g: 3.1, sugar_g: 14.4 }], confidence: 'high' }) + '\n```' } }] } }));
+      return res.end(JSON.stringify({ success: true, result: { choices: [{ message: { content: JSON.stringify({ food_name: 'null', serving_description: 'null', estimated_calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0, confidence: 'low' }) } }] } }));
     });
   });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
@@ -654,14 +663,14 @@ test('meal photo starts with Cloudflare Gemma then Gemini models then Gemma agai
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
   const imageBase64 = Buffer.alloc(300, 7).toString('base64');
-  const result = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/png', imageBase64 }) })).json();
-  assert.equal(result.food_name, 'Banana');
-  assert.equal(result.estimated_calories, 105);
-  assert.equal(calls.length, 4);
+  const response = await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/png', imageBase64 }) });
+  assert.equal(response.status, 502);
+  assert.equal((await response.json()).code, 'scanner_retry');
+  assert.equal(cloudflareCalls, 1);
+  assert.equal(calls.length, 3);
   assert.match(calls[0], /gemma-4-26b-a4b-it/);
   assert.match(calls[1], /gemini-3.5-flash-lite/);
   assert.match(calls[2], /gemini-3.1-flash-lite/);
-  assert.match(calls[3], /gemma-4-26b-a4b-it/);
 });
 
 test('front pack photo keeps exact product and asks for unknown pack weight', async t => {
@@ -1312,7 +1321,6 @@ test('AI chat conversations create list rename delete owner isolation auto title
     CLOUDFLARE_API_TOKEN: 'test-token',
     CLOUDFLARE_ACCOUNT_ID: 'test-account',
     CLOUDFLARE_AI_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
-    COHERE_API_KEY: '',
     GEMINI_API_KEY: '',
   });
   const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
@@ -1357,7 +1365,7 @@ test('AI chat conversations create list rename delete owner isolation auto title
   assert.equal(inB.body.conversation.messageCount, 2);
   assert.equal(inB.body.conversation.lastMessage, 'Samajh gaya bhai.');
 
-  // Smart asked for with no Cohere key still answers, honestly as fast.
+  // Smart asked for with no Gemini key still answers through Gemma as fast.
   const smartNoKey = await send({ message: 'A wali baat', clientMessageId: 'conv-a-0001', conversationId: a.id, mode: 'smart' });
   assert.equal(smartNoKey.status, 200);
   assert.equal(smartNoKey.body.provider, 'cloudflare');
@@ -1514,7 +1522,7 @@ test('AI chat photo question uses Gemini and transcribe returns transcript', asy
   const photoBody = await photoRes.json();
   assert.equal(photoBody.provider, 'gemini');
   assert.equal(photoBody.modeUsed, 'photo');
-  assert.equal(photoBody.smartAvailable, false);
+  assert.equal(photoBody.smartAvailable, true);
   assert.match(photoBody.reply, /andaza/);
   assert.equal(photoBody.conversation.title, 'Is thali me protein kitna hoga?');
   assert.match(prompts[0], /Always answer in English/);

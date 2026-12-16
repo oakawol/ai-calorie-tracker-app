@@ -49,7 +49,7 @@ describe('Gemini Transcribe Live voice logging', () => {
     const settings = readFileSync('client/screens/SettingsScreen.tsx', 'utf8');
     expect(settings).toContain('Gemini Transcribe Live 1');
     expect(settings).toContain('Gemini Transcribe 1');
-    expect(settings).toContain('Gemma 4 then finds each food and quantity');
+    expect(settings).toContain('Voice food logging uses Gemma 4 to find each food and quantity');
   });
 
   it('keeps the server chain live first and recorded second', () => {
