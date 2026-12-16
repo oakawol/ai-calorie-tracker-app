@@ -1,9 +1,9 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
-import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
+import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { ArrowLeft, ArrowUp, CalendarDays, Check, ClipboardList, Egg, Image as ImageIcon, AudioLines, Menu, Mic, MoreVertical, Copy, Plus, Search, Sparkles, Square, TrendingUp, Undo2, X, Zap } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle } from 'react-native-svg';
@@ -77,8 +77,197 @@ function trimNumber(value: number): string {
   return String(Math.round(value * 10) / 10);
 }
 
+
+export interface CoachComposerHandle {
+  clear: () => void;
+  append: (text: string) => void;
+}
+
+interface CoachComposerProps {
+  themeMode: string;
+  busy: boolean;
+  recording: boolean;
+  hasPhoto: boolean;
+  tinyChat: boolean;
+  onSend: (text: string) => void;
+  onAttachPress: () => void;
+  onPasteEmpty: () => void;
+  onToggleDictation: () => void;
+  onVoicePress: () => void;
+}
+
+// Isolated uncontrolled composer. Keystrokes stay inside this tiny subtree
+// and never rerender the hero cards or the message history. The draft lives
+// in a ref, so typing triggers no React state update at all. Only the
+// empty to non empty flip updates state to light up the send button.
+const CoachComposer = memo(forwardRef<CoachComposerHandle, CoachComposerProps>(function CoachComposer(
+  { themeMode, busy, recording, hasPhoto, tinyChat, onSend, onAttachPress, onPasteEmpty, onToggleDictation, onVoicePress }, ref,
+) {
+  const inputRef = useRef<TextInput | null>(null);
+  const draftRef = useRef('');
+  const [hasText, setHasText] = useState(false);
+
+  const applyText = useCallback((value: string) => {
+    draftRef.current = value.slice(0, 1000);
+    inputRef.current?.setNativeProps({ text: draftRef.current });
+    setHasText(draftRef.current.trim().length > 0);
+  }, []);
+
+  useImperativeHandle(ref, () => ({
+    clear: () => applyText(''),
+    append: (text: string) => applyText(`${draftRef.current} ${text}`.trim()),
+  }), [applyText]);
+
+  void themeMode; // rerender with fresh palette colors on theme change
+  const sendDisabled = busy || (!hasText && !hasPhoto);
+  return (
+    <View style={{ flexDirection: 'row', gap: 6, alignItems: 'flex-end', backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 28, padding: 7, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: C.bg === '#000000' ? 0.35 : 0.12, shadowRadius: 16, elevation: 8 }}>
+      <Pressable accessibilityLabel="Attach food photo" onPress={onAttachPress} style={{ width: 42, height: 46, alignItems: 'center', justifyContent: 'center' }}>
+        <ImageIcon size={23} color="#A855F7" />
+      </Pressable>
+      <TextInput
+        ref={inputRef}
+        accessibilityLabel="Message your coach"
+        placeholder="Message your coach"
+        placeholderTextColor={C.muted}
+        defaultValue=""
+        onChangeText={value => {
+          draftRef.current = value;
+          const next = value.trim().length > 0;
+          setHasText(current => (current === next ? current : next));
+        }}
+        multiline
+        maxLength={1000}
+        selectionColor="#EC4899"
+        style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: C.text, ...CHAT_INPUT_STYLE }}
+      />
+      {!tinyChat && <Pressable accessibilityLabel="Paste message" onPress={() => void pasteClipboardText().then(text => {
+        if (text) applyText(draftRef.current ? `${draftRef.current} ${text}` : text);
+        else onPasteEmpty();
+      })} style={{ width: 34, height: 46, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
+        <Copy size={18} color={C.muted} />
+      </Pressable>}
+      <Pressable accessibilityLabel={recording ? 'Stop dictation' : 'Dictate message'} onPress={onToggleDictation}
+        style={{ width: 42, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: recording ? C.danger : 'transparent' }}>
+        {recording ? <Square size={17} color="#fff" /> : <Mic size={22} color={C.text} />}
+      </Pressable>
+      {!tinyChat && <Pressable accessibilityLabel="Start voice conversation" onPress={onVoicePress}
+        style={{ width: 34, height: 46, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
+        <AudioLines size={20} color="#2563EB" />
+      </Pressable>}
+      <Pressable accessibilityLabel="Send message" disabled={sendDisabled} onPress={() => onSend(draftRef.current)}
+        style={{ borderRadius: 23, width: 46, height: 46, overflow: 'hidden', opacity: sendDisabled ? 0.45 : 1 }}>
+        <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+          <ArrowUp color="#FFFFFF" size={21} strokeWidth={2.8} />
+        </LinearGradient>
+      </Pressable>
+    </View>
+  );
+}));
+
+
+type CoachSummary = ReturnType<typeof buildAiCoachDaySummary>;
+
+// Memoized hero, insight and quick actions. Typing and keyboard changes
+// never rebuild the calorie ring or the summary cards.
+const CoachPlanHeader = memo(function CoachPlanHeader({ themeMode, coachSummary, compactChat, busy, onQuickAction }: {
+  themeMode: string;
+  coachSummary: CoachSummary;
+  compactChat: boolean;
+  busy: boolean;
+  onQuickAction: (prompt: string) => void;
+}) {
+  void themeMode; // rerender with fresh palette colors on theme change
+  return (
+    <>
+          <LinearGradient colors={C.bg === '#000000' ? ['#17102B', '#111111', '#2A1408'] : ['#F3E8FF', '#FFFFFF', '#FFF1E6']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+            style={{ borderRadius: 24, borderWidth: 1.5, borderColor: '#A855F7', padding: compactChat ? 14 : 16, gap: 14 }}>
+            <View style={{ gap: 2 }}>
+              <Text style={{ color: C.text, fontSize: 18, lineHeight: 22, fontWeight: '900' }}>Today's coach plan</Text>
+              <Text style={{ color: C.muted, fontSize: 12, lineHeight: 16 }}>{coachSummary.planSubtitle}</Text>
+            </View>
+            <View style={{ flexDirection: 'row', gap: compactChat ? 10 : 14, alignItems: 'center' }}>
+              <View style={{ width: compactChat ? 104 : 118, height: compactChat ? 104 : 118, alignItems: 'center', justifyContent: 'center' }}>
+                <Svg width={compactChat ? 104 : 118} height={compactChat ? 104 : 118} viewBox="0 0 118 118">
+                  <Circle cx="59" cy="59" r="50" stroke={C.line} strokeWidth="10" fill="none" />
+                  <Circle cx="59" cy="59" r="50" stroke="#F97316" strokeWidth="10" fill="none" strokeLinecap="round"
+                    strokeDasharray={`${Math.max(0.01, coachSummary.calorieProgress) * 314.16} 314.16`} transform="rotate(-90 59 59)" />
+                </Svg>
+                <View style={{ position: 'absolute', alignItems: 'center', paddingHorizontal: 8 }}>
+                  <Text style={{ color: C.text, fontSize: compactChat ? 21 : 24, lineHeight: 27, fontWeight: '900' }}>{coachSummary.calories.toLocaleString()}</Text>
+                  <Text style={{ color: C.muted, fontSize: 10, lineHeight: 13 }}>of {coachSummary.calorieGoal.toLocaleString()} kcal</Text>
+                  <Text style={{ color: coachSummary.caloriesLeft < 0 ? C.danger : '#22C55E', fontSize: 10, lineHeight: 13, fontWeight: '900' }}>
+                    {coachSummary.caloriesLeft < 0 ? `${Math.abs(coachSummary.caloriesLeft).toLocaleString()} over` : `${coachSummary.caloriesLeft.toLocaleString()} left`}
+                  </Text>
+                </View>
+              </View>
+              <View style={{ flex: 1, minWidth: 0, gap: 7 }}>
+                {[
+                  { label: 'Protein', value: `${coachSummary.protein} / ${coachSummary.proteinGoal} g`, color: '#EC4899', progress: coachSummary.protein / coachSummary.proteinGoal },
+                  { label: 'Fiber', value: `${coachSummary.fiber} / ${coachSummary.fiberGoal} g`, color: '#22C55E', progress: coachSummary.fiber / coachSummary.fiberGoal },
+                  { label: 'Water', value: `${(coachSummary.waterMl / 1000).toFixed(1)} / ${(coachSummary.waterGoalMl / 1000).toFixed(1)} L`, color: '#38BDF8', progress: coachSummary.waterMl / coachSummary.waterGoalMl },
+                  { label: 'Steps', value: coachSummary.steps === null ? `Not connected / ${coachSummary.stepsGoal.toLocaleString()}` : `${coachSummary.steps.toLocaleString()} / ${coachSummary.stepsGoal.toLocaleString()}`, color: '#2DD4BF', progress: coachSummary.steps === null ? 0 : coachSummary.steps / coachSummary.stepsGoal },
+                  { label: 'Weight', value: `${coachSummary.weightKg.toFixed(1)} kg`, color: '#A855F7', progress: coachSummary.goalWeightKg ? Math.min(1, coachSummary.weightKg / coachSummary.goalWeightKg) : 0 },
+                  { label: 'Goal', value: `${coachSummary.goalWeightKg.toFixed(1)} kg`, color: '#F59E0B', progress: coachSummary.weightToGoalKg === 0 ? 1 : 0.72 },
+                ].map(item => (
+                  <View key={item.label} style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 13, paddingHorizontal: 10, paddingVertical: 6 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                      <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: item.color }} />
+                      <Text numberOfLines={1} style={{ color: C.muted, fontSize: 10, lineHeight: 13, fontWeight: '800', flex: 1 }}>{item.label}</Text>
+                    </View>
+                    <Text numberOfLines={1} style={{ color: item.color, fontSize: 12, lineHeight: 16, fontWeight: '900' }}>{item.value}</Text>
+                    <View style={{ height: 3, borderRadius: 2, backgroundColor: C.line, overflow: 'hidden', marginTop: 2 }}>
+                      <View style={{ height: 3, width: `${Math.min(100, Math.max(0, item.progress * 100))}%`, backgroundColor: item.color }} />
+                    </View>
+                  </View>
+                ))}
+              </View>
+            </View>
+          </LinearGradient>
+
+          <LinearGradient colors={C.bg === '#000000' ? ['#21103D', '#171717'] : ['#F5F0FF', '#FFFFFF']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+            style={{ borderRadius: 22, borderWidth: 1.5, borderColor: '#A855F7', padding: 15, flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
+            <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' }}>
+              <Sparkles size={18} color="#FFFFFF" />
+            </LinearGradient>
+            <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text style={{ color: '#C084FC', fontSize: 13, fontWeight: '900', flex: 1 }}>Coach insight</Text>
+                <Text style={{ color: '#EC4899', fontSize: 10, fontWeight: '900' }}>Today</Text>
+              </View>
+              <Text style={{ color: C.text, fontSize: 13, lineHeight: 19 }}>{coachSummary.insight}</Text>
+            </View>
+          </LinearGradient>
+
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {AI_COACH_QUICK_ACTIONS.map((action, index) => {
+              const Icon = QUICK_ACTION_ICONS[action.id];
+              const primary = index === 0;
+              return (
+                <Pressable key={action.id} accessibilityLabel={action.label} disabled={busy}
+                  onPress={() => onQuickAction(action.prompt)}
+                  style={{ width: '48.8%', minHeight: 44, borderRadius: 999, overflow: 'hidden', opacity: busy ? 0.55 : 1 }}>
+                  {primary ? (
+                    <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 10 }}>
+                      <Icon size={16} color="#FFFFFF" />
+                      <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900', flexShrink: 1 }}>{action.label}</Text>
+                    </LinearGradient>
+                  ) : (
+                    <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 10, backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}>
+                      <Icon size={16} color={C.muted} />
+                      <Text numberOfLines={1} style={{ color: C.text, fontSize: 12, fontWeight: '800', flexShrink: 1 }}>{action.label}</Text>
+                    </View>
+                  )}
+                </Pressable>
+              );
+            })}
+          </View>
+    </>
+  );
+});
+
 export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
-  useAppTheme(); // rerender in place on theme change, keep scroll position
+  const { mode: themeMode } = useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutrition();
   const aiProcessing = useAiProcessing();
   const today = localDate();
@@ -92,7 +281,6 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   const [conversations, setConversations] = useState<ChatConversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [draft, setDraft] = useState('');
   const [mode, setMode] = useState<'fast' | 'smart'>('fast');
   const [smartAvailable, setSmartAvailable] = useState<boolean | null>(null);
   const [drawer, setDrawer] = useState(false);
@@ -115,11 +303,14 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   const edgeScroll = useScrollEdgeHaptics();
   const drawerScroll = useScrollEdgeHaptics();
   const sendingRef = useRef(false);
+  const composerRef = useRef<CoachComposerHandle | null>(null);
+  const sendRef = useRef<(text: string) => Promise<void>>(async () => undefined);
+  const dictationRef = useRef<() => Promise<void>>(async () => undefined);
+  const attachRef = useRef<(fromCamera: boolean) => Promise<void>>(async () => undefined);
   const localMessagesRef = useRef<Map<string, ChatMessage[]>>(new Map());
   const actionBusyRef = useRef<Set<string>>(new Set());
   const drawerAnim = useRef(new Animated.Value(0)).current;
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const recorderState = useAudioRecorderState(recorder, 200);
 
   useFocusEffect(useCallback(() => {
     setChatImmersive(true);
@@ -220,6 +411,19 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
     if (keyboardOpen) scrollToEnd();
   }, [keyboardOpen, scrollToEnd]);
 
+  const handleComposerSend = useCallback((text: string) => { void sendRef.current(text); }, []);
+  const handleQuickAction = useCallback((prompt: string) => { void hapticTabSelect(); void sendRef.current(prompt); }, []);
+  const handleToggleDictation = useCallback(() => { void dictationRef.current(); }, []);
+  const handleAttachPress = useCallback(() => {
+    Alert.alert('Send a photo', 'Ask your coach about the food in your photo.', [
+      { text: 'Gallery', onPress: () => void attachRef.current(false) },
+      { text: 'Camera', onPress: () => void attachRef.current(true) },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  }, []);
+  const handlePasteEmpty = useCallback(() => setVoiceNote('Your clipboard is empty'), []);
+  const handleVoicePress = useCallback(() => { setVoiceOpen(true); void hapticStrongSelection(); }, []);
+
   async function newChat() {
     setDrawer(false);
     setError('');
@@ -230,7 +434,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       setActiveId(conversation.id);
       setMessages([]);
       setPhoto(null);
-      setDraft('');
+      composerRef.current?.clear();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'A new chat could not be created.');
     }
@@ -342,7 +546,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
     void hapticButtonPress();
     setBusy(true);
     setError('');
-    setDraft('');
+    composerRef.current?.clear();
     setFailedSend(null);
     const clientMessageId = newClientId();
     const optimistic: ChatMessage = {
@@ -444,7 +648,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
     void hapticButtonPress();
     setBusy(true);
     setError('');
-    setDraft('');
+    composerRef.current?.clear();
     const pending = retry ?? { clientMessageId: newClientId(), content: message || 'What is in this photo? How does this food look?' };
     setFailedSend(null);
     const optimistic: ChatMessage = {
@@ -522,6 +726,8 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
     });
   }
 
+  sendRef.current = send;
+
   async function attachPhoto(fromCamera: boolean) {
     try {
       const permission = fromCamera
@@ -540,6 +746,8 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       setError('That photo could not be attached 🐣 Please try again.');
     }
   }
+
+  attachRef.current = attachPhoto;
 
   async function toggleDictation() {
     try {
@@ -563,7 +771,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
             return oracleTranscribeChatAudio(payload.mimeType, payload.audioBase64, signal);
           },
           onResult: transcript => {
-            if (transcript) setDraft(current => `${current} ${transcript}`.trim().slice(0, 1000));
+            if (transcript) composerRef.current?.append(transcript);
             setBusy(false);
           },
           onError: () => {
@@ -591,6 +799,8 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       setBusy(false);
     }
   }
+
+  dictationRef.current = toggleDictation;
 
   function applyVoiceResult(result: CoachVoiceResult) {
     if (result.conversationId) setActiveId(result.conversationId);
@@ -680,7 +890,56 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
     );
   }
 
-  let lastDay = '';
+  // Memoized message rows. Markdown parsing and avatars rebuild only when
+  // the messages or action cards actually change.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const messageRows = useMemo(() => {
+    let lastDay = '';
+    return messages.map(message => {
+              const day = dayLabel(message.createdAt);
+              const showDay = day !== lastDay;
+              lastDay = day;
+              return (
+                <View key={message.id} style={{ gap: 8 }}>
+                  {showDay && (
+                    <View style={{ alignSelf: 'center', backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 5 }}>
+                      <Text style={{ color: C.muted, fontSize: 11, fontWeight: '700' }}>{day}</Text>
+                    </View>
+                  )}
+                  {message.role === 'user' ? (
+                    <View style={{ alignSelf: 'flex-end', maxWidth: compactChat ? '94%' : '90%', minWidth: 0, flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
+                      <View style={{ flexShrink: 1, minWidth: 0 }}>
+                        <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 21, borderBottomRightRadius: 7, paddingHorizontal: 16, paddingVertical: 12 }}>
+                          <Text style={{ color: '#FFFFFF', fontSize: 14, lineHeight: 20, fontWeight: '700' }}>{message.content}</Text>
+                        </LinearGradient>
+                        <Text style={{ color: C.muted, fontSize: 10, textAlign: 'right', marginTop: 3 }}>{timeLabel(message.createdAt)}</Text>
+                      </View>
+                      <ProfileAvatar name={n.profile.displayName} userId={n.user?.id} photoUpdatedAt={n.profile.profilePhotoUpdatedAt} localPhotoUri={n.profile.profilePhotoDataUri} size={34} />
+                    </View>
+                  ) : (
+                    <View style={{ flexDirection: 'row', gap: 9, alignItems: 'flex-end', maxWidth: '98%', minWidth: 0 }}>
+                      <View style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 14, padding: 3 }}>
+                        <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={38} pose="idle" />
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 21, borderBottomLeftRadius: 7, paddingHorizontal: 16, paddingVertical: 12 }}>
+                          <Text style={{ color: '#22C55E', fontSize: 10, lineHeight: 14, fontWeight: '900', marginBottom: 4 }}>● Based on today's log</Text>
+                          <Text style={{ color: C.text, fontSize: 14, lineHeight: 21 }}>
+                            {parseChatMarkdown(message.content).map((segment, index) => (
+                              <Text key={`${message.id}-${index}`} style={segment.bold ? { fontWeight: '800' } : undefined}>{segment.text}</Text>
+                            ))}
+                          </Text>
+                        </View>
+                        {renderActionCard(message.id)}
+                        <Text style={{ color: C.muted, fontSize: 10, marginTop: 3 }}>{timeLabel(message.createdAt)}</Text>
+                      </View>
+                    </View>
+                  )}
+                </View>
+              );
+            });
+  }, [messages, actionCards, themeMode, compactChat, spriteId, owner, activeId, today, n.profile.displayName, n.user?.id, n.profile.profilePhotoUpdatedAt, n.profile.profilePhotoDataUri]);
+
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: C.bg }} behavior={chatKeyboardBehavior(Platform.OS)}>
@@ -756,88 +1015,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
           </Card>
         ) : (
           <>
-            <LinearGradient colors={C.bg === '#000000' ? ['#17102B', '#111111', '#2A1408'] : ['#F3E8FF', '#FFFFFF', '#FFF1E6']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
-              style={{ borderRadius: 24, borderWidth: 1.5, borderColor: '#A855F7', padding: compactChat ? 14 : 16, gap: 14 }}>
-              <View style={{ gap: 2 }}>
-                <Text style={{ color: C.text, fontSize: 18, lineHeight: 22, fontWeight: '900' }}>Today's coach plan</Text>
-                <Text style={{ color: C.muted, fontSize: 12, lineHeight: 16 }}>{coachSummary.planSubtitle}</Text>
-              </View>
-              <View style={{ flexDirection: 'row', gap: compactChat ? 10 : 14, alignItems: 'center' }}>
-                <View style={{ width: compactChat ? 104 : 118, height: compactChat ? 104 : 118, alignItems: 'center', justifyContent: 'center' }}>
-                  <Svg width={compactChat ? 104 : 118} height={compactChat ? 104 : 118} viewBox="0 0 118 118">
-                    <Circle cx="59" cy="59" r="50" stroke={C.line} strokeWidth="10" fill="none" />
-                    <Circle cx="59" cy="59" r="50" stroke="#F97316" strokeWidth="10" fill="none" strokeLinecap="round"
-                      strokeDasharray={`${Math.max(0.01, coachSummary.calorieProgress) * 314.16} 314.16`} transform="rotate(-90 59 59)" />
-                  </Svg>
-                  <View style={{ position: 'absolute', alignItems: 'center', paddingHorizontal: 8 }}>
-                    <Text style={{ color: C.text, fontSize: compactChat ? 21 : 24, lineHeight: 27, fontWeight: '900' }}>{coachSummary.calories.toLocaleString()}</Text>
-                    <Text style={{ color: C.muted, fontSize: 10, lineHeight: 13 }}>of {coachSummary.calorieGoal.toLocaleString()} kcal</Text>
-                    <Text style={{ color: coachSummary.caloriesLeft < 0 ? C.danger : '#22C55E', fontSize: 10, lineHeight: 13, fontWeight: '900' }}>
-                      {coachSummary.caloriesLeft < 0 ? `${Math.abs(coachSummary.caloriesLeft).toLocaleString()} over` : `${coachSummary.caloriesLeft.toLocaleString()} left`}
-                    </Text>
-                  </View>
-                </View>
-                <View style={{ flex: 1, minWidth: 0, gap: 7 }}>
-                  {[
-                    { label: 'Protein', value: `${coachSummary.protein} / ${coachSummary.proteinGoal} g`, color: '#EC4899', progress: coachSummary.protein / coachSummary.proteinGoal },
-                    { label: 'Fiber', value: `${coachSummary.fiber} / ${coachSummary.fiberGoal} g`, color: '#22C55E', progress: coachSummary.fiber / coachSummary.fiberGoal },
-                    { label: 'Water', value: `${(coachSummary.waterMl / 1000).toFixed(1)} / ${(coachSummary.waterGoalMl / 1000).toFixed(1)} L`, color: '#38BDF8', progress: coachSummary.waterMl / coachSummary.waterGoalMl },
-                    { label: 'Steps', value: coachSummary.steps === null ? `Not connected / ${coachSummary.stepsGoal.toLocaleString()}` : `${coachSummary.steps.toLocaleString()} / ${coachSummary.stepsGoal.toLocaleString()}`, color: '#2DD4BF', progress: coachSummary.steps === null ? 0 : coachSummary.steps / coachSummary.stepsGoal },
-                    { label: 'Weight', value: `${coachSummary.weightKg.toFixed(1)} kg`, color: '#A855F7', progress: coachSummary.goalWeightKg ? Math.min(1, coachSummary.weightKg / coachSummary.goalWeightKg) : 0 },
-                    { label: 'Goal', value: `${coachSummary.goalWeightKg.toFixed(1)} kg`, color: '#F59E0B', progress: coachSummary.weightToGoalKg === 0 ? 1 : 0.72 },
-                  ].map(item => (
-                    <View key={item.label} style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 13, paddingHorizontal: 10, paddingVertical: 6 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                        <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: item.color }} />
-                        <Text numberOfLines={1} style={{ color: C.muted, fontSize: 10, lineHeight: 13, fontWeight: '800', flex: 1 }}>{item.label}</Text>
-                      </View>
-                      <Text numberOfLines={1} style={{ color: item.color, fontSize: 12, lineHeight: 16, fontWeight: '900' }}>{item.value}</Text>
-                      <View style={{ height: 3, borderRadius: 2, backgroundColor: C.line, overflow: 'hidden', marginTop: 2 }}>
-                        <View style={{ height: 3, width: `${Math.min(100, Math.max(0, item.progress * 100))}%`, backgroundColor: item.color }} />
-                      </View>
-                    </View>
-                  ))}
-                </View>
-              </View>
-            </LinearGradient>
-
-            <LinearGradient colors={C.bg === '#000000' ? ['#21103D', '#171717'] : ['#F5F0FF', '#FFFFFF']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
-              style={{ borderRadius: 22, borderWidth: 1.5, borderColor: '#A855F7', padding: 15, flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
-              <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' }}>
-                <Sparkles size={18} color="#FFFFFF" />
-              </LinearGradient>
-              <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <Text style={{ color: '#C084FC', fontSize: 13, fontWeight: '900', flex: 1 }}>Coach insight</Text>
-                  <Text style={{ color: '#EC4899', fontSize: 10, fontWeight: '900' }}>Today</Text>
-                </View>
-                <Text style={{ color: C.text, fontSize: 13, lineHeight: 19 }}>{coachSummary.insight}</Text>
-              </View>
-            </LinearGradient>
-
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {AI_COACH_QUICK_ACTIONS.map((action, index) => {
-                const Icon = QUICK_ACTION_ICONS[action.id];
-                const primary = index === 0;
-                return (
-                  <Pressable key={action.id} accessibilityLabel={action.label} disabled={busy}
-                    onPress={() => { void hapticTabSelect(); void send(action.prompt); }}
-                    style={{ width: '48.8%', minHeight: 44, borderRadius: 999, overflow: 'hidden', opacity: busy ? 0.55 : 1 }}>
-                    {primary ? (
-                      <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 10 }}>
-                        <Icon size={16} color="#FFFFFF" />
-                        <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900', flexShrink: 1 }}>{action.label}</Text>
-                      </LinearGradient>
-                    ) : (
-                      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 10, backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}>
-                        <Icon size={16} color={C.muted} />
-                        <Text numberOfLines={1} style={{ color: C.text, fontSize: 12, fontWeight: '800', flexShrink: 1 }}>{action.label}</Text>
-                      </View>
-                    )}
-                  </Pressable>
-                );
-              })}
-            </View>
+            <CoachPlanHeader themeMode={themeMode} coachSummary={coachSummary} compactChat={compactChat} busy={busy} onQuickAction={handleQuickAction} />
 
             {loading && (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 }}>
@@ -846,49 +1024,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
               </View>
             )}
 
-            {messages.map(message => {
-              const day = dayLabel(message.createdAt);
-              const showDay = day !== lastDay;
-              lastDay = day;
-              return (
-                <View key={message.id} style={{ gap: 8 }}>
-                  {showDay && (
-                    <View style={{ alignSelf: 'center', backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 5 }}>
-                      <Text style={{ color: C.muted, fontSize: 11, fontWeight: '700' }}>{day}</Text>
-                    </View>
-                  )}
-                  {message.role === 'user' ? (
-                    <View style={{ alignSelf: 'flex-end', maxWidth: compactChat ? '94%' : '90%', minWidth: 0, flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
-                      <View style={{ flexShrink: 1, minWidth: 0 }}>
-                        <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 21, borderBottomRightRadius: 7, paddingHorizontal: 16, paddingVertical: 12 }}>
-                          <Text style={{ color: '#FFFFFF', fontSize: 14, lineHeight: 20, fontWeight: '700' }}>{message.content}</Text>
-                        </LinearGradient>
-                        <Text style={{ color: C.muted, fontSize: 10, textAlign: 'right', marginTop: 3 }}>{timeLabel(message.createdAt)}</Text>
-                      </View>
-                      <ProfileAvatar name={n.profile.displayName} userId={n.user?.id} photoUpdatedAt={n.profile.profilePhotoUpdatedAt} localPhotoUri={n.profile.profilePhotoDataUri} size={34} />
-                    </View>
-                  ) : (
-                    <View style={{ flexDirection: 'row', gap: 9, alignItems: 'flex-end', maxWidth: '98%', minWidth: 0 }}>
-                      <View style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 14, padding: 3 }}>
-                        <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={38} pose="idle" />
-                      </View>
-                      <View style={{ flex: 1, minWidth: 0 }}>
-                        <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 21, borderBottomLeftRadius: 7, paddingHorizontal: 16, paddingVertical: 12 }}>
-                          <Text style={{ color: '#22C55E', fontSize: 10, lineHeight: 14, fontWeight: '900', marginBottom: 4 }}>● Based on today's log</Text>
-                          <Text style={{ color: C.text, fontSize: 14, lineHeight: 21 }}>
-                            {parseChatMarkdown(message.content).map((segment, index) => (
-                              <Text key={`${message.id}-${index}`} style={segment.bold ? { fontWeight: '800' } : undefined}>{segment.text}</Text>
-                            ))}
-                          </Text>
-                        </View>
-                        {renderActionCard(message.id)}
-                        <Text style={{ color: C.muted, fontSize: 10, marginTop: 3 }}>{timeLabel(message.createdAt)}</Text>
-                      </View>
-                    </View>
-                  )}
-                </View>
-              );
-            })}
+            {messageRows}
 
             {busy && (
               <View style={{ flexDirection: 'row', gap: 9, alignItems: 'center' }}>
@@ -922,47 +1058,19 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
               <Pressable accessibilityLabel="Remove photo" onPress={() => setPhoto(null)}><X size={19} color={C.muted} /></Pressable>
             </View>
           )}
-          <View style={{ flexDirection: 'row', gap: 6, alignItems: 'flex-end', backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 28, padding: 7, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: C.bg === '#000000' ? 0.35 : 0.12, shadowRadius: 16, elevation: 8 }}>
-            <Pressable accessibilityLabel="Attach food photo" onPress={() => {
-              Alert.alert('Send a photo', 'Ask your coach about the food in your photo.', [
-                { text: 'Gallery', onPress: () => void attachPhoto(false) },
-                { text: 'Camera', onPress: () => void attachPhoto(true) },
-                { text: 'Cancel', style: 'cancel' },
-              ]);
-            }} style={{ width: 42, height: 46, alignItems: 'center', justifyContent: 'center' }}>
-              <ImageIcon size={23} color="#A855F7" />
-            </Pressable>
-            <TextInput
-              accessibilityLabel="Message your coach"
-              placeholder="Message your coach"
-              placeholderTextColor={C.muted}
-              value={draft}
-              onChangeText={value => setDraft(value.slice(0, 1000))}
-              multiline
-              maxLength={1000}
-              editable={!busy}
-              selectionColor="#EC4899"
-              style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: C.text, ...CHAT_INPUT_STYLE }}
-            />
-            {!tinyChat && <Pressable accessibilityLabel="Paste message" onPress={() => void pasteClipboardText().then(text => { if (text) { setDraft(current => (current ? current + ' ' + text : text).slice(0, 1000)); } else setVoiceNote('Your clipboard is empty'); })}
-              style={{ width: 34, height: 46, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
-              <Copy size={18} color={C.muted} />
-            </Pressable>}
-            <Pressable accessibilityLabel={recording ? 'Stop dictation' : 'Dictate message'} onPress={() => void toggleDictation()}
-              style={{ width: 42, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: recording ? C.danger : 'transparent' }}>
-              {recording ? <Square size={17} color="#fff" /> : <Mic size={22} color={C.text} />}
-            </Pressable>
-            {!tinyChat && <Pressable accessibilityLabel="Start voice conversation" onPress={() => { setVoiceOpen(true); void hapticStrongSelection(); }}
-              style={{ width: 34, height: 46, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
-              <AudioLines size={20} color="#2563EB" />
-            </Pressable>}
-            <Pressable accessibilityLabel="Send message" disabled={busy || (!draft.trim() && !photo)} onPress={() => void send(draft)}
-              style={{ borderRadius: 23, width: 46, height: 46, overflow: 'hidden', opacity: busy || (!draft.trim() && !photo) ? 0.45 : 1 }}>
-              <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-                <ArrowUp color="#FFFFFF" size={21} strokeWidth={2.8} />
-              </LinearGradient>
-            </Pressable>
-          </View>
+          <CoachComposer
+            ref={composerRef}
+            themeMode={themeMode}
+            busy={busy}
+            recording={recording}
+            hasPhoto={!!photo}
+            tinyChat={tinyChat}
+            onSend={handleComposerSend}
+            onAttachPress={handleAttachPress}
+            onPasteEmpty={handlePasteEmpty}
+            onToggleDictation={handleToggleDictation}
+            onVoicePress={handleVoicePress}
+          />
           {!keyboardOpen && (
             <Text style={{ color: C.muted, fontSize: 10, textAlign: 'center', marginTop: 7 }}>
               Answers are based on your logged numbers. For medical advice, please ask a doctor.
