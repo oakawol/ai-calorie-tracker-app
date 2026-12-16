@@ -23,11 +23,12 @@ const RESPONSE_SCHEMA = {
   type: ['object', 'null'], additionalProperties: false,
   properties: {
     food_name: { type: 'string' }, serving_description: { type: 'string' },
-    estimated_calories: { type: 'integer' }, protein_g: { type: 'integer' },
-    carbs_g: { type: 'integer' }, fat_g: { type: 'integer' },
+    estimated_calories: { type: 'integer' }, protein_g: { type: 'number' },
+    carbs_g: { type: 'number' }, fat_g: { type: 'number' },
+    fiber_g: { type: 'number' }, sugar_g: { type: 'number' },
     confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
   },
-  required: ['food_name', 'serving_description', 'estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'confidence'],
+  required: ['food_name', 'serving_description', 'estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sugar_g', 'confidence'],
 };
 
 const TRANSCRIPT_SCHEMA = { type: 'object', additionalProperties: false, properties: { transcript: { type: 'string' } }, required: ['transcript'] };
@@ -159,7 +160,7 @@ async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal:
     try {
       const estimate = await geminiJson([{ text: buildVoiceParsePrompt(transcript, attempt > 0) }], RESPONSE_SCHEMA, apiKey, signal);
       if (estimate === null) throw new Error('No meal was understood. Try describing the foods and quantities again.');
-      const validated = validateEstimate(estimate); return input.correction ? { ...validated, transcript } : assertVoiceEstimateMatches(transcript, validated);
+      const validated = validateEstimate(estimate); if (validated.fiber_g === undefined || validated.sugar_g === undefined) throw new Error('Fiber and sugar were missing. Please try again.'); return input.correction ? { ...validated, transcript } : assertVoiceEstimateMatches(transcript, validated);
     } catch (error) {
       lastError = error;
       if (signal.aborted) throw error;
@@ -187,6 +188,7 @@ export async function estimateVoiceMeal(input: VoiceMealInput, externalSignal?: 
     const data = await oracleScannerRequest('/scanner/voice', { ...normalized }, controller.signal);
     if (data === null) throw new Error('No meal was understood. Try describing the foods and quantities again.');
     const estimate = validateEstimate(data);
+    if (estimate.fiber_g === undefined || estimate.sugar_g === undefined) throw new Error('Fiber and sugar were missing. Please try again.');
     const transcript = cleanTranscript(estimate.transcript ?? normalized.text ?? '');
     return normalized.correction ? { ...estimate, transcript } : assertVoiceEstimateMatches(transcript, estimate);
   } finally { clearTimeout(timer); externalSignal?.removeEventListener('abort', abortFromCaller); }

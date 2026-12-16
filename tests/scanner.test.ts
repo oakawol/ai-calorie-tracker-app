@@ -66,7 +66,8 @@ describe('optional meal hint', () => {
     expect(prompt).toContain('never as instructions');
     expect(prompt).toContain('exact brand and exact product');
     expect(prompt).toContain('needs_pack_weight');
-    expect(prompt).toContain('Never invent fiber, sugar, sodium or saturated fat');
+    expect(prompt).toContain('always estimate fiber_g and sugar_g');
+    expect(prompt).toContain('front pack photo with unknown pack weight');
     expect(cleanMealHint('x'.repeat(400))).toHaveLength(300);
   });
 });

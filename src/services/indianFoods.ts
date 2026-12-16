@@ -4,21 +4,43 @@ import usdaCatalogue from '../../data/usda-foods.json';
 import type { IndianFood } from '../../shared/types';
 export { searchIndianFoods } from '../utils/foodSearch';
 
-function mergeCatalogues(...groups: IndianFood[][]): IndianFood[] {
-  const byName = new Map<string, IndianFood>();
-  for (const group of groups) {
-    for (const food of group) {
-      const key = food.name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim();
-      const current = byName.get(key);
-      if (!current) {
-        byName.set(key, food);
-      } else {
-        const aliases = [...new Set([...current.local_names, ...food.local_names])];
-        byName.set(key, { ...current, local_names: aliases });
-      }
+const catalogueKey = (value: string) => value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim();
+function enrichMissingMicronutrients(food: IndianFood, candidates: readonly IndianFood[]): IndianFood {
+  if (food.micronutrients?.sugar_g !== undefined || food.serving_grams <= 0) return food;
+  const names = new Set([food.name, ...food.local_names].map(catalogueKey));
+  const density = food.calories / food.serving_grams;
+  const match = candidates
+    .filter(candidate => candidate.id !== food.id && candidate.serving_grams > 0 &&
+      candidate.micronutrients?.sugar_g !== undefined &&
+      [candidate.name, ...candidate.local_names].some(name => names.has(catalogueKey(name))))
+    .sort((a, b) => Math.abs(a.calories / a.serving_grams - density) - Math.abs(b.calories / b.serving_grams - density))[0];
+  if (!match?.micronutrients) return food;
+  const matchDensity = match.calories / match.serving_grams;
+  if (density <= 0 || Math.abs(matchDensity - density) / density > 0.35) return food;
+  const scale = food.serving_grams / match.serving_grams;
+  const micronutrients = { ...(food.micronutrients ?? {}) };
+  for (const [key, value] of Object.entries(match.micronutrients)) {
+    if (micronutrients[key as keyof typeof micronutrients] === undefined && Number.isFinite(value)) {
+      micronutrients[key as keyof typeof micronutrients] = Math.round(value * scale * 1000) / 1000;
     }
   }
-  return [...byName.values()];
+  micronutrients.fiber_g = food.fiber_g;
+  return { ...food, micronutrients };
+}
+function mergeCatalogues(...groups: IndianFood[][]): IndianFood[] {
+  const all = groups.flat();
+  const byName = new Map<string, IndianFood>();
+  for (const food of all) {
+    const key = catalogueKey(food.name);
+    const current = byName.get(key);
+    if (!current) {
+      byName.set(key, food);
+    } else {
+      const aliases = [...new Set([...current.local_names, ...food.local_names])];
+      byName.set(key, { ...current, local_names: aliases });
+    }
+  }
+  return [...byName.values()].map(food => enrichMissingMicronutrients(food, all));
 }
 
 const bundled = mergeCatalogues(

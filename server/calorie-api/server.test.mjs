@@ -2082,6 +2082,6 @@ test('weekly report recalculates Jhatva ingredients and coverage', async () => {
   assert.equal(report.totals.fiber, 20.3);
   assert.equal(Math.round(report.micros.calcium_mg * 10) / 10, 576.8);
   assert.equal(Math.round(report.micros.potassium_mg * 10) / 10, 1555.7);
-  assert.ok(report.microRows.find(row => row.key === 'sugar_g').coveragePct < 100);
+  assert.equal(report.microRows.find(row => row.key === 'sugar_g').coveragePct, 100);
   assert.ok(report.microCoveragePct > 0);
 });

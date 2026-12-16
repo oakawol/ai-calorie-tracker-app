@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { microSummary } from '../shared/microSummary';
+import { buildVoiceParsePrompt } from '../shared/voiceMeal';
+import { getBundledIndianFoods, searchIndianFoods } from '../src/services/indianFoods';
+import { AI_MEAL_PROMPT } from '../src/services/aiMealScanner';
 import type { FoodLog } from '../shared/types';
 
 const screen = readFileSync('client/screens/LogScreen.tsx', 'utf8');
@@ -37,5 +40,32 @@ describe('food confirm fiber and sugar fields', () => {
   it('carries fiber and sugar from AI voice text and correction estimates', () => {
     expect(screen).toContain('fiber: estimate.fiber_g, sugar: estimate.sugar_g');
     expect(screen).toContain('fiber: estimate.fiber_g ?? snapshot.fiber, sugar: estimate.sugar_g ?? snapshot.sugar');
+  });
+});
+
+
+describe('fiber and sugar generation', () => {
+  it('requires structured fiber and sugar in voice text correction and ordinary photo prompts', () => {
+    expect(buildVoiceParsePrompt('chia seeds')).toContain('"fiber_g":0,"sugar_g":0');
+    expect(buildVoiceParsePrompt('chia seeds')).toContain('must never be omitted');
+    expect(AI_MEAL_PROMPT).toContain('always estimate fiber_g and sugar_g');
+    expect(AI_MEAL_PROMPT).toContain('front pack photo with unknown pack weight');
+  });
+
+  it('finds chia seeds with real fiber and sugar and scales totals', () => {
+    const chia = searchIndianFoods('chia seeds', getBundledIndianFoods(), [], 5)[0]!;
+    expect(chia.name).toBe('Chia Seeds');
+    expect(chia.servingGrams).toBe(12);
+    expect(chia.fiber).toBe(4);
+    expect(chia.sugar).toBe(0);
+    const entry: FoodLog = {
+      id: 'chia', name: chia.name, serving: '2 × 1 tablespoon (~12 g) (2 serving)', source: 'search',
+      macros: { calories: 116, protein: 4, carbs: 10, fat: 7.4 }, fiber: 8, sugar: 0,
+      date: '2026-12-16', meal: 'breakfast', createdAt: '2026-12-16T10:00:00.000Z',
+    };
+    const summary = microSummary([entry], getBundledIndianFoods());
+    expect(summary.fiberG).toBe(8);
+    expect(summary.sugarG).toBe(0);
+    expect(summary.rows.find(row => row.key === 'sugar_g')?.known).toBe(true);
   });
 });

@@ -101,17 +101,16 @@ export function indianFoodToFood(food: IndianFood): Food {
     macros: { calories: food.calories, protein: food.protein_g, carbs: food.carbs_g, fat: food.fat_g },
     fiber: food.fiber_g,
     ...(food.micronutrients ? { micronutrients: { ...food.micronutrients } } : {}),
-    ...(food.micronutrients ? {
-      sugar: food.micronutrients.sugar_g,
-      sodiumMg: food.micronutrients.sodium_mg,
-      saturatedFat: food.micronutrients.saturated_fat_g,
-    } : {}),
+    ...(food.micronutrients?.sugar_g !== undefined ? { sugar: food.micronutrients.sugar_g } : {}),
+    ...(food.micronutrients?.sodium_mg !== undefined ? { sodiumMg: food.micronutrients.sodium_mg } : {}),
+    ...(food.micronutrients?.saturated_fat_g !== undefined ? { saturatedFat: food.micronutrients.saturated_fat_g } : {}),
     nutritionPer100g: {
       calories: Math.round(food.calories * per100),
       protein: Math.round(food.protein_g * per100 * 10) / 10,
       carbs: Math.round(food.carbs_g * per100 * 10) / 10,
       fat: Math.round(food.fat_g * per100 * 10) / 10,
       fiber: Math.round(food.fiber_g * per100 * 10) / 10,
+      ...(food.micronutrients?.sugar_g !== undefined ? { sugar: Math.round(food.micronutrients.sugar_g * per100 * 10) / 10 } : {}),
     },
     sourceName: food.id.startsWith('usda-') ? 'USDA FoodData Central' : 'Oakawol curated database',
   };

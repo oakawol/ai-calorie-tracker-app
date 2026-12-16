@@ -84,7 +84,7 @@ describe('ingredient micronutrient totals', () => {
     expect(row('iron_mg').value).toBe(5.5);
     expect(summary.vitaminsPct).toBeGreaterThan(0);
     expect(summary.mineralsPct).toBeGreaterThan(0);
-    expect(row('sugar_g').coveragePct).toBeLessThan(100);
+    expect(row('sugar_g').coveragePct).toBe(100);
     expect(row('vitamin_a_mcg').coveragePct).toBeLessThan(100);
   });
 

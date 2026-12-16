@@ -1003,6 +1003,15 @@ export default function LogScreen() {
         }
         const servingGrams = quick.servingGrams.trim() ? Number(quick.servingGrams) : undefined;
         const macros = { calories: Number(quick.calories), protein: Number(quick.protein), carbs: Number(quick.carbs), fat: Number(quick.fat) };
+        const catalogueMatch = missingBarcode ? undefined : indianFoods.find(item =>
+          [item.name, ...item.local_names].some(name => normalizeFoodName(name) === normalizeFoodName(quick.name)));
+        const catalogueScale = catalogueMatch && catalogueMatch.serving_grams > 0
+          ? (servingGrams ?? catalogueMatch.serving_grams) / catalogueMatch.serving_grams : 1;
+        const manualFiber = quick.fiber.trim() ? Number(quick.fiber)
+          : catalogueMatch ? Math.round(catalogueMatch.fiber_g * catalogueScale * 10) / 10 : undefined;
+        const manualSugar = quick.sugar.trim() ? Number(quick.sugar)
+          : catalogueMatch?.micronutrients?.sugar_g !== undefined
+            ? Math.round(catalogueMatch.micronutrients.sugar_g * catalogueScale * 10) / 10 : undefined;
         const per100 = servingGrams ? 100 / servingGrams : undefined;
         openPreview({
           id: missingBarcode ? 'off-' + missingBarcode : 'manual-' + Date.now(),
@@ -1014,8 +1023,8 @@ export default function LogScreen() {
           ...(servingGrams ? { servingGrams } : {}),
           source: missingBarcode ? 'barcode' : 'manual',
           macros,
-          ...(quick.fiber.trim() ? { fiber: Number(quick.fiber) } : {}),
-          ...(quick.sugar.trim() ? { sugar: Number(quick.sugar) } : {}),
+          ...(manualFiber !== undefined ? { fiber: manualFiber } : {}),
+          ...(manualSugar !== undefined ? { sugar: manualSugar } : {}),
           ...(quick.sodium.trim() ? { sodiumMg: Number(quick.sodium) } : {}),
           ...(quick.saturatedFat.trim() ? { saturatedFat: Number(quick.saturatedFat) } : {}),
           ...(per100 ? { nutritionPer100g: {
@@ -1023,7 +1032,8 @@ export default function LogScreen() {
             protein: Math.round(macros.protein * per100 * 10) / 10,
             carbs: Math.round(macros.carbs * per100 * 10) / 10,
             fat: Math.round(macros.fat * per100 * 10) / 10,
-            ...(quick.fiber.trim() ? { fiber: Math.round(Number(quick.fiber) * per100 * 10) / 10 } : {}),
+            ...(manualFiber !== undefined ? { fiber: Math.round(manualFiber * per100 * 10) / 10 } : {}),
+            ...(manualSugar !== undefined ? { sugar: Math.round(manualSugar * per100 * 10) / 10 } : {}),
           } } : {}),
         });
       }} />

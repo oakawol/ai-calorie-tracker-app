@@ -5,7 +5,8 @@ import { getScannerCredentials } from '../lib/scannerSettings';
 export const AI_MEAL_PROMPT = `You are a precision nutritionist AI. Analyze the meal in this image and estimate its nutritional content.
 Read all visible packaging text before estimating. If a branded packaged food is visible, food_name must include the exact brand and exact product and variant printed on the pack, never a generic food name. Include visible claims such as No Palm Oil in food_name when printed. Set brand to the exact printed brand.
 Do not invent pack weight or exact nutrition when pack weight or the nutrition label is not visible. If pack weight is unknown, set needs_pack_weight true, serving_description to "1 pack", and confidence to low or medium. Still give a nonzero typical single pack estimate. Never return zero calories for visible food. The app will ask the user to confirm pack weight from the back label.
-Never invent fiber, sugar, sodium or saturated fat from a front pack photo. Omit those fields unless a nutrition label is clearly visible and printed.
+For an ordinary unpackaged meal, always estimate fiber_g and sugar_g for the visible portion from typical nutrition values for the identified foods. They are required fields and must never be omitted for an identifiable meal. Use 0 only when the food truly has no fiber or no sugar. Fiber and sugar each cannot exceed total carbs. Omit sodium_mg and saturated_fat_g unless they can be estimated reliably or a nutrition label is clearly visible.
+For a front pack photo with unknown pack weight, never invent fiber, sugar, sodium or saturated fat. Omit those fields and set needs_pack_weight true unless a nutrition label is clearly visible and printed.
 Return ONLY valid JSON with no markdown or extra text, matching this exact schema:
 {
   "food_name": "string (exact brand and product for packaged food, otherwise concise meal name)",
@@ -17,9 +18,11 @@ Return ONLY valid JSON with no markdown or extra text, matching this exact schem
   "protein_g": number,
   "carbs_g": number,
   "fat_g": number,
+  "fiber_g": number,
+  "sugar_g": number,
   "confidence": "high" | "medium" | "low"
 }
-Omit pack_weight_grams when weight is not visible. If multiple items are visible, combine them into a single meal estimate. Round calories to the nearest integer and macros to one decimal.`;
+Omit fiber_g and sugar_g only for a front pack photo with unknown pack weight. Omit pack_weight_grams when weight is not visible. If multiple items are visible, combine them into a single meal estimate. Round calories to the nearest integer and macros to one decimal.`;
 
 export const AI_LABEL_PROMPT = `You read packaged food nutrition labels exactly as printed. This is the last fallback after barcode databases had no usable record.
 Return ONLY valid JSON with no markdown or extra text, matching this exact schema:
@@ -140,6 +143,28 @@ export interface PacketScanPhoto {
   base64: string;
   mimeType?: string;
   role: 'front' | 'back_label';
+}
+
+function cleanPhotoEstimate(estimate: ScannerEstimate, kind: string): ScannerEstimate {
+  if (kind === 'packet') return cleanPacketEstimate(estimate);
+  if (kind === 'label') return estimate;
+  if (!estimate.needs_pack_weight) return estimate;
+  const {
+    quantity: _quantity,
+    serving_grams: _servingGrams,
+    pack_weight_grams: _packWeightGrams,
+    fiber_g: _fiber,
+    sugar_g: _sugar,
+    sodium_mg: _sodium,
+    saturated_fat_g: _saturatedFat,
+    ...clean
+  } = estimate;
+  return {
+    ...clean,
+    serving_description: '1 pack',
+    confidence: estimate.confidence === 'high' ? 'medium' : estimate.confidence,
+    source_badges: ['front', 'unknown'],
+  };
 }
 
 function cleanPacketEstimate(estimate: ScannerEstimate): ScannerEstimate {
@@ -331,11 +356,11 @@ async function scanPhotos(images: ScanPhotoInput[], prompt: string, serverBody: 
   try {
     if (mode === 'openai') {
       if (!openAiKey) throw new Error('Add your OpenAI compatible key in Profile to scan meals.');
-      return await scanWithOpenAiCompatible(images, { key: openAiKey, baseUrl: openAiBaseUrl, model: openAiModel }, controller.signal, prompt);
+      return cleanPhotoEstimate(await scanWithOpenAiCompatible(images, { key: openAiKey, baseUrl: openAiBaseUrl, model: openAiModel }, controller.signal, prompt), String(serverBody.kind ?? 'photo'));
     }
     if (mode === 'byok') {
       if (!apiKey) throw new Error('Add your Google AI Studio key in Profile to use your own meal scanner.');
-      return await scanWithOwnKey(images, apiKey, controller.signal, prompt, retryLabel);
+      return cleanPhotoEstimate(await scanWithOwnKey(images, apiKey, controller.signal, prompt, retryLabel), String(serverBody.kind ?? 'photo'));
     }
     // Server scanner mode goes to the private calorie API. Provider keys stay
     // server side and the Oakawol email session is required.
@@ -352,7 +377,7 @@ async function scanPhotos(images: ScanPhotoInput[], prompt: string, serverBody: 
       } : {}),
       ...serverBody,
     }, controller.signal);
-    return validateEstimate(data);
+    return cleanPhotoEstimate(validateEstimate(data), String(serverBody.kind ?? 'photo'));
   } finally {
     clearTimeout(timeout);
     externalSignal?.removeEventListener('abort', abortFromCaller);

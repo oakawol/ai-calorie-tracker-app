@@ -4,7 +4,7 @@ vi.mock('react-native', () => ({ Platform: { OS: 'web' } }));
 vi.mock('../src/lib/scannerSettings', () => ({ getScannerCredentials: state.credentials }));
 vi.mock('../src/lib/oracleAuth', () => ({ oracleScannerRequest: state.oracle }));
 import { audioUriToPayload, estimateVoiceMeal } from '../src/services/voiceMealLogger';
-const estimate = { food_name: 'Roti aur dal', serving_description: '2 roti, 1 katori dal', estimated_calories: 420, protein_g: 16, carbs_g: 65, fat_g: 11, confidence: 'medium', transcript: '2 roti aur ek katori dal' };
+const estimate = { food_name: 'Roti aur dal', serving_description: '2 roti, 1 katori dal', estimated_calories: 420, protein_g: 16, carbs_g: 65, fat_g: 11, fiber_g: 8, sugar_g: 2, confidence: 'medium', transcript: '2 roti aur ek katori dal' };
 const audio = 'AAAA'.repeat(30);
 const key = 'test-secret';
 let request: ReturnType<typeof vi.fn>;
@@ -22,7 +22,7 @@ describe('voice meal service with mocked transports', () => {
     expect(url).not.toContain(key); expect(options.headers['x-goog-api-key']).toBe(key);
     expect(JSON.parse(options.body).contents[0].parts[0].text).toContain('Transcript as JSON data: "2 roti aur ek katori dal"');
     request.mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ transcript: 'char roti aur thoda sa chawal' }) }] } }] })));
-    request.mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ food_name: '4 rotis and rice', serving_description: '4 roti, thoda sa chawal', estimated_calories: 470, protein_g: 14, carbs_g: 80, fat_g: 10, confidence: 'high' }) }] } }] })));
+    request.mockResolvedValueOnce(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ food_name: '4 rotis and rice', serving_description: '4 roti, thoda sa chawal', estimated_calories: 470, protein_g: 14, carbs_g: 80, fat_g: 10, fiber_g: 7, sugar_g: 1, confidence: 'high' }) }] } }] })));
     const heard = await estimateVoiceMeal({ audioBase64: audio, mimeType: 'audio/mp4' });
     expect(heard.transcript).toBe('char roti aur thoda sa chawal');
     expect(heard.food_name).toContain('4 rotis');
