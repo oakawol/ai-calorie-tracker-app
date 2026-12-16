@@ -7,6 +7,7 @@ import { useNutrition } from '../src/store';
 import { oracleDeleteProfilePhoto, oracleUploadProfilePhoto } from '../src/lib/oracleAuth';
 import { hapticStrongSelection } from '../src/utils/haptics';
 import ProfileAvatar from './ProfileAvatar';
+import { prepareOrientedPhoto } from '../src/services/preparePhoto';
 import { C, Card, s } from './ui';
 
 export default function ProfilePhotoEditor({ compact = false, embedded = false }: { compact?: boolean; embedded?: boolean }) {
@@ -16,11 +17,12 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
   const hasPhoto = Boolean(n.profile.profilePhotoDataUri || n.profile.profilePhotoUpdatedAt);
 
   const saveAsset = async (asset: ImagePicker.ImagePickerAsset) => {
-    const side = Math.min(asset.width, asset.height);
+    const oriented = await prepareOrientedPhoto(asset.uri, { exif: asset.exif, quality: 1 });
+    const side = Math.min(oriented.width, oriented.height);
     const cropped = await manipulateAsync(
-      asset.uri,
+      oriented.uri,
       [
-        { crop: { originX: Math.max(0, (asset.width - side) / 2), originY: Math.max(0, (asset.height - side) / 2), width: side, height: side } },
+        { crop: { originX: Math.max(0, (oriented.width - side) / 2), originY: Math.max(0, (oriented.height - side) / 2), width: side, height: side } },
         { resize: { width: 512, height: 512 } },
       ],
       { compress: 0.82, format: SaveFormat.JPEG, base64: true },
@@ -54,6 +56,7 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
         allowsEditing: true,
         aspect: [1, 1],
         quality: 0.92,
+        exif: true,
       };
       const result = source === 'camera'
         ? await ImagePicker.launchCameraAsync(options)

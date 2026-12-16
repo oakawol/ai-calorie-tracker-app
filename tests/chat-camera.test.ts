@@ -29,7 +29,7 @@ describe('chat camera', () => {
     expect(camera).toContain('Caption');
     expect(camera).toContain('Retake');
     expect(camera).toContain('Send media');
-    expect(camera).toContain("takePictureAsync({ quality: 1 })");
+    expect(camera).toContain("takePictureAsync({ quality: 1, exif: true })");
     expect(camera).toContain('videoQuality="1080p"');
   });
 });

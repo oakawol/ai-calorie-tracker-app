@@ -1982,6 +1982,12 @@ test('chat push token mute and test endpoints work without exposing tokens', asy
   })).json();
   assert.equal(muted.muted, true);
   assert.equal(muted.room.muted, true);
+  assert.equal(muted.room.mentionNotifications, true);
+  const mentionOff = await (await fetch(`${base}/rooms/${room.id}/mute-room`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ muted: true, mentionNotifications: false }),
+  })).json();
+  assert.equal(mentionOff.mentionNotifications, false);
+  assert.equal(mentionOff.room.mentionNotifications, false);
   const unmuted = await (await fetch(`${base}/rooms/${room.id}/mute-room`, {
     method: 'POST', headers: h1, body: JSON.stringify({ muted: false }),
   })).json();
@@ -2213,6 +2219,16 @@ test('ntfy companion setup is private and chat alerts respect mute and mention',
   assert.equal(publishes.length, 3);
   assert.equal(publishes[2].body.priority, 5);
   assert.match(publishes[2].body.title, /mentioned/);
+
+  await fetch(`${base}/rooms/${room.id}/mute-room`, {
+    method: 'POST', headers: h2, body: JSON.stringify({ muted: true, mentionNotifications: false }),
+  });
+  await fetch(`${base}/rooms/${room.id}/messages`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ kind: 'text', text: '@Dost quiet mention hello' }),
+  });
+  await new Promise(resolve => setTimeout(resolve, 250));
+  publishes = calls.filter(call => call.url === '/' && call.authorization === `Bearer ${publisherToken}`);
+  assert.equal(publishes.length, 3);
 
   const disconnected = await fetch(`${base}/rooms/ntfy`, { method: 'DELETE', headers: h2 });
   assert.equal(disconnected.status, 200);

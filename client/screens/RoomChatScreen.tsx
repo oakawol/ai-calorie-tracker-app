@@ -6,7 +6,7 @@ import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
-import { Ban, Camera, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreHorizontal, Music, Copy, Pause, Play, Square, Video, Plus, Search, Send, Smile, Trash2, Users, X, Footprints } from 'lucide-react-native';
+import { Ban, Bell, BellOff, Camera, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreHorizontal, Music, Copy, Pause, Play, Square, Video, Plus, Search, Send, Smile, Trash2, Users, X, Footprints } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
@@ -50,6 +50,7 @@ import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayou
 import { formatFileSize, isHdRoomImage, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
+import { orientedPhotoDisplayUri, preparePhotoBase64 } from '../../src/services/preparePhoto';
 import { localDate } from '../../shared/dates';
 import { stepsDistanceKm } from '../../shared/insights';
 import { fiberGoalG, stepsKcal, sumMacros, waterGoalMl } from '../../shared/nutrition';
@@ -74,7 +75,7 @@ function isEmojiOnly(text: string): boolean {
 }
 const EMOJIS = ['😀', '😂', '❤️', '👍', '🙏', '😮', '😢', '🔥', '💪', '🥗', '🍎', '☕', '🎉', '👏', '😴', '🤔'];
 type ChatDisplayItem = { kind: 'message'; message: RoomMessage } | { kind: 'stack'; key: string; messages: RoomMessage[] } | { kind: 'album'; key: string; message: RoomMessage; messages: RoomMessage[] } | { kind: 'unread'; key: string; count: number };
-interface PickedAlbumPhoto { uri: string; mimeType: string; fileName: string; size?: number; width: number; height: number }
+interface PickedAlbumPhoto { uri: string; displayUri?: string; exif?: unknown; mimeType: string; fileName: string; size?: number; width: number; height: number }
 interface FullImageState {
   message: RoomMessage;
   album?: RoomMessage[];
@@ -893,13 +894,28 @@ function DocumentBubble({ roomId, message, own, colors, onLongPress }: { roomId:
   );
 }
 
+function localPhotoNeedsOrientedDisplay(message: RoomMessage): boolean {
+  return Boolean(message.localUri && ['image/jpeg', 'image/heic', 'image/heif'].includes(message.originalMimeType || message.mimeType || ''));
+}
+
 function ImageBubble({ roomId, message, onOpen, onLongPress }: { roomId: string; message: RoomMessage; onOpen: (message: RoomMessage) => void; onLongPress: (message: RoomMessage) => void }) {
   const localNeedsPreview = Boolean(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType));
-  const [uri, setUri] = useState<string | null>(() => localNeedsPreview ? null : message.localUri ?? roomMediaThumbCachedUriSync(roomId, message));
+  const localNeedsOrientation = localPhotoNeedsOrientedDisplay(message);
+  const [uri, setUri] = useState<string | null>(() => localNeedsPreview || localNeedsOrientation ? null : message.localUri ?? roomMediaThumbCachedUriSync(roomId, message));
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let alive = true;
-    if (message.localUri) { setUri(localNeedsPreview ? null : message.localUri); return () => { alive = false; }; }
+    if (message.localUri) {
+      if (localNeedsPreview) { setUri(null); return () => { alive = false; }; }
+      if (localNeedsOrientation) {
+        orientedPhotoDisplayUri(message.localUri, { maxSide: 720, quality: 0.82 })
+          .then(value => { if (alive) setUri(value); })
+          .catch(() => { if (alive) setUri(message.localUri ?? null); });
+        return () => { alive = false; };
+      }
+      setUri(message.localUri);
+      return () => { alive = false; };
+    }
     const saved = roomMediaThumbCachedUriSync(roomId, message);
     if (saved) { setUri(saved); return () => { alive = false; }; }
     // Bubble shows the saved quality 80 thumbnail. Tap opens the original.
@@ -932,10 +948,20 @@ function ImageBubble({ roomId, message, onOpen, onLongPress }: { roomId: string;
 
 
 function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { roomId: string; message: RoomMessage; style: object; overlay?: string; onPress: () => void; onLongPress: () => void }) {
-  const [uri, setUri] = useState<string | null>(() => message.localUri ?? roomMediaThumbCachedUriSync(roomId, message));
+  const localNeedsOrientation = localPhotoNeedsOrientedDisplay(message);
+  const [uri, setUri] = useState<string | null>(() => localNeedsOrientation ? null : message.localUri ?? roomMediaThumbCachedUriSync(roomId, message));
   useEffect(() => {
     let alive = true;
-    if (message.localUri) { setUri(message.localUri); return () => { alive = false; }; }
+    if (message.localUri) {
+      if (localNeedsOrientation) {
+        orientedPhotoDisplayUri(message.localUri, { maxSide: 720, quality: 0.82 })
+          .then(value => { if (alive) setUri(value); })
+          .catch(() => { if (alive) setUri(message.localUri ?? null); });
+        return () => { alive = false; };
+      }
+      setUri(message.localUri);
+      return () => { alive = false; };
+    }
     const saved = roomMediaThumbCachedUriSync(roomId, message);
     if (saved) { setUri(saved); return () => { alive = false; }; }
     roomImageThumbDataUri(roomId, message.id, message)
@@ -1528,6 +1554,8 @@ export default function RoomChatScreen() {
   const [showEmoji, setShowEmoji] = useState(false);
   const [showAttach, setShowAttach] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
+  const [notificationRoomId, setNotificationRoomId] = useState<string | null>(null);
+  const [notificationBusy, setNotificationBusy] = useState(false);
   const [showJoin, setShowJoin] = useState(false);
   const [showMembers, setShowMembers] = useState(false);
   const [chatFontSize, setChatFontSize] = useState(16);
@@ -2222,6 +2250,25 @@ export default function RoomChatScreen() {
     toastTimer.current = setTimeout(() => { setToastText(''); setToastAction(null); }, action ? 6000 : 2200);
   }
 
+  async function updateRoomNotifications(room: ChatRoom, muted: boolean, mentionNotifications: boolean) {
+    if (notificationBusy) return;
+    const previous = roomsRef.current;
+    setNotificationBusy(true);
+    setError('');
+    applyRooms(previous.map(item => item.id === room.id ? { ...item, muted, mentionNotifications } : item));
+    void hapticStrongSelection();
+    try {
+      const result = await muteChatRoom(room.id, muted, mentionNotifications);
+      applyRooms(roomsRef.current.map(item => item.id === room.id ? { ...item, ...result.room, unread: item.unread, mentionUnread: item.mentionUnread } : item));
+      showToast(muted ? `Notifications off for ${roomDisplayTitle(room, me)}` : `Notifications on for ${roomDisplayTitle(room, me)}`);
+    } catch (e) {
+      applyRooms(previous);
+      setError(e instanceof Error ? e.message : 'Notifications could not be changed.');
+    } finally {
+      setNotificationBusy(false);
+    }
+  }
+
   const persistQueue = useCallback((entries: QueuedRoomEntry[]) => {
     queueRef.current = entries;
     setQueue(entries);
@@ -2463,6 +2510,7 @@ export default function RoomChatScreen() {
       allowsMultipleSelection: true,
       selectionLimit: limit,
       orderedSelection: true,
+      exif: true,
       preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
     });
     return picked.canceled ? [] : picked.assets;
@@ -2474,6 +2522,7 @@ export default function RoomChatScreen() {
     if (!mimeType) throw new Error('One photo format is not supported. Use the file button for TIFF, BMP or SVG photos.');
     return {
       uri: asset.uri,
+      exif: asset.exif,
       mimeType,
       fileName: asset.fileName || `photo.${classifyRoomMediaFile(mimeType, asset.uri)?.extension || 'jpg'}`,
       size: asset.fileSize ?? undefined,
@@ -2481,6 +2530,15 @@ export default function RoomChatScreen() {
       height: asset.height,
     };
   };
+
+  const withAlbumDisplayUris = async (photos: PickedAlbumPhoto[]): Promise<PickedAlbumPhoto[]> => Promise.all(photos.map(async photo => {
+    if (!['image/jpeg', 'image/heic', 'image/heif'].includes(photo.mimeType)) return photo;
+    try {
+      return { ...photo, displayUri: await orientedPhotoDisplayUri(photo.uri, { exif: photo.exif, maxSide: 720, quality: 0.82 }) };
+    } catch {
+      return photo;
+    }
+  }));
 
   const sendGalleryMedia = async () => {
     setShowAttach(false);
@@ -2525,7 +2583,7 @@ export default function RoomChatScreen() {
         setDraft(''); setReplyTo(null);
         return;
       }
-      setAlbumDraft({ photos, caption: draftRef.current.trim() });
+      setAlbumDraft({ photos: await withAlbumDisplayUris(photos), caption: draftRef.current.trim() });
     });
   };
 
@@ -2537,7 +2595,7 @@ export default function RoomChatScreen() {
       const assets = await pickGalleryAssets(remaining);
       if (!assets.length) return;
       if (assets.some(asset => asset.type === 'video')) throw new Error('Videos go one at a time. Add photos only to this album.');
-      const additions = assets.map(toPickedPhoto).filter(photo => !albumDraft.photos.some(old => old.uri === photo.uri));
+      const additions = await withAlbumDisplayUris(assets.map(toPickedPhoto).filter(photo => !albumDraft.photos.some(old => old.uri === photo.uri)));
       setAlbumDraft(current => current ? { ...current, photos: [...current.photos, ...additions].slice(0, ROOM_ALBUM_MAX_PHOTOS) } : current);
       void hapticButtonPress();
     });
@@ -2789,12 +2847,12 @@ export default function RoomChatScreen() {
     if (!activeRoom) return;
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) throw new Error('Photo permission was not granted.');
-    const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, base64: true });
+    const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, exif: true });
     const asset = picked.canceled ? null : picked.assets[0];
-    if (!asset?.base64) return;
+    if (!asset?.uri) return;
     if ((asset.fileSize ?? 0) > 5 * 1024 * 1024) throw new Error('Please keep the photo under 5 MB.');
-    const mimeType = asset.mimeType && ['image/jpeg', 'image/png', 'image/webp'].includes(asset.mimeType) ? asset.mimeType : 'image/jpeg';
-    const result = await setRoomWallpaperPhoto(activeRoom.id, mimeType, asset.base64);
+    const base64 = await preparePhotoBase64(asset.uri, asset.width, asset.height, 1600, asset.exif);
+    const result = await setRoomWallpaperPhoto(activeRoom.id, 'image/jpeg', base64);
     setRooms(current => current.map(room => room.id === activeRoom.id ? result.room : room));
     setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, result.message]);
     setShowWallpaper(false);
@@ -2814,13 +2872,13 @@ export default function RoomChatScreen() {
       : await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) throw new Error('Photo permission was not granted.');
     const picked = fromCamera
-      ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8, base64: true, allowsEditing: true, aspect: [1, 1] })
-      : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, base64: true, allowsEditing: true, aspect: [1, 1] });
+      ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8, exif: true, allowsEditing: true, aspect: [1, 1] })
+      : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, exif: true, allowsEditing: true, aspect: [1, 1] });
     const asset = picked.canceled ? null : picked.assets[0];
-    if (!asset?.base64) return;
+    if (!asset?.uri) return;
     if ((asset.fileSize ?? 0) > 5 * 1024 * 1024) throw new Error('Please keep the photo under 5 MB.');
-    const mimeType = asset.mimeType && ['image/jpeg', 'image/png', 'image/webp'].includes(asset.mimeType) ? asset.mimeType : 'image/jpeg';
-    const result = await setRoomIconPhoto(activeRoom.id, mimeType, asset.base64);
+    const base64 = await preparePhotoBase64(asset.uri, asset.width, asset.height, 512, asset.exif);
+    const result = await setRoomIconPhoto(activeRoom.id, 'image/jpeg', base64);
     setRooms(current => current.map(room => room.id === activeRoom.id ? result.room : room));
     setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, result.message]);
     setShowIcon(false);
@@ -2997,7 +3055,7 @@ export default function RoomChatScreen() {
     const localNeedsPreview = Boolean(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType));
     const previewUri = previewOverride !== undefined
       ? previewOverride
-      : message.queued && message.localUri && !localNeedsPreview
+      : message.queued && message.localUri && !localNeedsPreview && !localPhotoNeedsOrientedDisplay(message)
         ? message.localUri
         : roomMediaThumbCachedUriSync(roomId, message);
     setFullImage({
@@ -3022,11 +3080,14 @@ export default function RoomChatScreen() {
     }
     if (message.queued && message.localUri) {
       roomImageLocalInfo(message.localUri, message)
-        .then(info => {
+        .then(async info => {
+          const uri = localPhotoNeedsOrientedDisplay(message)
+            ? await orientedPhotoDisplayUri(info.uri, { maxSide: 4096, quality: 0.94 }).catch(() => info.uri)
+            : info.uri;
           if (!isCurrent()) return;
           setFullImage(current => current?.message.id === message.id ? {
             ...current,
-            uri: info.uri,
+            uri,
             detectedMimeType: info.mimeType,
             status: info.mimeType ? 'loading' : 'unsupported',
           } : current);
@@ -3539,13 +3600,8 @@ export default function RoomChatScreen() {
           renderItem={({ item: room }) => {
             const other = room.members.find(member => member.userId !== me);
             return (
-              <Pressable accessibilityLabel={`Open room ${roomDisplayTitle(room, me)}. Long press for room options`} onPress={() => void openRoom(room)}
-                onLongPress={() => Alert.alert(roomDisplayTitle(room, me), 'Room options', [
-                  { text: room.pinned ? 'Unpin room' : 'Pin room', onPress: () => void act(async () => { await pinChatRoom(room.id, !room.pinned); await refreshRooms(); }) },
-                  { text: room.muted ? 'Unmute notifications' : 'Mute notifications', onPress: () => void act(async () => { await muteChatRoom(room.id, !room.muted); await refreshRooms(); }) },
-                  { text: 'Leave room', style: 'destructive', onPress: () => void act(async () => { await leaveRoom(room.id); clearChatMediaRoomCache(room.id, accountRef.current); if (accountRef.current) await removeCachedRoom(accountRef.current, room.id); await refreshRooms(); }) },
-                  { text: 'Cancel', style: 'cancel' },
-                ])}
+              <Pressable accessibilityLabel={`Open room ${roomDisplayTitle(room, me)}. Long press for chat notifications`} onPress={() => void openRoom(room)}
+                onLongPress={() => { void hapticStrongSelection(); setNotificationRoomId(room.id); }}
                 style={[styles.roomRow, { backgroundColor: colors.card, borderColor: room.unread > 0 ? dm.accent : 'transparent', borderWidth: room.unread > 0 ? 1.5 : 0 }]}>
                 <View style={[styles.roomAvatar, { backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
                   <RoomIconView room={room} accountId={me} fallbackName={other ? memberDisplayName(other) : room.name} fallbackUserId={other?.userId} fallbackAvatarRef={other?.avatarId} size={44} />
@@ -3553,7 +3609,9 @@ export default function RoomChatScreen() {
                 </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <Text numberOfLines={1} style={{ flex: 1, color: colors.text, fontSize: 16, fontWeight: room.unread > 0 ? '900' : '700' }}>{roomDisplayTitle(room, me)}</Text>
+                    <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: colors.text, fontSize: 16, fontWeight: room.unread > 0 ? '900' : '700' }}>{roomDisplayTitle(room, me)}</Text>
+                    {!!room.muted && <BellOff accessibilityLabel="Notifications off" size={17} color="#FF5C5C" strokeWidth={2.5} />}
+                    <View style={{ flex: 1 }} />
                     <Text style={{ color: room.unread ? colors.green : colors.muted, fontSize: 12, fontWeight: room.unread ? '800' : '400' }}>
                       {room.lastMessage ? timeLabel(room.lastMessage.createdAt) : ''}
                     </Text>
@@ -3575,6 +3633,11 @@ export default function RoomChatScreen() {
                         );
                       })();
                     })()}
+                    <Pressable accessibilityRole="button" accessibilityLabel={`Chat notifications for ${roomDisplayTitle(room, me)}`} accessibilityState={{ selected: !room.muted }} hitSlop={8}
+                      onPress={event => { event.stopPropagation(); void hapticButtonPress(); setNotificationRoomId(room.id); }}
+                      style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: room.muted ? 'rgba(255,92,92,0.14)' : colors.cardInner, borderColor: colors.line, borderWidth: 1 }}>
+                      {room.muted ? <BellOff size={17} color="#FF5C5C" strokeWidth={2.5} /> : <Bell size={17} color="#7C5CFF" strokeWidth={2.5} />}
+                    </Pressable>
                     {(room.mentionUnread ?? 0) > 0 && (
                       <View style={[styles.unreadBadge, { backgroundColor: dm.accent }]}>
                         <Text style={{ color: '#fff', fontSize: 11, fontWeight: '900' }}>@</Text>
@@ -3591,6 +3654,72 @@ export default function RoomChatScreen() {
             );
           }}
         />
+        {!!toastText && (
+          <View pointerEvents="none" style={{ position: 'absolute', left: 42, right: 42, bottom: 104, zIndex: 20, borderRadius: 20, paddingHorizontal: 18, paddingVertical: 13, backgroundColor: 'rgba(20,22,32,0.94)', alignItems: 'center' }}>
+            <Text numberOfLines={2} style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 18, fontWeight: '900', textAlign: 'center' }}>{toastText}</Text>
+          </View>
+        )}
+        {(() => {
+          const room = rooms.find(item => item.id === notificationRoomId) ?? null;
+          const other = room?.members.find(member => member.userId !== me);
+          const mentionsOn = room?.mentionNotifications !== false;
+          const toggle = (on: boolean) => (
+            <View style={{ width: 58, height: 32, borderRadius: 16, padding: 4, backgroundColor: on ? '#23CD69' : '#969DAA', alignItems: on ? 'flex-end' : 'flex-start', justifyContent: 'center' }}>
+              <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: '#FFFFFF' }} />
+            </View>
+          );
+          return (
+            <SheetModal visible={!!room} onClose={() => setNotificationRoomId(null)}>
+              {!!room && (
+                <View style={[styles.sheet, { backgroundColor: colors.bg === '#000000' ? '#12141E' : '#FFFFFF', borderColor: colors.line, gap: 14 }]}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+                    <View style={[styles.roomAvatar, { width: 52, height: 52, borderRadius: 26, backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
+                      <RoomIconView room={room} accountId={me} fallbackName={other ? memberDisplayName(other) : room.name} fallbackUserId={other?.userId} fallbackAvatarRef={other?.avatarId} size={44} />
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text numberOfLines={1} style={{ color: colors.text, fontSize: 21, lineHeight: 26, fontWeight: '900' }}>{roomDisplayTitle(room, me)}</Text>
+                      <Text style={{ color: colors.muted, fontSize: 14, lineHeight: 19 }}>Chat notifications</Text>
+                    </View>
+                  </View>
+                  <Pressable accessibilityRole="switch" accessibilityLabel={`Notifications for ${roomDisplayTitle(room, me)}`} accessibilityState={{ checked: !room.muted, disabled: notificationBusy }} disabled={notificationBusy}
+                    onPress={() => void updateRoomNotifications(room, !room.muted, mentionsOn)}
+                    style={{ minHeight: 62, borderRadius: 22, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1, opacity: notificationBusy ? 0.65 : 1 }}>
+                    {room.muted ? <BellOff size={22} color="#FF5C5C" strokeWidth={2.5} /> : <Bell size={22} color="#7C5CFF" strokeWidth={2.5} />}
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={{ color: colors.text, fontSize: 17, lineHeight: 22, fontWeight: '900' }}>Notifications</Text>
+                      <Text style={{ color: room.muted ? '#FF5C5C' : '#23CD69', fontSize: 13, lineHeight: 18, fontWeight: '900' }}>{room.muted ? 'Off' : 'On'}</Text>
+                    </View>
+                    {toggle(!room.muted)}
+                  </Pressable>
+                  <Pressable accessibilityRole="switch" accessibilityLabel="Mentions still notify" accessibilityState={{ checked: mentionsOn, disabled: notificationBusy }} disabled={notificationBusy}
+                    onPress={() => void updateRoomNotifications(room, !!room.muted, !mentionsOn)}
+                    style={{ minHeight: 62, borderRadius: 22, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1, opacity: notificationBusy ? 0.65 : 1 }}>
+                    <Text style={{ color: '#7C5CFF', fontSize: 22, lineHeight: 26, fontWeight: '900', width: 22, textAlign: 'center' }}>@</Text>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={{ color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '900' }}>Mentions still notify</Text>
+                      <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 17 }}>Only when someone tags you</Text>
+                    </View>
+                    {toggle(mentionsOn)}
+                  </Pressable>
+                  <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 18, fontWeight: '800', textAlign: 'center' }}>Unread and double tick stay same</Text>
+                  <View style={{ flexDirection: 'row', gap: 10 }}>
+                    <Pressable accessibilityLabel={room.pinned ? 'Unpin room' : 'Pin room'} onPress={() => void act(async () => { await pinChatRoom(room.id, !room.pinned); setNotificationRoomId(null); await refreshRooms(); })}
+                      style={{ flex: 1, minHeight: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1 }}>
+                      <Text style={{ color: colors.text, fontSize: 14, fontWeight: '900' }}>{room.pinned ? 'Unpin room' : 'Pin room'}</Text>
+                    </Pressable>
+                    <Pressable accessibilityLabel="Leave room" onPress={() => Alert.alert(roomDisplayTitle(room, me), 'Leave this room?', [
+                      { text: 'Cancel', style: 'cancel' },
+                      { text: 'Leave room', style: 'destructive', onPress: () => void act(async () => { await leaveRoom(room.id); clearChatMediaRoomCache(room.id, accountRef.current); if (accountRef.current) await removeCachedRoom(accountRef.current, room.id); setNotificationRoomId(null); await refreshRooms(); }) },
+                    ])}
+                      style={{ flex: 1, minHeight: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,92,92,0.12)', borderColor: 'rgba(255,92,92,0.35)', borderWidth: 1 }}>
+                      <Text style={{ color: '#FF5C5C', fontSize: 14, fontWeight: '900' }}>Leave room</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              )}
+            </SheetModal>
+          );
+        })()}
         <SheetModal visible={showCreate} onClose={() => {
           if (!newRoomName.trim()) { setShowCreate(false); return; }
           Alert.alert('Room name entered', 'Closing will discard the room name you entered. Close anyway?', [
@@ -4289,7 +4418,7 @@ export default function RoomChatScreen() {
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingVertical: 2 }}>
               {albumDraft.photos.map((photo, index) => (
                 <View key={`${photo.uri}-${index}`} style={{ width: 86, height: 104, borderRadius: 16, overflow: 'hidden', backgroundColor: colors.cardInner }}>
-                  <Image source={{ uri: photo.uri }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+                  <Image source={{ uri: photo.displayUri ?? photo.uri }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
                   <View style={{ position: 'absolute', left: 6, top: 6, minWidth: 24, height: 24, borderRadius: 12, backgroundColor: dm.accent, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}>
                     <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>{index + 1}</Text>
                   </View>

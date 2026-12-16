@@ -30,6 +30,7 @@ import {
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
+import { orientedPhotoDisplayUri } from '../src/services/preparePhoto';
 
 export type ChatCameraPhotoResult = {
   uri: string;
@@ -67,10 +68,10 @@ type Mode = 'photo' | 'video';
 type CaptureMode = 'normal' | 'create' | 'boomerang' | 'layout' | 'handsfree';
 type TimerSeconds = 0 | 3 | 10;
 type Preview =
-  | { kind: 'photo'; uri: string; mimeType: string }
+  | { kind: 'photo'; uri: string; displayUri?: string; mimeType: string }
   | { kind: 'video'; uri: string; mimeType: string; durationMs: number }
   | { kind: 'text'; text: string; background: string }
-  | { kind: 'layout'; photos: { uri: string; mimeType: string }[] };
+  | { kind: 'layout'; photos: { uri: string; displayUri?: string; mimeType: string }[] };
 
 const FLASH_ORDER: FlashMode[] = ['off', 'on', 'auto'];
 const TIMER_ORDER: TimerSeconds[] = [0, 3, 10];
@@ -376,13 +377,14 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
       }
       pulseShutter();
       void hapticStrongSelection();
-      const photo = await cameraRef.current.takePictureAsync({ quality: 1 });
+      const photo = await cameraRef.current.takePictureAsync({ quality: 1, exif: true });
       if (!photo?.uri) {
         setMessage('Photo could not be taken. Press the shutter again.');
         return;
       }
-      setLastCaptureUri(photo.uri);
-      const captured = { uri: photo.uri, mimeType: photo.format === 'png' ? 'image/png' : 'image/jpeg' };
+      const displayUri = await orientedPhotoDisplayUri(photo.uri, { exif: photo.exif, maxSide: 1600, quality: 0.9 }).catch(() => photo.uri);
+      setLastCaptureUri(displayUri);
+      const captured = { uri: photo.uri, displayUri, mimeType: photo.format === 'png' ? 'image/png' : 'image/jpeg' };
       if (false) {
         const next = [...layoutPhotos, captured].slice(0, 4);
         setLayoutPhotos(next);
@@ -493,11 +495,15 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
       const picked = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images', 'videos'],
         quality: 1,
+        exif: true,
         preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
       });
       const asset = picked.assets?.[0];
       if (picked.canceled || !asset) return;
-      setLastCaptureUri(asset.uri);
+      const displayUri = asset.type === 'video'
+        ? asset.uri
+        : await orientedPhotoDisplayUri(asset.uri, { exif: asset.exif, maxSide: 1600, quality: 0.9 }).catch(() => asset.uri);
+      setLastCaptureUri(displayUri);
       if (asset.type === 'video') {
         setPreview({
           kind: 'video',
@@ -509,6 +515,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         setPreview({
           kind: 'photo',
           uri: asset.uri,
+          displayUri,
           mimeType: asset.mimeType ?? 'image/jpeg',
         });
       }
@@ -595,7 +602,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
           >
             <View style={[styles.previewMedia, { marginTop: insets.top + 8 }]}>
               {preview.kind === 'photo' ? (
-                <Image source={{ uri: preview.uri }} style={StyleSheet.absoluteFill} resizeMode="contain" />
+                <Image source={{ uri: preview.displayUri ?? preview.uri }} style={StyleSheet.absoluteFill} resizeMode="contain" />
               ) : preview.kind === 'video' ? (
                 <CapturedVideo uri={preview.uri} />
               ) : preview.kind === 'text' ? (
@@ -604,7 +611,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                 </View>
               ) : (
                 <View style={styles.layoutGrid}>
-                  {preview.photos.map((photo) => <Image key={photo.uri} source={{ uri: photo.uri }} style={styles.layoutCell} resizeMode="cover" />)}
+                  {preview.photos.map((photo) => <Image key={photo.uri} source={{ uri: photo.displayUri ?? photo.uri }} style={styles.layoutCell} resizeMode="cover" />)}
                 </View>
               )}
               <View style={[styles.previewTop, { paddingTop: 14 }]}>
