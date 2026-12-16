@@ -19,11 +19,11 @@ describe('message long press and swipe actions', () => {
     }
   });
 
-  it('uses a small swipe threshold with left reply and right react', () => {
+  it('uses a small swipe threshold with right reply and left react', () => {
     expect(swipe).toContain('MESSAGE_SWIPE_TRIGGER = 18');
-    expect(swipe).toContain('gesture.dx <= -MESSAGE_SWIPE_TRIGGER');
+    expect(swipe).toContain('if (gesture.dx >= MESSAGE_SWIPE_TRIGGER) callbacks.current.onReply();');
     expect(swipe).toContain('callbacks.current.onReply()');
-    expect(swipe).toContain('gesture.dx >= MESSAGE_SWIPE_TRIGGER');
+    expect(swipe).toContain('else if (gesture.dx <= -MESSAGE_SWIPE_TRIGGER) callbacks.current.onReact();');
     expect(swipe).toContain('callbacks.current.onReact()');
     expect(roomChat).toContain('disabled={message.deleted}');
   });

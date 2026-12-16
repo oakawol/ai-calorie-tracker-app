@@ -31,8 +31,8 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, iconC
       if (Math.abs(gesture.dx) < MESSAGE_SWIPE_TRIGGER - 6) triggered.current = false;
     },
     onPanResponderRelease: (_event, gesture) => {
-      if (gesture.dx <= -MESSAGE_SWIPE_TRIGGER) callbacks.current.onReply();
-      else if (gesture.dx >= MESSAGE_SWIPE_TRIGGER) callbacks.current.onReact();
+      if (gesture.dx >= MESSAGE_SWIPE_TRIGGER) callbacks.current.onReply();
+      else if (gesture.dx <= -MESSAGE_SWIPE_TRIGGER) callbacks.current.onReact();
       triggered.current = false;
       Animated.spring(translateX, { toValue: 0, damping: 15, stiffness: 250, mass: 0.72, useNativeDriver: true }).start();
     },
@@ -44,17 +44,17 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, iconC
 
   if (disabled) return <>{children}</>;
 
-  const replyOpacity = translateX.interpolate({ inputRange: [-MESSAGE_SWIPE_TRIGGER, -8, 0], outputRange: [1, 0.45, 0], extrapolate: 'clamp' });
-  const reactOpacity = translateX.interpolate({ inputRange: [0, 8, MESSAGE_SWIPE_TRIGGER], outputRange: [0, 0.45, 1], extrapolate: 'clamp' });
-  const replyScale = translateX.interpolate({ inputRange: [-MESSAGE_SWIPE_MAX, -MESSAGE_SWIPE_TRIGGER, 0], outputRange: [1.08, 1, 0.72], extrapolate: 'clamp' });
-  const reactScale = translateX.interpolate({ inputRange: [0, MESSAGE_SWIPE_TRIGGER, MESSAGE_SWIPE_MAX], outputRange: [0.72, 1, 1.08], extrapolate: 'clamp' });
+  const replyOpacity = translateX.interpolate({ inputRange: [0, 8, MESSAGE_SWIPE_TRIGGER], outputRange: [0, 0.45, 1], extrapolate: 'clamp' });
+  const reactOpacity = translateX.interpolate({ inputRange: [-MESSAGE_SWIPE_TRIGGER, -8, 0], outputRange: [1, 0.45, 0], extrapolate: 'clamp' });
+  const replyScale = translateX.interpolate({ inputRange: [0, MESSAGE_SWIPE_TRIGGER, MESSAGE_SWIPE_MAX], outputRange: [0.72, 1, 1.08], extrapolate: 'clamp' });
+  const reactScale = translateX.interpolate({ inputRange: [-MESSAGE_SWIPE_MAX, -MESSAGE_SWIPE_TRIGGER, 0], outputRange: [1.08, 1, 0.72], extrapolate: 'clamp' });
 
   return (
     <View style={styles.wrap}>
-      <Animated.View pointerEvents="none" style={[styles.icon, styles.rightIcon, { backgroundColor: iconBackground, opacity: replyOpacity, transform: [{ translateX: translateX.interpolate({ inputRange: [-MESSAGE_SWIPE_MAX, 0], outputRange: [0, 12], extrapolate: 'clamp' }) }, { scale: replyScale }] }]}>
+      <Animated.View pointerEvents="none" style={[styles.icon, styles.leftIcon, { backgroundColor: iconBackground, opacity: replyOpacity, transform: [{ translateX: translateX.interpolate({ inputRange: [0, MESSAGE_SWIPE_MAX], outputRange: [-12, 0], extrapolate: 'clamp' }) }, { scale: replyScale }] }]}>
         <Reply size={21} color="#FF7A1A" strokeWidth={2.3} />
       </Animated.View>
-      <Animated.View pointerEvents="none" style={[styles.icon, styles.leftIcon, { backgroundColor: iconBackground, opacity: reactOpacity, transform: [{ translateX: translateX.interpolate({ inputRange: [0, MESSAGE_SWIPE_MAX], outputRange: [-12, 0], extrapolate: 'clamp' }) }, { scale: reactScale }] }]}>
+      <Animated.View pointerEvents="none" style={[styles.icon, styles.rightIcon, { backgroundColor: iconBackground, opacity: reactOpacity, transform: [{ translateX: translateX.interpolate({ inputRange: [-MESSAGE_SWIPE_MAX, 0], outputRange: [0, 12], extrapolate: 'clamp' }) }, { scale: reactScale }] }]}>
         <Smile size={21} color={iconColor} strokeWidth={2.3} />
       </Animated.View>
       <Animated.View {...pan.panHandlers} style={{ transform: [{ translateX }] }}>
