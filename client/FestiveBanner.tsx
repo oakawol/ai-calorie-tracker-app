@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { getFestivalForDate, VRAT_QUICK_FOODS, type VratQuickFood } from '../src/data/indianFestivals';
 import { useNutrition } from '../src/store';
-import { hapticFoodUploaded, hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
+import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 import { C, Card, s } from './ui';
 
 interface FestiveBannerProps {
@@ -37,7 +37,6 @@ export default function FestiveBanner({ selectedDate, festiveMode, onToggleFesti
       'snack',
       selectedDate
     );
-    void hapticFoodUploaded();
   };
 
   return (

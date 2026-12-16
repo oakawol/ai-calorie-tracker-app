@@ -124,12 +124,12 @@ export function Card({ children, style }: { children: React.ReactNode; style?: V
   );
 }
 
-export function Button({ title, onPress, secondary = false, disabled = false, style }: { title: string; onPress: () => void; secondary?: boolean; disabled?: boolean; style?: ViewStyle }) {
+export function Button({ title, onPress, secondary = false, disabled = false, style, accessibilityLabel }: { title: string; onPress: () => void; secondary?: boolean; disabled?: boolean; style?: ViewStyle; accessibilityLabel?: string }) {
   const { colors } = useAppTheme();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={title}
+      accessibilityLabel={accessibilityLabel ?? title}
       disabled={disabled}
       onPress={() => { void hapticButtonPress(); onPress(); }}
       style={({ pressed }) => [

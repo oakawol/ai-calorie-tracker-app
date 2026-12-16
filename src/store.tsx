@@ -7,7 +7,8 @@ import { evaluateWeeklyCoach, sundayWeekStart } from '../shared/adaptiveCoach';
 import { buildFoodHistory, combineFoods, frequentFoods, recordFoodHistory } from '../shared/foodHistory';
 import { calculateDailyTargets, calculateStreak } from '../shared/algorithms';
 import { sumMacros } from '../shared/nutrition';
-import { hapticDelete, hapticFoodUploaded, hapticGoalCelebration, hapticRingTick } from './utils/haptics';
+import { hapticDelete, hapticFoodUploaded, hapticGoalCelebration, hapticRingTick, hapticStrongSelection } from './utils/haptics';
+import { isDuplicateMealAdd, makeMealAddStatus, mealAddFingerprint, mealAddRetryDelayMs, type MealAddStatus, type RecentMealAdd } from '../shared/instantMealAdd';
 import { activateReminderAccount } from './services/notifications';
 import { unregisterChatNotifications } from './services/chatNotifications';
 import { getHealthStatus, flushHealthDeletes, HEALTH_PROVIDER_NAME, readHealthWeights, writeMealToHealth, removeMealFromHealth, writeWeightToHealth } from './services/healthKit';
@@ -25,7 +26,8 @@ export interface AppUser { id: string; email?: string }
 interface NutritionContext extends AccountData {
   ready: boolean; selectedDate: string; setSelectedDate(date: string): void; user: AppUser | null;
   syncStatus: 'local' | 'syncing' | 'synced' | 'error'; error: string | null; dismissError(): void;
-  addFood(food: Food, meal: MealType, date?: string): Promise<FoodLog>; deleteFood(id: string): Promise<void>;
+  mealAddStatus: MealAddStatus | null; dismissMealAddStatus(): void;
+  addFood(food: Food, meal: MealType, date?: string, options?: { waitForSave?: boolean }): Promise<FoodLog>; deleteFood(id: string): Promise<void>;
   addWeight(weight: number, date?: string): Promise<WeightLog>; deleteWeight(date?: string): Promise<void>; updateGoals(goals: Goals, profile?: Profile): Promise<void>;
   resetDemo(): Promise<void>;
   setDayComplete(date: string, complete: boolean): Promise<void>;
@@ -98,7 +100,14 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const oracleSyncSeq = useRef(0);
   const diaryLoadedRef = useRef(false);
   const diaryUpdatedAtRef = useRef<number | null>(null);
-  const [syncStatus, setSyncStatus] = useState<NutritionContext['syncStatus']>('local');
+  const [syncStatus, setSyncStatusState] = useState<NutritionContext['syncStatus']>('local');
+  const syncStatusRef = useRef<NutritionContext['syncStatus']>('local');
+  const setSyncStatus = (status: NutritionContext['syncStatus']) => { syncStatusRef.current = status; setSyncStatusState(status); };
+  const [mealAddStatus, setMealAddStatusState] = useState<MealAddStatus | null>(null);
+  const mealAddStatusRef = useRef<MealAddStatus | null>(null);
+  const recentMealAddsRef = useRef(new Map<string, RecentMealAdd & { log: FoodLog; pending: Promise<unknown> }>());
+  const mealAddLocalSavedRef = useRef(new Set<string>());
+  const setMealAddStatus = (status: MealAddStatus | null) => { mealAddStatusRef.current = status; setMealAddStatusState(status); };
   const [error, setError] = useState<string | null>(null);
   const [healthSyncMessage, setHealthSyncMessage] = useState<string | null>(null);
   const coachPending = useRef(false);
@@ -113,30 +122,88 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     const pending = persistQueue.current.catch(() => {}).then(() => AsyncStorage.setItem(key, payload));
     persistQueue.current = pending; await pending;
   };
-  const scheduleOracleSync = (next: AccountData) => {
+  const oracleSyncRunning = useRef(false);
+  const oracleSyncPending = useRef(false);
+  const mergeMigratedPhotos = (current: AccountData, migrated: AccountData): AccountData => {
+    const logPhotos = new Map(migrated.logs.filter(log => log.photoId).map(log => [log.id, log.photoId!]));
+    const historyPhotos = new Map(migrated.foodHistory.filter(entry => entry.photoId).map(entry => [entry.id, entry.photoId!]));
+    const routinePhotos = new Map<string, string>();
+    migrated.savedFoods.forEach(routine => routine.foods.forEach(food => { if (food.photoId) routinePhotos.set(food.id, food.photoId); }));
+    const progressPhotos = new Map(migrated.progressPhotos.filter(photo => photo.photoId).map(photo => [photo.id, photo.photoId!]));
+    return {
+      ...current,
+      profile: migrated.profile.profilePhotoUpdatedAt && migrated.profile.profilePhotoUpdatedAt !== current.profile.profilePhotoUpdatedAt
+        ? { ...current.profile, profilePhotoUpdatedAt: migrated.profile.profilePhotoUpdatedAt, profilePhotoDataUri: undefined }
+        : current.profile,
+      logs: current.logs.map(log => logPhotos.has(log.id) ? { ...log, image: undefined, photoId: logPhotos.get(log.id) } : log),
+      foodHistory: current.foodHistory.map(entry => historyPhotos.has(entry.id) ? { ...entry, image: undefined, photoId: historyPhotos.get(entry.id) } : entry),
+      savedFoods: current.savedFoods.map(routine => ({ ...routine, foods: routine.foods.map(food => routinePhotos.has(food.id) ? { ...food, image: undefined, photoId: routinePhotos.get(food.id) } : food) })),
+      progressPhotos: current.progressPhotos.map(photo => progressPhotos.has(photo.id) ? { ...photo, image: undefined, photoId: progressPhotos.get(photo.id) } : photo),
+    };
+  };
+  const scheduleOracleSync = (_next: AccountData, delay = 800, attempt = 0, retry = false) => {
     if (authKind.current !== 'oracle' || !userRef.current) return;
     const owner = userRef.current.id;
     const seq = ++oracleSyncSeq.current;
-    setSyncStatus('syncing');
+    if (!retry) setSyncStatus('syncing');
     void AsyncStorage.setItem(dirtyKey(owner), String(Date.now())).catch(() => undefined);
     if (oracleSyncTimer.current) clearTimeout(oracleSyncTimer.current);
     oracleSyncTimer.current = setTimeout(() => {
       void (async () => {
         if (seq !== oracleSyncSeq.current || userRef.current?.id !== owner) return;
-        const migrated = await migrateInlinePhotos(next);
-        if (migrated.failures > 0) throw new Error('photo upload failed');
-        if (seq !== oracleSyncSeq.current || userRef.current?.id !== owner) return;
-        if (migrated.data !== next) { await persist(migrated.data, accountKey(owner)); if (userRef.current?.id === owner) apply(migrated.data); }
-        diaryUpdatedAtRef.current = await oracleSaveDiary(migrated.data, diaryUpdatedAtRef.current);
-        if (seq === oracleSyncSeq.current && userRef.current?.id === owner) {
-          await AsyncStorage.removeItem(dirtyKey(owner)).catch(() => undefined);
-          setSyncStatus('synced');
+        if (oracleSyncRunning.current) { oracleSyncPending.current = true; return; }
+        oracleSyncRunning.current = true;
+        setSyncStatus('syncing');
+        try {
+          const source = dataRef.current;
+          const migrated = await migrateInlinePhotos(source);
+          if (migrated.failures > 0) throw new Error('photo upload failed');
+          if (userRef.current?.id !== owner) return;
+          let dataToSave = migrated.data;
+          if (migrated.data !== source) {
+            if (dataRef.current === source) {
+              await persist(migrated.data, accountKey(owner));
+              if (userRef.current?.id === owner && dataRef.current === source) apply(migrated.data);
+            } else {
+              const merged = mergeMigratedPhotos(dataRef.current, migrated.data);
+              await persist(merged, accountKey(owner));
+              if (userRef.current?.id === owner) apply(merged);
+              oracleSyncPending.current = true;
+              return;
+            }
+          }
+          if (dataRef.current !== source && dataRef.current !== dataToSave) {
+            oracleSyncPending.current = true;
+            return;
+          }
+          diaryUpdatedAtRef.current = await oracleSaveDiary(dataToSave, diaryUpdatedAtRef.current);
+          if (userRef.current?.id !== owner) return;
+          if (seq === oracleSyncSeq.current && dataRef.current === dataToSave) {
+            await AsyncStorage.removeItem(dirtyKey(owner)).catch(() => undefined);
+            setSyncStatus('synced');
+          } else {
+            oracleSyncPending.current = true;
+          }
+        } catch (error) {
+          if (seq === oracleSyncSeq.current && userRef.current?.id === owner) {
+            setSyncStatus('error');
+            const status = (error as { status?: number })?.status;
+            const retryable = status === undefined || status === 408 || status === 429 || status >= 500;
+            if (retryable) scheduleOracleSync(dataRef.current, mealAddRetryDelayMs(attempt), attempt + 1, true);
+          }
+        } finally {
+          oracleSyncRunning.current = false;
+          if (oracleSyncPending.current && authKind.current === 'oracle' && userRef.current?.id === owner) {
+            oracleSyncPending.current = false;
+            scheduleOracleSync(dataRef.current, 0);
+          }
         }
-      })().catch(() => { if (seq === oracleSyncSeq.current && userRef.current?.id === owner) setSyncStatus('error'); });
-    }, 800);
+      })();
+    }, delay);
   };
   const cancelOracleSync = () => {
     oracleSyncSeq.current += 1;
+    oracleSyncPending.current = false;
     if (oracleSyncTimer.current) clearTimeout(oracleSyncTimer.current);
     oracleSyncTimer.current = null;
   };
@@ -177,6 +244,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   }
   async function loadOracleAccount(oracleUser: AppUser) {
     cancelOracleSync();
+    setMealAddStatus(null); recentMealAddsRef.current.clear(); mealAddLocalSavedRef.current.clear();
     if (userRef.current && userRef.current.id !== oracleUser.id) {
       clearAvatarCache(userRef.current.id);
       clearChatMediaCache(userRef.current.id);
@@ -229,6 +297,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   }
   async function loadGuestAccount() {
     cancelOracleSync();
+    setMealAddStatus(null); recentMealAddsRef.current.clear(); mealAddLocalSavedRef.current.clear();
     if (userRef.current) {
       clearAvatarCache(userRef.current.id);
       clearChatMediaCache(userRef.current.id);
@@ -273,17 +342,43 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     const calendarTimer = setInterval(rollDate, 30000);
     return () => { active = false; listener.remove(); clearInterval(calendarTimer); };
   }, []);
+  useEffect(() => {
+    const status = mealAddStatusRef.current;
+    if (!status || !mealAddLocalSavedRef.current.has(status.logId)) return;
+    if ((status.state === 'saving' || status.state === 'offline') && syncStatus === 'synced') {
+      setMealAddStatus(makeMealAddStatus('saved', status.logId, status.meal, status.date, status.foodName));
+    } else if (status.state === 'saving' && syncStatus === 'error') {
+      setMealAddStatus(makeMealAddStatus('offline', status.logId, status.meal, status.date, status.foodName));
+    }
+  }, [syncStatus, mealAddStatus]);
+  useEffect(() => {
+    if (!mealAddStatus || (mealAddStatus.state !== 'saved' && mealAddStatus.state !== 'failed')) return;
+    const logId = mealAddStatus.logId;
+    const timer = setTimeout(() => {
+      if (mealAddStatusRef.current?.logId === logId) setMealAddStatus(null);
+    }, mealAddStatus.state === 'saved' ? 4500 : 7000);
+    return () => clearTimeout(timer);
+  }, [mealAddStatus]);
+  useEffect(() => {
+    if (!foregroundTick || authKind.current !== 'oracle' || !userRef.current || syncStatus !== 'error') return;
+    scheduleOracleSync(dataRef.current, 0);
+  // Foreground return is a natural retry point for queued diary saving.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [foregroundTick]);
   async function mutate(change: (current: AccountData) => AccountData) {
     if (!ready || !diaryLoadedRef.current) throw new Error('Your diary is still loading. Please try again in a moment.');
     const owner = userRef.current?.id; const turn = revision.current;
+    const before = dataRef.current;
+    const next = change(before);
+    // Apply in the tap frame. Phone storage and cloud sync finish behind it.
+    apply(next);
+    setError(null);
+    setSyncStatus(owner ? 'syncing' : 'local');
+    if (owner) void AsyncStorage.setItem(dirtyKey(owner), String(Date.now())).catch(() => undefined);
     const pending = mutationQueue.current.catch(() => {}).then(async () => {
       try {
-        if (turn !== revision.current) throw new Error('Your account changed. Please try again.');
-        if (turn !== revision.current) throw new Error('Your account changed. Please try again.');
-        const before = dataRef.current; const next = change(before);
         await persist(next, owner ? accountKey(owner) : GUEST_KEY);
-        if (turn !== revision.current) return;
-        apply(next); setError(null); setSyncStatus(owner ? 'syncing' : 'local'); scheduleOracleSync(next);
+        if (turn === revision.current && owner) scheduleOracleSync(next);
         return { before, next };
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Could not save. Please try again.';
@@ -403,16 +498,74 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     },
     async syncHealth() { await syncHealthInternal(true); },
     recentFoods: data.foodHistory, frequentFoods: frequentFoods(data.foodHistory), streak: calculateStreak(data.logs, today),
-    setSelectedDate: date => { parseLocalDate(date); setSelectedDate(date); }, syncStatus, error, dismissError: () => setError(null),
-    async addFood(food, meal, date = selectedDate) {
+    setSelectedDate: date => { parseLocalDate(date); setSelectedDate(date); }, syncStatus, error, dismissError: () => setError(null), mealAddStatus, dismissMealAddStatus: () => setMealAddStatus(null),
+    async addFood(food, meal, date = selectedDate, options) {
       parseLocalDate(date);
       if (!food.name.trim() || food.name.length > 300 || !food.serving.trim() || food.serving.length > 500 || !Object.values(food.macros).every(v => Number.isFinite(v) && v >= 0) || food.macros.calories > 20000 || Math.max(food.macros.protein,food.macros.carbs,food.macros.fat) > 3000 ||
           !['breakfast','lunch','dinner','snack'].includes(meal)) throw new Error('Enter a food name and valid nutrition values.');
-      const log: FoodLog = { ...foodSnapshot(food), id: id(), date, meal, createdAt: new Date().toISOString() };
-      const result = await mutate(current => ({ ...current, logs: [...current.logs, log], foodHistory: recordFoodHistory(current.foodHistory, log, log.createdAt), completedDays: current.completedDays.filter(day => day !== date) }));
-      if (!result) throw new Error('Your food could not be saved. Please try again.');
-      uploadFeedback(result.before, result.next, date);
-      { const owner = userRef.current?.id; void healthWrite(() => writeMealToHealth(log, owner), owner); }
+      const now = Date.now();
+      const fingerprint = mealAddFingerprint(food, meal, date);
+      const recent = recentMealAddsRef.current.get(fingerprint);
+      if (recent && isDuplicateMealAdd(recent, fingerprint, now)) {
+        void hapticStrongSelection();
+        if (options?.waitForSave) await recent.pending;
+        return recent.log;
+      }
+      const snapshot = foodSnapshot(food);
+      const log: FoodLog = { ...snapshot, id: id(), date, meal, createdAt: new Date(now).toISOString() };
+      const owner = userRef.current?.id;
+      const turn = revision.current;
+      const wasCompletedDay = dataRef.current.completedDays.includes(date);
+      void hapticStrongSelection();
+      setMealAddStatus(makeMealAddStatus('saving', log.id, meal, date, log.name, now));
+      // mutate applies the next diary synchronously. Only storage waits here.
+      const pending = mutate(current => ({ ...current, logs: [...current.logs, log], foodHistory: recordFoodHistory(current.foodHistory, log, log.createdAt), completedDays: current.completedDays.filter(day => day !== date) }));
+      recentMealAddsRef.current.set(fingerprint, { fingerprint, logId: log.id, log, at: now, pending });
+      for (const [key, entry] of recentMealAddsRef.current) {
+        if (now - entry.at > 10_000) recentMealAddsRef.current.delete(key);
+      }
+      const backgroundSave = pending.then(result => {
+        if (!result) throw new Error('Your food could not be saved. Please try again.');
+        mealAddLocalSavedRef.current.add(log.id);
+        uploadFeedback(result.before, result.next, date);
+        void healthWrite(() => writeMealToHealth(log, owner), owner);
+        if (turn === revision.current && mealAddStatusRef.current?.logId === log.id) {
+          if (!owner || syncStatusRef.current === 'synced') {
+            setMealAddStatus(makeMealAddStatus('saved', log.id, meal, date, log.name));
+          } else if (syncStatusRef.current === 'error') {
+            setMealAddStatus(makeMealAddStatus('offline', log.id, meal, date, log.name));
+          }
+        }
+        return result;
+      }).catch(async () => {
+        recentMealAddsRef.current.delete(fingerprint);
+        mealAddLocalSavedRef.current.delete(log.id);
+        if (turn !== revision.current) throw new Error('Could not save. Food removed. Totals restored.');
+        const current = dataRef.current;
+        if (current.logs.some(entry => entry.id === log.id)) {
+          const historyKey = snapshot.id;
+          const foodHistory = current.foodHistory.flatMap(entry => {
+            if (entry.id !== historyKey) return [entry];
+            if (entry.logCount <= 1) return [];
+            return [{ ...entry, logCount: entry.logCount - 1 }];
+          });
+          const logs = current.logs.filter(entry => entry.id !== log.id);
+          const completedDays = wasCompletedDay && !current.completedDays.includes(date)
+            ? [...current.completedDays, date].sort()
+            : current.completedDays;
+          const rolledBack = { ...current, logs, foodHistory, completedDays };
+          apply(rolledBack);
+          await persist(rolledBack, owner ? accountKey(owner) : GUEST_KEY).catch(() => undefined);
+          if (owner) scheduleOracleSync(rolledBack);
+        }
+        setMealAddStatus(makeMealAddStatus('failed', log.id, meal, date, log.name));
+        setError('Could not save. Food removed. Totals restored.');
+        setSyncStatus('error');
+        throw new Error('Could not save. Food removed. Totals restored.');
+      });
+      recentMealAddsRef.current.set(fingerprint, { fingerprint, logId: log.id, log, at: now, pending: backgroundSave });
+      if (options?.waitForSave) await backgroundSave;
+      else void backgroundSave.catch(() => undefined);
       return log;
     },
     async deleteFood(logId) { const result = await mutate(current => { const logs = current.logs.filter(log => log.id !== logId); const used = new Set<string>(); logs.forEach(log => { if (log.photoId) used.add(log.photoId); }); current.savedFoods.forEach(r => r.foods.forEach(f => { if (f.photoId) used.add(f.photoId); })); return { ...current, logs, foodHistory: current.foodHistory.map(entry => entry.photoId && !used.has(entry.photoId) ? { ...entry, photoId: undefined } : entry), completedDays: current.completedDays.filter(day => day !== current.logs.find(log => log.id === logId)?.date) }; }); if (result) { cleanupOrphanPhotos(result.before, result.next); void hapticDelete(); const owner = userRef.current?.id; void healthWrite(() => removeMealFromHealth(logId, owner), owner); } },

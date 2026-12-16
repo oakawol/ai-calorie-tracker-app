@@ -31,6 +31,7 @@ import { normalizeFoodName } from '../../src/utils/foodSearch';
 import { hapticButtonPress, hapticGoalCelebration, hapticRingTick, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { Button, C, Card, Field, Heading, Page, Progress, s } from '../ui';
 import { isTabletLandscape, TABLET_COLUMN_GAP } from '../../shared/tabletLayout';
+import type { MealAddStatus } from '../../shared/instantMealAdd';
 
 const MEALS: { id: MealType; label: string }[] = [
   { id: 'breakfast', label: 'Breakfast' },
@@ -39,6 +40,21 @@ const MEALS: { id: MealType; label: string }[] = [
   { id: 'snack', label: 'Snacks' },
 ];
 const mealLabel = (meal: MealType) => MEALS.find(m => m.id === meal)?.label ?? meal;
+
+function MealAddStatusPill({ status, onDismiss }: { status: MealAddStatus | null; onDismiss: () => void }) {
+  if (!status) return null;
+  const color = status.state === 'saved' ? C.green : status.state === 'offline' ? C.coral : status.state === 'failed' ? C.danger : C.blue;
+  return <View style={{ gap: 8 }}>
+    <Pressable accessibilityRole="button" accessibilityLabel={status.message + '. Dismiss'} accessibilityLiveRegion="polite" onPress={onDismiss}
+      style={{ alignSelf: 'center', maxWidth: '100%', minHeight: 34, borderRadius: 999, borderWidth: 1, borderColor: color, backgroundColor: C.cardInner, paddingHorizontal: 16, paddingVertical: 7, alignItems: 'center', justifyContent: 'center' }}>
+      <Text numberOfLines={1} style={{ color, fontSize: 13, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{status.message}</Text>
+    </Pressable>
+    {status.state === 'failed' && <View accessibilityRole="alert" style={{ alignSelf: 'center', width: '100%', maxWidth: 420, borderRadius: 18, backgroundColor: C.text, paddingHorizontal: 18, paddingVertical: 13, alignItems: 'center', gap: 2 }}>
+      <Text style={{ color: C.bg, fontSize: 15, lineHeight: 20, fontWeight: '900', textAlign: 'center' }}>Could not save</Text>
+      <Text style={{ color: C.bg, fontSize: 13, lineHeight: 18, fontWeight: '700', textAlign: 'center' }}>Food removed. Totals restored.</Text>
+    </View>}
+  </View>;
+}
 
 function autoMeal(): MealType {
   const hour = new Date().getHours();
@@ -369,6 +385,7 @@ export default function LogScreen() {
   const [editTranscript, setEditTranscript] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const addingRef = useRef(false);
   const [focused, setFocused] = useState(true);
   const [permission, requestPermission] = useCameraPermissions();
   const camera = useRef<CameraView>(null);
@@ -802,17 +819,15 @@ export default function LogScreen() {
       onCancel: () => setMessage('AI photo check cancelled.'),
     });
   };
-  const repeatYesterday = async (onlyMeal?: MealType) => {
+  const repeatYesterday = (onlyMeal?: MealType) => {
     const foods = yesterdayEntries.filter(e => !onlyMeal || e.meal === onlyMeal);
     if (!foods.length) return;
-    await run(async () => {
-      for (const entry of foods) {
-        const { date: _date, meal: entryMeal, createdAt: _createdAt, ...rest } = entry;
-        await n.addFood(rest, entryMeal, n.selectedDate);
-      }
-      void hapticGoalCelebration();
-      setMessage('Yesterday ' + (onlyMeal ? mealLabel(onlyMeal).toLowerCase() : 'food') + ' repeated. ' + foods.length + ' foods added.');
-    });
+    void hapticStrongSelection();
+    for (const entry of foods) {
+      const { date: _date, meal: entryMeal, createdAt: _createdAt, ...rest } = entry;
+      void n.addFood(rest, entryMeal, n.selectedDate).catch(error => setMessage(error instanceof Error ? error.message : 'Could not save. Food removed. Totals restored.'));
+    }
+    setMessage('Yesterday ' + (onlyMeal ? mealLabel(onlyMeal).toLowerCase() : 'food') + ' repeated. ' + foods.length + ' foods added.');
   };
 
   const mealSelector = <View style={{ gap: 8 }}>
@@ -893,6 +908,7 @@ export default function LogScreen() {
     </View>
     {mealSelector}
     {!!message && <Text accessibilityRole="alert" style={[s.error, (message.startsWith('Added') || message.startsWith('AI') || message.startsWith('Food') || message.includes('repeated') || message.includes('added.')) && { color: C.green }]}>{message}</Text>}
+    <MealAddStatusPill status={n.mealAddStatus} onDismiss={n.dismissMealAddStatus} />
 
     {mode === 'Search' && <FoodSearchPanel
       indianFoods={indianFoods}
@@ -901,7 +917,7 @@ export default function LogScreen() {
       savedFoods={n.savedFoods}
       busy={busy}
       renderFoodRow={foodRow}
-      onAddSaved={routine => void run(async () => { await n.addSavedFood(routine.id, n.selectedDate); setMessage(routine.name + ' added.'); })}
+      onAddSaved={routine => { void hapticStrongSelection(); setMessage(''); void n.addSavedFood(routine.id, n.selectedDate).catch(error => setMessage(error instanceof Error ? error.message : 'Could not save. Food removed. Totals restored.')); }}
       onManual={() => setMode('QuickAdd')}
       onPackagedSearch={(searchText, onFound) => {
         setMessage('');
@@ -1165,12 +1181,12 @@ export default function LogScreen() {
       <View style={s.row}>
         <Text style={s.label}>{m.label} · {Math.round(sumMacros(foods).calories).toLocaleString()} kcal</Text>
         <Pressable accessibilityRole="button" accessibilityLabel={'Add ' + m.label}
-          onPress={() => { void (tabletLandscape ? hapticStrongSelection() : hapticTabSelect()); setMeal(m.id); setMode('Search'); setMessage(''); }}
-          style={{ width: 38, height: 38, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
-          <Plus color={C.coral} size={19} />
+          onPress={() => { void hapticStrongSelection(); setMeal(m.id); setMode('Search'); setMessage(''); }}
+          style={({ pressed }) => ({ minHeight: 38, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.coral, borderWidth: 1, borderColor: C.coral, paddingHorizontal: 14, opacity: pressed ? 0.82 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
+          <Text style={{ color: C.onAccent, fontSize: 13, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{'+ Add one'}</Text>
         </Pressable>
       </View>
-      {foods.map(entry => <Pressable key={entry.id} onLongPress={() => void toggleLike(entry)} style={[s.row, tabletLandscape && { alignItems: 'flex-start' }]}>
+      {foods.map(entry => <Pressable key={entry.id} onLongPress={() => void toggleLike(entry)} style={[s.row, tabletLandscape && { alignItems: 'flex-start' }, n.mealAddStatus?.logId === entry.id && n.mealAddStatus.state !== 'failed' && { backgroundColor: C.cardInner, borderColor: C.green, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 8, paddingVertical: 7 }]}>
         <PrivateMealPhoto food={entry} size={48} />
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <Text style={s.label}>{entry.name}</Text>
@@ -1183,7 +1199,7 @@ export default function LogScreen() {
           <Trash2 size={17} color={C.muted} />
         </Pressable>
       </Pressable>)}
-      {!foods.length && <Text style={s.sub}>Nothing logged for {m.label.toLowerCase()} yet. Tap plus to add.</Text>}
+      {!foods.length && <Text style={s.sub}>Nothing logged for {m.label.toLowerCase()} yet. Tap Add one.</Text>}
     </Card>;
   });
 
@@ -1199,6 +1215,7 @@ export default function LogScreen() {
       : <Heading eyebrow="NUTRITION" title={n.selectedDate === today ? 'Today on your plate' : 'Your plate that day'}
           subtitle={entries.length + ' foods logged · ' + Math.round(total.calories).toLocaleString() + ' kcal eaten'} />}
     {!!message && <Text accessibilityRole="alert" style={{ color: C.green, fontSize: 13, fontWeight: '700' }}>{message}</Text>}
+    <MealAddStatusPill status={n.mealAddStatus} onDismiss={n.dismissMealAddStatus} />
     {nutritionDateStrip}
     {tabletLandscape
       ? <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: TABLET_COLUMN_GAP }}>
@@ -1511,20 +1528,40 @@ export default function LogScreen() {
             </View>
             {mealSelector}
             {!!message && <Text accessibilityRole="alert" style={s.error}>{message}</Text>}
-            <Button title={'Add to ' + mealLabel(meal)} disabled={busy || !scaled || !editName.trim() || (!!food?.needsPackWeight && !packWeightChecked)} onPress={() => void run(async () => {
+            <Button title={'+ Add one to ' + mealLabel(meal)} disabled={busy || !scaled || !editName.trim() || (!!food?.needsPackWeight && !packWeightChecked)} onPress={() => {
+              if (addingRef.current) return;
               const item = finalFood();
               if (!item) return;
-              const resolved = await resolvePhoto(item);
-              await saveBarcodeCorrection();
-              await n.addFood(resolved, meal, n.selectedDate);
-              if (favorite) {
-                try { await n.saveRoutine(resolved.name, [resolved], meal); } catch { setMessage('Added to diary. Favourite save did not finish.'); }
+              if (!item.name.trim() || item.name.length > 300 || !item.serving.trim() || item.serving.length > 500 || !Object.values(item.macros).every(value => Number.isFinite(value) && value >= 0) || item.macros.calories > 20000 || Math.max(item.macros.protein, item.macros.carbs, item.macros.fat) > 3000) {
+                setMessage('Enter a food name and valid nutrition values.');
+                return;
               }
+              addingRef.current = true;
+              void hapticStrongSelection();
+              const mealAtTap = meal;
+              const dateAtTap = n.selectedDate;
+              const favoriteAtTap = favorite;
+              const correctedBarcode = correctedBarcodeFood();
+              const foodToAdd = pendingPhoto && item.source === 'ai_scan' && !item.photoId
+                ? { ...item, image: pendingPhoto.dataUri }
+                : item;
               closePreview();
               setMode(null);
               setQuick({ name: '', brand: '', quantity: '', servingGrams: '', calories: '', protein: '', carbs: '', fat: '', fiber: '', sugar: '', sodium: '', saturatedFat: '' });
-              setMessage('Added to your diary. A little progress, logged.');
-            })} />
+              setMessage('');
+              void n.addFood(foodToAdd, mealAtTap, dateAtTap)
+                .catch(error => setMessage(error instanceof Error ? error.message : 'Could not save. Food removed. Totals restored.'))
+                .finally(() => { addingRef.current = false; });
+              if (correctedBarcode) {
+                void cacheBarcodeFood(correctedBarcode, true)
+                  .then(() => setMissingBarcode(''))
+                  .catch(() => setMessage('Food added. Barcode memory could not save yet.'));
+              }
+              if (favoriteAtTap) {
+                void n.saveRoutine(foodToAdd.name, [foodToAdd], mealAtTap)
+                  .catch(() => setMessage('Food added. Favourite save did not finish.'));
+              }
+            }} />
             <Button title="Bookmark food" secondary disabled={busy || !scaled || !editName.trim() || (!!food?.needsPackWeight && !packWeightChecked)} onPress={() => void run(async () => {
               const item = finalFood();
               if (!item) return;

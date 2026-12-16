@@ -59,7 +59,7 @@ describe('tablet landscape layout', () => {
     expect(log).toContain('<Heading eyebrow="NUTRITION"');
     expect(log).toContain('width: tabletLandscape ? undefined : 56');
     expect(log).toContain('tabletLandscape ? hapticStrongSelection() : hapticRingTick()');
-    expect(log).toContain('tabletLandscape ? hapticStrongSelection() : hapticTabSelect()');
+    expect(log).toContain("onPress={() => { void hapticStrongSelection(); setMeal(m.id);");
     expect(layout).toContain('tabletLandscape ? hapticStrongSelection() : hapticTabSelect()');
     expect(floatingAdd).toContain('tabletLandscape ? hapticStrongSelection() : hapticButtonPress()');
   });

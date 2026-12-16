@@ -572,7 +572,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
     actionBusyRef.current.add(messageId);
     setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'busy' } }));
     try {
-      const log = await n.addFood(card.food, card.meal, today);
+      const log = await n.addFood(card.food, card.meal, today, { waitForSave: true });
       const todayTotal = sumMacros(n.logs.filter(item => item.date === today));
       const calories = Math.round(todayTotal.calories + log.macros.calories);
       const protein = trimNumber(todayTotal.protein + log.macros.protein);
