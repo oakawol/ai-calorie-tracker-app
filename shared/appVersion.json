@@ -1,5 +1,5 @@
 {
-  "nativeBuild": 1,
-  "nativeVersion": "1.0.0",
-  "otaVersion": "1.0.15"
+  "nativeVersion": "1.1.0",
+  "nativeBuild": 2,
+  "otaVersion": "1.1.0"
 }
