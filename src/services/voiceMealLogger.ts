@@ -3,7 +3,7 @@ import type { ScannerEstimate } from '../../shared/types';
 import { oracleScannerRequest } from '../lib/oracleAuth';
 import { getScannerCredentials } from '../lib/scannerSettings';
 import { validateEstimate } from './aiMealScanner';
-import { assertVoiceEstimateMatches, buildVoiceParsePrompt, cleanTranscript, VOICE_TRANSCRIPT_PROMPT } from '../../shared/voiceMeal';
+import { assertVoiceEstimateMatches, buildVoiceParsePrompt, cleanTranscript, referenceVoiceMeal, VOICE_TRANSCRIPT_PROMPT } from '../../shared/voiceMeal';
 
 export interface VoiceMealInput { text?: string; audioBase64?: string; mimeType?: string; correction?: boolean }
 export interface VoiceAudioPayload { audioBase64: string; mimeType: string }
@@ -26,9 +26,23 @@ const RESPONSE_SCHEMA = {
     estimated_calories: { type: 'integer' }, protein_g: { type: 'number' },
     carbs_g: { type: 'number' }, fat_g: { type: 'number' },
     fiber_g: { type: 'number' }, sugar_g: { type: 'number' },
+    ingredients: {
+      type: 'array',
+      items: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          name: { type: 'string' }, quantity: { type: 'string' }, source: { type: 'string' },
+          estimated_calories: { type: 'number' }, protein_g: { type: 'number' },
+          carbs_g: { type: 'number' }, fat_g: { type: 'number' },
+          fiber_g: { type: 'number' }, sugar_g: { type: 'number' },
+        },
+        required: ['name', 'quantity', 'source', 'estimated_calories', 'protein_g', 'carbs_g', 'fat_g'],
+      },
+    },
+    unknown_nutrients: { type: 'array', items: { type: 'string', enum: ['fiber', 'sugar'] } },
     confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
   },
-  required: ['food_name', 'serving_description', 'estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sugar_g', 'confidence'],
+  required: ['food_name', 'serving_description', 'estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'ingredients', 'confidence'],
 };
 
 const TRANSCRIPT_SCHEMA = { type: 'object', additionalProperties: false, properties: { transcript: { type: 'string' } }, required: ['transcript'] };
@@ -64,6 +78,14 @@ function normalizeInput(input: VoiceMealInput): VoiceMealInput {
   }
   if (typeof input.mimeType !== 'string') throw new Error('The recording format is missing. Please record your meal again.');
   return { audioBase64: input.audioBase64, mimeType: normalizeAudioMimeType(input.mimeType) };
+}
+
+function assertFiberSugarKnownOrHonestlyUnknown(estimate: ScannerEstimate): void {
+  const unknown = new Set(estimate.unknown_nutrients ?? []);
+  if ((estimate.fiber_g === undefined && !unknown.has('fiber')) ||
+      (estimate.sugar_g === undefined && !unknown.has('sugar'))) {
+    throw new Error('Fiber and sugar were missing. Please try again.');
+  }
 }
 
 /** A recording stays on this device until the user explicitly requests an estimate. */
@@ -155,12 +177,16 @@ async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal:
     { text: VOICE_TRANSCRIPT_PROMPT },
     { inlineData: { mimeType: input.mimeType, data: input.audioBase64 } },
   ], TRANSCRIPT_SCHEMA, apiKey, signal));
+  if (!input.correction) {
+    const reference = referenceVoiceMeal(transcript);
+    if (reference) return reference;
+  }
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const estimate = await geminiJson([{ text: buildVoiceParsePrompt(transcript, attempt > 0) }], RESPONSE_SCHEMA, apiKey, signal);
       if (estimate === null) throw new Error('No meal was understood. Try describing the foods and quantities again.');
-      const validated = validateEstimate(estimate); if (validated.fiber_g === undefined || validated.sugar_g === undefined) throw new Error('Fiber and sugar were missing. Please try again.'); return input.correction ? { ...validated, transcript } : assertVoiceEstimateMatches(transcript, validated);
+      const validated = validateEstimate(estimate, { requireIngredients: true }); assertFiberSugarKnownOrHonestlyUnknown(validated); return input.correction ? { ...validated, transcript } : assertVoiceEstimateMatches(transcript, validated);
     } catch (error) {
       lastError = error;
       if (signal.aborted) throw error;
@@ -172,6 +198,10 @@ async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal:
 /** Estimates only: the caller must preview and explicitly confirm before logging food. */
 export async function estimateVoiceMeal(input: VoiceMealInput, externalSignal?: AbortSignal): Promise<ScannerEstimate> {
   const normalized = normalizeInput(input);
+  if (normalized.text !== undefined && !normalized.correction) {
+    const reference = referenceVoiceMeal(cleanTranscript(normalized.text));
+    if (reference) return reference;
+  }
   const { mode, apiKey } = await getScannerCredentials();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -187,8 +217,8 @@ export async function estimateVoiceMeal(input: VoiceMealInput, externalSignal?: 
     // Gemini key server side and requires the Oakawol email session.
     const data = await oracleScannerRequest('/scanner/voice', { ...normalized }, controller.signal);
     if (data === null) throw new Error('No meal was understood. Try describing the foods and quantities again.');
-    const estimate = validateEstimate(data);
-    if (estimate.fiber_g === undefined || estimate.sugar_g === undefined) throw new Error('Fiber and sugar were missing. Please try again.');
+    const estimate = validateEstimate(data, { requireIngredients: true });
+    assertFiberSugarKnownOrHonestlyUnknown(estimate);
     const transcript = cleanTranscript(estimate.transcript ?? normalized.text ?? '');
     return normalized.correction ? { ...estimate, transcript } : assertVoiceEstimateMatches(transcript, estimate);
   } finally { clearTimeout(timer); externalSignal?.removeEventListener('abort', abortFromCaller); }

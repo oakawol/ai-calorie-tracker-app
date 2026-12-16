@@ -1,0 +1,216 @@
+import type { IngredientEstimate, ScannerEstimate, UnknownNutrient } from './types';
+
+const BAD_WORDS = new Set(['null', 'undefined', 'unknown', 'none', 'nan']);
+export const round1 = (value: number): number => Math.round(value * 10) / 10;
+
+function cleanText(value: unknown, max: number): string | null {
+  if (typeof value !== 'string') return null;
+  const text = value.replace(/\s+/g, ' ').trim();
+  if (!text || text.length > max || BAD_WORDS.has(text.toLowerCase())) return null;
+  return text;
+}
+
+function cleanNumber(value: unknown, max: number): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max
+    ? value
+    : null;
+}
+
+/**
+ * Macro calories are a plausibility check, not a fake exact identity.
+ * Fiber is counted at about two calories per gram. Food labels and USDA
+ * values can differ from simple four four nine math, so only gross errors
+ * are rejected.
+ */
+export function macroCaloriesPlausible(
+  calories: number,
+  protein: number,
+  carbs: number,
+  fat: number,
+  fiber?: number,
+): boolean {
+  if (![calories, protein, carbs, fat].every(value => Number.isFinite(value) && value >= 0)) return false;
+  if (fiber !== undefined && (!Number.isFinite(fiber) || fiber < 0 || fiber > carbs + 0.2)) return false;
+  const knownFiber = fiber ?? 0;
+  const macroCalories = protein * 4 + Math.max(0, carbs - knownFiber) * 4 + knownFiber * 2 + fat * 9;
+  const tolerance = Math.max(80, Math.max(calories, macroCalories) * 0.25);
+  return Math.abs(calories - macroCalories) <= tolerance;
+}
+
+export function cleanIngredientEstimates(value: unknown): IngredientEstimate[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length < 1 || value.length > 30) {
+    throw new Error('The ingredient breakdown was incomplete. Please try again.');
+  }
+  return value.map(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error('The ingredient breakdown was incomplete. Please try again.');
+    }
+    const data = item as Record<string, unknown>;
+    const name = cleanText(data.name, 120);
+    const quantity = cleanText(data.quantity, 80);
+    const source = cleanText(data.source, 120);
+    const calories = cleanNumber(data.estimated_calories, 20000);
+    const protein = cleanNumber(data.protein_g, 3000);
+    const carbs = cleanNumber(data.carbs_g, 3000);
+    const fat = cleanNumber(data.fat_g, 3000);
+    const fiber = data.fiber_g === undefined ? undefined : cleanNumber(data.fiber_g, 1000);
+    const sugar = data.sugar_g === undefined ? undefined : cleanNumber(data.sugar_g, 1000);
+    if (!name || !quantity || !source || calories === null || protein === null || carbs === null || fat === null ||
+        fiber === null || sugar === null ||
+        (fiber !== undefined && fiber > carbs + 0.2) ||
+        (sugar !== undefined && sugar > carbs + 0.2) ||
+        !macroCaloriesPlausible(calories, protein, carbs, fat, fiber)) {
+      throw new Error('The ingredient breakdown was incomplete. Please try again.');
+    }
+    return {
+      name,
+      quantity,
+      source,
+      estimated_calories: Math.round(calories),
+      protein_g: round1(protein),
+      carbs_g: round1(carbs),
+      fat_g: round1(fat),
+      ...(fiber !== undefined ? { fiber_g: round1(fiber) } : {}),
+      ...(sugar !== undefined ? { sugar_g: round1(sugar) } : {}),
+    };
+  });
+}
+
+export interface IngredientTotals {
+  estimated_calories: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+  fiber_g?: number;
+  sugar_g?: number;
+  known_fiber_g: number;
+  known_sugar_g: number;
+  unknown_nutrients: UnknownNutrient[];
+}
+
+export function ingredientTotals(ingredients: readonly IngredientEstimate[]): IngredientTotals {
+  const sum = (key: 'estimated_calories' | 'protein_g' | 'carbs_g' | 'fat_g' | 'fiber_g' | 'sugar_g') =>
+    ingredients.reduce((total, item) => total + (item[key] ?? 0), 0);
+  const unknown: UnknownNutrient[] = [
+    ...(ingredients.some(item => item.fiber_g === undefined) ? ['fiber' as const] : []),
+    ...(ingredients.some(item => item.sugar_g === undefined) ? ['sugar' as const] : []),
+  ];
+  const knownFiber = round1(sum('fiber_g'));
+  const knownSugar = round1(sum('sugar_g'));
+  return {
+    estimated_calories: Math.round(sum('estimated_calories')),
+    protein_g: round1(sum('protein_g')),
+    carbs_g: round1(sum('carbs_g')),
+    fat_g: round1(sum('fat_g')),
+    ...(unknown.includes('fiber') ? {} : { fiber_g: knownFiber }),
+    ...(unknown.includes('sugar') ? {} : { sugar_g: knownSugar }),
+    known_fiber_g: knownFiber,
+    known_sugar_g: knownSugar,
+    unknown_nutrients: unknown,
+  };
+}
+
+function close(actual: number, expected: number, tolerance: number): boolean {
+  return Math.abs(actual - expected) <= tolerance;
+}
+
+/**
+ * Validate a model total against its ingredient cards. Small rounding
+ * differences are normalized to the card sum. A dropped banana or a total
+ * copied from one ingredient is rejected so the caller can retry or use a
+ * fallback model. Unknown fiber or sugar stays unknown in the total.
+ */
+export function normalizeEstimateIngredients(
+  estimate: ScannerEstimate,
+  options: { requireIngredients?: boolean; stripIngredients?: boolean } = {},
+): ScannerEstimate {
+  if (options.stripIngredients) {
+    const { ingredients: _ingredients, unknown_nutrients: _unknown, ...clean } = estimate;
+    if (!macroCaloriesPlausible(clean.estimated_calories, clean.protein_g, clean.carbs_g, clean.fat_g, clean.fiber_g)) {
+      throw new Error('The nutrition total did not match its macros. Please try again.');
+    }
+    return clean;
+  }
+  const ingredients = estimate.ingredients;
+  if (!ingredients?.length) {
+    if (options.requireIngredients && !estimate.needs_pack_weight) {
+      throw new Error('The ingredient breakdown was missing. Please try again.');
+    }
+    if (!macroCaloriesPlausible(
+      estimate.estimated_calories,
+      estimate.protein_g,
+      estimate.carbs_g,
+      estimate.fat_g,
+      estimate.fiber_g,
+    )) {
+      throw new Error('The nutrition total did not match its macros. Please try again.');
+    }
+    return estimate;
+  }
+
+  const totals = ingredientTotals(ingredients);
+  const calorieTolerance = Math.max(3, ingredients.length);
+  const macroTolerance = Math.max(0.25, ingredients.length * 0.11);
+  if (!close(estimate.estimated_calories, totals.estimated_calories, calorieTolerance) ||
+      !close(estimate.protein_g, totals.protein_g, macroTolerance) ||
+      !close(estimate.carbs_g, totals.carbs_g, macroTolerance) ||
+      !close(estimate.fat_g, totals.fat_g, macroTolerance) ||
+      (totals.fiber_g !== undefined && estimate.fiber_g !== undefined &&
+        !close(estimate.fiber_g, totals.fiber_g, macroTolerance)) ||
+      (totals.sugar_g !== undefined && estimate.sugar_g !== undefined &&
+        !close(estimate.sugar_g, totals.sugar_g, macroTolerance)) ||
+      !macroCaloriesPlausible(
+        totals.estimated_calories,
+        totals.protein_g,
+        totals.carbs_g,
+        totals.fat_g,
+        totals.fiber_g,
+      )) {
+    throw new Error('The nutrition total did not match the ingredient breakdown. Please try again.');
+  }
+
+  const {
+    fiber_g: _fiber,
+    sugar_g: _sugar,
+    unknown_nutrients: _unknown,
+    ...rest
+  } = estimate;
+  return {
+    ...rest,
+    estimated_calories: totals.estimated_calories,
+    protein_g: totals.protein_g,
+    carbs_g: totals.carbs_g,
+    fat_g: totals.fat_g,
+    ...(totals.fiber_g !== undefined ? { fiber_g: totals.fiber_g } : {}),
+    ...(totals.sugar_g !== undefined ? { sugar_g: totals.sugar_g } : {}),
+    ingredients: ingredients.map(item => ({ ...item })),
+    ...(totals.unknown_nutrients.length ? { unknown_nutrients: totals.unknown_nutrients } : {}),
+  };
+}
+
+function scaleQuantityText(quantity: string, scale: number): string {
+  const match = quantity.match(/^(\d+(?:\.\d+)?)\s*(.*)$/);
+  if (!match) return `${round1(scale)} × ${quantity}`;
+  const value = Number(match[1]) * scale;
+  const formatted = Number.isInteger(value) ? String(value) : String(round1(value));
+  return match[2] ? `${formatted} ${match[2]}` : formatted;
+}
+
+export function scaleIngredientEstimates(
+  ingredients: readonly IngredientEstimate[] | undefined,
+  multiplier: number,
+): IngredientEstimate[] | undefined {
+  if (!ingredients?.length) return undefined;
+  const scale = Math.max(0.01, multiplier);
+  return ingredients.map(item => ({
+    ...item,
+    quantity: scale === 1 ? item.quantity : scaleQuantityText(item.quantity, scale),
+    estimated_calories: Math.round(item.estimated_calories * scale),
+    protein_g: round1(item.protein_g * scale),
+    carbs_g: round1(item.carbs_g * scale),
+    fat_g: round1(item.fat_g * scale),
+    ...(item.fiber_g !== undefined ? { fiber_g: round1(item.fiber_g * scale) } : {}),
+    ...(item.sugar_g !== undefined ? { sugar_g: round1(item.sugar_g * scale) } : {}),
+  }));
+}

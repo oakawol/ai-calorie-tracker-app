@@ -19,7 +19,7 @@ export function foodHistoryKey(food: Food): string {
 }
 function snapshot(food: Food): Food {
   return { id: foodHistoryKey(food), foodId: food.foodId, name: food.name.trim(), brand: food.brand, serving: food.serving,
-    source: food.source, image: food.image, photoId: food.photoId, waterMl: food.waterMl, favorite: food.favorite, generatedSpriteKey: food.generatedSpriteKey, category: food.category, barcode: food.barcode, quantity: food.quantity, servingGrams: food.servingGrams, nutritionPer100g: food.nutritionPer100g ? { ...food.nutritionPer100g } : undefined, fiber: food.fiber, sugar: food.sugar, sodiumMg: food.sodiumMg, saturatedFat: food.saturatedFat, micronutrients: food.micronutrients ? { ...food.micronutrients } : undefined, sourceName: food.sourceName, sourceUrl: food.sourceUrl, completeness: food.completeness, missingNutrients: food.missingNutrients ? [...food.missingNutrients] : undefined, nutritionWarnings: food.nutritionWarnings ? [...food.nutritionWarnings] : undefined, macros: { ...food.macros } };
+    source: food.source, image: food.image, photoId: food.photoId, waterMl: food.waterMl, favorite: food.favorite, generatedSpriteKey: food.generatedSpriteKey, category: food.category, barcode: food.barcode, quantity: food.quantity, servingGrams: food.servingGrams, nutritionPer100g: food.nutritionPer100g ? { ...food.nutritionPer100g } : undefined, fiber: food.fiber, sugar: food.sugar, sodiumMg: food.sodiumMg, saturatedFat: food.saturatedFat, micronutrients: food.micronutrients ? { ...food.micronutrients } : undefined, sourceName: food.sourceName, sourceUrl: food.sourceUrl, completeness: food.completeness, missingNutrients: food.missingNutrients ? [...food.missingNutrients] : undefined, nutritionWarnings: food.nutritionWarnings ? [...food.nutritionWarnings] : undefined, transcript: food.transcript, needsPackWeight: food.needsPackWeight, scanSourceBadges: food.scanSourceBadges ? [...food.scanSourceBadges] : undefined, ingredients: food.ingredients ? food.ingredients.map(item => ({ ...item })) : undefined, macros: { ...food.macros } };
 }
 function timestamp(value: string): number {
   const time = Date.parse(value);
@@ -75,8 +75,9 @@ export function combineFoods(name: string, foods: readonly Food[]): Food {
     carbs: sum.carbs + food.macros.carbs, fat: sum.fat + food.macros.fat }), { calories: 0, protein: 0, carbs: 0, fat: 0 });
   if (macros.calories > 20000 || Math.max(macros.protein, macros.carbs, macros.fat) > 3000) throw new RangeError('This routine exceeds the supported meal size.');
   const optionalTotal = (key: 'fiber' | 'sugar' | 'sodiumMg' | 'saturatedFat' | 'waterMl') => {
-    const values = foods.map(food => food[key]).filter((value): value is number => value !== undefined && Number.isFinite(value) && value >= 0);
-    return values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) * 10) / 10 : undefined;
+    const values = foods.map(food => food[key]);
+    if (values.some(value => value === undefined || !Number.isFinite(value) || value < 0)) return undefined;
+    return Math.round((values as number[]).reduce((sum, value) => sum + value, 0) * 10) / 10;
   };
   const fiber = optionalTotal('fiber');
   const sugar = optionalTotal('sugar');
@@ -89,7 +90,14 @@ export function combineFoods(name: string, foods: readonly Food[]): Food {
       if (Number.isFinite(value) && value >= 0) micronutrients[key as keyof NonNullable<Food['micronutrients']>] = Math.round(((micronutrients[key as keyof NonNullable<Food['micronutrients']>] ?? 0) + value) * 1000) / 1000;
     }
   }
+  const ingredients = foods.flatMap(food => food.ingredients ?? []).map(item => ({ ...item }));
+  const missingNutrients = [
+    ...(fiber === undefined && foods.some(food => food.fiber === undefined) ? ['fiber'] : []),
+    ...(sugar === undefined && foods.some(food => food.sugar === undefined) ? ['sugar'] : []),
+  ];
   const food: Food = { id: '', name: name.trim(), serving: foods.length === 1 ? foods[0]!.serving : `1 routine (${foods.length} foods)`, source: 'manual', macros,
+    ...(ingredients.length ? { ingredients } : {}),
+    ...(missingNutrients.length ? { missingNutrients } : {}),
     ...(fiber !== undefined ? { fiber } : {}), ...(sugar !== undefined ? { sugar } : {}),
     ...(sodiumMg !== undefined ? { sodiumMg: Math.round(sodiumMg) } : {}),
     ...(saturatedFat !== undefined ? { saturatedFat } : {}), ...(waterMl !== undefined ? { waterMl: Math.round(waterMl) } : {}), ...(Object.keys(micronutrients).length ? { micronutrients } : {}),
