@@ -223,6 +223,39 @@ function cleanPeople(value: unknown): { userId: string; displayName: string }[] 
   return people;
 }
 
+export const MUSIC_PLAYER_PAGE_URL = 'https://oakawol.online/calorie-api/music-player';
+export const MUSIC_PLAYER_REFERER = 'https://app.reshape.nutrition/';
+
+// YouTube now requires a real HTTP Referer from embedded players. A local
+// HTML string inside a mobile WebView cannot reliably provide one. The
+// player page is served from our own HTTPS origin so the embed request
+// carries a real referer on Android and iPhone.
+export function musicPlayerPageUrl(videoId: string, startSeconds: number, autoplay: boolean): string | null {
+  if (!cleanVideoId(videoId)) return null;
+  const url = new URL(MUSIC_PLAYER_PAGE_URL);
+  url.searchParams.set('videoId', videoId);
+  url.searchParams.set('start', String(Math.max(0, Math.floor(startSeconds || 0))));
+  url.searchParams.set('autoplay', autoplay ? '1' : '0');
+  return url.toString();
+}
+
+export function isMusicPlayerConfigError(code: number | undefined): boolean {
+  return code === 152 || code === 153;
+}
+
+export function isMusicJoined(input: {
+  me: string;
+  hostUserId: string | null;
+  ownerId: string;
+  inviteHostUserId: string | null;
+  inviteAccepted: boolean;
+  joinedOpen: boolean;
+}): boolean {
+  if (input.joinedOpen) return true;
+  if (input.inviteHostUserId) return input.inviteHostUserId === input.me || input.inviteAccepted;
+  return input.hostUserId === input.me || input.ownerId === input.me;
+}
+
 export function musicRequestNotice(recipientCount: number): string | null {
   if (recipientCount > 0) return null;
   return 'You are the only one in the room right now. The song is playing for you. When a friend joins, invite everyone to listen together.';
@@ -352,6 +385,7 @@ export function musicPlayerWatchdogDecision(input: {
   stateChangedAt: number;
   now: number;
   autoRetries: number;
+  tapPromptDismissedAt?: number;
 }): MusicPlayerWatchdogAction {
   if (!input.active || input.startedAt <= 0) return 'none';
   const retryOrFail = input.autoRetries < MUSIC_PLAYER_MAX_AUTO_RETRIES ? 'retry' : 'fail';
@@ -367,6 +401,10 @@ export function musicPlayerWatchdogDecision(input: {
   }
   if (input.expectedPlaying && (input.playerState === -1 || input.playerState === 2 || input.playerState === 5)
     && input.now - input.stateChangedAt >= 2500) {
+    // After the user taps our prompt the overlay must stay away long enough
+    // for a direct tap on the official player controls. A native tap inside
+    // the WebView is what autoplay policy accepts.
+    if (input.tapPromptDismissedAt && input.now - input.tapPromptDismissedAt < 15000) return 'none';
     return 'tap_to_play';
   }
   return 'none';
@@ -405,7 +443,7 @@ export function shouldAllowMusicWebViewNavigation(url: string, isTopFrame: boole
   }
   if (parsed.protocol !== 'https:') return false;
   if (!isTopFrame) return true;
-  if (parsed.hostname === 'oakawol.online') return true;
+  if (parsed.hostname === 'oakawol.online' && parsed.pathname === '/calorie-api/music-player') return true;
   // Some WebViews report the player iframe as the top frame. The official
   // embed path must load or the player sits on the loading poster forever.
   // Watch and sign in pages stay blocked.

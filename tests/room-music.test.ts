@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   expectedMusicPositionMs, formatMusicTime, isMusicSessionPastEnd, musicClockOffsetMs,
   musicDriftDecision, musicRequestNotice, parseYouTubeVideoId, sanitizeRoomMusicState,
+  isMusicJoined, isMusicPlayerConfigError, musicPlayerPageUrl,
   musicPlayerWatchdogDecision, queueMusicPlayerCommand, shouldAllowMusicWebViewNavigation,
   shouldApplyMusicCorrection, shouldApplyMusicSync,
 } from '../shared/roomMusic';
@@ -124,5 +125,38 @@ describe('music player stuck recovery', () => {
     expect(isMusicSessionPastEnd(state, 180000, 282000, 0)).toBe(true);
     expect(isMusicSessionPastEnd({ ...state, status: 'paused' as const }, 180000, 999000, 0)).toBe(false);
     expect(isMusicSessionPastEnd(state, 0, 999000, 0)).toBe(false);
+  });
+});
+
+
+describe('music player referer and joined state', () => {
+  it('uses the hosted player page so YouTube receives a real referer', () => {
+    expect(musicPlayerPageUrl('dQw4w9WgXcQ', 42.9, true)).toBe(
+      'https://oakawol.online/calorie-api/music-player?videoId=dQw4w9WgXcQ&start=42&autoplay=1',
+    );
+    expect(musicPlayerPageUrl('bad', 0, true)).toBeNull();
+    expect(shouldAllowMusicWebViewNavigation('https://oakawol.online/calorie-api/music-player?videoId=dQw4w9WgXcQ', true)).toBe(true);
+    expect(shouldAllowMusicWebViewNavigation('https://oakawol.online/other', true)).toBe(false);
+    expect(isMusicPlayerConfigError(152)).toBe(true);
+    expect(isMusicPlayerConfigError(153)).toBe(true);
+    expect(isMusicPlayerConfigError(150)).toBe(false);
+  });
+  it('owner and host can play without an invite and guests join explicitly', () => {
+    const base = { me: 'me', hostUserId: 'host', ownerId: 'owner', inviteHostUserId: null, inviteAccepted: false, joinedOpen: false };
+    expect(isMusicJoined(base)).toBe(false);
+    expect(isMusicJoined({ ...base, ownerId: 'me' })).toBe(true);
+    expect(isMusicJoined({ ...base, hostUserId: 'me' })).toBe(true);
+    expect(isMusicJoined({ ...base, joinedOpen: true })).toBe(true);
+    expect(isMusicJoined({ ...base, inviteHostUserId: 'host', inviteAccepted: true })).toBe(true);
+    expect(isMusicJoined({ ...base, inviteHostUserId: 'host', ownerId: 'me' })).toBe(false);
+  });
+  it('tap prompt stays away for a direct player tap', () => {
+    const base = {
+      active: true, ready: true, expectedPlaying: true, playerState: 5,
+      startedAt: 1000, lastHeartbeatAt: 20000, stateChangedAt: 1000, now: 20000, autoRetries: 0,
+    };
+    expect(musicPlayerWatchdogDecision(base)).toBe('tap_to_play');
+    expect(musicPlayerWatchdogDecision({ ...base, tapPromptDismissedAt: 10000 })).toBe('none');
+    expect(musicPlayerWatchdogDecision({ ...base, tapPromptDismissedAt: 1000 })).toBe('tap_to_play');
   });
 });

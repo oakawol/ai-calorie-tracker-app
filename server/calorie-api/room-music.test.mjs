@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  applyMusicControl, assertYouTubeOEmbedUrl, buildYouTubeOEmbedUrl,
+  applyMusicControl, assertYouTubeOEmbedUrl, buildMusicPlayerHtml, buildYouTubeOEmbedUrl,
   buildYouTubeSearchUrl, fetchYouTubeOEmbed, musicPositionAt,
   parseYouTubeVideoId, repairMusicStateAfterRemoval, repairStaleMusicState,
 } from './room-music.mjs';
@@ -145,4 +145,15 @@ test('duration report and stale playing session repair', () => {
   assert.equal(legacyHostOffline.state.currentQueueId, 'b');
   const paused = repairStaleMusicState({ ...state, status: 'paused' }, queue, 999000, false);
   assert.equal(paused.changed, false);
+});
+
+
+test('hosted player page carries a real referrer policy and validated id only', () => {
+  const html = buildMusicPlayerHtml('dQw4w9WgXcQ', 42.9, true);
+  assert.match(html, /strict-origin-when-cross-origin/);
+  assert.match(html, /origin: 'https:\/\/oakawol\.online'/);
+  assert.match(html, /autoplay: 1/);
+  assert.match(html, /start: 42/);
+  assert.equal(buildMusicPlayerHtml('bad', 0, true), null);
+  assert.equal(buildMusicPlayerHtml('dQw4w9WgXcQ', -5, false).includes('autoplay: 0'), true);
 });

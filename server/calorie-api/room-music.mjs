@@ -368,3 +368,50 @@ export function repairStaleMusicState(state, queueIds, serverNowMs, hostOnline) 
     changed: true,
   };
 }
+
+
+// The embedded player page is served from our own HTTPS origin. YouTube
+// requires a real HTTP Referer from embedded players and a local HTML
+// string inside a mobile WebView cannot reliably provide one. Only a
+// validated video id plus bounded numbers reach this template.
+export function buildMusicPlayerHtml(videoId, startSeconds = 0, autoplay = true) {
+  if (!cleanVideoId(videoId)) return null;
+  const start = Math.min(43200, Math.max(0, Math.floor(Number(startSeconds) || 0)));
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin">
+<style>html,body{margin:0;padding:0;background:#000;height:100%;overflow:hidden}#player{width:100%;height:100%}</style></head>
+<body><div id="player"></div>
+<script>
+var player = null; var pending = []; var ready = false;
+function post(payload){ if(window.ReactNativeWebView){ window.ReactNativeWebView.postMessage(JSON.stringify(payload)); } }
+window.__musicCmd = function(cmd){
+  if(!player || !ready){ pending.push(cmd); return; }
+  if(cmd.type === 'play'){ player.playVideo(); }
+  if(cmd.type === 'pause'){ player.pauseVideo(); }
+  if(cmd.type === 'seek'){ player.seekTo(cmd.seconds, true); }
+  if(cmd.type === 'load'){ player.loadVideoById({ videoId: cmd.videoId, startSeconds: cmd.seconds }); }
+  if(cmd.type === 'cue'){ player.cueVideoById({ videoId: cmd.videoId, startSeconds: cmd.seconds }); }
+};
+post({ kind: 'booting' });
+var bootTimer = setInterval(function(){ if(!ready){ post({ kind: 'booting' }); } else { clearInterval(bootTimer); } }, 2000);
+</script>
+<script src="https://www.youtube.com/iframe_api" onerror="post({kind:'script_error'})"></script>
+<script>
+function onYouTubeIframeAPIReady(){
+  player = new YT.Player('player', {
+    videoId: ${JSON.stringify(videoId)},
+    playerVars: { autoplay: ${autoplay ? 1 : 0}, controls: 1, enablejsapi: 1, playsinline: 1, rel: 0, start: ${start}, origin: 'https://oakawol.online' },
+    events: {
+      onReady: function(){ ready = true; post({ kind: 'ready' }); var queued = pending; pending = []; queued.forEach(function(cmd){ window.__musicCmd(cmd); }); },
+      onStateChange: function(event){ var data = player.getVideoData ? player.getVideoData() : null; post({ kind: 'state', state: event.data, videoId: data ? data.video_id : null }); },
+      onError: function(event){ post({ kind: 'error', code: event.data }); }
+    }
+  });
+  setInterval(function(){
+    if(player && player.getCurrentTime){
+      var data = player.getVideoData ? player.getVideoData() : null;
+      post({ kind: 'time', seconds: player.getCurrentTime(), duration: player.getDuration ? player.getDuration() : 0, state: player.getPlayerState ? player.getPlayerState() : -1, videoId: data ? data.video_id : null });
+    }
+  }, 1000);
+}
+</script></body></html>`;
+}
