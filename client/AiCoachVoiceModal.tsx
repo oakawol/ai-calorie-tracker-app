@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo, Alert, Animated, Easing, KeyboardAvoidingView, Linking, Modal, Platform, Pressable,
   Share, Text, TextInput, View,
@@ -6,14 +6,12 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { requireOptionalNativeModule } from 'expo-modules-core';
-import { Camera, Captions, Check, Image as ImageIcon, Mic, MicOff, Plus, Send, Settings2, Share2, X } from 'lucide-react-native';
-import PhaseOneAnimation from './PhaseOneAnimation';
+import { Camera, Image as ImageIcon, Mic, MicOff, Plus, Send, Settings2, Share2, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  appendCaption, base64ToBytes, bytesToBase64, captionWordVisual, coachVoiceHeading,
-  coachVoiceNativeLoadMessage, coachVoiceStatus, coachVoiceSubtitle, isEchoCaption,
-  isNormalVoiceLevel, mergeTranscriptText, nextCaptionWordIndex, normalizeCaptionSpacing,
-  pcm16Level, splitCaptionWords, subtractEchoReference,
+  appendCaption, base64ToBytes, bytesToBase64, coachVoiceNativeLoadMessage, isEchoCaption,
+  isNormalVoiceLevel, mergeTranscriptText, normalizeCaptionSpacing,
+  pcm16Level, subtractEchoReference,
   initializeCoachVoiceAudio, loadCoachVoiceExpoAudio, loadCoachVoiceNativeAudio,
   COACH_VOICE_START_FAILED_MESSAGE,
   type CoachVoiceAudioMode, type CoachVoiceState,
@@ -171,68 +169,13 @@ function SoftCloudMorph({ cloud, breathe, volume, state }: {
   );
 }
 
-function CaptionWord({ word, age, dark, reducedMotion }: {
-  word: string;
-  age: number;
-  dark: boolean;
-  reducedMotion: boolean;
-}) {
-  const visual = captionWordVisual(age);
-  const progress = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    progress.setValue(0);
-    const animation = Animated.timing(progress, {
-      toValue: 1,
-      duration: reducedMotion ? 0 : 360,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    });
-    animation.start();
-    return () => animation.stop();
-  }, [age, progress, reducedMotion]);
-  const opacity = progress.interpolate({ inputRange: [0, 1], outputRange: [visual.highlighted ? 0.35 : Math.min(1, visual.opacity + 0.28), visual.opacity] });
-  const translateY = progress.interpolate({ inputRange: [0, 1], outputRange: [visual.highlighted ? 3 : visual.translateY + 5, visual.translateY] });
-  const scale = progress.interpolate({ inputRange: [0, 1], outputRange: [visual.highlighted ? 0.92 : visual.scale + 0.018, visual.scale] });
-  return (
-    <Animated.View
-      style={{
-        opacity,
-        transform: [{ translateY }, { scale }],
-        borderRadius: 9,
-        paddingHorizontal: visual.highlighted ? 7 : 2,
-        paddingVertical: 2,
-        backgroundColor: visual.highlighted ? '#3791FF' : 'transparent',
-      }}
-    >
-      <Text
-        style={{
-          color: visual.highlighted ? '#FFFFFF' : dark ? '#FFFFFF' : '#0F121C',
-          fontSize: 20,
-          lineHeight: 25,
-          fontWeight: '800',
-          textShadowColor: age > 0 ? dark ? 'rgba(255,255,255,0.5)' : 'rgba(15,18,28,0.36)' : 'transparent',
-          textShadowOffset: { width: 0, height: age > 0 ? -2 : 0 },
-          textShadowRadius: age > 0 ? Math.min(10, 2 + age * 2) : 0,
-        }}
-      >
-        {word}
-      </Text>
-    </Animated.View>
-  );
-}
-
 export default function AiCoachVoiceModal({ visible, context, conversationId, onClose, onConversation }: Props) {
   const insets = useSafeAreaInsets();
   const dark = C.bg === '#000000';
   const [state, setState] = useState<CoachVoiceState>('connecting');
   const [caption, setCaption] = useState('');
   const [captionRole, setCaptionRole] = useState<'user' | 'assistant'>('assistant');
-  const [assistantCaption, setAssistantCaption] = useState('');
-  const [userCaption, setUserCaption] = useState('');
-  const [captionWordIndex, setCaptionWordIndex] = useState(0);
-  const [captionTurn, setCaptionTurn] = useState(0);
   const [reducedMotion, setReducedMotion] = useState(false);
-  const [captionsOn, setCaptionsOn] = useState(true);
   const [muted, setMuted] = useState(false);
   const [error, setError] = useState('');
   const [plusOpen, setPlusOpen] = useState(false);
@@ -261,7 +204,6 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
   const assistantTurnClosedRef = useRef(true);
   const userTurnClosedRef = useRef(true);
   const assistantCompleteRef = useRef(false);
-  const [assistantComplete, setAssistantComplete] = useState(false);
   const stateRef = useRef<CoachVoiceState>('connecting');
   const speakingUntilRef = useRef(0);
   const lastAssistantCaptionRef = useRef('');
@@ -310,31 +252,7 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     return () => { alive = false; subscription.remove(); };
   }, []);
 
-  const captionWords = useMemo(() => splitCaptionWords(assistantCaption), [assistantCaption]);
   useEffect(() => { stateRef.current = state; }, [state]);
-  useEffect(() => {
-    if (!visible || !captionWords.length) return;
-    if (captionWordIndex >= captionWords.length + 2) {
-      const clearTimer = setTimeout(() => {
-        assistantCaptionRef.current = '';
-        setAssistantCaption('');
-        setCaptionWordIndex(0);
-        assistantCompleteRef.current = false;
-        setAssistantComplete(false);
-      }, reducedMotion ? 0 : 520);
-      return () => clearTimeout(clearTimer);
-    }
-    if (reducedMotion && !assistantComplete && state === 'speaking') {
-      setCaptionWordIndex(Math.max(0, captionWords.length - 1));
-      return;
-    }
-    const shouldAdvance = assistantComplete || state === 'speaking' || state === 'listening' || state === 'thinking';
-    if (!shouldAdvance) return;
-    const nextIndex = nextCaptionWordIndex(captionWordIndex, captionWords.length, state, assistantComplete);
-    if (nextIndex === captionWordIndex) return;
-    const timer = setTimeout(() => setCaptionWordIndex(nextIndex), assistantComplete ? 300 : 310);
-    return () => clearTimeout(timer);
-  }, [assistantComplete, captionWordIndex, captionWords.length, reducedMotion, state, visible]);
 
   const sendSocket = useCallback((payload: Record<string, unknown>) => {
     const socket = socketRef.current;
@@ -376,7 +294,6 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     if (!candidate || isEchoCaption(candidate, lastAssistantCaptionRef.current)) return;
     userCaptionRef.current = candidate;
     userTurnClosedRef.current = final;
-    setUserCaption(candidate);
     captionRef.current = candidate;
     setCaptionRole('user');
     setCaption(candidate);
@@ -515,7 +432,6 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
           pendingUserFinalRef.current = false;
           userCaptionRef.current = candidate;
           userTurnClosedRef.current = payload.final === true;
-          setUserCaption(candidate);
           captionRef.current = candidate;
           if (payload.final === true) rememberTranscript('user', candidate);
         } else {
@@ -535,14 +451,9 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
           if (userCaptionRef.current && isEchoCaption(userCaptionRef.current, next)) {
             userCaptionRef.current = '';
             userTurnClosedRef.current = true;
-            setUserCaption('');
           }
-          setAssistantCaption(next);
           if (freshTurn) {
             assistantCompleteRef.current = false;
-            setAssistantComplete(false);
-            setCaptionTurn(turn => turn + 1);
-            setCaptionWordIndex(0);
           }
           if (payload.final === true) rememberTranscript('assistant', next);
           captionRef.current = next;
@@ -555,7 +466,6 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
       if (type === 'interrupted') {
         assistantTurnClosedRef.current = true;
         assistantCompleteRef.current = true;
-        setAssistantComplete(true);
         speakingUntilRef.current = 0;
         rememberTranscript('assistant', assistantCaptionRef.current);
         releasePendingUserCaption();
@@ -567,7 +477,6 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
       if (type === 'turn_complete') {
         assistantTurnClosedRef.current = true;
         assistantCompleteRef.current = true;
-        setAssistantComplete(true);
         speakingUntilRef.current = Math.max(speakingUntilRef.current, Date.now() + 500);
         lastAssistantAtRef.current = Date.now();
         rememberTranscript('assistant', assistantCaptionRef.current);
@@ -637,7 +546,6 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     assistantTurnClosedRef.current = true;
     userTurnClosedRef.current = true;
     assistantCompleteRef.current = false;
-    setAssistantComplete(false);
     speakingUntilRef.current = 0;
     lastAssistantCaptionRef.current = '';
     lastAssistantAtRef.current = 0;
@@ -646,9 +554,6 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     pendingUserFinalRef.current = false;
     setCaption('');
     setCaptionRole('assistant');
-    setAssistantCaption('');
-    setUserCaption('');
-    setCaptionWordIndex(0);
     setError('');
     setEndingSoon(false);
     setMuted(false);
@@ -713,7 +618,6 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
           suppressAssistantAudioUntilRef.current = nowMs + 1500;
           assistantTurnClosedRef.current = true;
           assistantCompleteRef.current = true;
-          setAssistantComplete(true);
           try { nativeRef.current?.bargeIn(); } catch { /* gone */ }
           setState('listening');
           void hapticStrongSelection();
@@ -857,7 +761,6 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     assistantTurnClosedRef.current = true;
     userTurnClosedRef.current = true;
     assistantCompleteRef.current = false;
-    setAssistantComplete(false);
     speakingUntilRef.current = 0;
     lastAssistantCaptionRef.current = '';
     lastAssistantAtRef.current = 0;
@@ -865,21 +768,13 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     pendingUserCaptionRef.current = '';
     pendingUserFinalRef.current = false;
     setCaption('');
-    setAssistantCaption('');
-    setUserCaption('');
-    setCaptionWordIndex(0);
     await connect(true);
   };
 
   const surface = dark ? '#1C1C1E' : '#F2F2F7';
   const surfaceText = dark ? '#FFFFFF' : '#111111';
   const mutedText = dark ? 'rgba(255,255,255,0.62)' : 'rgba(0,0,0,0.55)';
-  const status = coachVoiceStatus(state, muted);
-  const heading = endingSoon ? 'Voice chat will end soon' : coachVoiceHeading(state, muted);
-  const subtitle = endingSoon ? 'Finish your thought when you are ready' : coachVoiceSubtitle(state, muted);
-  const showCaption = captionsOn && state !== 'error' && state !== 'permission';
-  const visibleStart = Math.max(0, Math.min(captionWordIndex - 5, Math.max(0, captionWords.length - 12)));
-  const visibleWords = captionWords.slice(visibleStart, visibleStart + 12);
+  const endingNotice = endingSoon ? 'Voice chat will end soon' : '';
 
   return (
     <Modal visible={visible} animationType="fade" presentationStyle="fullScreen" onRequestClose={close}>
@@ -889,13 +784,7 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
       >
         <View style={{ flex: 1, paddingTop: insets.top + 12, paddingBottom: Math.max(18, insets.bottom + 10), paddingHorizontal: 18 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-            <Pressable
-              accessibilityLabel={captionsOn ? 'Turn captions off' : 'Turn captions on'}
-              onPress={() => { setCaptionsOn(value => !value); void hapticStrongSelection(); }}
-              style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: surface, opacity: captionsOn ? 1 : 0.45, zIndex: 2 }}
-            >
-              <Captions size={21} color={surfaceText} />
-            </Pressable>
+            <View style={{ width: 44, height: 44 }} />
             <Text
               accessibilityRole="header"
               style={{ position: 'absolute', left: 64, right: 64, textAlign: 'center', color: surfaceText, fontSize: 16, fontWeight: '900' }}
@@ -919,7 +808,6 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
                 if (state === 'speaking') {
                   assistantTurnClosedRef.current = true;
                   assistantCompleteRef.current = true;
-                  setAssistantComplete(true);
                   speakingUntilRef.current = 0;
                   setState('listening');
                 }
@@ -930,73 +818,11 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
             </Pressable>
           </View>
 
-          <View style={{ minHeight: 184, alignItems: 'center', justifyContent: 'flex-start', paddingHorizontal: 4 }}>
-            {state === 'speaking' || state === 'listening' ? (
-              <View
-                accessible
-                accessibilityLabel={state === 'speaking' ? 'Echo protected. Talk to interrupt' : 'Listening for your voice'}
-                style={{
-                  minHeight: 30, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6,
-                  flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8,
-                  backgroundColor: dark ? '#14532D' : '#DCFCE7',
-                }}
-              >
-                <PhaseOneAnimation kind="aiThinking" size={30} active fallback={<Check size={15} color={dark ? '#BBF7D0' : '#166534'} />} />
-                <Text style={{ color: dark ? '#BBF7D0' : '#166534', fontSize: 12, fontWeight: '900' }}>
-                  {state === 'speaking' ? 'Echo protected · Talk to interrupt' : 'Listening for your voice'}
-                </Text>
-              </View>
-            ) : null}
-            <Text accessibilityLiveRegion="polite" style={{ color: surfaceText, fontSize: 16, lineHeight: 21, textAlign: 'center', fontWeight: '900' }}>
-              {heading}
+          {endingNotice ? (
+            <Text accessibilityLiveRegion="polite" style={{ color: surfaceText, fontSize: 16, lineHeight: 21, textAlign: 'center', fontWeight: '900', marginBottom: 12 }}>
+              {endingNotice}
             </Text>
-            <Text style={{ color: mutedText, fontSize: 12, lineHeight: 17, textAlign: 'center', fontWeight: '600', marginTop: 2 }}>
-              {subtitle}
-            </Text>
-            <View
-              accessible
-              accessibilityLiveRegion="polite"
-              accessibilityLabel={assistantCaption || status}
-              style={{ minHeight: 72, width: '100%', alignItems: 'center', justifyContent: 'center', paddingTop: 10 }}
-            >
-              {showCaption && visibleWords.length ? (
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', columnGap: 3, rowGap: 3, maxWidth: 350 }}>
-                  {visibleWords.map((word, offset) => {
-                    const index = visibleStart + offset;
-                    return (
-                      <CaptionWord
-                        key={`${captionTurn}-${index}-${word}`}
-                        word={word}
-                        age={captionWordIndex - index}
-                        dark={dark}
-                        reducedMotion={reducedMotion}
-                      />
-                    );
-                  })}
-                </View>
-              ) : showCaption && state === 'listening' ? (
-                <Text style={{ color: surfaceText, fontSize: 19, lineHeight: 25, textAlign: 'center', fontWeight: '800' }}>I am listening…</Text>
-              ) : showCaption && state === 'thinking' ? (
-                <Text style={{ color: surfaceText, fontSize: 19, lineHeight: 25, textAlign: 'center', fontWeight: '800' }}>One moment…</Text>
-              ) : null}
-            </View>
-            {showCaption && userCaption ? (
-              <View
-                accessible
-                accessibilityLabel={`You said ${userCaption}`}
-                style={{
-                  maxWidth: 330, minHeight: 38, borderRadius: 999, backgroundColor: surface,
-                  paddingHorizontal: 18, paddingVertical: 9, alignItems: 'center', justifyContent: 'center',
-                }}
-              >
-                <Text numberOfLines={2} style={{ color: surfaceText, fontSize: 14, lineHeight: 19, textAlign: 'center', fontWeight: '700' }}>
-                  {userCaption}
-                </Text>
-              </View>
-            ) : (
-              <View style={{ minHeight: 38 }} />
-            )}
-          </View>
+          ) : null}
 
           {(state === 'error' || state === 'permission') && (
             <View style={{ backgroundColor: surface, borderRadius: 22, padding: 16, gap: 12, marginBottom: 14 }}>

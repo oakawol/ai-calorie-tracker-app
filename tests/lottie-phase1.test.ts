@@ -76,7 +76,7 @@ describe('Phase 1 animations', () => {
     expect(read('client/HydrationCard.tsx')).toContain('kind="waterDrop"');
     expect(read('client/screens/LogScreen.tsx')).toContain('kind="mealCheck"');
     expect(read('client/screens/AiChatScreen.tsx')).toContain('kind="aiThinking"');
-    expect(read('client/AiCoachVoiceModal.tsx')).toContain('kind="aiThinking"');
+    expect(read('client/AiCoachVoiceModal.tsx')).not.toContain('kind="aiThinking"');
     expect(read('client/AiProcessing.tsx')).toContain('kind="scanner"');
   });
 });
