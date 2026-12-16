@@ -1,5 +1,6 @@
 import { localDate, weekDates } from './dates';
 import type { FoodLog, Goals, Macros, Profile, WeeklySummary } from './types';
+import { bulkPlan, BULK_PROTEIN_MAX_G_PER_KG, BULK_PROTEIN_MIN_G_PER_KG } from './pace';
 export const ZERO_MACROS: Readonly<Macros> = Object.freeze({ calories: 0, protein: 0, carbs: 0, fat: 0 });
 function assertProfile(profile: Profile): void {
   if (![profile.age, profile.height, profile.weight, profile.targetWeight, profile.activity].every(Number.isFinite) ||
@@ -9,6 +10,7 @@ function assertProfile(profile: Profile): void {
     throw new RangeError('Enter a valid adult age (18–100), height (100–250 cm), and weight (30–400 kg).');
   }
   if (!['male', 'female'].includes(profile.sex) || !['lose', 'maintain', 'gain'].includes(profile.goal)) throw new RangeError('Choose a valid calculation sex and goal.');
+  if (profile.trainingExperience !== undefined && !['beginner', 'intermediate', 'advanced'].includes(profile.trainingExperience)) throw new RangeError('Choose a valid training experience.');
   if (profile.bodyFatPct !== undefined && (!Number.isFinite(profile.bodyFatPct) || profile.bodyFatPct < 5 || profile.bodyFatPct > 60)) throw new RangeError('Body fat must be between 5 and 60 percent, or left blank.');
   if (profile.weeklyRateKg !== undefined && (!Number.isFinite(profile.weeklyRateKg) || profile.weeklyRateKg < 0 || profile.weeklyRateKg > 1 || (profile.goal !== 'maintain' && profile.weeklyRateKg === 0))) throw new RangeError('Choose a weekly rate greater than 0 and up to 1 kg, or 0 for maintenance.');
   if (profile.dailyStepsGoal !== undefined && (!Number.isFinite(profile.dailyStepsGoal) || profile.dailyStepsGoal < 0 || profile.dailyStepsGoal > 30000)) throw new RangeError('Daily steps must be between 0 and 30,000.');
@@ -28,12 +30,16 @@ export function leanBodyMass(profile: Profile): number {
     : 0.252 * profile.weight + 0.473 * profile.height - 48.3;
 }
 function goalBodyWeight(profile: Profile): number { return bmi(profile) > 27.5 ? leanBodyMass(profile) : profile.weight; }
-/** Protein goal by fitness goal. Lose 1.6 and gain muscle 2.2 and lifestyle 1.4 grams per kg. */
+/** Protein goal by fitness goal. Muscle gain stays inside 1.6 to 2.2 grams per kg. */
 export function proteinGoalG(profile: Profile): number {
   assertProfile(profile);
-  if (profile.proteinGoalG) return Math.round(profile.proteinGoalG);
-  const factor = profile.goal === 'lose' ? 1.6 : profile.goal === 'gain' ? 2.2 : 1.4;
-  return Math.round(goalBodyWeight(profile) * factor / 5) * 5;
+  const basis = goalBodyWeight(profile);
+  if (profile.proteinGoalG) {
+    if (profile.goal !== 'gain') return Math.round(profile.proteinGoalG);
+    return Math.round(Math.min(basis * BULK_PROTEIN_MAX_G_PER_KG, Math.max(basis * BULK_PROTEIN_MIN_G_PER_KG, profile.proteinGoalG)));
+  }
+  const factor = profile.goal === 'lose' ? 1.6 : profile.goal === 'gain' ? 2 : 1.4;
+  return Math.round(basis * factor / 5) * 5;
 }
 /** Fat goal is 0.7 grams per kg with a 30 gram floor. */
 export function fatGoalG(profile: Profile): number {
@@ -144,10 +150,13 @@ export function calculateGoals(profile: Profile): Goals {
 export function calculateTargetsForTdee(profile: Profile, tdee: number): Goals {
   assertProfile(profile);
   if (!Number.isFinite(tdee) || tdee <= 0) throw new RangeError('Maintenance calories must be positive.');
-  // Half a kilo a week is about 550 kcal a day. Muscle gain adds a flat 300 kcal.
-  const rate = profile.weeklyRateKg ?? 0.5;
+  const rate = profile.weeklyRateKg ?? (profile.goal === 'gain' ? 0.3 : 0.5);
   const requested = rate * 1100;
-  const adjustment = profile.goal === 'lose' ? -Math.min(requested, tdee * 0.25) : profile.goal === 'gain' ? 300 : 0;
+  const adjustment = profile.goal === 'lose'
+    ? -Math.min(requested, tdee * 0.25)
+    : profile.goal === 'gain'
+      ? bulkPlan(rate, profile.weight, profile.trainingExperience).surplusKcal
+      : 0;
   const calories = Math.max(profile.sex === 'male' ? 1500 : 1200, Math.round(tdee + adjustment));
   return calculateMacrosForCalories(profile, calories);
 }

@@ -27,16 +27,21 @@ describe('weekly coach evidence and conservative corrections', () => {
   it('lowers a stalled loss target, raises a stalled gain target, and raises targets when loss is too fast', () => {
     const centered = (input: WeeklyCoachInput) => ({ ...input, goals: { ...input.goals, calories: 2700 }, logs: input.logs.map(log => ({ ...log, macros: { ...log.macros, calories: 2700 } })) });
     const loss = evaluateWeeklyCoach(centered(evidence()));
-    const gain = evaluateWeeklyCoach(centered(evidence({ ...profile, goal: 'gain', targetWeight: 85 })));
+    const gainProfile = { ...profile, goal: 'gain' as const, targetWeight: 85, weeklyRateKg: 0.3 };
+    const gainGoals = calculateGoals(gainProfile);
+    const gainDays = Array.from({ length: 21 }, (_, i) => shiftDate('2026-12-13', i - 21));
+    const gain = evaluateWeeklyCoach({ profile: gainProfile, goals: gainGoals, completedDays: gainDays, asOfDate: '2026-12-13',
+      logs: gainDays.map(date => ({ date, macros: { ...gainGoals } })),
+      weights: Array.from({ length: 11 }, (_, i) => ({ date: shiftDate('2026-12-13', i * 2 - 20), weight: 80 })) });
     const fastLoss = evaluateWeeklyCoach(centered(evidence(profile, -.14)));
     expect(loss.adjustment).toBe(-150);
-    expect(gain.adjustment).toBe(150);
+    expect(gain.adjustment).toBe(100);
     expect(fastLoss.observedWeeklyChange).toBeLessThan(-.6);
     expect(fastLoss.adjustment).toBeGreaterThan(0);
     for (const result of [loss, gain, fastLoss]) {
       expect(result.status).toBe('adjusted');
       expect(Math.abs(result.adjustment)).toBeGreaterThanOrEqual(50);
-      expect(Math.abs(result.adjustment)).toBeLessThanOrEqual(150);
+      expect(Math.abs(result.adjustment)).toBeLessThanOrEqual(result === gain ? 100 : 150);
       expect(result.goals.calories - result.previousGoals.calories).toBe(result.adjustment);
     }
   });
@@ -73,5 +78,15 @@ describe('weekly coach evidence and conservative corrections', () => {
     const original = evaluateWeeklyCoach(input);
     const later = evaluateWeeklyCoach({ ...input, asOfDate: '2026-12-16', weights: [...input.weights, { date: '2026-12-16', weight: 60 }], logs: [...input.logs, { date: '2026-12-15', macros: { ...input.goals, calories: 10000 } }] });
     expect(later).toEqual({ ...original, date: '2026-12-16' });
+  });
+});
+
+
+describe('bulk adaptive evidence gate', () => {
+  it('holds without 2 to 3 weeks of logging and weigh-ins', () => {
+    const gainProfile = { ...profile, goal: 'gain' as const, targetWeight: 85, weeklyRateKg: 0.3 };
+    const result = evaluateWeeklyCoach(evidence(gainProfile));
+    expect(result).toMatchObject({ ready: false, adjustment: 0, status: 'insufficient_data' });
+    expect(result.explanation).toContain('Hold this bulk target');
   });
 });

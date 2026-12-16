@@ -15,6 +15,7 @@ import { hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics'
 import { useNutrition } from '../../src/store';
 import { bmi, calculateBmr, calculateDailyTargets, calculateGoals, calculateMinBurnToday } from '../../shared/nutrition';
 import { localDate, shiftDate } from '../../shared/dates';
+import { bulkPlan, snapPace } from '../../shared/pace';
 import { TdeeBreakdown } from '../../src/components/TdeeBreakdown';
 import type { Profile } from '../../shared/types';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
@@ -33,7 +34,7 @@ export default function ProfileScreen() {
   const [deleteText, setDeleteText] = useState('');
   const [showCalculation, setShowCalculation] = useState(false);
   const [weeklyReport, setWeeklyReport] = useState<boolean | null>(null);
-  const [fatLossRate, setFatLossRate] = useState(String(n.profile.weeklyRateKg ?? 0.5));
+  const [fatLossRate, setFatLossRate] = useState(String(n.profile.weeklyRateKg ?? (n.profile.goal === 'gain' ? 0.3 : 0.5)));
   const [proteinGoal, setProteinGoal] = useState(String(n.profile.proteinGoalG ?? n.goals.protein));
   const [fiberGoal, setFiberGoal] = useState(String(n.profile.fiberGoalG ?? n.goals.fiber ?? 30));
   const [stepsGoal, setStepsGoal] = useState(String(n.profile.dailyStepsGoal ?? 8000));
@@ -93,7 +94,7 @@ export default function ProfileScreen() {
   const goalWeight = n.profile.targetWeight;
   const journeyTotal = Math.abs(startWeight - goalWeight);
   const journeyDone = journeyTotal > 0 ? Math.min(1, Math.max(0, (startWeight - latestWeight) / (startWeight - goalWeight))) : 0;
-  const weeklyRate = n.profile.weeklyRateKg ?? 0.5;
+  const weeklyRate = n.profile.weeklyRateKg ?? (n.profile.goal === 'gain' ? 0.3 : 0.5);
   const remainingKg = Math.abs(latestWeight - goalWeight);
   const expectedGoalDate = weeklyRate > 0 && remainingKg > 0.05
     ? shiftDate(localDate(), Math.ceil((remainingKg / weeklyRate) * 7))
@@ -149,7 +150,7 @@ export default function ProfileScreen() {
 
   const saveJourney = () => void act(async () => {
     const patch: Partial<Profile> = {
-      weeklyRateKg: Math.min(1, Math.max(0.05, Number(fatLossRate) || 0.5)),
+      weeklyRateKg: n.profile.goal === 'gain' ? snapPace(Number(fatLossRate) || 0.3, 'gain') : Math.min(1, Math.max(0.05, Number(fatLossRate) || 0.5)),
       proteinGoalG: Math.max(20, Math.round(Number(proteinGoal) || n.goals.protein)),
       fiberGoalG: Math.max(5, Math.round(Number(fiberGoal) || 30)),
       dailyStepsGoal: Math.max(0, Math.round(Number(stepsGoal) || 8000)),
@@ -261,7 +262,7 @@ export default function ProfileScreen() {
           />
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-          <Field label="Fat loss target kg per week" value={fatLossRate} onChange={setFatLossRate} keyboard />
+          <Field label={n.profile.goal === 'gain' ? 'Bulk target kg per week' : 'Fat loss target kg per week'} value={fatLossRate} onChange={setFatLossRate} keyboard />
           <Field label="Protein goal g" value={proteinGoal} onChange={setProteinGoal} keyboard />
           <Field label="Fiber goal g" value={fiberGoal} onChange={setFiberGoal} keyboard />
           <Field label="Steps goal" value={stepsGoal} onChange={setStepsGoal} keyboard />
@@ -273,6 +274,7 @@ export default function ProfileScreen() {
 
       <ProfileSection id="daily-target" title="Your daily target" summary={finalTargets ? `${finalTargets.calories.toLocaleString()} kcal · protein ${finalTargets.protein} g · carbs ${finalTargets.carbs} g · fat ${finalTargets.fat} g` : 'Add valid details to calculate your target'} badge={goalDirty ? 'Unsaved' : undefined} icon={<Target color={C.pink} size={22} />} {...sectionProps('daily-target')}>
         {finalTargets ? <View style={{ gap: 4 }}><Text style={{ color: C.coral, fontSize: 34, fontWeight: '900' }}>{finalTargets.calories.toLocaleString()} kcal</Text><Text style={s.sub}>Protein {finalTargets.protein} g · Carbs {finalTargets.carbs} g · Fat {finalTargets.fat} g · Fiber {finalTargets.fiber ?? 30} g · Water {((finalTargets.waterMl ?? 2500) / 1000).toFixed(1)} L · Steps {(p.dailyStepsGoal ?? 8000).toLocaleString()}</Text></View> : <Text style={s.sub}>Enter valid details to see your daily target.</Text>}
+        {p.goal === 'gain' && <Text style={s.sub}>{bulkPlan(p.weeklyRateKg ?? 0.3, p.weight, p.trainingExperience).tier} · About +{bulkPlan(p.weeklyRateKg ?? 0.3, p.weight, p.trainingExperience).surplusKcal.toLocaleString()} kcal surplus · Hold 2 to 3 weeks before a 50 to 100 kcal trend adjustment.</Text>}
         <Field label="Display name" value={p.displayName} onChange={(displayName) => setP({ ...p, displayName })} />
         <View style={[s.row, { flexWrap: 'wrap' }]}>
           {(['age', 'height', 'weight', 'targetWeight'] as const).map((key) => (

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { PanResponder, Pressable, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
 import { AlertTriangle, Check } from 'lucide-react-native';
-import { PACE_CAUTION, PACE_MAX, PACE_MIN, paceDifficulty, paceWarning, snapPace } from '../../shared/pace';
+import { bulkPlan, PACE_CAUTION, paceDifficulty, paceMax, paceMin, paceWarning, snapPace } from '../../shared/pace';
 import { hapticDelete, hapticGoalCelebration, hapticStrongSelection, hapticStrongSnap, hapticTabSelect } from '../utils/haptics';
 import { s } from '../../client/ui';
 
@@ -14,12 +14,13 @@ const LOSE_CHIPS = [
   { label: 'Very Fast', range: '0.90 to 1.00', target: 0.95, color: '#EF4444' },
 ] as const;
 const GAIN_CHIPS = [
-  { label: 'Lean Bulk', range: '0.10 to 0.25', target: 0.2, color: '#22C55E' },
-  { label: 'Steady Bulk', range: '0.30 to 0.50', target: 0.4, color: '#84CC16' },
-  { label: 'Fast Bulk', range: '0.55 to 1.00', target: 0.7, color: '#F59E0B' },
+  { label: 'Lean Bulk', range: '0.25 to 0.35', target: 0.3, color: '#22C55E' },
+  { label: 'Steady Bulk', range: '0.40 to 0.50', target: 0.45, color: '#84CC16' },
+  { label: 'Fast Bulk', range: '0.55 to 0.75', target: 0.65, color: '#F59E0B' },
 ] as const;
 
-function paceColor(rate: number): string {
+function paceColor(rate: number, goal: Goal): string {
+  if (goal === 'gain') return rate <= 0.35 ? '#22C55E' : rate <= 0.5 ? '#84CC16' : '#F59E0B';
   if (rate <= 0.35) return '#22C55E';
   if (rate <= 0.6) return '#84CC16';
   if (rate <= 0.85) return '#F59E0B';
@@ -39,18 +40,20 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
   rateRef.current = rate;
   const animation = useRef<ReturnType<typeof setInterval> | null>(null);
   const warning = paceWarning(goal, rate);
-  const color = paceColor(rate);
+  const color = paceColor(rate, goal);
+  const minRate = paceMin(goal);
+  const maxRate = paceMax(goal);
   const paceLabel = paceDifficulty(rate, goal);
   const chips = goal === 'gain' ? GAIN_CHIPS : LOSE_CHIPS;
-  const fraction = (rate - PACE_MIN) / (PACE_MAX - PACE_MIN);
-  const dailyChange = Math.round(rate * 1100);
+  const fraction = (rate - minRate) / (maxRate - minRate);
+  const dailyChange = goal === 'gain' ? bulkPlan(rate).surplusKcal : Math.round(rate * 1100);
 
   useEffect(() => () => {
     if (animation.current) clearInterval(animation.current);
   }, []);
 
   const applyRate = (next: number, strong = false) => {
-    const clamped = snapPace(next);
+    const clamped = snapPace(next, goal);
     if (clamped === rateRef.current) return;
     const crossedVeryHard = rateRef.current < 0.9 && clamped >= 0.9;
     const crossedCaution = rateRef.current < PACE_CAUTION && clamped >= PACE_CAUTION;
@@ -66,7 +69,7 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
   const setFromX = (x: number) => {
     if (!width) return;
     if (animation.current) clearInterval(animation.current);
-    applyRate(PACE_MIN + Math.min(1, Math.max(0, x / width)) * (PACE_MAX - PACE_MIN));
+    applyRate(minRate + Math.min(1, Math.max(0, x / width)) * (maxRate - minRate));
   };
 
   const setFromEvent = (event: GestureResponderEvent) => setFromX(event.nativeEvent.locationX);
@@ -116,7 +119,7 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
         accessibilityRole="adjustable"
         accessibilityLabel="Weekly rate slider"
         accessibilityHint="Swipe to change the weekly rate"
-        accessibilityValue={{ min: PACE_MIN, max: PACE_MAX, now: rate, text: `${rate.toFixed(2)} kilograms per week` }}
+        accessibilityValue={{ min: minRate, max: maxRate, now: rate, text: `${rate.toFixed(2)} kilograms per week` }}
         accessibilityActions={[{ name: 'increment', label: 'Increase weekly rate' }, { name: 'decrement', label: 'Decrease weekly rate' }]}
         onAccessibilityAction={event => adjust(event.nativeEvent.actionName === 'increment' ? 1 : -1)}
         onLayout={(event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width)}
@@ -151,9 +154,12 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
         <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} maxFontSizeMultiplier={1.15} style={{ width: '100%', color, fontSize: 20, lineHeight: 28, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>
           {goal === 'gain' ? `About ${dailyChange.toLocaleString()} kcal surplus a day` : `About ${dailyChange.toLocaleString()} kcal deficit a day`}
         </Text>
-        <Text style={{ color: colors.muted, fontSize: 11, fontWeight: '700' }}>From your pace only. Your full target comes later.</Text>
+        <Text style={{ color: colors.muted, fontSize: 11, lineHeight: 16, fontWeight: '700', textAlign: 'center' }}>{goal === 'gain' ? 'About weekly kg x 1000. Trend check after 2 to 3 weeks.' : 'From your pace only. Your full target comes later.'}</Text>
       </View>
 
+      {goal === 'gain' && rate >= 0.55 && (
+        <Text accessibilityRole="alert" style={{ color: '#F59E0B', fontSize: 12, lineHeight: 18, fontWeight: '800', textAlign: 'center' }}>Fast Bulk can add more body fat than muscle.</Text>
+      )}
       {warning && (
         <View accessibilityRole="alert" style={{ gap: 11, padding: 15, borderRadius: 16, borderWidth: 1.5, borderColor: colors.danger, backgroundColor: colors.cardInner }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>

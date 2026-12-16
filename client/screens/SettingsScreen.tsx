@@ -380,11 +380,11 @@ export default function SettingsScreen() {
               <Text style={{ color: C.text, fontWeight: '800' }}>BMI</Text>
               <Text style={s.sub}>BMI = weight kg divided by height in metres squared. BMI helps choose fitness goals and protein basis.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Daily calorie targets</Text>
-              <Text style={s.sub}>Maintenance TDEE = BMR x activity factor. Weight loss calories subtract a factor times your recommended fat loss rate. Muscle gain calories add 300 kcal.</Text>
+              <Text style={s.sub}>Maintenance TDEE = BMR x activity factor. Weight loss calories subtract a factor times your recommended fat loss rate. Muscle gain surplus is about weekly gain kg x 1000. Lean Bulk is 0.25 to 0.35 kg a week and about +250 to +350 kcal. Steady Bulk is 0.40 to 0.50 kg and about +400 to +500 kcal. Fast Bulk is 0.55 to 0.75 kg and about +550 to +750 kcal with more fat gain likely. Hold the target for 2 to 3 weeks and adjust by 50 to 100 kcal only with enough weigh-ins and food logging.</Text>
               <Text style={s.sub}>Activity factors: little or no activity 1.2 · lightly active 1.375 · moderately active 1.45 · very active 1.625 · dynamic movement 1.8.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Protein</Text>
               <Text style={s.sub}>Standard protein = weight x goal factor. When BMI is above 27.5, lean body mass is used instead. Men lean mass = 0.407 x weight + 0.267 x height - 19.2. Women lean mass = 0.252 x weight + 0.473 x height - 48.3.</Text>
-              <Text style={s.sub}>Goal factors: lose weight 1.2 to 1.6 g per kg · gain muscle 2.0 to 2.2 g per kg · lifestyle 0.9 to 1.4 g per kg · lose weight and gain muscle 1.9 to 2.2 g per kg.</Text>
+              <Text style={s.sub}>Goal factors: lose weight 1.2 to 1.6 g per kg · gain muscle 1.6 to 2.2 g per kg with a 2.0 g per kg starting target · lifestyle 0.9 to 1.4 g per kg.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Fat</Text>
               <Text style={s.sub}>Fat goal = weight x 0.7 g per kg with a minimum of 30 g a day. Above BMI 27.5 the same 0.7 factor uses lean body mass.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Fiber</Text>

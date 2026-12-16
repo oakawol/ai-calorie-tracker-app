@@ -17,7 +17,7 @@ import PixelAvatar, { type PixelAvatarPose } from '../client/PixelAvatar';
 import ThemeLogo from '../client/ThemeLogo';
 import { COMPANION_SPRITE_ID } from '../shared/profilePhoto';
 import type { CompanionFocus } from '../shared/companion';
-import { paceNeedsAcknowledgement } from '../shared/pace';
+import { bulkPlan, paceNeedsAcknowledgement, snapPace } from '../shared/pace';
 import { getHealthStatus, HEALTH_PROVIDER_NAME, openHealthConnectSettings, requestHealthAccess, setHealthEnabled } from '../src/services/healthKit';
 import { Button, C, Card, Field, Page, s } from '../client/ui';
 
@@ -127,7 +127,7 @@ export default function OnboardingScreen() {
       const p = n.profile;
       setGoal(p.goal);
       setTargetKg(Math.round(p.targetWeight));
-      setRate(p.weeklyRateKg || 0.5);
+      setRate(p.goal === 'gain' ? snapPace(p.weeklyRateKg || 0.3, 'gain') : p.weeklyRateKg || 0.5);
       setName(p.displayName);
       setAge(p.age);
       setHeightCm(Math.round(p.height));
@@ -354,7 +354,7 @@ export default function OnboardingScreen() {
                         accessibilityRole="radio"
                         accessibilityLabel={title}
                         accessibilityState={{ checked: active }}
-                        onPress={() => choose(() => { setGoal(value); setPaceAcknowledged(false); if (value === 'gain') setRate(0.25); })}
+                        onPress={() => choose(() => { setGoal(value); setPaceAcknowledged(false); if (value === 'gain') setRate(0.3); })}
                         style={{ borderRadius: 16, padding: windowWidth < 380 ? 14 : 17, borderWidth: active ? 2.5 : 1.5, borderColor: active ? colors.coral : colors.line, backgroundColor: active ? `${colors.coral}14` : colors.cardInner, gap: 8 }}
                       >
                         <Stamp active={active} />
@@ -592,7 +592,9 @@ export default function OnboardingScreen() {
                   </View>
                   <TdeeBreakdown value={minBurn} />
                   <Text style={[s.sub, { color: colors.muted, fontSize: 11 }]}>
-                    These are estimates. Your targets can evolve with your logged intake and weight trend.
+                    {goal === 'gain'
+                      ? `${bulkPlan(rate, weightKg, profile.trainingExperience).tier} · About +${bulkPlan(rate, weightKg, profile.trainingExperience).surplusKcal.toLocaleString()} kcal surplus. Hold for 2 to 3 weeks, then adjust by 50 to 100 kcal from your trend.`
+                      : 'These are estimates. Your targets can evolve with your logged intake and weight trend.'}
                   </Text>
                 </>
               )}

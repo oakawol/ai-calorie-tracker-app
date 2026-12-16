@@ -17,6 +17,9 @@ describe('Mifflin–St Jeor and macro targets', () => {
     const gain = calculateGoals({ ...profile, goal: 'gain' });
     expect(maintain.calories - lose.calories).toBe(550);
     expect(gain.calories - maintain.calories).toBe(300);
+    expect(calculateGoals({ ...profile, goal: 'gain', weeklyRateKg: 0.45 }).calories - maintain.calories).toBe(450);
+    expect(calculateGoals({ ...profile, goal: 'gain', weeklyRateKg: 0.65 }).calories - maintain.calories).toBe(650);
+    expect(gain.protein).toBe(160);
     expect(lose.protein).toBe(130);
     expect(Math.abs(lose.calories - (lose.protein * 4 + lose.carbs * 4 + lose.fat * 9))).toBeLessThanOrEqual(6);
   });

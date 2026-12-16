@@ -1,6 +1,7 @@
 export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 export type FoodSource = 'manual' | 'barcode' | 'ai_scan' | 'search';
 export type ActivityLevel = 1.2 | 1.375 | 1.45 | 1.625 | 1.8;
+export type TrainingExperience = 'beginner' | 'intermediate' | 'advanced';
 export interface Macros { calories: number; protein: number; carbs: number; fat: number }
 export interface Goals extends Macros { fiber?: number; waterMl?: number }
 export interface Food {
@@ -53,7 +54,7 @@ export interface IndianFood {
 export interface Profile {
   displayName: string; age: number; height: number; weight: number; targetWeight: number;
   sex: 'male' | 'female'; activity: ActivityLevel; goal: 'lose' | 'maintain' | 'gain';
-  bodyFatPct?: number; weeklyRateKg?: number; dailyStepsGoal?: number; onboardingCompleted?: boolean;
+  bodyFatPct?: number; weeklyRateKg?: number; trainingExperience?: TrainingExperience; dailyStepsGoal?: number; onboardingCompleted?: boolean;
   avatarId?: string; profilePhotoUpdatedAt?: number; profilePhotoDataUri?: string; dynamicCalories?: boolean; sleepGoalHours?: number; sleepStart?: string; sleepEnd?: string;
   waterGoalMl?: number; proteinGoalG?: number; fiberGoalG?: number; startWeight?: number; journeyStartDate?: string;
 }

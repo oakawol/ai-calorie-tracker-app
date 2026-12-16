@@ -7,6 +7,7 @@ import { PencilLine, Plus, Star, TrendingDown, TrendingUp } from 'lucide-react-n
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { hapticStrongSelection } from '../src/utils/haptics';
 import { C, Progress, s } from './ui';
+import { bulkPlan } from '../shared/pace';
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 
@@ -353,7 +354,7 @@ export default function CurrentJourneyCard({
 
       <View style={{ flexDirection: 'row', gap: 9 }}>
         {[
-          ['PACE', `${weeklyRate.toFixed(1)} kg`, 'per week', colors.green],
+          ['PACE', `${weeklyRate.toFixed(2)} kg`, 'per week', colors.green],
           ['REMAINING', `${remaining.toFixed(1)} kg`, 'to goal', colors.blue],
           ['EXPECTED', expectedMain, expectedYear || 'goal date', colors.purple],
         ].map(([label, value, note, color]) => (
@@ -369,6 +370,11 @@ export default function CurrentJourneyCard({
       </View>
 
       <DailyTargets calories={calories} protein={protein} carbs={carbs} fat={fat} />
+      {goal === 'gain' && (
+        <Text style={[s.sub, { color: colors.muted, fontSize: 11.5, lineHeight: 17, textAlign: 'center' }]}>
+          {bulkPlan(weeklyRate, latestWeight).tier} · About +{bulkPlan(weeklyRate, latestWeight).surplusKcal.toLocaleString()} kcal surplus
+        </Text>
+      )}
       <EditJourneyButton onEdit={onEdit} />
     </View>
   );
