@@ -191,7 +191,7 @@ export default function TodayScreen() {
   const go = (path: '/log' | '/profile') => { void hapticTabSelect(); router.push(path as never); };
 
   return <>
-    <Page rightGutter={compact ? 64 : 76}>
+    <Page>
       <View style={{ gap: 3 }}>
         <Text numberOfLines={2} style={{ color: C.text, fontSize: width < 350 ? 21 : 23, lineHeight: width < 350 ? 27 : 29, includeFontPadding: true, fontWeight: '900', letterSpacing: -0.5 }}>{greeting}</Text>
         {!!cuteNightLine && <Text numberOfLines={2} style={[s.sub, { fontSize: 12.5, lineHeight: 17 }]}>{cuteNightLine}</Text>}

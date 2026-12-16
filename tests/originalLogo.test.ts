@@ -39,9 +39,17 @@ describe('primary app icon logo', () => {
     expect(readFileSync('plugins/withOakawolWidget.js', 'utf8')).toContain("addResourceFile('OakawolLogo.png'");
   });
 
-  it('keeps the Home plus button and navbar clear of content', () => {
-    expect(readFileSync('client/screens/TodayScreen.tsx', 'utf8')).toContain('<Page rightGutter={compact ? 64 : 76}>');
-    expect(readFileSync('client/ui.tsx', 'utf8')).toContain('rightGutter = 0');
+  it('keeps Home cards full width with equal margins', () => {
+    const today = readFileSync('client/screens/TodayScreen.tsx', 'utf8');
+    const ui = readFileSync('client/ui.tsx', 'utf8');
+    const floatingAdd = readFileSync('client/FloatingAdd.tsx', 'utf8');
+    expect(today).toContain('<Page>');
+    expect(today).not.toContain('rightGutter');
+    expect(ui).not.toContain('rightGutter');
+    expect(ui).toContain("paddingHorizontal: width < 350 ? 14 : width < 400 ? 16 : 18");
+    expect(ui).toContain("width: '100%', maxWidth: '100%', minWidth: 0, alignSelf: 'stretch'");
+    expect(ui).toContain('paddingBottom: safeArea ? Math.max(156, insets.bottom + 132) : footer ? 140 : 132');
+    expect(floatingAdd).toContain('right: compact ? 14 : 18, bottom: Math.max(112, insets.bottom + 102)');
     expect(readFileSync('app/(tabs)/_layout.tsx', 'utf8')).toContain('paddingBottom: !desktop && !immersive && !fullBleed ? Math.max(104, insets.bottom + 92) : 0');
   });
 });
