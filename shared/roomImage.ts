@@ -1,38 +1,31 @@
+import { roomMediaFormatsForKind } from './roomMediaFormats';
+
 // Chat room photos keep their original bytes end to end.
 // The bubble shows a separate thumbnail made on the server.
-// Full view and gallery save always use the original file.
+// Full view can use a safe preview. Gallery save uses the original file.
 export const ROOM_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
 
-export const ROOM_IMAGE_EXTENSIONS: Record<string, string> = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-  'image/gif': 'gif',
-  'image/heic': 'heic',
-  'image/heif': 'heif',
-  'image/avif': 'avif',
-};
+export const ROOM_IMAGE_EXTENSIONS: Record<string, string> = Object.fromEntries(
+  roomMediaFormatsForKind('image').map(format => [format.mimeType, format.extension]),
+);
 
 const MIME_ALIASES: Record<string, string> = {
   'image/jpg': 'image/jpeg',
   'image/pjpeg': 'image/jpeg',
   'image/x-jpeg': 'image/jpeg',
   'image/x-png': 'image/png',
+  'image/x-ms-bmp': 'image/bmp',
   'image/heic-sequence': 'image/heic',
   'image/heif-sequence': 'image/heif',
   'image/avif-sequence': 'image/avif',
 };
 
 const EXTENSION_MIME_TYPES: Record<string, string> = {
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  jfif: 'image/jpeg',
-  png: 'image/png',
-  webp: 'image/webp',
-  gif: 'image/gif',
-  heic: 'image/heic',
-  heif: 'image/heif',
-  avif: 'image/avif',
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', jfif: 'image/jpeg', pjpeg: 'image/jpeg',
+  png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+  heic: 'image/heic', heif: 'image/heif', avif: 'image/avif',
+  tif: 'image/tiff', tiff: 'image/tiff', bmp: 'image/bmp', dib: 'image/bmp',
+  svg: 'image/svg+xml',
 };
 
 function cleanMimeType(mimeType: string | null | undefined): string {
@@ -92,6 +85,13 @@ export function detectRoomImageMimeType(bytes: ArrayLike<number> | null | undefi
   ) return 'image/png';
   if (bytes.length >= 12 && ascii(bytes, 0, 4) === 'RIFF' && ascii(bytes, 8, 4) === 'WEBP') return 'image/webp';
   if (bytes.length >= 6 && ['GIF87a', 'GIF89a'].includes(ascii(bytes, 0, 6))) return 'image/gif';
+  if (
+    (bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2a && bytes[3] === 0x00)
+    || (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && bytes[3] === 0x2a)
+  ) return 'image/tiff';
+  if (bytes[0] === 0x42 && bytes[1] === 0x4d) return 'image/bmp';
+  const textHead = ascii(bytes, 0, Math.min(bytes.length, 256)).replace(/^\uFEFF/, '').trimStart().toLowerCase();
+  if (textHead.startsWith('<svg') || (textHead.startsWith('<?xml') && textHead.includes('<svg'))) return 'image/svg+xml';
   if (bytes.length >= 12 && ascii(bytes, 4, 4) === 'ftyp') {
     const declaredSize = ((bytes[0] ?? 0) * 0x1000000)
       + ((bytes[1] ?? 0) * 0x10000)
@@ -127,13 +127,23 @@ export function isSupportedRoomImageMimeType(mimeType: string | null | undefined
 export function roomImageFormatLabel(mimeType: string | null | undefined): string | null {
   const normalized = normalizeRoomImageMimeType(mimeType);
   if (!normalized) return null;
-  if (normalized === 'image/jpeg') return 'JPEG';
-  return normalized.split('/')[1]!.toUpperCase();
+  const labels: Record<string, string> = {
+    'image/jpeg': 'JPEG', 'image/png': 'PNG', 'image/webp': 'WebP',
+    'image/heic': 'HEIC', 'image/heif': 'HEIF', 'image/avif': 'AVIF',
+    'image/gif': 'GIF', 'image/tiff': 'TIFF', 'image/bmp': 'BMP',
+    'image/svg+xml': 'SVG',
+  };
+  return labels[normalized] ?? normalized.split('/')[1]!.toUpperCase();
 }
 
 export function roomImageExtension(mimeType: string | null | undefined, fileName?: string | null): string {
   const resolved = resolveRoomImageMimeType({ mimeType, fileName });
   return resolved ? ROOM_IMAGE_EXTENSIONS[resolved]! : 'jpg';
+}
+
+export function roomImageNeedsSafePreview(mimeType: string | null | undefined): boolean {
+  const normalized = normalizeRoomImageMimeType(mimeType);
+  return normalized !== null && ['image/tiff', 'image/bmp', 'image/svg+xml', 'image/avif'].includes(normalized);
 }
 
 export function roomImageSizeLabel(bytes: number): string {
@@ -142,9 +152,9 @@ export function roomImageSizeLabel(bytes: number): string {
   return `HD · ${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function isRoomStickerImage(message: { mimeType?: string; width?: number; height?: number; fileName?: string }): boolean {
+export function isRoomStickerImage(message: { mimeType?: string; originalMimeType?: string; width?: number; height?: number; fileName?: string }): boolean {
   if (String(message.fileName || '').toLowerCase().includes('sticker')) return true;
-  const mimeType = normalizeRoomImageMimeType(message.mimeType);
+  const mimeType = normalizeRoomImageMimeType(message.originalMimeType || message.mimeType);
   if (!mimeType || !['image/png', 'image/webp', 'image/gif'].includes(mimeType)) return false;
   const width = message.width ?? 0;
   const height = message.height ?? 0;
@@ -154,9 +164,9 @@ export function isRoomStickerImage(message: { mimeType?: string; width?: number;
   return ratio >= 0.5 && ratio <= 2;
 }
 
-export function roomImageFullLabel(message: { bytes?: number; width?: number; height?: number }): string {
+export function roomImageFullLabel(message: { bytes?: number; originalBytes?: number; width?: number; height?: number }): string {
   const parts = ['HD'];
-  const bytes = message.bytes ?? 0;
+  const bytes = message.originalBytes ?? message.bytes ?? 0;
   if (bytes >= 1024 * 1024) parts.push(`${(bytes / 1024 / 1024).toFixed(1)} MB`);
   else if (bytes >= 1024) parts.push(`${Math.max(1, Math.round(bytes / 1024))} KB`);
   if ((message.width ?? 0) > 0 && (message.height ?? 0) > 0) parts.push(`${message.width} × ${message.height}`);

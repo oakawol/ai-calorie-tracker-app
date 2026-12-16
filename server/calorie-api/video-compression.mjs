@@ -144,6 +144,7 @@ export function buildVideoEncodeArgs({
     '-sc_threshold', '0',
     '-threads', String(Math.max(1, Math.min(8, Math.floor(threads) || 2))),
     ...audioArgs,
+    '-map_metadata', '-1',
     '-movflags', '+faststart',
     outputPath,
   ];
@@ -154,6 +155,7 @@ export function buildVideoRemuxArgs({ sourcePath, outputPath }) {
     '-y', '-i', sourcePath,
     '-map', '0:v:0', '-map', '0:a:0?',
     '-c', 'copy',
+    '-map_metadata', '-1',
     '-movflags', '+faststart',
     outputPath,
   ];

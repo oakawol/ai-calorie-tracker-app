@@ -95,7 +95,10 @@ describe('DM loading screen wiring', () => {
 
   it('photo preview derivative is quality 80 and original stays for tap and save', () => {
     expect(server).toContain('.thumb-q80.jpg');
-    expect(server).toContain("'scale=w=min(720\\\\,iw):h=-2', '-q:v', '7'");
+    expect(server).toContain('scale=w=\'min(720,iw)\':h=\'min(720,ih)\':force_original_aspect_ratio=decrease');
+    expect(server).toContain("'-q:v', '7'");
+    expect(server).toContain('.original.');
+    expect(server).toContain('.preview.');
     expect(server).toContain('private, max-age=604800, immutable');
     expect(server).toContain('thumb-q80-${row.id}');
     // Original media route still serves the untouched file.

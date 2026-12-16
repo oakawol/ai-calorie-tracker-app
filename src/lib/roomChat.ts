@@ -1,7 +1,7 @@
 import { CALORIE_API_URL, oracleSessionToken } from './oracleAuth';
 import type { FaceLensSpec, FaceLensTrack } from '../../shared/faceLenses';
-import { detectRoomImageMimeType, normalizeRoomImageMimeType, resolveRoomImageMimeType, roomImageExtension } from '../../shared/roomImage';
-import { roomVideoExtension } from '../../shared/roomVideoSave';
+import { detectRoomImageMimeType, normalizeRoomImageMimeType, resolveRoomImageMimeType, roomImageExtension, roomImageNeedsSafePreview } from '../../shared/roomImage';
+import { classifyRoomMediaFile } from '../../shared/roomMediaFormats';
 import { chatMediaCacheKind, selectChatMediaCacheWindow } from '../../shared/chatMediaCacheLogic';
 import {
   activeChatMediaCacheAccount,
@@ -74,6 +74,11 @@ export interface RoomMessage {
   replyTo: { id: string; userId?: string; senderName: string; kind: string; text: string; deleted: boolean } | null;
   mimeType?: string;
   bytes: number;
+  originalMimeType?: string;
+  originalBytes?: number;
+  previewMimeType?: string;
+  previewBytes?: number;
+  formatLabel?: string;
   durationMs: number;
   createdAt: number;
   editedAt?: number;
@@ -283,7 +288,7 @@ export async function roomMessages(roomId: string, before?: number, search?: str
 
 export async function sendRoomMessage(
   roomId: string,
-  payload: { kind: 'text' | 'image' | 'voice' | 'steps'; steps?: StepsSnapshot; text?: string; replyTo?: string; mimeType?: string; dataBase64?: string; durationMs?: number; filter?: RoomMediaFilter; filterIntensity?: number; lensSpec?: FaceLensSpec; lensOverlayBase64?: string; clientMessageId?: string; waveform?: number[]; width?: number; height?: number; original?: boolean },
+  payload: { kind: 'text' | 'image' | 'voice' | 'steps'; steps?: StepsSnapshot; text?: string; replyTo?: string; mimeType?: string; dataBase64?: string; durationMs?: number; filter?: RoomMediaFilter; filterIntensity?: number; lensSpec?: FaceLensSpec; lensOverlayBase64?: string; clientMessageId?: string; waveform?: number[]; width?: number; height?: number; original?: boolean; fileName?: string },
 ): Promise<RoomMessage> {
   const body = await post(`/rooms/${roomId}/messages`, payload);
   return body.message as RoomMessage;
@@ -337,6 +342,80 @@ export async function uploadRoomDocument(
   });
 }
 
+export async function uploadRoomAudio(
+  roomId: string,
+  fileUri: string,
+  mimeType: string,
+  fileName: string,
+  caption: string,
+  replyTo: string | undefined,
+  clientMessageId: string | undefined,
+  onProgress: (fraction: number) => void,
+): Promise<RoomMessage> {
+  const token = await oracleSessionToken();
+  if (!token) throw new Error('Sign in again.');
+  const { File } = await import('expo-file-system');
+  const bytes = await new File(fileUri).arrayBuffer();
+  const params = new URLSearchParams({ name: fileName, caption });
+  if (replyTo) params.set('replyTo', replyTo);
+  if (clientMessageId) params.set('clientMessageId', clientMessageId);
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${CALORIE_API_URL}/rooms/${roomId}/messages/audio?${params.toString()}`);
+    xhr.setRequestHeader('Content-Type', mimeType || 'application/octet-stream');
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.upload.onprogress = event => {
+      if (event.lengthComputable) onProgress(event.loaded / event.total);
+    };
+    xhr.onload = () => {
+      try {
+        const body = JSON.parse(xhr.responseText) as { message?: RoomMessage; error?: string };
+        if (xhr.status >= 200 && xhr.status < 300 && body.message) resolve(body.message);
+        else reject(new Error(body.error || 'Audio could not be uploaded.'));
+      } catch { reject(new Error('Audio could not be uploaded.')); }
+    };
+    xhr.onerror = () => reject(new Error('Your audio could not reach the Oakawol server. Check your internet connection.'));
+    xhr.send(bytes);
+  });
+}
+
+export interface RoomDocumentPreview {
+  kind: 'document';
+  format: string;
+  fileName: string;
+  bytes: number;
+  safePreview: boolean;
+  title?: string;
+  text: string;
+  truncated: boolean;
+  pageCount?: number;
+  entries: { name: string; bytes: number }[];
+  warnings: string[];
+}
+
+export async function roomDocumentPreview(roomId: string, messageId: string): Promise<RoomDocumentPreview> {
+  const body = await call(`/rooms/${roomId}/messages/${messageId}/preview`);
+  return body.preview as RoomDocumentPreview;
+}
+
+export async function downloadRoomOriginal(roomId: string, message: RoomMessage): Promise<string> {
+  const { Directory, File, Paths } = await import('expo-file-system');
+  const dir = new Directory(Paths.document, 'room-originals');
+  if (!dir.exists) dir.create({ intermediates: true });
+  const format = classifyRoomMediaFile(message.originalMimeType || message.mimeType, message.fileName);
+  const fallbackName = `original.${format?.extension || 'bin'}`;
+  const safeName = (message.fileName || fallbackName).replace(/[^\w. -]/g, '_').slice(-100);
+  const file = new File(dir, `${message.id}-${safeName}`);
+  const expected = message.originalBytes || message.bytes;
+  if (!file.exists || (expected > 0 && file.size !== expected)) {
+    const { bytes } = await roomMediaBytes(roomId, message.id, 'original');
+    if (file.exists) file.delete();
+    file.create();
+    file.write(bytes);
+  }
+  return file.uri;
+}
+
 export async function downloadRoomDocument(roomId: string, message: RoomMessage): Promise<string> {
   const { Directory, File, Paths } = await import('expo-file-system');
   const dir = new Directory(Paths.document, 'room-documents');
@@ -344,7 +423,7 @@ export async function downloadRoomDocument(roomId: string, message: RoomMessage)
   const safeName = (message.fileName || 'document.bin').replace(/[^\w. -]/g, '_').slice(-100);
   const file = new File(dir, `${message.id}-${safeName}`);
   if (!file.exists) {
-    const { bytes } = await roomMediaBytes(roomId, message.id);
+    const { bytes } = await roomMediaBytes(roomId, message.id, 'original');
     file.create();
     file.write(bytes);
   }
@@ -601,10 +680,14 @@ function bytesToBase64(bytes: Uint8Array): string {
   return out;
 }
 
-export async function roomMediaBytes(roomId: string, messageId: string): Promise<{ bytes: Uint8Array; mimeType: string }> {
+export async function roomMediaBytes(
+  roomId: string,
+  messageId: string,
+  variant: 'media' | 'original' | 'preview' = 'media',
+): Promise<{ bytes: Uint8Array; mimeType: string }> {
   const token = await oracleSessionToken();
   if (!token) throw new Error('Sign in again.');
-  const response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/media`, {
+  const response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/${variant}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!response.ok) throw new Error('This media is no longer available.');
@@ -811,20 +894,54 @@ export async function roomImageThumbDataUri(roomId: string, messageId: string, m
 
 // Full view and gallery save use the stored original file on the phone.
 // An older photo downloads once here and then stays in the phone cache.
+export function roomImageUsesSafePreview(message: RoomMessage): boolean {
+  return roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)
+    || Boolean(message.formatLabel?.toLowerCase().includes('filtered'));
+}
+
 // The signature repairs a wrong extension from an older cache record.
+// TIFF, BMP, SVG, AVIF and filtered photos use the safe server preview.
+// JPEG and other direct formats use the exact original file.
 export async function roomImageFileUri(roomId: string, message: RoomMessage, refresh = false): Promise<string> {
+  const safePreview = roomImageUsesSafePreview(message);
   return loadCachedChatMedia({
     roomId,
     messageId: message.id,
     kind: 'photo',
     createdAt: message.createdAt,
-    extension: roomImageExtension(message.mimeType, message.fileName),
-    expectedBytes: message.bytes,
+    extension: roomImageExtension(
+      safePreview ? message.previewMimeType || 'image/jpeg' : message.originalMimeType || message.mimeType,
+      safePreview ? null : message.fileName,
+    ),
+    expectedBytes: safePreview ? message.previewBytes || 0 : message.originalBytes || message.bytes,
     touch: true,
     refresh,
-    resolveFormat: download => roomImageCacheFormat(download.bytes, download.mimeType, message),
-    repairFormat: header => roomImageCacheFormat(header, message.mimeType, message),
-    download: () => roomMediaBytes(roomId, message.id),
+    resolveFormat: download => roomImageCacheFormat(
+      download.bytes,
+      download.mimeType,
+      safePreview ? { ...message, fileName: undefined, localUri: undefined } : message,
+    ),
+    repairFormat: header => roomImageCacheFormat(
+      header,
+      safePreview ? message.previewMimeType || 'image/jpeg' : message.originalMimeType || message.mimeType,
+      safePreview ? { ...message, fileName: undefined, localUri: undefined } : message,
+    ),
+    download: () => roomMediaBytes(roomId, message.id, safePreview ? 'preview' : 'original'),
+  });
+}
+
+export async function roomImagePreviewFileUri(roomId: string, message: RoomMessage): Promise<string> {
+  return loadCachedChatMedia({
+    roomId,
+    messageId: `${message.id}-preview`,
+    kind: 'photo',
+    createdAt: message.createdAt,
+    extension: roomImageExtension(message.previewMimeType || 'image/jpeg'),
+    expectedBytes: message.previewBytes || 0,
+    touch: true,
+    resolveFormat: download => roomImageCacheFormat(download.bytes, download.mimeType),
+    repairFormat: header => roomImageCacheFormat(header, message.previewMimeType || 'image/jpeg'),
+    download: () => roomMediaBytes(roomId, message.id, 'preview'),
   });
 }
 
@@ -883,8 +1000,8 @@ export async function roomVideoFileUri(roomId: string, message: RoomMessage): Pr
     messageId: message.id,
     kind: 'video',
     createdAt: message.createdAt,
-    extension: roomVideoExtension(message.mimeType, message.fileName),
-    expectedBytes: message.bytes,
+    extension: 'mp4',
+    expectedBytes: message.previewBytes || message.bytes,
     touch: true,
     download: () => roomVideoBytes(roomId, message),
   });
@@ -893,15 +1010,19 @@ export async function roomVideoFileUri(roomId: string, message: RoomMessage): Pr
 export async function cacheRoomMediaFile(roomId: string, message: RoomMessage, fileUri: string): Promise<string> {
   const kind = chatMediaCacheKind(message.kind);
   if (!kind) return fileUri;
+  if (kind === 'photo' && roomImageUsesSafePreview(message)) return fileUri;
+  if (kind === 'video' && (message.originalMimeType || message.mimeType) !== 'video/mp4') return fileUri;
   return loadCachedChatMedia({
     roomId,
     messageId: message.id,
     kind,
     createdAt: message.createdAt,
     extension: kind === 'photo'
-      ? roomImageExtension(message.mimeType, message.fileName)
-      : roomVideoExtension(message.mimeType, message.fileName),
-    expectedBytes: message.bytes,
+      ? roomImageExtension(message.originalMimeType || message.mimeType, message.fileName)
+      : 'mp4',
+    expectedBytes: kind === 'video'
+      ? message.previewBytes || message.bytes
+      : message.originalBytes || message.bytes,
     touch: true,
     resolveFormat: kind === 'photo'
       ? download => roomImageCacheFormat(download.bytes, download.mimeType, message)
@@ -950,19 +1071,46 @@ async function runRoomMediaPrimeQueue(): Promise<void> {
             kind,
             createdAt: next.message.createdAt,
             extension: kind === 'photo'
-              ? roomImageExtension(next.message.mimeType, next.message.fileName)
-              : roomVideoExtension(next.message.mimeType, next.message.fileName),
-            expectedBytes: next.message.bytes,
+              ? roomImageExtension(
+                  roomImageUsesSafePreview(next.message)
+                    ? next.message.previewMimeType || 'image/jpeg'
+                    : next.message.originalMimeType || next.message.mimeType,
+                  roomImageUsesSafePreview(next.message) ? null : next.message.fileName,
+                )
+              : 'mp4',
+            expectedBytes: kind === 'video'
+              ? next.message.previewBytes || next.message.bytes
+              : roomImageUsesSafePreview(next.message)
+                ? next.message.previewBytes || 0
+                : next.message.originalBytes || next.message.bytes,
             accountId: next.accountId,
             resolveFormat: kind === 'photo'
-              ? download => roomImageCacheFormat(download.bytes, download.mimeType, next.message)
+              ? download => roomImageCacheFormat(
+                  download.bytes,
+                  download.mimeType,
+                  roomImageUsesSafePreview(next.message)
+                    ? { ...next.message, fileName: undefined, localUri: undefined }
+                    : next.message,
+                )
               : undefined,
             repairFormat: kind === 'photo'
-              ? header => roomImageCacheFormat(header, next.message.mimeType, next.message)
+              ? header => roomImageCacheFormat(
+                  header,
+                  roomImageUsesSafePreview(next.message)
+                    ? next.message.previewMimeType || 'image/jpeg'
+                    : next.message.originalMimeType || next.message.mimeType,
+                  roomImageUsesSafePreview(next.message)
+                    ? { ...next.message, fileName: undefined, localUri: undefined }
+                    : next.message,
+                )
               : undefined,
             download: () => kind === 'video'
               ? roomVideoBytes(next.roomId, next.message)
-              : roomMediaBytes(next.roomId, next.message.id),
+              : roomMediaBytes(
+                  next.roomId,
+                  next.message.id,
+                  roomImageUsesSafePreview(next.message) ? 'preview' : 'original',
+                ),
           });
         }
       } catch {
@@ -1061,13 +1209,11 @@ export async function roomIconBytes(roomId: string): Promise<{ bytes: Uint8Array
 
 export async function roomVoiceFileUri(roomId: string, message: RoomMessage): Promise<string> {
   const { File, Paths } = await import('expo-file-system');
-  const ext = message.mimeType?.includes('mpeg') || message.mimeType?.includes('mp3') ? 'mp3'
-    : message.mimeType?.includes('ogg') ? 'ogg'
-    : message.mimeType?.includes('webm') ? 'webm'
-    : message.mimeType?.includes('wav') ? 'wav' : 'm4a';
-  const file = new File(Paths.cache, `room-voice-${message.id}.${ext}`);
-  if (!file.exists) {
-    const { bytes } = await roomMediaBytes(roomId, message.id);
+  const file = new File(Paths.cache, `room-voice-${message.id}.m4a`);
+  const expected = message.previewBytes || message.bytes;
+  if (!file.exists || (expected > 0 && file.size !== expected)) {
+    const { bytes } = await roomMediaBytes(roomId, message.id, 'preview');
+    if (file.exists) file.delete();
     file.create();
     file.write(bytes);
   }
@@ -1186,6 +1332,18 @@ export async function roomVideoThumbDataUri(roomId: string, messageId: string, m
   return cachedThumb(roomId, message, messageId);
 }
 
+export async function roomOriginalSource(
+  roomId: string,
+  messageId: string,
+): Promise<{ uri: string; headers: Record<string, string> }> {
+  const token = await oracleSessionToken();
+  if (!token) throw new Error('Sign in again.');
+  return {
+    uri: `${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/original`,
+    headers: { Authorization: `Bearer ${token}` },
+  };
+}
+
 export async function roomVideoSource(
   roomId: string,
   messageId: string,
@@ -1223,7 +1381,7 @@ export async function uploadRoomImage(
     for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
     onProgress(0.5);
     const detectedMimeType = resolveRoomImageMimeType({ bytes, mimeType, fileName: options.fileName, uri: fileUri }) || mimeType;
-    const message = await sendRoomMessage(roomId, { kind: 'image', mimeType: detectedMimeType, dataBase64: btoa(binary), text: caption || undefined, replyTo, filter: options.filter, filterIntensity: options.filterIntensity, lensSpec: options.lensSpec, lensOverlayBase64: options.lensOverlayBase64, clientMessageId: options.clientMessageId, width: options.width, height: options.height, original: options.original });
+    const message = await sendRoomMessage(roomId, { kind: 'image', mimeType: detectedMimeType, dataBase64: btoa(binary), text: caption || undefined, replyTo, filter: options.filter, filterIntensity: options.filterIntensity, lensSpec: options.lensSpec, lensOverlayBase64: options.lensOverlayBase64, clientMessageId: options.clientMessageId, width: options.width, height: options.height, original: options.original, fileName: options.fileName });
     onProgress(1);
     return message;
   }
@@ -1238,7 +1396,10 @@ export async function uploadRoomImage(
     uri: fileUri,
   }) || mimeType;
   const params = new URLSearchParams({ caption });
-  if (options?.fileName) params.set('fileName', options.fileName);
+  if (options?.fileName) {
+    params.set('name', options.fileName);
+    params.set('fileName', options.fileName);
+  }
   if (replyTo) params.set('replyTo', replyTo);
   if (options?.filter) params.set('filter', options.filter);
   if (options?.filterIntensity !== undefined) params.set('filterIntensity', String(options.filterIntensity));
@@ -1284,13 +1445,15 @@ export async function uploadRoomVideo(
   durationMs: number,
   replyTo: string | undefined,
   onProgress: (fraction: number) => void,
-  options?: { filter?: RoomMediaFilter; filterIntensity?: number; lensTrack?: FaceLensTrack; lensOverlayBase64?: string },
+  options?: { filter?: RoomMediaFilter; filterIntensity?: number; lensTrack?: FaceLensTrack; lensOverlayBase64?: string; fileName?: string; clientMessageId?: string },
 ): Promise<RoomMessage> {
   const token = await oracleSessionToken();
   if (!token) throw new Error('Sign in again.');
   const { File } = await import('expo-file-system');
   const bytes = await new File(fileUri).arrayBuffer();
   const params = new URLSearchParams({ caption, durationMs: String(Math.round(durationMs)) });
+  if (options?.fileName) params.set('name', options.fileName);
+  if (options?.clientMessageId) params.set('clientMessageId', options.clientMessageId);
   if (replyTo) params.set('replyTo', replyTo);
   if (options?.filter) params.set('filter', options.filter);
   if (options?.filterIntensity !== undefined) params.set('filterIntensity', String(options.filterIntensity));

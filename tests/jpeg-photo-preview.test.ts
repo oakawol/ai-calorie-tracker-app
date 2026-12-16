@@ -21,9 +21,10 @@ describe('JPEG photo preview fix', () => {
     expect(screen).toContain('fullImage.attempt === 0');
     expect(screen).toContain('loadFullImage(fullImage.message, fullImage.album, 1, true, fullImage.previewUri)');
     expect(screen).toContain("isSupportedRoomImageMimeType(current.detectedMimeType) ? 'failed' : 'unsupported'");
-    expect(screen).toContain('Original photo could not load.');
+    expect(screen).toContain('Photo preview could not load.');
+    expect(screen).toContain('roomImagePreviewFileUri(roomId, message)');
     expect(screen).toContain('Retry original photo');
-    expect(screen).toContain('This original format cannot be previewed on this phone. Use Save to Gallery below to get the original file.');
+    expect(screen).toContain('This photo preview could not load. Use Save original to Gallery below to get the original file.');
   });
 
   it('keeps album swipe pinch save and automatic theme', () => {
@@ -52,10 +53,11 @@ describe('JPEG photo preview fix', () => {
 
   it('stores and serves the detected server format', () => {
     expect(server).toContain('function detectRoomImageMimeType(buffer)');
-    expect(server).toContain('const mimeType = resolveRoomImageMimeType(head, declaredMimeType, fileName);');
+    expect(server).toContain("detectRoomMediaFormat(imageHead, null, null, 'image')");
+    expect(server).toContain('mimeType = detectedImage.mimeType;');
     expect(server).toContain('row.mime_type = mimeType;');
-    expect(server).toContain('const servedMimeType = roomMediaServedMimeType(row, filePath);');
-    expect(server).toContain("'Content-Type': servedMimeType");
+    expect(server).toContain('contentType = roomMediaServedMimeType(row, filePath);');
+    expect(server).toContain("'Content-Type': contentType");
     expect(server).toContain('roomMediaImagePath(row)');
   });
 });

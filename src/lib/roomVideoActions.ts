@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 import { roomVideoExtension, roomVideoSaveProgress, type RoomVideoSaveProgress } from '../../shared/roomVideoSave';
-import { cacheRoomMediaFile, roomMediaCachedUriSync, roomVideoSource, type RoomMessage } from './roomChat';
+import { roomOriginalSource, type RoomMessage } from './roomChat';
 
 export type RoomVideoSaveResult = 'saved' | 'cancelled' | 'permission';
 
@@ -48,19 +48,21 @@ export function startRoomVideoSave(
     if (!permission.granted) return 'permission';
     if (cancelled) return 'cancelled';
 
-    let fileUri = message.localUri ?? roomMediaCachedUriSync(roomId, message) ?? '';
+    let fileUri = message.localUri ?? '';
     if (fileUri) {
-      onProgress(roomVideoSaveProgress(message.bytes, message.bytes, message.bytes));
+      const localBytes = message.originalBytes || message.bytes;
+      onProgress(roomVideoSaveProgress(localBytes, localBytes, localBytes));
     } else {
       const fileSystem = await import('expo-file-system/legacy').catch(() => null);
       if (!fileSystem?.cacheDirectory || !fileSystem.createDownloadResumable) {
         throw new Error('You need the latest app update to save videos to your gallery.');
       }
-      const extension = roomVideoExtension(message.mimeType, message.fileName);
+      const extension = roomVideoExtension(message.originalMimeType || message.mimeType, message.fileName);
       fileUri = `${fileSystem.cacheDirectory}room-video-${message.id}.${extension}`;
       const existing = await fileSystem.getInfoAsync(fileUri).catch(() => null);
-      if (!existing?.exists || message.bytes <= 0 || existing.size !== message.bytes) {
-        const source = await roomVideoSource(roomId, message.id, message, { primeCache: false });
+      const expectedBytes = message.originalBytes || message.bytes;
+      if (!existing?.exists || expectedBytes <= 0 || existing.size !== expectedBytes) {
+        const source = await roomOriginalSource(roomId, message.id);
         if (cancelled) return 'cancelled';
         const download = fileSystem.createDownloadResumable(
           source.uri,
@@ -70,7 +72,7 @@ export function startRoomVideoSave(
             onProgress(roomVideoSaveProgress(
               data.totalBytesWritten,
               data.totalBytesExpectedToWrite,
-              message.bytes,
+              expectedBytes,
             ));
           },
         );
@@ -88,12 +90,7 @@ export function startRoomVideoSave(
           throw new Error('Video could not be downloaded. Check your internet connection and try again.');
         }
       }
-      onProgress(roomVideoSaveProgress(message.bytes, message.bytes, message.bytes));
-      const downloadedUri = fileUri;
-      fileUri = await cacheRoomMediaFile(roomId, message, downloadedUri).catch(() => downloadedUri);
-      if (fileUri !== downloadedUri) {
-        await fileSystem.deleteAsync(downloadedUri, { idempotent: true }).catch(() => undefined);
-      }
+      onProgress(roomVideoSaveProgress(expectedBytes, expectedBytes, expectedBytes));
     }
 
     if (cancelled) return 'cancelled';

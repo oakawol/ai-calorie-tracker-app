@@ -137,7 +137,7 @@ function MediaThumb({ roomId, message, size, onPress }: {
             <Play size={15} color="#FFFFFF" fill="#FFFFFF" />
           </View>
           <Text style={{ position: 'absolute', left: 7, bottom: 6, color: '#FFFFFF', fontSize: 11, lineHeight: 14, fontWeight: '800', includeFontPadding: true }}>
-            {message.mediaStatus === 'processing' ? 'Processing' : durationLabel(message.durationMs)}
+            {message.mediaStatus === 'processing' ? 'Processing' : `${message.formatLabel ? `${message.formatLabel} · ` : ''}${durationLabel(message.durationMs)}`}
           </Text>
         </>
       )}
@@ -276,7 +276,7 @@ export default function RoomProfile({
       const Sharing = await import('expo-sharing').catch(() => null);
       if (Sharing && await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(uri, {
-          mimeType: message.mimeType || 'application/octet-stream',
+          mimeType: message.originalMimeType || message.mimeType || 'application/octet-stream',
           dialogTitle: message.fileName || 'Document',
         });
       } else {
@@ -451,7 +451,7 @@ export default function RoomProfile({
   ) : null;
 
   const renderDocument = ({ item }: { item: RoomMessage }) => {
-    const extension = (item.fileName?.split('.').pop() || 'FILE').slice(0, 5).toUpperCase();
+    const extension = (item.formatLabel || item.fileName?.split('.').pop() || 'FILE').slice(0, 8).toUpperCase();
     return (
       <Pressable
         accessibilityLabel={`Open document ${item.fileName || 'Document'}`}
@@ -465,7 +465,7 @@ export default function RoomProfile({
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={2} style={{ color: dm.text, fontSize: 15, lineHeight: 20, fontWeight: '700', includeFontPadding: true }}>{item.fileName || 'Document'}</Text>
           <Text numberOfLines={1} style={{ color: dm.muted, fontSize: 12, lineHeight: 16, marginTop: 3, includeFontPadding: true }}>
-            {item.senderName}{sizeLabel(item.bytes) ? ` · ${sizeLabel(item.bytes)}` : ''} · {dateLabel(item.createdAt)}
+            {item.senderName}{sizeLabel(item.originalBytes || item.bytes) ? ` · ${sizeLabel(item.originalBytes || item.bytes)}` : ''} · Safe preview · Download · {dateLabel(item.createdAt)}
           </Text>
         </View>
         {openingDocument === item.id ? <ActivityIndicator color="#F97316" /> : <Download size={21} color="#F97316" />}

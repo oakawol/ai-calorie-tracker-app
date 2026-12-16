@@ -14,6 +14,17 @@ const UPDATE_ID = '11111111-2222-4333-8444-555555555555';
 const TOKEN = 'test-session-token';
 const TOKEN2 = 'test-session-token-two';
 const TOKEN3 = 'test-session-token-three';
+let cachedVoiceBase64 = '';
+async function realVoiceBase64() {
+  if (cachedVoiceBase64) return cachedVoiceBase64;
+  const { execFileSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'room-voice-fixture-'));
+  const file = path.join(dir, 'voice.m4a');
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=520:duration=1', '-c:a', 'aac', file], { timeout: 30000 });
+  cachedVoiceBase64 = fs.readFileSync(file).toString('base64');
+  fs.rmSync(dir, { recursive: true, force: true });
+  return cachedVoiceBase64;
+}
 
 async function startServer(t, extraEnv = {}, options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'calorie-api-test-'));
@@ -800,7 +811,7 @@ test('chat rooms create join message media react and member only access', async 
   assert.equal(media.status, 200);
   assert.equal((await media.arrayBuffer()).byteLength, png.length);
   assert.equal((await fetch(`${base}/rooms/${room.id}/messages/${image.message.id}/media`, { headers: h3 })).status, 404);
-  const voice = await (await fetch(`${base}/rooms/${room.id}/messages`, { method: 'POST', headers: h1, body: JSON.stringify({ kind: 'voice', mimeType: 'audio/m4a', dataBase64: Buffer.alloc(400, 5).toString('base64'), durationMs: 4200 }) })).json();
+  const voice = await (await fetch(`${base}/rooms/${room.id}/messages`, { method: 'POST', headers: h1, body: JSON.stringify({ kind: 'voice', mimeType: 'audio/m4a', dataBase64: await realVoiceBase64(), durationMs: 4200 }) })).json();
   assert.equal(voice.message.durationMs, 4200);
   const stepsSnapshot = { steps: 8432, goal: 8000, distanceKm: 6.23, burnKcal: 401, date: '2026-12-16', capturedAt: Date.now(), source: 'Apple Health' };
   const steps = await (await fetch(`${base}/rooms/${room.id}/messages`, { method: 'POST', headers: h1, body: JSON.stringify({ kind: 'steps', steps: stepsSnapshot, text: 'fake text' }) })).json();
@@ -1126,10 +1137,14 @@ test('chat room photo filter bakes and bad photo keeps original', async t => {
     body: JSON.stringify({ kind: 'image', mimeType: 'image/png', dataBase64: gradientPng, filter: 'mono', filterIntensity: 1 }),
   })).json();
   assert.equal(filtered.message.kind, 'image');
-  assert.notEqual(filtered.message.bytes, originalBytes);
-  const media = await fetch(`${base}/rooms/${created.room.id}/messages/${filtered.message.id}/media`, { headers: h1 });
+  assert.equal(filtered.message.originalBytes, originalBytes);
+  assert.notEqual(filtered.message.previewBytes, originalBytes);
+  const media = await fetch(`${base}/rooms/${created.room.id}/messages/${filtered.message.id}/original`, { headers: h1 });
   assert.equal(media.status, 200);
-  assert.equal((await media.arrayBuffer()).byteLength, filtered.message.bytes);
+  assert.equal((await media.arrayBuffer()).byteLength, originalBytes);
+  const preview = await fetch(`${base}/rooms/${created.room.id}/messages/${filtered.message.id}/preview`, { headers: h1 });
+  assert.equal(preview.status, 200);
+  assert.equal((await preview.arrayBuffer()).byteLength, filtered.message.previewBytes);
   // A file with only a PNG header cannot be filtered. The message still
   // sends with the original bytes.
   const fakePng = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(300, 3)]);
@@ -1158,7 +1173,8 @@ test('chat room face lens bakes into photo and lens stash validates', async t =>
     }),
   })).json();
   assert.equal(lensed.message.kind, 'image');
-  assert.notEqual(lensed.message.bytes, originalBytes);
+  assert.equal(lensed.message.originalBytes, originalBytes);
+  assert.notEqual(lensed.message.previewBytes, originalBytes);
   // Junk lens data is ignored. The photo still sends untouched.
   const junk = await (await fetch(`${base}/rooms/${created.room.id}/messages`, {
     method: 'POST', headers: h1,
@@ -1636,7 +1652,7 @@ test('chat rooms whatsapp parity document forward mention ticks pin search and s
 
   const voice = await (await fetch(`${base}/rooms/${room.id}/messages`, {
     method: 'POST', headers: h1,
-    body: JSON.stringify({ kind: 'voice', mimeType: 'audio/m4a', dataBase64: Buffer.alloc(400, 5).toString('base64'), durationMs: 3000, waveform: [0.2, 0.8, 0.4, 1] }),
+    body: JSON.stringify({ kind: 'voice', mimeType: 'audio/m4a', dataBase64: await realVoiceBase64(), durationMs: 3000, waveform: [0.2, 0.8, 0.4, 1] }),
   })).json();
   assert.deepEqual(voice.message.waveform, [0.2, 0.8, 0.4, 1]);
 
@@ -2178,6 +2194,162 @@ test('weekly report recalculates Jhatva ingredients and coverage', async () => {
   assert.ok(report.microCoveragePct > 0);
 });
 
+test('all major media formats preserve originals and make safe previews', async t => {
+  const { execFileSync } = await import('node:child_process');
+  const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'all-formats-fixtures-'));
+  t.after(() => fs.rmSync(fixtureDir, { recursive: true, force: true }));
+  const make = (name, args) => {
+    const file = path.join(fixtureDir, name);
+    execFileSync('ffmpeg', ['-y', '-v', 'error', ...args, file], { timeout: 60000 });
+    return fs.readFileSync(file);
+  };
+  let tiff;
+  let mkv;
+  let flac;
+  try {
+    tiff = make('scan.tiff', ['-f', 'lavfi', '-i', 'color=c=orange:s=96x72:d=0.1', '-frames:v', '1']);
+    mkv = make('clip.mkv', [
+      '-f', 'lavfi', '-i', 'testsrc=size=160x90:rate=24:duration=1',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest',
+    ]);
+    flac = make('song.flac', ['-f', 'lavfi', '-i', 'sine=frequency=660:duration=1', '-c:a', 'flac']);
+  } catch {
+    t.skip('ffmpeg fixtures are not available');
+    return;
+  }
+
+  const { base } = await startServer(t);
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const h2 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN2}` };
+  const created = await (await fetch(`${base}/rooms`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ name: 'Formats room', displayName: 'Aviral' }),
+  })).json();
+  const room = created.room;
+  await fetch(`${base}/rooms/join`, {
+    method: 'POST', headers: h2, body: JSON.stringify({ code: room.inviteCode, displayName: 'Dost' }),
+  });
+
+  const waitReady = async messageId => {
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+      const history = await (await fetch(`${base}/rooms/${room.id}/messages?limit=50`, { headers: h1 })).json();
+      const message = history.messages.find(item => item.id === messageId);
+      if (message?.mediaStatus === 'ready') return message;
+      if (message?.mediaStatus === 'failed') assert.fail('media processing failed');
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    assert.fail('media processing timed out');
+  };
+
+  const imageUpload = await fetch(`${base}/rooms/${room.id}/messages/image?name=scan.tiff`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'image/tiff', Authorization: `Bearer ${TOKEN}` },
+    body: tiff,
+  });
+  assert.equal(imageUpload.status, 201);
+  const image = (await imageUpload.json()).message;
+  assert.equal(image.originalMimeType, 'image/tiff');
+  assert.equal(image.originalBytes, tiff.length);
+  assert.equal(image.formatLabel, 'TIFF');
+  assert.ok(image.previewBytes > 0);
+  const imageOriginal = Buffer.from(await (await fetch(
+    `${base}/rooms/${room.id}/messages/${image.id}/original`, { headers: h2 },
+  )).arrayBuffer());
+  assert.ok(imageOriginal.equals(tiff));
+  const imagePreview = await fetch(`${base}/rooms/${room.id}/messages/${image.id}/preview`, { headers: h2 });
+  assert.equal(imagePreview.status, 200);
+  assert.match(imagePreview.headers.get('content-type') || '', /^image\/(jpeg|png)$/);
+  assert.equal((await fetch(`${base}/rooms/${room.id}/messages/${image.id}/thumb`, { headers: h2 })).status, 200);
+
+  const unsafeSvg = await fetch(`${base}/rooms/${room.id}/messages/image?name=bad.svg`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'image/svg+xml', Authorization: `Bearer ${TOKEN}` },
+    body: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),
+  });
+  assert.equal(unsafeSvg.status, 400);
+
+  const videoUpload = await fetch(`${base}/rooms/${room.id}/messages/video?name=clip.mkv`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'video/x-matroska', Authorization: `Bearer ${TOKEN}` },
+    body: mkv,
+  });
+  assert.equal(videoUpload.status, 201);
+  const videoStart = (await videoUpload.json()).message;
+  assert.equal(videoStart.originalMimeType, 'video/x-matroska');
+  assert.equal(videoStart.originalBytes, mkv.length);
+  const video = await waitReady(videoStart.id);
+  assert.equal(video.mimeType, 'video/mp4');
+  assert.equal(video.previewMimeType, 'video/mp4');
+  assert.match(video.formatLabel, /MKV/);
+  const videoOriginal = Buffer.from(await (await fetch(
+    `${base}/rooms/${room.id}/messages/${video.id}/original`, { headers: h2 },
+  )).arrayBuffer());
+  assert.ok(videoOriginal.equals(mkv));
+  const videoPreview = await fetch(`${base}/rooms/${room.id}/messages/${video.id}/preview`, {
+    headers: { ...h2, Range: 'bytes=0-99' },
+  });
+  assert.equal(videoPreview.status, 206);
+  assert.equal(videoPreview.headers.get('content-type'), 'video/mp4');
+  assert.equal((await fetch(`${base}/rooms/${room.id}/messages/${video.id}/thumb`, { headers: h2 })).status, 200);
+
+  const audioUpload = await fetch(`${base}/rooms/${room.id}/messages/audio?name=song.flac`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'audio/flac', Authorization: `Bearer ${TOKEN}` },
+    body: flac,
+  });
+  assert.equal(audioUpload.status, 201);
+  const audioStart = (await audioUpload.json()).message;
+  assert.equal(audioStart.kind, 'voice');
+  assert.equal(audioStart.originalMimeType, 'audio/flac');
+  assert.equal(audioStart.originalBytes, flac.length);
+  const audio = await waitReady(audioStart.id);
+  assert.equal(audio.previewMimeType, 'audio/mp4');
+  assert.equal(audio.waveform.length, 48);
+  assert.ok(audio.durationMs >= 900);
+  const audioOriginal = Buffer.from(await (await fetch(
+    `${base}/rooms/${room.id}/messages/${audio.id}/original`, { headers: h2 },
+  )).arrayBuffer());
+  assert.ok(audioOriginal.equals(flac));
+  assert.equal((await fetch(`${base}/rooms/${room.id}/messages/${audio.id}/preview`, { headers: h2 })).status, 200);
+
+  const text = Buffer.from('Protein plan\nDrink water\n');
+  const documentUpload = await fetch(`${base}/rooms/${room.id}/messages/document?name=plan.txt`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain', Authorization: `Bearer ${TOKEN}` },
+    body: text,
+  });
+  assert.equal(documentUpload.status, 201);
+  const document = (await documentUpload.json()).message;
+  assert.equal(document.formatLabel, 'TXT');
+  const preview = await (await fetch(
+    `${base}/rooms/${room.id}/messages/${document.id}/preview`, { headers: h2 },
+  )).json();
+  assert.match(preview.preview.text, /Protein plan/);
+  assert.equal(preview.preview.safePreview, true);
+
+  const fakeDocument = await fetch(`${base}/rooms/${room.id}/messages/document?name=plan.pdf`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/pdf', Authorization: `Bearer ${TOKEN}` },
+    body: Buffer.from('MZ executable bytes'),
+  });
+  assert.equal(fakeDocument.status, 400);
+
+  const second = await (await fetch(`${base}/rooms`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ name: 'Formats forward', displayName: 'Aviral' }),
+  })).json();
+  await fetch(`${base}/rooms/join`, {
+    method: 'POST', headers: h2, body: JSON.stringify({ code: second.room.inviteCode, displayName: 'Dost' }),
+  });
+  const forwarded = await (await fetch(`${base}/rooms/${room.id}/messages/${image.id}/forward`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ targetRoomId: second.room.id }),
+  })).json();
+  assert.equal(forwarded.message.originalMimeType, 'image/tiff');
+  const forwardedOriginal = Buffer.from(await (await fetch(
+    `${base}/rooms/${second.room.id}/messages/${forwarded.message.id}/original`, { headers: h2 },
+  )).arrayBuffer());
+  assert.ok(forwardedOriginal.equals(tiff));
+});
+
 test('cloud video signed range forward and delete reference checks', async t => {
   const objects = new Map();
   const r2 = http.createServer((req, res) => {
@@ -2250,6 +2422,8 @@ test('cloud video signed range forward and delete reference checks', async t => 
     R2_ORPHAN_CLEANUP_ENABLED: '0',
   });
   const health = await (await fetch(`${base}/health`)).json();
+  assert.equal(health.allFormatsConfigured, true);
+  assert.ok(health.allFormatLabels.includes('MKV'));
   assert.equal(health.videoStorage.configured, true);
   assert.equal(health.videoCompression.preset, 'faster');
   assert.equal(health.videoCompression.crf, 20);

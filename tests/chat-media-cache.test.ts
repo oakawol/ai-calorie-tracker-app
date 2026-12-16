@@ -86,11 +86,12 @@ describe('chat media phone cache', () => {
     expect(modal).toContain('roomVideoSource(roomId, message.id, message)');
   });
 
-  it('reuses the phone file for gallery save', () => {
+  it('saves the original video instead of the phone preview', () => {
     const actions = read('src/lib/roomVideoActions.ts');
-    expect(actions).toContain('roomMediaCachedUriSync(roomId, message)');
-    expect(actions).toContain('cacheRoomMediaFile(roomId, message, downloadedUri)');
+    expect(actions).toContain('roomOriginalSource(roomId, message.id)');
+    expect(actions).toContain('message.originalBytes || message.bytes');
     expect(actions).toContain('createDownloadResumable');
+    expect(actions).not.toContain('roomMediaCachedUriSync(roomId, message)');
   });
 
   it('shows Settings count size and clear with strong haptic', () => {

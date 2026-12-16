@@ -9,7 +9,10 @@ describe('room image originals', () => {
   it('reads the real format from the file when the picker type is missing', () => {
     expect(roomImageMimeType(null, 'file:///photo.HEIC')).toBe('image/heic');
     expect(roomImageMimeType('image/jpeg', 'file:///photo.jpg')).toBe('image/jpeg');
-    expect(roomImageMimeType('image/tiff', 'file:///photo.tiff')).toBeNull();
+    expect(roomImageMimeType('image/tiff', 'file:///photo.tiff')).toBe('image/tiff');
+    expect(roomImageMimeType(null, 'file:///photo.bmp')).toBe('image/bmp');
+    expect(roomImageMimeType(null, 'file:///photo.svg')).toBe('image/svg+xml');
+    expect(roomImageMimeType('image/tiff', 'file:///photo.tiff')).toBe('image/tiff');
     expect(roomImageMimeType('IMAGE/JPG; charset=binary', 'file:///photo.heic')).toBe('image/jpeg');
     expect(roomImageMimeType('application/octet-stream', 'file:///My%20Photo.JPEG?download=1')).toBe('image/jpeg');
     expect(normalizeRoomImageMimeType('image/pjpeg')).toBe('image/jpeg');

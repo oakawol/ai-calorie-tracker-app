@@ -1,0 +1,497 @@
+import fs from 'node:fs';
+import zlib from 'node:zlib';
+
+const ROWS = [
+  ['image', 'image/jpeg', 'jpg', 'JPEG', ['jpg', 'jpeg', 'jfif', 'pjpeg']],
+  ['image', 'image/png', 'png', 'PNG', ['png']],
+  ['image', 'image/webp', 'webp', 'WebP', ['webp']],
+  ['image', 'image/heic', 'heic', 'HEIC', ['heic']],
+  ['image', 'image/heif', 'heif', 'HEIF', ['heif']],
+  ['image', 'image/avif', 'avif', 'AVIF', ['avif']],
+  ['image', 'image/gif', 'gif', 'GIF', ['gif']],
+  ['image', 'image/tiff', 'tiff', 'TIFF', ['tif', 'tiff']],
+  ['image', 'image/bmp', 'bmp', 'BMP', ['bmp', 'dib']],
+  ['image', 'image/svg+xml', 'svg', 'SVG', ['svg']],
+  ['video', 'video/mp4', 'mp4', 'MP4', ['mp4']],
+  ['video', 'video/quicktime', 'mov', 'MOV', ['mov', 'qt']],
+  ['video', 'video/x-m4v', 'm4v', 'M4V', ['m4v']],
+  ['video', 'video/webm', 'webm', 'WebM', ['webm']],
+  ['video', 'video/x-matroska', 'mkv', 'MKV', ['mkv']],
+  ['video', 'video/x-msvideo', 'avi', 'AVI', ['avi']],
+  ['video', 'video/3gpp', '3gp', '3GP', ['3gp', '3gpp']],
+  ['video', 'video/mpeg', 'mpeg', 'MPEG', ['mpeg', 'mpg', 'mpe']],
+  ['video', 'video/mp2t', 'ts', 'TS', ['ts', 'mts', 'm2ts']],
+  ['audio', 'audio/mpeg', 'mp3', 'MP3', ['mp3']],
+  ['audio', 'audio/mp4', 'm4a', 'M4A', ['m4a']],
+  ['audio', 'audio/aac', 'aac', 'AAC', ['aac']],
+  ['audio', 'audio/wav', 'wav', 'WAV', ['wav', 'wave']],
+  ['audio', 'audio/ogg', 'ogg', 'OGG', ['ogg', 'oga']],
+  ['audio', 'audio/opus', 'opus', 'Opus', ['opus']],
+  ['audio', 'audio/flac', 'flac', 'FLAC', ['flac']],
+  ['audio', 'audio/amr', 'amr', 'AMR', ['amr']],
+  ['audio', 'audio/aiff', 'aiff', 'AIFF', ['aif', 'aiff']],
+  ['audio', 'audio/webm', 'webm', 'WebM audio', ['weba']],
+  ['document', 'application/pdf', 'pdf', 'PDF', ['pdf']],
+  ['document', 'application/msword', 'doc', 'DOC', ['doc']],
+  ['document', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'docx', 'DOCX', ['docx']],
+  ['document', 'application/vnd.ms-excel', 'xls', 'XLS', ['xls']],
+  ['document', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx', 'XLSX', ['xlsx']],
+  ['document', 'application/vnd.ms-powerpoint', 'ppt', 'PPT', ['ppt']],
+  ['document', 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'pptx', 'PPTX', ['pptx']],
+  ['document', 'text/plain', 'txt', 'TXT', ['txt']],
+  ['document', 'application/zip', 'zip', 'ZIP', ['zip']],
+  ['document', 'text/csv', 'csv', 'CSV', ['csv']],
+  ['document', 'text/markdown', 'md', 'Markdown', ['md', 'markdown']],
+  ['document', 'application/rtf', 'rtf', 'RTF', ['rtf']],
+  ['document', 'application/vnd.oasis.opendocument.text', 'odt', 'ODT', ['odt']],
+  ['document', 'application/vnd.oasis.opendocument.spreadsheet', 'ods', 'ODS', ['ods']],
+  ['document', 'application/vnd.oasis.opendocument.presentation', 'odp', 'ODP', ['odp']],
+  ['document', 'application/json', 'json', 'JSON', ['json']],
+  ['document', 'application/epub+zip', 'epub', 'EPUB', ['epub']],
+];
+
+export const ROOM_MEDIA_FORMATS = ROWS.map(([kind, mimeType, extension, label]) => ({ kind, mimeType, extension, label }));
+const BY_MIME = new Map(ROOM_MEDIA_FORMATS.map(format => [format.mimeType, format]));
+const BY_EXTENSION = new Map();
+for (const [kind, mimeType, extension, label, extensions] of ROWS) {
+  for (const item of extensions) BY_EXTENSION.set(item, { kind, mimeType, extension, label });
+}
+
+const MIME_ALIASES = {
+  'image/jpg': 'image/jpeg',
+  'image/pjpeg': 'image/jpeg',
+  'image/x-ms-bmp': 'image/bmp',
+  'video/m4v': 'video/x-m4v',
+  'video/x-mpeg': 'video/mpeg',
+  'video/mpeg4': 'video/mp4',
+  'audio/mp3': 'audio/mpeg',
+  'audio/m4a': 'audio/mp4',
+  'audio/x-m4a': 'audio/mp4',
+  'audio/x-aac': 'audio/aac',
+  'audio/x-wav': 'audio/wav',
+  'audio/wave': 'audio/wav',
+  'audio/vnd.wave': 'audio/wav',
+  'audio/x-flac': 'audio/flac',
+  'audio/x-aiff': 'audio/aiff',
+  'application/x-zip-compressed': 'application/zip',
+  'text/rtf': 'application/rtf',
+};
+
+export function cleanRoomMediaMimeType(value) {
+  const clean = String(value || '').split(';')[0].trim().toLowerCase();
+  return MIME_ALIASES[clean] || clean;
+}
+
+export function roomMediaExtensionFromName(name) {
+  const clean = String(name || '').split(/[?#]/)[0].split(/[\\/]/).pop() || '';
+  const dot = clean.lastIndexOf('.');
+  return dot > 0 ? clean.slice(dot + 1).trim().toLowerCase() : '';
+}
+
+export function roomMediaFormatForMime(mimeType) {
+  return BY_MIME.get(cleanRoomMediaMimeType(mimeType)) || null;
+}
+
+export function roomMediaFormatForName(name) {
+  return BY_EXTENSION.get(roomMediaExtensionFromName(name)) || null;
+}
+
+export function classifyRoomMediaFile(mimeType, name) {
+  const byName = roomMediaFormatForName(name);
+  const byMime = roomMediaFormatForMime(mimeType);
+  if (byName && byMime && byName.kind !== byMime.kind) return byName;
+  return byName || byMime;
+}
+
+export function roomMediaTypesForKind(kind) {
+  return Object.fromEntries(ROOM_MEDIA_FORMATS.filter(format => format.kind === kind).map(format => [format.mimeType, format.extension]));
+}
+
+export function roomMediaExtensionForMime(mimeType) {
+  return roomMediaFormatForMime(mimeType)?.extension || 'bin';
+}
+
+function ascii(buffer, start, length) {
+  return buffer.subarray(start, start + length).toString('latin1');
+}
+
+function startsWith(buffer, bytes, offset = 0) {
+  return buffer.length >= offset + bytes.length && bytes.every((byte, index) => buffer[offset + index] === byte);
+}
+
+export function isExecutableSignature(buffer) {
+  if (!buffer?.length) return false;
+  if (startsWith(buffer, [0x4d, 0x5a])) return true;
+  if (startsWith(buffer, [0x7f, 0x45, 0x4c, 0x46])) return true;
+  const magic = buffer.readUInt32BE?.(0);
+  return [0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe, 0xcafebabe].includes(magic);
+}
+
+function ftypBrands(buffer) {
+  if (buffer.length < 16 || ascii(buffer, 4, 4) !== 'ftyp') return [];
+  const size = Math.min(buffer.length, buffer.readUInt32BE(0) || 16);
+  const brands = [];
+  for (let offset = 8; offset + 4 <= size; offset += 4) brands.push(ascii(buffer, offset, 4));
+  return brands;
+}
+
+export function isSafeSvg(buffer) {
+  const text = buffer.subarray(0, Math.min(buffer.length, 1024 * 1024)).toString('utf8');
+  const clean = text.replace(/^\uFEFF/, '').trimStart();
+  if (!/^(?:<\?xml[\s\S]{0,500}?\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?:\s|>)/i.test(clean)) return false;
+  if (/<!ENTITY|<!DOCTYPE[^>]*(?:\[|SYSTEM|PUBLIC)/i.test(text)) return false;
+  if (/<\s*(?:script|foreignObject|iframe|object|embed|audio|video|link|meta|base)\b/i.test(text)) return false;
+  if (/\son[a-z]+\s*=/i.test(text)) return false;
+  if (/(?:href|src)\s*=\s*["']\s*(?:javascript:|data:text\/html|file:|https?:|\/\/)/i.test(text)) return false;
+  if (/url\(\s*["']?\s*(?:javascript:|file:|https?:|\/\/)/i.test(text)) return false;
+  if (/@import\b/i.test(text)) return false;
+  return true;
+}
+
+function isTextBuffer(buffer) {
+  if (!buffer.length || buffer.includes(0)) return false;
+  const sample = buffer.subarray(0, Math.min(buffer.length, 65536));
+  let controls = 0;
+  for (const byte of sample) {
+    if (byte < 9 || (byte > 13 && byte < 32)) controls += 1;
+  }
+  return controls / sample.length < 0.01;
+}
+
+function signatureKinds(buffer) {
+  const kinds = new Set();
+  if (!buffer?.length || isExecutableSignature(buffer)) return kinds;
+  if (startsWith(buffer, [0xff, 0xd8, 0xff])) kinds.add('image/jpeg');
+  if (startsWith(buffer, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) kinds.add('image/png');
+  if (ascii(buffer, 0, 4) === 'RIFF' && ascii(buffer, 8, 4) === 'WEBP') kinds.add('image/webp');
+  if (['GIF87a', 'GIF89a'].includes(ascii(buffer, 0, 6))) kinds.add('image/gif');
+  if (startsWith(buffer, [0x49, 0x49, 0x2a, 0x00]) || startsWith(buffer, [0x4d, 0x4d, 0x00, 0x2a])) kinds.add('image/tiff');
+  if (ascii(buffer, 0, 2) === 'BM' && buffer.length >= 26) kinds.add('image/bmp');
+  if (isSafeSvg(buffer)) kinds.add('image/svg+xml');
+
+  const brands = ftypBrands(buffer);
+  if (brands.length) {
+    if (brands.some(brand => ['avif', 'avis'].includes(brand))) kinds.add('image/avif');
+    if (brands.some(brand => ['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs'].includes(brand))) kinds.add('image/heic');
+    if (brands.some(brand => ['mif1', 'mif2', 'msf1', 'heif'].includes(brand))) kinds.add('image/heif');
+    if (brands.some(brand => brand.startsWith('3gp') || brand.startsWith('3g2'))) kinds.add('video/3gpp');
+    if (brands.includes('qt  ')) kinds.add('video/quicktime');
+    if (brands.some(brand => ['M4V ', 'M4VH', 'M4VP'].includes(brand))) kinds.add('video/x-m4v');
+    if (brands.some(brand => ['M4A ', 'M4B ', 'F4A ', 'F4B '].includes(brand))) kinds.add('audio/mp4');
+    if (brands.some(brand => ['isom', 'iso2', 'iso3', 'iso4', 'iso5', 'iso6', 'avc1', 'mp41', 'mp42', 'dash', 'mp4v'].includes(brand))) {
+      kinds.add('video/mp4');
+      kinds.add('audio/mp4');
+    }
+  }
+
+  if (startsWith(buffer, [0x1a, 0x45, 0xdf, 0xa3])) {
+    const head = buffer.subarray(0, Math.min(buffer.length, 8192)).toString('latin1').toLowerCase();
+    if (head.includes('matroska')) kinds.add('video/x-matroska');
+    else if (head.includes('webm')) {
+      kinds.add('video/webm');
+      kinds.add('audio/webm');
+    } else {
+      kinds.add('video/x-matroska');
+      kinds.add('video/webm');
+      kinds.add('audio/webm');
+    }
+  }
+  if (ascii(buffer, 0, 4) === 'RIFF' && ascii(buffer, 8, 4) === 'AVI ') kinds.add('video/x-msvideo');
+  if (startsWith(buffer, [0x00, 0x00, 0x01, 0xba]) || startsWith(buffer, [0x00, 0x00, 0x01, 0xb3])) kinds.add('video/mpeg');
+  if (buffer.length >= 377 && buffer[0] === 0x47 && buffer[188] === 0x47 && buffer[376] === 0x47) kinds.add('video/mp2t');
+  if (buffer.length >= 385 && buffer[4] === 0x47 && buffer[196] === 0x47 && buffer[388 - 4] === 0x47) kinds.add('video/mp2t');
+
+  if (ascii(buffer, 0, 3) === 'ID3' || (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0 && (buffer[1] & 0x06) !== 0)) kinds.add('audio/mpeg');
+  if (buffer[0] === 0xff && (buffer[1] & 0xf6) === 0xf0) kinds.add('audio/aac');
+  if (ascii(buffer, 0, 4) === 'RIFF' && ascii(buffer, 8, 4) === 'WAVE') kinds.add('audio/wav');
+  if (ascii(buffer, 0, 4) === 'OggS') {
+    const head = buffer.subarray(0, Math.min(buffer.length, 8192)).toString('latin1');
+    if (head.includes('OpusHead')) kinds.add('audio/opus');
+    else kinds.add('audio/ogg');
+  }
+  if (ascii(buffer, 0, 4) === 'fLaC') kinds.add('audio/flac');
+  if (ascii(buffer, 0, 6) === '#!AMR\n' || ascii(buffer, 0, 9) === '#!AMR-WB\n') kinds.add('audio/amr');
+  if (ascii(buffer, 0, 4) === 'FORM' && ['AIFF', 'AIFC'].includes(ascii(buffer, 8, 4))) kinds.add('audio/aiff');
+
+  if (ascii(buffer, 0, 5) === '%PDF-') kinds.add('application/pdf');
+  if (startsWith(buffer, [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])) {
+    kinds.add('application/msword');
+    kinds.add('application/vnd.ms-excel');
+    kinds.add('application/vnd.ms-powerpoint');
+  }
+  if (startsWith(buffer, [0x50, 0x4b, 0x03, 0x04]) || startsWith(buffer, [0x50, 0x4b, 0x05, 0x06]) || startsWith(buffer, [0x50, 0x4b, 0x07, 0x08])) {
+    for (const format of ROOM_MEDIA_FORMATS.filter(item => item.kind === 'document' && ['docx', 'xlsx', 'pptx', 'zip', 'odt', 'ods', 'odp', 'epub'].includes(item.extension))) {
+      kinds.add(format.mimeType);
+    }
+  }
+  const textHead = buffer.subarray(0, Math.min(buffer.length, 4096)).toString('utf8').trimStart();
+  if (textHead.startsWith('{\\rtf')) kinds.add('application/rtf');
+  else if (isTextBuffer(buffer)) {
+    kinds.add('text/plain');
+    kinds.add('text/csv');
+    kinds.add('text/markdown');
+    kinds.add('application/json');
+  }
+  return kinds;
+}
+
+export function detectRoomMediaFormat(buffer, declaredMimeType, fileName, expectedKind = null) {
+  if (!buffer?.length || isExecutableSignature(buffer)) return null;
+  const signatures = signatureKinds(buffer);
+  const declared = roomMediaFormatForMime(declaredMimeType);
+  const named = roomMediaFormatForName(fileName);
+  const candidates = [named, declared].filter(Boolean);
+  for (const candidate of candidates) {
+    if (expectedKind && candidate.kind !== expectedKind) continue;
+    if (signatures.has(candidate.mimeType)) return candidate;
+  }
+  if (named || declared) return null;
+  const detected = [...signatures].map(mimeType => BY_MIME.get(mimeType)).filter(Boolean)
+    .filter(format => !expectedKind || format.kind === expectedKind);
+  if (detected.length === 1) return detected[0];
+  if (detected.length > 1 && !named && !declared) {
+    const preferred = ['video/mp4', 'audio/mp4', 'video/webm', 'application/zip', 'text/plain'];
+    return detected.find(format => preferred.includes(format.mimeType)) || detected[0];
+  }
+  return null;
+}
+
+export function roomMediaSignatureOk(buffer, mimeType, fileName = '') {
+  const format = roomMediaFormatForMime(mimeType);
+  if (!format) return false;
+  return detectRoomMediaFormat(buffer, mimeType, fileName || `file.${format.extension}`, format.kind)?.mimeType === format.mimeType;
+}
+
+export function readRoomMediaHead(filePath, maxBytes = 262144) {
+  const handle = fs.openSync(filePath, 'r');
+  try {
+    const buffer = Buffer.alloc(maxBytes);
+    const bytes = fs.readSync(handle, buffer, 0, maxBytes, 0);
+    return buffer.subarray(0, bytes);
+  } finally {
+    fs.closeSync(handle);
+  }
+}
+
+function findEndOfCentralDirectory(buffer) {
+  const min = Math.max(0, buffer.length - 65557);
+  for (let offset = buffer.length - 22; offset >= min; offset -= 1) {
+    if (buffer.readUInt32LE(offset) === 0x06054b50) return offset;
+  }
+  return -1;
+}
+
+export function zipEntries(buffer, maxEntries = 500) {
+  const eocd = findEndOfCentralDirectory(buffer);
+  if (eocd < 0) return null;
+  const count = buffer.readUInt16LE(eocd + 10);
+  const centralSize = buffer.readUInt32LE(eocd + 12);
+  const centralOffset = buffer.readUInt32LE(eocd + 16);
+  if (count > maxEntries || centralOffset + centralSize > buffer.length) return null;
+  const entries = [];
+  let offset = centralOffset;
+  let totalUncompressed = 0;
+  for (let index = 0; index < count; index += 1) {
+    if (offset + 46 > buffer.length || buffer.readUInt32LE(offset) !== 0x02014b50) return null;
+    const flags = buffer.readUInt16LE(offset + 8);
+    const method = buffer.readUInt16LE(offset + 10);
+    const compressedSize = buffer.readUInt32LE(offset + 20);
+    const uncompressedSize = buffer.readUInt32LE(offset + 24);
+    const nameLength = buffer.readUInt16LE(offset + 28);
+    const extraLength = buffer.readUInt16LE(offset + 30);
+    const commentLength = buffer.readUInt16LE(offset + 32);
+    const localOffset = buffer.readUInt32LE(offset + 42);
+    const nameStart = offset + 46;
+    const nameEnd = nameStart + nameLength;
+    if (nameEnd + extraLength + commentLength > buffer.length) return null;
+    const name = buffer.subarray(nameStart, nameEnd).toString('utf8').replace(/\\/g, '/');
+    totalUncompressed += uncompressedSize;
+    entries.push({ name, flags, method, compressedSize, uncompressedSize, localOffset });
+    offset = nameEnd + extraLength + commentLength;
+  }
+  return { entries, totalUncompressed };
+}
+
+function zipEntryData(buffer, entry, maxBytes = 2 * 1024 * 1024) {
+  if (!entry || entry.uncompressedSize > maxBytes || entry.flags & 1) return null;
+  const offset = entry.localOffset;
+  if (offset + 30 > buffer.length || buffer.readUInt32LE(offset) !== 0x04034b50) return null;
+  const nameLength = buffer.readUInt16LE(offset + 26);
+  const extraLength = buffer.readUInt16LE(offset + 28);
+  const start = offset + 30 + nameLength + extraLength;
+  const end = start + entry.compressedSize;
+  if (end > buffer.length) return null;
+  const data = buffer.subarray(start, end);
+  try {
+    if (entry.method === 0) return Buffer.from(data);
+    if (entry.method === 8) return zlib.inflateRawSync(data, { maxOutputLength: maxBytes });
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function unsafeZipEntryName(name) {
+  return !name || name.startsWith('/') || name.split('/').includes('..') || /^[a-z]:/i.test(name);
+}
+
+export function validateRoomDocumentFile(filePath, format) {
+  const stat = fs.statSync(filePath);
+  if (!stat.size) return { ok: false, error: 'That document is empty.' };
+  const head = readRoomMediaHead(filePath, 262144);
+  if (isExecutableSignature(head)) return { ok: false, error: 'That file type is not allowed.' };
+  if (!roomMediaSignatureOk(head, format.mimeType, `file.${format.extension}`)) {
+    return { ok: false, error: 'That document does not match its file type. Please send the original file again.' };
+  }
+  if (['docx', 'xlsx', 'pptx', 'zip', 'odt', 'ods', 'odp', 'epub'].includes(format.extension)) {
+    const buffer = fs.readFileSync(filePath);
+    const zip = zipEntries(buffer);
+    if (!zip) return { ok: false, error: 'That document package could not be read safely.' };
+    if (zip.totalUncompressed > 250 * 1024 * 1024) return { ok: false, error: 'That document expands too much to open safely.' };
+    if (zip.entries.some(entry => unsafeZipEntryName(entry.name) || entry.flags & 1)) {
+      return { ok: false, error: 'That document package is not safe to open.' };
+    }
+    if (zip.entries.some(entry => /(?:^|\/)vbaProject\.bin$/i.test(entry.name))) {
+      return { ok: false, error: 'Documents with macros are not allowed.' };
+    }
+    const names = new Set(zip.entries.map(entry => entry.name));
+    const required = {
+      docx: ['[Content_Types].xml', 'word/document.xml'],
+      xlsx: ['[Content_Types].xml', 'xl/workbook.xml'],
+      pptx: ['[Content_Types].xml', 'ppt/presentation.xml'],
+      odt: ['mimetype', 'content.xml'],
+      ods: ['mimetype', 'content.xml'],
+      odp: ['mimetype', 'content.xml'],
+      epub: ['mimetype', 'META-INF/container.xml'],
+    }[format.extension] || [];
+    if (required.some(name => !names.has(name))) {
+      return { ok: false, error: 'That document does not match its file type. Please send the original file again.' };
+    }
+  }
+  if (format.extension === 'json') {
+    try { JSON.parse(fs.readFileSync(filePath, 'utf8')); }
+    catch { return { ok: false, error: 'That JSON file could not be read.' }; }
+  }
+  return { ok: true };
+}
+
+function decodeXmlEntities(text) {
+  return String(text || '')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'").replace(/&amp;/g, '&')
+    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Math.min(0x10ffff, Number(code) || 32)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(Math.min(0x10ffff, Number.parseInt(code, 16) || 32)));
+}
+
+function xmlToText(xml) {
+  return decodeXmlEntities(String(xml || '')
+    .replace(/<w:tab\b[^>]*\/>/gi, '\t')
+    .replace(/<\/(?:w:p|a:p|text:p|text:h|row|tr|li|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, ' '))
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n\s+/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function cleanPreviewText(text, maxChars = 16000) {
+  const clean = String(text || '').replace(/\u0000/g, '').replace(/\r\n?/g, '\n').trim();
+  return { text: clean.slice(0, maxChars), truncated: clean.length > maxChars };
+}
+
+function pdfPreview(buffer) {
+  const raw = buffer.toString('latin1');
+  const warnings = [];
+  if (/\/(?:JavaScript|JS|OpenAction|Launch|EmbeddedFile)\b/.test(raw)) warnings.push('This PDF contains active content. It is shown as text only.');
+  const pageCount = (raw.match(/\/Type\s*\/Page\b/g) || []).length;
+  const title = raw.match(/\/Title\s*\(([^)]{1,200})\)/)?.[1]?.replace(/\\([()\\])/g, '$1') || '';
+  const pieces = [];
+  const streamPattern = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+  let match;
+  let streams = 0;
+  while ((match = streamPattern.exec(raw)) && streams < 80 && pieces.join(' ').length < 24000) {
+    streams += 1;
+    let content = Buffer.from(match[1], 'latin1');
+    try { content = zlib.inflateSync(content, { maxOutputLength: 2 * 1024 * 1024 }); } catch { /* plain stream */ }
+    const text = content.toString('latin1');
+    for (const item of text.matchAll(/\((?:\\.|[^\\)]){1,500}\)\s*Tj/g)) {
+      pieces.push(item[0].slice(1, item[0].lastIndexOf(')')).replace(/\\([()\\])/g, '$1'));
+    }
+    for (const item of text.matchAll(/\[([\s\S]{0,2000}?)\]\s*TJ/g)) {
+      for (const part of item[1].matchAll(/\((?:\\.|[^\\)]){1,500}\)/g)) {
+        pieces.push(part[0].slice(1, -1).replace(/\\([()\\])/g, '$1'));
+      }
+    }
+  }
+  const cleaned = cleanPreviewText(pieces.join(' ').replace(/\s+/g, ' '));
+  return { title, pageCount: pageCount || undefined, warnings, ...cleaned };
+}
+
+function legacyOfficePreview(buffer) {
+  const pieces = [];
+  const asciiText = buffer.toString('latin1').match(/[\x20-\x7e]{5,}/g) || [];
+  const utf16 = buffer.toString('utf16le').match(/[\x20-\x7e\u00a0-\u024f\u0900-\u097f]{5,}/g) || [];
+  for (const item of [...utf16, ...asciiText]) {
+    const clean = item.replace(/\s+/g, ' ').trim();
+    if (clean.length >= 5 && !/^(?:Microsoft|Office|Word|Excel|PowerPoint|Root Entry|SummaryInformation|DocumentSummaryInformation)/i.test(clean)) pieces.push(clean);
+    if (pieces.join('\n').length > 24000) break;
+  }
+  return cleanPreviewText([...new Set(pieces)].slice(0, 240).join('\n'));
+}
+
+function zipDocumentPreview(buffer, format) {
+  const zip = zipEntries(buffer);
+  if (!zip) return { text: '', truncated: false, entries: [], warnings: ['This package could not be previewed safely.'] };
+  const entries = zip.entries.filter(entry => !entry.name.endsWith('/')).slice(0, 200)
+    .map(entry => ({ name: entry.name.slice(0, 180), bytes: entry.uncompressedSize }));
+  const wanted = {
+    docx: [/^word\/document\.xml$/],
+    xlsx: [/^xl\/sharedStrings\.xml$/, /^xl\/worksheets\/sheet\d+\.xml$/],
+    pptx: [/^ppt\/slides\/slide\d+\.xml$/],
+    odt: [/^content\.xml$/],
+    ods: [/^content\.xml$/],
+    odp: [/^content\.xml$/],
+    epub: [/\.(?:xhtml|html|htm)$/i],
+    zip: [],
+  }[format.extension] || [];
+  const pieces = [];
+  for (const entry of zip.entries) {
+    if (!wanted.some(pattern => pattern.test(entry.name))) continue;
+    const data = zipEntryData(buffer, entry);
+    if (!data) continue;
+    const text = xmlToText(data.toString('utf8'));
+    if (text) pieces.push(text);
+    if (pieces.join('\n\n').length > 24000) break;
+  }
+  return { ...cleanPreviewText(pieces.join('\n\n')), entries, warnings: [] };
+}
+
+export function roomDocumentPreview(filePath, format, fileName) {
+  const buffer = fs.readFileSync(filePath);
+  const base = {
+    kind: 'document',
+    format: format.label,
+    fileName,
+    bytes: buffer.length,
+    safePreview: true,
+    entries: [],
+    warnings: [],
+    title: '',
+    text: '',
+    truncated: false,
+  };
+  if (format.extension === 'pdf') return { ...base, ...pdfPreview(buffer) };
+  if (['doc', 'xls', 'ppt'].includes(format.extension)) return { ...base, ...legacyOfficePreview(buffer) };
+  if (['docx', 'xlsx', 'pptx', 'zip', 'odt', 'ods', 'odp', 'epub'].includes(format.extension)) {
+    return { ...base, ...zipDocumentPreview(buffer, format) };
+  }
+  let text = buffer.toString('utf8');
+  if (format.extension === 'rtf') {
+    text = text.replace(/\\par[d]?\b/g, '\n').replace(/\\'[0-9a-f]{2}/gi, ' ')
+      .replace(/\\[a-z]+-?\d* ?/gi, '').replace(/[{}]/g, '');
+  }
+  if (format.extension === 'json') {
+    try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* validation already ran */ }
+  }
+  return { ...base, ...cleanPreviewText(text) };
+}

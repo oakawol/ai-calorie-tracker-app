@@ -48,7 +48,9 @@ describe('private cloud video storage', () => {
     expect(roomChat).toContain("headers: {}");
     expect(modal).toContain('onRetrySource');
     expect(modal).toContain('primeCache: false');
-    expect(actions).toContain('primeCache: false');
+    expect(actions).toContain('roomOriginalSource(roomId, message.id)');
+    expect(actions).toContain('message.originalBytes || message.bytes');
+    expect(actions).not.toContain('fetchRoomVideoSource');
   });
 
   it('shows the storage gauge and truthful privacy copy in Settings', () => {
