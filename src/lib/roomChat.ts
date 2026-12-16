@@ -1,6 +1,6 @@
 import { CALORIE_API_URL, oracleSessionToken } from './oracleAuth';
 import type { FaceLensSpec, FaceLensTrack } from '../../shared/faceLenses';
-import { detectRoomImageMimeType, normalizeRoomImageMimeType, resolveRoomImageMimeType, roomImageExtension, roomImageNeedsSafePreview } from '../../shared/roomImage';
+import { detectRoomImageMimeType, normalizeRoomImageMimeType, resolveRoomImageMimeType, roomImageExtension, roomImageUsesOrientedPreview } from '../../shared/roomImage';
 import { classifyRoomMediaFile } from '../../shared/roomMediaFormats';
 import { chatMediaCacheKind, selectChatMediaCacheWindow } from '../../shared/chatMediaCacheLogic';
 import {
@@ -805,12 +805,15 @@ export function roomMediaThumbCachedUriSync(roomId: string, message: RoomMessage
   const kind = chatMediaCacheKind(message.kind);
   if (!kind || message.deleted || message.queued) return null;
   return cachedChatMediaThumbUriSync(roomId, message.id, kind)
-    ?? (kind === 'photo' ? cachedChatMediaUriSync(roomId, message.id, kind) : null);
+    ?? (kind === 'photo' ? cachedChatMediaUriSync(roomId, roomImageDisplayCacheId(message), kind) : null);
 }
 
 export function removeCachedRoomMedia(roomId: string, message: RoomMessage): void {
   const kind = chatMediaCacheKind(message.kind);
-  if (kind) removeCachedChatMedia(roomId, message.id, kind);
+  if (kind) {
+    removeCachedChatMedia(roomId, message.id, kind);
+    if (kind === 'photo') removeCachedChatMedia(roomId, `${message.id}-preview`, kind);
+  }
   for (const key of [...thumbCache.keys()]) {
     if (key.endsWith(`:${roomId}:${message.id}`)) thumbCache.delete(key);
   }
@@ -847,7 +850,7 @@ function cachedThumb(
     const kind = chatMediaCacheKind(message.kind);
     const saved = kind
       ? cachedChatMediaThumbUriSync(roomId, message.id, kind, accountId)
-        ?? (kind === 'photo' ? cachedChatMediaUriSync(roomId, message.id, kind, accountId) : null)
+        ?? (kind === 'photo' ? cachedChatMediaUriSync(roomId, roomImageDisplayCacheId(message), kind, accountId) : null)
       : null;
     if (saved) return Promise.resolve(saved);
   }
@@ -892,21 +895,26 @@ export async function roomImageThumbDataUri(roomId: string, messageId: string, m
   return cachedThumb(roomId, message, messageId);
 }
 
-// Full view and gallery save use the stored original file on the phone.
+// Full view uses the oriented server preview for camera formats.
+// Gallery save still uses the exact stored original file.
 // An older photo downloads once here and then stays in the phone cache.
 export function roomImageUsesSafePreview(message: RoomMessage): boolean {
-  return roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)
+  return roomImageUsesOrientedPreview(message.originalMimeType || message.mimeType)
     || Boolean(message.formatLabel?.toLowerCase().includes('filtered'));
 }
 
+export function roomImageDisplayCacheId(message: RoomMessage): string {
+  return roomImageUsesSafePreview(message) ? `${message.id}-preview` : message.id;
+}
+
 // The signature repairs a wrong extension from an older cache record.
-// TIFF, BMP, SVG, AVIF and filtered photos use the safe server preview.
-// JPEG and other direct formats use the exact original file.
+// JPEG, HEIC, HEIF, TIFF, BMP, SVG, AVIF and filtered photos use the
+// oriented server preview for display. Other direct formats use original.
 export async function roomImageFileUri(roomId: string, message: RoomMessage, refresh = false): Promise<string> {
   const safePreview = roomImageUsesSafePreview(message);
   return loadCachedChatMedia({
     roomId,
-    messageId: message.id,
+    messageId: roomImageDisplayCacheId(message),
     kind: 'photo',
     createdAt: message.createdAt,
     extension: roomImageExtension(
@@ -1064,10 +1072,11 @@ async function runRoomMediaPrimeQueue(): Promise<void> {
           }
           continue;
         }
-        if (!cachedChatMediaUriSync(next.roomId, next.message.id, kind, next.accountId)) {
+        const displayCacheId = kind === 'photo' ? roomImageDisplayCacheId(next.message) : next.message.id;
+        if (!cachedChatMediaUriSync(next.roomId, displayCacheId, kind, next.accountId)) {
           await loadCachedChatMedia({
             roomId: next.roomId,
-            messageId: next.message.id,
+            messageId: displayCacheId,
             kind,
             createdAt: next.message.createdAt,
             extension: kind === 'photo'

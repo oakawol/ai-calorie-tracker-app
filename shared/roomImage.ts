@@ -146,6 +146,17 @@ export function roomImageNeedsSafePreview(mimeType: string | null | undefined): 
   return normalized !== null && ['image/tiff', 'image/bmp', 'image/svg+xml', 'image/avif'].includes(normalized);
 }
 
+// Camera formats can carry EXIF or container rotation that phone image
+// views do not apply consistently. Fullscreen display uses the server
+// preview with rotation baked into pixels. Download still uses original.
+export function roomImageUsesOrientedPreview(mimeType: string | null | undefined): boolean {
+  const normalized = normalizeRoomImageMimeType(mimeType);
+  return normalized !== null && [
+    'image/jpeg', 'image/heic', 'image/heif',
+    'image/tiff', 'image/bmp', 'image/svg+xml', 'image/avif',
+  ].includes(normalized);
+}
+
 export function roomImageSizeLabel(bytes: number): string {
   if (!bytes || bytes < 1024) return 'HD';
   if (bytes < 1024 * 1024) return `HD · ${Math.max(1, Math.round(bytes / 1024))} KB`;

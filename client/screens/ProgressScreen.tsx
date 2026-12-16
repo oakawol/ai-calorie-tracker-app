@@ -103,9 +103,9 @@ export default function ProgressScreen() {
     setPhotoBusy(true);
     setError('');
     try {
-      const photo = await camera.current?.takePictureAsync({ quality: 0.85 });
+      const photo = await camera.current?.takePictureAsync({ quality: 0.85, exif: true });
       if (!photo?.uri) throw new Error('Unable to capture photo. Try again.');
-      const base64 = await preparePhotoBase64(photo.uri, photo.width, photo.height, 800);
+      const base64 = await preparePhotoBase64(photo.uri, photo.width, photo.height, 800, photo.exif);
       const photoId = await n.uploadMealPhoto(base64);
       await n.addProgressPhoto(photoId ? { date: today, photoId } : { date: today, image: `data:image/jpeg;base64,${base64}` });
       void hapticGoalCelebration();

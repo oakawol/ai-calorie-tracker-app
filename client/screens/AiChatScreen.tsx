@@ -27,6 +27,7 @@ import { pasteClipboardText } from '../../src/lib/roomChat';
 import { getHealthStatus, readHealthSummary } from '../../src/services/healthKit';
 import { getBundledIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
 import { audioUriToPayload } from '../../src/services/voiceMealLogger';
+import { preparePhotoBase64 } from '../../src/services/preparePhoto';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNutrition } from '../../src/store';
 import { hapticButtonPress, hapticDelete, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
@@ -736,13 +737,13 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         : await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!permission.granted) { setError('Photo permission was not granted.'); return; }
       const picked = fromCamera
-        ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.7, base64: true })
-        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.7, base64: true });
+        ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.7, exif: true })
+        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.7, exif: true });
       const asset = picked.canceled ? null : picked.assets[0];
-      if (!asset?.base64 || !asset.uri) return;
+      if (!asset?.uri) return;
       if ((asset.fileSize ?? 0) > 4 * 1024 * 1024) { setError('Please keep the photo under 4 MB.'); return; }
-      const mimeType = asset.mimeType && ['image/jpeg', 'image/png', 'image/webp'].includes(asset.mimeType) ? asset.mimeType : 'image/jpeg';
-      setPhoto({ uri: asset.uri, base64: asset.base64, mimeType });
+      const base64 = await preparePhotoBase64(asset.uri, asset.width, asset.height, 1024, asset.exif);
+      setPhoto({ uri: `data:image/jpeg;base64,${base64}`, base64, mimeType: 'image/jpeg' });
     } catch {
       setError('That photo could not be attached 🐣 Please try again.');
     }
