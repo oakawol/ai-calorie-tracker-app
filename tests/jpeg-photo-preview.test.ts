@@ -8,13 +8,13 @@ const roomChat = read('src/lib/roomChat.ts');
 const server = read('server/calorie-api/server.mjs');
 
 describe('JPEG photo preview fix', () => {
-  it('shows the quality preview while the original loads', () => {
-    expect(screen).toContain('Preview · loading original');
+  it('shows the quality preview silently while the original loads', () => {
+    expect(screen).not.toContain('Preview · loading original');
     expect(screen).toContain('roomMediaThumbCachedUriSync(roomId, message)');
     expect(screen).toContain('roomImageThumbDataUri(roomId, message.id, message)');
     expect(screen).toContain('roomImageFileInfo(roomId, message, refresh)');
-    expect(screen).toContain('detected</Text>');
-    expect(screen).toContain('roomImageFormatLabel(fullImage.detectedMimeType)');
+    expect(screen).not.toContain('detected</Text>');
+    expect(screen).toContain('detectedMimeType: info.mimeType');
   });
 
   it('retries a supported original before showing a load error', () => {
@@ -23,15 +23,15 @@ describe('JPEG photo preview fix', () => {
     expect(screen).toContain("isSupportedRoomImageMimeType(current.detectedMimeType) ? 'failed' : 'unsupported'");
     expect(screen).toContain('Photo preview could not load.');
     expect(screen).toContain('roomImagePreviewFileUri(roomId, message)');
-    expect(screen).toContain('Retry original photo');
-    expect(screen).toContain('This photo preview could not load. Use Save original to Gallery below to get the original file.');
+    expect(screen).toContain('Retry photo');
+    expect(screen).toContain('This photo preview could not load. Use the download button to get the original file.');
   });
 
   it('keeps album swipe pinch save and automatic theme', () => {
-    expect(screen).toContain('Photo ${(fullImage.album.findIndex');
+    expect(screen).toContain('of ${fullImage.album.length}');
     expect(screen).toContain('fullImagePinchDistanceRef');
     expect(screen).toContain('navigateFullImageRef.current(1)');
-    expect(screen).toContain('Save original to Gallery');
+    expect(screen).toContain('Save photo to Gallery');
     expect(screen).toContain("showToast(result === 'saved'");
     expect(screen).toContain("'Saved original'");
     expect(screen).toContain('backgroundColor: colors.bg');

@@ -39,8 +39,8 @@ describe('multi photo album', () => {
   it('groups album photos into one grid with one HD badge', () => {
     expect(roomChat).toContain('function AlbumBubble');
     expect(roomChat).toContain("kind: 'album'");
-    expect(roomChat).toContain('Photo ${(fullImage.album.findIndex');
-    expect(roomChat).toContain('Save original to Gallery');
+    expect(roomChat).toContain('of ${fullImage.album.length}');
+    expect(roomChat).toContain('Save photo to Gallery');
   });
 
   it('stores album fields on the server and pushes once', () => {
