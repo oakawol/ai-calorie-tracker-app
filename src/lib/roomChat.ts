@@ -98,6 +98,9 @@ export interface ChatRoom {
   members: RoomMember[];
   unread: number;
   mentionUnread?: number;
+  firstUnreadId?: string | null;
+  firstUnreadAt?: number | null;
+  lastReadAt?: number;
   lastMessage: RoomMessage | null;
   wallpaper: RoomWallpaper | null;
   icon: RoomIcon | null;
@@ -240,7 +243,14 @@ export async function updateRoomProfile(displayName: string, avatarId?: string):
 
 // First page stays small so a DM opens fast.
 // Older pages can be bigger because the chat is already on screen.
-export async function roomMessages(roomId: string, before?: number, search?: string, limit = 30): Promise<{ messages: RoomMessage[]; hasMore: boolean; pinnedMessageIds: string[] }> {
+export interface RoomUnreadInfo {
+  unread?: number;
+  firstUnreadId?: string | null;
+  firstUnreadAt?: number | null;
+  lastReadAt?: number;
+}
+
+export async function roomMessages(roomId: string, before?: number, search?: string, limit = 30): Promise<{ messages: RoomMessage[]; hasMore: boolean; pinnedMessageIds: string[] } & RoomUnreadInfo> {
   const pageSize = search?.trim() ? 50 : before ? Math.max(limit, 50) : limit;
   const query = search?.trim()
     ? `?q=${encodeURIComponent(search.trim())}&limit=${pageSize}`
@@ -250,6 +260,10 @@ export async function roomMessages(roomId: string, before?: number, search?: str
     messages: (body.messages as RoomMessage[]) ?? [],
     hasMore: body.hasMore === true,
     pinnedMessageIds: (body.pinnedMessageIds as string[]) ?? [],
+    unread: typeof body.unread === 'number' ? body.unread : undefined,
+    firstUnreadId: (body.firstUnreadId as string | null) ?? null,
+    firstUnreadAt: (body.firstUnreadAt as number | null) ?? null,
+    lastReadAt: typeof body.lastReadAt === 'number' ? body.lastReadAt : undefined,
   };
 }
 
@@ -323,8 +337,9 @@ export async function downloadRoomDocument(roomId: string, message: RoomMessage)
   return file.uri;
 }
 
-export async function markRoomRead(roomId: string): Promise<void> {
-  await post(`/rooms/${roomId}/read`, {});
+// With at, only messages up to the newest viewed one count as read.
+export async function markRoomRead(roomId: string, at?: number): Promise<void> {
+  await post(`/rooms/${roomId}/read`, at && at > 0 ? { at: Math.floor(at) } : {});
 }
 
 export async function markRoomDelivered(roomId: string, at: number): Promise<void> {

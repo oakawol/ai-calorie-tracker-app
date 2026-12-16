@@ -1684,6 +1684,17 @@ function insertSystemMessage(roomId, member, text) {
     .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status);
   return serializeRoomMessage(row, roomMembers(roomId));
 }
+// First unread message for the Instagram style New messages divider.
+// The room opens there and only viewed messages move last_read_at.
+function unreadInfo(roomId, userId) {
+  const me = roomMember(roomId, userId);
+  const lastReadAt = me?.last_read_at ?? 0;
+  const first = db.prepare('SELECT id, created_at FROM room_messages WHERE room_id = ? AND user_id != ? AND created_at > ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) ORDER BY created_at ASC, rowid ASC LIMIT 1')
+    .get(roomId, userId, lastReadAt, userId);
+  const count = db.prepare('SELECT COUNT(*) AS count FROM room_messages WHERE room_id = ? AND user_id != ? AND created_at > ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)')
+    .get(roomId, userId, lastReadAt, userId).count;
+  return { unread: count, firstUnreadId: first?.id ?? null, firstUnreadAt: first?.created_at ?? null, lastReadAt };
+}
 function roomSummary(room, userId, onlineIds) {
   const members = roomMembers(room.id);
   const me = members.find(member => member.user_id === userId);
@@ -1697,6 +1708,9 @@ function roomSummary(room, userId, onlineIds) {
     createdAt: room.created_at, memberCount: members.length,
     members: members.map(member => serializeMember(member, onlineIds)),
     unread, mentionUnread, lastMessage: last ? serializeRoomMessage(last, members) : null,
+    firstUnreadId: unread > 0 ? unreadInfo(room.id, userId).firstUnreadId : null,
+    firstUnreadAt: unread > 0 ? unreadInfo(room.id, userId).firstUnreadAt : null,
+    lastReadAt: me?.last_read_at ?? 0,
     wallpaper: serializeWallpaper(room),
     icon: serializeRoomIcon(room),
     pinned: me?.pinned === 1,
@@ -3276,10 +3290,19 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: true, at, receipts: roomReceipts(roomId) });
       }
       if (req.method === 'POST' && section === 'read' && !messageId) {
-        const at = now();
-        db.prepare('UPDATE room_members SET last_read_at = ?, last_delivered_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(at, at, at, roomId, user.id);
+        // Optional body.at is the newest message actually viewed. Without
+        // it the whole room counts as read. It never moves backwards and
+        // never passes the newest message in the room.
+        const body = await readBody(req).catch(() => ({}));
+        const member = roomMember(roomId, user.id);
+        const latest = db.prepare('SELECT MAX(created_at) AS at FROM room_messages WHERE room_id = ?').get(roomId)?.at || 0;
+        const wanted = Number(body.at);
+        const at = Number.isFinite(wanted) && wanted > 0
+          ? Math.max(member?.last_read_at || 0, Math.min(Math.floor(wanted), latest || Math.floor(wanted)))
+          : now();
+        db.prepare('UPDATE room_members SET last_read_at = ?, last_delivered_at = MAX(last_delivered_at, ?), last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(at, at, now(), roomId, user.id);
         broadcastToRoom(roomId, { type: 'read', roomId, userId: user.id, at, receipts: roomReceipts(roomId) }, user.id);
-        return json(res, 200, { ok: true, at, receipts: roomReceipts(roomId) });
+        return json(res, 200, { ok: true, at, receipts: roomReceipts(roomId), ...unreadInfo(roomId, user.id) });
       }
       if (section === 'messages' && !messageId && req.method === 'GET') {
         const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 50)));
@@ -3305,7 +3328,7 @@ const server = http.createServer(async (req, res) => {
             ? db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?').all(roomId, user.id, before, limit)
             : db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) ORDER BY created_at DESC, rowid DESC LIMIT ?').all(roomId, user.id, limit);
         const members = roomMembers(roomId);
-        return json(res, 200, { messages: rows.reverse().map(row => serializeRoomMessage(row, members)), hasMore: rows.length === limit, pinnedMessageIds: pinnedMessageIds(roomId, user.id) });
+        return json(res, 200, { messages: rows.reverse().map(row => serializeRoomMessage(row, members)), hasMore: rows.length === limit, pinnedMessageIds: pinnedMessageIds(roomId, user.id), ...unreadInfo(roomId, user.id) });
       }
       if (section === 'messages' && !messageId && req.method === 'POST') {
         if (!rateLimit(`room-message:${user.id}`, 120, 60000)) return json(res, 429, { error: 'Too many messages too quickly. Please wait a minute.' });

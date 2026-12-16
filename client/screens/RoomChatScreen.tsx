@@ -57,6 +57,7 @@ import { REPLY_CARD_HEIGHT, WALLPAPER_CONTRAST, replyCardSummary } from '../../s
 import { loadRoomQueue, newClientMessageId, persistQueuedBase64, persistQueuedFile, queuedFileBase64, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
 import { clearRoomCache, loadCachedRoomMessages, loadCachedRooms, removeCachedRoom, saveCachedRoomMessages, saveCachedRooms } from '../../src/lib/roomCache';
 import { applyHiddenToRooms, applyMessageToRooms, applyRoomFieldToRooms, clearUnreadInRooms, mergeCachedWithFresh, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
+import { countNotViewed, deriveUnreadAnchor, UNREAD_ACCENT, unreadMessageIds, viewedReadAt, type UnreadAnchor } from '../../shared/unreadChat';
 
 function isEmojiOnly(text: string): boolean {
   const trimmed = text.trim();
@@ -64,7 +65,7 @@ function isEmojiOnly(text: string): boolean {
   return /^[\p{Extended_Pictographic}\p{Emoji_Presentation}\uFE0F\u200D\s]+$/u.test(trimmed);
 }
 const EMOJIS = ['😀', '😂', '❤️', '👍', '🙏', '😮', '😢', '🔥', '💪', '🥗', '🍎', '☕', '🎉', '👏', '😴', '🤔'];
-type ChatDisplayItem = { kind: 'message'; message: RoomMessage } | { kind: 'stack'; key: string; messages: RoomMessage[] } | { kind: 'album'; key: string; message: RoomMessage; messages: RoomMessage[] };
+type ChatDisplayItem = { kind: 'message'; message: RoomMessage } | { kind: 'stack'; key: string; messages: RoomMessage[] } | { kind: 'album'; key: string; message: RoomMessage; messages: RoomMessage[] } | { kind: 'unread'; key: string; count: number };
 interface PickedAlbumPhoto { uri: string; mimeType: string; fileName: string; size?: number; width: number; height: number }
 const WALLPAPERS = [
   { id: 'farm-night', label: 'Farm Night', bg: '#241631', dot: '#3A2450' },
@@ -1205,6 +1206,9 @@ export default function RoomChatScreen() {
   const [updating, setUpdating] = useState(false);
   const [updatingRooms, setUpdatingRooms] = useState(false);
   const [freshIds, setFreshIds] = useState<Set<string>>(new Set());
+  const [unreadAnchor, setUnreadAnchor] = useState<(UnreadAnchor & { roomId: string }) | null>(null);
+  const [unreadHighlight, setUnreadHighlight] = useState<Set<string>>(new Set());
+  const [newBelowCount, setNewBelowCount] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [live, setLive] = useState(false);
@@ -1270,6 +1274,16 @@ export default function RoomChatScreen() {
     setMusic(next);
   }, []);
   const listRef = useRef<FlatList<ChatDisplayItem>>(null);
+  const atBottomRef = useRef(true);
+  const viewedIdsRef = useRef<Set<string>>(new Set());
+  const lastMarkedReadRef = useRef(0);
+  const readMarkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const positionedKeyRef = useRef('');
+  const anchorRef = useRef<(UnreadAnchor & { roomId: string }) | null>(null);
+  const messagesRef = useRef<RoomMessage[]>([]);
+  const prevMessageCountRef = useRef(0);
+  const displayItemsRef = useRef<ChatDisplayItem[]>([]);
+  const applyRoomsRef = useRef<(next: ChatRoom[], nextMe?: string) => void>(() => undefined);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true });
   const recorderState = useAudioRecorderState(recorder, 80);
@@ -1413,6 +1427,7 @@ export default function RoomChatScreen() {
     if (nextMe !== undefined) { meRef.current = nextMe; setMe(nextMe); }
     if (accountRef.current) void saveCachedRooms(accountRef.current, next, nextMe ?? meRef.current);
   }, []);
+  applyRoomsRef.current = applyRooms;
 
   const refreshRooms = useCallback(async () => {
     if (!signedIn) return;
@@ -1446,6 +1461,18 @@ export default function RoomChatScreen() {
     setRoomSearch('');
     setError('');
     setFreshIds(new Set());
+    // Unread chats open at the first unread message, not the bottom.
+    viewedIdsRef.current = new Set();
+    lastMarkedReadRef.current = room.lastReadAt ?? 0;
+    positionedKeyRef.current = '';
+    atBottomRef.current = !(room.unread > 0);
+    setNewBelowCount(room.unread > 0 ? room.unread : 0);
+    const openingAnchor = room.unread > 0
+      ? deriveUnreadAnchor([], meRef.current, room.lastReadAt ?? 0, { firstUnreadId: room.firstUnreadId, firstUnreadAt: room.firstUnreadAt, count: room.unread })
+      : null;
+    anchorRef.current = openingAnchor ? { ...openingAnchor, roomId: room.id } : null;
+    setUnreadAnchor(anchorRef.current);
+    setUnreadHighlight(new Set());
     setMusic(null);
     setMusicExpanded(false);
     musicRef.current = null;
@@ -1485,8 +1512,20 @@ export default function RoomChatScreen() {
       setHasMore(result.hasMore);
       setPinnedIds(result.pinnedMessageIds ?? room.pinnedMessageIds ?? []);
       if (accountRef.current) void saveCachedRoomMessages(accountRef.current, room.id, merged.messages, result.hasMore, result.pinnedMessageIds ?? []);
-      await markRoomRead(room.id).catch(() => undefined);
-      applyRooms(clearUnreadInRooms(roomsRef.current, room.id));
+      // Fresh unread info wins. Nothing is marked read on open. Only
+      // messages the user actually views clear the badge.
+      const freshAnchor = deriveUnreadAnchor(merged.messages, meRef.current, result.lastReadAt ?? room.lastReadAt ?? 0, {
+        firstUnreadId: result.firstUnreadId, firstUnreadAt: result.firstUnreadAt, count: result.unread ?? room.unread,
+      });
+      anchorRef.current = freshAnchor ? { ...freshAnchor, roomId: room.id } : null;
+      setUnreadAnchor(anchorRef.current);
+      if (freshAnchor) {
+        setNewBelowCount(countNotViewed(unreadMessageIds(merged.messages, meRef.current, freshAnchor), viewedIdsRef.current) || freshAnchor.count);
+        setUnreadHighlight(new Set(unreadMessageIds(merged.messages, meRef.current, freshAnchor)));
+        setTimeout(() => { if (openRoomTokenRef.current === token) setUnreadHighlight(new Set()); }, 3200);
+      } else {
+        setNewBelowCount(0);
+      }
     } catch (e) {
       // Offline with cache keeps the chat readable. No error wall.
       if (openRoomTokenRef.current === token && !cachedMessages.length) setError(e instanceof Error ? e.message : 'Could not open the room.');
@@ -1556,9 +1595,16 @@ export default function RoomChatScreen() {
             if (event.message.kind === 'system' && current.some(item => item.kind === 'system' && item.text === event.message.text && Math.abs(item.createdAt - event.message.createdAt) < 15000)) return current;
             return [...current, event.message];
           });
-          void markRoomRead(event.roomId).catch(() => undefined);
+          // At the bottom the new message is seen at once. Scrolled up
+          // it stays unread and joins the new messages badge instead.
+          if (atBottomRef.current) {
+            lastMarkedReadRef.current = Math.max(lastMarkedReadRef.current, event.message.createdAt);
+            void markRoomRead(event.roomId, event.message.createdAt).catch(() => undefined);
+          } else if (event.message.userId !== meRef.current && !event.message.deleted) {
+            setNewBelowCount(count => count + 1);
+          }
         }
-        applyRooms(applyMessageToRooms(roomsRef.current, event.message, meRef.current, activeRoomRef.current));
+        applyRooms(applyMessageToRooms(roomsRef.current, event.message, meRef.current, atBottomRef.current ? activeRoomRef.current : null));
       }
       if (event.type === 'message_update' && activeRoomRef.current === event.roomId) {
         setMessages(current => current.map(item => item.id === event.message.id ? mergeRoomMessageReceiptState(item, event.message) : item));
@@ -1608,7 +1654,7 @@ export default function RoomChatScreen() {
           })));
         }
       }
-      if (event.type === 'read' && event.userId === meRef.current) {
+      if (event.type === 'read' && event.userId === meRef.current && activeRoomRef.current !== event.roomId) {
         applyRooms(clearUnreadInRooms(roomsRef.current, event.roomId));
       }
       if (event.type === 'wallpaper') applyRooms(applyRoomFieldToRooms(roomsRef.current, event.roomId, 'wallpaper', event.wallpaper));
@@ -1652,12 +1698,76 @@ export default function RoomChatScreen() {
     return () => { if (cacheSaveTimerRef.current) clearTimeout(cacheSaveTimerRef.current); };
   }, [messages, activeRoomId, hasMore, pinnedIds]);
 
+  useEffect(() => { messagesRef.current = messages; }, [messages]);
+
+  // Opening position. Unread chats land on the New messages divider.
+  // Read chats land at the bottom. Runs once per room open.
   useEffect(() => {
-    if (messages.length) {
+    if (!activeRoomId || !messages.length) return;
+    const key = `${activeRoomId}:${unreadAnchor?.firstUnreadId ?? 'bottom'}`;
+    if (positionedKeyRef.current === key) return;
+    const timer = setTimeout(() => {
+      if (unreadAnchor && unreadAnchor.roomId === activeRoomId) {
+        const dividerIndex = displayItemsRef.current.findIndex(item => item.kind === 'unread');
+        if (dividerIndex >= 0) {
+          positionedKeyRef.current = key;
+          try { listRef.current?.scrollToIndex({ index: dividerIndex, animated: false, viewPosition: 0.04 }); } catch { /* list not ready */ }
+          return;
+        }
+        // First unread is older than the loaded page. Stay put until
+        // the fresh page lands, then this effect runs again.
+        if (loading || updating) return;
+      }
+      positionedKeyRef.current = key;
+      listRef.current?.scrollToEnd({ animated: false });
+    }, 90);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeRoomId, messages.length, unreadAnchor?.firstUnreadId, loading, updating]);
+
+  // New messages follow only when already at the bottom or sent by me.
+  useEffect(() => {
+    const grew = messages.length > prevMessageCountRef.current;
+    prevMessageCountRef.current = messages.length;
+    if (!grew || !activeRoomId) return;
+    const last = messages[messages.length - 1];
+    if (atBottomRef.current || last?.userId === meRef.current) {
       const timer = setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 80);
       return () => clearTimeout(timer);
     }
-  }, [messages.length, activeRoomId]);
+  }, [messages, activeRoomId]);
+
+  const handleViewableItems = useRef((info: { viewableItems: { item: ChatDisplayItem }[] }) => {
+    const roomId = activeRoomRef.current;
+    if (!roomId) return;
+    let changed = false;
+    for (const entry of info.viewableItems) {
+      const item = entry.item;
+      const ids = item.kind === 'message' ? [item.message.id]
+        : item.kind === 'album' || item.kind === 'stack' ? item.messages.map(message => message.id)
+        : [];
+      for (const id of ids) {
+        if (!viewedIdsRef.current.has(id)) { viewedIdsRef.current.add(id); changed = true; }
+      }
+    }
+    if (!changed) return;
+    const anchor = anchorRef.current;
+    if (anchor && anchor.roomId === roomId) {
+      const ids = unreadMessageIds(messagesRef.current, meRef.current, anchor);
+      const remaining = Math.min(anchor.count, countNotViewed(ids, viewedIdsRef.current) + Math.max(0, anchor.count - ids.length));
+      setNewBelowCount(remaining);
+      applyRoomsRef.current(roomsRef.current.map(room => (room.id === roomId ? { ...room, unread: remaining, mentionUnread: remaining ? room.mentionUnread : 0 } : room)));
+    }
+    const at = viewedReadAt(messagesRef.current, viewedIdsRef.current, lastMarkedReadRef.current);
+    if (at > lastMarkedReadRef.current) {
+      lastMarkedReadRef.current = at;
+      if (readMarkTimerRef.current) clearTimeout(readMarkTimerRef.current);
+      readMarkTimerRef.current = setTimeout(() => {
+        void markRoomRead(roomId, at).catch(() => undefined);
+      }, 450);
+    }
+  }).current;
+  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 35 }).current;
   const activeTyperCount = activeRoomId ? Object.keys(typersByRoom[activeRoomId] ?? {}).length : 0;
   const activeRecorderCount = activeRoomId ? Object.keys(voiceRecorders[activeRoomId] ?? {}).length : 0;
   const hideHeaderPresenceActions = shouldHideHeaderPresenceActions(activeRecorderCount, activeTyperCount);
@@ -1674,6 +1784,7 @@ export default function RoomChatScreen() {
   }, [headerPresenceActionProgress, hideHeaderPresenceActions]);
   useEffect(() => {
     if (!activeTyperCount && !activeRecorderCount) return;
+    if (!atBottomRef.current) return;
     const timer = setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 60);
     return () => clearTimeout(timer);
   }, [activeRecorderCount, activeTyperCount]);
@@ -2419,7 +2530,13 @@ export default function RoomChatScreen() {
       .slice(0, 5);
   const displayItems = useMemo(() => {
     const items: ChatDisplayItem[] = [];
+    let dividerPlaced = false;
     for (const message of visibleMessages) {
+      if (!dividerPlaced && unreadAnchor && unreadAnchor.roomId === activeRoomId && !roomSearch.trim()
+        && message.userId !== me && !message.deleted && message.createdAt >= unreadAnchor.firstUnreadAt) {
+        items.push({ kind: 'unread', key: `unread-${unreadAnchor.firstUnreadId}`, count: unreadAnchor.count });
+        dividerPlaced = true;
+      }
       if (message.kind === 'image' && message.albumId && (message.albumCount ?? 0) > 1 && !message.deleted) {
         const last = items[items.length - 1];
         if (last?.kind === 'album' && last.messages[0]?.albumId === message.albumId) {
@@ -2435,7 +2552,8 @@ export default function RoomChatScreen() {
       } else items.push({ kind: 'message', message });
     }
     return items;
-  }, [visibleMessages]);
+  }, [visibleMessages, unreadAnchor, activeRoomId, roomSearch, me]);
+  displayItemsRef.current = displayItems;
   const sharedWallpaper = activeRoom?.wallpaper ?? null;
   const showWallpaperPhoto = sharedWallpaper?.kind === 'photo' && !!wallpaperPhotoUri;
 
@@ -2623,14 +2741,14 @@ export default function RoomChatScreen() {
                   { text: 'Leave room', style: 'destructive', onPress: () => void act(async () => { await leaveRoom(room.id); if (accountRef.current) await removeCachedRoom(accountRef.current, room.id); await refreshRooms(); }) },
                   { text: 'Cancel', style: 'cancel' },
                 ])}
-                style={[styles.roomRow, { backgroundColor: colors.card, borderColor: 'transparent' }]}>
+                style={[styles.roomRow, { backgroundColor: colors.card, borderColor: room.unread > 0 ? dm.accent : 'transparent', borderWidth: room.unread > 0 ? 1.5 : 0 }]}>
                 <View style={[styles.roomAvatar, { backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
                   <RoomIconView room={room} fallbackName={other ? memberDisplayName(other) : room.name} fallbackUserId={other?.userId} fallbackAvatarRef={other?.avatarId} size={44} />
                   {room.members.some(member => member.online && member.userId !== me) && <View accessibilityLabel="Active now" style={[styles.onlineDot, { backgroundColor: dm.online, borderColor: colors.bg }]} />}
                 </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <Text numberOfLines={1} style={{ flex: 1, color: colors.text, fontSize: 16, fontWeight: '700' }}>{roomDisplayTitle(room, me)}</Text>
+                    <Text numberOfLines={1} style={{ flex: 1, color: colors.text, fontSize: 16, fontWeight: room.unread > 0 ? '900' : '700' }}>{roomDisplayTitle(room, me)}</Text>
                     <Text style={{ color: room.unread ? colors.green : colors.muted, fontSize: 12, fontWeight: room.unread ? '800' : '400' }}>
                       {room.lastMessage ? timeLabel(room.lastMessage.createdAt) : ''}
                     </Text>
@@ -2648,7 +2766,7 @@ export default function RoomChatScreen() {
                         return roomTypers.length ? (
                           <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: dm.accent, fontSize: 13, fontWeight: '800' }}>{typingLabel(roomTypers)}</Text>
                         ) : (
-                          <Text numberOfLines={1} style={{ flex: 1, color: colors.muted, fontSize: 13 }}>{previewText(room.lastMessage, me, room.memberCount)}</Text>
+                          <Text numberOfLines={1} style={{ flex: 1, color: room.unread > 0 ? colors.text : colors.muted, fontSize: 13, fontWeight: room.unread > 0 ? '800' : '400' }}>{previewText(room.lastMessage, me, room.memberCount)}</Text>
                         );
                       })();
                     })()}
@@ -2658,8 +2776,8 @@ export default function RoomChatScreen() {
                       </View>
                     )}
                     {room.unread > 0 && (
-                      <View style={[styles.unreadBadge, { backgroundColor: dm.accent }]}>
-                        <Text style={{ color: '#10231A', fontSize: 11, fontWeight: '800' }}>{room.unread > 99 ? '99+' : room.unread}</Text>
+                      <View accessibilityLabel={`${room.unread} unread messages`} style={[styles.unreadBadge, { backgroundColor: UNREAD_ACCENT }]}>
+                        <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>{room.unread > 99 ? '99+' : room.unread}</Text>
                       </View>
                     )}
                   </View>
@@ -2750,7 +2868,7 @@ export default function RoomChatScreen() {
   const activeRecorders = Object.values(voiceRecorders[activeRoom.id] ?? {});
   let lastDay = '';
   return (
-    <ChatTransition leaving={leavingChat} onExited={() => { setActiveRoomId(null); setLeavingChat(false); void refreshRooms().catch(() => undefined); }}>
+    <ChatTransition leaving={leavingChat} onExited={() => { setActiveRoomId(null); setLeavingChat(false); setNewBelowCount(0); setUnreadAnchor(null); anchorRef.current = null; void refreshRooms().catch(() => undefined); }}>
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: dm.bg }} behavior={undefined}>
       {showWallpaperPhoto && <Image source={{ uri: wallpaperPhotoUri ?? '' }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
       {showWallpaperPhoto && (
@@ -2881,7 +2999,14 @@ export default function RoomChatScreen() {
       {updating && messages.length > 0 ? <UpdatingPill /> : null}
       {loading && !messages.length ? <SkeletonBubbles /> : null}
       <FlatList
-        onScroll={messageScroll}
+        onScroll={event => {
+          messageScroll(event);
+          const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+          atBottomRef.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 90;
+          if (atBottomRef.current) setNewBelowCount(0);
+        }}
+        onViewableItemsChanged={handleViewableItems}
+        viewabilityConfig={viewabilityConfig}
         scrollEventThrottle={8}
         bounces
         initialNumToRender={16}
@@ -2905,6 +3030,18 @@ export default function RoomChatScreen() {
           </Pressable>
         ) : null}
         renderItem={({ item, index }) => {
+          if (item.kind === 'unread') {
+            return (
+              <View accessibilityLabel={`${item.count} new messages`} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 14, paddingHorizontal: 2 }}>
+                <View style={{ flex: 1, height: 1.5, borderRadius: 1, backgroundColor: UNREAD_ACCENT }} />
+                <Text style={{ color: UNREAD_ACCENT, fontSize: 13, lineHeight: 17, fontWeight: '800' }}>New messages</Text>
+                <View style={{ minWidth: 21, height: 21, borderRadius: 11, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, backgroundColor: UNREAD_ACCENT }}>
+                  <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>{item.count > 99 ? '99+' : item.count}</Text>
+                </View>
+                <View style={{ flex: 1, height: 1.5, borderRadius: 1, backgroundColor: UNREAD_ACCENT }} />
+              </View>
+            );
+          }
           if (item.kind === 'stack') {
             const group = item.messages;
             const latest = group[group.length - 1] as RoomMessage;
@@ -2984,7 +3121,7 @@ export default function RoomChatScreen() {
                 <Pressable
                   accessibilityLabel={message.deleted ? 'Deleted message' : 'Message options'}
                   onLongPress={message.deleted ? undefined : () => { void hapticTabSelect(); setActionFor(message); }}
-                  style={[styles.bubble, { maxWidth: '100%' }, own ? { borderBottomRightRadius: 7 } : { borderBottomLeftRadius: 7 }, bareMedia ? { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: 'transparent' } : hasReply ? { paddingHorizontal: 7, paddingVertical: 7 } : message.kind === 'voice' ? { paddingHorizontal: 10, paddingVertical: 8 } : isEmojiOnly(message.text) && !message.deleted ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' } : null, highlightId === message.id || message.mentions?.includes(me) ? { borderColor: dm.accent, borderWidth: 2 } : null, own
+                  style={[styles.bubble, { maxWidth: '100%' }, own ? { borderBottomRightRadius: 7 } : { borderBottomLeftRadius: 7 }, bareMedia ? { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: 'transparent' } : hasReply ? { paddingHorizontal: 7, paddingVertical: 7 } : message.kind === 'voice' ? { paddingHorizontal: 10, paddingVertical: 8 } : isEmojiOnly(message.text) && !message.deleted ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' } : null, unreadHighlight.has(message.id) ? { borderColor: UNREAD_ACCENT, borderWidth: 2 } : highlightId === message.id || message.mentions?.includes(me) ? { borderColor: dm.accent, borderWidth: 2 } : null, own
                     ? { backgroundColor: bareMedia || (!hasReply && isEmojiOnly(message.text) && !message.deleted) ? 'transparent' : dm.own, borderColor: 'transparent', borderWidth: 0 }
                     : { backgroundColor: bareMedia || (!hasReply && isEmojiOnly(message.text) && !message.deleted) ? 'transparent' : dm.other, borderColor: 'transparent', borderWidth: 0 }]}>
                   {!!message.forwarded && !message.deleted && (
@@ -3168,6 +3305,16 @@ export default function RoomChatScreen() {
             </View>
           </View>
         </View>
+      )}
+      {newBelowCount > 0 && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={unreadAnchor ? `${newBelowCount} more new messages. Tap to scroll to latest` : `${newBelowCount} new messages. Tap to scroll to latest`}
+          onPress={() => { void hapticButtonPress(); atBottomRef.current = true; setNewBelowCount(0); listRef.current?.scrollToEnd({ animated: true }); }}
+          style={{ alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: UNREAD_ACCENT, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9, marginBottom: 8, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8, elevation: 5 }}
+        >
+          <Text style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '900' }}>↓ {unreadAnchor ? `${newBelowCount} more new` : `${newBelowCount} new messages`}</Text>
+        </Pressable>
       )}
       <ChatPresenceLane
         recorders={Object.values(voiceRecorders[activeRoom.id] ?? {})}
