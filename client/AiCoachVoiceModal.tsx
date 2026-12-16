@@ -80,6 +80,11 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
   const mutedRef = useRef(false);
   const manualCloseRef = useRef(false);
   const reconnectsRef = useRef(0);
+  const socketGenerationRef = useRef(0);
+  const captionRef = useRef('');
+  const captionRoleRef = useRef<'user' | 'assistant'>('assistant');
+  const closeFinishedRef = useRef(false);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeConversationRef = useRef<string | null>(conversationId);
   const resultRef = useRef<CoachVoiceResult>({ conversationId, conversation: null, messages: [] });
   const transcriptRef = useRef<string[]>([]);
@@ -145,8 +150,23 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     micBytesRef.current = 0;
   }, []);
 
+  const finishClose = useCallback(() => {
+    if (closeFinishedRef.current) return;
+    closeFinishedRef.current = true;
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = null;
+    socketGenerationRef.current += 1;
+    try { socketRef.current?.close(); } catch { /* gone */ }
+    socketRef.current = null;
+    stopNative();
+    onClose(resultRef.current);
+  }, [onClose, stopNative]);
+
   const connect = useCallback(async (reconnecting = false) => {
+    const generation = socketGenerationRef.current + 1;
+    socketGenerationRef.current = generation;
     const token = await oracleSessionToken();
+    if (generation !== socketGenerationRef.current) return;
     if (!token) {
       setState('error');
       setError('Sign in again to use voice chat.');
@@ -168,6 +188,8 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
       let payload: Record<string, unknown>;
       try { payload = JSON.parse(String(event.data)) as Record<string, unknown>; } catch { return; }
       const type = String(payload.type || '');
+      const stale = generation !== socketGenerationRef.current;
+      if (stale && type !== 'ended' && type !== 'error') return;
       if (type === 'connecting' && typeof payload.conversationId === 'string') {
         activeConversationRef.current = payload.conversationId;
         return;
@@ -199,8 +221,12 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
       }
       if (type === 'caption' && typeof payload.text === 'string') {
         const role = payload.role === 'user' ? 'user' : 'assistant';
+        const base = role === captionRoleRef.current ? captionRef.current : '';
+        const next = appendCaption(base, payload.text, payload.typed === true);
+        captionRoleRef.current = role;
+        captionRef.current = next;
         setCaptionRole(role);
-        setCaption(current => appendCaption(role === captionRole ? current : '', payload.text as string, payload.typed === true));
+        setCaption(next);
         if (payload.final === true) transcriptRef.current.push(`${role === 'user' ? 'You' : 'Coach'}: ${payload.text}`);
         return;
       }
@@ -219,15 +245,21 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
         return;
       }
       if (type === 'ended' || type === 'error') {
-        readyRef.current = false;
+        if (!stale) readyRef.current = false;
         if (typeof payload.conversationId === 'string') activeConversationRef.current = payload.conversationId;
         const incoming = Array.isArray(payload.messages) ? payload.messages as ChatMessage[] : [];
+        const known = new Set(resultRef.current.messages.map(message => message.id));
         resultRef.current = {
           conversationId: activeConversationRef.current,
           conversation: (payload.conversation as ChatConversation | null) ?? resultRef.current.conversation,
-          messages: [...resultRef.current.messages, ...incoming],
+          messages: [...resultRef.current.messages, ...incoming.filter(message => !known.has(message.id))],
         };
         onConversation(resultRef.current);
+        if (manualCloseRef.current) {
+          finishClose();
+          return;
+        }
+        if (stale) return;
         const code = String(payload.code || '');
         if (!manualCloseRef.current && code === 'reconnect' && reconnectsRef.current < 2) {
           reconnectsRef.current += 1;
@@ -244,21 +276,27 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
       }
     };
     socket.onerror = () => {
+      if (generation !== socketGenerationRef.current) return;
       if (!manualCloseRef.current && !readyRef.current) {
         setState('error');
         setError('Voice chat could not connect. Check your internet and tap Retry.');
       }
     };
     socket.onclose = () => {
+      if (generation !== socketGenerationRef.current) return;
       readyRef.current = false;
       if (socketRef.current === socket) socketRef.current = null;
     };
-  }, [captionRole, onConversation]);
+  }, [finishClose, onConversation]);
 
   const start = useCallback(async () => {
     manualCloseRef.current = false;
+    closeFinishedRef.current = false;
     reconnectsRef.current = 0;
+    captionRef.current = '';
+    captionRoleRef.current = 'assistant';
     setCaption('');
+    setCaptionRole('assistant');
     setError('');
     setEndingSoon(false);
     setMuted(false);
@@ -315,6 +353,9 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     void start();
     return () => {
       manualCloseRef.current = true;
+      socketGenerationRef.current += 1;
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
       try { socketRef.current?.send(JSON.stringify({ type: 'end' })); } catch { /* gone */ }
       try { socketRef.current?.close(); } catch { /* gone */ }
       socketRef.current = null;
@@ -325,15 +366,12 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
   }, [visible]);
 
   const close = useCallback(() => {
+    if (manualCloseRef.current && closeTimerRef.current) return;
     manualCloseRef.current = true;
     void hapticStrongSelection();
-    sendSocket({ type: 'end' });
-    setTimeout(() => {
-      try { socketRef.current?.close(); } catch { /* gone */ }
-      stopNative();
-      onClose(resultRef.current);
-    }, 180);
-  }, [onClose, sendSocket, stopNative]);
+    const sent = sendSocket({ type: 'end' });
+    closeTimerRef.current = setTimeout(finishClose, sent ? 900 : 0);
+  }, [finishClose, sendSocket]);
 
   const toggleMute = () => {
     const next = !muted;
@@ -394,16 +432,21 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
   };
 
   const retry = async () => {
+    socketGenerationRef.current += 1;
     try { socketRef.current?.close(); } catch { /* gone */ }
+    socketRef.current = null;
     stopNative();
     await start();
   };
 
   const applySettings = async () => {
     setSettingsOpen(false);
+    manualCloseRef.current = false;
+    void hapticStrongSelection();
     try { socketRef.current?.send(JSON.stringify({ type: 'end' })); } catch { /* gone */ }
-    try { socketRef.current?.close(); } catch { /* gone */ }
     readyRef.current = false;
+    captionRef.current = '';
+    setCaption('');
     await connect(true);
   };
 
@@ -551,14 +594,22 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
             </View>
           ) : (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <Pressable
-                accessibilityLabel="Ask AI Coach"
-                onPress={() => { setAskOpen(true); void hapticStrongSelection(); }}
-                style={{ flex: 1, height: 58, borderRadius: 999, backgroundColor: surface, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 18, gap: 10 }}
-              >
-                <Plus size={22} color={mutedText} />
-                <Text style={{ color: mutedText, fontSize: 16 }}>Ask AI Coach</Text>
-              </Pressable>
+              <View style={{ flex: 1, height: 58, borderRadius: 999, backgroundColor: surface, flexDirection: 'row', alignItems: 'center', paddingLeft: 8, paddingRight: 18 }}>
+                <Pressable
+                  accessibilityLabel="More voice options"
+                  onPress={() => { setPlusOpen(true); void hapticStrongSelection(); }}
+                  style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <Plus size={22} color={mutedText} />
+                </Pressable>
+                <Pressable
+                  accessibilityLabel="Ask AI Coach"
+                  onPress={() => { setAskOpen(true); void hapticStrongSelection(); }}
+                  style={{ flex: 1, height: 58, justifyContent: 'center' }}
+                >
+                  <Text style={{ color: mutedText, fontSize: 16 }}>Ask AI Coach</Text>
+                </Pressable>
+              </View>
               <Pressable
                 accessibilityLabel={muted ? 'Unmute microphone' : 'Mute microphone'}
                 onPress={toggleMute}
@@ -575,14 +626,6 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
               </Pressable>
             </View>
           )}
-
-          <Pressable
-            accessibilityLabel="More voice options"
-            onPress={() => setPlusOpen(true)}
-            style={{ alignSelf: 'center', marginTop: 12, paddingHorizontal: 16, paddingVertical: 7 }}
-          >
-            <Text style={{ color: mutedText, fontSize: 13, fontWeight: '700' }}>Camera · Photo · Share</Text>
-          </Pressable>
         </View>
 
         <Modal visible={plusOpen} transparent animationType="slide" onRequestClose={() => setPlusOpen(false)}>

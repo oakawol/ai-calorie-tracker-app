@@ -19,7 +19,11 @@ describe('AI Coach voice conversation', () => {
     expect(modal).toContain("dark ? '#000000' : '#FFFFFF'");
     expect(modal).toContain("colors={['#1D4ED8', '#3B82F6', '#93C5FD', '#FFFFFF']}");
     expect(modal).toContain('Ask AI Coach');
-    expect(modal).toContain('Camera · Photo · Share');
+    expect(modal).toContain('More voice options');
+    expect(modal).toContain('Share transcript');
+    expect(modal).not.toContain('Camera · Photo · Share');
+    expect(modal).toContain('socketGenerationRef');
+    expect(modal).toContain('captionRoleRef');
     expect(modal).toContain('Turn captions off');
     expect(modal).toContain('Voice settings');
     expect(modal).toContain('Mute microphone');
