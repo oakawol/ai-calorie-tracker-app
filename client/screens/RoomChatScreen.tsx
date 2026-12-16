@@ -24,6 +24,7 @@ import { applyVoicePlaybackRate, getSessionVoicePlaybackRate, loadVoicePlaybackR
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
 import ChatTransition from '../ChatTransition';
+import ChatSearchLottieIcon from '../ChatSearchLottieIcon';
 import PixelAvatar from '../PixelAvatar';
 import { ChatCamera } from '../ChatCamera';
 import AiChatScreen from './AiChatScreen';
@@ -2247,7 +2248,7 @@ export default function RoomChatScreen() {
         const dividerIndex = displayItemsRef.current.findIndex(item => item.kind === 'unread');
         if (dividerIndex >= 0) {
           positionedKeyRef.current = key;
-          try { listRef.current?.scrollToIndex({ index: dividerIndex, animated: false, viewPosition: 0, viewOffset: floatingHeaderClearance }); } catch { /* list not ready */ }
+          try { listRef.current?.scrollToIndex({ index: dividerIndex, animated: false, viewPosition: 0, viewOffset: floatingHeaderClearance + (showRoomSearch ? 60 : 0) }); } catch { /* list not ready */ }
           return;
         }
         // First unread is older than the loaded page. Stay put until
@@ -3905,57 +3906,43 @@ export default function RoomChatScreen() {
         <Pressable accessibilityLabel="Back to Social list" onPress={leaveChat} style={[styles.headerCircle, { width: floatingHeader.backSize, height: floatingHeader.backSize, borderRadius: floatingHeader.backSize / 2, backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }]}>
           <ChevronLeft size={floatingHeader.backIconSize} color={floatingGlass.text} strokeWidth={2.2} />
         </Pressable>
-        {showRoomSearch ? (
-          <View style={[styles.searchBox, styles.floatingGlass, { flex: 1, height: floatingHeader.pillHeight, marginLeft: floatingHeader.pillGap, marginRight: -floatingHeader.actionOverlap, marginHorizontal: 0, marginBottom: 0, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, paddingVertical: 0 }]}>
-            <Search size={17} color={floatingGlass.muted} />
-            <TextInput accessibilityLabel="Search messages in room" autoFocus value={roomSearch} onChangeText={setRoomSearch}
-              placeholder="Search" placeholderTextColor={floatingGlass.muted}
-              style={{ flex: 1, flexBasis: 0, minWidth: 0, color: floatingGlass.text, fontSize: 16, lineHeight: 21, includeFontPadding: true }} />
-            <Pressable accessibilityLabel="Close search" onPress={() => { setRoomSearch(''); setShowRoomSearch(false); }}>
-              <X size={18} color={floatingGlass.muted} />
-            </Pressable>
+        <Pressable accessibilityLabel="Change group icon" onPress={() => setShowIcon(true)} style={{ width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, alignItems: 'center', justifyContent: 'center', flexShrink: 0, zIndex: 2 }}>
+          <View style={[styles.floatingGlass, { width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, borderRadius: floatingHeader.avatarSize / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }]}>
+            <RoomIconView room={activeRoom} accountId={me} fallbackName={memberDisplayName(activeRoom.members.find(member => member.userId !== me)) || activeRoom.name} fallbackUserId={activeRoom.members.find(member => member.userId !== me)?.userId} fallbackAvatarRef={activeRoom.members.find(member => member.userId !== me)?.avatarId} size={floatingHeader.avatarSize - 6} />
           </View>
-        ) : (
-          <>
-            <Pressable accessibilityLabel="Change group icon" onPress={() => setShowIcon(true)} style={{ width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, alignItems: 'center', justifyContent: 'center', flexShrink: 0, zIndex: 2 }}>
-              <View style={[styles.floatingGlass, { width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, borderRadius: floatingHeader.avatarSize / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }]}>
-                <RoomIconView room={activeRoom} accountId={me} fallbackName={memberDisplayName(activeRoom.members.find(member => member.userId !== me)) || activeRoom.name} fallbackUserId={activeRoom.members.find(member => member.userId !== me)?.userId} fallbackAvatarRef={activeRoom.members.find(member => member.userId !== me)?.avatarId} size={floatingHeader.avatarSize - 6} />
+          {activeRecorders.length ? (
+            <View style={{ position: 'absolute', right: -7, bottom: -7 }}>
+              <RecordingMicPulse size={14} />
+            </View>
+          ) : null}
+        </Pressable>
+        <Pressable accessibilityLabel="Open chat profile" onPress={() => setShowMembers(true)} style={[styles.floatingGlass, styles.floatingNamePill, { height: floatingHeader.pillHeight, marginLeft: floatingHeader.pillGap - 8, marginRight: -(floatingHeader.actionOverlap + 5), paddingLeft: 18, paddingRight: 10, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 0 }}>
+            <Text numberOfLines={1} style={{ flexShrink: 1, color: floatingGlass.text, fontSize: floatingHeader.nameFontSize, lineHeight: 20, fontWeight: '800' }}>{roomDisplayTitle(activeRoom, me)}</Text>
+            <ChevronRight size={16} color={floatingGlass.text} strokeWidth={2.4} />
+          </View>
+          {(() => {
+            const status = headerPresenceStatus({
+              members: activeRoom.members,
+              memberCount: activeRoom.memberCount,
+              me,
+              recordingLabel: activeRecorders.length ? 'recording audio...' : undefined,
+              typingLabel: Object.keys(typersByRoom[activeRoom.id] ?? {}).length
+                ? typingLabel(Object.values(typersByRoom[activeRoom.id] ?? {}))
+                : undefined,
+            });
+            return (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: floatingHeader.statusFontSize, lineHeight: 17, letterSpacing: 0, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '700', includeFontPadding: false }}>
+                  {status.label}
+                </Text>
               </View>
-              {activeRecorders.length ? (
-                <View style={{ position: 'absolute', right: -7, bottom: -7 }}>
-                  <RecordingMicPulse size={14} />
-                </View>
-              ) : null}
-            </Pressable>
-            <Pressable accessibilityLabel="Open chat profile" onPress={() => setShowMembers(true)} style={[styles.floatingGlass, styles.floatingNamePill, { height: floatingHeader.pillHeight, marginLeft: floatingHeader.pillGap - 8, marginRight: -(floatingHeader.actionOverlap + 5), paddingLeft: 18, paddingRight: 10, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }]}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 0 }}>
-                <Text numberOfLines={1} style={{ flexShrink: 1, color: floatingGlass.text, fontSize: floatingHeader.nameFontSize, lineHeight: 20, fontWeight: '800' }}>{roomDisplayTitle(activeRoom, me)}</Text>
-                <ChevronRight size={16} color={floatingGlass.text} strokeWidth={2.4} />
-              </View>
-              {(() => {
-                const status = headerPresenceStatus({
-                  members: activeRoom.members,
-                  memberCount: activeRoom.memberCount,
-                  me,
-                  recordingLabel: activeRecorders.length ? 'recording audio...' : undefined,
-                  typingLabel: Object.keys(typersByRoom[activeRoom.id] ?? {}).length
-                    ? typingLabel(Object.values(typersByRoom[activeRoom.id] ?? {}))
-                    : undefined,
-                });
-                return (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 }}>
-                    <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: floatingHeader.statusFontSize, lineHeight: 17, letterSpacing: 0, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '700', includeFontPadding: false }}>
-                      {status.label}
-                    </Text>
-                  </View>
-                );
-              })()}
-            </Pressable>
-          </>
-        )}
+            );
+          })()}
+        </Pressable>
         <HeaderPresenceActionSlot progress={headerPresenceActionProgress} size={floatingHeader.actionSize} gap={0} hidden={hideHeaderPresenceActions}>
-          <Pressable accessibilityLabel="Search in room" onPress={() => setShowRoomSearch(current => !current)} style={[styles.headerCircle, { width: floatingHeader.actionSize, height: floatingHeader.actionSize, borderRadius: floatingHeader.actionSize / 2, backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }]}>
-            <Search size={floatingHeader.actionIconSize} color={floatingGlass.text} strokeWidth={2.1} />
+          <Pressable accessibilityLabel={showRoomSearch ? 'Close search' : 'Search in chat'} onPress={() => { void hapticStrongSelection(); if (showRoomSearch) setRoomSearch(''); setShowRoomSearch(current => !current); }} style={[styles.headerCircle, { width: floatingHeader.actionSize, height: floatingHeader.actionSize, borderRadius: floatingHeader.actionSize / 2, backgroundColor: floatingGlass.circle, borderColor: showRoomSearch ? dm.accent : floatingGlass.border }]}>
+            <ChatSearchLottieIcon open={showRoomSearch} size={floatingHeader.actionIconSize} color={floatingGlass.text} />
           </Pressable>
         </HeaderPresenceActionSlot>
         <HeaderPresenceActionSlot progress={headerPresenceActionProgress} size={floatingHeader.actionSize} gap={0} leadingGap={floatingHeader.actionGap} hidden={hideHeaderPresenceActions}>
@@ -3964,6 +3951,15 @@ export default function RoomChatScreen() {
           </Pressable>
         </HeaderPresenceActionSlot>
       </View>
+      {showRoomSearch ? (
+        <View style={[styles.searchBox, styles.floatingGlass, { position: 'absolute', top: floatingHeaderClearance - 4, left: floatingHeader.paddingHorizontal, right: floatingHeader.paddingHorizontal, height: 48, marginHorizontal: 0, marginBottom: 0, paddingVertical: 0, zIndex: 39, elevation: 11, backgroundColor: floatingGlass.pill, borderColor: dm.accent }]}>
+          <Search size={17} color={floatingGlass.muted} />
+          <TextInput accessibilityLabel="Search messages in room" autoFocus value={roomSearch} onChangeText={setRoomSearch}
+            placeholder="Search in chat" placeholderTextColor={floatingGlass.muted}
+            style={{ flex: 1, flexBasis: 0, minWidth: 0, color: floatingGlass.text, fontSize: 16, lineHeight: 21, includeFontPadding: true }} />
+          <Text style={{ color: floatingGlass.muted, fontSize: 12, fontWeight: '700' }}>{roomSearch.trim() ? `${visibleMessages.length} of ${messages.length}` : '0 of 0'}</Text>
+        </View>
+      ) : null}
       {pinnedIds.length > 0 && (() => {
         const pinIndex = ((pinCycle % pinnedIds.length) + pinnedIds.length) % pinnedIds.length;
         const pinnedId = pinnedIds[pinIndex]!;
@@ -3991,7 +3987,7 @@ export default function RoomChatScreen() {
               showToast('Pin removed 📌');
               void refreshRooms().catch(() => undefined);
             })}
-            style={[styles.pinnedBanner, styles.floatingGlass, { top: floatingHeaderClearance, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }]}
+            style={[styles.pinnedBanner, styles.floatingGlass, { top: floatingHeaderClearance + (showRoomSearch ? 60 : 0), backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }]}
           >
             <View style={{ flexDirection: 'column', gap: 2, width: 4 }}>
               {pinnedIds.slice(0, 5).map((id, index) => (
@@ -4009,9 +4005,9 @@ export default function RoomChatScreen() {
           </Pressable>
         );
       })()}
-      {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger, position: 'absolute', top: floatingHeaderClearance + (pinnedIds.length ? 52 : 0), left: 18, right: 18, zIndex: 35, elevation: 8 }]}>{error}</Text>}
-      {updating && messages.length > 0 ? <UpdatingPill top={floatingHeaderClearance + (pinnedIds.length ? 52 : 0)} /> : null}
-      {loading && !messages.length ? <SkeletonBubbles topPadding={floatingHeaderClearance + (pinnedIds.length ? 52 : 0)} /> : null}
+      {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger, position: 'absolute', top: floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? 52 : 0), left: 18, right: 18, zIndex: 35, elevation: 8 }]}>{error}</Text>}
+      {updating && messages.length > 0 ? <UpdatingPill top={floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? 52 : 0)} /> : null}
+      {loading && !messages.length ? <SkeletonBubbles topPadding={floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? 52 : 0)} /> : null}
       <FlatList
         onScroll={event => {
           messageScroll(event);
@@ -4030,7 +4026,7 @@ export default function RoomChatScreen() {
         ref={listRef}
         data={displayItems}
         keyExtractor={item => item.kind === 'message' ? item.message.id : item.key}
-        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: floatingHeaderClearance + (pinnedIds.length ? 52 : 0), paddingBottom: 12 }}
+        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? 52 : 0), paddingBottom: 12 }}
         onScrollToIndexFailed={info => { listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: true }); }}
         ListHeaderComponent={hasMore && !roomSearch ? (
           <Pressable accessibilityLabel="Load older messages" onPress={() => void act(async () => {

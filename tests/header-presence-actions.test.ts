@@ -21,7 +21,8 @@ describe('header presence actions', () => {
     expect(roomChat).toContain('toValue: hideHeaderPresenceActions ? 0 : 1');
     expect(roomChat.match(/<HeaderPresenceActionSlot/g)).toHaveLength(2);
     expect(roomChat).not.toContain('accessibilityLabel="Music party"');
-    expect(roomChat).toContain('accessibilityLabel="Search in room"');
+    expect(roomChat).toContain("'Search in chat'");
+    expect(roomChat).toContain("'Close search'");
     expect(roomChat).toContain('accessibilityLabel="Back to Social list"');
     expect(roomChat).toContain('accessibilityLabel="Change group icon"');
     expect(roomChat.match(/accessibilityLabel="Open chat profile"/g)).toHaveLength(2);

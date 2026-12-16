@@ -114,6 +114,7 @@ export default React.memo(function LottiePlayer({
   stillProgress = 0.18,
   motion = 'none',
   forcePlay = false,
+  progressValue,
   fallback = null,
   onFinish,
   onDiagnostic,
@@ -128,6 +129,7 @@ export default React.memo(function LottiePlayer({
   stillProgress?: number;
   motion?: LottieMotion;
   forcePlay?: boolean;
+  progressValue?: number;
   fallback?: React.ReactNode;
   onFinish?: () => void;
   onDiagnostic?: (diagnostic: LottieDiagnostic) => void;
@@ -147,7 +149,7 @@ export default React.memo(function LottiePlayer({
   const [appState, setAppState] = useState(AppState.currentState ?? 'unknown');
   const lowPower = useLowPowerMode();
   const appActive = appState === 'active' || appState === 'unknown';
-  const playing = forcePlay || (active && appActive && !reducedMotion);
+  const playing = progressValue === undefined && (forcePlay || (active && appActive && !reducedMotion));
   const style = useMemo(() => ({ width, height }), [width, height]);
   const motionValue = useRef(new Animated.Value(0)).current;
   const motionSpec = motion === 'none' ? null : MOTION[motion];
@@ -252,14 +254,14 @@ export default React.memo(function LottiePlayer({
   }, [sourceKey]);
 
   useEffect(() => {
-    if (!LottieView || failed) return undefined;
+    if (!LottieView || failed || progressValue !== undefined) return undefined;
     if (playing) schedulePlay();
     else {
       clearTimers();
       ref.current?.pause();
     }
     return clearTimers;
-  }, [LottieView, failed, playing, sourceKey, schedulePlay, clearTimers]);
+  }, [LottieView, failed, playing, progressValue, sourceKey, schedulePlay, clearTimers]);
 
   if (!LottieView || failed) return <>{fallback}</>;
   return (
@@ -270,7 +272,7 @@ export default React.memo(function LottiePlayer({
         source={source}
         autoPlay={playing}
         loop={loop}
-        progress={playing ? 0 : stillProgress}
+        progress={progressValue ?? (playing ? 0 : stillProgress)}
         speed={speed}
         renderMode="SOFTWARE"
         onLayout={event => {

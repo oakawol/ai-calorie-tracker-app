@@ -24,7 +24,8 @@ describe('floating chat header', () => {
     expect(roomChat).not.toContain('{!compactChat && (');
     expect(roomChat).not.toContain('accessibilityLabel="Music party"');
     expect(roomProfile).toContain("label: 'Music party'");
-    expect(roomChat).toContain('accessibilityLabel="Search in room"');
+    expect(roomChat).toContain("'Search in chat'");
+    expect(roomChat).toContain("'Close search'");
     expect(roomChat).toContain('<MoreHorizontal');
   });
 

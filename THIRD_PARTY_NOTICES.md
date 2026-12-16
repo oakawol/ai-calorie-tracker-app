@@ -38,3 +38,7 @@ Licence: Apache License 2.0.
 Goal celebration and meal check and footprints and water drop and streak flame and AI thinking and scanner animations were created for Oakawol Calorie Tracker.
 Selected original Lottie files live in assets/animations.
 No third party animation pack is bundled for Phase 1.
+
+## Chat search animation
+
+The search to close animation in assets/animations/search-to-x.json was supplied by the app owner for Oakawol Calorie Tracker.
