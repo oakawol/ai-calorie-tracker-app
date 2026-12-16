@@ -734,7 +734,7 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri }: { roomId: 
             <Mic size={9} color="#10231A" strokeWidth={2.8} />
           </View>
         </View>
-        <Pressable accessibilityLabel={playing ? 'Pause voice note' : 'Play voice note'} onPress={() => void toggle()}
+        <Pressable accessibilityLabel={playing ? 'Pause voice note' : 'Play voice note'} hitSlop={6} onPress={() => void toggle()}
           style={[styles.voicePlay, { backgroundColor: own ? 'rgba(255,255,255,0.18)' : dm.surface }]}>
           {playing ? <Pause size={15} color={own ? '#FFFFFF' : dm.text} /> : <Play size={15} color={own ? '#FFFFFF' : dm.text} />}
         </Pressable>
@@ -1316,7 +1316,7 @@ function ReplyComposerCard({ roomId, message, editing, onCancel }: {
       <Pressable
         accessibilityLabel="Cancel reply or edit"
         onPress={onCancel}
-        hitSlop={8}
+        hitSlop={10}
         style={[styles.replyClose, { backgroundColor: dark ? 'rgba(255,255,255,0.13)' : 'rgba(0,0,0,0.07)' }]}
       >
         <X size={15} color={dm.text} strokeWidth={2.6} />
@@ -3647,7 +3647,7 @@ export default function RoomChatScreen() {
         {loading && !rooms.length ? <SkeletonBubbles /> : null}
         <FlatList
           onScroll={roomListScroll}
-          scrollEventThrottle={8}
+          scrollEventThrottle={16}
           bounces
           initialNumToRender={12}
           maxToRenderPerBatch={8}
@@ -4017,7 +4017,7 @@ export default function RoomChatScreen() {
         }}
         onViewableItemsChanged={handleViewableItems}
         viewabilityConfig={viewabilityConfig}
-        scrollEventThrottle={8}
+        scrollEventThrottle={16}
         bounces
         initialNumToRender={16}
         maxToRenderPerBatch={10}
@@ -4504,7 +4504,7 @@ export default function RoomChatScreen() {
                     <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>{index + 1}</Text>
                   </View>
                   <Pressable
-                    accessibilityLabel={`Remove photo ${index + 1}`}
+                    accessibilityLabel={`Remove photo ${index + 1}`} hitSlop={9}
                     onPress={() => { void hapticButtonPress(); setAlbumDraft(current => current ? { ...current, photos: current.photos.filter((_item, itemIndex) => itemIndex !== index) } : current); }}
                     style={{ position: 'absolute', right: 5, top: 5, width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(0,0,0,0.72)', alignItems: 'center', justifyContent: 'center' }}
                   >

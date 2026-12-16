@@ -5,7 +5,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { Animated, AppState, Easing, Platform, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, AppState, Easing, Platform, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NutritionProvider } from '../src/store';
@@ -97,12 +97,15 @@ function SplashOverlay() {
       Animated.timing(title, { toValue: 1, duration: 450, delay: 220, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
       Animated.timing(subtitle, { toValue: 1, duration: 450, delay: 380, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
 
-      const driftLoop = Animated.loop(Animated.sequence([
-        Animated.timing(drift, { toValue: 1, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-        Animated.timing(drift, { toValue: 0, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-      ]));
-      loops.push(driftLoop);
-      driftLoop.start();
+      void AccessibilityInfo.isReduceMotionEnabled().then(reduced => {
+        if (cancelled || reduced) return;
+        const driftLoop = Animated.loop(Animated.sequence([
+          Animated.timing(drift, { toValue: 1, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+          Animated.timing(drift, { toValue: 0, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        ]));
+        loops.push(driftLoop);
+        driftLoop.start();
+      }).catch(() => undefined);
 
       timers.push(setTimeout(() => {
         Animated.timing(fade, { toValue: 0, duration: 320, easing: Easing.inOut(Easing.quad), useNativeDriver: true }).start(() => {

@@ -88,7 +88,7 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
         return;
       }
       fillAnim.setValue(0);
-      Animated.timing(fillAnim, { toValue: fill, duration: 900, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
+      Animated.timing(fillAnim, { toValue: fill, duration: 900, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
     }).catch(() => fillAnim.setValue(fill));
     return () => { alive = false; fillAnim.stopAnimation(); };
   }, [fill, fillAnim, focused]);
@@ -117,7 +117,7 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
 
       <View>
         <View style={{ height: 18, borderRadius: 999, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, overflow: 'hidden' }}>
-          <Animated.View style={{ width: fillAnim.interpolate({ inputRange: [0, 100], outputRange: ['0%', '100%'] }), minWidth: fill ? 22 : 0, height: '100%', borderRadius: 999, backgroundColor: C.coral }} />
+          <Animated.View style={{ width: '100%', height: '100%', borderRadius: 999, backgroundColor: C.coral, transformOrigin: 'left center', transform: [{ scaleX: fillAnim.interpolate({ inputRange: [0, 6, 100], outputRange: fill ? [0, 0.06, 1] : [0, 0, 0], extrapolate: 'clamp' }) }] }} />
           {[25, 50, 75].map(mark => <View key={mark} style={{ position: 'absolute', left: (mark + '%') as `${number}%`, top: 2, bottom: 2, width: 2, marginLeft: -1, borderRadius: 2, backgroundColor: C.line }} />)}
         </View>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 5, paddingHorizontal: 1 }}>
@@ -140,6 +140,15 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
   </Pressable>;
 });
 
+function RoutineAddRow({ compact, busy, onAdd }: { compact: boolean; busy: boolean; onAdd: (name: string) => Promise<boolean> }) {
+  const [routineInput, setRoutineInput] = useState('');
+  return <View style={{ flexDirection: compact ? 'column' : 'row', gap: 10, alignItems: compact ? 'stretch' : 'center' }}>
+    <TextInput accessibilityLabel="New routine name" placeholder="New routine" placeholderTextColor={C.muted}
+      value={routineInput} onChangeText={setRoutineInput} style={[s.input, { flex: compact ? undefined : 1, minWidth: 0, backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
+    <Button title="Add routine" disabled={busy || !routineInput.trim()} onPress={() => void onAdd(routineInput.trim()).then(done => { if (done) setRoutineInput(''); })} />
+  </View>;
+}
+
 export default function TodayScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutrition();
@@ -151,7 +160,6 @@ export default function TodayScreen() {
   const [sheet, setSheet] = useState<'resources' | 'rewards' | null>(null);
   const [celebration, setCelebration] = useState<string | null>(null);
   const celebrationCheckedRef = useRef('');
-  const [routineInput, setRoutineInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const { width } = useWindowDimensions();
@@ -393,14 +401,7 @@ export default function TodayScreen() {
             <Text style={{ color: done ? C.onAccent : C.muted, fontSize: 12, fontWeight: '900' }}>{done ? 'Done' : 'Tap when done'}</Text>
           </Pressable>;
         }) : <Text style={s.sub}>No routines yet. Add a small one like morning walk or protein first.</Text>}
-        <View style={{ flexDirection: compact ? 'column' : 'row', gap: 10, alignItems: compact ? 'stretch' : 'center' }}>
-          <TextInput accessibilityLabel="New routine name" placeholder="New routine" placeholderTextColor={C.muted}
-            value={routineInput} onChangeText={setRoutineInput} style={[s.input, { flex: compact ? undefined : 1, minWidth: 0, backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
-          <Button title="Add routine" disabled={busy || !routineInput.trim()} onPress={() => void act(async () => {
-            await n.addRoutine(routineInput.trim());
-            setRoutineInput('');
-          })} />
-        </View>
+        <RoutineAddRow compact={compact} busy={busy} onAdd={async name => { let done = false; await act(async () => { await n.addRoutine(name); done = true; }); return done; }} />
       </Card>
 
       {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
@@ -450,7 +451,7 @@ export default function TodayScreen() {
     <StepsDetailModal visible={stepsOpen} onClose={() => setStepsOpen(false)} owner={owner} stepsGoal={stepsGoal} />
     <Modal visible={sheet !== null} transparent animationType="slide" onRequestClose={() => setSheet(null)}>
       <Pressable accessibilityLabel="Close sheet" onPress={() => setSheet(null)} style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'flex-end' }}>
-        <Pressable onPress={() => undefined} style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 2, borderColor: C.line, maxHeight: '90%', paddingHorizontal: compact ? 16 : 24, paddingTop: 20, paddingBottom: Math.max(24, insets.bottom + 16), gap: 14 }}>
+        <Pressable accessible={false} onPress={() => undefined} style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 2, borderColor: C.line, maxHeight: '90%', paddingHorizontal: compact ? 16 : 24, paddingTop: 20, paddingBottom: Math.max(24, insets.bottom + 16), gap: 14 }}>
           {sheet === 'resources' ? <>
             <Text style={{ color: C.text, fontSize: 22, fontWeight: '900' }}>Resources</Text>
             {[

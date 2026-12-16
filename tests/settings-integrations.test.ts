@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 describe('Settings integrations layout', () => {
   it('uses concise premium status cards', () => {
     const source = readFileSync('client/NativeIntegrationsCard.tsx', 'utf8');
-    for (const label of ['Background Steps', 'Last check', 'Turn off', 'Send test', 'NtfyAlertsCard', 'Track with phone']) {
+    for (const label of ['Background Steps', 'Last check', 'Turn off', 'Send test', 'NtfyAlertsCard']) {
       expect(source).toContain(label);
     }
     expect(source).not.toContain('app band ho tab bhi');

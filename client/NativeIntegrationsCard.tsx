@@ -219,14 +219,6 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
 
       <NtfyAlertsCard signedIn={Boolean(n.user)} />
 
-      <InnerCard>
-        <SectionTitle
-          icon={<Smartphone color={C.green} size={19} />}
-          title="Track with phone"
-          pill={<StatusPill label="Not enabled" tone="warn" />}
-        />
-        <Text style={s.sub}>Phone only step tracking is off in this build. Connected health steps still appear.</Text>
-      </InnerCard>
 
       <View style={{ gap: 10 }}>
         <View style={{ gap: 3 }}>

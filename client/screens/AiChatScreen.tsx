@@ -1019,7 +1019,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         contentContainerStyle={{ paddingHorizontal: compactChat ? 12 : 16, paddingTop: 14, paddingBottom: 20, gap: 12 }}
         keyboardShouldPersistTaps="handled"
         onScroll={handleCoachScroll}
-        scrollEventThrottle={8}
+        scrollEventThrottle={16}
         bounces
         initialNumToRender={12}
         maxToRenderPerBatch={8}
@@ -1074,7 +1074,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
               <Image source={{ uri: photo.uri }} style={{ width: 54, height: 54, borderRadius: 14 }} resizeMode="cover" />
               <Text style={{ color: C.text, fontSize: 13, flex: 1 }}>Photo attached. Write your question and send it 📷</Text>
-              <Pressable accessibilityLabel="Remove photo" onPress={() => setPhoto(null)}><X size={19} color={C.muted} /></Pressable>
+              <Pressable accessibilityLabel="Remove photo" hitSlop={12} onPress={() => setPhoto(null)} style={({ pressed }) => ({ opacity: pressed ? 0.55 : 1 })}><X size={19} color={C.muted} /></Pressable>
             </View>
           )}
           <CoachComposer
@@ -1134,7 +1134,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
               data={visibleConversations}
               keyExtractor={conversation => conversation.id}
               onScroll={drawerScroll}
-              scrollEventThrottle={8}
+              scrollEventThrottle={16}
               bounces
               initialNumToRender={12}
               maxToRenderPerBatch={8}
@@ -1158,7 +1158,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                     <Text numberOfLines={1} style={{ color: C.text, fontWeight: '800', fontSize: 14, flex: 1 }}>{conversation.title}</Text>
                     <Text style={{ color: C.muted, fontSize: 10 }}>{listTimeLabel(conversation.updatedAt)}</Text>
-                    <Pressable accessibilityLabel={`Chat options ${conversation.title}`} onPress={() => { setMenuFor(conversation); setRenameText(conversation.title); }} style={{ padding: 4 }}>
+                    <Pressable accessibilityLabel={`Chat options ${conversation.title}`} hitSlop={10} onPress={() => { setMenuFor(conversation); setRenameText(conversation.title); }} style={({ pressed }) => ({ padding: 4, opacity: pressed ? 0.55 : 1 })}>
                       <MoreVertical size={17} color={C.muted} />
                     </Pressable>
                   </View>
