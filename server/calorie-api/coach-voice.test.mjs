@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { buildGeminiLiveSetup, normalizeGeminiLiveEvent, resamplePcm16 } from './coach-voice.mjs';
+import { buildGeminiLiveSetup, isEchoTranscript, isStrongInterruptLevel, mergeVoiceTranscript, normalizeGeminiLiveEvent, normalizeVoiceCaption, pcm16Level, resamplePcm16 } from './coach-voice.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const TOKEN = 'voice-test-token';
@@ -89,6 +89,14 @@ test('voice helpers build setup normalize events and resample audio', () => {
   const pcm24 = Buffer.alloc(4800);
   for (let i = 0; i < 2400; i += 1) pcm24.writeInt16LE(i % 1000, i * 2);
   assert.equal(resamplePcm16(pcm24, 24000, 16000).length, 3200);
+  assert.equal(normalizeVoiceCaption('32grams towards yourremaining goal.To reach'), '32 grams towards your remaining goal. To reach');
+  assert.equal(isEchoTranscript('To reach your', 'To reach your 105 gram goal'), true);
+  assert.equal(isEchoTranscript('Wait stop', 'To reach your 105 gram goal'), false);
+  assert.equal(mergeVoiceTranscript('One complete message', 'complete message'), 'One complete message');
+  const loud = Buffer.alloc(3200);
+  for (let i = 0; i < 1600; i += 1) loud.writeInt16LE(i % 2 ? -18000 : 18000, i * 2);
+  assert.equal(isStrongInterruptLevel(pcm16Level(Buffer.alloc(3200))), false);
+  assert.equal(isStrongInterruptLevel(pcm16Level(loud)), true);
 });
 
 test('voice socket proxies synthetic audio and saves transcript history', async t => {
@@ -107,8 +115,14 @@ test('voice socket proxies synthetic audio and saves transcript history', async 
         socket.write(encodeFrame({
           serverContent: {
             inputTranscription: { text: 'protein kitna bacha hai', finished: true },
-            outputTranscription: { text: '28 g protein bacha hai.' },
+            outputTranscription: { text: "You've had 32grams today towards yourremaining 105 gram goal." },
             modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm', data: pcm24.toString('base64') } }] },
+          },
+        }));
+        socket.write(encodeFrame({
+          serverContent: {
+            inputTranscription: { text: 'To reach your', finished: true },
+            outputTranscription: { text: 'To reach your target add paneer.' },
             turnComplete: true,
           },
         }));
@@ -211,6 +225,7 @@ test('voice socket proxies synthetic audio and saves transcript history', async 
   })).json();
   assert.deepEqual(history.messages.map(message => message.content), [
     'protein kitna bacha hai',
-    '28 g protein bacha hai.',
+    "You've had 32 grams today towards your remaining 105 gram goal. To reach your target add paneer.",
   ]);
+  assert.equal(events.some(event => event.type === 'caption' && event.role === 'user' && event.text === 'To reach your'), false);
 });

@@ -15,7 +15,7 @@ import {
   roomDocumentPreview, roomMediaExtensionForMime, roomMediaFormatForMime,
   roomMediaSignatureOk, roomMediaTypesForKind, validateRoomDocumentFile,
 } from './room-media-formats.mjs';
-import { GEMINI_LIVE_FALLBACK_MODEL, GEMINI_LIVE_MODEL, GeminiLiveSocket, buildGeminiLiveSetup, cleanVoiceText, resamplePcm16 } from './coach-voice.mjs';
+import { GEMINI_LIVE_FALLBACK_MODEL, GEMINI_LIVE_MODEL, GeminiLiveSocket, appendVoiceCaption, buildGeminiLiveSetup, cleanVoiceText, isEchoTranscript, isStrongInterruptLevel, mergeVoiceTranscript, normalizeVoiceCaption, pcm16Level, resamplePcm16 } from './coach-voice.mjs';
 import { pushConfigured, sendPushMessages } from './push.mjs';
 import { FCM_UPLOAD_MAX_BYTES, consumeFcmUploadAttempt, fcmUploadTokenValid, installFcmServiceAccount } from './fcm-upload.mjs';
 import {
@@ -3516,10 +3516,21 @@ function recordCoachVoiceSeconds(day, userId, seconds) {
     .run(day, userId, seconds);
 }
 function saveVoiceTranscript(userId, conversationId, role, content, clientMessageId) {
-  const clean = cleanVoiceText(content, 4000);
+  const clean = normalizeVoiceCaption(cleanVoiceText(content, 4000));
   if (!clean) return null;
-  const existing = db.prepare('SELECT id FROM chat_history WHERE user_id = ? AND client_message_id = ?').get(userId, clientMessageId);
-  if (existing) return null;
+  const existing = db.prepare('SELECT id, content, created_at FROM chat_history WHERE user_id = ? AND client_message_id = ?').get(userId, clientMessageId);
+  if (existing) {
+    const merged = mergeVoiceTranscript(existing.content, clean).slice(0, 4000);
+    if (merged !== existing.content) {
+      db.prepare('UPDATE chat_history SET content = ? WHERE id = ? AND user_id = ?').run(merged, existing.id, userId);
+      db.prepare('UPDATE chat_conversations SET updated_at = ? WHERE id = ? AND user_id = ?')
+        .run(nextChatUpdatedAt(userId), conversationId, userId);
+    }
+    return {
+      id: existing.id, role, content: merged, createdAt: existing.created_at,
+      clientMessageId, conversationId,
+    };
+  }
   const priorUserTurns = role === 'user'
     ? db.prepare("SELECT COUNT(*) AS count FROM chat_history WHERE user_id = ? AND conversation_id = ? AND role = 'user'").get(userId, conversationId).count
     : 1;
@@ -3556,9 +3567,18 @@ function handleCoachVoiceSocket(req, socket) {
   let finished = false;
   let turnNumber = 1;
   let userCaption = '';
+  let userCaptionClosed = true;
   let assistantCaption = '';
   let pendingTyped = '';
   let savedMessages = [];
+  let assistantSpeakingUntil = 0;
+  let lastAssistantCaption = '';
+  let lastAssistantAt = 0;
+  let strongMicChunks = 0;
+  let interruptOpenUntil = 0;
+  let heldMicAudio = [];
+  let pendingUserCaption = '';
+  let pendingUserFinal = false;
   let maxTimer = null;
   let warningTimer = null;
   let idleTimer = null;
@@ -3566,19 +3586,35 @@ function handleCoachVoiceSocket(req, socket) {
 
   const send = payload => wsSend(socket, payload);
   const flushUser = () => {
-    const text = cleanVoiceText(userCaption, 4000);
+    const text = normalizeVoiceCaption(cleanVoiceText(userCaption, 4000));
     userCaption = '';
+    userCaptionClosed = true;
     if (!text || !user || !conversation) return;
     if (pendingTyped && text.toLowerCase() === pendingTyped.toLowerCase()) { pendingTyped = ''; return; }
     const row = saveVoiceTranscript(user.id, conversation.id, 'user', text, `voice-${sessionId}-${turnNumber}-user`);
-    if (row) savedMessages.push(row);
+    if (row && !savedMessages.some(message => message.id === row.id)) savedMessages.push(row);
+    else if (row) savedMessages = savedMessages.map(message => message.id === row.id ? row : message);
   };
   const flushAssistant = () => {
-    const text = cleanVoiceText(assistantCaption, 4000);
+    const text = normalizeVoiceCaption(cleanVoiceText(assistantCaption, 4000));
     assistantCaption = '';
     if (!text || !user || !conversation) return;
     const row = saveVoiceTranscript(user.id, conversation.id, 'assistant', text, `voice-${sessionId}-${turnNumber}-assistant`);
-    if (row) savedMessages.push(row);
+    if (row && !savedMessages.some(message => message.id === row.id)) savedMessages.push(row);
+    else if (row) savedMessages = savedMessages.map(message => message.id === row.id ? row : message);
+  };
+  const releasePendingUser = () => {
+    if (!pendingUserCaption) return false;
+    const candidate = pendingUserCaption;
+    const final = pendingUserFinal;
+    pendingUserCaption = '';
+    pendingUserFinal = false;
+    if (isEchoTranscript(candidate, lastAssistantCaption)) return false;
+    userCaption = candidate;
+    userCaptionClosed = final;
+    send({ type: 'caption', role: 'user', text: candidate, final });
+    if (final) send({ type: 'state', state: 'thinking' });
+    return true;
   };
   const finish = (reason = 'ended', message = '') => {
     if (finished) return;
@@ -3587,6 +3623,7 @@ function handleCoachVoiceSocket(req, socket) {
     clearTimeout(maxTimer);
     clearTimeout(warningTimer);
     clearTimeout(idleTimer);
+    releasePendingUser();
     flushUser();
     flushAssistant();
     if (user && coachVoiceSockets.get(user.id) === socket) coachVoiceSockets.delete(user.id);
@@ -3659,6 +3696,8 @@ function handleCoachVoiceSocket(req, socket) {
             armIdle();
             const pcm24 = Buffer.from(event.data, 'base64');
             if (pcm24.length >= 2 && pcm24.length <= 1024 * 1024) {
+              assistantSpeakingUntil = Math.max(assistantSpeakingUntil, now() + Math.ceil(pcm24.length / 48) + 500);
+              lastAssistantAt = now();
               send({ type: 'audio', data: resamplePcm16(pcm24, 24000, 16000).toString('base64') });
               send({ type: 'state', state: 'speaking' });
             }
@@ -3667,18 +3706,45 @@ function handleCoachVoiceSocket(req, socket) {
           if (event.type === 'caption') {
             armIdle();
             if (event.role === 'user') {
+              const base = pendingUserCaption || (userCaptionClosed ? '' : userCaption);
+              const candidate = appendVoiceCaption(base, event.text);
+              const echoReference = assistantCaption || lastAssistantCaption;
+              const echoWindow = now() < assistantSpeakingUntil || now() - lastAssistantAt < 3000;
+              if (echoWindow && isEchoTranscript(candidate, echoReference)) {
+                pendingUserCaption = '';
+                pendingUserFinal = false;
+                return;
+              }
+              if (echoWindow && now() >= interruptOpenUntil) {
+                pendingUserCaption = candidate;
+                pendingUserFinal = event.final === true;
+                return;
+              }
+              pendingUserCaption = '';
+              pendingUserFinal = false;
               if (assistantCaption) { flushAssistant(); turnNumber += 1; }
-              userCaption += event.text;
+              userCaption = candidate;
+              userCaptionClosed = event.final === true;
               if (event.final) send({ type: 'state', state: 'thinking' });
             } else {
               flushUser();
-              assistantCaption += event.text;
+              assistantCaption = appendVoiceCaption(assistantCaption, event.text);
+              lastAssistantCaption = assistantCaption;
+              lastAssistantAt = now();
+              if (pendingUserCaption && isEchoTranscript(pendingUserCaption, assistantCaption)) {
+                pendingUserCaption = '';
+                pendingUserFinal = false;
+              }
             }
             send({ type: 'caption', role: event.role, text: event.text, final: event.final === true });
             return;
           }
           if (event.type === 'interrupted') {
             flushAssistant();
+            releasePendingUser();
+            assistantSpeakingUntil = 0;
+            strongMicChunks = 0;
+            heldMicAudio = [];
             turnNumber += 1;
             send({ type: 'interrupted' });
             send({ type: 'state', state: 'listening' });
@@ -3687,7 +3753,12 @@ function handleCoachVoiceSocket(req, socket) {
           if (event.type === 'turn_complete') {
             flushUser();
             flushAssistant();
+            assistantSpeakingUntil = Math.max(assistantSpeakingUntil, now() + 500);
+            lastAssistantAt = now();
+            strongMicChunks = 0;
+            heldMicAudio = [];
             turnNumber += 1;
+            if (releasePendingUser()) flushUser();
             send({ type: 'turn_complete' });
             send({ type: 'state', state: 'listening' });
             return;
@@ -3757,6 +3828,26 @@ function handleCoachVoiceSocket(req, socket) {
       if (!/^[A-Za-z0-9+/]+={0,2}$/.test(event.data)) return;
       const pcm = Buffer.from(event.data, 'base64');
       if (pcm.length < 2 || pcm.length > 65536 || pcm.length % 2 !== 0) return;
+      if (now() < assistantSpeakingUntil && now() >= interruptOpenUntil) {
+        if (!isStrongInterruptLevel(pcm16Level(pcm))) {
+          strongMicChunks = 0;
+          heldMicAudio = [];
+          return;
+        }
+        strongMicChunks += 1;
+        heldMicAudio.push(event.data);
+        if (strongMicChunks < 2) return;
+        strongMicChunks = 0;
+        interruptOpenUntil = now() + 1800;
+        assistantSpeakingUntil = 0;
+        for (const data of heldMicAudio) {
+          upstream.sendJson({ realtimeInput: { audio: { data, mimeType: 'audio/pcm;rate=16000' } } });
+        }
+        heldMicAudio = [];
+        return;
+      }
+      strongMicChunks = 0;
+      heldMicAudio = [];
       upstream.sendJson({ realtimeInput: { audio: { data: event.data, mimeType: 'audio/pcm;rate=16000' } } });
       return;
     }
@@ -3771,7 +3862,7 @@ function handleCoachVoiceSocket(req, socket) {
       pendingTyped = text;
       const row = saveVoiceTranscript(user.id, conversation.id, 'user', text, `voice-${sessionId}-${turnNumber}-user`);
       if (row) savedMessages.push(row);
-      send({ type: 'caption', role: 'user', text, final: true, typed: true });
+      send({ type: 'caption', role: 'user', text: normalizeVoiceCaption(text), final: true, typed: true });
       send({ type: 'state', state: 'thinking' });
       upstream.sendJson({ realtimeInput: { text } });
       return;

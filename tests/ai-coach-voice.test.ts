@@ -3,7 +3,9 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   appendCaption, base64ToBytes, bytesToBase64, captionWordVisual, coachVoiceHeading,
-  coachVoiceNativeLoadMessage, coachVoiceStatus, coachVoiceSubtitle, splitCaptionWords,
+  coachVoiceNativeLoadMessage, coachVoiceStatus, coachVoiceSubtitle, isEchoCaption,
+  isStrongInterruptLevel, mergeTranscriptText, nextCaptionWordIndex, normalizeCaptionSpacing,
+  pcm16Level, splitCaptionWords,
   initializeCoachVoiceAudio, loadCoachVoiceExpoAudio, loadCoachVoiceNativeAudio,
   COACH_VOICE_EXPO_AUDIO_MISSING_MESSAGE, COACH_VOICE_FRESH_BUILD_MESSAGE,
   COACH_VOICE_PACKAGE_IMPORT_FAILED_MESSAGE, COACH_VOICE_PACKAGE_SHAPE_INVALID_MESSAGE,
@@ -28,6 +30,42 @@ describe('AI Coach voice conversation', () => {
     expect(captionWordVisual(1).opacity).toBeLessThan(captionWordVisual(0).opacity);
     expect(captionWordVisual(3).translateY).toBeLessThan(captionWordVisual(1).translateY);
     expect(captionWordVisual(-1).highlighted).toBe(false);
+  });
+
+
+  it('finishes captions and blocks echo fragments', () => {
+    expect(normalizeCaptionSpacing("You've had 32grams of protein today towards yourremaining 105 gram goal.To reach your target"))
+      .toBe("You've had 32 grams of protein today towards your remaining 105 gram goal. To reach your target");
+    expect(appendCaption('You could add', 'items like paneer')).toBe('You could add items like paneer');
+    expect(nextCaptionWordIndex(4, 6, 'speaking', false)).toBe(5);
+    expect(nextCaptionWordIndex(5, 6, 'speaking', false)).toBe(5);
+    expect(nextCaptionWordIndex(5, 6, 'listening', true)).toBe(6);
+    expect(nextCaptionWordIndex(7, 6, 'listening', true)).toBe(8);
+    expect(isEchoCaption('To reach your', "You've had 32 grams today. To reach your 105 gram goal, you could add paneer.")).toBe(true);
+    expect(isEchoCaption('Wait stop', "You've had 32 grams today. To reach your 105 gram goal.")).toBe(false);
+    expect(mergeTranscriptText('To reach your 105 gram goal', 'you could add paneer'))
+      .toBe('To reach your 105 gram goal you could add paneer');
+    expect(mergeTranscriptText('One complete message', 'complete message')).toBe('One complete message');
+    const quiet = new Uint8Array(3200);
+    const loud = new Uint8Array(3200);
+    for (let index = 0; index < loud.length; index += 2) {
+      const value = index % 4 === 0 ? 18000 : -18000;
+      loud[index] = value & 255;
+      loud[index + 1] = (value >> 8) & 255;
+    }
+    expect(isStrongInterruptLevel(pcm16Level(quiet))).toBe(false);
+    expect(isStrongInterruptLevel(pcm16Level(loud))).toBe(true);
+    const modal = read('client/AiCoachVoiceModal.tsx');
+    expect(modal).toContain('Echo blocked · Mic gated');
+    expect(modal).toContain('assistantComplete');
+    expect(modal).toContain('isEchoCaption(candidate, echoReference)');
+    expect(modal).toContain('isStrongInterruptLevel(pcm16Level(bytes))');
+    const screen = read('client/screens/AiChatScreen.tsx');
+    expect(screen).not.toContain('Active now');
+    const server = read('server/calorie-api/server.mjs');
+    expect(server).toContain('isEchoTranscript(candidate, echoReference)');
+    expect(server).toContain('mergeVoiceTranscript(existing.content, clean)');
+    expect(server).toContain('assistantSpeakingUntil');
   });
 
   it('keeps Design 1 Soft Cloud Morph exact on both themes', () => {
