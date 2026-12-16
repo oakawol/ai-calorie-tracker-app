@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 import { roomVideoExtension, roomVideoSaveProgress, type RoomVideoSaveProgress } from '../../shared/roomVideoSave';
-import { roomVideoSource, type RoomMessage } from './roomChat';
+import { cacheRoomMediaFile, roomMediaCachedUriSync, roomVideoSource, type RoomMessage } from './roomChat';
 
 export type RoomVideoSaveResult = 'saved' | 'cancelled' | 'permission';
 
@@ -48,7 +48,7 @@ export function startRoomVideoSave(
     if (!permission.granted) return 'permission';
     if (cancelled) return 'cancelled';
 
-    let fileUri = message.localUri ?? '';
+    let fileUri = message.localUri ?? roomMediaCachedUriSync(roomId, message) ?? '';
     if (fileUri) {
       onProgress(roomVideoSaveProgress(message.bytes, message.bytes, message.bytes));
     } else {
@@ -89,6 +89,11 @@ export function startRoomVideoSave(
         }
       }
       onProgress(roomVideoSaveProgress(message.bytes, message.bytes, message.bytes));
+      const downloadedUri = fileUri;
+      fileUri = await cacheRoomMediaFile(roomId, message, downloadedUri).catch(() => downloadedUri);
+      if (fileUri !== downloadedUri) {
+        await fileSystem.deleteAsync(downloadedUri, { idempotent: true }).catch(() => undefined);
+      }
     }
 
     if (cancelled) return 'cancelled';

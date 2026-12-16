@@ -11,7 +11,7 @@ import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
   connectRoomSocket, createRoom, deleteRoomMessage, deleteRoomMessageForMe, undoDeleteRoomMessageForMe, downloadRoomDocument, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, listRooms,
-  markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, removeRoomIcon, pinChatRoom, pinRoomMessage, reactToMessage, roomIconBytes, roomImageBase64, roomImageDataUri, roomImageFileUri, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
+  markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, removeRoomIcon, pinChatRoom, pinRoomMessage, reactToMessage, roomIconBytes, roomImageBase64, roomImageDataUri, roomImageFileUri, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, primeRoomMediaCache, primeRoomMediaCacheFromLibrary, removeCachedRoomMedia, removeCachedRoomMediaById, roomMediaCachedUriSync, roomMediaThumbCachedUriSync, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
   updateRoomProfile, type ChatRoom, type RoomMediaFilter, type RoomMessage, type RoomMusicState, type RoomSocket, type RoomWallpaperPresetId,
 } from '../../src/lib/roomChat';
 import { consumePendingChatRoom, registerChatNotifications, setActiveChatRoom } from '../../src/services/chatNotifications';
@@ -59,6 +59,7 @@ import { REPLY_CARD_HEIGHT, WALLPAPER_CONTRAST, replyCardSummary } from '../../s
 import { loadRoomQueue, newClientMessageId, persistQueuedBase64, persistQueuedFile, queuedFileBase64, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
 import { clearRoomCache, loadCachedRoomMessages, loadCachedRooms, removeCachedRoom, saveCachedRoomMessages, saveCachedRooms } from '../../src/lib/roomCache';
 import { cachedAvatarUriSync, hasExactCachedAvatar, loadCachedAvatarUri } from '../../src/lib/avatarCache';
+import { clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
 import { applyHiddenToRooms, applyMessageToRooms, applyRoomFieldToRooms, clearUnreadInRooms, mergeCachedWithFresh, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
 import { countNotViewed, deriveUnreadAnchor, UNREAD_ACCENT, unreadMessageIds, viewedReadAt, type UnreadAnchor } from '../../shared/unreadChat';
 
@@ -782,14 +783,16 @@ function DocumentBubble({ roomId, message, own, colors, onLongPress }: { roomId:
 }
 
 function ImageBubble({ roomId, message, onOpen, onLongPress }: { roomId: string; message: RoomMessage; onOpen: (message: RoomMessage) => void; onLongPress: (message: RoomMessage) => void }) {
-  const [uri, setUri] = useState<string | null>(null);
+  const [uri, setUri] = useState<string | null>(() => message.localUri ?? roomMediaThumbCachedUriSync(roomId, message));
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let alive = true;
     if (message.localUri) { setUri(message.localUri); return () => { alive = false; }; }
-    // Bubble shows the server thumbnail. Tap loads the original file.
-    roomImageThumbDataUri(roomId, message.id)
-      .catch(() => roomImageDataUri(roomId, message.id))
+    const saved = roomMediaThumbCachedUriSync(roomId, message);
+    if (saved) { setUri(saved); return () => { alive = false; }; }
+    // Bubble shows the saved quality 80 thumbnail. Tap opens the original.
+    roomImageThumbDataUri(roomId, message.id, message)
+      .catch(() => roomImageFileUri(roomId, message))
       .then(value => { if (alive) setUri(value); })
       .catch(() => { if (alive) setFailed(true); });
     return () => { alive = false; };
@@ -811,12 +814,14 @@ function ImageBubble({ roomId, message, onOpen, onLongPress }: { roomId: string;
 
 
 function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { roomId: string; message: RoomMessage; style: object; overlay?: string; onPress: () => void; onLongPress: () => void }) {
-  const [uri, setUri] = useState<string | null>(message.localUri ?? null);
+  const [uri, setUri] = useState<string | null>(() => message.localUri ?? roomMediaThumbCachedUriSync(roomId, message));
   useEffect(() => {
     let alive = true;
     if (message.localUri) { setUri(message.localUri); return () => { alive = false; }; }
-    roomImageThumbDataUri(roomId, message.id)
-      .catch(() => roomImageDataUri(roomId, message.id))
+    const saved = roomMediaThumbCachedUriSync(roomId, message);
+    if (saved) { setUri(saved); return () => { alive = false; }; }
+    roomImageThumbDataUri(roomId, message.id, message)
+      .catch(() => roomImageFileUri(roomId, message))
       .then(value => { if (alive) setUri(value); })
       .catch(() => undefined);
     return () => { alive = false; };
@@ -895,12 +900,14 @@ function AlbumBubble({ roomId, messages, onOpen, onLongPress }: { roomId: string
 
 function VideoBubble({ roomId, message, colors, onOpen }: { roomId: string; message: RoomMessage; colors: ReturnType<typeof useAppTheme>['colors']; onOpen: (message: RoomMessage) => void }) {
   const dm = dmChatTheme(useColorScheme());
-  const [thumb, setThumb] = useState<string | null>(null);
+  const [thumb, setThumb] = useState<string | null>(() => roomMediaThumbCachedUriSync(roomId, message));
   useEffect(() => {
     let alive = true;
-    roomVideoThumbDataUri(roomId, message.id).then(value => { if (alive) setThumb(value); }).catch(() => undefined);
+    const saved = roomMediaThumbCachedUriSync(roomId, message);
+    if (saved) { setThumb(saved); return () => { alive = false; }; }
+    roomVideoThumbDataUri(roomId, message.id, message).then(value => { if (alive) setThumb(value); }).catch(() => undefined);
     return () => { alive = false; };
-  }, [roomId, message.id, message.mediaStatus]);
+  }, [roomId, message, message.id, message.mediaStatus]);
   if (message.mediaStatus === 'processing') {
     return (
       <View style={[styles.imageBox, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
@@ -998,13 +1005,15 @@ function ReplyComposerCard({ roomId, message, editing, onCancel }: {
   const dm = dmChatTheme(scheme);
   const dark = scheme !== 'light';
   const summary = replyCardSummary(message, editing);
-  const [thumb, setThumb] = useState<string | null>(message.localUri ?? null);
+  const [thumb, setThumb] = useState<string | null>(() => message.localUri ?? roomMediaThumbCachedUriSync(roomId, message));
   useEffect(() => {
     let alive = true;
     if (!summary.showThumbnail) { setThumb(null); return; }
     if (message.localUri) { setThumb(message.localUri); return; }
+    const saved = roomMediaThumbCachedUriSync(roomId, message);
+    if (saved) { setThumb(saved); return; }
     const load = message.kind === 'video' ? roomVideoThumbDataUri : roomImageThumbDataUri;
-    load(roomId, message.id).then(value => { if (alive) setThumb(value); }).catch(() => { if (alive) setThumb(null); });
+    load(roomId, message.id, message).then(value => { if (alive) setThumb(value); }).catch(() => { if (alive) setThumb(null); });
     return () => { alive = false; };
   }, [message.id, message.kind, message.localUri, roomId, summary.showThumbnail]);
   const voiceBars = message.kind === 'voice'
@@ -1495,6 +1504,7 @@ export default function RoomChatScreen() {
     setMusicExpanded(false);
     musicRef.current = null;
     roomMusicState(room.id).then(next => { if (openRoomTokenRef.current === token) applyMusic(next); }).catch(() => { if (openRoomTokenRef.current === token) { musicRef.current = null; setMusic(null); } });
+    void primeRoomMediaCacheFromLibrary(room.id).catch(() => undefined);
     // Cached messages show instantly. Fresh messages refresh behind.
     const queuedHere = () => queueRef.current
       .filter(entry => entry.roomId === room.id)
@@ -1556,6 +1566,7 @@ export default function RoomChatScreen() {
     if (previous && previous !== accountId) {
       // Logout or account switch. The old account chat never shows again.
       void clearRoomCache(previous);
+      clearChatMediaCache(previous);
       clearRoomThumbCache();
       roomsRef.current = [];
       meRef.current = '';
@@ -1597,6 +1608,7 @@ export default function RoomChatScreen() {
     const socket = connectRoomSocket(event => {
       if (event.type === 'message') {
         socketRef.current?.sendDelivered(event.roomId, event.message.createdAt);
+        if (!event.message.deleted) primeRoomMediaCache(event.roomId, [event.message]);
         if (activeRoomRef.current === event.roomId) {
           setMessages(current => {
             if (current.some(item => item.id === event.message.id)) {
@@ -1624,10 +1636,14 @@ export default function RoomChatScreen() {
         }
         applyRooms(applyMessageToRooms(roomsRef.current, event.message, meRef.current, atBottomRef.current ? activeRoomRef.current : null));
       }
-      if (event.type === 'message_update' && activeRoomRef.current === event.roomId) {
-        setMessages(current => current.map(item => item.id === event.message.id ? mergeRoomMessageReceiptState(item, event.message) : item));
+      if (event.type === 'message_update') {
+        if (event.message.deleted) removeCachedRoomMedia(event.roomId, event.message);
+        if (activeRoomRef.current === event.roomId) {
+          setMessages(current => current.map(item => item.id === event.message.id ? mergeRoomMessageReceiptState(item, event.message) : item));
+        }
       }
       if (event.type === 'message_hidden') {
+        if (event.hidden) removeCachedRoomMediaById(event.roomId, event.messageId);
         if (activeRoomRef.current === event.roomId) {
           setMessages(current => {
             if (event.hidden) return current.filter(item => item.id !== event.messageId);
@@ -1733,6 +1749,14 @@ export default function RoomChatScreen() {
     }, 600);
     return () => { if (cacheSaveTimerRef.current) clearTimeout(cacheSaveTimerRef.current); };
   }, [messages, activeRoomId, hasMore, pinnedIds]);
+
+  useEffect(() => {
+    if (!activeRoomId || !messages.length) return;
+    for (const message of messages) {
+      if (message.deleted) removeCachedRoomMedia(activeRoomId, message);
+    }
+    primeRoomMediaCache(activeRoomId, messages);
+  }, [activeRoomId, messages]);
 
   useEffect(() => { messagesRef.current = messages; }, [messages]);
 
@@ -2503,7 +2527,7 @@ export default function RoomChatScreen() {
     void hapticButtonPress();
     setFullImageFailed(false);
     const sortedAlbum = album ? [...album].sort((a, b) => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt) : undefined;
-    setFullImage({ message, uri: message.localUri ?? null, album: sortedAlbum });
+    setFullImage({ message, uri: message.localUri ?? roomMediaCachedUriSync(activeRoom.id, message), album: sortedAlbum });
     if (message.localUri) return;
     roomImageFileUri(activeRoom.id, message)
       .then(uri => setFullImage(current => current?.message.id === message.id ? { ...current, message, uri } : current))
@@ -2535,7 +2559,7 @@ export default function RoomChatScreen() {
     void act(async () => {
       const mimeType = message.mimeType || 'image/jpeg';
       if (action === 'copy') {
-        const base64 = await roomImageBase64(activeRoom.id, message.id);
+        const base64 = await roomImageBase64(activeRoom.id, message.id, message);
         const copied = await copyRoomImage(base64).catch(() => false);
         if (!copied) {
           const fileUri = await roomImageFileUri(activeRoom.id, message);
@@ -2782,7 +2806,7 @@ export default function RoomChatScreen() {
                 onLongPress={() => Alert.alert(roomDisplayTitle(room, me), 'Room options', [
                   { text: room.pinned ? 'Unpin room' : 'Pin room', onPress: () => void act(async () => { await pinChatRoom(room.id, !room.pinned); await refreshRooms(); }) },
                   { text: room.muted ? 'Unmute notifications' : 'Mute notifications', onPress: () => void act(async () => { await muteChatRoom(room.id, !room.muted); await refreshRooms(); }) },
-                  { text: 'Leave room', style: 'destructive', onPress: () => void act(async () => { await leaveRoom(room.id); if (accountRef.current) await removeCachedRoom(accountRef.current, room.id); await refreshRooms(); }) },
+                  { text: 'Leave room', style: 'destructive', onPress: () => void act(async () => { await leaveRoom(room.id); clearChatMediaRoomCache(room.id, accountRef.current); if (accountRef.current) await removeCachedRoom(accountRef.current, room.id); await refreshRooms(); }) },
                   { text: 'Cancel', style: 'cancel' },
                 ])}
                 style={[styles.roomRow, { backgroundColor: colors.card, borderColor: room.unread > 0 ? dm.accent : 'transparent', borderWidth: room.unread > 0 ? 1.5 : 0 }]}>
@@ -3579,6 +3603,7 @@ export default function RoomChatScreen() {
           setActionFor(null);
           void act(async () => {
             await deleteRoomMessageForMe(activeRoom.id, target.id);
+            removeCachedRoomMedia(activeRoom.id, target);
             setMessages(current => current.filter(item => item.id !== target.id));
             setPinnedIds(current => current.filter(id => id !== target.id));
             if (replyTo?.id === target.id) setReplyTo(null);

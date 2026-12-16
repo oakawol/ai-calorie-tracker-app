@@ -16,6 +16,8 @@ import { AppUpdateCard } from '../AppUpdateCard';
 import AppIconPicker from '../AppIconPicker';
 import GenderOptions from '../GenderOptions';
 import { useAppTheme } from '../../src/theme/ThemeContext';
+import { chatMediaCacheStats, clearChatMediaCache, type ChatMediaCacheStats } from '../../src/lib/chatMediaCache';
+import { chatMediaCacheSizeLabel } from '../../shared/chatMediaCacheLogic';
 import { C, s, Page, Card, Heading, Button, Field } from '../ui';
 
 const HOME_NUTRIENTS = ['Protein', 'Fiber', 'Carbs', 'Fat', 'Sugar', 'Sodium', 'Iron', 'Calcium', 'Vitamin C', 'Vitamin D', 'Potassium', 'Magnesium'];
@@ -98,6 +100,7 @@ export default function SettingsScreen() {
   const [heightUnit, setHeightUnit] = useState<'cm' | 'ft'>('cm');
   const [heightInput, setHeightInput] = useState(String(n.profile.height));
   const [bodyFat, setBodyFat] = useState(Math.round(n.profile.bodyFatPct ?? 20));
+  const [chatMediaStats, setChatMediaStats] = useState<ChatMediaCacheStats>({ photos: 0, videos: 0, bytes: 0, chats: 0 });
 
   useEffect(() => {
     void AsyncStorage.getItem(LOCAL_KEY).then((raw) => {
@@ -117,11 +120,16 @@ export default function SettingsScreen() {
   };
 
   const sections = useMemo(() => [
-    'Personal Info', 'App Settings', 'App Updates', 'Body Fat Precision', 'Gemini API Key', 'Reset Password',
+    'Personal Info', 'App Settings', 'Chat Media', 'App Updates', 'Body Fat Precision', 'Gemini API Key', 'Reset Password',
     'Manage Subscription', 'Help and Support', 'Refer a Friend', 'Sources', 'About', 'Log Out',
   ], []);
   const visibleSections = sections.filter((section) => section.toLowerCase().includes(search.trim().toLowerCase())
-    || (section === 'App Settings' && 'system features nutrition notifications integrations language glass fasting'.includes(search.trim().toLowerCase())));
+    || (section === 'App Settings' && 'system features nutrition notifications integrations language glass fasting'.includes(search.trim().toLowerCase()))
+    || (section === 'Chat Media' && 'chat media cache storage photos videos phone offline clear'.includes(search.trim().toLowerCase())));
+
+  useEffect(() => {
+    if (openSection === 'Chat Media') setChatMediaStats(chatMediaCacheStats(n.user?.id));
+  }, [n.user?.id, openSection]);
 
   const sectionHeader = (title: string) => (
     <Pressable
@@ -282,6 +290,41 @@ export default function SettingsScreen() {
       )}
       {visibleSections.includes('App Settings') && openSection === 'App Settings' && <NativeIntegrationsCard />}
 
+      {visibleSections.includes('Chat Media') && (
+        <Card>
+          {sectionHeader('Chat Media')}
+          {openSection === 'Chat Media' && (
+            <>
+              <Text style={{ color: C.text, fontWeight: '900', fontSize: 18, lineHeight: 23, includeFontPadding: true }}>Chat media on phone</Text>
+              <Text style={s.sub}>Last 10 photos and last 10 videos from every chat stay ready offline. Older media downloads once when you open it.</Text>
+              {n.user ? (
+                <>
+                  <View style={{ backgroundColor: C.cardInner, borderRadius: 16, padding: 16, gap: 5 }}>
+                    <Text style={{ color: C.text, fontWeight: '900', fontSize: 17, lineHeight: 22, includeFontPadding: true }}>
+                      {chatMediaStats.photos} photos · {chatMediaStats.videos} videos
+                    </Text>
+                    <Text style={s.sub}>{chatMediaCacheSizeLabel(chatMediaStats.bytes)} on this phone{chatMediaStats.chats ? ` · ${chatMediaStats.chats} ${chatMediaStats.chats === 1 ? 'chat' : 'chats'}` : ''}</Text>
+                  </View>
+                  <Button
+                    title="Clear chat media cache"
+                    secondary
+                    onPress={() => {
+                      void hapticStrongSelection();
+                      clearChatMediaCache(n.user?.id);
+                      setChatMediaStats(chatMediaCacheStats(n.user?.id));
+                      setMessage('Chat media cache cleared. Photos and videos will save again when you open a chat.');
+                    }}
+                  />
+                  <Text style={s.sub}>Saved media stays private inside this app for your account. It clears when you log out or switch account.</Text>
+                </>
+              ) : (
+                <Text style={s.sub}>Sign in to save chat media on this phone.</Text>
+              )}
+            </>
+          )}
+        </Card>
+      )}
+
       {visibleSections.includes('App Updates') && (
         <>
           <Card>{sectionHeader('App Updates')}</Card>
@@ -396,6 +439,8 @@ export default function SettingsScreen() {
               <Text style={s.sub}>When you use the server scanner for a food photo or a packet label photo, it is sent to Cloudflare Workers AI Gemma 4 26B first. If that model is unavailable or returns an unusable answer, the same photo automatically goes to Google Gemini 3.5 Flash Lite, then Gemini 3.1 Flash Lite, then Cloudflare Gemma again so scanning does not stop. For a packet, the front photo and back label photo go together in one request so the model has both identity and printed nutrition context. Voice recordings go to Google Gemini. If pack weight or exact nutrition is not visible, the app asks you to scan the back label or check the label numbers before saving. Numbers are always shown for you to check and edit before saving.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Companion and profile photo</Text>
               <Text style={s.sub}>The companion sprite was generated for Oakawol Calorie Tracker and finished by Oakawol. Your profile photo is stored privately with your account and is shown only to you and members of chat rooms you join.</Text>
+              <Text style={{ color: C.text, fontWeight: '800' }}>Chat media on phone</Text>
+              <Text style={s.sub}>The last 10 photos and last 10 videos from every chat are saved in private app storage for your account so they open offline. Older media saves after you open it once. You can clear this cache in Settings. It also clears on logout, account switch and account deletion.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Food database sources</Text>
               <Text style={s.sub}>Barcode and packaged product data: Open Food Facts contributors. Database licence: Open Database License. Product page: world.openfoodfacts.org. Crowd sourced label data can be wrong or incomplete, so the app shows warnings and lets you correct it.</Text>
               <Text style={s.sub}>Generic food nutrition: U.S. Department of Agriculture, Agricultural Research Service, FoodData Central. Data are public domain under CC0 1.0. Source: fdc.nal.usda.gov.</Text>
@@ -426,7 +471,7 @@ export default function SettingsScreen() {
               <Text style={{ color: C.text, fontWeight: '800' }}>License</Text>
               <Text style={s.sub}>Personal use build shared with friends. App code and artwork stay with their owners unless a file says otherwise.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>Privacy</Text>
-              <Text style={s.sub}>Guest data stays on this device. Signed in meal photos are private to your account on the Oakawol server. Your Gemini key stays in secure device storage and is never built into the app. Health data from Apple Health or Health Connect is used only for your steps, active calories, weight and recovery and to save meals and weight you log. It is not sold.</Text>
+              <Text style={s.sub}>Guest data stays on this device. Signed in meal photos are private to your account on the Oakawol server. Recent chat photos and videos also stay in private app storage on this phone for offline opening. Your Gemini key stays in secure device storage and is never built into the app. Health data from Apple Health or Health Connect is used only for your steps, active calories, weight and recovery and to save meals and weight you log. It is not sold.</Text>
             </>
           )}
         </Card>

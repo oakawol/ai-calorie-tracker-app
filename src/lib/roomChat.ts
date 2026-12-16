@@ -1,6 +1,16 @@
 import { CALORIE_API_URL, oracleSessionToken } from './oracleAuth';
 import type { FaceLensSpec, FaceLensTrack } from '../../shared/faceLenses';
 import { roomImageExtension } from '../../shared/roomImage';
+import { roomVideoExtension } from '../../shared/roomVideoSave';
+import { chatMediaCacheKind, selectChatMediaCacheWindow } from '../../shared/chatMediaCacheLogic';
+import {
+  activeChatMediaCacheAccount,
+  cachedChatMediaThumbUriSync,
+  cachedChatMediaUriSync,
+  loadCachedChatMedia,
+  loadCachedChatMediaThumb,
+  removeCachedChatMedia,
+} from './chatMediaCache';
 import { sanitizeRoomMusicState } from '../../shared/roomMusic';
 import type { StepsSnapshot } from '../../shared/stepsCard';
 
@@ -603,17 +613,72 @@ export async function roomImageDataUri(roomId: string, messageId: string): Promi
   return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
 }
 
-// The bubble reads this small server thumbnail only.
-// The preview is a quality 80 derivative. The original file stays
-// untouched on the server and loads full HD only on tap or save.
-// One shared cache serves every bubble so scrolling never refetches.
+// The bubble reads the quality 80 server thumbnail first.
+// The thumbnail and the original both live in private phone storage.
+// Reopening a chat shows saved media from the first frame offline.
 const thumbCache = new Map<string, Promise<string>>();
 const THUMB_CACHE_MAX = 140;
 export function clearRoomThumbCache(): void {
   thumbCache.clear();
 }
-function cachedThumb(roomId: string, messageId: string): Promise<string> {
-  const key = `${roomId}:${messageId}`;
+
+export function roomMediaCachedUriSync(roomId: string, message: RoomMessage): string | null {
+  const kind = chatMediaCacheKind(message.kind);
+  if (!kind || message.deleted || message.queued) return null;
+  return cachedChatMediaUriSync(roomId, message.id, kind);
+}
+
+export function roomMediaThumbCachedUriSync(roomId: string, message: RoomMessage): string | null {
+  const kind = chatMediaCacheKind(message.kind);
+  if (!kind || message.deleted || message.queued) return null;
+  return cachedChatMediaThumbUriSync(roomId, message.id, kind)
+    ?? (kind === 'photo' ? cachedChatMediaUriSync(roomId, message.id, kind) : null);
+}
+
+export function removeCachedRoomMedia(roomId: string, message: RoomMessage): void {
+  const kind = chatMediaCacheKind(message.kind);
+  if (kind) removeCachedChatMedia(roomId, message.id, kind);
+  for (const key of [...thumbCache.keys()]) {
+    if (key.endsWith(`:${roomId}:${message.id}`)) thumbCache.delete(key);
+  }
+}
+
+export function removeCachedRoomMediaById(roomId: string, messageId: string): void {
+  removeCachedChatMedia(roomId, messageId, 'photo');
+  removeCachedChatMedia(roomId, messageId, 'video');
+  for (const key of [...thumbCache.keys()]) {
+    if (key.endsWith(`:${roomId}:${messageId}`)) thumbCache.delete(key);
+  }
+}
+
+async function roomThumbBytes(roomId: string, messageId: string): Promise<{ bytes: Uint8Array; mimeType: string }> {
+  const token = await oracleSessionToken();
+  if (!token) throw new Error('Sign in again.');
+  const response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/thumb`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw new Error('Thumbnail not found.');
+  return {
+    bytes: new Uint8Array(await response.arrayBuffer()),
+    mimeType: response.headers.get('content-type')?.split(';')[0] || 'image/jpeg',
+  };
+}
+
+function cachedThumb(
+  roomId: string,
+  message?: RoomMessage,
+  messageId = message?.id || '',
+  accountId: string | null | undefined = activeChatMediaCacheAccount(),
+): Promise<string> {
+  if (message) {
+    const kind = chatMediaCacheKind(message.kind);
+    const saved = kind
+      ? cachedChatMediaThumbUriSync(roomId, message.id, kind, accountId)
+        ?? (kind === 'photo' ? cachedChatMediaUriSync(roomId, message.id, kind, accountId) : null)
+      : null;
+    if (saved) return Promise.resolve(saved);
+  }
+  const key = `${accountId || 'guest'}:${roomId}:${messageId}`;
   const hit = thumbCache.get(key);
   if (hit) {
     thumbCache.delete(key);
@@ -621,14 +686,24 @@ function cachedThumb(roomId: string, messageId: string): Promise<string> {
     return hit;
   }
   const job = (async () => {
-    const token = await oracleSessionToken();
-    if (!token) throw new Error('Sign in again.');
-    const response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/thumb`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!response.ok) throw new Error('Thumbnail not found.');
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    return `data:image/jpeg;base64,${bytesToBase64(bytes)}`;
+    const kind = message ? chatMediaCacheKind(message.kind) : null;
+    if (message && kind) {
+      try {
+        return await loadCachedChatMediaThumb({
+          roomId,
+          messageId: message.id,
+          kind,
+          createdAt: message.createdAt,
+          accountId,
+          download: () => roomThumbBytes(roomId, message.id),
+        });
+      } catch {
+        const { bytes, mimeType } = await roomThumbBytes(roomId, message.id);
+        return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
+      }
+    }
+    const { bytes, mimeType } = await roomThumbBytes(roomId, messageId);
+    return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
   })();
   thumbCache.set(key, job);
   if (thumbCache.size > THUMB_CACHE_MAX) {
@@ -638,24 +713,155 @@ function cachedThumb(roomId: string, messageId: string): Promise<string> {
   job.catch(() => { if (thumbCache.get(key) === job) thumbCache.delete(key); });
   return job;
 }
-export async function roomImageThumbDataUri(roomId: string, messageId: string): Promise<string> {
-  return cachedThumb(roomId, messageId);
+export async function roomImageThumbDataUri(roomId: string, messageId: string, message?: RoomMessage): Promise<string> {
+  return cachedThumb(roomId, message, messageId);
 }
 
-// Full view and gallery save read the original bytes as a file.
-// No base64 copy and no recompression happens here.
+// Full view and gallery save use the stored original file on the phone.
+// An older photo downloads once here and then stays in the phone cache.
 export async function roomImageFileUri(roomId: string, message: RoomMessage): Promise<string> {
-  const { File, Paths } = await import('expo-file-system');
-  const file = new File(Paths.cache, `room-image-${message.id}.${roomImageExtension(message.mimeType)}`);
-  if (file.exists && message.bytes > 0 && file.size === message.bytes) return file.uri;
-  const { bytes } = await roomMediaBytes(roomId, message.id);
-  if (file.exists) file.delete();
-  file.create();
-  file.write(bytes);
-  return file.uri;
+  return loadCachedChatMedia({
+    roomId,
+    messageId: message.id,
+    kind: 'photo',
+    createdAt: message.createdAt,
+    extension: roomImageExtension(message.mimeType),
+    expectedBytes: message.bytes,
+    touch: true,
+    download: () => roomMediaBytes(roomId, message.id),
+  });
 }
 
-export async function roomImageBase64(roomId: string, messageId: string): Promise<string> {
+export async function roomVideoFileUri(roomId: string, message: RoomMessage): Promise<string> {
+  return loadCachedChatMedia({
+    roomId,
+    messageId: message.id,
+    kind: 'video',
+    createdAt: message.createdAt,
+    extension: roomVideoExtension(message.mimeType, message.fileName),
+    expectedBytes: message.bytes,
+    touch: true,
+    download: () => roomMediaBytes(roomId, message.id),
+  });
+}
+
+export async function cacheRoomMediaFile(roomId: string, message: RoomMessage, fileUri: string): Promise<string> {
+  const kind = chatMediaCacheKind(message.kind);
+  if (!kind) return fileUri;
+  return loadCachedChatMedia({
+    roomId,
+    messageId: message.id,
+    kind,
+    createdAt: message.createdAt,
+    extension: kind === 'photo'
+      ? roomImageExtension(message.mimeType)
+      : roomVideoExtension(message.mimeType, message.fileName),
+    expectedBytes: message.bytes,
+    touch: true,
+    download: async () => {
+      const { File } = await import('expo-file-system');
+      return {
+        bytes: new Uint8Array(await new File(fileUri).arrayBuffer()),
+        mimeType: message.mimeType,
+      };
+    },
+  });
+}
+
+const mediaPrimeQueue: { accountId: string; roomId: string; message: RoomMessage; phase: 'thumb' | 'media' }[] = [];
+const mediaPrimeKeys = new Set<string>();
+let mediaPrimeRunning = false;
+
+async function runRoomMediaPrimeQueue(): Promise<void> {
+  if (mediaPrimeRunning) return;
+  mediaPrimeRunning = true;
+  try {
+    while (mediaPrimeQueue.length) {
+      const next = mediaPrimeQueue.shift()!;
+      const key = `${next.accountId}:${next.roomId}:${next.message.id}:${next.phase}`;
+      if (activeChatMediaCacheAccount() !== next.accountId) {
+        mediaPrimeKeys.delete(key);
+        continue;
+      }
+      try {
+        const kind = chatMediaCacheKind(next.message.kind);
+        if (!kind) continue;
+        if (next.phase === 'thumb') {
+          if (!cachedChatMediaThumbUriSync(next.roomId, next.message.id, kind, next.accountId)) {
+            await cachedThumb(next.roomId, next.message, next.message.id, next.accountId).catch(() => undefined);
+          }
+          continue;
+        }
+        if (!cachedChatMediaUriSync(next.roomId, next.message.id, kind, next.accountId)) {
+          await loadCachedChatMedia({
+            roomId: next.roomId,
+            messageId: next.message.id,
+            kind,
+            createdAt: next.message.createdAt,
+            extension: kind === 'photo'
+              ? roomImageExtension(next.message.mimeType)
+              : roomVideoExtension(next.message.mimeType, next.message.fileName),
+            expectedBytes: next.message.bytes,
+            accountId: next.accountId,
+            download: () => roomMediaBytes(next.roomId, next.message.id),
+          });
+        }
+      } catch {
+        // Background saving is best effort. Opening the item retries once.
+      } finally {
+        mediaPrimeKeys.delete(key);
+      }
+    }
+  } finally {
+    mediaPrimeRunning = false;
+  }
+}
+
+// Save the last ten photos and last ten videos from known chat messages.
+// Work runs one file at a time so chat opening stays smooth.
+export function primeRoomMediaCache(roomId: string, messages: RoomMessage[]): void {
+  const accountId = activeChatMediaCacheAccount();
+  if (!accountId) return;
+  const window = selectChatMediaCacheWindow(messages);
+  for (const phase of ['thumb', 'media'] as const) {
+    for (const message of window) {
+      const kind = chatMediaCacheKind(message.kind);
+      if (!kind) continue;
+      const saved = phase === 'thumb'
+        ? cachedChatMediaThumbUriSync(roomId, message.id, kind, accountId)
+        : cachedChatMediaUriSync(roomId, message.id, kind, accountId);
+      if (saved) continue;
+      const key = `${accountId}:${roomId}:${message.id}:${phase}`;
+      if (mediaPrimeKeys.has(key)) continue;
+      mediaPrimeKeys.add(key);
+      mediaPrimeQueue.push({ accountId, roomId, message, phase });
+    }
+  }
+  void runRoomMediaPrimeQueue();
+}
+
+// Library pages find the true last ten photos and last ten videos even
+// when many newer text messages fill the first chat page.
+export async function primeRoomMediaCacheFromLibrary(roomId: string): Promise<void> {
+  const found: RoomMessage[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < 8; page += 1) {
+    const result = await roomLibrary(roomId, 'media', cursor);
+    found.push(...result.items);
+    const photos = found.filter(message => message.kind === 'image' && !message.deleted).length;
+    const videos = found.filter(message => message.kind === 'video' && !message.deleted && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed').length;
+    if ((photos >= 10 && videos >= 10) || !result.hasMore || !result.nextCursor) break;
+    cursor = result.nextCursor;
+  }
+  primeRoomMediaCache(roomId, found);
+}
+
+export async function roomImageBase64(roomId: string, messageId: string, message?: RoomMessage): Promise<string> {
+  if (message) {
+    const uri = await roomImageFileUri(roomId, message);
+    const { File } = await import('expo-file-system');
+    return bytesToBase64(new Uint8Array(await new File(uri).arrayBuffer()));
+  }
   const { bytes } = await roomMediaBytes(roomId, messageId);
   return bytesToBase64(bytes);
 }
@@ -812,11 +1018,22 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
 }
 
 
-export async function roomVideoThumbDataUri(roomId: string, messageId: string): Promise<string> {
-  return cachedThumb(roomId, messageId);
+export async function roomVideoThumbDataUri(roomId: string, messageId: string, message?: RoomMessage): Promise<string> {
+  return cachedThumb(roomId, message, messageId);
 }
 
-export async function roomVideoSource(roomId: string, messageId: string): Promise<{ uri: string; headers: Record<string, string> }> {
+export async function roomVideoSource(
+  roomId: string,
+  messageId: string,
+  message?: RoomMessage,
+): Promise<{ uri: string; headers: Record<string, string> }> {
+  if (message) {
+    const saved = roomMediaCachedUriSync(roomId, message);
+    if (saved) return { uri: saved, headers: {} };
+    // First open streams at once and saves the stored file in background.
+    // Later opens play from the phone with no download.
+    void roomVideoFileUri(roomId, message).catch(() => undefined);
+  }
   const token = await oracleSessionToken();
   if (!token) throw new Error('Sign in again.');
   return {

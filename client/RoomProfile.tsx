@@ -38,7 +38,9 @@ import { dmChatTheme } from '../shared/chatContrast';
 import { CHAT_PROFILE_TABS, extractRoomLinks, memberDisplayName, type RoomLibraryKind } from '../shared/chatProfile';
 import {
   downloadRoomDocument,
+  primeRoomMediaCache,
   roomImageThumbDataUri,
+  roomMediaThumbCachedUriSync,
   roomLibrary,
   roomVideoThumbDataUri,
   setRoomNickname,
@@ -101,19 +103,21 @@ function MediaThumb({ roomId, message, size, onPress }: {
 }) {
   const dm = dmChatTheme(useColorScheme());
   const key = `${roomId}:${message.id}`;
-  const [uri, setUri] = useState<string | null>(() => thumbCache.get(key) ?? null);
+  const [uri, setUri] = useState<string | null>(() => roomMediaThumbCachedUriSync(roomId, message) ?? thumbCache.get(key) ?? null);
   useEffect(() => {
     let live = true;
+    const saved = roomMediaThumbCachedUriSync(roomId, message);
+    if (saved) { setUri(saved); return () => { live = false; }; }
     if (uri) return () => { live = false; };
     const load = message.kind === 'video' ? roomVideoThumbDataUri : roomImageThumbDataUri;
-    void load(roomId, message.id)
+    void load(roomId, message.id, message)
       .then(next => {
         thumbCache.set(key, next);
         if (live) setUri(next);
       })
       .catch(() => undefined);
     return () => { live = false; };
-  }, [key, message.id, message.kind, roomId, uri]);
+  }, [key, message, message.id, message.kind, roomId, uri]);
   return (
     <Pressable
       accessibilityLabel={message.kind === 'video' ? 'Open video full screen' : 'Open photo full screen'}
@@ -199,6 +203,7 @@ export default function RoomProfile({
     }));
     try {
       const result = await roomLibrary(room.id, kind, reset ? null : current.cursor);
+      if (kind === 'media' && reset) primeRoomMediaCache(room.id, result.items);
       setLibrary(state => {
         const old = reset ? [] : state[kind].items;
         const known = new Set(old.map(item => item.id));

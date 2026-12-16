@@ -8,7 +8,7 @@ import {
   roomVideoSizeLabel,
   type RoomVideoSaveProgress,
 } from '../shared/roomVideoSave';
-import { roomVideoSource, type RoomMessage } from '../src/lib/roomChat';
+import { roomMediaCachedUriSync, roomVideoSource, type RoomMessage } from '../src/lib/roomChat';
 import { startRoomVideoSave, type RoomVideoSaveTask } from '../src/lib/roomVideoActions';
 import { hapticButtonPress, hapticStrongSelection } from '../src/utils/haptics';
 
@@ -88,7 +88,8 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
       return;
     }
     let alive = true;
-    setSource(null);
+    const savedUri = message.localUri ?? roomMediaCachedUriSync(roomId, message);
+    setSource(savedUri ? { uri: savedUri, headers: {} } : null);
     setLoadError('');
     setSaveState('idle');
     setSaveError('');
@@ -102,7 +103,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
         })
         .catch(() => { if (alive) setLoadError('Video could not be opened.'); });
     } else {
-      void Promise.all([import('expo-video'), roomVideoSource(roomId, message.id)])
+      void Promise.all([import('expo-video'), roomVideoSource(roomId, message.id, message)])
         .then(([mod, nextSource]) => {
           if (!alive) return;
           setVideoModule(mod);

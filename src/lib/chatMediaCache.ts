@@ -1,0 +1,363 @@
+import { Directory, File, Paths } from 'expo-file-system';
+import { Platform } from 'react-native';
+import {
+  chatMediaCacheAccountFolder,
+  chatMediaCacheFileName,
+  chatMediaCacheFilesToPrune,
+  chatMediaCacheIdentity,
+  chatMediaCacheRoomFolder,
+  findChatMediaCacheFile,
+  parseChatMediaCacheFileName,
+  type ChatMediaCacheKind,
+} from '../../shared/chatMediaCacheLogic';
+
+// Private phone storage for chat photos and videos.
+// Each chat keeps ten photos and ten videos under the signed in account.
+// Saved files render from the first frame and keep working offline.
+
+export type { ChatMediaCacheKind };
+
+export interface ChatMediaDownload {
+  bytes: Uint8Array;
+  mimeType?: string | null;
+}
+
+export interface ChatMediaCacheStats {
+  photos: number;
+  videos: number;
+  bytes: number;
+  chats: number;
+}
+
+let activeAccountId: string | null = null;
+const memory = new Map<string, string>();
+const pending = new Map<string, Promise<string>>();
+const accountGenerations = new Map<string, number>();
+const roomGenerations = new Map<string, number>();
+
+export function setActiveChatMediaCacheAccount(accountId: string | null): void {
+  activeAccountId = accountId || null;
+}
+
+export function activeChatMediaCacheAccount(): string | null {
+  return activeAccountId;
+}
+
+function accountDirectory(accountId: string): Directory | null {
+  if (Platform.OS === 'web') return null;
+  try {
+    return new Directory(Paths.document, 'chat-media-cache', chatMediaCacheAccountFolder(accountId));
+  } catch {
+    return null;
+  }
+}
+
+function mediaDirectory(
+  accountId: string,
+  roomId: string,
+  kind: ChatMediaCacheKind,
+  thumb = false,
+): Directory | null {
+  const account = accountDirectory(accountId);
+  if (!account) return null;
+  try {
+    return new Directory(account, chatMediaCacheRoomFolder(roomId), thumb ? `${kind}-thumb` : kind);
+  } catch {
+    return null;
+  }
+}
+
+function ensureDirectory(directory: Directory): void {
+  if (!directory.exists) directory.create({ intermediates: true, idempotent: true });
+}
+
+function listFiles(directory: Directory | null): File[] {
+  if (!directory) return [];
+  try {
+    if (!directory.exists) return [];
+    return directory.list().filter((item): item is File => item instanceof File && (item.size ?? 0) > 0);
+  } catch {
+    return [];
+  }
+}
+
+function memoryKey(accountId: string, roomId: string, kind: ChatMediaCacheKind, messageId: string, thumb: boolean): string {
+  return `${accountId}|${roomId}|${kind}|${thumb ? 'thumb' : 'media'}|${messageId}`;
+}
+
+function storedFile(
+  accountId: string,
+  roomId: string,
+  kind: ChatMediaCacheKind,
+  messageId: string,
+  thumb = false,
+): File | null {
+  return findChatMediaCacheFile(listFiles(mediaDirectory(accountId, roomId, kind, thumb)), messageId);
+}
+
+function deleteFile(file: File): void {
+  try { if (file.exists) file.delete(); } catch { /* Best effort cleanup. */ }
+}
+
+function pruneDirectory(
+  accountId: string,
+  roomId: string,
+  kind: ChatMediaCacheKind,
+  thumb = false,
+): void {
+  const directory = mediaDirectory(accountId, roomId, kind, thumb);
+  const files = listFiles(directory);
+  for (const file of chatMediaCacheFilesToPrune(files)) {
+    const parsed = parseChatMediaCacheFileName(file.name);
+    deleteFile(file);
+    if (!thumb && parsed) {
+      for (const candidate of listFiles(mediaDirectory(accountId, roomId, kind, true))) {
+        if (parseChatMediaCacheFileName(candidate.name)?.identity === parsed.identity) deleteFile(candidate);
+      }
+    }
+  }
+  for (const key of [...memory.keys()]) {
+    if (!key.startsWith(`${accountId}|${roomId}|${kind}|`)) continue;
+    const messageId = key.split('|').pop() || '';
+    const isThumb = key.includes('|thumb|');
+    if (!storedFile(accountId, roomId, kind, messageId, isThumb)) memory.delete(key);
+  }
+}
+
+function touchFile(
+  accountId: string,
+  roomId: string,
+  kind: ChatMediaCacheKind,
+  messageId: string,
+  file: File,
+): File {
+  const parsed = parseChatMediaCacheFileName(file.name);
+  if (!parsed) return file;
+  const now = Date.now();
+  if (parsed.lastAccessAt >= now - 1000) return file;
+  try {
+    file.rename(chatMediaCacheFileName(messageId, parsed.createdAt, now, parsed.extension));
+    memory.set(memoryKey(accountId, roomId, kind, messageId, false), file.uri);
+    pruneDirectory(accountId, roomId, kind);
+    return storedFile(accountId, roomId, kind, messageId) ?? file;
+  } catch {
+    return file;
+  }
+}
+
+export function cachedChatMediaUriSync(
+  roomId: string,
+  messageId: string,
+  kind: ChatMediaCacheKind,
+  accountId: string | null | undefined = activeAccountId,
+): string | null {
+  if (!accountId || !roomId || !messageId) return null;
+  const key = memoryKey(accountId, roomId, kind, messageId, false);
+  const remembered = memory.get(key);
+  if (remembered) return remembered;
+  const file = storedFile(accountId, roomId, kind, messageId);
+  if (!file) return null;
+  memory.set(key, file.uri);
+  return file.uri;
+}
+
+export function cachedChatMediaThumbUriSync(
+  roomId: string,
+  messageId: string,
+  kind: ChatMediaCacheKind,
+  accountId: string | null | undefined = activeAccountId,
+): string | null {
+  if (!accountId || !roomId || !messageId) return null;
+  const key = memoryKey(accountId, roomId, kind, messageId, true);
+  const remembered = memory.get(key);
+  if (remembered) return remembered;
+  const file = storedFile(accountId, roomId, kind, messageId, true);
+  if (!file) return null;
+  memory.set(key, file.uri);
+  return file.uri;
+}
+
+async function loadCachedFile(options: {
+  roomId: string;
+  messageId: string;
+  kind: ChatMediaCacheKind;
+  createdAt: number;
+  extension: string;
+  expectedBytes?: number;
+  thumb?: boolean;
+  touch?: boolean;
+  download: () => Promise<ChatMediaDownload>;
+  accountId?: string | null;
+}): Promise<string> {
+  const accountId = options.accountId ?? activeAccountId;
+  if (!accountId) throw new Error('Sign in again.');
+  const thumb = options.thumb === true;
+  const key = memoryKey(accountId, options.roomId, options.kind, options.messageId, thumb);
+  const existing = storedFile(accountId, options.roomId, options.kind, options.messageId, thumb);
+  if (existing) {
+    const ready = !thumb && options.touch
+      ? touchFile(accountId, options.roomId, options.kind, options.messageId, existing)
+      : existing;
+    memory.set(key, ready.uri);
+    return ready.uri;
+  }
+  const running = pending.get(key);
+  if (running) return running;
+  const accountGeneration = accountGenerations.get(accountId) ?? 0;
+  const roomGeneration = roomGenerations.get(`${accountId}|${options.roomId}`) ?? 0;
+  const job = (async () => {
+    const { bytes, mimeType } = await options.download();
+    if ((accountGenerations.get(accountId) ?? 0) !== accountGeneration
+      || (roomGenerations.get(`${accountId}|${options.roomId}`) ?? 0) !== roomGeneration) {
+      throw new Error('Chat media cache was cleared.');
+    }
+    if (!bytes.length) throw new Error('This media is no longer available.');
+    if (options.expectedBytes && options.expectedBytes > 0 && bytes.length !== options.expectedBytes) {
+      throw new Error('This media could not be saved on this phone. Please try again.');
+    }
+    const directory = mediaDirectory(accountId, options.roomId, options.kind, thumb);
+    if (!directory) {
+      let binary = '';
+      for (let index = 0; index < bytes.length; index += 8192) {
+        binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
+      }
+      const uri = `data:${mimeType || 'application/octet-stream'};base64,${btoa(binary)}`;
+      memory.set(key, uri);
+      return uri;
+    }
+    ensureDirectory(directory);
+    const lastAccessAt = options.touch ? Date.now() : options.createdAt;
+    const file = new File(
+      directory,
+      chatMediaCacheFileName(options.messageId, options.createdAt, lastAccessAt, options.extension),
+    );
+    if (file.exists) file.delete();
+    file.create();
+    file.write(bytes);
+    memory.set(key, file.uri);
+    pruneDirectory(accountId, options.roomId, options.kind, thumb);
+    const ready = storedFile(accountId, options.roomId, options.kind, options.messageId, thumb);
+    if (!ready) throw new Error('This media could not be saved on this phone. Please try again.');
+    memory.set(key, ready.uri);
+    return ready.uri;
+  })();
+  pending.set(key, job);
+  try {
+    return await job;
+  } finally {
+    if (pending.get(key) === job) pending.delete(key);
+  }
+}
+
+export function loadCachedChatMedia(options: {
+  roomId: string;
+  messageId: string;
+  kind: ChatMediaCacheKind;
+  createdAt: number;
+  extension: string;
+  expectedBytes?: number;
+  touch?: boolean;
+  download: () => Promise<ChatMediaDownload>;
+  accountId?: string | null;
+}): Promise<string> {
+  return loadCachedFile(options);
+}
+
+export function loadCachedChatMediaThumb(options: {
+  roomId: string;
+  messageId: string;
+  kind: ChatMediaCacheKind;
+  createdAt: number;
+  download: () => Promise<ChatMediaDownload>;
+  accountId?: string | null;
+}): Promise<string> {
+  return loadCachedFile({ ...options, extension: 'jpg', thumb: true });
+}
+
+export function removeCachedChatMedia(
+  roomId: string,
+  messageId: string,
+  kind: ChatMediaCacheKind,
+  accountId: string | null | undefined = activeAccountId,
+): void {
+  if (!accountId) return;
+  memory.delete(memoryKey(accountId, roomId, kind, messageId, false));
+  memory.delete(memoryKey(accountId, roomId, kind, messageId, true));
+  const identity = chatMediaCacheIdentity(messageId);
+  for (const thumb of [false, true]) {
+    for (const file of listFiles(mediaDirectory(accountId, roomId, kind, thumb))) {
+      if (parseChatMediaCacheFileName(file.name)?.identity === identity) deleteFile(file);
+    }
+  }
+}
+
+export function clearChatMediaRoomCache(
+  roomId: string,
+  accountId: string | null | undefined = activeAccountId,
+): void {
+  if (!accountId || !roomId) return;
+  roomGenerations.set(`${accountId}|${roomId}`, (roomGenerations.get(`${accountId}|${roomId}`) ?? 0) + 1);
+  for (const key of [...memory.keys()]) {
+    if (key.startsWith(`${accountId}|${roomId}|`)) memory.delete(key);
+  }
+  for (const key of [...pending.keys()]) {
+    if (key.startsWith(`${accountId}|${roomId}|`)) pending.delete(key);
+  }
+  const account = accountDirectory(accountId);
+  if (!account) return;
+  const room = new Directory(account, chatMediaCacheRoomFolder(roomId));
+  try {
+    if (room.exists) room.delete();
+  } catch {
+    // Best effort. The folder stays private to this app either way.
+  }
+}
+
+export function chatMediaCacheStats(
+  accountId: string | null | undefined = activeAccountId,
+): ChatMediaCacheStats {
+  const empty = { photos: 0, videos: 0, bytes: 0, chats: 0 };
+  if (!accountId) return empty;
+  const account = accountDirectory(accountId);
+  if (!account?.exists) return empty;
+  let photos = 0;
+  let videos = 0;
+  let bytes = 0;
+  let chats = 0;
+  try {
+    for (const room of account.list()) {
+      if (!(room instanceof Directory)) continue;
+      let roomHasMedia = false;
+      for (const kind of ['photo', 'video'] as const) {
+        const originals = listFiles(new Directory(room, kind));
+        if (kind === 'photo') photos += originals.length;
+        else videos += originals.length;
+        if (originals.length) roomHasMedia = true;
+        bytes += originals.reduce((sum, file) => sum + (file.size ?? 0), 0);
+        bytes += listFiles(new Directory(room, `${kind}-thumb`))
+          .reduce((sum, file) => sum + (file.size ?? 0), 0);
+      }
+      if (roomHasMedia) chats += 1;
+    }
+  } catch {
+    return empty;
+  }
+  return { photos, videos, bytes, chats };
+}
+
+export function clearChatMediaCache(accountId: string | null | undefined = activeAccountId): void {
+  if (!accountId) return;
+  accountGenerations.set(accountId, (accountGenerations.get(accountId) ?? 0) + 1);
+  for (const key of [...memory.keys()]) {
+    if (key.startsWith(`${accountId}|`)) memory.delete(key);
+  }
+  for (const key of [...pending.keys()]) {
+    if (key.startsWith(`${accountId}|`)) pending.delete(key);
+  }
+  const directory = accountDirectory(accountId);
+  try {
+    if (directory?.exists) directory.delete();
+  } catch {
+    // Best effort. The folder stays private to this app either way.
+  }
+}
