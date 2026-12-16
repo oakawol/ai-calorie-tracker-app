@@ -20,7 +20,7 @@ describe('message long press and swipe actions', () => {
   });
 
   it('uses a small swipe threshold with left reply and right react', () => {
-    expect(swipe).toContain('MESSAGE_SWIPE_TRIGGER = 28');
+    expect(swipe).toContain('MESSAGE_SWIPE_TRIGGER = 18');
     expect(swipe).toContain('gesture.dx <= -MESSAGE_SWIPE_TRIGGER');
     expect(swipe).toContain('callbacks.current.onReply()');
     expect(swipe).toContain('gesture.dx >= MESSAGE_SWIPE_TRIGGER');

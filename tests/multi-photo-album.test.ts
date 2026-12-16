@@ -51,9 +51,9 @@ describe('multi photo album', () => {
 });
 
 describe('message swipe direction', () => {
-  it('swipes right for Reply and left for reactions', () => {
-    expect(swipe).toContain('if (gesture.dx >= MESSAGE_SWIPE_TRIGGER) callbacks.current.onReply();');
-    expect(swipe).toContain('else if (gesture.dx <= -MESSAGE_SWIPE_TRIGGER) callbacks.current.onReact();');
-    expect(swipe).not.toContain('if (gesture.dx <= -MESSAGE_SWIPE_TRIGGER) callbacks.current.onReply();');
+  it('swipes left for Reply and right for reactions', () => {
+    expect(swipe).toContain('if (gesture.dx <= -MESSAGE_SWIPE_TRIGGER) callbacks.current.onReply();');
+    expect(swipe).toContain('else if (gesture.dx >= MESSAGE_SWIPE_TRIGGER) callbacks.current.onReact();');
+    expect(swipe).not.toContain('if (gesture.dx >= MESSAGE_SWIPE_TRIGGER) callbacks.current.onReply();');
   });
 });
