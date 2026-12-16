@@ -21,7 +21,7 @@ import { preparePhotoBase64 } from '../src/services/preparePhoto';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import { C } from './ui';
 
-type CapturedPhoto = { uri: string; base64: string; dataUri: string };
+type CapturedPhoto = { uri: string; base64: string; dataUri: string; width?: number; height?: number };
 
 export default function FoodCamera({ visible, initialGallery = false, chipLabel, hint, onHintChange, onClose, onAnalyze }: {
   visible: boolean;
@@ -52,10 +52,41 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
   const pinchDistance = useRef<number | null>(null);
   const pinchZoom = useRef(0);
   const exposureStart = useRef(0);
+  const [previewStage, setPreviewStage] = useState({ width: 0, height: 0 });
+  const [previewZoomed, setPreviewZoomed] = useState(false);
+  const [previewPinching, setPreviewPinching] = useState(false);
+  const previewScale = useRef(new Animated.Value(1)).current;
+  const previewTranslateX = useRef(new Animated.Value(0)).current;
+  const previewTranslateY = useRef(new Animated.Value(0)).current;
+  const previewScaleValue = useRef(1);
+  const previewTranslateValue = useRef({ x: 0, y: 0 });
+  const previewPinchDistance = useRef<number | null>(null);
+  const previewPinchScale = useRef(1);
+  const previewPanStart = useRef({ x: 0, y: 0 });
+  const previewLastTap = useRef(0);
+
+  const resetPreviewTransform = (animated = true) => {
+    previewScaleValue.current = 1;
+    previewTranslateValue.current = { x: 0, y: 0 };
+    setPreviewZoomed(false);
+    setPreviewPinching(false);
+    if (!animated) {
+      previewScale.setValue(1);
+      previewTranslateX.setValue(0);
+      previewTranslateY.setValue(0);
+      return;
+    }
+    Animated.parallel([
+      Animated.spring(previewScale, { toValue: 1, speed: 18, bounciness: 3, useNativeDriver: true }),
+      Animated.spring(previewTranslateX, { toValue: 0, speed: 18, bounciness: 3, useNativeDriver: true }),
+      Animated.spring(previewTranslateY, { toValue: 0, speed: 18, bounciness: 3, useNativeDriver: true }),
+    ]).start();
+  };
 
   useEffect(() => {
     if (!visible) return;
     setCaptured(null);
+    resetPreviewTransform(false);
     setError('');
     setExposure(0);
     setFocusPoint(null);
@@ -134,6 +165,74 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [exposure]);
 
+  const previewResponder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: event => event.nativeEvent.touches.length === 2 || previewScaleValue.current > 1.01,
+    onPanResponderGrant: (event: GestureResponderEvent) => {
+      const touches = event.nativeEvent.touches;
+      const first = touches[0];
+      const second = touches[1];
+      previewPanStart.current = { ...previewTranslateValue.current };
+      if (touches.length === 2 && first && second) {
+        previewPinchDistance.current = Math.hypot(first.pageX - second.pageX, first.pageY - second.pageY);
+        previewPinchScale.current = previewScaleValue.current;
+        setPreviewPinching(true);
+      }
+    },
+    onPanResponderMove: (event: GestureResponderEvent, gesture) => {
+      const touches = event.nativeEvent.touches;
+      const first = touches[0];
+      const second = touches[1];
+      if (touches.length === 2 && previewPinchDistance.current && first && second) {
+        const distance = Math.hypot(first.pageX - second.pageX, first.pageY - second.pageY);
+        const next = Math.max(1, Math.min(3, previewPinchScale.current * (distance / previewPinchDistance.current)));
+        previewScaleValue.current = next;
+        previewScale.setValue(next);
+        setPreviewZoomed(next > 1.01);
+        if (next <= 1.01) {
+          previewTranslateValue.current = { x: 0, y: 0 };
+          previewTranslateX.setValue(0);
+          previewTranslateY.setValue(0);
+        }
+        return;
+      }
+      if (previewScaleValue.current > 1.01) {
+        const limitX = previewStage.width * (previewScaleValue.current - 1) / 2;
+        const limitY = previewStage.height * (previewScaleValue.current - 1) / 2;
+        const next = {
+          x: Math.max(-limitX, Math.min(limitX, previewPanStart.current.x + gesture.dx)),
+          y: Math.max(-limitY, Math.min(limitY, previewPanStart.current.y + gesture.dy)),
+        };
+        previewTranslateValue.current = next;
+        previewTranslateX.setValue(next.x);
+        previewTranslateY.setValue(next.y);
+      }
+    },
+    onPanResponderRelease: (_event, gesture) => {
+      const wasPinching = previewPinchDistance.current !== null;
+      previewPinchDistance.current = null;
+      setPreviewPinching(false);
+      if (wasPinching) {
+        if (previewScaleValue.current <= 1.01) resetPreviewTransform();
+        return;
+      }
+      if (Math.abs(gesture.dx) > 8 || Math.abs(gesture.dy) > 8) return;
+      const now = Date.now();
+      if (now - previewLastTap.current < 320) {
+        previewLastTap.current = 0;
+        void hapticTabSelect();
+        resetPreviewTransform();
+      } else {
+        previewLastTap.current = now;
+      }
+    },
+    onPanResponderTerminate: () => {
+      previewPinchDistance.current = null;
+      setPreviewPinching(false);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [previewStage.height, previewStage.width]);
+
   const pickGallery = async () => {
     void hapticButtonPress();
     setError('');
@@ -157,8 +256,12 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
                 reader.readAsDataURL(file);
               });
               const base64 = await preparePhotoBase64(dataUri);
-              const photo = { uri: dataUri, base64, dataUri: 'data:image/jpeg;base64,' + base64 };
+              const size = await new Promise<{ width: number; height: number }>(resolve => {
+                Image.getSize(dataUri, (width, height) => resolve({ width, height }), () => resolve({ width: 3, height: 4 }));
+              });
+              const photo = { uri: dataUri, base64, dataUri: 'data:image/jpeg;base64,' + base64, ...size };
               setLastThumb(photo.uri);
+              resetPreviewTransform(false);
               setCaptured(photo);
             } catch (e) {
               setError(e instanceof Error ? e.message : 'Could not read that photo.');
@@ -183,8 +286,9 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
       if (!asset) return;
       setBusy(true);
       const base64 = await preparePhotoBase64(asset.uri, asset.width, asset.height);
-      const photo = { uri: asset.uri, base64, dataUri: 'data:image/jpeg;base64,' + base64 };
+      const photo = { uri: asset.uri, base64, dataUri: 'data:image/jpeg;base64,' + base64, width: asset.width, height: asset.height };
       setLastThumb(photo.uri);
+      resetPreviewTransform(false);
       setCaptured(photo);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not open that photo.');
@@ -200,8 +304,9 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
       const photo = await cameraRef.current?.takePictureAsync({ quality: 0.85 });
       if (!photo?.uri) throw new Error('Unable to capture photo. Try again.');
       const base64 = await preparePhotoBase64(photo.uri, photo.width, photo.height);
-      const next = { uri: photo.uri, base64, dataUri: 'data:image/jpeg;base64,' + base64 };
+      const next = { uri: photo.uri, base64, dataUri: 'data:image/jpeg;base64,' + base64, width: photo.width, height: photo.height };
       setLastThumb(next.uri);
+      resetPreviewTransform(false);
       setCaptured(next);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to capture photo. Try again.');
@@ -217,13 +322,15 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
   const close = () => {
     void hapticTabSelect();
     setCaptured(null);
+    resetPreviewTransform(false);
     onClose();
   };
 
+  const darkPreview = C.bg !== '#FFFFFF';
   const chip = (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: 'rgba(0,0,0,0.72)', borderColor: 'rgba(255,255,255,0.28)', borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: darkPreview ? 'rgba(0,0,0,0.72)' : 'rgba(255,255,255,0.92)', borderColor: darkPreview ? 'rgba(255,255,255,0.28)' : 'rgba(0,0,0,0.14)', borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 }}>
       <View style={{ width: 8, height: 8, borderRadius: 999, backgroundColor: '#FF8A3D' }} />
-      <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '800' }}>{chipLabel}</Text>
+      <Text style={{ color: darkPreview ? '#FFFFFF' : '#000000', fontSize: 13, fontWeight: '800' }}>{chipLabel}</Text>
     </View>
   );
 
@@ -262,40 +369,86 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
     </View>
   );
 
+  const previewAspect = captured?.width && captured?.height ? captured.width / captured.height : 3 / 4;
+  const previewPhotoWidth = previewStage.width > 0 && previewStage.height > 0
+    ? Math.min(previewStage.width, previewStage.height * previewAspect)
+    : undefined;
+  const previewPhotoHeight = previewPhotoWidth ? previewPhotoWidth / previewAspect : undefined;
   const capturePreview = captured && (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: '#000000' }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <Image source={{ uri: captured.uri }} resizeMode="cover" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: darkPreview ? '#000000' : '#FFFFFF' }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <Image source={{ uri: captured.uri }} resizeMode="cover" blurRadius={28}
+        style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
+      <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#000000', opacity: darkPreview ? 0.48 : 0.30 }} />
       <View style={{ paddingTop: insets.top + 10, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <Pressable accessibilityRole="button" accessibilityLabel="Retake photo"
-          onPress={() => { void hapticTabSelect(); setCaptured(null); setError(''); }}
-          style={{ minHeight: 44, borderRadius: 999, backgroundColor: 'rgba(0,0,0,0.72)', borderColor: 'rgba(255,255,255,0.35)', borderWidth: 1, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '800' }}>Retake</Text>
+          onPress={() => { void hapticTabSelect(); setCaptured(null); resetPreviewTransform(false); setError(''); }}
+          style={{ minHeight: 44, borderRadius: 999, backgroundColor: darkPreview ? 'rgba(0,0,0,0.72)' : 'rgba(255,255,255,0.92)', borderColor: darkPreview ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.14)', borderWidth: 1, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ color: darkPreview ? '#FFFFFF' : '#000000', fontSize: 15, fontWeight: '800' }}>Retake</Text>
         </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Use photo" onPress={analyze}
-          style={{ minHeight: 44, borderRadius: 999, backgroundColor: '#FFFFFF', paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ color: '#000000', fontSize: 15, fontWeight: '900' }}>Use photo</Text>
+          style={{ minHeight: 44, borderRadius: 999, backgroundColor: darkPreview ? '#FFFFFF' : '#000000', paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ color: darkPreview ? '#000000' : '#FFFFFF', fontSize: 15, fontWeight: '900' }}>Use photo</Text>
         </Pressable>
       </View>
       <View style={{ alignItems: 'center', marginTop: 12 }}>{chip}</View>
-      <View style={{ flex: 1 }} />
-      <View style={{ backgroundColor: '#0B0B0D', borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 22, paddingTop: 12, paddingBottom: insets.bottom + 18, gap: 14 }}>
-        <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.35)' }} />
-        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
-          <Text style={{ color: '#FFFFFF', fontSize: 19, fontWeight: '900' }}>Tell AI about this food</Text>
-          <Text style={{ color: 'rgba(255,255,255,0.55)', fontSize: 13, fontWeight: '700' }}>Optional</Text>
+      <View
+        accessibilityLabel="Whole photo preview. Pinch to inspect. Double tap to reset."
+        onLayout={event => {
+          const { width, height } = event.nativeEvent.layout;
+          if (Math.abs(width - previewStage.width) > 1 || Math.abs(height - previewStage.height) > 1) {
+            setPreviewStage({ width, height });
+          }
+        }}
+        style={{ flex: 1, marginHorizontal: 14, marginTop: 14, marginBottom: 14, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}
+        {...previewResponder.panHandlers}>
+        <Animated.View style={{
+          width: previewPhotoWidth ?? '100%',
+          height: previewPhotoHeight,
+          maxWidth: '100%',
+          maxHeight: '100%',
+          aspectRatio: previewAspect,
+          borderRadius: 22,
+          borderColor: 'rgba(255,255,255,0.92)',
+          borderWidth: 2,
+          overflow: 'hidden',
+          backgroundColor: '#000000',
+          shadowColor: '#000000',
+          shadowOffset: { width: 0, height: 8 },
+          shadowOpacity: 0.45,
+          shadowRadius: 14,
+          elevation: 8,
+          transform: [
+            { translateX: previewTranslateX },
+            { translateY: previewTranslateY },
+            { scale: previewScale },
+          ],
+        }}>
+          <Image source={{ uri: captured.uri }} resizeMode="contain" style={{ width: '100%', height: '100%' }} />
+        </Animated.View>
+        <View pointerEvents="none" style={{ position: 'absolute', bottom: 14, alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.82)', borderColor: 'rgba(255,255,255,0.38)', borderWidth: 1, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 8 }}>
+          <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '800' }}>
+            {previewPinching ? 'Pinch to inspect' : previewZoomed ? 'Double tap to reset' : 'Whole photo · No crop'}
+          </Text>
         </View>
-        <View style={{ backgroundColor: '#1B1B1F', borderColor: 'rgba(255,255,255,0.10)', borderWidth: 1, borderRadius: 18, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 10, gap: 6 }}>
+      </View>
+      <View style={{ backgroundColor: darkPreview ? '#000000' : '#FFFFFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 22, paddingTop: 12, paddingBottom: insets.bottom + 18, gap: 14 }}>
+        <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 999, backgroundColor: darkPreview ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.22)' }} />
+        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+          <Text style={{ color: darkPreview ? '#FFFFFF' : '#000000', fontSize: 19, fontWeight: '900' }}>Tell AI about this food</Text>
+          <Text style={{ color: darkPreview ? 'rgba(255,255,255,0.55)' : 'rgba(0,0,0,0.55)', fontSize: 13, fontWeight: '700' }}>Optional</Text>
+        </View>
+        <View style={{ backgroundColor: darkPreview ? '#1B1B1F' : '#F4F4F6', borderColor: darkPreview ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.10)', borderWidth: 1, borderRadius: 18, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 10, gap: 6 }}>
           <TextInput accessibilityLabel="Optional AI food hint"
             placeholder="Example: 2 roti, 1 bowl dal, less oil"
-            placeholderTextColor="rgba(255,255,255,0.45)"
+            placeholderTextColor={darkPreview ? 'rgba(255,255,255,0.45)' : 'rgba(0,0,0,0.45)'}
             value={hint}
             onChangeText={value => onHintChange(value.slice(0, 300))}
             multiline
             maxLength={300}
-            style={{ color: '#FFFFFF', fontSize: 15, lineHeight: 21, minHeight: 44, textAlignVertical: 'top', padding: 0 }} />
-          <Text style={{ color: 'rgba(255,255,255,0.45)', fontSize: 12, fontWeight: '700', textAlign: 'right' }}>{hint.length}/300</Text>
+            style={{ color: darkPreview ? '#FFFFFF' : '#000000', fontSize: 15, lineHeight: 21, minHeight: 44, textAlignVertical: 'top', padding: 0 }} />
+          <Text style={{ color: darkPreview ? 'rgba(255,255,255,0.45)' : 'rgba(0,0,0,0.45)', fontSize: 12, fontWeight: '700', textAlign: 'right' }}>{hint.length}/300</Text>
         </View>
-        {!!error && <Text accessibilityRole="alert" style={{ color: '#FF8A8A', fontSize: 13, fontWeight: '700' }}>{error}</Text>}
+        {!!error && <Text accessibilityRole="alert" style={{ color: darkPreview ? '#FF8A8A' : '#C62828', fontSize: 13, fontWeight: '700' }}>{error}</Text>}
         <Pressable accessibilityRole="button" accessibilityLabel="Analyze meal" disabled={busy} onPress={analyze}
           style={{ minHeight: 58, borderRadius: 999, backgroundColor: '#FF8A3D', alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.6 : 1 }}>
           <Text style={{ color: '#1A0E02', fontSize: 17, fontWeight: '900' }}>Analyze meal</Text>
@@ -303,7 +456,6 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
       </View>
     </KeyboardAvoidingView>
   );
-
   const cameraScreen = (
     <View style={{ flex: 1, backgroundColor: '#000000' }}>
       <View style={{ paddingTop: insets.top + 10, paddingBottom: 12, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#000000', zIndex: 3 }}>

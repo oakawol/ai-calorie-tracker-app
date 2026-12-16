@@ -25,6 +25,18 @@ describe('full screen food camera', () => {
     expect(camera).toContain('Analyze meal');
   });
 
+  it('fits the whole original photo with blurred fill and inspect gestures', () => {
+    expect(camera).toContain('resizeMode="contain"');
+    expect(camera).toContain('blurRadius={28}');
+    expect(camera).toContain('Whole photo · No crop');
+    expect(camera).toContain('Pinch to inspect');
+    expect(camera).toContain('Double tap to reset');
+    expect(camera).toContain('previewResponder');
+    expect(camera).toContain('previewAspect');
+    expect(camera).toContain("darkPreview ? '#000000' : '#FFFFFF'");
+    expect(camera).not.toContain('<Image source={{ uri: captured.uri }} resizeMode="cover" style={{ position:');
+  });
+
   it('shows permission state with settings and gallery', () => {
     expect(camera).toContain('Camera access is off');
     expect(camera).toContain('Open Settings');
