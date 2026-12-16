@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { buildGeminiLiveSetup, buildGeminiTranscribeLiveSetup, isEchoTranscript, isStrongInterruptLevel, mergeVoiceTranscript, normalizeGeminiLiveEvent, normalizeVoiceCaption, pcm16Level, resamplePcm16 } from './coach-voice.mjs';
+import { buildGeminiLiveSetup, buildGeminiTranscribeLiveSetup, geminiLiveErrorCode, isEchoTranscript, isStrongInterruptLevel, mergeVoiceTranscript, normalizeGeminiLiveEvent, normalizeVoiceCaption, pcm16Level, resamplePcm16 } from './coach-voice.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const TOKEN = 'voice-test-token';
@@ -71,6 +71,78 @@ function upgrade(socket, key) {
   socket.write(['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n'));
 }
 
+async function startVoiceTestServer(t, upstreamPort, seedUsage = null) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coach-voice-limit-test-'));
+  const dbPath = path.join(dir, 'calorie.db');
+  const db = new DatabaseSync(dbPath);
+  db.exec('CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL); CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL); CREATE TABLE coach_voice_usage (day TEXT NOT NULL, user_id TEXT NOT NULL, sessions INTEGER NOT NULL DEFAULT 0, seconds INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, user_id));');
+  db.prepare('INSERT INTO users VALUES (?, ?, ?)').run('voice-user', 'voice@example.com', Date.now());
+  db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)').run(
+    crypto.createHash('sha256').update(TOKEN).digest('hex'), 'voice-user', Date.now() + 86400000, Date.now(),
+  );
+  if (seedUsage) {
+    db.prepare('INSERT INTO coach_voice_usage VALUES (?, ?, ?, ?)').run(seedUsage.day, 'voice-user', seedUsage.sessions, seedUsage.seconds);
+  }
+  db.close();
+  const port = 24000 + Math.floor(Math.random() * 10000);
+  const child = spawn(process.execPath, [path.join(here, 'server.mjs')], {
+    cwd: dir,
+    env: {
+      ...process.env,
+      PORT: String(port),
+      DB_PATH: dbPath,
+      PHOTO_DIR: path.join(dir, 'photos'),
+      CHAT_MEDIA_DIR: path.join(dir, 'chat-media'),
+      FOOD_SPRITE_DIR: path.join(dir, 'sprites'),
+      UPDATES_DIR: path.join(dir, 'updates'),
+      AUTH_SECRET: 'test-secret-that-is-long-enough-for-voice',
+      GEMINI_API_KEY: 'synthetic-test-key',
+      GEMINI_LIVE_WS_URL: `ws://127.0.0.1:${upstreamPort}/live`,
+      COHERE_API_KEY: '',
+      CLOUDFLARE_API_TOKEN: '',
+      CLOUDFLARE_ACCOUNT_ID: '',
+      RESEND_API_KEY: '',
+      SMTP_HOST: '',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  t.after(() => { child.kill('SIGKILL'); fs.rmSync(dir, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 50; i += 1) {
+    try {
+      const health = await (await fetch(`${base}/health`)).json();
+      if (health.ok) return { base, port, health };
+    } catch { /* starting */ }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error('voice test server did not start');
+}
+
+function connectVoiceClient(port, onEvent) {
+  const events = [];
+  const client = http.request({
+    host: '127.0.0.1', port, path: '/chat/voice/socket',
+    headers: {
+      Connection: 'Upgrade', Upgrade: 'websocket',
+      'Sec-WebSocket-Key': crypto.randomBytes(16).toString('base64'),
+      'Sec-WebSocket-Version': '13',
+    },
+  });
+  client.on('upgrade', (res, socket) => {
+    socket.on('data', frameReader(message => {
+      events.push(message);
+      onEvent?.(message, socket, events);
+    }));
+    socket.write(encodeFrame({
+      type: 'auth', token: TOKEN,
+      context: 'Today calories 1200 of 1800.',
+      voiceName: 'Aoede', language: 'auto',
+    }, true));
+  });
+  client.end();
+  return events;
+}
+
 test('voice helpers build setup normalize events and resample audio', () => {
   const setup = buildGeminiLiveSetup({ systemInstruction: 'Real context', voiceName: 'Kore', language: 'hindi' });
   assert.equal(setup.setup.model, 'models/gemini-4-live');
@@ -100,6 +172,13 @@ test('voice helpers build setup normalize events and resample audio', () => {
   });
   assert.deepEqual(transcribeEvents.map(event => event.type), ['interim_transcript', 'caption']);
   assert.equal(transcribeEvents[1].languageCode, 'en-IN');
+  assert.equal(geminiLiveErrorCode({ status: 429 }), 'quota');
+  assert.equal(geminiLiveErrorCode({ error: { status: 'RESOURCE_EXHAUSTED' } }), 'quota');
+  assert.equal(geminiLiveErrorCode({ message: 'Quota exceeded' }), 'quota');
+  assert.equal(geminiLiveErrorCode({ status: 500, message: 'Internal error' }), 'upstream');
+  assert.deepEqual(normalizeGeminiLiveEvent({ error: { code: 429, status: 'RESOURCE_EXHAUSTED' } }), [
+    { type: 'error', code: 'quota' },
+  ]);
   const pcm24 = Buffer.alloc(4800);
   for (let i = 0; i < 2400; i += 1) pcm24.writeInt16LE(i % 1000, i * 2);
   assert.equal(resamplePcm16(pcm24, 24000, 16000).length, 3200);
@@ -352,4 +431,72 @@ test('transcribe live socket streams interim and final food words', async t => {
   assert.equal(upstreamMessages[0].setup.model, 'models/gemini-transcribe-live-1');
   assert.deepEqual(upstreamMessages[0].setup.generationConfig.responseModalities, ['TEXT']);
   assert.equal(JSON.stringify(events).includes('synthetic-test-key'), false);
+});
+
+test('voice socket falls back to Gemini 3.8 Live when primary quota fails', async t => {
+  const upstreamModels = [];
+  const upstream = http.createServer();
+  upstream.on('upgrade', (req, socket) => {
+    upgrade(socket, req.headers['sec-websocket-key']);
+    socket.on('data', frameReader(message => {
+      if (!message.setup) return;
+      upstreamModels.push(message.setup.model);
+      if (message.setup.model === 'models/gemini-4-live') {
+        socket.write(encodeFrame({ error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded' } }));
+      } else {
+        socket.write(encodeFrame({ setupComplete: {} }));
+      }
+    }));
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const { port, health } = await startVoiceTestServer(t, upstream.address().port);
+  assert.equal(health.coachVoiceModel, 'gemini-4-live');
+  assert.equal(health.coachVoiceFallbackModel, 'gemini-3.8-live');
+  assert.equal(health.coachVoiceDailySessions, 60);
+  assert.equal(health.coachVoiceDailySeconds, 1800);
+  assert.equal(health.coachVoiceResetTimeZone, 'Asia/Kolkata');
+  const ready = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('fallback voice test timed out')), 8000);
+    connectVoiceClient(port, (message, socket, events) => {
+      if (message.type === 'ready') {
+        clearTimeout(timer);
+        resolve({ message, events });
+        socket.write(encodeFrame({ type: 'end' }, true));
+      }
+      if (message.type === 'error') {
+        clearTimeout(timer);
+        reject(new Error(message.message || 'voice fallback failed'));
+      }
+    });
+  });
+  assert.deepEqual(upstreamModels, ['models/gemini-4-live', 'models/gemini-3.8-live']);
+  assert.equal(ready.message.model, 'gemini-3.8-live');
+  assert.equal(ready.events.some(event => event.type === 'state' && event.state === 'thinking'), true);
+});
+
+test('voice daily limit message gives exact IST reset time', async t => {
+  const upstream = http.createServer();
+  upstream.on('upgrade', (req, socket) => {
+    upgrade(socket, req.headers['sec-websocket-key']);
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  const day = `${values.year}-${values.month}-${values.day}`;
+  const { port } = await startVoiceTestServer(t, upstream.address().port, { day, sessions: 60, seconds: 0 });
+  const error = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('daily limit voice test timed out')), 8000);
+    connectVoiceClient(port, message => {
+      if (message.type === 'error') {
+        clearTimeout(timer);
+        resolve(message);
+      }
+    });
+  });
+  assert.equal(error.code, 'daily_limit');
+  assert.equal(error.message, 'Today voice chat limit is complete. It resets at 12:00 AM IST.');
 });

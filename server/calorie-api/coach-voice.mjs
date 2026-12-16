@@ -241,9 +241,29 @@ export function buildGeminiTranscribeLiveSetup({ model = GEMINI_TRANSCRIBE_LIVE_
   };
 }
 
+export function geminiLiveErrorCode(value) {
+  const seen = new Set();
+  const parts = [];
+  const visit = entry => {
+    if (entry === null || entry === undefined || seen.has(entry)) return;
+    if (typeof entry === 'object') {
+      seen.add(entry);
+      for (const key of ['error', 'status', 'code', 'message', 'reason', 'details']) visit(entry[key]);
+      return;
+    }
+    parts.push(String(entry));
+  };
+  visit(value);
+  const text = parts.join(' ').toLowerCase();
+  return /\b429\b|resource[_\s]?exhausted|quota|rate[_\s]?limit|too many requests/.test(text)
+    ? 'quota'
+    : 'upstream';
+}
+
 export function normalizeGeminiLiveEvent(payload) {
   const events = [];
   if (!payload || typeof payload !== 'object') return events;
+  if (payload.error) events.push({ type: 'error', code: geminiLiveErrorCode(payload.error) });
   if (payload.setupComplete) events.push({ type: 'setup_complete' });
   if (payload.goAway) events.push({ type: 'go_away', timeLeft: payload.goAway.timeLeft || null });
   if (payload.sessionResumptionUpdate?.newHandle) {
@@ -329,6 +349,7 @@ export class GeminiLiveSocket {
     this.fragmentOpcode = 0;
     this.open = false;
     this.closed = false;
+    this.failed = false;
   }
 
   connect() {
@@ -372,7 +393,12 @@ export class GeminiLiveSocket {
         const head = handshake.subarray(0, split).toString('latin1');
         if (!/^HTTP\/1\.1 101\b/.test(head)) {
           clearTimeout(connectTimer);
-          this.fail(new Error('Gemini Live connection was rejected'));
+          const status = Number(head.match(/^HTTP\/1\.1\s+(\d+)/)?.[1] || 0);
+          const body = handshake.subarray(split + 4).toString('utf8').slice(0, 4096);
+          const error = new Error('Gemini Live connection was rejected');
+          error.status = status;
+          error.code = geminiLiveErrorCode({ status, message: body });
+          this.fail(error);
           socket.destroy();
           return;
         }
@@ -386,9 +412,11 @@ export class GeminiLiveSocket {
       }
       this.readFrames(chunk);
     });
-    socket.on('error', () => {
+    socket.on('error', cause => {
       clearTimeout(connectTimer);
-      this.fail(new Error('Gemini Live connection failed'));
+      const error = new Error('Gemini Live connection failed');
+      error.code = geminiLiveErrorCode(cause);
+      this.fail(error);
     });
     socket.on('close', () => {
       clearTimeout(connectTimer);
@@ -401,7 +429,9 @@ export class GeminiLiveSocket {
   }
 
   fail(error) {
-    if (this.closed) return;
+    if (this.closed || this.failed) return;
+    this.failed = true;
+    if (!error.code) error.code = geminiLiveErrorCode(error);
     this.onError?.(error);
   }
 
@@ -432,7 +462,23 @@ export class GeminiLiveSocket {
       const payload = Buffer.from(this.buffer.subarray(offset + maskLength, offset + maskLength + length));
       this.buffer = this.buffer.subarray(offset + maskLength + length);
       if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
-      if (opcode === 0x8) { this.close(); return; }
+      if (opcode === 0x8) {
+        const status = payload.length >= 2 ? payload.readUInt16BE(0) : 0;
+        const reason = payload.length > 2 ? payload.subarray(2).toString('utf8').slice(0, 512) : '';
+        const wasClosed = this.closed;
+        this.closed = true;
+        this.open = false;
+        try { this.socket?.end(); } catch { /* already gone */ }
+        if (!wasClosed) {
+          const error = new Error('Gemini Live connection closed');
+          error.status = status;
+          error.remoteClose = true;
+          error.code = geminiLiveErrorCode({ status, message: reason });
+          this.failed = true;
+          this.onError?.(error);
+        }
+        return;
+      }
       if (opcode === 0x9) { this.sendFrame(0x0a, payload); continue; }
       if (opcode === 0x0a) continue;
       if (opcode !== 0x0) {
