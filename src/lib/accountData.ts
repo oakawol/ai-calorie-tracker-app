@@ -62,6 +62,7 @@ export function foodSnapshot(food: Food): Food {
     waterMl: food.waterMl,
     favorite: food.favorite,
     generatedSpriteKey: food.generatedSpriteKey,
+    generatedImagePending: food.generatedImagePending,
     category: food.category,
     barcode: food.barcode,
     quantity: food.quantity,

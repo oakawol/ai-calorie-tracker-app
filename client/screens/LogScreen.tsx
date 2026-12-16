@@ -22,7 +22,7 @@ import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { combineFoods } from '../../shared/foodHistory';
 import { scaleIngredientEstimates } from '../../shared/ingredientEstimate';
 import { fiberGoalG, foodWaterEstimateMl, scaleMacros, sumMacros, waterGoalMl } from '../../shared/nutrition';
-import type { Food, FoodHistoryEntry, IndianFood, Macros, MealType, SavedFood, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
+import type { Food, FoodHistoryEntry, FoodLog, IndianFood, Macros, MealType, SavedFood, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
 import { scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
 import { getBundledIndianFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
 import { BarcodeNotFoundError, cacheBarcodeFood, getFoodByBarcode, searchFoods } from '../../src/services/openFoodFacts';
@@ -485,13 +485,6 @@ export default function LogScreen() {
     };
     setBaseExtras(extras);
     syncInputs(item.macros, 1, 'normal', extras);
-    if (item.source === 'ai_scan' && !item.image && !item.photoId && !item.generatedSpriteKey) {
-      void oracleGenerateFoodSprite(item.name).then(key => {
-        setFood(current => current && current.id === item.id && !current.photoId && !current.image
-          ? { ...current, generatedSpriteKey: key }
-          : current);
-      }).catch(() => undefined);
-    }
   };
   const changeQty = (next: number) => {
     setQty(next);
@@ -534,6 +527,31 @@ export default function LogScreen() {
     const photoId = await n.uploadMealPhoto(pendingPhoto.base64);
     return photoId ? { ...item, image: undefined, photoId } : { ...item, image: pendingPhoto.dataUri };
   };
+  const queueGeneratedFoodImage = React.useCallback((item: Food, addPromise: Promise<FoodLog>) => {
+    if (item.source !== 'ai_scan' || item.image || item.photoId || item.generatedSpriteKey || item.barcode) return;
+    void addPromise.then(async log => {
+      try {
+        const ingredientQuantity = item.ingredients?.length
+          ? item.ingredients.map(ingredient => ingredient.quantity + ' ' + ingredient.name).join(' and ')
+          : '';
+        const key = await oracleGenerateFoodSprite(item.name, ingredientQuantity || item.quantity || item.serving);
+        await n.attachGeneratedFoodImage(log.id, key);
+      } catch {
+        await n.attachGeneratedFoodImage(log.id, null).catch(() => undefined);
+      }
+    }).catch(() => undefined);
+  }, [n]);
+  const foodImageRetryStartedAt = React.useRef(Date.now());
+  const foodImageRetryIds = React.useRef(new Set<string>());
+  useEffect(() => {
+    for (const log of n.logs) {
+      if (!log.generatedImagePending || log.generatedSpriteKey || log.image || log.photoId) continue;
+      if (Date.parse(log.createdAt) >= foodImageRetryStartedAt.current) continue;
+      if (foodImageRetryIds.current.has(log.id)) continue;
+      foodImageRetryIds.current.add(log.id);
+      queueGeneratedFoodImage(log, Promise.resolve(log));
+    }
+  }, [n.logs, queueGeneratedFoodImage]);
   const correctedBarcodeFood = (): Food | null => {
     if (!food?.barcode || !editName.trim()) return null;
     const grams = food.servingGrams;
@@ -1034,7 +1052,10 @@ export default function LogScreen() {
       onPreview={openPreview}
       onAdd={(foodToAdd, mealAtTap) => {
         setMessage('');
-        void n.addFood(foodToAdd, mealAtTap, n.selectedDate)
+        const item = { ...foodToAdd, generatedImagePending: foodToAdd.source === 'ai_scan' && !foodToAdd.image && !foodToAdd.photoId && !foodToAdd.generatedSpriteKey && !foodToAdd.barcode };
+        const addPromise = n.addFood(item, mealAtTap, n.selectedDate);
+        queueGeneratedFoodImage(item, addPromise);
+        void addPromise
           .then(() => setMessage(`Added to ${mealLabel(mealAtTap)}.`))
           .catch(error => setMessage(error instanceof Error ? error.message : 'Could not save. Food removed. Totals restored.'));
       }}
@@ -1240,6 +1261,7 @@ export default function LogScreen() {
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <Text style={s.label}>{entry.name}</Text>
           <Text style={s.sub}>{entry.serving} · P {entry.macros.protein} · C {entry.macros.carbs} · F {entry.macros.fat}</Text>
+          {!!entry.generatedImagePending && !entry.generatedSpriteKey && <Text style={{ color: C.coral, fontSize: 11, fontWeight: '800' }}>Creating food image…</Text>}
         </View>
         {n.mealAddStatus?.logId === entry.id && n.mealAddStatus.state === 'saved' && <PhaseOneAnimation kind="mealCheck" size={28} active loop={false} fallback={<Check color={C.green} size={16} strokeWidth={3} />} />}
         <Text style={{ color: C.text, fontWeight: '800' }}>{Math.round(entry.macros.calories)} kcal</Text>
@@ -1605,13 +1627,15 @@ export default function LogScreen() {
               const favoriteAtTap = favorite;
               const correctedBarcode = correctedBarcodeFood();
               const foodToAdd = pendingPhoto && item.source === 'ai_scan' && !item.photoId
-                ? { ...item, image: pendingPhoto.dataUri }
-                : item;
+                ? { ...item, image: pendingPhoto.dataUri, generatedImagePending: false }
+                : { ...item, generatedImagePending: item.source === 'ai_scan' && !item.image && !item.photoId && !item.generatedSpriteKey && !item.barcode };
               closePreview();
               setMode(null);
               setQuick({ name: '', brand: '', quantity: '', servingGrams: '', calories: '', protein: '', carbs: '', fat: '', fiber: '', sugar: '', sodium: '', saturatedFat: '' });
               setMessage('');
-              void n.addFood(foodToAdd, mealAtTap, dateAtTap)
+              const addPromise = n.addFood(foodToAdd, mealAtTap, dateAtTap);
+              queueGeneratedFoodImage(foodToAdd, addPromise);
+              void addPromise
                 .catch(error => setMessage(error instanceof Error ? error.message : 'Could not save. Food removed. Totals restored.'))
                 .finally(() => { addingRef.current = false; });
               if (correctedBarcode) {

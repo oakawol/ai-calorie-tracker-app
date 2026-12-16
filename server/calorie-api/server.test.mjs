@@ -114,7 +114,9 @@ test('health reports scanner not configured and published update', async t => {
   assert.equal(health.scannerVisionFallbackConfigured, false);
   assert.equal(health.scannerMultiImage, true);
   assert.equal(health.foodSpriteConfigured, false);
-  assert.equal(health.foodSpriteModel, 'gemini-2.5-flash-image');
+  assert.equal(health.foodSpriteModel, '@cf/black-forest-labs/flux-2-klein-4b');
+  assert.equal(health.foodImageModel, '@cf/black-forest-labs/flux-2-klein-4b');
+  assert.equal(health.foodImageStyleVersion, 'flux-food-v1');
   assert.equal(health.updatesPublished.ios.id, UPDATE_ID);
   assert.equal(health.updatesPublished.android, null);
 });
@@ -190,21 +192,73 @@ test('voice logging transcribes recorded audio then parses ingredients with Gemm
   assert.match(calls[1], /gemma-4-26b-a4b-it/);
 });
 
-test('food sprite requires login, then reports missing GEMINI_API_KEY clearly', async t => {
+test('food image requires login then reports missing Cloudflare config clearly', async t => {
   const { base } = await startServer(t);
   const anonymous = await fetch(`${base}/food-sprite`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Dal Tadka' }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Chapati and dal', quantity: '2 chapati and 1 bowl dal' }),
   });
   assert.equal(anonymous.status, 401);
   const signedIn = await fetch(`${base}/food-sprite`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
-    body: JSON.stringify({ name: 'Dal Tadka' }),
+    body: JSON.stringify({ name: 'Chapati and dal', quantity: '2 chapati and 1 bowl dal' }),
   });
   assert.equal(signedIn.status, 503);
   const body = await signedIn.json();
   assert.equal(body.code, 'food_sprite_not_configured');
-  assert.match(body.error, /GEMINI_API_KEY is missing/);
+  assert.match(body.error, /not configured/);
+});
+
+test('food image uses FLUX klein and caches by food quantity and style', async t => {
+  let calls = 0;
+  const png = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    Buffer.alloc(2048, 7),
+  ]);
+  const upstream = http.createServer((req, res) => {
+    let body = Buffer.alloc(0);
+    req.on('data', chunk => { body = Buffer.concat([body, chunk]); });
+    req.on('end', () => {
+      calls += 1;
+      assert.match(req.url, /flux-2-klein-4b/);
+      assert.match(String(req.headers['content-type']), /multipart\/form-data/);
+      assert.match(body.toString(), /no kawaii face/);
+      assert.match(body.toString(), /[24] chapati and 1 bowl dal/);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: true, result: { image: png.toString('base64') } }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
+  const { base } = await startServer(t, {
+    CLOUDFLARE_API_TOKEN: 'test-token',
+    CLOUDFLARE_ACCOUNT_ID: 'test-account',
+    CLOUDFLARE_AI_BASE_URL: upstreamBase,
+  });
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const request = quantity => fetch(`${base}/food-sprite`, {
+    method: 'POST', headers, body: JSON.stringify({ name: 'Chapati and dal', quantity }),
+  });
+  const [first, duplicate] = await Promise.all([request('2 chapati and 1 bowl dal'), request('2 chapati and 1 bowl dal')]);
+  assert.equal(first.status, 201);
+  assert.equal(duplicate.status, 201);
+  const firstBody = await first.json();
+  const duplicateBody = await duplicate.json();
+  assert.equal(firstBody.key, duplicateBody.key);
+  assert.equal(firstBody.model, '@cf/black-forest-labs/flux-2-klein-4b');
+  assert.equal(calls, 1);
+  const cached = await request('2 chapati and 1 bowl dal');
+  assert.equal(cached.status, 200);
+  assert.equal((await cached.json()).cached, true);
+  assert.equal(calls, 1);
+  const differentQuantity = await request('4 chapati and 1 bowl dal');
+  assert.equal(differentQuantity.status, 201);
+  assert.notEqual((await differentQuantity.json()).key, firstBody.key);
+  assert.equal(calls, 2);
+  const image = await fetch(`${base}/food-sprite/${firstBody.key}`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+  assert.equal(image.status, 200);
+  assert.ok((await image.arrayBuffer()).byteLength >= 1024);
 });
 
 test('update manifest serves multipart, json, 204 and assets per protocol v1', async t => {

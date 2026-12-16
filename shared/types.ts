@@ -21,7 +21,7 @@ export interface IngredientEstimate {
 }
 export interface Food {
   id: string; name: string; brand?: string; serving: string; macros: Macros;
-  image?: string; photoId?: string; generatedSpriteKey?: string; source: FoodSource; foodId?: string; waterMl?: number; favorite?: boolean;
+  image?: string; photoId?: string; generatedSpriteKey?: string; generatedImagePending?: boolean; source: FoodSource; foodId?: string; waterMl?: number; favorite?: boolean;
   category?: string; barcode?: string; quantity?: string; servingGrams?: number;
   nutritionPer100g?: Macros & { fiber?: number; sugar?: number; sodiumMg?: number; saturatedFat?: number };
   fiber?: number; sugar?: number; sodiumMg?: number; saturatedFat?: number;

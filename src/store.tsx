@@ -28,6 +28,7 @@ interface NutritionContext extends AccountData {
   syncStatus: 'local' | 'syncing' | 'synced' | 'error'; error: string | null; dismissError(): void;
   mealAddStatus: MealAddStatus | null; dismissMealAddStatus(): void;
   addFood(food: Food, meal: MealType, date?: string, options?: { waitForSave?: boolean }): Promise<FoodLog>; deleteFood(id: string): Promise<void>;
+  attachGeneratedFoodImage(logId: string, key: string | null): Promise<void>;
   addWeight(weight: number, date?: string): Promise<WeightLog>; deleteWeight(date?: string): Promise<void>; updateGoals(goals: Goals, profile?: Profile): Promise<void>;
   resetDemo(): Promise<void>;
   setDayComplete(date: string, complete: boolean): Promise<void>;
@@ -569,6 +570,26 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (options?.waitForSave) await backgroundSave;
       else void backgroundSave.catch(() => undefined);
       return log;
+    },
+    async attachGeneratedFoodImage(logId, key) {
+      const target = dataRef.current.logs.find(log => log.id === logId);
+      if (!target || target.photoId || target.image) return;
+      await mutate(current => {
+        const logs = current.logs.map(log => log.id === logId && !log.photoId && !log.image
+          ? { ...log, generatedSpriteKey: key ?? undefined, generatedImagePending: false }
+          : log);
+        const historyId = foodSnapshot(target).id;
+        const foodHistory = current.foodHistory.map(entry => entry.id === historyId && !entry.photoId && !entry.image
+          ? { ...entry, generatedSpriteKey: key ?? entry.generatedSpriteKey, generatedImagePending: false }
+          : entry);
+        const savedFoods = current.savedFoods.map(routine => ({
+          ...routine,
+          foods: routine.foods.map(food => food.name === target.name && food.serving === target.serving && !food.photoId && !food.image
+            ? { ...food, generatedSpriteKey: key ?? food.generatedSpriteKey, generatedImagePending: false }
+            : food),
+        }));
+        return { ...current, logs, foodHistory, savedFoods };
+      });
     },
     async deleteFood(logId) { const result = await mutate(current => { const logs = current.logs.filter(log => log.id !== logId); const used = new Set<string>(); logs.forEach(log => { if (log.photoId) used.add(log.photoId); }); current.savedFoods.forEach(r => r.foods.forEach(f => { if (f.photoId) used.add(f.photoId); })); return { ...current, logs, foodHistory: current.foodHistory.map(entry => entry.photoId && !used.has(entry.photoId) ? { ...entry, photoId: undefined } : entry), completedDays: current.completedDays.filter(day => day !== current.logs.find(log => log.id === logId)?.date) }; }); if (result) { cleanupOrphanPhotos(result.before, result.next); void hapticDelete(); const owner = userRef.current?.id; void healthWrite(() => removeMealFromHealth(logId, owner), owner); } },
     async saveRoutine(name, foods, meal) {
