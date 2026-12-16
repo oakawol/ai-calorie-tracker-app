@@ -186,7 +186,7 @@ export default function TodayScreen() {
   const zoneMax = Math.max(goal.calories * 1.25, total.calories * 1.05, 1);
   const hour = new Date().getHours();
   const firstName = firstNameFrom(n.profile.displayName);
-  const greeting = homeGreeting(hour, firstName);
+  const greeting = homeGreeting(hour, firstName).replace(', ', ',\n');
   const cuteNightLine = nightLine(hour, new Date().getDate());
 
   const act = async (fn: () => Promise<void>) => {

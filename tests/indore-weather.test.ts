@@ -7,6 +7,8 @@ const root = process.cwd();
 const component = fs.readFileSync(path.join(root, 'client/IndoreWeather.tsx'), 'utf8');
 const today = fs.readFileSync(path.join(root, 'client/screens/TodayScreen.tsx'), 'utf8');
 const server = fs.readFileSync(path.join(root, 'server/calorie-api/server.mjs'), 'utf8');
+const animated = fs.readFileSync(path.join(root, 'client/AnimatedWeatherIcon.tsx'), 'utf8');
+const notices = fs.readFileSync(path.join(root, 'THIRD_PARTY_NOTICES.md'), 'utf8');
 
 describe('Indore compact weather', () => {
   it('maps every approved weather icon', () => {
@@ -31,6 +33,23 @@ describe('Indore compact weather', () => {
     expect(component).toContain('Tap to refresh');
     expect(component).not.toContain('requestForegroundPermissions');
     expect(component).not.toContain('getCurrentPosition');
+  });
+
+  it('uses selected Meteocons Lottie icons with a safe old build fallback', () => {
+    for (const name of ['sun', 'moon', 'cloud', 'rain', 'thunderstorm', 'snow', 'fog', 'haze']) {
+      const file = path.join(root, 'assets/weather', name + '.json');
+      expect(fs.existsSync(file)).toBe(true);
+      const data = JSON.parse(fs.readFileSync(file, 'utf8')) as { layers?: unknown[] };
+      expect(Array.isArray(data.layers)).toBe(true);
+    }
+    expect(component).toContain('AnimatedWeatherIcon');
+    expect(animated).toContain("getViewManagerConfig('LottieAnimationView')");
+    expect(animated).toContain('isReduceMotionEnabled');
+    expect(animated).toContain('ExpoBattery');
+    expect(animated).toContain('AppState');
+    expect(notices).toContain('Bas Milius');
+    expect(notices).toContain('MIT License');
+    expect(today).toContain("replace(', ', ',\\n')");
   });
 
   it('uses fixed Indore server weather with cache', () => {

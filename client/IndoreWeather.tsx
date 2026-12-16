@@ -10,6 +10,7 @@ import { isIndoreWeather, type IndoreWeather as WeatherData, type WeatherIconKin
 import { CALORIE_API_URL } from '../src/lib/oracleAuth';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { hapticButtonPress, hapticStrongSelection } from '../src/utils/haptics';
+import AnimatedWeatherIcon from './AnimatedWeatherIcon';
 import { C } from './ui';
 
 const CACHE_KEY = 'oakawol.indoreWeather.v1';
@@ -61,6 +62,7 @@ export default React.memo(function IndoreWeather() {
   const [refreshing, setRefreshing] = useState(false);
   const [offline, setOffline] = useState(false);
   const [open, setOpen] = useState(false);
+  const [focused, setFocused] = useState(false);
   const mounted = useRef(true);
   const scale = useRef(new Animated.Value(0.92)).current;
   const opacity = useRef(new Animated.Value(0)).current;
@@ -98,6 +100,7 @@ export default React.memo(function IndoreWeather() {
 
   useFocusEffect(useCallback(() => {
     let active = true;
+    setFocused(true);
     void AsyncStorage.getItem(CACHE_KEY).then(raw => {
       if (!active || !raw) return;
       try {
@@ -112,6 +115,7 @@ export default React.memo(function IndoreWeather() {
     const timer = setInterval(() => { void refresh(false); }, REFRESH_MS);
     return () => {
       active = false;
+      setFocused(false);
       clearInterval(timer);
     };
   }, [refresh]));
@@ -151,10 +155,10 @@ export default React.memo(function IndoreWeather() {
       onPress={showDetail}
       style={({ pressed }) => ({
         minWidth: width < 350 ? 104 : 116,
-        minHeight: 38,
+        minHeight: 42,
         borderRadius: 999,
         paddingHorizontal: 11,
-        paddingVertical: 8,
+        paddingVertical: 7,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
@@ -169,7 +173,7 @@ export default React.memo(function IndoreWeather() {
         <View style={{ width: 42, height: 10, borderRadius: 999, backgroundColor: C.cardInner }} />
         <View style={{ width: 24, height: 10, borderRadius: 999, backgroundColor: C.cardInner }} />
       </> : weather ? <>
-        <WeatherIcon kind={weather.icon} />
+        <AnimatedWeatherIcon kind={weather.icon} size={27} active={focused && !open} fallback={<WeatherIcon kind={weather.icon} size={20} />} />
         <Text numberOfLines={1} style={{ color: C.text, fontSize: 13.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>Indore</Text>
         <Text numberOfLines={1} style={{ color: C.text, fontSize: 14.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{rounded(weather.temperature)}</Text>
       </> : <>
@@ -192,7 +196,7 @@ export default React.memo(function IndoreWeather() {
 
             {weather ? <>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                <WeatherIcon kind={weather.icon} size={44} />
+                <AnimatedWeatherIcon kind={weather.icon} size={68} active={open} fallback={<WeatherIcon kind={weather.icon} size={48} />} />
                 <Text style={{ color: C.text, fontSize: 54, lineHeight: 60, fontWeight: '900', letterSpacing: -2, includeFontPadding: true }}>{rounded(weather.temperature)}</Text>
                 <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                   <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: C.text, fontSize: 18, lineHeight: 23, fontWeight: '900', includeFontPadding: true }}>{weather.condition}</Text>
@@ -214,7 +218,7 @@ export default React.memo(function IndoreWeather() {
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 4 }}>
                   {weather.hourly.slice(0, 5).map((hour, index) => <View key={hour.time} style={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 7 }}>
                     <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color: C.muted, fontSize: 11.5, lineHeight: 15, fontWeight: '800' }}>{hourLabel(hour.time, index === 0)}</Text>
-                    <WeatherIcon kind={hour.icon} size={24} />
+                    <AnimatedWeatherIcon kind={hour.icon} size={31} active={open} fallback={<WeatherIcon kind={hour.icon} size={24} />} />
                     <Text style={{ color: C.text, fontSize: 14, lineHeight: 18, fontWeight: '900' }}>{rounded(hour.temperature)}</Text>
                   </View>)}
                 </View>
