@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Animated, KeyboardAvoidingView, Linking, Modal, Platform, Pressable,
+  AccessibilityInfo, Alert, Animated, Easing, KeyboardAvoidingView, Linking, Modal, Platform, Pressable,
   Share, Text, TextInput, View,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
@@ -9,7 +9,8 @@ import { requireOptionalNativeModule } from 'expo-modules-core';
 import { Camera, Captions, Image as ImageIcon, Mic, MicOff, Plus, Send, Settings2, Share2, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  appendCaption, base64ToBytes, bytesToBase64, coachVoiceNativeLoadMessage, coachVoiceStatus,
+  appendCaption, base64ToBytes, bytesToBase64, captionWordVisual, coachVoiceHeading,
+  coachVoiceNativeLoadMessage, coachVoiceStatus, coachVoiceSubtitle, splitCaptionWords,
   initializeCoachVoiceAudio, loadCoachVoiceExpoAudio, loadCoachVoiceNativeAudio,
   COACH_VOICE_START_FAILED_MESSAGE,
   type CoachVoiceAudioMode, type CoachVoiceState,
@@ -85,12 +86,148 @@ function loadExpoAudio() {
   ));
 }
 
+
+const CLOUD_LAYERS = [
+  { left: 8, top: 58, width: 210, height: 92, color: 'rgba(37,99,235,0.62)', factorX: -0.72, factorY: 0.42, rotate: '-8deg' },
+  { left: 58, top: 34, width: 224, height: 104, color: 'rgba(0,210,255,0.52)', factorX: 0.58, factorY: -0.5, rotate: '5deg' },
+  { left: 104, top: 66, width: 196, height: 92, color: 'rgba(130,90,255,0.48)', factorX: -0.44, factorY: 0.66, rotate: '9deg' },
+  { left: 28, top: 88, width: 238, height: 96, color: 'rgba(255,90,190,0.34)', factorX: 0.4, factorY: 0.3, rotate: '-4deg' },
+  { left: 76, top: 52, width: 190, height: 96, color: 'rgba(90,190,255,0.58)', factorX: -0.28, factorY: -0.38, rotate: '3deg' },
+  { left: 116, top: 42, width: 164, height: 86, color: 'rgba(190,235,255,0.56)', factorX: 0.24, factorY: 0.24, rotate: '-6deg' },
+] as const;
+
+function SoftCloudMorph({ cloud, breathe, volume, state }: {
+  cloud: Animated.Value;
+  breathe: Animated.Value;
+  volume: Animated.Value;
+  state: CoachVoiceState;
+}) {
+  const energy = state === 'speaking' ? 1 : state === 'listening' ? 0.58 : state === 'thinking' ? 0.34 : 0.46;
+  const scaleX = Animated.add(
+    breathe.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1.035] }),
+    Animated.multiply(volume, 0.1 * energy),
+  );
+  const scaleY = Animated.add(
+    breathe.interpolate({ inputRange: [0, 1], outputRange: [1.025, 0.965] }),
+    Animated.multiply(volume, 0.16 * energy),
+  );
+  const cloudX = cloud.interpolate({ inputRange: [0, 1], outputRange: [-30, 30] });
+  const cloudY = cloud.interpolate({ inputRange: [0, 1], outputRange: [9, -12] });
+  const turn = cloud.interpolate({ inputRange: [0, 1], outputRange: ['-2deg', '2deg'] });
+  return (
+    <Animated.View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={{ width: 320, height: 202, transform: [{ scaleX }, { scaleY }, { rotate: turn }] }}
+    >
+      <LinearGradient
+        colors={['rgba(59,130,246,0)', 'rgba(59,130,246,0.24)', 'rgba(147,197,253,0.1)', 'rgba(59,130,246,0)']}
+        locations={[0, 0.38, 0.68, 1]}
+        start={{ x: 0, y: 0.5 }}
+        end={{ x: 1, y: 0.5 }}
+        style={{ position: 'absolute', left: 0, right: 0, top: 22, height: 158, borderRadius: 999 }}
+      />
+      {CLOUD_LAYERS.map((layer, index) => (
+        <Animated.View
+          key={index}
+          style={{
+            position: 'absolute', left: layer.left, top: layer.top,
+            width: layer.width, height: layer.height, borderRadius: 999, overflow: 'hidden',
+            transform: [
+              { translateX: Animated.multiply(cloudX, layer.factorX) },
+              { translateY: Animated.multiply(cloudY, layer.factorY) },
+              { rotate: layer.rotate },
+            ],
+          }}
+        >
+          <LinearGradient
+            colors={['rgba(255,255,255,0)', layer.color, 'rgba(255,255,255,0)']}
+            locations={[0, 0.52, 1]}
+            start={{ x: 0, y: 0.5 }}
+            end={{ x: 1, y: 0.5 }}
+            style={{ flex: 1 }}
+          />
+          <LinearGradient
+            colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.2)', 'rgba(255,255,255,0)']}
+            locations={[0, 0.5, 1]}
+            start={{ x: 0.5, y: 0 }}
+            end={{ x: 0.5, y: 1 }}
+            style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}
+          />
+        </Animated.View>
+      ))}
+      <LinearGradient
+        colors={['rgba(190,235,255,0)', 'rgba(190,235,255,0.72)', 'rgba(255,255,255,0.34)', 'rgba(190,235,255,0)']}
+        locations={[0, 0.42, 0.62, 1]}
+        start={{ x: 0, y: 0.5 }}
+        end={{ x: 1, y: 0.5 }}
+        style={{ position: 'absolute', left: 76, top: 58, width: 178, height: 82, borderRadius: 999 }}
+      />
+    </Animated.View>
+  );
+}
+
+function CaptionWord({ word, age, dark, reducedMotion }: {
+  word: string;
+  age: number;
+  dark: boolean;
+  reducedMotion: boolean;
+}) {
+  const visual = captionWordVisual(age);
+  const progress = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    progress.setValue(0);
+    const animation = Animated.timing(progress, {
+      toValue: 1,
+      duration: reducedMotion ? 0 : 360,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [age, progress, reducedMotion]);
+  const opacity = progress.interpolate({ inputRange: [0, 1], outputRange: [visual.highlighted ? 0.35 : Math.min(1, visual.opacity + 0.28), visual.opacity] });
+  const translateY = progress.interpolate({ inputRange: [0, 1], outputRange: [visual.highlighted ? 3 : visual.translateY + 5, visual.translateY] });
+  const scale = progress.interpolate({ inputRange: [0, 1], outputRange: [visual.highlighted ? 0.92 : visual.scale + 0.018, visual.scale] });
+  return (
+    <Animated.View
+      style={{
+        opacity,
+        transform: [{ translateY }, { scale }],
+        borderRadius: 9,
+        paddingHorizontal: visual.highlighted ? 7 : 2,
+        paddingVertical: 2,
+        backgroundColor: visual.highlighted ? '#3791FF' : 'transparent',
+      }}
+    >
+      <Text
+        style={{
+          color: visual.highlighted ? '#FFFFFF' : dark ? '#FFFFFF' : '#0F121C',
+          fontSize: 20,
+          lineHeight: 25,
+          fontWeight: '800',
+          textShadowColor: age > 0 ? dark ? 'rgba(255,255,255,0.5)' : 'rgba(15,18,28,0.36)' : 'transparent',
+          textShadowOffset: { width: 0, height: age > 0 ? -2 : 0 },
+          textShadowRadius: age > 0 ? Math.min(10, 2 + age * 2) : 0,
+        }}
+      >
+        {word}
+      </Text>
+    </Animated.View>
+  );
+}
+
 export default function AiCoachVoiceModal({ visible, context, conversationId, onClose, onConversation }: Props) {
   const insets = useSafeAreaInsets();
   const dark = C.bg === '#000000';
   const [state, setState] = useState<CoachVoiceState>('connecting');
   const [caption, setCaption] = useState('');
   const [captionRole, setCaptionRole] = useState<'user' | 'assistant'>('assistant');
+  const [assistantCaption, setAssistantCaption] = useState('');
+  const [userCaption, setUserCaption] = useState('');
+  const [captionWordIndex, setCaptionWordIndex] = useState(0);
+  const [captionTurn, setCaptionTurn] = useState(0);
+  const [reducedMotion, setReducedMotion] = useState(false);
   const [captionsOn, setCaptionsOn] = useState(true);
   const [muted, setMuted] = useState(false);
   const [error, setError] = useState('');
@@ -115,6 +252,9 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
   const socketGenerationRef = useRef(0);
   const captionRef = useRef('');
   const captionRoleRef = useRef<'user' | 'assistant'>('assistant');
+  const assistantCaptionRef = useRef('');
+  const userCaptionRef = useRef('');
+  const assistantTurnClosedRef = useRef(true);
   const closeFinishedRef = useRef(false);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeConversationRef = useRef<string | null>(conversationId);
@@ -132,26 +272,44 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
   const languageRef = useRef(language);
   languageRef.current = language;
 
-  const orbScale = useMemo(() => Animated.add(
-    breathe.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1.045] }),
-    volume.interpolate({ inputRange: [0, 1], outputRange: [0, 0.13] }),
-  ), [breathe, volume]);
-  const cloudX = cloud.interpolate({ inputRange: [0, 1], outputRange: [-34, 34] });
-  const cloudY = cloud.interpolate({ inputRange: [0, 1], outputRange: [10, -14] });
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || reducedMotion) return;
     const a = Animated.loop(Animated.sequence([
-      Animated.timing(breathe, { toValue: 1, duration: 1900, useNativeDriver: true }),
-      Animated.timing(breathe, { toValue: 0, duration: 1900, useNativeDriver: true }),
+      Animated.timing(breathe, { toValue: 1, duration: 1900, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      Animated.timing(breathe, { toValue: 0, duration: 1900, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
     ]));
     const b = Animated.loop(Animated.sequence([
-      Animated.timing(cloud, { toValue: 1, duration: 5200, useNativeDriver: true }),
-      Animated.timing(cloud, { toValue: 0, duration: 5200, useNativeDriver: true }),
+      Animated.timing(cloud, { toValue: 1, duration: 5200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      Animated.timing(cloud, { toValue: 0, duration: 5200, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
     ]));
     a.start(); b.start();
     return () => { a.stop(); b.stop(); };
-  }, [breathe, cloud, visible]);
+  }, [breathe, cloud, reducedMotion, visible]);
+
+  useEffect(() => {
+    let alive = true;
+    void AccessibilityInfo.isReduceMotionEnabled().then(value => { if (alive) setReducedMotion(value); });
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', setReducedMotion);
+    return () => { alive = false; subscription.remove(); };
+  }, []);
+
+  const captionWords = useMemo(() => splitCaptionWords(assistantCaption), [assistantCaption]);
+  useEffect(() => {
+    if (!visible || !captionWords.length) return;
+    if (reducedMotion) {
+      setCaptionWordIndex(Math.max(0, captionWords.length - 1));
+      return;
+    }
+    const speaking = state === 'speaking';
+    const finished = state === 'listening' && captionWordIndex >= captionWords.length - 1;
+    if (!speaking && !finished) return;
+    if (captionWordIndex >= captionWords.length + 2) return;
+    const timer = setTimeout(() => {
+      setCaptionWordIndex(index => Math.min(index + 1, captionWords.length + 2));
+    }, speaking ? 310 : 520);
+    return () => clearTimeout(timer);
+  }, [captionWordIndex, captionWords.length, reducedMotion, state, visible]);
 
   const sendSocket = useCallback((payload: Record<string, unknown>) => {
     const socket = socketRef.current;
@@ -268,22 +426,39 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
       }
       if (type === 'caption' && typeof payload.text === 'string') {
         const role = payload.role === 'user' ? 'user' : 'assistant';
-        const base = role === captionRoleRef.current ? captionRef.current : '';
-        const next = appendCaption(base, payload.text, payload.typed === true);
+        if (role === 'assistant') {
+          const freshTurn = assistantTurnClosedRef.current;
+          const base = freshTurn ? '' : assistantCaptionRef.current;
+          const next = appendCaption(base, payload.text, payload.typed === true);
+          assistantTurnClosedRef.current = false;
+          assistantCaptionRef.current = next;
+          setAssistantCaption(next);
+          if (freshTurn) {
+            setCaptionTurn(turn => turn + 1);
+            setCaptionWordIndex(0);
+          }
+          captionRef.current = next;
+        } else {
+          const next = appendCaption(userCaptionRef.current, payload.text, payload.typed === true);
+          userCaptionRef.current = next;
+          setUserCaption(next);
+          captionRef.current = next;
+        }
         captionRoleRef.current = role;
-        captionRef.current = next;
         setCaptionRole(role);
-        setCaption(next);
+        setCaption(captionRef.current);
         if (payload.final === true) transcriptRef.current.push(`${role === 'user' ? 'You' : 'Coach'}: ${payload.text}`);
         return;
       }
       if (type === 'interrupted') {
+        assistantTurnClosedRef.current = true;
         try { nativeRef.current?.bargeIn(); } catch { /* gone */ }
         setState('listening');
         void hapticStrongSelection();
         return;
       }
       if (type === 'turn_complete') {
+        assistantTurnClosedRef.current = true;
         setState('listening');
         return;
       }
@@ -344,8 +519,14 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     reconnectsRef.current = 0;
     captionRef.current = '';
     captionRoleRef.current = 'assistant';
+    assistantCaptionRef.current = '';
+    userCaptionRef.current = '';
+    assistantTurnClosedRef.current = true;
     setCaption('');
     setCaptionRole('assistant');
+    setAssistantCaption('');
+    setUserCaption('');
+    setCaptionWordIndex(0);
     setError('');
     setEndingSoon(false);
     setMuted(false);
@@ -531,7 +712,13 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     try { socketRef.current?.send(JSON.stringify({ type: 'end' })); } catch { /* gone */ }
     readyRef.current = false;
     captionRef.current = '';
+    assistantCaptionRef.current = '';
+    userCaptionRef.current = '';
+    assistantTurnClosedRef.current = true;
     setCaption('');
+    setAssistantCaption('');
+    setUserCaption('');
+    setCaptionWordIndex(0);
     await connect(true);
   };
 
@@ -539,7 +726,11 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
   const surfaceText = dark ? '#FFFFFF' : '#111111';
   const mutedText = dark ? 'rgba(255,255,255,0.62)' : 'rgba(0,0,0,0.55)';
   const status = coachVoiceStatus(state, muted);
-  const showCaption = captionsOn && caption && state !== 'error' && state !== 'permission';
+  const heading = endingSoon ? 'Voice chat will end soon' : coachVoiceHeading(state, muted);
+  const subtitle = endingSoon ? 'Finish your thought when you are ready' : coachVoiceSubtitle(state, muted);
+  const showCaption = captionsOn && state !== 'error' && state !== 'permission';
+  const visibleStart = Math.max(0, Math.min(captionWordIndex - 5, Math.max(0, captionWords.length - 12)));
+  const visibleWords = captionWords.slice(visibleStart, visibleStart + 12);
 
   return (
     <Modal visible={visible} animationType="fade" presentationStyle="fullScreen" onRequestClose={close}>
@@ -552,107 +743,90 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
             <Pressable
               accessibilityLabel={captionsOn ? 'Turn captions off' : 'Turn captions on'}
               onPress={() => { setCaptionsOn(value => !value); void hapticStrongSelection(); }}
-              style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: surface, opacity: captionsOn ? 1 : 0.45 }}
+              style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: surface, opacity: captionsOn ? 1 : 0.45, zIndex: 2 }}
             >
               <Captions size={21} color={surfaceText} />
             </Pressable>
+            <Text
+              accessibilityRole="header"
+              style={{ position: 'absolute', left: 64, right: 64, textAlign: 'center', color: surfaceText, fontSize: 16, fontWeight: '900' }}
+            >
+              AI Coach
+            </Text>
             <Pressable
               accessibilityLabel="Voice settings"
               onPress={() => setSettingsOpen(true)}
-              style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: surface }}
+              style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: surface, zIndex: 2 }}
             >
               <Settings2 size={21} color={surfaceText} />
             </Pressable>
           </View>
 
-          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 220 }}>
             <Pressable
               accessibilityLabel="Interrupt coach"
               onPress={() => {
                 try { nativeRef.current?.bargeIn(); } catch { /* gone */ }
-                if (state === 'speaking') setState('listening');
+                if (state === 'speaking') {
+                  assistantTurnClosedRef.current = true;
+                  setState('listening');
+                }
                 void hapticStrongSelection();
               }}
             >
-              <Animated.View style={{
-                width: 286, height: 286, alignItems: 'center', justifyContent: 'center',
-                transform: [{ scale: orbScale }],
-              }}>
-                <LinearGradient
-                  colors={['rgba(59,130,246,0.34)', 'rgba(147,197,253,0.16)', 'rgba(255,255,255,0)']}
-                  locations={[0, 0.58, 1]}
-                  start={{ x: 0.5, y: 0.5 }}
-                  end={{ x: 1, y: 1 }}
-                  style={{ position: 'absolute', width: 286, height: 286, borderRadius: 143 }}
-                />
-                <Animated.View style={{
-                  width: 238, height: 238, borderRadius: 119, overflow: 'hidden',
-                  shadowColor: '#2563EB', shadowOffset: { width: 0, height: 18 },
-                  shadowOpacity: dark ? 0.5 : 0.24, shadowRadius: 42, elevation: 18,
-                  backgroundColor: '#60A5FA',
-                }}>
-                  <LinearGradient
-                    colors={['#1D4ED8', '#3B82F6', '#93C5FD', '#DBEAFE']}
-                    locations={[0, 0.34, 0.68, 1]}
-                    start={{ x: 0.22, y: 0 }}
-                    end={{ x: 0.78, y: 1 }}
-                    style={{ flex: 1 }}
-                  >
-                    <Animated.View style={{
-                      position: 'absolute', left: -58, right: -18, bottom: -34, height: 142,
-                      borderRadius: 90, backgroundColor: 'rgba(255,255,255,0.16)',
-                      transform: [{ translateX: cloudX }, { translateY: cloudY }],
-                    }} />
-                    <Animated.View style={{
-                      position: 'absolute', left: -24, right: -52, bottom: -18, height: 128,
-                      borderRadius: 90, backgroundColor: 'rgba(255,255,255,0.2)',
-                      transform: [{ translateX: Animated.multiply(cloudX, -0.72) }, { translateY: Animated.multiply(cloudY, -0.55) }],
-                    }} />
-                    <Animated.View style={{
-                      position: 'absolute', left: 8, right: -34, bottom: 4, height: 108,
-                      borderRadius: 84, backgroundColor: 'rgba(255,255,255,0.24)',
-                      transform: [{ translateX: Animated.multiply(cloudX, 0.58) }, { translateY: Animated.multiply(cloudY, 0.72) }],
-                    }} />
-                    <Animated.View style={{
-                      position: 'absolute', left: -38, right: 28, bottom: 20, height: 92,
-                      borderRadius: 80, backgroundColor: 'rgba(239,246,255,0.28)',
-                      transform: [{ translateX: Animated.multiply(cloudX, -0.42) }],
-                    }} />
-                    <Animated.View style={{
-                      position: 'absolute', left: 34, right: -8, bottom: 38, height: 72,
-                      borderRadius: 72, backgroundColor: 'rgba(255,255,255,0.22)',
-                      transform: [{ translateX: Animated.multiply(cloudX, 0.34) }, { translateY: Animated.multiply(cloudY, -0.4) }],
-                    }} />
-                    <LinearGradient
-                      colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.18)', 'rgba(255,255,255,0.42)']}
-                      locations={[0, 0.58, 1]}
-                      start={{ x: 0.5, y: 0.34 }}
-                      end={{ x: 0.5, y: 1 }}
-                      style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}
-                    />
-                    <View style={{
-                      position: 'absolute', left: 42, top: 28, width: 72, height: 42,
-                      borderRadius: 36, backgroundColor: 'rgba(255,255,255,0.2)',
-                      transform: [{ rotate: '-18deg' }],
-                    }} />
-                  </LinearGradient>
-                </Animated.View>
-              </Animated.View>
+              <SoftCloudMorph cloud={cloud} breathe={breathe} volume={volume} state={state} />
             </Pressable>
           </View>
 
-          <View style={{ minHeight: 76, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 }}>
-            {showCaption ? (
-              <Text accessibilityLiveRegion="polite" style={{ color: surfaceText, fontSize: 19, lineHeight: 26, textAlign: 'center', fontWeight: '600' }}>
-                {caption}
-              </Text>
+          <View style={{ minHeight: 184, alignItems: 'center', justifyContent: 'flex-start', paddingHorizontal: 4 }}>
+            <Text accessibilityLiveRegion="polite" style={{ color: surfaceText, fontSize: 16, lineHeight: 21, textAlign: 'center', fontWeight: '900' }}>
+              {heading}
+            </Text>
+            <Text style={{ color: mutedText, fontSize: 12, lineHeight: 17, textAlign: 'center', fontWeight: '600', marginTop: 2 }}>
+              {subtitle}
+            </Text>
+            <View
+              accessible
+              accessibilityLiveRegion="polite"
+              accessibilityLabel={assistantCaption || status}
+              style={{ minHeight: 72, width: '100%', alignItems: 'center', justifyContent: 'center', paddingTop: 10 }}
+            >
+              {showCaption && visibleWords.length ? (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', columnGap: 3, rowGap: 3, maxWidth: 350 }}>
+                  {visibleWords.map((word, offset) => {
+                    const index = visibleStart + offset;
+                    return (
+                      <CaptionWord
+                        key={`${captionTurn}-${index}-${word}`}
+                        word={word}
+                        age={captionWordIndex - index}
+                        dark={dark}
+                        reducedMotion={reducedMotion}
+                      />
+                    );
+                  })}
+                </View>
+              ) : showCaption && state === 'listening' ? (
+                <Text style={{ color: surfaceText, fontSize: 19, lineHeight: 25, textAlign: 'center', fontWeight: '800' }}>I am listening…</Text>
+              ) : showCaption && state === 'thinking' ? (
+                <Text style={{ color: surfaceText, fontSize: 19, lineHeight: 25, textAlign: 'center', fontWeight: '800' }}>One moment…</Text>
+              ) : null}
+            </View>
+            {showCaption && userCaption ? (
+              <View
+                accessible
+                accessibilityLabel={`You said ${userCaption}`}
+                style={{
+                  maxWidth: 330, minHeight: 38, borderRadius: 999, backgroundColor: surface,
+                  paddingHorizontal: 18, paddingVertical: 9, alignItems: 'center', justifyContent: 'center',
+                }}
+              >
+                <Text numberOfLines={2} style={{ color: surfaceText, fontSize: 14, lineHeight: 19, textAlign: 'center', fontWeight: '700' }}>
+                  {userCaption}
+                </Text>
+              </View>
             ) : (
-              <Text style={{ color: mutedText, fontSize: 15, lineHeight: 21, textAlign: 'center', fontWeight: '600' }}>
-                {endingSoon ? 'Voice chat will end soon' : status}
-              </Text>
-            )}
-            {!!showCaption && (
-              <Text style={{ color: mutedText, fontSize: 12, marginTop: 7 }}>{status}</Text>
+              <View style={{ minHeight: 38 }} />
             )}
           </View>
 
@@ -705,9 +879,9 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
               <Pressable
                 accessibilityLabel="End voice chat"
                 onPress={close}
-                style={{ width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: dark ? '#FFFFFF' : '#111111' }}
+                style={{ width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FF4655' }}
               >
-                <X size={27} color={dark ? '#111111' : '#FFFFFF'} />
+                <X size={27} color="#FFFFFF" />
               </Pressable>
             </View>
           ) : (
@@ -738,9 +912,9 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
               <Pressable
                 accessibilityLabel="End voice chat"
                 onPress={close}
-                style={{ width: 58, height: 58, borderRadius: 29, alignItems: 'center', justifyContent: 'center', backgroundColor: dark ? '#FFFFFF' : '#111111' }}
+                style={{ width: 58, height: 58, borderRadius: 29, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FF4655' }}
               >
-                <X size={28} color={dark ? '#111111' : '#FFFFFF'} />
+                <X size={28} color="#FFFFFF" />
               </Pressable>
             </View>
           )}
