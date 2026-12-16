@@ -684,7 +684,7 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri }: { roomId: 
       </View>
       <Text numberOfLines={error ? 2 : 1} style={{ color: own ? dm.ownMeta : dm.otherMeta, fontSize: 10.5, lineHeight: 14, marginTop: 1, marginLeft: 44, fontWeight: '700', fontVariant: ['tabular-nums'] }}>
         {message.fileName ? `${message.formatLabel || 'Audio'} · ` : ''}
-        {message.mediaStatus === 'processing' ? 'Preparing audio · ' : ''}
+        {message.mediaStatus === 'processing' ? (message.voiceNote ? 'Cleaning voice · ' : 'Preparing audio · ') : message.voiceCleaned ? 'Clean voice · ' : ''}
         {progress > 0 ? `${durationLabel(progress * message.durationMs)} / ${durationLabel(message.durationMs)}` : durationLabel(message.durationMs)}
         {error ? ` · ${error}` : ''}
       </Text>
@@ -1795,6 +1795,7 @@ export default function RoomChatScreen() {
       clientMessageId: entry.clientId,
       waveform: entry.waveform,
       steps: entry.steps,
+      voiceNote: entry.kind === 'voice' && !entry.audioFile ? true : undefined,
       queued: true,
       localUri: entry.fileUri,
     };

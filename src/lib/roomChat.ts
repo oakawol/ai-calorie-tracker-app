@@ -88,6 +88,8 @@ export interface RoomMessage {
   read: boolean;
   mediaStatus?: 'ready' | 'processing' | 'failed';
   mediaStorage?: 'cloud' | 'server';
+  voiceNote?: boolean;
+  voiceCleaned?: boolean;
   fileName?: string;
   width?: number;
   height?: number;
