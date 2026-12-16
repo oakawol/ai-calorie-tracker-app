@@ -92,6 +92,12 @@ IPA must use the production APNs host and production entitlement.
 - Sends sender, room and message preview with badge, sound, channel and exact
   room data.
 - Respects per room mute. Mentions still alert in a muted room.
+- Sends a silent data only wake beside every Android chat alert. Android
+  shows a notification payload without waking a terminated app. The silent
+  wake runs the delivered receipt task so the sender gets double grey ticks
+  while the app is closed. Blue ticks still wait for the room to be read.
+- Muted Android rooms get the silent wake only. No banner is shown.
+- Failed receipts stay queued on the phone and retry on the next open.
 - Suppresses the banner when that exact room is already open.
 - Opens the exact room from a tap, including cold start.
 - Deletes invalid FCM, APNs and Expo tokens reported by the provider.
@@ -112,8 +118,11 @@ IPA must use the production APNs host and production entitlement.
 8. Tap Send test alert.
 9. Kill the app fully.
 10. Send a message from another account.
-11. Confirm the alert arrives, then tap it and confirm the exact room opens.
-12. Repeat with the room muted and with a mention in the muted room.
+11. Confirm the alert arrives and the sender gets double grey ticks.
+12. Tap the alert and confirm the exact room opens and ticks turn blue.
+13. Repeat with the room muted. No banner should show and double grey
+    ticks should still arrive.
+14. Repeat with a mention in the muted room. The banner should show.
 
 ## Cost
 

@@ -4176,9 +4176,9 @@ function handleRoomSocket(req, socket) {
 async function sendRoomPush(room, message) {
   const senderId = message.userId || message.user_id;
   const mentioned = new Set(message.mentions || []);
-  const members = roomMembers(room.id).filter(member => member.user_id !== senderId
-    && (member.muted !== 1 || mentioned.has(member.user_id)));
+  const members = roomMembers(room.id).filter(member => member.user_id !== senderId);
   if (!members.length) return;
+  const alertAllowed = member => member.muted !== 1 || mentioned.has(member.user_id);
   const preview = message.kind === 'image' ? '📷 Photo sent' : message.kind === 'video' ? '🎬 Video sent' : message.kind === 'voice' ? '🎤 Voice note received' : message.kind === 'document' ? `📄 ${message.fileName || 'Document'} sent` : message.kind === 'steps' ? `👣 ${message.text}` : String(message.text || '').slice(0, 120);
   const companionPreview = message.kind === 'document' ? '📄 Document sent'
     : message.kind === 'steps' ? '👣 Steps shared'
@@ -4186,7 +4186,12 @@ async function sendRoomPush(room, message) {
   const messages = [];
   for (const member of members) {
     for (const row of db.prepare('SELECT token, platform, token_type FROM push_tokens WHERE user_id = ?').all(member.user_id)) {
+      const androidNative = row.platform === 'android' && (row.token_type || 'expo') === 'native';
+      // Muted Android still gets a silent delivered wake with no
+      // banner. Other muted routes stay silent as before.
+      if (!alertAllowed(member) && !androidNative) continue;
       messages.push({
+        ackOnly: !alertAllowed(member),
         to: row.token, platform: row.platform, tokenType: row.token_type || 'expo',
         title: mentioned.has(member.user_id) ? `💬 You were mentioned in ${room.name}` : `💬 ${room.name}`,
         body: `${message.senderName || message.sender_name || 'Friend'}: ${preview}`,
@@ -4198,7 +4203,7 @@ async function sendRoomPush(room, message) {
   }
   await Promise.all([
     sendPush(messages),
-    ...members.map(member => sendNtfyCompanion(member.user_id, {
+    ...members.filter(alertAllowed).map(member => sendNtfyCompanion(member.user_id, {
       title: mentioned.has(member.user_id) ? `💬 You were mentioned in ${room.name}` : `💬 ${room.name}`,
       body: `${message.senderName || message.sender_name || 'Friend'}: ${companionPreview}`,
       click: ntfyChatClickUrl(room.id),

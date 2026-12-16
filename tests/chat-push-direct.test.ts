@@ -91,3 +91,32 @@ describe('approved ntfy Settings card', () => {
     expect(card.indexOf("Platform.OS === 'android'")).toBeLessThan(card.indexOf('iPhone closed app alerts'));
   });
 });
+
+
+describe('android closed app delivered receipt', () => {
+  it('parses every Expo background payload shape', async () => {
+    const { parseChatDeliveredAck } = await import('../shared/chatDeliveredAck');
+    const roomId = '11111111-2222-4333-8444-555555555555';
+    expect(parseChatDeliveredAck({ data: { roomId, createdAt: '123456' } }))
+      .toEqual({ roomId, createdAt: 123456 });
+    expect(parseChatDeliveredAck({ data: { data: JSON.stringify({ roomId, createdAt: 123457 }) } }))
+      .toEqual({ roomId, createdAt: 123457 });
+    expect(parseChatDeliveredAck({ notification: { request: { content: { data: { roomId, createdAt: 123458 } } } } }))
+      .toEqual({ roomId, createdAt: 123458 });
+    expect(parseChatDeliveredAck({ data: { roomId: 'not-a-room', createdAt: 123456 } })).toBeNull();
+    expect(parseChatDeliveredAck({ data: { roomId } })).toBeNull();
+  });
+
+  it('retries failed receipts and registers the task before token push', () => {
+    const source = readFileSync('src/services/chatNotifications.ts', 'utf8');
+    expect(source).toContain('flushPendingDeliveredAcks');
+    expect(source).toContain('queuePendingDelivered');
+    expect(source).toContain('await ensureChatDeliveredTask()');
+    expect(source).toContain('addNotificationReceivedListener');
+    const push = readFileSync('server/calorie-api/push.mjs', 'utf8');
+    expect(push).toContain('fcmDeliveredPayload');
+    expect(push).toContain('ackOnly');
+    const server = readFileSync('server/calorie-api/server.mjs', 'utf8');
+    expect(server).toContain('ackOnly: !alertAllowed(member)');
+  });
+});
