@@ -96,3 +96,87 @@ describe('AI barcode label fallback', () => {
     expect(state.oracle).toHaveBeenCalledWith('/scanner/photo', expect.objectContaining({ kind: 'label', barcode: '8901234567890' }), expect.any(AbortSignal));
   });
 });
+
+describe('two photo packet scan', () => {
+  it('sends front and back label together to the server scanner', async () => {
+    const settings = await import('../src/lib/scannerSettings');
+    await settings.saveScannerSettings('proxy');
+    state.oracle.mockResolvedValue({
+      food_name: 'No!ce Salted Tapioca Chips No Palm Oil',
+      brand: 'No!ce',
+      quantity: '50 g',
+      serving_description: '1 pack (50 g)',
+      serving_grams: 50,
+      pack_weight_grams: 50,
+      estimated_calories: 233,
+      protein_g: 2.2,
+      carbs_g: 34.7,
+      fat_g: 9.5,
+      source_badges: ['front', 'back_label', 'unknown'],
+      confidence: 'high',
+    });
+    const scanner = await import('../src/services/aiMealScanner');
+    const back = 'BBBB'.repeat(30);
+    const result = await scanner.scanPacketPhotos(
+      { base64: image, role: 'front' },
+      { base64: back, role: 'back_label' },
+      'half pack eaten',
+    );
+    expect(result.pack_weight_grams).toBe(50);
+    expect(result.source_badges).toEqual(['front', 'back_label', 'unknown']);
+    expect(state.oracle).toHaveBeenCalledWith('/scanner/photo', {
+      imageBase64: image,
+      mimeType: 'image/jpeg',
+      images: [
+        { imageBase64: image, mimeType: 'image/jpeg', role: 'front' },
+        { imageBase64: back, mimeType: 'image/jpeg', role: 'back_label' },
+      ],
+      kind: 'packet',
+      hint: 'half pack eaten',
+    }, expect.any(AbortSignal));
+    expect(scanner.buildPacketPrompt()).toContain('Image 1 is the front of the pack');
+    expect(scanner.buildPacketPrompt()).toContain('Image 2 is the back nutrition label');
+    expect(scanner.buildPacketPrompt()).toContain('Unknown printed values');
+  });
+
+  it('sends both images in one BYOK Gemini request and strips invented unknown values', async () => {
+    const settings = await import('../src/lib/scannerSettings');
+    await settings.saveScannerSettings('byok', key);
+    const packetEstimate = {
+      food_name: 'No!ce Salted Tapioca Chips No Palm Oil',
+      brand: 'No!ce',
+      quantity: '100 g',
+      serving_description: '1 pack (100 g)',
+      serving_grams: 100,
+      pack_weight_grams: 100,
+      needs_pack_weight: true,
+      estimated_calories: 140,
+      protein_g: 1,
+      carbs_g: 20,
+      fat_g: 6.5,
+      sodium_mg: 999,
+      saturated_fat_g: 9,
+      confidence: 'high',
+    };
+    const request = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: JSON.stringify(packetEstimate) }] } }],
+    })));
+    vi.stubGlobal('fetch', request);
+    const scanner = await import('../src/services/aiMealScanner');
+    const result = await scanner.scanPacketPhotos(
+      { base64: image, role: 'front' },
+      { base64: 'BBBB'.repeat(30), role: 'back_label' },
+    );
+    const body = JSON.parse(request.mock.calls[0]![1].body);
+    const inlineImages = body.contents[0].parts.filter((part: { inlineData?: unknown }) => part.inlineData);
+    expect(inlineImages).toHaveLength(2);
+    expect(body.contents[0].parts.map((part: { text?: string }) => part.text).filter(Boolean)).toContain('Image 1 is the front of the pack.');
+    expect(body.contents[0].parts.map((part: { text?: string }) => part.text).filter(Boolean)).toContain('Image 2 is the back nutrition label.');
+    expect(result.serving_description).toBe('1 pack');
+    expect(result.quantity).toBeUndefined();
+    expect(result.pack_weight_grams).toBeUndefined();
+    expect(result.sodium_mg).toBeUndefined();
+    expect(result.saturated_fat_g).toBeUndefined();
+    expect(result.source_badges).toEqual(['front', 'back_label', 'unknown']);
+  });
+});

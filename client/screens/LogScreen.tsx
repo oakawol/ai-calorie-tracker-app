@@ -1,6 +1,6 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, PanResponder, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Image, Modal, PanResponder, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
@@ -19,8 +19,8 @@ import { aiJobKey } from '../../shared/aiProcessing';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { combineFoods } from '../../shared/foodHistory';
 import { fiberGoalG, foodWaterEstimateMl, scaleMacros, sumMacros, waterGoalMl } from '../../shared/nutrition';
-import type { Food, Macros, MealType } from '../../shared/types';
-import { scanBarcodeLabelPhoto, scanMealPhoto } from '../../src/services/aiMealScanner';
+import type { Food, Macros, MealType, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
+import { scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
 import { getBundledIndianFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
 import { BarcodeNotFoundError, cacheBarcodeFood, getFoodByBarcode, searchFoods } from '../../src/services/openFoodFacts';
 import { estimateVoiceMeal } from '../../src/services/voiceMealLogger';
@@ -28,7 +28,7 @@ import { oracleGenerateFoodSprite } from '../../src/lib/oracleAuth';
 import { useNutrition } from '../../src/store';
 import { applyCookingStyle, COOKING_STYLE_OPTIONS, type CookingStyle } from '../../src/utils/cookingModifiers';
 import { normalizeFoodName } from '../../src/utils/foodSearch';
-import { hapticButtonPress, hapticGoalCelebration, hapticRingTick, hapticTabSelect } from '../../src/utils/haptics';
+import { hapticButtonPress, hapticGoalCelebration, hapticRingTick, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { Button, C, Card, Field, Heading, Page, Progress, s } from '../ui';
 
 const MEALS: { id: MealType; label: string }[] = [
@@ -105,6 +105,127 @@ function QuantitySlider({ value, min, max, step, onChange }: { value: number; mi
   </View>;
 }
 
+type PacketPhotoState = { base64: string; dataUri: string };
+type PacketPhotoTarget = 'front' | 'back';
+
+function PacketPhotoCard({ photo, number, label, onAdd, onReplace, onRemove }: {
+  photo?: PacketPhotoState;
+  number: 1 | 2;
+  label: string;
+  onAdd: () => void;
+  onReplace: () => void;
+  onRemove: () => void;
+}) {
+  const scale = useRef(new Animated.Value(1)).current;
+  const translateX = useRef(new Animated.Value(0)).current;
+  const translateY = useRef(new Animated.Value(0)).current;
+  const scaleValue = useRef(1);
+  const translateValue = useRef({ x: 0, y: 0 });
+  const pinchDistance = useRef<number | null>(null);
+  const pinchScale = useRef(1);
+  const panStart = useRef({ x: 0, y: 0 });
+  const lastTap = useRef(0);
+  const reset = () => {
+    scaleValue.current = 1;
+    translateValue.current = { x: 0, y: 0 };
+    Animated.parallel([
+      Animated.spring(scale, { toValue: 1, speed: 18, bounciness: 3, useNativeDriver: true }),
+      Animated.spring(translateX, { toValue: 0, speed: 18, bounciness: 3, useNativeDriver: true }),
+      Animated.spring(translateY, { toValue: 0, speed: 18, bounciness: 3, useNativeDriver: true }),
+    ]).start();
+  };
+  const responder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: event => event.nativeEvent.touches.length === 2 || scaleValue.current > 1.01,
+    onPanResponderGrant: (event: GestureResponderEvent) => {
+      const [first, second] = event.nativeEvent.touches;
+      panStart.current = { ...translateValue.current };
+      if (first && second) {
+        pinchDistance.current = Math.hypot(first.pageX - second.pageX, first.pageY - second.pageY);
+        pinchScale.current = scaleValue.current;
+      }
+    },
+    onPanResponderMove: (event: GestureResponderEvent, gesture) => {
+      const [first, second] = event.nativeEvent.touches;
+      if (first && second && pinchDistance.current) {
+        const distance = Math.hypot(first.pageX - second.pageX, first.pageY - second.pageY);
+        const next = Math.max(1, Math.min(3, pinchScale.current * (distance / pinchDistance.current)));
+        scaleValue.current = next;
+        scale.setValue(next);
+        if (next <= 1.01) {
+          translateValue.current = { x: 0, y: 0 };
+          translateX.setValue(0);
+          translateY.setValue(0);
+        }
+        return;
+      }
+      if (scaleValue.current > 1.01) {
+        const limit = 110 * (scaleValue.current - 1);
+        const next = {
+          x: Math.max(-limit, Math.min(limit, panStart.current.x + gesture.dx)),
+          y: Math.max(-limit, Math.min(limit, panStart.current.y + gesture.dy)),
+        };
+        translateValue.current = next;
+        translateX.setValue(next.x);
+        translateY.setValue(next.y);
+      }
+    },
+    onPanResponderRelease: (_event, gesture) => {
+      const wasPinching = pinchDistance.current !== null;
+      pinchDistance.current = null;
+      if (wasPinching) {
+        if (scaleValue.current <= 1.01) reset();
+        return;
+      }
+      if (Math.abs(gesture.dx) > 8 || Math.abs(gesture.dy) > 8) return;
+      const now = Date.now();
+      if (now - lastTap.current < 320) {
+        lastTap.current = 0;
+        void hapticTabSelect();
+        reset();
+      } else {
+        lastTap.current = now;
+      }
+    },
+    onPanResponderTerminate: () => { pinchDistance.current = null; },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), []);
+
+  return <View style={{ flex: 1, minWidth: 0, gap: 8 }}>
+    <View style={{ position: 'relative', paddingTop: 8, paddingLeft: 8 }}>
+      {photo ? <View
+        accessibilityLabel={`${label} photo. Whole photo fit. Pinch to inspect. Double tap to reset.`}
+        style={{ aspectRatio: 0.78, borderRadius: 16, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner, overflow: 'hidden' }}
+        {...responder.panHandlers}>
+        <Animated.View style={{ width: '100%', height: '100%', transform: [{ translateX }, { translateY }, { scale }] }}>
+          <Image source={{ uri: photo.dataUri }} resizeMode="contain" style={{ width: '100%', height: '100%' }} />
+        </Animated.View>
+      </View> : <Pressable accessibilityRole="button" accessibilityLabel={`Add ${label.toLowerCase()} photo`} onPress={onAdd}
+        style={{ aspectRatio: 0.78, borderRadius: 16, borderWidth: 1.5, borderStyle: 'dashed', borderColor: C.coral, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 12 }}>
+        <Plus color={C.coral} size={30} />
+        <Text style={{ color: C.text, fontSize: 13, lineHeight: 18, fontWeight: '900', textAlign: 'center' }}>{number === 1 ? 'Add front photo' : 'Add back label'}</Text>
+        <Text style={{ color: C.muted, fontSize: 11, lineHeight: 15, fontWeight: '700', textAlign: 'center' }}>Camera or gallery</Text>
+      </Pressable>}
+      <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, width: 28, height: 28, borderRadius: 999, backgroundColor: C.coral, borderWidth: 2, borderColor: C.bg, alignItems: 'center', justifyContent: 'center', zIndex: 2 }}>
+        <Text style={{ color: C.onAccent, fontSize: 13, fontWeight: '900' }}>{number}</Text>
+      </View>
+    </View>
+    <View style={{ minHeight: 38, borderRadius: 999, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 }}>
+      <Text numberOfLines={1} style={{ color: C.text, fontSize: 12.5, fontWeight: '900' }}>{label}</Text>
+    </View>
+    {!!photo && <View style={{ flexDirection: 'row', gap: 7 }}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Replace ${label.toLowerCase()} photo`} onPress={onReplace}
+        style={{ flex: 1, minHeight: 38, borderRadius: 999, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}>
+        <Text style={{ color: C.text, fontSize: 12, fontWeight: '800' }}>Replace</Text>
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${label.toLowerCase()} photo`} onPress={onRemove}
+        style={{ flex: 1, minHeight: 38, borderRadius: 999, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}>
+        <Text style={{ color: C.text, fontSize: 12, fontWeight: '800' }}>Remove</Text>
+      </Pressable>
+    </View>}
+  </View>;
+}
+
 type AddMode = 'Photo' | 'Voice' | 'Search' | 'Barcode' | 'QuickAdd';
 type Unit = 'serving' | 'gram' | 'piece' | 'katori';
 
@@ -144,7 +265,9 @@ export default function LogScreen() {
   const [aiHint, setAiHint] = useState('');
   const [facing, setFacing] = useState<'back' | 'front'>('back');
   const [foodCamera, setFoodCamera] = useState<{ open: boolean; gallery: boolean }>({ open: false, gallery: false });
-  const [pendingPhoto, setPendingPhoto] = useState<{ base64: string; dataUri: string } | null>(null);
+  const [pendingPhoto, setPendingPhoto] = useState<PacketPhotoState | null>(null);
+  const [packetPhotos, setPacketPhotos] = useState<{ front?: PacketPhotoState; back?: PacketPhotoState }>({});
+  const [packetPhotoTarget, setPacketPhotoTarget] = useState<PacketPhotoTarget | null>(null);
   const [quick, setQuick] = useState({ name: '', brand: '', quantity: '', servingGrams: '', calories: '', protein: '', carbs: '', fat: '', fiber: '', sugar: '', sodium: '', saturatedFat: '' });
   const [missingBarcode, setMissingBarcode] = useState('');
   const [labelScan, setLabelScan] = useState(false);
@@ -200,6 +323,7 @@ export default function LogScreen() {
     });
   };
   const openPreview = (item: Food) => {
+    if (!item.needsPackWeight && !item.scanSourceBadges?.includes('back_label')) setPacketPhotos({});
     setFood(item);
     setEditName(item.name);
     setBaseMacros(item.macros);
@@ -297,7 +421,7 @@ export default function LogScreen() {
       favorite,
     };
   };
-  const closePreview = () => { setFood(null); setPendingPhoto(null); latch.current = false; };
+  const closePreview = () => { setFood(null); setPendingPhoto(null); setPacketPhotos({}); setPacketPhotoTarget(null); latch.current = false; };
 
   const lookup = (code: string) => {
     if (latch.current) return;
@@ -331,6 +455,149 @@ export default function LogScreen() {
     });
   };
 
+
+  const foodFromEstimate = (estimate: ScannerEstimate, options: {
+    barcodeCode?: string;
+    readingLabel?: boolean;
+    packet?: boolean;
+    dataUri: string;
+  }): Food => {
+    const macros = { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g };
+    const needsPackWeight = estimate.needs_pack_weight === true;
+    const servingGrams = !needsPackWeight && estimate.serving_grams && estimate.serving_grams > 0
+      ? estimate.serving_grams
+      : !needsPackWeight && estimate.pack_weight_grams && estimate.pack_weight_grams > 0
+        ? estimate.pack_weight_grams
+        : undefined;
+    const per100 = servingGrams ? 100 / servingGrams : undefined;
+    const round1 = (value: number) => Math.round(value * 10) / 10;
+    const missingNutrients = options.readingLabel || options.packet ? [
+      ...(estimate.fiber_g === undefined ? ['fiber'] : []),
+      ...(estimate.sugar_g === undefined ? ['sugar'] : []),
+      ...(estimate.sodium_mg === undefined ? ['sodium'] : []),
+      ...(estimate.saturated_fat_g === undefined ? ['saturated fat'] : []),
+    ] : [];
+    const badges = new Set<ScanSourceBadge>(estimate.source_badges ?? []);
+    if (options.packet) {
+      badges.add('front');
+      badges.add('back_label');
+    } else if (options.readingLabel) {
+      badges.add('back_label');
+    } else if (needsPackWeight) {
+      badges.add('front');
+    }
+    if (needsPackWeight || missingNutrients.length) badges.add('unknown');
+    const quantity = needsPackWeight
+      ? undefined
+      : estimate.quantity ?? (estimate.pack_weight_grams ? `${estimate.pack_weight_grams} g` : undefined);
+    return {
+      id: options.barcodeCode ? 'off-' + options.barcodeCode : 'ai-' + Date.now(),
+      name: estimate.food_name,
+      serving: needsPackWeight ? '1 pack' : estimate.serving_description,
+      source: options.barcodeCode ? 'barcode' : 'ai_scan',
+      image: options.dataUri,
+      ...(estimate.brand ? { brand: estimate.brand } : {}),
+      ...(quantity ? { quantity } : {}),
+      ...(servingGrams ? { servingGrams } : {}),
+      ...(!needsPackWeight && estimate.fiber_g !== undefined ? { fiber: estimate.fiber_g } : {}),
+      ...(!needsPackWeight && estimate.sugar_g !== undefined ? { sugar: estimate.sugar_g } : {}),
+      ...(!needsPackWeight && estimate.sodium_mg !== undefined ? { sodiumMg: estimate.sodium_mg } : {}),
+      ...(!needsPackWeight && estimate.saturated_fat_g !== undefined ? { saturatedFat: estimate.saturated_fat_g } : {}),
+      ...(options.packet
+        ? { category: 'Packaged food', sourceName: 'AI read front and back label' }
+        : options.readingLabel
+          ? { category: 'Packaged food', sourceName: 'AI read your packet label' }
+          : {}),
+      ...(options.barcodeCode ? { barcode: options.barcodeCode } : {}),
+      ...(needsPackWeight ? {
+        needsPackWeight: true,
+        nutritionWarnings: [options.packet
+          ? 'Pack weight or exact nutrition is still not readable from the two photos. Replace the back label with a clearer photo or check the printed numbers before saving.'
+          : 'Pack weight and exact nutrition are not visible in this photo. Scan the back label or check the pack weight and label numbers before saving.'],
+      } : {}),
+      ...(missingNutrients.length ? { missingNutrients } : {}),
+      ...(badges.size ? { scanSourceBadges: [...badges] } : {}),
+      ...(per100 ? { nutritionPer100g: {
+        calories: Math.round(macros.calories * per100),
+        protein: round1(macros.protein * per100),
+        carbs: round1(macros.carbs * per100),
+        fat: round1(macros.fat * per100),
+        ...(!needsPackWeight && estimate.fiber_g !== undefined ? { fiber: round1(estimate.fiber_g * per100) } : {}),
+        ...(!needsPackWeight && estimate.sugar_g !== undefined ? { sugar: round1(estimate.sugar_g * per100) } : {}),
+        ...(!needsPackWeight && estimate.sodium_mg !== undefined ? { sodiumMg: Math.round(estimate.sodium_mg * per100) } : {}),
+        ...(!needsPackWeight && estimate.saturated_fat_g !== undefined ? { saturatedFat: round1(estimate.saturated_fat_g * per100) } : {}),
+      } } : {}),
+      macros,
+    };
+  };
+
+  const openPacketPhotoPicker = (target: PacketPhotoTarget, gallery = false) => {
+    void hapticStrongSelection();
+    setPacketPhotoTarget(target);
+    setLabelScan(false);
+    setFoodCamera({ open: true, gallery });
+    setMessage(target === 'back'
+      ? 'Take a clear photo of the nutrition table and pack weight on the back label.'
+      : 'Take a clear photo of the front of the pack.');
+  };
+  const choosePacketPhotoSource = (target: PacketPhotoTarget) => {
+    void hapticStrongSelection();
+    Alert.alert(
+      target === 'front' ? 'Replace front photo' : 'Replace back label',
+      'Choose where the new photo should come from.',
+      [
+        { text: 'Camera', onPress: () => openPacketPhotoPicker(target, false) },
+        { text: 'Gallery', onPress: () => openPacketPhotoPicker(target, true) },
+        { text: 'Cancel', style: 'cancel' },
+      ],
+    );
+  };
+  const removePacketPhoto = (target: PacketPhotoTarget) => {
+    void hapticStrongSelection();
+    setPacketPhotos(current => {
+      const next = { ...current };
+      delete next[target];
+      return next;
+    });
+    setMessage(target === 'front' ? 'Front photo removed.' : 'Back label removed.');
+  };
+  const analyzePacketPhotos = () => {
+    const front = packetPhotos.front;
+    const back = packetPhotos.back;
+    if (!front || !back) return;
+    void hapticStrongSelection();
+    const hint = aiHint;
+    setMessage('');
+    aiProcessing.startAiJob({
+      key: aiJobKey('packet-photo', `${front.base64.length}:${back.base64.length}:${front.base64.slice(0, 16)}:${back.base64.slice(0, 16)}`),
+      title: 'Reading front and back label',
+      detail: 'Both photos go together in one AI request.',
+      statuses: [
+        'Hang tight. Reading the front pack.',
+        'Matching the back label weight and nutrition.',
+        'Almost there. Bringing you the printed numbers.',
+      ],
+      readyLabel: 'Packet result is ready',
+      resultRoute: '/log',
+      task: signal => scanPacketPhotos(
+        { base64: front.base64, role: 'front' },
+        { base64: back.base64, role: 'back_label' },
+        hint,
+        signal,
+      ),
+      onResult: estimate => {
+        setPendingPhoto(front);
+        setPacketPhotos({ front, back });
+        openPreview(foodFromEstimate(estimate, { packet: true, dataUri: front.dataUri }));
+        setMessage(estimate.needs_pack_weight
+          ? 'Pack weight or exact nutrition is still not readable. Replace the back label with a clearer photo or check the printed numbers before saving.'
+          : 'AI read both photos · ' + estimate.confidence + ' confidence. Check every number against the packet, then save.');
+      },
+      onError: error => setMessage(error.message),
+      onCancel: () => setMessage('Two photo packet check cancelled.'),
+    });
+  };
+
   const analyzePhoto = (base64: string, dataUri: string) => {
     const barcodeCode = missingBarcode;
     const readingLabel = Boolean(barcodeCode || labelScan);
@@ -358,44 +625,17 @@ export default function LogScreen() {
         ? scanBarcodeLabelPhoto(base64, barcodeCode, 'image/jpeg', signal)
         : scanMealPhoto(base64, 'image/jpeg', hint, signal),
       onResult: estimate => {
-        const macros = { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g };
-        const servingGrams = estimate.serving_grams && estimate.serving_grams > 0 ? estimate.serving_grams : undefined;
-        const per100 = servingGrams ? 100 / servingGrams : undefined;
-        const round1 = (value: number) => Math.round(value * 10) / 10;
-        const missingNutrients = readingLabel ? [
-          ...(estimate.fiber_g === undefined ? ['fiber'] : []),
-          ...(estimate.sugar_g === undefined ? ['sugar'] : []),
-          ...(estimate.sodium_mg === undefined ? ['sodium'] : []),
-          ...(estimate.saturated_fat_g === undefined ? ['saturated fat'] : []),
-        ] : [];
         setPendingPhoto({ base64, dataUri });
-        openPreview({
-          id: barcodeCode ? 'off-' + barcodeCode : 'ai-' + Date.now(),
-          name: estimate.food_name, serving: estimate.serving_description,
-          source: barcodeCode ? 'barcode' : 'ai_scan', image: dataUri,
-          ...(estimate.brand ? { brand: estimate.brand } : {}),
-          ...(estimate.quantity ? { quantity: estimate.quantity } : {}),
-          ...(servingGrams ? { servingGrams } : {}),
-          ...(estimate.fiber_g !== undefined ? { fiber: estimate.fiber_g } : {}),
-          ...(estimate.sugar_g !== undefined ? { sugar: estimate.sugar_g } : {}),
-          ...(estimate.sodium_mg !== undefined ? { sodiumMg: estimate.sodium_mg } : {}),
-          ...(estimate.saturated_fat_g !== undefined ? { saturatedFat: estimate.saturated_fat_g } : {}),
-          ...(readingLabel ? { category: 'Packaged food', sourceName: 'AI read your packet label' } : {}),
-          ...(barcodeCode ? { barcode: barcodeCode } : {}),
-          ...(estimate.needs_pack_weight ? { needsPackWeight: true, nutritionWarnings: ['Pack weight and exact nutrition are not visible in this photo. Scan the back label or check the pack weight and label numbers before saving.'] } : {}),
-          ...(missingNutrients.length ? { missingNutrients } : {}),
-          ...(per100 ? { nutritionPer100g: {
-            calories: Math.round(macros.calories * per100),
-            protein: round1(macros.protein * per100),
-            carbs: round1(macros.carbs * per100),
-            fat: round1(macros.fat * per100),
-            ...(estimate.fiber_g !== undefined ? { fiber: round1(estimate.fiber_g * per100) } : {}),
-            ...(estimate.sugar_g !== undefined ? { sugar: round1(estimate.sugar_g * per100) } : {}),
-            ...(estimate.sodium_mg !== undefined ? { sodiumMg: Math.round(estimate.sodium_mg * per100) } : {}),
-            ...(estimate.saturated_fat_g !== undefined ? { saturatedFat: round1(estimate.saturated_fat_g * per100) } : {}),
-          } } : {}),
-          macros,
-        });
+        if (estimate.needs_pack_weight && !readingLabel) {
+          setPacketPhotos({ front: { base64, dataUri } });
+        } else {
+          setPacketPhotos({});
+        }
+        openPreview(foodFromEstimate(estimate, {
+          barcodeCode: barcodeCode || undefined,
+          readingLabel,
+          dataUri,
+        }));
         setLabelScan(false);
         setMessage(readingLabel
           ? 'AI read the packet label · ' + estimate.confidence + ' confidence. Check every number against the packet, then save.' + (barcodeCode ? ' This barcode will be remembered on this phone.' : '')
@@ -829,6 +1069,97 @@ export default function LogScreen() {
 
   const sliderRange = unit === 'gram' ? { min: 10, max: 500, step: 10 } : { min: 0.25, max: 4, step: 0.25 };
 
+
+  const packetPhotoCount = Number(Boolean(packetPhotos.front)) + Number(Boolean(packetPhotos.back));
+  const showPacketPhotos = Boolean(food && (packetPhotoCount > 0 || food.needsPackWeight || food.scanSourceBadges?.includes('back_label')));
+  const packetSourceBadges = food?.scanSourceBadges ?? [];
+  const packetPhotoSection = showPacketPhotos && food ? <View style={{ gap: 12 }}>
+    <View style={s.row}>
+      <Text style={{ color: C.text, fontSize: 17, fontWeight: '900' }}>Photos for AI</Text>
+      <Text style={{ color: C.coral, fontSize: 13, fontWeight: '900' }}>{packetPhotoCount} {packetPhotoCount === 1 ? 'photo' : 'photos'}</Text>
+    </View>
+    <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
+      <PacketPhotoCard
+        photo={packetPhotos.front}
+        number={1}
+        label="1 · Front"
+        onAdd={() => choosePacketPhotoSource('front')}
+        onReplace={() => choosePacketPhotoSource('front')}
+        onRemove={() => removePacketPhoto('front')}
+      />
+      <PacketPhotoCard
+        photo={packetPhotos.back}
+        number={2}
+        label="2 · Back label"
+        onAdd={() => choosePacketPhotoSource('back')}
+        onReplace={() => choosePacketPhotoSource('back')}
+        onRemove={() => removePacketPhoto('back')}
+      />
+    </View>
+    {!!packetSourceBadges.length && <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
+      {packetSourceBadges.map(badge => <View key={badge} style={{
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: badge === 'unknown' ? C.coral : C.green,
+        backgroundColor: C.cardInner,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+      }}>
+        <Text style={{ color: badge === 'unknown' ? C.coral : C.green, fontSize: 11, fontWeight: '900' }}>
+          {badge === 'front' ? 'Front' : badge === 'back_label' ? 'Back label' : 'Unknown · Not invented'}
+        </Text>
+      </View>)}
+    </View>}
+    {!!packetPhotos.front && !!packetPhotos.back && <>
+      <View style={{
+        backgroundColor: C.bg === '#FFFFFF' ? '#E7F8EE' : '#073B22',
+        borderColor: C.green,
+        borderWidth: 1,
+        borderRadius: 18,
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        gap: 3,
+      }}>
+        <Text style={{ color: C.green, fontSize: 16, fontWeight: '900' }}>Both photos go together</Text>
+        <Text style={{ color: C.text, fontSize: 12.5, fontWeight: '700' }}>One AI request · More context</Text>
+      </View>
+      <View style={{ borderWidth: 2, borderColor: C.coral, borderRadius: 24, padding: 4 }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Analyze both photos" onPress={analyzePacketPhotos}
+          style={({ pressed }) => ({
+            minHeight: 58,
+            borderRadius: 20,
+            backgroundColor: C.coral,
+            alignItems: 'center',
+            justifyContent: 'center',
+            opacity: pressed ? 0.84 : 1,
+            transform: [{ scale: pressed ? 0.985 : 1 }],
+          })}>
+          <Text style={{ color: C.onAccent, fontSize: 17, fontWeight: '900' }}>Analyze both photos</Text>
+        </Pressable>
+      </View>
+    </>}
+  </View> : null;
+  const packetSecondaryButton = (title: string, onPress: () => void, disabled = false) => <Pressable
+    accessibilityRole="button"
+    accessibilityLabel={title}
+    accessibilityState={{ disabled }}
+    disabled={disabled}
+    onPress={() => { void hapticStrongSelection(); onPress(); }}
+    style={({ pressed }) => ({
+      minHeight: 50,
+      borderRadius: 14,
+      backgroundColor: C.cardInner,
+      borderWidth: 1,
+      borderColor: C.line,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      opacity: disabled ? 0.55 : pressed ? 0.82 : 1,
+    })}>
+    <Text style={{ color: disabled ? C.muted : C.text, fontSize: 14, fontWeight: '800', textAlign: 'center' }}>{title}</Text>
+  </Pressable>;
+
   return <>
     <Page>
       {nutritionView}
@@ -839,16 +1170,29 @@ export default function LogScreen() {
     <FoodCamera
       visible={foodCamera.open}
       initialGallery={foodCamera.gallery}
-      chipLabel={missingBarcode || labelScan ? 'Nutrition label' : mealLabel(meal) + ' · ' + (n.selectedDate === today ? 'Today' : n.selectedDate)}
+      chipLabel={packetPhotoTarget === 'front' ? '1 · Front' : packetPhotoTarget === 'back' ? '2 · Back label' : missingBarcode || labelScan ? 'Nutrition label' : mealLabel(meal) + ' · ' + (n.selectedDate === today ? 'Today' : n.selectedDate)}
       hint={aiHint}
       onHintChange={setAiHint}
-      onClose={() => setFoodCamera({ open: false, gallery: false })}
+      actionLabel={packetPhotoTarget === 'front' ? 'Add front photo' : packetPhotoTarget === 'back' ? 'Add back label' : 'Analyze meal'}
+      showHint={!packetPhotoTarget}
+      onClose={() => { setFoodCamera({ open: false, gallery: false }); setPacketPhotoTarget(null); }}
       onAnalyze={(base64, dataUri) => {
+        const target = packetPhotoTarget;
         setFoodCamera({ open: false, gallery: false });
+        if (target) {
+          void hapticStrongSelection();
+          setPacketPhotos(current => ({ ...current, [target]: { base64, dataUri } }));
+          if (target === 'front') setPendingPhoto({ base64, dataUri });
+          setPacketPhotoTarget(null);
+          setMessage(target === 'back'
+            ? 'Back label added. Analyze both photos when ready.'
+            : 'Front photo added. Analyze both photos when ready.');
+          return;
+        }
         analyzePhoto(base64, dataUri);
       }}
     />
-    <Modal visible={!!food} transparent animationType="fade" onRequestClose={closePreview}>
+    <Modal visible={!!food && !foodCamera.open} transparent animationType="fade" onRequestClose={closePreview}>
       <View style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'center', paddingHorizontal: tiny ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 10 }}>
         <ScrollView style={{ maxHeight: '100%', width: '100%' }} contentContainerStyle={{ alignItems: 'center', paddingVertical: 4 }} showsVerticalScrollIndicator={false}>
           <Card style={{ maxWidth: 500, width: '100%', gap: 13 }}>
@@ -871,6 +1215,7 @@ export default function LogScreen() {
                 <Heart color={favorite ? '#B94727' : C.muted} fill={favorite ? '#B94727' : 'transparent'} size={21} />
               </Pressable>
             </View>}
+            {packetPhotoSection}
             <Field label="Food name" value={editName} onChange={setEditName} />
             {!!editTranscript && <View style={{ gap: 8 }}>
               <Text style={s.sub}>What AI heard. Fix it if wrong, then check again.</Text>
@@ -908,11 +1253,14 @@ export default function LogScreen() {
               {!!food.missingNutrients?.length && <Text style={[s.sub, { fontSize: 12 }]}>Not on label data: {food.missingNutrients.join(', ')}. These stay blank, not zero.</Text>}
               {food.nutritionWarnings?.map(warning => <Text key={warning} style={[s.sub, { color: C.coral, fontSize: 12, fontWeight: '700' }]}>{warning}</Text>)}
             </View>}
-            {!!food?.needsPackWeight && <View style={{ backgroundColor: C.cardInner, borderColor: C.coral, borderWidth: 1, borderRadius: 16, padding: 13, gap: 9 }}>
+            {!!food?.needsPackWeight && (!packetPhotos.back || food.scanSourceBadges?.includes('back_label')) && <View style={{ backgroundColor: C.cardInner, borderColor: C.coral, borderWidth: 1, borderRadius: 16, padding: 13, gap: 9 }}>
               <Text style={{ color: C.text, fontSize: 16, fontWeight: '900' }}>Confirm pack weight</Text>
-              <Text style={s.sub}>The front photo does not prove pack weight or exact nutrition. Scan the back label for printed numbers, or check the pack weight and edit the numbers below from the label.</Text>
-              <Button title="Scan back label" secondary onPress={() => { setLabelScan(true); setFood(null); setMode('Photo'); setFoodCamera({ open: true, gallery: false }); setMessage('Take a clear photo of the nutrition table and pack weight on the back label.'); }} />
-              <Button title={packWeightChecked ? 'Back label checked' : 'I checked the back label'} secondary disabled={packWeightChecked} onPress={() => setPackWeightChecked(true)} />
+              <Text style={s.sub}>{food.scanSourceBadges?.includes('back_label')
+                ? 'The back label still does not prove pack weight or exact nutrition. Replace it with a clearer photo, or check the pack weight and edit the numbers below from the printed label.'
+                : 'The front photo does not prove pack weight or exact nutrition. Scan the back label for printed numbers, or check the pack weight and edit the numbers below from the label.'}</Text>
+              {packetSecondaryButton(packetPhotos.back ? 'Scan back label again' : 'Scan back label', () => openPacketPhotoPicker('back', false))}
+              {packetSecondaryButton('Choose back label from gallery', () => openPacketPhotoPicker('back', true))}
+              {packetSecondaryButton(packWeightChecked ? 'Back label checked' : 'I checked the back label', () => setPackWeightChecked(true), packWeightChecked)}
             </View>}
             <View style={{ gap: 8 }}>
               <Text style={s.sub}>Quantity unit</Text>
@@ -963,6 +1311,8 @@ export default function LogScreen() {
                   const snapshot = food;
                   const correctionText = correction.trim();
                   const photo = pendingPhoto;
+                  const packetFront = packetPhotos.front;
+                  const packetBack = packetPhotos.back;
                   const currentName = editName;
                   setFood(null);
                   setMessage('');
@@ -973,12 +1323,25 @@ export default function LogScreen() {
                     statuses: ['Hang tight. Loading the macros.', 'Updating the numbers from your correction.', 'Almost there. Bringing you the corrected result.'],
                     readyLabel: 'AI correction is ready',
                     resultRoute: '/log',
-                    task: signal => photo
-                      ? scanMealPhoto(photo.base64, 'image/jpeg', correctionText, signal)
-                      : estimateVoiceMeal({ correction: true, text: 'Correct this food estimate. Current food: ' + currentName + ', serving: ' + snapshot.serving + '. Correction: ' + correctionText + '. Return the corrected total for one serving.' }, signal),
+                    task: signal => packetFront && packetBack
+                      ? scanPacketPhotos(
+                        { base64: packetFront.base64, role: 'front' },
+                        { base64: packetBack.base64, role: 'back_label' },
+                        correctionText,
+                        signal,
+                      )
+                      : photo
+                        ? scanMealPhoto(photo.base64, 'image/jpeg', correctionText, signal)
+                        : estimateVoiceMeal({ correction: true, text: 'Correct this food estimate. Current food: ' + currentName + ', serving: ' + snapshot.serving + '. Correction: ' + correctionText + '. Return the corrected total for one serving.' }, signal),
                     onResult: estimate => {
-                      const corrected: Food = { ...snapshot, name: estimate.food_name, serving: estimate.serving_description, macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } };
-                      openPreview(corrected);
+                      if (packetFront && packetBack) {
+                        setPendingPhoto(packetFront);
+                        setPacketPhotos({ front: packetFront, back: packetBack });
+                        openPreview(foodFromEstimate(estimate, { packet: true, dataUri: packetFront.dataUri }));
+                      } else {
+                        const corrected: Food = { ...snapshot, name: estimate.food_name, serving: estimate.serving_description, macros: { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g } };
+                        openPreview(corrected);
+                      }
                       setCorrection('');
                       setMessage('AI corrected it. Check the numbers before saving.');
                     },

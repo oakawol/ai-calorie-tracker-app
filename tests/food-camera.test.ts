@@ -23,6 +23,9 @@ describe('full screen food camera', () => {
     expect(camera).toContain('Optional');
     expect(camera).toContain('/300');
     expect(camera).toContain('Analyze meal');
+    expect(camera).toContain('actionLabel');
+    expect(camera).toContain('showHint');
+    expect(log).toContain('Add back label');
   });
 
   it('fits the whole original photo with blurred fill and inspect gestures', () => {

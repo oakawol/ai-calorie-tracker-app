@@ -55,6 +55,16 @@ describe('AI processing sheet state', () => {
     expect(log).toContain("aiJobKey('barcode'");
     expect(log).toContain('Confirm pack weight');
     expect(log).toContain('Scan back label');
+    expect(log).toContain('Photos for AI');
+    expect(log).toContain('1 · Front');
+    expect(log).toContain('2 · Back label');
+    expect(log).toContain('Both photos go together');
+    expect(log).toContain('One AI request · More context');
+    expect(log).toContain('Analyze both photos');
+    expect(log).toContain('scanPacketPhotos');
+    expect(log).toContain('Unknown · Not invented');
+    expect(log).toContain('Choose back label from gallery');
+    expect(log).toContain('visible={!!food && !foodCamera.open}');
     expect(log).toContain("aiJobKey('food-correction'");
     expect(voice).toContain("aiJobKey(audio?'voice-audio':'voice-text'");
     expect(chat).toContain("aiJobKey('ai-chat'");

@@ -6,6 +6,7 @@ export type GenderOption = 'male' | 'female' | 'transgender' | 'attackHelicopter
 export type CalculationBasis = 'male' | 'female' | 'average';
 export interface Macros { calories: number; protein: number; carbs: number; fat: number }
 export interface Goals extends Macros { fiber?: number; waterMl?: number }
+export type ScanSourceBadge = 'front' | 'back_label' | 'unknown';
 export interface Food {
   id: string; name: string; brand?: string; serving: string; macros: Macros;
   image?: string; photoId?: string; generatedSpriteKey?: string; source: FoodSource; foodId?: string; waterMl?: number; favorite?: boolean;
@@ -14,6 +15,7 @@ export interface Food {
   fiber?: number; sugar?: number; sodiumMg?: number; saturatedFat?: number;
   sourceName?: string; sourceUrl?: string; completeness?: number; missingNutrients?: string[];
   nutritionWarnings?: string[]; transcript?: string; needsPackWeight?: boolean;
+  scanSourceBadges?: ScanSourceBadge[];
 }
 export interface FoodLog extends Food { date: string; meal: MealType; createdAt: string }
 export interface FoodHistoryEntry extends Food { lastLoggedAt: string; logCount: number }
@@ -66,6 +68,7 @@ export interface ScannerEstimate {
   brand?: string; quantity?: string; serving_grams?: number;
   fiber_g?: number; sugar_g?: number; sodium_mg?: number; saturated_fat_g?: number; transcript?: string;
   needs_pack_weight?: boolean; pack_weight_grams?: number;
+  source_badges?: ScanSourceBadge[];
 }
 export interface WeeklyDay { date: string; macros: Macros; logged: boolean; adherence: number }
 export interface WeeklySummary {

@@ -23,7 +23,7 @@ import { C } from './ui';
 
 type CapturedPhoto = { uri: string; base64: string; dataUri: string; width?: number; height?: number };
 
-export default function FoodCamera({ visible, initialGallery = false, chipLabel, hint, onHintChange, onClose, onAnalyze }: {
+export default function FoodCamera({ visible, initialGallery = false, chipLabel, hint, onHintChange, onClose, onAnalyze, actionLabel = 'Analyze meal', showHint = true }: {
   visible: boolean;
   initialGallery?: boolean;
   chipLabel: string;
@@ -31,6 +31,8 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
   onHintChange: (value: string) => void;
   onClose: () => void;
   onAnalyze: (base64: string, dataUri: string) => void;
+  actionLabel?: string;
+  showHint?: boolean;
 }) {
   const insets = useSafeAreaInsets();
   const [permission, requestPermission] = useCameraPermissions();
@@ -433,6 +435,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
       </View>
       <View style={{ backgroundColor: darkPreview ? '#000000' : '#FFFFFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 22, paddingTop: 12, paddingBottom: insets.bottom + 18, gap: 14 }}>
         <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 999, backgroundColor: darkPreview ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.22)' }} />
+        {showHint && <>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
           <Text style={{ color: darkPreview ? '#FFFFFF' : '#000000', fontSize: 19, fontWeight: '900' }}>Tell AI about this food</Text>
           <Text style={{ color: darkPreview ? 'rgba(255,255,255,0.55)' : 'rgba(0,0,0,0.55)', fontSize: 13, fontWeight: '700' }}>Optional</Text>
@@ -448,10 +451,11 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
             style={{ color: darkPreview ? '#FFFFFF' : '#000000', fontSize: 15, lineHeight: 21, minHeight: 44, textAlignVertical: 'top', padding: 0 }} />
           <Text style={{ color: darkPreview ? 'rgba(255,255,255,0.45)' : 'rgba(0,0,0,0.45)', fontSize: 12, fontWeight: '700', textAlign: 'right' }}>{hint.length}/300</Text>
         </View>
+        </>}
         {!!error && <Text accessibilityRole="alert" style={{ color: darkPreview ? '#FF8A8A' : '#C62828', fontSize: 13, fontWeight: '700' }}>{error}</Text>}
-        <Pressable accessibilityRole="button" accessibilityLabel="Analyze meal" disabled={busy} onPress={analyze}
+        <Pressable accessibilityRole="button" accessibilityLabel={actionLabel} disabled={busy} onPress={analyze}
           style={{ minHeight: 58, borderRadius: 999, backgroundColor: '#FF8A3D', alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.6 : 1 }}>
-          <Text style={{ color: '#1A0E02', fontSize: 17, fontWeight: '900' }}>Analyze meal</Text>
+          <Text style={{ color: '#1A0E02', fontSize: 17, fontWeight: '900' }}>{actionLabel}</Text>
         </Pressable>
       </View>
     </KeyboardAvoidingView>
