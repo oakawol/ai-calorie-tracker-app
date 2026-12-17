@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Modal, StyleSheet, Text, useColorScheme, View } from 'react-native';
+import { Animated, Modal, Pressable, StyleSheet, Text, useColorScheme, View } from 'react-native';
 import { Copy, Download, ExternalLink, Pin, PinOff, Plus, Reply, RotateCcw, Share2, Trash2 } from 'lucide-react-native';
 import { dmChatTheme } from '../shared/chatContrast';
 import { firstChatLinkUrl } from '../shared/linkPreview';
 import type { RoomMessage } from '../src/lib/roomChat';
-import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
+import { hapticButtonPress, hapticRingTick, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import GuardedBlurView from './GuardedBlurView';
-import { EnterMotion, MotionPressable, FeedbackPressable } from './Motion';
+import { EnterMotion, FeedbackPressable } from './Motion';
+import ReactionBurstOverlay from './ReactionBurstOverlay';
 
 export const MESSAGE_REACTIONS = ['❤️', '😂', '😮', '😢', '😡', '👍'];
 const MORE_REACTIONS = ['🙏', '🔥', '👏', '🎉', '💪', '🥗', '🍎', '☕', '🤔', '😴', '🥹', '🫶'];
@@ -20,13 +21,76 @@ function previewLabel(message: RoomMessage): string {
   return message.text;
 }
 
+function HoldableReactionButton({
+  emoji,
+  buttonStyle,
+  emojiStyle,
+  onReact,
+  onChargeChange,
+}: {
+  emoji: string;
+  buttonStyle: object;
+  emojiStyle: object;
+  onReact: (emoji: string, options?: { burst?: boolean }) => void;
+  onChargeChange: (emoji: string | null) => void;
+}) {
+  const chargeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const burstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const chargedRef = useRef(false);
+  const burstedRef = useRef(false);
+
+  const clearTimers = () => {
+    if (chargeTimerRef.current) clearTimeout(chargeTimerRef.current);
+    if (burstTimerRef.current) clearTimeout(burstTimerRef.current);
+    chargeTimerRef.current = null;
+    burstTimerRef.current = null;
+  };
+
+  useEffect(() => () => clearTimers(), []);
+
+  return (
+    <Pressable
+      accessibilityLabel={`React ${emoji}. Hold to burst`}
+      onPressIn={() => {
+        clearTimers();
+        chargedRef.current = false;
+        burstedRef.current = false;
+        chargeTimerRef.current = setTimeout(() => {
+          chargedRef.current = true;
+          void hapticRingTick();
+          onChargeChange(emoji);
+          burstTimerRef.current = setTimeout(() => {
+            burstedRef.current = true;
+            onChargeChange(null);
+            void hapticStrongSelection();
+            onReact(emoji, { burst: true });
+          }, 430);
+        }, 220);
+      }}
+      onPressOut={() => {
+        const wasCharged = chargedRef.current;
+        const wasBursted = burstedRef.current;
+        clearTimers();
+        onChargeChange(null);
+        if (!wasCharged && !wasBursted) {
+          void hapticTabSelect();
+          onReact(emoji);
+        }
+      }}
+      style={({ pressed }) => [buttonStyle, pressed && { transform: [{ scale: 0.9 }] }]}
+    >
+      <Text style={emojiStyle}>{emoji}</Text>
+    </Pressable>
+  );
+}
+
 export default function MessageActionOverlay({ message, own, pinned, reactionsOnly = false, onClose, onReact, onReply, onPin, onDeleteForMe, onUnsend, onSaveVideo, onOpenLink, onCopyLink, onShareLink }: {
   message: RoomMessage | null;
   own: boolean;
   pinned: boolean;
   reactionsOnly?: boolean;
   onClose: () => void;
-  onReact: (emoji: string) => void;
+  onReact: (emoji: string, options?: { burst?: boolean }) => void;
   onReply: () => void;
   onPin: () => void;
   onDeleteForMe: () => void;
@@ -41,10 +105,11 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   const dark = scheme !== 'light';
   const progress = useRef(new Animated.Value(0)).current;
   const [showMore, setShowMore] = useState(false);
+  const [chargingEmoji, setChargingEmoji] = useState<string | null>(null);
   const visible = !!message && !message.deleted;
 
   useEffect(() => {
-    if (!visible) { setShowMore(false); progress.setValue(0); return; }
+    if (!visible) { setShowMore(false); setChargingEmoji(null); progress.setValue(0); return; }
     Animated.spring(progress, { toValue: 1, damping: 18, stiffness: 260, mass: 0.78, useNativeDriver: true }).start();
   }, [progress, visible, message?.id]);
 
@@ -71,9 +136,15 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
         <Animated.View style={[styles.content, { alignItems: align }, liftStyle]}>
           <View style={[styles.reactionPill, { backgroundColor: pillBackground, shadowColor: dark ? '#000000' : '#777777' }]}>
             {MESSAGE_REACTIONS.map((emoji, index) => (
-              <EnterMotion key={emoji} delay={index * 35}><MotionPressable accessibilityLabel={`React ${emoji}`} onPress={() => { void hapticTabSelect(); onReact(emoji); }} style={styles.reactionButton}>
-                <Text style={styles.reactionEmoji}>{emoji}</Text>
-              </MotionPressable></EnterMotion>
+              <EnterMotion key={emoji} delay={index * 35}>
+                <HoldableReactionButton
+                  emoji={emoji}
+                  buttonStyle={styles.reactionButton}
+                  emojiStyle={styles.reactionEmoji}
+                  onReact={onReact}
+                  onChargeChange={setChargingEmoji}
+                />
+              </EnterMotion>
             ))}
             <FeedbackPressable accessibilityLabel="More reactions" onPress={() => { void hapticButtonPress(); setShowMore(current => !current); }} style={styles.reactionButton}>
               <Plus size={27} color={mutedColor} strokeWidth={2.2} />
@@ -83,9 +154,15 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
           {showMore && (
             <View style={[styles.morePill, { backgroundColor: pillBackground }]}>
               {MORE_REACTIONS.map((emoji, index) => (
-                <EnterMotion key={emoji} delay={index * 25}><MotionPressable accessibilityLabel={`React ${emoji}`} onPress={() => { void hapticTabSelect(); onReact(emoji); }} style={styles.moreButton}>
-                  <Text style={styles.moreEmoji}>{emoji}</Text>
-                </MotionPressable></EnterMotion>
+                <EnterMotion key={emoji} delay={index * 25}>
+                  <HoldableReactionButton
+                    emoji={emoji}
+                    buttonStyle={styles.moreButton}
+                    emojiStyle={styles.moreEmoji}
+                    onReact={onReact}
+                    onChargeChange={setChargingEmoji}
+                  />
+                </EnterMotion>
               ))}
             </View>
           )}
@@ -137,6 +214,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
             </FeedbackPressable>
           </View>}
         </Animated.View>
+        <ReactionBurstOverlay chargingEmoji={chargingEmoji} />
       </View>
     </Modal>
   );

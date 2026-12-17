@@ -6,6 +6,7 @@ import { useAppTheme } from '../src/theme/ThemeContext';
 import { computeDailyQuests, type CropStage, type DailyQuest } from '../src/utils/dailyQuests';
 import { hapticStreakMilestone, hapticTabSelect } from '../src/utils/haptics';
 import { Card, s } from './ui';
+import GuardedBlurView from './GuardedBlurView';
 import { FeedbackPressable, useReducedMotion } from './Motion';
 
 const STAGE_LABEL: Record<CropStage, string> = {
@@ -108,8 +109,13 @@ export default function PixelGardenCard(props: PixelGardenCardProps) {
 
   const activeQuest = quests.find((q) => q.id === selected?.id) ?? quests[0]!;
 
+  const isOled = colors.bg === '#000000';
+  const glassCardBg = isOled ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.74)';
+  const glassBorder = isOled ? 'rgba(255,255,255,0.13)' : 'rgba(15,23,42,0.10)';
+
   return (
-    <Card>
+    <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder }}>
+      <GuardedBlurView intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.card} />
       <View style={[s.row, { justifyContent: 'space-between' }]}>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <Text style={[s.label, { color: colors.text }]}>Cozy Pixel Garden</Text>
@@ -144,19 +150,19 @@ export default function PixelGardenCard(props: PixelGardenCardProps) {
                 paddingVertical: 10,
                 paddingHorizontal: 4,
                 borderRadius: 14,
-                backgroundColor: isSelected ? '#F5F5F5' : colors.cardInner,
-                borderWidth: isSelected ? 2 : 1,
-                borderColor: isSelected ? '#737373' : colors.line,
+                backgroundColor: isSelected ? (isOled ? 'rgba(255,107,74,0.18)' : 'rgba(232,93,4,0.11)') : (isOled ? 'rgba(255,255,255,0.04)' : colors.cardInner),
+                borderWidth: isSelected ? 1.5 : 1,
+                borderColor: isSelected ? colors.coral : glassBorder,
                 gap: 4,
               }}
             >
               {isSelected && (
-                <View style={{ position: 'absolute', top: 5, right: 5, width: 18, height: 18, borderRadius: 6, backgroundColor: '#F5F5F5', borderColor: '#737373', borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-7deg' }] }}>
-                  <Text style={{ color: '#737373', fontSize: 11, fontWeight: '900' }}>✓</Text>
+                <View style={{ position: 'absolute', top: 5, right: 5, width: 18, height: 18, borderRadius: 6, backgroundColor: colors.coral, borderColor: colors.coral, borderWidth: 1, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-7deg' }] }}>
+                  <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>✓</Text>
                 </View>
               )}
               <PixelCrop stage={q.stage} color={q.cropColor} />
-              <Text numberOfLines={2} style={{ color: isSelected ? '#4A2E18' : colors.text, fontSize: 10, lineHeight: 13, fontWeight: '700', textAlign: 'center', includeFontPadding: true }}>
+              <Text numberOfLines={2} style={{ color: isSelected ? colors.coral : colors.text, fontSize: 10, lineHeight: 13, fontWeight: '700', textAlign: 'center', includeFontPadding: true }}>
                 {q.cropName}
               </Text>
             </FeedbackPressable>

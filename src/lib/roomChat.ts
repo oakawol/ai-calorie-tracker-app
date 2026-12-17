@@ -197,7 +197,7 @@ export interface RoomMusicSearchResult {
 export type RoomSocketEvent =
   | { type: 'ready'; userId: string }
   | { type: 'message'; roomId: string; message: RoomMessage }
-  | { type: 'message_update'; roomId: string; message: RoomMessage }
+  | { type: 'message_update'; roomId: string; message: RoomMessage; reactionBurst?: { messageId: string; userId: string; emoji: string } }
   | { type: 'message_hidden'; roomId: string; messageId: string; hidden: boolean; message?: RoomMessage }
   | { type: 'typing'; roomId: string; userId: string; displayName: string; avatarId?: string; typing: boolean }
   | { type: 'recording'; roomId: string; userId: string; displayName: string; recording: boolean }
@@ -559,8 +559,8 @@ export async function syncRoomDeliveryReceipts(): Promise<void> {
     .forEach(room => queueRoomDelivered(room.id, room.lastMessage!.createdAt));
 }
 
-export async function reactToMessage(roomId: string, messageId: string, emoji: string): Promise<RoomMessage> {
-  const body = await post(`/rooms/${roomId}/messages/${messageId}/react`, { emoji });
+export async function reactToMessage(roomId: string, messageId: string, emoji: string, burst = false): Promise<RoomMessage> {
+  const body = await post(`/rooms/${roomId}/messages/${messageId}/react`, burst ? { emoji, burst: true } : { emoji });
   return body.message as RoomMessage;
 }
 

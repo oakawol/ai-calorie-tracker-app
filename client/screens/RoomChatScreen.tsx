@@ -45,6 +45,7 @@ import ProfileAvatar from '../ProfileAvatar';
 import RoomProfile from '../RoomProfile';
 import RoomVideoModal from '../RoomVideoModal';
 import MessageActionOverlay from '../MessageActionOverlay';
+import ReactionBurstOverlay, { type ReactionBurstEvent } from '../ReactionBurstOverlay';
 import { AnimatedBell, EnterMotion, MotionPressable, PopValue, FeedbackPressable, useReducedMotion } from '../Motion';
 import MessageSwipe from '../MessageSwipe';
 import ReplyPreviewBar from '../ReplyPreviewBar';
@@ -1684,6 +1685,11 @@ export default function RoomChatScreen() {
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [showRoomSearch, setShowRoomSearch] = useState(false);
   const [reactionFor, setReactionFor] = useState<RoomMessage | null>(null);
+  const [reactionBurst, setReactionBurst] = useState<ReactionBurstEvent | null>(null);
+  const triggerReactionBurst = useCallback((emoji: string) => {
+    setReactionBurst({ id: `${Date.now()}-${Math.random()}`, emoji });
+  }, []);
+  const clearReactionBurst = useCallback(() => setReactionBurst(null), []);
   const [toastText, setToastText] = useState('');
   const [toastAction, setToastAction] = useState<{ label: string; onPress: () => void } | null>(null);
   const [pinCycle, setPinCycle] = useState(0);
@@ -2167,6 +2173,9 @@ export default function RoomChatScreen() {
         if (event.message.deleted) removeCachedRoomMedia(event.roomId, event.message);
         if (activeRoomRef.current === event.roomId) {
           setMessages(current => current.map(item => item.id === event.message.id ? mergeRoomMessageReceiptState(item, event.message) : item));
+          if (event.reactionBurst && event.reactionBurst.userId !== meRef.current) {
+            triggerReactionBurst(event.reactionBurst.emoji);
+          }
         }
       }
       if (event.type === 'message_hidden') {
@@ -4574,12 +4583,14 @@ export default function RoomChatScreen() {
         pinned={!!reactionFor && pinnedIds.includes(reactionFor.id)}
         reactionsOnly
         onClose={() => setReactionFor(null)}
-        onReact={emoji => void act(async () => {
+        onReact={(emoji, options) => void act(async () => {
           if (!reactionFor) return;
-          const mine = reactionFor.reactions.some(r => r.userId === me && r.emoji === emoji);
-          const updated = await reactToMessage(activeRoom.id, reactionFor.id, mine ? '' : emoji);
-          setMessages(current => current.map(item => item.id === updated.id ? updated : item));
+          const burst = Boolean(options?.burst);
+          if (burst) triggerReactionBurst(emoji);
+          const mine = !burst && reactionFor.reactions.some(r => r.userId === me && r.emoji === emoji);
           setReactionFor(null);
+          const updated = await reactToMessage(activeRoom.id, reactionFor.id, mine ? '' : emoji, burst);
+          setMessages(current => current.map(item => item.id === updated.id ? updated : item));
         })}
         onReply={() => undefined}
         onPin={() => undefined}
@@ -4961,25 +4972,28 @@ export default function RoomChatScreen() {
           </View>
         )}
       </SheetModal>
+      <ReactionBurstOverlay burstEvent={reactionBurst} onBurstDone={clearReactionBurst} />
       <MessageActionOverlay
         message={actionFor && !actionFor.deleted ? actionFor : null}
         own={actionFor?.userId === me}
         pinned={!!actionFor && pinnedIds.includes(actionFor.id)}
         onClose={() => setActionFor(null)}
-        onReact={emoji => {
+        onReact={(emoji, options) => {
           const target = actionFor;
           if (!target) return;
+          const burst = Boolean(options?.burst);
+          if (burst) triggerReactionBurst(emoji);
           const roomId = activeRoom.id;
           const seq = (reactionSeqRef.current.get(target.id) ?? 0) + 1;
           reactionSeqRef.current.set(target.id, seq);
           const previousReactions = target.reactions;
-          const mine = previousReactions.find(r => r.userId === me)?.emoji === emoji;
+          const mine = !burst && previousReactions.find(r => r.userId === me)?.emoji === emoji;
           const optimisticReactions = mine
             ? previousReactions.filter(r => r.userId !== me)
             : [...previousReactions.filter(r => r.userId !== me), { userId: me, emoji }];
           setMessages(current => current.map(item => item.id === target.id ? { ...item, reactions: optimisticReactions } : item));
           setActionFor(null);
-          void reactToMessage(roomId, target.id, mine ? '' : emoji)
+          void reactToMessage(roomId, target.id, mine ? '' : emoji, burst)
             .then(updated => {
               if (reactionSeqRef.current.get(target.id) !== seq || activeRoomRef.current !== roomId) return;
               setMessages(current => current.map(item => item.id === updated.id ? updated : item));

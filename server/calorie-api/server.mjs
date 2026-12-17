@@ -7326,12 +7326,18 @@ const server = http.createServer(async (req, res) => {
           if (row.deleted || row.kind === 'system') return json(res, 400, { error: 'This message cannot receive reactions.' });
           const body = await readBody(req);
           const emoji = typeof body.emoji === 'string' ? body.emoji : '';
+          const burst = Boolean(body.burst) && Boolean(emoji);
           if (emoji && !ROOM_REACTIONS.has(emoji)) return json(res, 400, { error: 'That reaction is not valid.' });
           if (!emoji) db.prepare('DELETE FROM room_reactions WHERE message_id = ? AND user_id = ?').run(messageId, user.id);
           else db.prepare('INSERT INTO room_reactions (message_id, user_id, emoji) VALUES (?, ?, ?) ON CONFLICT(message_id, user_id) DO UPDATE SET emoji = excluded.emoji').run(messageId, user.id, emoji);
           const message = serializeRoomMessage(row, roomMembers(roomId), user.id);
           if (row.kind === 'game') broadcastGameMessage(roomId, row);
-          else broadcastToRoom(roomId, { type: 'message_update', roomId, message });
+          else broadcastToRoom(roomId, {
+            type: 'message_update',
+            roomId,
+            message,
+            ...(burst ? { reactionBurst: { messageId, userId: user.id, emoji } } : {}),
+          });
           return json(res, 200, { message });
         }
         if (req.method === 'POST' && (action === 'delete-for-me' || action === 'undo-delete-for-me')) {
