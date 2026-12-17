@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { AppState, Image, View, type ImageSourcePropType, type ViewStyle } from 'react-native';
+import React, { useEffect, useSyncExternalStore } from 'react';
+import { AppState, View, type ImageSourcePropType, type ViewStyle } from 'react-native';
 import Animated, {
   type AnimatedStyle,
   cancelAnimation,
@@ -49,6 +49,30 @@ export {
   type PixelSpriteId,
   type PixelSpriteMeta,
 };
+
+/**
+ * One shared app state subscription for every avatar. Each avatar used to
+ * add its own AppState listener and rerender on every change.
+ */
+let appActiveSnapshot = AppState.currentState === 'active';
+const appActiveListeners = new Set<() => void>();
+let appActiveStarted = false;
+function subscribeAppActive(listener: () => void): () => void {
+  if (!appActiveStarted) {
+    appActiveStarted = true;
+    AppState.addEventListener('change', state => {
+      const next = state === 'active';
+      if (next === appActiveSnapshot) return;
+      appActiveSnapshot = next;
+      appActiveListeners.forEach(item => item());
+    });
+  }
+  appActiveListeners.add(listener);
+  return () => { appActiveListeners.delete(listener); };
+}
+function useAppActive(): boolean {
+  return useSyncExternalStore(subscribeAppActive, () => appActiveSnapshot, () => appActiveSnapshot);
+}
 
 export type PixelAvatarPose = 'idle' | 'sitting' | 'standing' | 'walking' | 'running';
 export type PixelAvatarActivity =
@@ -164,28 +188,31 @@ function PhotoPixelAvatar({
     ? [ACTIVITY_CELL[activity]]
     : [0, 1, 2, 3, 2, 1].map(column => realRow * 4 + column);
   const rows = hasRealFrames ? 12 : 8;
-  const [frameIndex, setFrameIndex] = useState(0);
+  const frameProgress = useSharedValue(0);
   const scale = useSharedValue(1);
   const progress = useSharedValue(0);
   const motion = activityMotion(activity, realRow !== undefined);
   const reducedMotion = useReducedMotion();
-  const [appActive, setAppActive] = useState(AppState.currentState === 'active');
-  useEffect(() => {
-    const subscription = AppState.addEventListener('change', state => setAppActive(state === 'active'));
-    return () => subscription.remove();
-  }, []);
+  const appActive = useAppActive();
   const live = animated && breathing && !reducedMotion && appActive;
   const frameLive = live && size >= 44;
 
+  // Sprite frames step on the UI thread through a shared value. The old
+  // interval rerendered the avatar on the JS thread every frame tick.
   useEffect(() => {
-    setFrameIndex(0);
+    cancelAnimation(frameProgress);
+    frameProgress.value = 0;
     if (!frameLive || frames.length < 2) return;
-    const timer = setInterval(
-      () => setFrameIndex(value => (value + 1) % frames.length),
-      FRAME_MS[activity] ?? 240,
+    frameProgress.value = withRepeat(
+      withTiming(frames.length, {
+        duration: (FRAME_MS[activity] ?? 240) * frames.length,
+        easing: Easing.linear,
+      }),
+      -1,
+      false,
     );
-    return () => clearInterval(timer);
-  }, [activity, frameLive, frames.length, spriteId]);
+    return () => cancelAnimation(frameProgress);
+  }, [activity, frameLive, frameProgress, frames.length, spriteId]);
 
   useEffect(() => {
     cancelAnimation(progress);
@@ -215,9 +242,16 @@ function PhotoPixelAvatar({
       { scale: scale.value },
     ],
   }));
-  const cell = frames[frameIndex % frames.length] ?? frames[0] ?? ACTIVITY_CELL.waving;
-  const column = cell % 4;
-  const row = Math.floor(cell / 4);
+  const frameCells = frames;
+  const spriteStyle = useAnimatedStyle(() => {
+    const index = Math.min(frameCells.length - 1, Math.max(0, Math.floor(frameProgress.value)));
+    const cell = frameCells[index] ?? frameCells[0] ?? 0;
+    const column = cell % 4;
+    const row = Math.floor(cell / 4);
+    return {
+      transform: [{ translateX: -column * size }, { translateY: -row * size }],
+    };
+  });
   const sprite = (
     <View
       style={{
@@ -247,15 +281,17 @@ function PhotoPixelAvatar({
           },
         ]}
       >
-        <Image
+        <Animated.Image
           source={SPRITE_SHEETS[spriteId]}
           resizeMode="stretch"
           fadeDuration={0}
-          style={{
-            width: size * 4,
-            height: size * rows,
-            transform: [{ translateX: -column * size }, { translateY: -row * size }],
-          }}
+          style={[
+            {
+              width: size * 4,
+              height: size * rows,
+            },
+            spriteStyle,
+          ]}
         />
       </Animated.View>
     </View>

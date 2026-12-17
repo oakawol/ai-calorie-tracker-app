@@ -150,6 +150,31 @@ function AiBlob({ size, danger = false }: { size: number; danger?: boolean }) {
   );
 }
 
+/**
+ * The status clock lives in this small text component only. The sheet and
+ * the morphing blob no longer rerender every status tick.
+ */
+function AiStatusText({ job, compact }: { job: AiJobSnapshot; compact: boolean }) {
+  const { colors } = useAppTheme();
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (job.status !== 'processing') return undefined;
+    const timer = setInterval(() => setNow(Date.now()), 650);
+    return () => clearInterval(timer);
+  }, [job.status]);
+  const status = job.status === 'error'
+    ? 'AI could not finish this one.'
+    : aiStatusAt(job.statuses, now - job.createdAt);
+  return (
+    <Text
+      maxFontSizeMultiplier={1.25}
+      style={{ color: colors.text, fontSize: compact ? 16 : 18, lineHeight: compact ? 22 : 25, fontWeight: '800', textAlign: 'center', includeFontPadding: true }}
+    >
+      {status}
+    </Text>
+  );
+}
+
 function AiSheet({
   job,
   onBackground,
@@ -165,7 +190,6 @@ function AiSheet({
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
-  const [now, setNow] = useState(Date.now());
   const entrance = useRef(new Animated.Value(0)).current;
   const compact = width < 360;
   const blobSize = Math.min(compact ? 196 : 228, Math.max(168, height * 0.3));
@@ -180,15 +204,6 @@ function AiSheet({
     }).start();
   }, [entrance, job.id, reducedMotion]);
 
-  useEffect(() => {
-    if (job.status !== 'processing') return;
-    const timer = setInterval(() => setNow(Date.now()), 650);
-    return () => clearInterval(timer);
-  }, [job.status]);
-
-  const status = job.status === 'error'
-    ? 'AI could not finish this one.'
-    : aiStatusAt(job.statuses, now - job.createdAt);
   const translateY = entrance.interpolate({ inputRange: [0, 1], outputRange: [reducedMotion ? 0 : 42, 0] });
 
   return (
@@ -253,12 +268,7 @@ function AiSheet({
         <AiBlob size={blobSize} danger={job.status === 'error'} />
 
         <View accessibilityLiveRegion="polite" style={{ width: '100%', alignItems: 'center', gap: 6, paddingHorizontal: 4 }}>
-          <Text
-            maxFontSizeMultiplier={1.25}
-            style={{ color: colors.text, fontSize: compact ? 16 : 18, lineHeight: compact ? 22 : 25, fontWeight: '800', textAlign: 'center', includeFontPadding: true }}
-          >
-            {status}
-          </Text>
+          <AiStatusText job={job} compact={compact} />
           {job.status === 'error' && !!job.error && (
             <Text maxFontSizeMultiplier={1.3} style={{ color: colors.muted, fontSize: 13, lineHeight: 19, textAlign: 'center', includeFontPadding: true }}>
               {job.error}
