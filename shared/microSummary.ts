@@ -27,14 +27,24 @@ export const MICRO_TARGETS: MicroTarget[] = [
 
 export interface MicroRow extends MicroTarget {
   value: number;
+  valueLabel: string;
   pct: number;
+  exactPct: number | null;
+  pctLabel: string;
   known: boolean;
   coveragePct: number;
+  coverageLabel: string;
 }
 export interface MicroSummary {
   rows: MicroRow[];
   vitaminsPct: number | null;
   mineralsPct: number | null;
+  vitaminsPctLabel: string;
+  mineralsPctLabel: string;
+  vitaminsKnown: number;
+  mineralsKnown: number;
+  vitaminsTotal: number;
+  mineralsTotal: number;
   low: MicroRow[];
   fiberG: number;
   sugarG: number;
@@ -90,6 +100,28 @@ const PREP_WORDS = new Set([
 
 function valid(value: number | undefined): value is number {
   return value !== undefined && Number.isFinite(value) && value >= 0;
+}
+function trimNumber(value: number, digits: number): string {
+  const fixed = value.toFixed(digits);
+  return fixed.includes('.') ? fixed.replace(/\.?0+$/, '') : fixed;
+}
+export function formatMicroValue(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '0';
+  if (value >= 100) return trimNumber(value, 1);
+  if (value >= 10) return trimNumber(value, 1);
+  if (value >= 1) return trimNumber(value, 2);
+  return trimNumber(value, 3);
+}
+function percentLabel(exactPct: number | null, partial: boolean): string {
+  if (exactPct === null) return 'Unknown';
+  const prefix = partial ? '≥' : '';
+  if (exactPct > 0 && exactPct < 1) return prefix + '<1%';
+  return prefix + Math.min(100, Math.round(exactPct)) + '%';
+}
+function coverageLabel(coverage: number): string {
+  if (coverage <= 0) return '0%';
+  if (coverage < 0.01) return '<1%';
+  return Math.round(coverage * 100) + '%';
 }
 function servingMultiplier(entry: FoodLog): number {
   const match = entry.serving.match(/^\s*([\d.]+)\s*[×x]/i);
@@ -320,26 +352,65 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
       coverageTotals.set(target.key, (coverageTotals.get(target.key) ?? 0) + (coverage[target.key] ?? 0));
     }
   }
-  const rows = MICRO_TARGETS.map(target => {
-    const coveragePct = entries.length ? Math.round((coverageTotals.get(target.key) ?? 0) / entries.length * 100) : 0;
-    const known = coveragePct > 0;
-    const value = Math.round(Math.max(0, totals.get(target.key) ?? 0) * 10) / 10;
-    return { ...target, value, pct: known ? Math.min(100, Math.round(value / target.rda * 100)) : 0, known, coveragePct };
+  const rows: MicroRow[] = MICRO_TARGETS.map(target => {
+    const coverage = entries.length ? Math.min(1, Math.max(0, (coverageTotals.get(target.key) ?? 0) / entries.length)) : 0;
+    const known = coverage > 0;
+    const exactValue = Math.max(0, totals.get(target.key) ?? 0);
+    const valueScale = exactValue > 0 && exactValue < 1 ? 1000 : 10;
+    const value = Math.round(exactValue * valueScale) / valueScale;
+    const exactPct = known ? exactValue / target.rda * 100 : null;
+    return {
+      ...target,
+      value,
+      valueLabel: formatMicroValue(value),
+      pct: exactPct === null ? 0 : Math.min(100, Math.round(exactPct)),
+      exactPct,
+      pctLabel: percentLabel(exactPct, known && coverage < 1),
+      known,
+      coveragePct: Math.round(coverage * 1000) / 10,
+      coverageLabel: coverageLabel(coverage),
+    };
   });
-  const groupPct = (group: MicroTarget['group']): number | null => {
-    const knownRows = rows.filter(row => row.group === group && row.known);
-    return knownRows.length ? Math.round(knownRows.reduce((sum, row) => sum + row.pct, 0) / knownRows.length) : null;
+  const groupRows = (group: MicroTarget['group']) => rows.filter(row => row.group === group);
+  const knownGroupRows = (group: MicroTarget['group']) => groupRows(group).filter(row => row.known && row.exactPct !== null);
+  const groupExactPct = (group: MicroTarget['group']): number | null => {
+    const knownRows = knownGroupRows(group);
+    return knownRows.length
+      ? knownRows.reduce((sum, row) => sum + Math.min(100, row.exactPct ?? 0), 0) / knownRows.length
+      : null;
   };
-  const low = rows.filter(row => row.group !== 'other' && row.known).sort((a, b) => a.pct - b.pct).slice(0, 4);
+  const groupPct = (group: MicroTarget['group']): number | null => {
+    const exact = groupExactPct(group);
+    return exact === null ? null : Math.round(exact);
+  };
+  const groupPctLabel = (group: MicroTarget['group']): string =>
+    percentLabel(groupExactPct(group), knownGroupRows(group).some(row => row.coveragePct < 100));
+  const byLowest = (a: MicroRow, b: MicroRow) =>
+    (a.exactPct ?? Number.POSITIVE_INFINITY) - (b.exactPct ?? Number.POSITIVE_INFINITY)
+    || b.coveragePct - a.coveragePct;
+  const lowVitamins = knownGroupRows('vitamins').sort(byLowest).slice(0, 2);
+  const lowMinerals = knownGroupRows('minerals').sort(byLowest).slice(0, 2);
+  const lowKeys = new Set([...lowVitamins, ...lowMinerals].map(row => row.key));
+  const lowFill = rows
+    .filter(row => row.group !== 'other' && row.known && !lowKeys.has(row.key))
+    .sort(byLowest)
+    .slice(0, Math.max(0, 4 - lowVitamins.length - lowMinerals.length));
+  const low = [...lowVitamins, ...lowMinerals, ...lowFill];
   const coveragePct = entries.length && rows.length
     ? Math.round(rows.reduce((sum, row) => sum + row.coveragePct, 0) / rows.length) : 0;
   return {
     rows,
     vitaminsPct: groupPct('vitamins'),
     mineralsPct: groupPct('minerals'),
+    vitaminsPctLabel: groupPctLabel('vitamins'),
+    mineralsPctLabel: groupPctLabel('minerals'),
+    vitaminsKnown: knownGroupRows('vitamins').length,
+    mineralsKnown: knownGroupRows('minerals').length,
+    vitaminsTotal: groupRows('vitamins').length,
+    mineralsTotal: groupRows('minerals').length,
     low,
-    fiberG: rows.find(row => row.key === 'fiber_g')?.value ?? 0,
-    sugarG: rows.find(row => row.key === 'sugar_g')?.value ?? 0,
+    fiberG: Math.round((rows.find(row => row.key === 'fiber_g')?.value ?? 0) * 10) / 10,
+    sugarG: Math.round((rows.find(row => row.key === 'sugar_g')?.value ?? 0) * 10) / 10,
     matched,
     totalEntries: entries.length,
     coveragePct,

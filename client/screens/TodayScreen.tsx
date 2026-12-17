@@ -377,10 +377,11 @@ export default function TodayScreen() {
             <Text style={s.label}>Vitamins and Minerals</Text>
             <ChevronRight color={C.muted} size={19} />
           </View>
-          {([['Vitamins', micros.vitaminsPct, C.lavender], ['Minerals', micros.mineralsPct, C.periwinkle]] as const).map(([label, pct, color]) => <View key={label} style={{ gap: 6 }}>
-            <View style={s.row}><Text style={s.sub}>{label}</Text><Text style={{ color, fontWeight: '900' }}>{pct === null ? 'Unknown' : pct + '%'}</Text></View>
+          {([['Vitamins', micros.vitaminsPct, micros.vitaminsPctLabel, C.lavender], ['Minerals', micros.mineralsPct, micros.mineralsPctLabel, C.periwinkle]] as const).map(([label, pct, pctLabel, color]) => <View key={label} style={{ gap: 6 }}>
+            <View style={s.row}><Text style={s.sub}>{label}</Text><Text style={{ color, fontWeight: '900' }}>{pctLabel}</Text></View>
             <Progress value={(pct ?? 0) / 100} color={color} />
           </View>)}
+          <Text style={[s.sub, { fontSize: 12 }]}>Average of {micros.vitaminsKnown} known vitamins and {micros.mineralsKnown} known minerals. Unknown stays unknown.</Text>
           <LowChips low={micros.low} onPress={() => go('/log')} />
         </Card>
       </FeedbackPressable>

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Check, ChevronDown, ChevronUp } from 'lucide-react-native';
 import type { FoodLog } from '../shared/types';
-import { MICRO_TARGETS, microSummary as summarizeMicros, type MicroRow, type MicroSummary, type MicroTarget } from '../shared/microSummary';
+import { formatMicroValue, MICRO_TARGETS, microSummary as summarizeMicros, type MicroRow, type MicroSummary, type MicroTarget } from '../shared/microSummary';
 import { getLoadedBundledFoods, isBundledFoodsLoaded, loadIndianFoods } from '../src/services/indianFoods';
 import { hapticTabSelect } from '../src/utils/haptics';
 import { C, Card, Progress, s } from './ui';
@@ -32,10 +32,10 @@ export function useFoodCatalogueReady(): boolean {
 
 export function LowChips({ low, onPress }: { low: MicroRow[]; onPress?: () => void }) {
   return <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-    {low.map(row => <FeedbackPressable key={row.key} accessibilityRole="button" accessibilityLabel={'Low nutrient ' + row.label + ' ' + row.pct + ' percent'} onPress={onPress}
+    {low.map(row => <FeedbackPressable key={row.key} accessibilityRole="button" accessibilityLabel={'Low nutrient ' + row.label + ' ' + row.pctLabel.replace('≥', 'at least ').replace('%', ' percent')} onPress={onPress}
       style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6 }}>
       <Text style={{ color: C.text, fontSize: 12, fontWeight: '800' }}>{row.label}</Text>
-      <Text style={{ color: row.pct >= 50 ? '#1F6B43' : '#B94727', fontSize: 12, fontWeight: '900' }}>{row.pct}%</Text>
+      <Text style={{ color: (row.exactPct ?? 0) >= 50 ? '#1F6B43' : '#B94727', fontSize: 12, fontWeight: '900' }}>{row.pctLabel}</Text>
     </FeedbackPressable>)}
   </View>;
 }
@@ -53,11 +53,12 @@ export default function MicronutrientsCard({ entries, defaultExpanded = false }:
       </View>
       {expanded ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
     </FeedbackPressable>
-    {([['Vitamins', summary.vitaminsPct, C.lavender], ['Minerals', summary.mineralsPct, C.periwinkle]] as const).map(([label, pct, color]) => <View key={label} style={{ gap: 6 }}>
-      <View style={s.row}><Text style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{label}</Text><Text style={{ color, fontSize: 16, fontWeight: '900' }}>{pct === null ? 'Unknown' : pct + '%'}</Text></View>
+    {([['Vitamins', summary.vitaminsPct, summary.vitaminsPctLabel, C.lavender], ['Minerals', summary.mineralsPct, summary.mineralsPctLabel, C.periwinkle]] as const).map(([label, pct, pctLabel, color]) => <View key={label} style={{ gap: 6 }}>
+      <View style={s.row}><Text style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{label}</Text><Text style={{ color, fontSize: 16, fontWeight: '900' }}>{pctLabel}</Text></View>
       <Progress value={(pct ?? 0) / 100} color={color} />
     </View>)}
-    <Text style={[s.sub, { fontSize: 12 }]}>Lowest right now. Tap a chip for the full list.</Text>
+    <Text style={[s.sub, { fontSize: 12 }]}>Average of {summary.vitaminsKnown} known vitamins and {summary.mineralsKnown} known minerals. Unknown stays unknown.</Text>
+    <Text style={[s.sub, { fontSize: 12 }]}>Lowest vitamins and minerals right now. Tap a chip for the full list.</Text>
     <LowChips low={summary.low} onPress={toggle} />
     {expanded && <View style={{ gap: 12 }}>
       {(['vitamins', 'minerals', 'other'] as const).map(group => <View key={group} style={{ gap: 10 }}>
@@ -70,9 +71,9 @@ export default function MicronutrientsCard({ entries, defaultExpanded = false }:
         {summary.rows.filter(row => row.group === group).map(row => <View key={row.key} style={{ gap: 5 }}>
           <View style={s.row}>
             <Text style={[s.sub, { fontSize: 12 }]}>{row.label}</Text>
-            <Text style={[s.sub, { fontSize: 12, color: C.text, fontWeight: '700' }]}>{row.known ? row.value + ' / ' + row.rda + ' ' + row.unit + ' (' + row.pct + '%)' + (row.coveragePct < 100 ? ' · ' + row.coveragePct + '% known' : '') : 'Unknown'}</Text>
+            <Text style={[s.sub, { fontSize: 12, color: C.text, fontWeight: '700' }]}>{row.known ? row.valueLabel + ' / ' + formatMicroValue(row.rda) + ' ' + row.unit + ' (' + row.pctLabel + ')' + (row.coveragePct < 100 ? ' · ' + row.coverageLabel + ' known' : '') : 'Unknown'}</Text>
           </View>
-          <Progress value={row.value / row.rda} color={row.pct >= 70 ? C.green : row.pct >= 35 ? C.yellow : C.coral} />
+          <Progress value={row.value / row.rda} color={(row.exactPct ?? 0) >= 70 ? C.green : (row.exactPct ?? 0) >= 35 ? C.yellow : C.coral} />
         </View>)}
       </View>)}
       <Text style={[s.sub, { fontSize: 11 }]}>Daily values are general guidance. Unknown nutrients stay blank and are never counted as zero.</Text>

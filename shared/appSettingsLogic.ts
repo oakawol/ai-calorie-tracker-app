@@ -286,7 +286,7 @@ export function homeNutrientValues(
       unit: micro?.unit ?? meta.unit,
       target,
       fraction: value === null || target <= 0 ? 0 : Math.max(0, Math.min(1, value / target)),
-      display: value === null ? 'Unknown' : `${trim(value, value < 10 ? 1 : 0)} / ${trim(target, 0)} ${micro?.unit ?? meta.unit}`,
+      display: value === null ? 'Unknown' : `${trim(value, value > 0 && value < 1 ? 3 : value < 10 ? 2 : value < 100 ? 1 : 0)} / ${trim(target, target < 10 ? 1 : 0)} ${micro?.unit ?? meta.unit}`,
     }];
   });
 }
