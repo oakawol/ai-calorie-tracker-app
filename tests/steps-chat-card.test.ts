@@ -40,20 +40,13 @@ describe('chat steps card', () => {
     expect(entries[0]?.steps).toEqual(snapshot);
   });
 
-  it('shows exactly three attachment options and keeps camera in composer', () => {
-    const sheet = roomChat.slice(roomChat.indexOf('<SheetModal visible={showAttach}'), roomChat.indexOf('<SheetModal visible={!!albumDraft}'));
-    expect(sheet.match(/<FeedbackPressable accessibilityLabel=/g)).toHaveLength(3);
-    expect(sheet).toContain('accessibilityLabel="Document audio or file"');
-    expect(sheet).toContain('accessibilityLabel="Photo or video from gallery"');
-    expect(sheet).toContain('accessibilityLabel="Send my current steps"');
-    expect(sheet).not.toContain('Photo or video from camera');
-    expect(sheet).not.toContain('Video from gallery');
-    expect(sheet).not.toContain('Record a video');
-    expect(roomChat).toContain('accessibilityLabel="Camera" onPress={onCamera}');
-    expect(roomChat).toContain('onCamera={() => setShowCamera(true)}');
-    expect(roomChat).toContain("mediaTypes: ['images', 'videos']");
+  it('shows the six tile glass attachment menu', () => {
+    for (const label of ['Photos', 'Videos', 'Documents', 'Camera', 'Stickers', 'Games']) {
+      expect(roomChat).toContain(`label: '${label}'`);
+    }
+    expect(roomChat).not.toContain('accessibilityLabel="Send my current steps"');
+    expect(roomChat).toContain("mediaTypes: Array<'images' | 'videos'> = ['images', 'videos']");
     expect(roomChat).toContain('quality: 1');
-    expect(sheet).toContain("flex: 1, minWidth: 0");
   });
 
   it('animates count ring shimmer glow bar and goal confetti', () => {
