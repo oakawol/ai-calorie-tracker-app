@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import type { AppSettingsState, BiomarkerLog, BodyLog, Food, FoodHistoryEntry, FoodLog, Goals, MealType, Milestone, Profile, ProgressPhoto, SavedFood, SleepLog, Streak, WeightLog, CoachCheckin, WaterLog } from '../shared/types';
 import { evaluateWeeklyCoach, sundayWeekStart } from '../shared/adaptiveCoach';
@@ -9,9 +9,9 @@ import { calculateDailyTargets, calculateStreak } from '../shared/algorithms';
 import { sumMacros } from '../shared/nutrition';
 import { hapticDelete, hapticFoodUploaded, hapticGoalCelebration, hapticRingTick, hapticStrongSelection } from './utils/haptics';
 import { isDuplicateMealAdd, makeMealAddStatus, mealAddFingerprint, mealAddRetryDelayMs, type MealAddStatus, type RecentMealAdd } from '../shared/instantMealAdd';
-import { activateReminderAccount } from './services/notifications';
+import { activateReminderAccount, rescheduleReminders } from './services/notifications';
 import { unregisterChatNotifications } from './services/chatNotifications';
-import { getHealthStatus, flushHealthDeletes, HEALTH_PROVIDER_NAME, readHealthWeights, writeMealToHealth, removeMealFromHealth, writeWeightToHealth } from './services/healthKit';
+import { getHealthStatus, flushHealthDeletes, HEALTH_PROVIDER_NAME, readHealthSummary, readHealthWeights, writeMealToHealth, removeMealFromHealth, writeWeightToHealth } from './services/healthKit';
 import { createDemoLogs, createDemoWeights, DEFAULT_GOALS, DEFAULT_PROFILE } from '../shared/seed';
 import { localDate, parseLocalDate } from '../shared/dates';
 import { oracleCurrentUser, oracleDeleteAccount, oracleDeletePhoto, oracleLoadDiary, oracleLogout, oracleSaveDiary, oracleSetWeeklyReportPreference, oracleUploadPhoto, oracleUploadProfilePhoto, oracleWeeklyReportPreference, requestEmailOtp, verifyEmailOtp } from './lib/oracleAuth';
@@ -21,6 +21,8 @@ import { normalizeGenderProfile } from '../shared/gender';
 import { DEFAULT_APP_SETTINGS, emptyExtras, foodSnapshot, type AccountData } from './lib/accountData';
 import { clearAvatarCache, setActiveAvatarCacheAccount } from './lib/avatarCache';
 import { clearChatMediaCache, setActiveChatMediaCacheAccount } from './lib/chatMediaCache';
+import { diaryDateFor, dynamicCalorieGoals, mergeWeightsByHealthPriority, resolveDynamicCalories } from '../shared/appSettingsLogic';
+import { playCelebrationChime, playPopSound, setSoundSettings } from './utils/sounds';
 import { mergeFoodLogUpdate, updateFoodHistoryForEdit, type FoodLogPatch } from '../shared/chatActions';
 
 export interface AppUser { id: string; email?: string }
@@ -32,7 +34,7 @@ export interface AddSavedFoodOptions {
 }
 export type { FoodLogPatch };
 interface NutritionContext extends AccountData {
-  ready: boolean; selectedDate: string; setSelectedDate(date: string): void; user: AppUser | null;
+  ready: boolean; selectedDate: string; todayDate: string; dynamicExtraCalories: number; dynamicBaselineSteps: number; dynamicSteps: number | null; dynamicCaloriesEnabled: boolean; baseGoals: AccountData['goals']; goalsForDate(date: string): AccountData['goals']; setSelectedDate(date: string): void; user: AppUser | null;
   syncStatus: 'local' | 'syncing' | 'synced' | 'error'; error: string | null; dismissError(): void;
   mealAddStatus: MealAddStatus | null; dismissMealAddStatus(): void;
   addFood(food: Food, meal: MealType, date?: string, options?: { waitForSave?: boolean }): Promise<FoodLog>; deleteFood(id: string): Promise<void>;
@@ -122,6 +124,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const setMealAddStatus = (status: MealAddStatus | null) => { mealAddStatusRef.current = status; setMealAddStatusState(status); };
   const [error, setError] = useState<string | null>(null);
   const [healthSyncMessage, setHealthSyncMessage] = useState<string | null>(null);
+  const [healthSteps, setHealthSteps] = useState<number | null>(null);
   const coachPending = useRef(false);
   const healthSyncing = useRef(false);
   const [foregroundTick, setForegroundTick] = useState(0);
@@ -268,7 +271,6 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     void AsyncStorage.setItem(LAST_ORACLE_USER_KEY, JSON.stringify(oracleUser)).catch(() => undefined);
     setAuthKind('oracle');
     userRef.current = oracleUser; setUser(oracleUser); setReady(false); setError(null); setHealthSyncMessage(null);
-    void activateReminderAccount(oracleUser.id).catch(() => {});
     try {
       const cached = readData(await AsyncStorage.getItem(accountKey(oracleUser.id)));
       if (cached) { apply(cached); diaryLoadedRef.current = true; }
@@ -301,6 +303,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         diaryUpdatedAtRef.current = await oracleSaveDiary(migrated.data, dirty && cached ? null : diaryUpdatedAtRef.current);
         await AsyncStorage.removeItem(dirtyKey(oracleUser.id)).catch(() => undefined);
         diaryLoadedRef.current = true;
+        void activateReminderAccount(oracleUser.id, dataRef.current.appSettings).catch(() => {});
       }
       if (turn === revision.current) setSyncStatus('synced');
     } catch {
@@ -324,6 +327,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (turn !== revision.current) return;
       if (cached) apply(cached); else { apply(emptyAccount()); await persist(dataRef.current, GUEST_KEY); }
       diaryLoadedRef.current = true;
+      void activateReminderAccount(undefined, dataRef.current.appSettings).catch(() => {});
       setSyncStatus('local');
     } finally { if (turn === revision.current) setReady(true); }
   }
@@ -341,7 +345,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       else await loadGuestAccount();
     })();
     const rollDate = () => {
-      const next = localDate();
+      const next = diaryDateFor(new Date(), dataRef.current.appSettings.dayCutoffHour);
       if (next !== todayRef.current) {
         setSelectedDate(current => current === todayRef.current ? next : current);
         todayRef.current = next;
@@ -354,6 +358,17 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     const calendarTimer = setInterval(rollDate, 30000);
     return () => { active = false; listener.remove(); clearInterval(calendarTimer); };
   }, []);
+  useEffect(() => {
+    setSoundSettings(data.appSettings.soundEffects, data.appSettings.soundVolume);
+  }, [data.appSettings.soundEffects, data.appSettings.soundVolume]);
+  useEffect(() => {
+    const next = diaryDateFor(new Date(), data.appSettings.dayCutoffHour);
+    if (next !== todayRef.current) {
+      setSelectedDate(current => current === todayRef.current ? next : current);
+      todayRef.current = next;
+      setToday(next);
+    }
+  }, [data.appSettings.dayCutoffHour, foregroundTick]);
   useEffect(() => {
     const status = mealAddStatusRef.current;
     if (!status || !mealAddLocalSavedRef.current.has(status.logId)) return;
@@ -408,18 +423,20 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     }
   }
   function uploadFeedback(before: AccountData, next: AccountData, date: string) {
-    const now = localDate();
+    const now = diaryDateFor(new Date(), next.appSettings.dayCutoffHour);
     const oldTotal = sumMacros(before.logs.filter(log => log.date === date));
     const newTotal = sumMacros(next.logs.filter(log => log.date === date));
-    const extended = calculateStreak(next.logs, now).current > calculateStreak(before.logs, now).current;
-    const reached = date === now && ((oldTotal.calories < next.goals.calories && newTotal.calories >= next.goals.calories) || (oldTotal.protein < next.goals.protein && newTotal.protein >= next.goals.protein));
-    void hapticFoodUploaded().then(() => { if (extended || reached) return hapticGoalCelebration(); }).catch(() => {});
+    const extended = calculateStreak(next.logs, now, next.appSettings.dayCutoffHour).current > calculateStreak(before.logs, now, before.appSettings.dayCutoffHour).current;
+    const effectiveGoals = dynamicCalorieGoals({ enabled: resolveDynamicCalories(next.profile, next.appSettings), profile: next.profile, baseGoals: next.goals, steps: healthSteps }).goals;
+    const reached = date === now && ((oldTotal.calories < effectiveGoals.calories && newTotal.calories >= effectiveGoals.calories) || (oldTotal.protein < effectiveGoals.protein && newTotal.protein >= effectiveGoals.protein));
+    void playPopSound();
+    void hapticFoodUploaded().then(() => { if (extended || reached) { void playCelebrationChime(); return hapticGoalCelebration(); } }).catch(() => {});
   }
   async function healthWrite(action: () => Promise<void>, owner = userRef.current?.id) {
     try { await action(); } catch { if (owner === userRef.current?.id) setHealthSyncMessage(`Your diary is saved. ${HEALTH_PROVIDER_NAME} needs another sync; try Sync now in Settings.`); }
   }
   async function runWeeklyCoach(): Promise<CoachCheckin> {
-    const date = localDate();
+    const date = diaryDateFor(new Date(), dataRef.current.appSettings.dayCutoffHour);
     if (parseLocalDate(date).getDay() !== 0) throw new Error('Your weekly check-in opens on Sunday.');
     const week = sundayWeekStart(date);
     const existing = dataRef.current.coachCheckins.find(entry => entry.weekStart === week);
@@ -447,7 +464,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, today, data]);
   async function refreshDataInternal(): Promise<void> {
-    setToday(localDate());
+    const diaryToday = diaryDateFor(new Date(), dataRef.current.appSettings.dayCutoffHour); todayRef.current = diaryToday; setToday(diaryToday);
     const owner = userRef.current?.id;
     if (authKind.current === 'oracle' && owner) {
       const dirty = Boolean(await AsyncStorage.getItem(dirtyKey(owner)).catch(() => null));
@@ -484,10 +501,21 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     setHealthSyncMessage(`Syncing ${HEALTH_PROVIDER_NAME}…`);
     try {
       await flushHealthDeletes(owner);
-      const imported = await readHealthWeights(90, owner);
+      const [imported, summary] = await Promise.all([
+        readHealthWeights(90, owner),
+        readHealthSummary(localDate(), owner).catch(() => null),
+      ]);
       if (turn !== revision.current) return;
-      const fresh = imported.filter(entry => !dataRef.current.weights.some(weight => weight.date === entry.date));
-      if (fresh.length) await mutate(current => ({ ...current, weights: [...current.weights, ...fresh.filter(entry => !current.weights.some(weight => weight.date === entry.date))].sort((a,b) => a.date.localeCompare(b.date)) }));
+      setHealthSteps(summary?.steps ?? null);
+      const mergedWeights = mergeWeightsByHealthPriority(dataRef.current.weights, imported, dataRef.current.appSettings.healthSourcePriority, Platform.OS);
+      if (JSON.stringify(mergedWeights) !== JSON.stringify(dataRef.current.weights)) {
+        await mutate(current => {
+          const weights = mergeWeightsByHealthPriority(current.weights, imported, current.appSettings.healthSourcePriority, Platform.OS);
+          const latest = weights[weights.length - 1];
+          const profile = latest ? { ...current.profile, weight: latest.weight } : current.profile;
+          return { ...current, weights, profile, goals: latest ? calculateDailyTargets(profile) : current.goals };
+        });
+      }
       const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - 90); const first = localDate(cutoff);
       for (const log of dataRef.current.logs.filter(entry => entry.date >= first)) { if (turn !== revision.current) return; await writeMealToHealth(log, owner); }
       for (const weight of dataRef.current.weights.filter(entry => entry.date >= first)) { if (turn !== revision.current) return; await writeWeightToHealth(weight, owner); }
@@ -504,8 +532,10 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, foregroundTick, user?.id]);
   const frequent = useMemo(() => frequentFoods(data.foodHistory), [data.foodHistory]);
-  const streak = useMemo(() => calculateStreak(data.logs, today), [data.logs, today]);
-  const value: NutritionContext = { ...data, ready, user, selectedDate, authKind: authKindState,
+  const streak = useMemo(() => calculateStreak(data.logs, today, data.appSettings.dayCutoffHour), [data.logs, today, data.appSettings.dayCutoffHour]);
+  const dynamicCaloriesEnabled = resolveDynamicCalories(data.profile, data.appSettings);
+  const dynamic = dynamicCalorieGoals({ enabled: dynamicCaloriesEnabled, profile: data.profile, baseGoals: data.goals, steps: healthSteps });
+  const value: NutritionContext = { ...data, goals: dynamic.goals, baseGoals: data.goals, dynamicExtraCalories: dynamic.extraCalories, dynamicBaselineSteps: dynamic.baselineSteps, dynamicSteps: healthSteps, dynamicCaloriesEnabled, goalsForDate: (date: string) => date === today ? dynamic.goals : data.goals, ready, user, selectedDate, todayDate: today, authKind: authKindState,
     async addSleep(log) { await mutate(current => ({ ...current, sleepLogs: [...current.sleepLogs.filter(x => x.date !== log.date), { ...log, id: id() }] })); },
     async addRoutine(name, time) { await mutate(current => ({ ...current, routines: [...current.routines, { id: id(), name, time, doneDates: [] }] })); },
     async toggleRoutine(routineId, date) { await mutate(current => ({ ...current, routines: current.routines.map(r => r.id === routineId ? { ...r, doneDates: r.doneDates.includes(date) ? r.doneDates.filter(d => d !== date) : [...r.doneDates, date] } : r) })); },
@@ -516,7 +546,14 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async addBodyLog(log) { await mutate(current => ({ ...current, bodyLogs: [...current.bodyLogs, { ...log, id: id() }] })); },
     async addBiomarker(log) { await mutate(current => ({ ...current, biomarkers: [...current.biomarkers, { ...log, id: id() }] })); },
     async addProgressPhoto(photo) { await mutate(current => ({ ...current, progressPhotos: [...current.progressPhotos, { ...photo, id: id() }] })); },
-    async updateAppSettings(patch) { await mutate(current => ({ ...current, appSettings: { ...current.appSettings, ...patch } })); },
+    async updateAppSettings(patch) {
+      await mutate(current => ({ ...current, appSettings: { ...current.appSettings, ...patch } }));
+      const settings = dataRef.current.appSettings;
+      setSoundSettings(settings.soundEffects, settings.soundVolume);
+      if (settings.automaticReminders && ('wakingTime' in patch || 'sleepingTime' in patch || 'reminderFrequency' in patch)) {
+        await rescheduleReminders(userRef.current?.id, settings).catch(() => undefined);
+      }
+    },
     async updateProfile(patch) { await mutate(current => { const profile = normalizeGenderProfile(migrateProfileAvatar({ ...current.profile, ...patch })); const relevant = ['sex','calculationBasis','age','height','weight','targetWeight','activity','goal','weeklyRateKg','trainingExperience','bodyFatPct','proteinGoalG','fiberGoalG','waterGoalMl','dailyStepsGoal'].some(key => key in patch); return { ...current, profile, goals: relevant ? calculateDailyTargets(profile) : current.goals }; }); },
     async uploadMealPhoto(imageBase64) { if (authKind.current !== 'oracle') return null; return oracleUploadPhoto(imageBase64); },
     async weeklyReportEmail() { if (authKind.current !== 'oracle') return false; return oracleWeeklyReportPreference(); },
@@ -530,6 +567,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       const result = await mutate(current => ({ ...current, waterLogs: [...current.waterLogs, entry] }));
       if (!result) throw new Error('Your water could not be saved. Please try again.');
       void hapticRingTick();
+      void playPopSound();
       return entry;
     },
     async deleteWater(entryId) {
@@ -673,16 +711,17 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async completeOnboarding(profile) {
       const nextProfile = migrateProfileAvatar({ ...profile, profilePhotoUpdatedAt: dataRef.current.profile.profilePhotoUpdatedAt, profilePhotoDataUri: dataRef.current.profile.profilePhotoDataUri, displayName: profile.displayName.trim() || 'You', onboardingCompleted: true });
       const goals = calculateDailyTargets(nextProfile);
-      const weight: WeightLog = { id: dataRef.current.weights.find(entry => entry.date === localDate())?.id ?? id(), date: localDate(), weight: profile.weight };
+      const diaryToday = diaryDateFor(new Date(), dataRef.current.appSettings.dayCutoffHour);
+      const weight: WeightLog = { id: dataRef.current.weights.find(entry => entry.date === diaryToday)?.id ?? id(), date: diaryToday, weight: profile.weight };
       await mutate(current => ({ ...current, profile: nextProfile, goals, weights: current.weights.length ? current.weights : [weight] }));
     },
     async setDayComplete(date, complete) {
       parseLocalDate(date);
-      if (date >= localDate()) throw new Error('Only past days can be confirmed complete.');
+      if (date >= diaryDateFor(new Date(), dataRef.current.appSettings.dayCutoffHour)) throw new Error('Only past days can be confirmed complete.');
       if (complete && !dataRef.current.logs.some(log => log.date === date)) throw new Error('Log your full day of food before confirming it.');
       await mutate(current => ({ ...current, completedDays: complete ? [...new Set([...current.completedDays, date])].sort() : current.completedDays.filter(day => day !== date) }));
     },
-    async addWeight(weight, date = localDate()) {
+    async addWeight(weight, date = today) {
       parseLocalDate(date);
       if (!Number.isFinite(weight) || weight < 30 || weight > 400) throw new Error('Enter a weight between 30 and 400 kg.');
       const log: WeightLog = { id: dataRef.current.weights.find(w => w.date === date)?.id ?? id(), date, weight };
@@ -691,7 +730,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       { const owner = userRef.current?.id; void healthWrite(() => writeWeightToHealth(log, owner), owner); }
       return log;
     },
-    async deleteWeight(date = localDate()) {
+    async deleteWeight(date = today) {
       parseLocalDate(date);
       await mutate(current => ({ ...current, weights: current.weights.filter(w => w.date !== date) }));
     },

@@ -10,18 +10,12 @@ import {
 } from '../shared/reminderPrompt';
 
 describe('clear reminder schedule', () => {
-  it('shows every food and water time with AM or PM', () => {
-    expect(REMINDER_SCHEDULE.map(row => `${row.label} ${row.time}`)).toEqual([
-      'Breakfast 8:00 AM',
-      'Lunch 1:00 PM',
-      'Dinner 8:00 PM',
-      'Water 10:00 AM',
-      'Water 3:00 PM',
-      'Water 6:00 PM',
-    ]);
-    expect(REMINDER_SCHEDULE.map(row => row.hour)).toEqual([8, 13, 20, 10, 15, 18]);
+  it('shows the real waking time and frequency plan with AM or PM', () => {
+    expect(REMINDER_SCHEDULE).toHaveLength(6);
     const source = readFileSync('client/ReminderPrompt.tsx', 'utf8');
-    expect(source).toContain('REMINDER_SCHEDULE');
+    expect(source).toContain('reminderPlan(n.appSettings.wakingTime, n.appSettings.reminderFrequency, n.appSettings.sleepingTime)');
+    expect(source).not.toContain('REMINDER_SCHEDULE');
+    expect(source).toContain('automaticReminders: settings.enabled');
     expect(source).toContain('Yes, remind me');
     expect(source).toContain('>Not now</Text>');
     expect(source).toContain('hapticStrongSelection');

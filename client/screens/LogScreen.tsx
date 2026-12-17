@@ -34,6 +34,7 @@ import { normalizeFoodName } from '../../src/utils/foodSearch';
 import { hapticButtonPress, hapticGoalCelebration, hapticRingTick, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { Button, C, Card, Field, Heading, Page, Progress, s } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
+import { formatWaterMl } from '../../shared/appSettingsLogic';
 import { EmptyState, FeedbackBanner } from '../Motion';
 import { isTabletLandscape, TABLET_COLUMN_GAP } from '../../shared/tabletLayout';
 import type { MealAddStatus } from '../../shared/instantMealAdd';
@@ -374,7 +375,7 @@ export default function LogScreen() {
   const compact = windowWidth < 430;
   const tiny = windowWidth < 350;
   const params = useLocalSearchParams<{ meal?: string; mode?: string; t?: string }>();
-  const today = localDate();
+  const today = n.todayDate;
   const [mode, setMode] = useState<AddMode | null>(null);
   const [meal, setMeal] = useState<MealType>(autoMeal);
   const [libraryTab, setLibraryTab] = useState('Discover');
@@ -439,13 +440,14 @@ export default function LogScreen() {
   const micros = useMemo(() => microSummary(entries), [entries]);
   const waterTotal = useMemo(() => waterTotalMl(n.waterLogs, entries, n.selectedDate), [entries, n.selectedDate, n.waterLogs]);
   const waterGoal = useMemo(() => {
-    if (n.goals.waterMl) return n.goals.waterMl;
+    if (n.baseGoals.waterMl) return n.baseGoals.waterMl;
     try { return waterGoalMl(n.profile); } catch { return 2500; }
-  }, [n.goals.waterMl, n.profile]);
+  }, [n.baseGoals.waterMl, n.profile]);
+  const selectedGoals = n.goalsForDate(n.selectedDate);
   const fiberGoal = useMemo(() => {
-    if (n.goals.fiber) return n.goals.fiber;
+    if (selectedGoals.fiber) return selectedGoals.fiber;
     try { return fiberGoalG(n.profile); } catch { return 30; }
-  }, [n.goals.fiber, n.profile]);
+  }, [selectedGoals.fiber, n.profile]);
   const entriesByMeal = useMemo(() => {
     const grouped = new Map<MealType, typeof entries>();
     for (const mealOption of MEALS) grouped.set(mealOption.id, []);
@@ -1238,14 +1240,14 @@ export default function LogScreen() {
   </ScrollView>;
 
   const nutritionSummaryCards = <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: tabletLandscape ? 12 : 12, alignItems: 'flex-start' }}>
-    {nutrientCard('Calories', Math.round(total.calories).toLocaleString(), 'of ' + n.goals.calories.toLocaleString() + ' kcal · ' + Math.max(0, Math.round(n.goals.calories - total.calories)).toLocaleString() + ' left', n.goals.calories ? total.calories / n.goals.calories : 0, C.blue, true)}
-    {nutrientCard('Protein', Math.round(total.protein) + ' g', 'of ' + n.goals.protein + ' g', n.goals.protein ? total.protein / n.goals.protein : 0, C.peach, true)}
+    {nutrientCard('Calories', Math.round(total.calories).toLocaleString(), 'of ' + selectedGoals.calories.toLocaleString() + ' kcal · ' + Math.max(0, Math.round(selectedGoals.calories - total.calories)).toLocaleString() + ' left', selectedGoals.calories ? total.calories / selectedGoals.calories : 0, C.blue, true)}
+    {nutrientCard('Protein', Math.round(total.protein) + ' g', 'of ' + selectedGoals.protein + ' g', selectedGoals.protein ? total.protein / selectedGoals.protein : 0, C.peach, true)}
     {nutrientCard('Fiber', Math.round(micros.fiberG) + ' g', 'of ' + fiberGoal + ' g', fiberGoal ? micros.fiberG / fiberGoal : 0, C.green, true)}
-    {nutrientCard('Carbs', Math.round(total.carbs) + ' g', 'of ' + n.goals.carbs + ' g', n.goals.carbs ? total.carbs / n.goals.carbs : 0, C.blue)}
-    {tabletLandscape && nutrientCard('Fats', Math.round(total.fat) + ' g', 'of ' + n.goals.fat + ' g', n.goals.fat ? total.fat / n.goals.fat : 0, C.yellow)}
+    {nutrientCard('Carbs', Math.round(total.carbs) + ' g', 'of ' + selectedGoals.carbs + ' g', selectedGoals.carbs ? total.carbs / selectedGoals.carbs : 0, C.blue)}
+    {tabletLandscape && nutrientCard('Fats', Math.round(total.fat) + ' g', 'of ' + selectedGoals.fat + ' g', selectedGoals.fat ? total.fat / selectedGoals.fat : 0, C.yellow)}
     {nutrientCard('Sugar', micros.rows.find(row => row.key === 'sugar_g')?.known ? Math.round(micros.sugarG) + ' g' : 'Unknown', micros.rows.find(row => row.key === 'sugar_g')?.known ? 'estimate of 50 g guide · ' + micros.rows.find(row => row.key === 'sugar_g')!.coveragePct + '% known' : 'not enough ingredient data', micros.sugarG / 50, C.pink)}
-    {!tabletLandscape && nutrientCard('Fats', Math.round(total.fat) + ' g', 'of ' + n.goals.fat + ' g', n.goals.fat ? total.fat / n.goals.fat : 0, C.yellow)}
-    {nutrientCard('Water', (waterTotal / 1000).toFixed(1) + ' L', 'of ' + (waterGoal / 1000).toFixed(1) + ' L total', waterGoal ? waterTotal / waterGoal : 0, C.blue)}
+    {!tabletLandscape && nutrientCard('Fats', Math.round(total.fat) + ' g', 'of ' + selectedGoals.fat + ' g', selectedGoals.fat ? total.fat / selectedGoals.fat : 0, C.yellow)}
+    {nutrientCard('Water', formatWaterMl(waterTotal, n.appSettings.waterUnit, 'compact'), 'of ' + formatWaterMl(waterGoal, n.appSettings.waterUnit, 'compact') + ' total', waterGoal ? waterTotal / waterGoal : 0, C.blue)}
   </View>;
 
   const nutritionMealCards = MEALS.map(m => {

@@ -306,9 +306,13 @@ function parseWater(text: string, glassSizeMl: number): ChatAction | null {
   if (ADVICE.test(text) && !/\b(karo|kardo|kar do|log|record)\b/.test(text)) return null;
   let amountMl: number | null = null;
   const ml = text.match(new RegExp(`${NUM}\\s*(?:ml|millilitres?|milliliters?)\\b`));
+  const fluidOunces = text.match(new RegExp(`${NUM}\\s*(?:fl\\s*oz|fluid\\s*ounces?)\\b`));
   const litre = text.match(new RegExp(`${NUM}\\s*(?:litres?|liters?|ltr|l)\\b`));
   const glass = text.match(new RegExp(`${NUM}\\s*(?:glass|gilas|गिलास)\\b`));
-  if (ml) {
+  if (fluidOunces) {
+    const value = numberValue(fluidOunces[1]);
+    amountMl = value === null ? null : value * 29.5735295625;
+  } else if (ml) {
     const value = numberValue(ml[1]);
     amountMl = value === null ? null : value;
   } else if (litre) {

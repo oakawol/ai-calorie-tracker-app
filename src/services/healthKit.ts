@@ -5,6 +5,7 @@ import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { sha256 } from '../../shared/sha256';
 import type { FoodLog, WeightLog } from '../../shared/types';
 import { flushHealthConnectDeletes, getHealthConnectStatus, openHealthConnectSettings, readHealthConnectStepsDetail, readHealthConnectSummary, readHealthConnectWeights, removeMealFromHealthConnect, requestHealthConnectAccess, setHealthConnectEnabled, writeMealToHealthConnect, writeWeightToHealthConnect } from './healthConnect';
+import { healthExportTimestamp } from '../../shared/appSettingsLogic';
 import {
   bucketSkeleton, deriveWalkingSessions, intervalValueForWindow, mergeBucketValues,
   paceMinPerKm, stepsRangeWindow, sumNullable,
@@ -259,10 +260,6 @@ function ensureSharing(module: HealthKit, types: readonly (typeof WRITE_TYPES[nu
     throw new Error('Allow Oakawol Calorie Tracker to write nutrition and weight in Apple Health to finish syncing.');
   }
 }
-function logTimestamp(log: FoodLog): Date {
-  const created = new Date(log.createdAt);
-  return Number.isFinite(created.getTime()) && localDate(created) === log.date ? created : parseLocalDate(log.date);
-}
 async function readPendingDeletes(accountId?: string): Promise<string[]> {
   const raw = await AsyncStorage.getItem(pendingDeleteKey(accountId));
   if (!raw) return [];
@@ -296,7 +293,7 @@ export function writeMealToHealth(log: FoodLog, accountId?: string): Promise<voi
       return;
     }
     ensureSharing(module, NUTRITION_TYPES);
-    const timestamp = logTimestamp(log);
+    const timestamp = healthExportTimestamp(log);
     const values = [log.macros.calories, log.macros.protein, log.macros.carbs, log.macros.fat];
     for (let index = 0; index < NUTRITION_TYPES.length; index++) {
       const type = NUTRITION_TYPES[index]!; const value = values[index]!;

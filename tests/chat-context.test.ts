@@ -171,4 +171,22 @@ describe('AI chat context', () => {
     });
     expect(context.length).toBeLessThanOrEqual(7000);
   });
+
+  it('states Dynamic Calories clearly so step calories are not added twice', () => {
+    const context = buildChatContext({
+      today: '2026-12-17',
+      profile: { ...DEFAULT_PROFILE, activity: 1.2, weight: 68 },
+      goals: { ...DEFAULT_GOALS, calories: 2476 },
+      dynamicCalories: { enabled: true, baseCalories: 2000, extraCalories: 476, baselineSteps: 4000, steps: 14000 },
+      logs: [], waterLogs: [], weights: [], sleepLogs: [],
+      streak: { current: 0, longest: 0, freezes: 0, freezesUsed: 0, nextFreezeIn: 5, protectedDates: [] },
+      steps: 14000, sleepHours: null, fiberG: 0,
+    });
+    expect(context).toContain('base target 2000 kcal');
+    expect(context).toContain('real calendar steps 14000');
+    expect(context).toContain('baseline 4000 steps');
+    expect(context).toContain('added 476 kcal');
+    expect(context).toContain('effective target 2476 kcal');
+    expect(context).toContain('Do not add step calories again');
+  });
 });

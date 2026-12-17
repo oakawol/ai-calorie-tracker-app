@@ -9,6 +9,7 @@ import {
   type IntervalValueInput, type StepRecordInput, type StepsDetail, type StepsRange, type WalkingSession,
 } from '../../shared/stepsDetail';
 import type { FoodLog, WeightLog } from '../../shared/types';
+import { healthExportTimestamp } from '../../shared/appSettingsLogic';
 
 type HealthConnect = typeof import('react-native-health-connect');
 export interface HealthConnectStatus { available: boolean; enabled: boolean; requiresDevelopmentBuild: boolean; message: string }
@@ -365,10 +366,6 @@ async function ensureWrite(module: HealthConnect, recordType: 'Nutrition' | 'Wei
   const granted = await module.getGrantedPermissions();
   if (!hasPermission(granted, 'write', recordType)) throw new Error(`Allow Oakawol Calorie Tracker to write ${recordType === 'Nutrition' ? 'nutrition' : 'weight'} in Health Connect to finish syncing.`);
 }
-function logTimestamp(log: FoodLog): Date {
-  const created = new Date(log.createdAt);
-  return Number.isFinite(created.getTime()) && localDate(created) === log.date ? created : parseLocalDate(log.date);
-}
 async function readPendingDeletes(accountId?: string): Promise<string[]> {
   const raw = await AsyncStorage.getItem(pendingDeleteKey(accountId));
   if (!raw) return [];
@@ -389,7 +386,7 @@ export function writeMealToHealthConnect(log: FoodLog, accountId?: string): Prom
     if (!log.id || !Object.values(log.macros).every(value => Number.isFinite(value) && value >= 0)) throw new Error('This meal has invalid nutrition values.');
     if ((await readPendingDeletes(accountId)).includes(log.id)) { await deleteMeal(module, log.id, accountId); await clearPendingDelete(log.id, accountId); return; }
     await ensureWrite(module, 'Nutrition');
-    const start = logTimestamp(log); const end = new Date(start.getTime() + 60000);
+    const start = healthExportTimestamp(log); const end = new Date(start.getTime() + 60000);
     await module.insertRecords([{
       recordType: 'Nutrition', startTime: start.toISOString(), endTime: end.toISOString(), name: log.name, mealType: 0,
       energy: { value: log.macros.calories, unit: 'kilocalories' },

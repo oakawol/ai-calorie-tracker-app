@@ -17,6 +17,8 @@ import PixelGardenCard from '../PixelGardenCard';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
 import { EmptyState, EnterMotion, FeedbackBanner, MotionPressable, PopValue } from '../Motion';
 import PhaseOneAnimation from '../PhaseOneAnimation';
+import { formatLengthCm, formatWaterMl, formatWeightKg, lengthCmFromInput, weightKgFromInput, weightValueKg } from '../../shared/appSettingsLogic';
+import { playCelebrationChime } from '../../src/utils/sounds';
 
 export default function ProgressScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
@@ -25,7 +27,10 @@ export default function ProgressScreen() {
   const insets = useSafeAreaInsets();
   const compact = width < 430;
   const photoTile = Math.max(72, Math.floor((Math.min(width, 700) - (width < 350 ? 28 : 36) - (width < 350 ? 30 : 34) - 20) / 3));
-  const today = localDate();
+  const today = n.todayDate;
+  const unitSystem = n.appSettings.unitSystem;
+  const waterUnit = n.appSettings.waterUnit;
+  const weightUnit = unitSystem === 'imperial' ? 'lb' : 'kg';
   const [range, setRange] = useState(30);
   const [open, setOpen] = useState(false);
   const [wrappedOpen, setWrappedOpen] = useState(false);
@@ -50,10 +55,11 @@ export default function ProgressScreen() {
     () => n.weights.filter((item) => item.date >= rangeStart && item.date <= today).sort((a, b) => a.date.localeCompare(b.date)),
     [n.weights, rangeStart, today],
   );
-  const chart = useMemo(() => buildWeightChart(data, n.profile.targetWeight), [data, n.profile.targetWeight]);
+  const chartData = useMemo(() => data.map(item => ({ ...item, weight: weightValueKg(item.weight, unitSystem) })), [data, unitSystem]);
+  const chart = useMemo(() => buildWeightChart(chartData, weightValueKg(n.profile.targetWeight, unitSystem)), [chartData, n.profile.targetWeight, unitSystem]);
   const formatChartDate = useCallback((date: string) => new Date(date + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }), []);
   const middleDate = data.length > 2 ? data[Math.floor((data.length - 1) / 2)]!.date : null;
-  const week = useMemo(() => calculateWeeklySummary(n.logs, n.goals), [n.goals, n.logs]);
+  const week = useMemo(() => calculateWeeklySummary(n.logs, n.baseGoals, today), [n.baseGoals, n.logs, today]);
   const latestWeight = useMemo(() => [...n.weights].sort((a, b) => a.date.localeCompare(b.date)).at(-1), [n.weights]);
   const current = latestWeight?.weight ?? n.profile.weight;
   const weekLogs = useMemo(
@@ -71,7 +77,7 @@ export default function ProgressScreen() {
     () => n.waterLogs.filter((log) => log.date === today).reduce((sum, log) => sum + log.amountMl, 0),
     [n.waterLogs, today],
   );
-  const waterGoal = n.profile.waterGoalMl ?? n.goals.waterMl ?? 2500;
+  const waterGoal = n.profile.waterGoalMl ?? n.baseGoals.waterMl ?? 2500;
   const latestBody = useMemo(() => [...n.bodyLogs].sort((a, b) => a.date.localeCompare(b.date)).at(-1), [n.bodyLogs]);
   const latestPhoto = useMemo(() => [...n.progressPhotos].sort((a, b) => a.date.localeCompare(b.date)).at(-1), [n.progressPhotos]);
   const recentPhotos = useMemo(
@@ -98,7 +104,7 @@ export default function ProgressScreen() {
         setStepsNote(`Connect ${HEALTH_PROVIDER_NAME} in Settings to see real steps here. No step count is invented.`);
         return;
       }
-      const summary = await readHealthSummary(today, n.user?.id);
+      const summary = await readHealthSummary(localDate(), n.user?.id);
       setSteps(summary.steps);
       setStepsNote(summary.steps === null ? `${HEALTH_PROVIDER_NAME} shared no step reading for today.` : `From ${HEALTH_PROVIDER_NAME} today.`);
     } catch {
@@ -133,8 +139,8 @@ export default function ProgressScreen() {
       <Heading eyebrow="THE BIGGER PICTURE" title="Small steps. Real progress." subtitle="Weight, body, water, steps and your weekly story in one garden." action={<Button title="＋ Log weight" onPress={() => setOpen(true)} />} />
       <View style={[s.row, { flexWrap: 'wrap' }]}>
         {[
-          ['Current weight', current.toFixed(1), 'kg'],
-          ['Your goal', String(n.profile.targetWeight), 'kg'],
+          ['Current weight', weightValueKg(current, unitSystem).toFixed(1), weightUnit],
+          ['Your goal', weightValueKg(n.profile.targetWeight, unitSystem).toFixed(1), weightUnit],
           ['Days nourished', String(week.loggedDays), 'this week'],
         ].map(([label, value, unit], index) => (
           <Card key={label} style={{ flexGrow: 1, flexBasis: compact ? (index === 2 ? '100%' : '47%') : '30%', minWidth: 0, gap: 6 }}>
@@ -148,7 +154,7 @@ export default function ProgressScreen() {
         <View style={{ flexDirection: compact ? 'column' : 'row', alignItems: compact ? 'stretch' : 'center', gap: 12 }}>
           <View style={{ gap: 5, flex: compact ? undefined : 1, minWidth: 0 }}>
             <Text style={s.label}>Weight trend</Text>
-            <Text style={s.sub}>{latestWeight ? `${current.toFixed(1)} kg on ${formatChartDate(latestWeight.date)}` : `${current.toFixed(1)} kg from your profile`} · target {n.profile.targetWeight} kg</Text>
+            <Text style={s.sub}>{latestWeight ? `${formatWeightKg(current, unitSystem)} on ${formatChartDate(latestWeight.date)}` : `${formatWeightKg(current, unitSystem)} from your profile`} · target {formatWeightKg(n.profile.targetWeight, unitSystem)}</Text>
           </View>
           <View style={{ flexDirection: 'row', gap: 6, alignSelf: compact ? 'flex-start' : 'auto' }}>
             {[7, 30, 90].map((days) => (
@@ -161,9 +167,9 @@ export default function ProgressScreen() {
 
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {[
-            ['Latest', `${current.toFixed(1)} kg`, C.orange],
-            ['Change', chart.change === null ? 'First entry' : `${chart.change > 0 ? '+' : ''}${chart.change.toFixed(1)} kg`, C.blue],
-            ['To target', chart.remaining === null ? `${Math.abs(current - n.profile.targetWeight).toFixed(1)} kg` : `${chart.remaining.toFixed(1)} kg`, C.green],
+            ['Latest', formatWeightKg(current, unitSystem), C.orange],
+            ['Change', chart.change === null ? 'First entry' : `${chart.change > 0 ? '+' : ''}${chart.change.toFixed(1)} ${weightUnit}`, C.blue],
+            ['To target', chart.remaining === null ? `${formatWeightKg(Math.abs(current - n.profile.targetWeight), unitSystem)}` : `${chart.remaining.toFixed(1)} ${weightUnit}`, C.green],
           ].map(([label, value, color]) => (
             <View key={label} style={{ flexGrow: 1, flexBasis: '30%', minWidth: 92, gap: 2, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner }}>
               <Text style={[s.sub, { fontSize: 11, lineHeight: 14, fontWeight: '800' }]}>{label}</Text>
@@ -173,7 +179,7 @@ export default function ProgressScreen() {
         </View>
 
         {data.length ? (
-          <View accessible accessibilityLabel={`Weight chart. Latest ${current.toFixed(1)} kilograms. Target ${n.profile.targetWeight} kilograms.`}>
+          <View accessible accessibilityLabel={`Weight chart. Latest ${formatWeightKg(current, unitSystem)}. Target ${formatWeightKg(n.profile.targetWeight, unitSystem)}.`}>
             <Svg viewBox={`0 0 ${WEIGHT_CHART.width} ${WEIGHT_CHART.height}`} width="100%" height={compact ? 188 : 204}>
               {chart.ticks.map((tick) => (
                 <React.Fragment key={tick.value}>
@@ -181,16 +187,16 @@ export default function ProgressScreen() {
                   <SvgText x={WEIGHT_CHART.left - 7} y={tick.y + 4} fill={C.muted} fontSize={11} fontWeight="700" textAnchor="end">{tick.value.toFixed(1)}</SvgText>
                 </React.Fragment>
               ))}
-              <SvgText x={WEIGHT_CHART.left - 7} y={13} fill={C.muted} fontSize={10} fontWeight="800" textAnchor="end">kg</SvgText>
+              <SvgText x={WEIGHT_CHART.left - 7} y={13} fill={C.muted} fontSize={10} fontWeight="800" textAnchor="end">{weightUnit}</SvgText>
               <Line x1={WEIGHT_CHART.left} x2={WEIGHT_CHART.right} y1={chart.targetY} y2={chart.targetY} stroke={C.green} strokeWidth={2} strokeDasharray="7 6" />
-              <SvgText x={WEIGHT_CHART.right} y={Math.max(14, chart.targetY - 7)} fill={C.green} fontSize={11} fontWeight="900" textAnchor="end">Target {n.profile.targetWeight} kg</SvgText>
+              <SvgText x={WEIGHT_CHART.right} y={Math.max(14, chart.targetY - 7)} fill={C.green} fontSize={11} fontWeight="900" textAnchor="end">Target {formatWeightKg(n.profile.targetWeight, unitSystem)}</SvgText>
               {!!chart.area && <Path d={chart.area} fill={C.orange} opacity={0.16} />}
               {chart.points.length > 1 && <Path d={chart.line} stroke={C.orange} strokeWidth={3.5} strokeLinecap="round" strokeLinejoin="round" fill="none" />}
               {chart.points.map((point, index) => {
                 const latestPoint = index === chart.points.length - 1;
                 return <Circle key={`${point.date}-${index}`} cx={point.x} cy={point.y} r={latestPoint ? 6 : 4} fill={C.orange} stroke={C.card} strokeWidth={2.5} />;
               })}
-              <SvgText x={Math.min(WEIGHT_CHART.right, Math.max(WEIGHT_CHART.left + 24, chart.points.at(-1)!.x))} y={Math.max(15, chart.points.at(-1)!.y - 12)} fill={C.orange} fontSize={12} fontWeight="900" textAnchor="end">{current.toFixed(1)} kg</SvgText>
+              <SvgText x={Math.min(WEIGHT_CHART.right, Math.max(WEIGHT_CHART.left + 24, chart.points.at(-1)!.x))} y={Math.max(15, chart.points.at(-1)!.y - 12)} fill={C.orange} fontSize={12} fontWeight="900" textAnchor="end">{formatWeightKg(current, unitSystem)}</SvgText>
             </Svg>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingLeft: 38, marginTop: -16 }}>
               <Text style={[s.sub, { fontSize: 11, fontWeight: '700' }]}>{formatChartDate(data[0]!.date)}</Text>
@@ -216,8 +222,8 @@ export default function ProgressScreen() {
         </Card>
         <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Droplets color={C.blue} size={20} /><Text style={s.label}>Water today</Text></View>
-          <Text style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{(todayWater / 1000).toFixed(2)} L</Text>
-          <Text style={s.sub}>of {(waterGoal / 1000).toFixed(2)} L goal from your water logs.</Text>
+          <Text style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{formatWaterMl(todayWater, waterUnit, 'compact')}</Text>
+          <Text style={s.sub}>of {formatWaterMl(waterGoal, waterUnit, 'compact')} goal from your water logs.</Text>
           <Progress value={todayWater / waterGoal} color={C.blue} />
         </Card>
         <Card style={{ flexGrow: 1, flexBasis: compact ? '100%' : '30%', minWidth: 0, gap: 10 }}>
@@ -247,21 +253,22 @@ export default function ProgressScreen() {
         <Text style={s.label}>Body</Text>
         <Text style={s.sub}>
           {latestBody
-            ? `Latest on ${latestBody.date}${latestBody.bodyFatPct !== undefined ? ` · body fat ${latestBody.bodyFatPct}%` : ''}${latestBody.waistCm ? ` · waist ${latestBody.waistCm} cm` : ''}${latestBody.chestCm ? ` · chest ${latestBody.chestCm} cm` : ''}${latestBody.armCm ? ` · arm ${latestBody.armCm} cm` : ''}${latestBody.thighCm ? ` · thigh ${latestBody.thighCm} cm` : ''}`
+            ? `Latest on ${latestBody.date}${latestBody.bodyFatPct !== undefined ? ` · body fat ${latestBody.bodyFatPct}%` : ''}${latestBody.waistCm ? ` · waist ${formatLengthCm(latestBody.waistCm, unitSystem)}` : ''}${latestBody.chestCm ? ` · chest ${formatLengthCm(latestBody.chestCm, unitSystem)}` : ''}${latestBody.armCm ? ` · arm ${formatLengthCm(latestBody.armCm, unitSystem)}` : ''}${latestBody.thighCm ? ` · thigh ${formatLengthCm(latestBody.thighCm, unitSystem)}` : ''}`
             : n.profile.bodyFatPct !== undefined
               ? `Profile body fat ${n.profile.bodyFatPct}%. Add measurements to track change over time.`
               : 'No body measurements yet. Add body fat or tape measurements below.'}
         </Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
           <Field label="Body fat percent" value={bodyFat} onChange={setBodyFat} keyboard />
-          <Field label="Waist cm" value={waist} onChange={setWaist} keyboard />
-          <Field label="Chest cm" value={chest} onChange={setChest} keyboard />
-          <Field label="Arm cm" value={arm} onChange={setArm} keyboard />
-          <Field label="Thigh cm" value={thigh} onChange={setThigh} keyboard />
+          <Field label={unitSystem === 'imperial' ? 'Waist in' : 'Waist cm'} value={waist} onChange={setWaist} keyboard />
+          <Field label={unitSystem === 'imperial' ? 'Chest in' : 'Chest cm'} value={chest} onChange={setChest} keyboard />
+          <Field label={unitSystem === 'imperial' ? 'Arm in' : 'Arm cm'} value={arm} onChange={setArm} keyboard />
+          <Field label={unitSystem === 'imperial' ? 'Thigh in' : 'Thigh cm'} value={thigh} onChange={setThigh} keyboard />
         </View>
         <Button title="Save body measurements" secondary onPress={() => {
           const num = (value: string) => value.trim() ? Number(value) : undefined;
-          const entry = { date: today, bodyFatPct: num(bodyFat), waistCm: num(waist), chestCm: num(chest), armCm: num(arm), thighCm: num(thigh) };
+          const measure = (value: string) => { const parsed = num(value); return parsed === undefined ? undefined : lengthCmFromInput(parsed, unitSystem); };
+          const entry = { date: today, bodyFatPct: num(bodyFat), waistCm: measure(waist), chestCm: measure(chest), armCm: measure(arm), thighCm: measure(thigh) };
           if ([entry.bodyFatPct, entry.waistCm, entry.chestCm, entry.armCm, entry.thighCm].every((value) => value === undefined)) { setError('Add at least one body measurement.'); return; }
           if ([entry.bodyFatPct, entry.waistCm, entry.chestCm, entry.armCm, entry.thighCm].some(value => value !== undefined && (!Number.isFinite(value) || value <= 0 || value > 300))) { setError('Enter measurements as valid numbers.'); return; }
           if (entry.bodyFatPct !== undefined && (entry.bodyFatPct < 5 || entry.bodyFatPct > 60)) { setError('Body fat should be between 5 and 60 percent.'); return; }
@@ -338,12 +345,12 @@ export default function ProgressScreen() {
         <View style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'center', paddingHorizontal: compact ? 14 : 24, paddingTop: insets.top + 14, paddingBottom: insets.bottom + 14 }}>
           <Card style={{ width: '100%', maxWidth: 440, alignSelf: 'center' }}>
             <Text style={s.label}>A moment to check in</Text>
-            <Field label="Weight (kg)" value={weight} onChange={setWeight} keyboard />
+            <Field label={unitSystem === 'imperial' ? 'Weight (lb)' : 'Weight (kg)'} value={weight} onChange={setWeight} keyboard />
             {!!error && <FeedbackBanner kind="error" message={error} />}
             <Button title="Save weight" onPress={() => {
-              const value = Number(weight);
-              if (!Number.isFinite(value) || value < 30 || value > 400) { setError('Enter a weight between 30 and 400 kg.'); return; }
-              void n.addWeight(value).then(() => { const reached = n.profile.goal === 'lose' ? value <= n.profile.targetWeight : n.profile.goal === 'gain' ? value >= n.profile.targetWeight : Math.abs(value - n.profile.targetWeight) < 0.05; if (reached) { setGoalCelebration(count => count + 1); void hapticGoalCelebration(); } setOpen(false); setWeight(''); setError(''); }).catch((saveError) => setError(String(saveError.message)));
+              const value = weightKgFromInput(Number(weight), unitSystem);
+              if (!Number.isFinite(value) || value < 30 || value > 400) { setError(unitSystem === 'imperial' ? 'Enter a weight between 66 and 882 lb.' : 'Enter a weight between 30 and 400 kg.'); return; }
+              void n.addWeight(value).then(() => { const reached = n.profile.goal === 'lose' ? value <= n.profile.targetWeight : n.profile.goal === 'gain' ? value >= n.profile.targetWeight : Math.abs(value - n.profile.targetWeight) < 0.05; if (reached) { setGoalCelebration(count => count + 1); void hapticGoalCelebration(); void playCelebrationChime(); } setOpen(false); setWeight(''); setError(''); }).catch((saveError) => setError(String(saveError.message)));
             }} />
             <Button title="Cancel" secondary onPress={() => setOpen(false)} />
           </Card>

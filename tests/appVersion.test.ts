@@ -15,13 +15,13 @@ import {
 const read = (path: string) => readFileSync(path, 'utf8');
 
 describe('app version scheme', () => {
-  it('keeps native 1.4.0 build 5 with OTA 1.4.5', () => {
-    expect(BUNDLED_APP_VERSION).toEqual({ nativeVersion: '1.4.0', nativeBuild: 5, otaVersion: '1.4.5' });
+  it('keeps native 1.4.0 build 5 with OTA 1.4.6', () => {
+    expect(BUNDLED_APP_VERSION).toEqual({ nativeVersion: '1.4.0', nativeBuild: 5, otaVersion: '1.4.6' });
     expect(validAppVersionData(BUNDLED_APP_VERSION)).toEqual(BUNDLED_APP_VERSION);
   });
 
   it('increments only the patch for every OTA', () => {
-    expect(bumpOtaVersion(BUNDLED_APP_VERSION).otaVersion).toBe('1.4.6');
+    expect(bumpOtaVersion(BUNDLED_APP_VERSION).otaVersion).toBe('1.4.7');
     expect(bumpOtaVersion({ nativeVersion: '1.1.0', nativeBuild: 2, otaVersion: '1.1.2' }).otaVersion).toBe('1.1.3');
     expect(compareAppVersions('1.0.2', '1.0.1')).toBeGreaterThan(0);
     expect(compareAppVersions('1.1.0', '1.0.15')).toBeGreaterThan(0);
@@ -84,10 +84,10 @@ describe('app version surfaces', () => {
     expect(config).toContain('expo.version = appVersion.otaVersion');
     expect(config).toContain('versionCode: appVersion.nativeBuild');
     expect(config).toContain('buildNumber: String(appVersion.nativeBuild)');
-    expect(app.version).toBe('1.4.5');
+    expect(app.version).toBe('1.4.6');
     expect(app.ios.buildNumber).toBe('5');
     expect(app.android.versionCode).toBe(5);
-    expect(packageJson.version).toBe('1.4.5');
+    expect(packageJson.version).toBe('1.4.6');
     expect(read('.github/workflows/android-apk.yml')).toContain('npm run version:check-native');
     expect(read('.github/workflows/ios-unsigned-ipa.yml')).toContain('npm run version:check-native');
   });

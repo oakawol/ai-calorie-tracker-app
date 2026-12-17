@@ -8,6 +8,7 @@ import { useAppTheme } from '../src/theme/ThemeContext';
 import { hapticStrongSelection } from '../src/utils/haptics';
 import { C, Progress, s } from './ui';
 import { bulkPlan } from '../shared/pace';
+import { formatWeightKg, weeklyRateValueKg } from '../shared/appSettingsLogic';
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 
@@ -41,6 +42,7 @@ type CurrentJourneyCardProps = {
   fat: number;
   onEdit: () => void;
   onStart: () => void;
+  unitSystem?: 'metric' | 'imperial';
 };
 
 function JourneyPath({ progress, color }: { progress: number; color: string }) {
@@ -177,6 +179,7 @@ export default function CurrentJourneyCard({
   fat,
   onEdit,
   onStart,
+  unitSystem = 'metric',
 }: CurrentJourneyCardProps) {
   const { colors, isDark } = useAppTheme();
   const progress = journeyProgress(startWeight, latestWeight, goalWeight);
@@ -246,7 +249,7 @@ export default function CurrentJourneyCard({
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <View style={{ flex: 1, minWidth: 180, gap: 3 }}>
-            <Text style={{ color: colors.orange, fontSize: 25, lineHeight: 31, fontWeight: '900' }}>{goalWeight.toFixed(1)} kg reached</Text>
+            <Text style={{ color: colors.orange, fontSize: 25, lineHeight: 31, fontWeight: '900' }}>{formatWeightKg(goalWeight, unitSystem)} reached</Text>
             <Text style={s.sub}>You did it. Time to celebrate.</Text>
           </View>
           <Pressable
@@ -276,7 +279,7 @@ export default function CurrentJourneyCard({
           </View>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
-          <Text style={{ color: colors.text, fontSize: 28, lineHeight: 34, fontWeight: '900' }}>{latestWeight.toFixed(1)} kg</Text>
+          <Text style={{ color: colors.text, fontSize: 28, lineHeight: 34, fontWeight: '900' }}>{formatWeightKg(latestWeight, unitSystem)}</Text>
           <Text style={s.sub}>{stableDays > 0 ? `stable for ${stableDays} ${stableDays === 1 ? 'day' : 'days'}` : 'latest weight'}</Text>
         </View>
         <View>
@@ -285,9 +288,9 @@ export default function CurrentJourneyCard({
             <View style={{ position: 'absolute', left: `${rangeProgress * 100}%`, marginLeft: -9, width: 18, height: 18, borderRadius: 9, backgroundColor: colors.card, borderWidth: 4, borderColor: colors.blue }} />
           </View>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 9 }}>
-            <Text style={s.sub}>{low.toFixed(1)} kg</Text>
-            <Text style={[s.sub, { color: colors.blue, fontWeight: '900' }]}>Goal {goalWeight.toFixed(1)} kg</Text>
-            <Text style={s.sub}>{high.toFixed(1)} kg</Text>
+            <Text style={s.sub}>{formatWeightKg(low, unitSystem)}</Text>
+            <Text style={[s.sub, { color: colors.blue, fontWeight: '900' }]}>Goal {formatWeightKg(goalWeight, unitSystem)}</Text>
+            <Text style={s.sub}>{formatWeightKg(high, unitSystem)}</Text>
           </View>
         </View>
         <DailyTargets calories={calories} protein={protein} carbs={carbs} fat={fat} />
@@ -297,7 +300,7 @@ export default function CurrentJourneyCard({
   }
 
   const heroLabel = goal === 'gain' ? 'GAINED SO FAR' : 'LOST SO FAR';
-  const heroValue = `${changed > 0 ? (goal === 'gain' ? '+' : '') : ''}${Math.max(0, changed).toFixed(1)} kg`;
+  const heroValue = `${changed > 0 ? (goal === 'gain' ? '+' : '') : ''}${formatWeightKg(Math.max(0, changed), unitSystem)}`;
   const heroNote = changed < -0.05
     ? 'Small setback. Your path is still here.'
     : progress >= 0.75
@@ -318,7 +321,7 @@ export default function CurrentJourneyCard({
             <Text numberOfLines={1} adjustsFontSizeToFit style={{ color: '#FFFFFF', fontSize: 34, lineHeight: 40, fontWeight: '900' }}>{heroValue}</Text>
           </View>
           <View style={{ flexShrink: 0, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6, backgroundColor: 'rgba(255,255,255,0.94)' }}>
-            <Text style={{ color: goal === 'gain' ? '#047857' : '#DB2777', fontSize: 12, fontWeight: '900' }}>{remaining.toFixed(1)} kg to go</Text>
+            <Text style={{ color: goal === 'gain' ? '#047857' : '#DB2777', fontSize: 12, fontWeight: '900' }}>{formatWeightKg(remaining, unitSystem)} to go</Text>
           </View>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 12 }}>
@@ -338,11 +341,11 @@ export default function CurrentJourneyCard({
         <JourneyPath progress={progress} color={accent} />
         <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
           {[
-            ['Start', `${startWeight.toFixed(1)} kg`, colors.text],
-            ['Now', `${latestWeight.toFixed(1)} kg`, accent],
+            ['Start', `${formatWeightKg(startWeight, unitSystem)}`, colors.text],
+            ['Now', `${formatWeightKg(latestWeight, unitSystem)}`, accent],
             ['50%', '', colors.muted],
             ['75%', '', colors.muted],
-            ['Goal', `${goalWeight.toFixed(1)} kg`, colors.text],
+            ['Goal', `${formatWeightKg(goalWeight, unitSystem)}`, colors.text],
           ].map(([label, value, color], index) => (
             <View key={label} style={{ flex: 1, minWidth: 0, alignItems: index === 0 ? 'flex-start' : index === 4 ? 'flex-end' : 'center', gap: 1 }}>
               <Text numberOfLines={1} style={{ color, fontSize: 11.5, lineHeight: 15, fontWeight: '900' }}>{label}</Text>
@@ -354,8 +357,8 @@ export default function CurrentJourneyCard({
 
       <View style={{ flexDirection: 'row', gap: 9 }}>
         {[
-          ['PACE', `${weeklyRate.toFixed(2)} kg`, 'per week', colors.green],
-          ['REMAINING', `${remaining.toFixed(1)} kg`, 'to goal', colors.blue],
+          ['PACE', `${weeklyRateValueKg(weeklyRate, unitSystem).toFixed(2)} ${unitSystem === 'imperial' ? 'lb' : 'kg'}`, 'per week', colors.green],
+          ['REMAINING', `${formatWeightKg(remaining, unitSystem)}`, 'to goal', colors.blue],
           ['EXPECTED', expectedMain, expectedYear || 'goal date', colors.purple],
         ].map(([label, value, note, color]) => (
           <View key={label} style={{ flex: 1, minWidth: 0, borderRadius: 16, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.cardInner, padding: 11, gap: 3 }}>
@@ -414,15 +417,15 @@ function EditJourneyButton({ onEdit }: { onEdit: () => void }) {
   );
 }
 
-export function CurrentJourneyCollapsed({ latestWeight, goalWeight, progress, goal }: { latestWeight: number; goalWeight: number; progress: number; goal: JourneyGoal }) {
+export function CurrentJourneyCollapsed({ latestWeight, goalWeight, progress, goal, unitSystem = 'metric' }: { latestWeight: number; goalWeight: number; progress: number; goal: JourneyGoal; unitSystem?: 'metric' | 'imperial' }) {
   const { colors } = useAppTheme();
   const color = goal === 'gain' ? colors.green : goal === 'maintain' ? colors.blue : colors.orange;
   return (
     <View style={{ paddingTop: 2, paddingBottom: 13, gap: 7 }}>
       <Progress value={progress} color={color} />
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
-        <Text style={[s.sub, { fontSize: 11.5, fontWeight: '800' }]}>{latestWeight.toFixed(1)} kg now</Text>
-        <Text style={[s.sub, { fontSize: 11.5, fontWeight: '800' }]}>{goalWeight.toFixed(1)} kg goal</Text>
+        <Text style={[s.sub, { fontSize: 11.5, fontWeight: '800' }]}>{formatWeightKg(latestWeight, unitSystem)} now</Text>
+        <Text style={[s.sub, { fontSize: 11.5, fontWeight: '800' }]}>{formatWeightKg(goalWeight, unitSystem)} goal</Text>
       </View>
     </View>
   );

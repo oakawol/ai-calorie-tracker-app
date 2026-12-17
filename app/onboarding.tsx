@@ -7,6 +7,7 @@ import type { ActivityLevel, CalculationBasis, GenderOption, Profile } from '../
 import { bmrConstant } from '../shared/gender';
 import GenderOptions from '../client/GenderOptions';
 import { calculateDailyTargets, calculateMinBurnToday, fiberGoalG, stepsKcal, waterGoalMl } from '../shared/nutrition';
+import { formatWaterMl, formatWeightKg } from '../shared/appSettingsLogic';
 import { useNutrition } from '../src/store';
 import { hapticGoalCelebration, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import { useAppTheme } from '../src/theme/ThemeContext';
@@ -100,16 +101,16 @@ export default function OnboardingScreen() {
   const [error, setError] = useState('');
   const [goal, setGoal] = useState<Profile['goal']>('lose');
   const [targetKg, setTargetKg] = useState(64);
-  const [targetUnit, setTargetUnit] = useState('kg');
+  const [targetUnit, setTargetUnit] = useState(n.appSettings.unitSystem === 'imperial' ? 'lb' : 'kg');
   const [rate, setRate] = useState(0.5);
   const [paceAcknowledged, setPaceAcknowledged] = useState(false);
   const [companionFocus, setCompanionFocus] = useState<CompanionFocus>('none');
   const [name, setName] = useState('');
   const [age, setAge] = useState(24);
   const [heightCm, setHeightCm] = useState(170);
-  const [heightUnit, setHeightUnit] = useState('cm');
+  const [heightUnit, setHeightUnit] = useState(n.appSettings.unitSystem === 'imperial' ? 'ft/in' : 'cm');
   const [weightKg, setWeightKg] = useState(70);
-  const [weightUnit, setWeightUnit] = useState('kg');
+  const [weightUnit, setWeightUnit] = useState(n.appSettings.unitSystem === 'imperial' ? 'lb' : 'kg');
   const [sex, setSex] = useState<GenderOption>('male');
   const [calculationBasis, setCalculationBasis] = useState<CalculationBasis | undefined>(undefined);
   const avatarId = COMPANION_SPRITE_ID;
@@ -547,7 +548,7 @@ export default function OnboardingScreen() {
                         <Text maxFontSizeMultiplier={1.2} style={[s.label, { flex: 1, minWidth: 0, lineHeight: 23, color: colors.text }]}>Your daily starting target</Text>
                       </View>
                       <Text style={[s.sub, { color: colors.muted, fontSize: 12 }]}>
-                        {name.trim()} · {goal === 'lose' ? 'Lose weight' : goal === 'gain' ? 'Gain weight' : 'Maintain weight'} · {profile.targetWeight} kg target · {dailySteps.toLocaleString()} steps a day
+                        {name.trim()} · {goal === 'lose' ? 'Lose weight' : goal === 'gain' ? 'Gain weight' : 'Maintain weight'} · {formatWeightKg(profile.targetWeight, n.appSettings.unitSystem)} target · {dailySteps.toLocaleString()} steps a day
                       </Text>
                     </View>
                   </View>
@@ -569,7 +570,7 @@ export default function OnboardingScreen() {
                       ['Carbs', `${targets.carbs} g`, colors.blue],
                       ['Fat', `${targets.fat} g`, colors.yellow],
                       ['Fiber', `${targets.fiber ?? fiberGoalG(profile)} g`, colors.green],
-                      ['Water', `${((targets.waterMl ?? waterGoalMl(profile)) / 1000).toFixed(1)} L`, colors.bg === '#000000' ? '#7DD3FC' : '#0284C7'],
+                      ['Water', formatWaterMl(targets.waterMl ?? waterGoalMl(profile), n.appSettings.waterUnit, 'compact'), colors.bg === '#000000' ? '#7DD3FC' : '#0284C7'],
                     ] as const).map(([label, value, color]) => (
                       <View key={label} style={{ flexGrow: 1, flexBasis: '30%', minWidth: 0, gap: 3, paddingHorizontal: 10, paddingVertical: 10, borderRadius: 14, backgroundColor: colors.cardInner, borderWidth: 1, borderColor: `${color}88` }}>
                         <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={1.15} style={{ color, fontSize: windowWidth < 380 ? 19 : 22, lineHeight: 27, fontWeight: '900', includeFontPadding: false }}>{value}</Text>

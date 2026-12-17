@@ -1563,7 +1563,7 @@ export default function RoomChatScreen() {
   }), [appColors, dm]);
   const signedIn = n.authKind === 'oracle' && !!n.user;
   const coachSummary = useMemo(() => {
-    const today = localDate();
+    const today = n.todayDate;
     const todayLogs = n.logs.filter(log => log.date === today);
     const todayMacros = sumMacros(todayLogs);
     let fiberGoal = n.goals.fiber ?? n.profile.fiberGoalG ?? 0;

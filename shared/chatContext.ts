@@ -46,6 +46,13 @@ export interface ChatContextInput {
   steps: number | null;
   sleepHours: number | null;
   fiberG: number;
+  dynamicCalories?: {
+    enabled: boolean;
+    baseCalories: number;
+    extraCalories: number;
+    baselineSteps: number;
+    steps: number | null;
+  };
   savedFoods?: readonly SavedFood[];
   memories?: readonly (string | ChatContextMemory)[];
   weather?: ChatContextWeather | IndoreWeather | null;
@@ -245,10 +252,17 @@ export function buildChatContext(input: ChatContextInput): string {
     ? `Weather: ${weatherParts.join(', ')}.`
     : 'Weather: not available.';
 
+  const dynamic = input.dynamicCalories;
+  const dynamicText = dynamic
+    ? dynamic.enabled
+      ? `Dynamic Calories: base target ${round(dynamic.baseCalories)} kcal, real calendar steps ${dynamic.steps === null ? 'not available' : dynamic.steps}, baseline ${dynamic.baselineSteps} steps, added ${round(dynamic.extraCalories)} kcal, effective target ${round(goals.calories)} kcal. Step calories are already included in the effective target. Do not add step calories again.`
+      : `Dynamic Calories: off. Base and effective target are both ${round(goals.calories)} kcal. Do not add step calories.`
+    : null;
   const lines = [
     `Date: ${today} (${weekday}). Local time: ${localTime}, ${isDay ? 'daytime' : 'night'}.`,
     `Profile: name ${name || 'not set'}, height ${height}, weight ${weightText}, target weight ${targetWeight}, goal ${goalText(profile)}${profile.weeklyRateKg ? ` at ${profile.weeklyRateKg} kg per week` : ''}.`,
     `Daily targets: ${round(goals.calories)} kcal, protein ${round(goals.protein)} g, carbs ${round(goals.carbs)} g, fat ${round(goals.fat)} g, fiber ${round(fiberGoal)} g, water ${round(waterGoal)} ml, steps ${stepsGoal}, sleep ${sleepGoal} hours.`,
+    ...(dynamicText ? [dynamicText] : []),
     `Today food: ${round(total.calories)} kcal eaten, ${round(goals.calories - total.calories)} kcal left, protein ${round(total.protein)} g, carbs ${round(total.carbs)} g, fat ${round(total.fat)} g, fiber ${round(input.fiberG)} g.`,
     mealLines.length ? `Today meals:\n${mealLines.join('\n')}` : 'Today meals: nothing logged yet.',
     `Today water: ${water} ml of ${round(waterGoal)} ml including food water.`,

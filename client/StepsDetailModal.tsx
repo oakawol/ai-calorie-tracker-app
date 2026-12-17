@@ -8,6 +8,8 @@ import {
 import { localDate, shiftDate } from '../shared/dates';
 import { hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import { Button, C, Progress, s } from './ui';
+import { useNutrition } from '../src/store';
+import { formatDistanceKm } from '../shared/appSettingsLogic';
 
 const RANGES: { id: StepsRange; label: string }[] = [
   { id: 'day', label: 'Day' },
@@ -41,15 +43,18 @@ function durationLabel(minutes: number): string {
   const total = Math.max(1, Math.round(minutes));
   return total < 60 ? `${total} min` : `${Math.floor(total / 60)}h ${String(total % 60).padStart(2, '0')}m`;
 }
-function distanceLabel(meters: number | null): string | null {
+function distanceLabel(meters: number | null, unitSystem: 'metric' | 'imperial' = 'metric'): string | null {
   if (meters === null) return null;
+  if (unitSystem === 'imperial') return formatDistanceKm(meters / 1000, unitSystem);
   return meters < 1000 ? `${Math.round(meters)} m` : `${(meters / 1000).toFixed(meters >= 10000 ? 1 : 2)} km`;
 }
-function paceLabel(pace: number | null): string | null {
+function paceLabel(pace: number | null, unitSystem: 'metric' | 'imperial' = 'metric'): string | null {
   if (pace === null || !Number.isFinite(pace)) return null;
-  const minutes = Math.floor(pace);
-  const seconds = Math.round((pace - minutes) * 60);
-  return seconds === 60 ? `${minutes + 1}:00 /km` : `${minutes}:${String(seconds).padStart(2, '0')} /km`;
+  const value = unitSystem === 'imperial' ? pace * 1.609344 : pace;
+  const minutes = Math.floor(value);
+  const seconds = Math.round((value - minutes) * 60);
+  const unit = unitSystem === 'imperial' ? '/mi' : '/km';
+  return seconds === 60 ? `${minutes + 1}:00 ${unit}` : `${minutes}:${String(seconds).padStart(2, '0')} ${unit}`;
 }
 function bucketLabel(detail: StepsDetail, index: number): string {
   const bucket = detail.buckets[index];
@@ -73,12 +78,12 @@ function axisLabel(detail: StepsDetail, index: number): string {
     ? String(new Date(detail.buckets[index]?.start ?? '').getDate()) : '';
 }
 
-function SessionRow({ session }: { session: WalkingSession }) {
+function SessionRow({ session, unitSystem }: { session: WalkingSession; unitSystem: 'metric' | 'imperial' }) {
   const parts = [
     durationLabel(session.durationMinutes),
     session.steps !== null ? `${session.steps.toLocaleString()} steps` : null,
-    distanceLabel(session.distanceMeters),
-    paceLabel(session.paceMinPerKm),
+    distanceLabel(session.distanceMeters, unitSystem),
+    paceLabel(session.paceMinPerKm, unitSystem),
     session.activeCalories !== null ? `${Math.round(session.activeCalories)} kcal` : null,
   ].filter(Boolean) as string[];
   return <View style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 16, padding: 13, gap: 4 }}>
@@ -106,6 +111,8 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
   owner?: string;
   stepsGoal: number;
 }) {
+  const n = useNutrition();
+  const unitSystem = n.appSettings.unitSystem;
   const [range, setRange] = useState<StepsRange>('day');
   const [detail, setDetail] = useState<StepsDetail | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -197,7 +204,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
               {range === 'day' && detail.totalSteps !== null && <Progress value={detail.totalSteps / Math.max(1, stepsGoal)} color={C.green} />}
               <Text style={s.sub}>
                 {[
-                  distanceLabel(detail.totalDistanceMeters) ? `Distance ${distanceLabel(detail.totalDistanceMeters)}` : 'Distance unavailable',
+                  distanceLabel(detail.totalDistanceMeters, unitSystem) ? `Distance ${distanceLabel(detail.totalDistanceMeters, unitSystem)}` : 'Distance unavailable',
                   detail.totalActiveCalories !== null ? `Active burn ${Math.round(detail.totalActiveCalories).toLocaleString()} kcal` : 'Active burn unavailable',
                 ].join(' · ')}
               </Text>
@@ -237,7 +244,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
                 </View>
                 <Text style={[s.sub, { fontSize: 12 }]}>
                   {selectedBucket
-                    ? `${bucketLabel(detail, selected ?? 0)} · ${(selectedBucket.steps ?? 0).toLocaleString()} steps${distanceLabel(selectedBucket.distanceMeters) ? ` · ${distanceLabel(selectedBucket.distanceMeters)}` : ''}${selectedBucket.activeCalories !== null ? ` · ${Math.round(selectedBucket.activeCalories)} kcal` : ''}`
+                    ? `${bucketLabel(detail, selected ?? 0)} · ${(selectedBucket.steps ?? 0).toLocaleString()} steps${distanceLabel(selectedBucket.distanceMeters, unitSystem) ? ` · ${distanceLabel(selectedBucket.distanceMeters, unitSystem)}` : ''}${selectedBucket.activeCalories !== null ? ` · ${Math.round(selectedBucket.activeCalories)} kcal` : ''}`
                     : range === 'day' ? 'Each bar is one hour. Tap a bar for detail.' : 'Each bar is one day. Tap a bar for detail.'}
                 </Text>
               </View>
@@ -245,7 +252,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
 
             <View style={{ gap: 9 }}>
               <Text style={{ color: C.text, fontSize: 16, fontWeight: '900' }}>Walking sessions</Text>
-              {detail.sessions.length ? detail.sessions.map(session => <SessionRow key={session.id} session={session} />) : (
+              {detail.sessions.length ? detail.sessions.map(session => <SessionRow key={session.id} session={session} unitSystem={unitSystem} />) : (
                 <View style={{ alignItems: 'center', gap: 7, paddingVertical: 22, paddingHorizontal: 18, borderRadius: 18, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner }}>
                   <View style={{ width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: C.card, borderWidth: 1, borderColor: C.line }}>
                     <Footprints color={C.green} size={24} />

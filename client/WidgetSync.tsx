@@ -14,7 +14,7 @@ export default function WidgetSync() {
   useEffect(() => {
     if (!n.ready) return;
     const sync = () => {
-      const date = localDate();
+      const date = n.todayDate;
       const entries = n.logs.filter(log => log.date === date);
       const fiberEaten = microSummary(entries).fiberG;
       const snapshot = buildWidgetSnapshot({
@@ -38,7 +38,7 @@ export default function WidgetSync() {
       clearInterval(timer);
       listener.remove();
     };
-  }, [mode, n.goals, n.logs, n.profile, n.ready]);
+  }, [mode, n.goals, n.logs, n.profile, n.ready, n.todayDate]);
 
   return null;
 }

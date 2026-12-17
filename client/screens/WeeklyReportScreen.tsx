@@ -16,6 +16,7 @@ import ProfileAvatar from '../ProfileAvatar';
 import PrivateMealPhoto from '../PrivateMealPhoto';
 import { C, s, Page, Card, Heading, Button, Progress } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
+import { formatWaterMl, formatWeightKg } from '../../shared/appSettingsLogic';
 
 const TABS = ['Summary', 'Nutrition', 'Activity', 'Trends', 'Other areas', 'Next week'] as const;
 type ReportTab = typeof TABS[number];
@@ -36,7 +37,9 @@ export default function WeeklyReportScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutrition();
   const pullRefresh = usePullRefresh();
-  const today = localDate();
+  const today = n.todayDate;
+  const unitSystem = n.appSettings.unitSystem;
+  const waterUnit = n.appSettings.waterUnit;
   const days = useMemo(() => weekDates(today), [today]);
   const [tab, setTab] = useState<ReportTab>('Summary');
   const [stepsByDay, setStepsByDay] = useState<Record<string, number | null>>({});
@@ -51,9 +54,9 @@ export default function WeeklyReportScreen() {
   const totals = sumMacros(weekLogs);
   const avgCalories = loggedDays.length ? Math.round(totals.calories / loggedDays.length) : 0;
   const avgProtein = loggedDays.length ? Math.round(totals.protein / loggedDays.length) : 0;
-  const proteinGoal = n.profile.proteinGoalG ?? n.goals.protein;
-  const fiberGoal = n.profile.fiberGoalG ?? n.goals.fiber ?? 30;
-  const waterGoal = n.profile.waterGoalMl ?? n.goals.waterMl ?? 2500;
+  const proteinGoal = n.profile.proteinGoalG ?? n.baseGoals.protein;
+  const fiberGoal = n.profile.fiberGoalG ?? n.baseGoals.fiber ?? 30;
+  const waterGoal = n.profile.waterGoalMl ?? n.baseGoals.waterMl ?? 2500;
   const weekWater = n.waterLogs.filter((log) => days.includes(log.date)).reduce((sum, log) => sum + log.amountMl, 0);
   const sortedWeights = [...n.weights].sort((a, b) => a.date.localeCompare(b.date));
   const startWeight = n.profile.startWeight ?? sortedWeights[0]?.weight ?? n.profile.weight;
@@ -140,7 +143,7 @@ export default function WeeklyReportScreen() {
 
   const dayMacros = days.map((date) => ({ date, macros: sumMacros(weekLogs.filter((log) => log.date === date)), logged: weekLogs.some((log) => log.date === date) }));
   const heatRows: { label: string; ratio: (date: string) => number | null }[] = [
-    { label: 'Calories', ratio: (date) => { const day = dayMacros.find((item) => item.date === date); return day?.logged ? day.macros.calories / n.goals.calories : null; } },
+    { label: 'Calories', ratio: (date) => { const day = dayMacros.find((item) => item.date === date); return day?.logged ? day.macros.calories / n.baseGoals.calories : null; } },
     { label: 'Protein', ratio: (date) => { const day = dayMacros.find((item) => item.date === date); return day?.logged ? day.macros.protein / proteinGoal : null; } },
     { label: 'Steps', ratio: (date) => typeof stepsByDay[date] === 'number' ? stepsByDay[date]! / (n.profile.dailyStepsGoal ?? 8000) : null },
     { label: 'Water', ratio: (date) => { const water = n.waterLogs.filter((log) => log.date === date).reduce((sum, log) => sum + log.amountMl, 0); return water > 0 ? water / waterGoal : null; } },
@@ -174,11 +177,11 @@ export default function WeeklyReportScreen() {
   const reportText = [
     `Oakawol Weekly Report ${days[0]} to ${today}`,
     `Logged days ${loggedDays.length} of 7 · meals ${weekLogs.length}`,
-    `Average calories ${avgCalories} kcal vs goal ${n.goals.calories} kcal`,
+    `Average calories ${avgCalories} kcal vs goal ${n.baseGoals.calories} kcal`,
     `Average protein ${avgProtein} g vs goal ${proteinGoal} g`,
-    `Water ${(weekWater / 1000).toFixed(1)} L this week`,
+    `Water ${formatWaterMl(weekWater, waterUnit, 'compact')} this week`,
     averageSteps ? `Average steps ${averageSteps} · weekly steps ${weeklySteps}` : `Steps unavailable without ${HEALTH_PROVIDER_NAME}`,
-    `Weight start ${startWeight.toFixed(1)} kg · latest ${latestWeight.toFixed(1)} kg · goal ${goalWeight.toFixed(1)} kg`,
+    `Weight start ${formatWeightKg(startWeight, unitSystem)} · latest ${formatWeightKg(latestWeight, unitSystem)} · goal ${formatWeightKg(goalWeight, unitSystem)}`,
     `Next week: ${nextActions.join(' ')}`,
   ].join('\n');
 
@@ -210,19 +213,19 @@ export default function WeeklyReportScreen() {
             <Text style={s.sub}>
               {loggedDays.length === 0
                 ? 'No food logs this week, so goal alignment cannot be judged honestly yet.'
-                : avgCalories <= n.goals.calories
-                  ? `Average logged calories ${avgCalories} kcal sit at or under your ${n.goals.calories} kcal goal. Energy alignment looks steady.`
-                  : `Average logged calories ${avgCalories} kcal sit above your ${n.goals.calories} kcal goal by ${avgCalories - n.goals.calories} kcal. Small trims beat big bans.`}
+                : avgCalories <= n.baseGoals.calories
+                  ? `Average logged calories ${avgCalories} kcal sit at or under your ${n.baseGoals.calories} kcal goal. Energy alignment looks steady.`
+                  : `Average logged calories ${avgCalories} kcal sit above your ${n.baseGoals.calories} kcal goal by ${avgCalories - n.baseGoals.calories} kcal. Small trims beat big bans.`}
             </Text>
-            {maintenance && <Text style={s.sub}>Maintenance estimate {maintenance.toLocaleString()} kcal.{estimatedFatLossKg !== null && estimatedFatLossKg > 0 ? ` Estimated fat loss this week about ${estimatedFatLossKg.toFixed(2)} kg from logged days.` : ''}</Text>}
+            {maintenance && <Text style={s.sub}>Maintenance estimate {maintenance.toLocaleString()} kcal.{estimatedFatLossKg !== null && estimatedFatLossKg > 0 ? ` Estimated fat loss this week about ${formatWeightKg(estimatedFatLossKg, unitSystem)} from logged days.` : ''}</Text>}
             <Text style={s.sub}>Highest leverage next: {nextActions[0]}</Text>
           </Card>
           <Card>
             <Text style={s.label}>Weight journey</Text>
             <View style={s.row}>
-              <Text style={s.sub}>Start {startWeight.toFixed(1)} kg</Text>
-              <Text style={[s.sub, { color: C.coral, fontWeight: '800' }]}>Latest {latestWeight.toFixed(1)} kg</Text>
-              <Text style={s.sub}>Goal {goalWeight.toFixed(1)} kg</Text>
+              <Text style={s.sub}>Start {formatWeightKg(startWeight, unitSystem)}</Text>
+              <Text style={[s.sub, { color: C.coral, fontWeight: '800' }]}>Latest {formatWeightKg(latestWeight, unitSystem)}</Text>
+              <Text style={s.sub}>Goal {formatWeightKg(goalWeight, unitSystem)}</Text>
             </View>
             <Progress value={journeyPercent / 100} color={C.coral} />
             <Text style={s.sub}>{journeyPercent}% of the way from start to goal.</Text>
@@ -256,10 +259,10 @@ export default function WeeklyReportScreen() {
             <Text style={s.sub}>Average {avgProtein} g against {proteinGoal} g goal on logged days.</Text>
             <Progress value={proteinGoal ? avgProtein / proteinGoal : 0} color={C.green} />
             <Text style={s.label}>Logged calories vs goal</Text>
-            <Text style={s.sub}>Average {avgCalories} kcal against {n.goals.calories} kcal goal{maintenance ? ` and ${maintenance.toLocaleString()} kcal maintenance` : ''}.</Text>
-            <Progress value={n.goals.calories ? avgCalories / n.goals.calories : 0} color={C.coral} />
+            <Text style={s.sub}>Average {avgCalories} kcal against {n.baseGoals.calories} kcal goal{maintenance ? ` and ${maintenance.toLocaleString()} kcal maintenance` : ''}.</Text>
+            <Progress value={n.baseGoals.calories ? avgCalories / n.baseGoals.calories : 0} color={C.coral} />
             <Text style={s.label}>Fiber and water</Text>
-            <Text style={s.sub}>Fiber {dailyFiber.toFixed(1)} g a day against {fiberGoal} g goal from entered nutrition and ingredient quantities. Water logged {(weekWater / 1000).toFixed(1)} L this week against {(waterGoal * 7 / 1000).toFixed(1)} L weekly goal.</Text>
+            <Text style={s.sub}>Fiber {dailyFiber.toFixed(1)} g a day against {fiberGoal} g goal from entered nutrition and ingredient quantities. Water logged {formatWaterMl(weekWater, waterUnit, 'compact')} this week against {formatWaterMl(waterGoal * 7, waterUnit, 'compact')} weekly goal.</Text>
             <Progress value={fiberGoal ? dailyFiber / fiberGoal : 0} color={C.yellow} />
             <Progress value={waterGoal ? weekWater / (waterGoal * 7) : 0} color={C.blue} />
           </Card>
@@ -330,18 +333,18 @@ export default function WeeklyReportScreen() {
           </Card>
           <Card>
             <Text style={s.label}>Day by day calories</Text>
-            <Text style={s.sub}>Bars show logged calories. Average {avgCalories} kcal against {n.goals.calories} kcal goal.</Text>
+            <Text style={s.sub}>Bars show logged calories. Average {avgCalories} kcal against {n.baseGoals.calories} kcal goal.</Text>
             <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, height: 150 }}>
               {dayMacros.map((day) => (
                 <View key={day.date} style={{ flex: 1, alignItems: 'center', gap: 6 }}>
                   <Text style={[s.sub, { fontSize: 10 }]}>{day.logged ? day.macros.calories : '—'}</Text>
-                  <View style={{ width: '100%', height: Math.max(5, Math.min(105, (day.macros.calories / Math.max(1, n.goals.calories)) * 95)), borderRadius: 6, backgroundColor: day.logged ? C.coral : C.cardInner }} />
+                  <View style={{ width: '100%', height: Math.max(5, Math.min(105, (day.macros.calories / Math.max(1, n.baseGoals.calories)) * 95)), borderRadius: 6, backgroundColor: day.logged ? C.coral : C.cardInner }} />
                   <Text style={[s.sub, { fontSize: 10 }]}>{day.date.slice(5)}</Text>
                 </View>
               ))}
             </View>
             <View style={{ borderTopWidth: 2, borderColor: C.green, paddingTop: 6 }}>
-              <Text style={[s.sub, { color: C.green }]}>Goal line {n.goals.calories} kcal · average {avgCalories} kcal</Text>
+              <Text style={[s.sub, { color: C.green }]}>Goal line {n.baseGoals.calories} kcal · average {avgCalories} kcal</Text>
             </View>
           </Card>
         </>

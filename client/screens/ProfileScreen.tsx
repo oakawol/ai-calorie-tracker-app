@@ -22,6 +22,7 @@ import { TdeeBreakdown } from '../../src/components/TdeeBreakdown';
 import type { Profile } from '../../shared/types';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
+import { formatHeightCm, formatWaterMl, formatWeightKg, heightCmFromInput, heightValueCm, waterMlFromInput, waterValueMl, weightKgFromInput, weightValueKg, weeklyRateKgFromInput, weeklyRateValueKg } from '../../shared/appSettingsLogic';
 
 const GOAL_FIELDS = ['displayName', 'age', 'height', 'weight', 'targetWeight', 'bodyFatPct', 'weeklyRateKg', 'dailyStepsGoal', 'sex', 'calculationBasis', 'activity', 'goal'] as const;
 const sameGoalProfile = (a: Profile, b: Profile) => GOAL_FIELDS.every((field) => (a[field] ?? null) === (b[field] ?? null));
@@ -38,19 +39,28 @@ export default function ProfileScreen() {
   const [deleteText, setDeleteText] = useState('');
   const [showCalculation, setShowCalculation] = useState(false);
   const [weeklyReport, setWeeklyReport] = useState<boolean | null>(null);
-  const [fatLossRate, setFatLossRate] = useState(String(n.profile.weeklyRateKg ?? (n.profile.goal === 'gain' ? 0.3 : 0.5)));
+  const unitSystem = n.appSettings.unitSystem;
+  const waterUnit = n.appSettings.waterUnit;
+  const [fatLossRate, setFatLossRate] = useState(String(Number(weeklyRateValueKg(n.profile.weeklyRateKg ?? (n.profile.goal === 'gain' ? 0.3 : 0.5), unitSystem).toFixed(2))));
   const [proteinGoal, setProteinGoal] = useState(String(n.profile.proteinGoalG ?? n.goals.protein));
   const [fiberGoal, setFiberGoal] = useState(String(n.profile.fiberGoalG ?? n.goals.fiber ?? 30));
   const [stepsGoal, setStepsGoal] = useState(String(n.profile.dailyStepsGoal ?? 8000));
-  const [waterGoal, setWaterGoal] = useState(String(((n.profile.waterGoalMl ?? n.goals.waterMl ?? 2500) / 1000).toFixed(2)));
-  const [weightGoal, setWeightGoal] = useState(String(n.profile.targetWeight));
-  const dynamicOn = n.profile.dynamicCalories ?? n.appSettings.dynamicCalories;
+  const [waterGoal, setWaterGoal] = useState(String(waterUnit === 'floz' ? Number(waterValueMl(n.profile.waterGoalMl ?? n.baseGoals.waterMl ?? 2500, waterUnit).toFixed(1)) : Number(((n.profile.waterGoalMl ?? n.baseGoals.waterMl ?? 2500) / 1000).toFixed(2))));
+  const [weightGoal, setWeightGoal] = useState(String(Number(weightValueKg(n.profile.targetWeight, unitSystem).toFixed(1))));
+  const dynamicOn = n.dynamicCaloriesEnabled;
   const profileScrollRef = useRef<ScrollView | null>(null);
   const profileScrollOffset = useRef(0);
   const profileViewportHeight = useRef(0);
   const sectionOffsets = useRef<Record<string, number>>({});
   const [editJourneyExpanded, setEditJourneyExpanded] = useState(false);
 
+  useEffect(() => {
+    setFatLossRate(String(Number(weeklyRateValueKg(n.profile.weeklyRateKg ?? (n.profile.goal === 'gain' ? 0.3 : 0.5), unitSystem).toFixed(2))));
+    setWeightGoal(String(Number(weightValueKg(n.profile.targetWeight, unitSystem).toFixed(1))));
+    setWaterGoal(String(waterUnit === 'floz' ? Number(waterValueMl(n.profile.waterGoalMl ?? n.baseGoals.waterMl ?? 2500, waterUnit).toFixed(1)) : Number(((n.profile.waterGoalMl ?? n.baseGoals.waterMl ?? 2500) / 1000).toFixed(2))));
+  // Converted input fields follow the saved unit choices.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unitSystem, waterUnit]);
   useEffect(() => {
     if (n.authKind === 'oracle') void n.weeklyReportEmail().then(setWeeklyReport).catch(() => setWeeklyReport(null));
   }, [n.authKind]);
@@ -102,7 +112,7 @@ export default function ProfileScreen() {
   const weeklyRate = n.profile.weeklyRateKg ?? (n.profile.goal === 'gain' ? 0.3 : 0.5);
   const remainingKg = Math.abs(latestWeight - goalWeight);
   const expectedGoalDate = weeklyRate > 0 && remainingKg > 0.05
-    ? shiftDate(localDate(), Math.ceil((remainingKg / weeklyRate) * 7))
+    ? shiftDate(n.todayDate, Math.ceil((remainingKg / weeklyRate) * 7))
     : null;
   const goalName = n.profile.goal === 'lose' ? 'Lose weight' : n.profile.goal === 'gain' ? 'Healthy gain' : 'Maintain journey';
   const stableDays = useMemo(() => {
@@ -116,7 +126,7 @@ export default function ProfileScreen() {
       firstStableDate = entry.date;
     }
     if (!firstStableDate) return 0;
-    const days = Math.round((new Date(`${localDate()}T12:00:00Z`).getTime() - new Date(`${firstStableDate}T12:00:00Z`).getTime()) / 86400000) + 1;
+    const days = Math.round((new Date(`${n.todayDate}T12:00:00Z`).getTime() - new Date(`${firstStableDate}T12:00:00Z`).getTime()) / 86400000) + 1;
     return Math.max(1, days);
   }, [goalWeight, n.profile.goal, sortedWeights]);
   const scrollSectionIntoView = (id: string) => {
@@ -158,17 +168,17 @@ export default function ProfileScreen() {
       ['Protein consumed', `${Math.round(protein).toLocaleString()} g`, 'All time from your diary'],
     ];
   }, [n.logs, n.streak.current, n.streak.longest]);
-  const weekStart = shiftDate(localDate(), -6);
+  const weekStart = shiftDate(n.todayDate, -6);
   const hasProfilePhoto = Boolean(n.profile.profilePhotoDataUri || n.profile.profilePhotoUpdatedAt);
 
   const saveJourney = () => void act(async () => {
     const patch: Partial<Profile> = {
-      weeklyRateKg: n.profile.goal === 'gain' ? snapPace(Number(fatLossRate) || 0.3, 'gain') : Math.min(1, Math.max(0.05, Number(fatLossRate) || 0.5)),
+      weeklyRateKg: n.profile.goal === 'gain' ? snapPace(weeklyRateKgFromInput(Number(fatLossRate) || weeklyRateValueKg(0.3, unitSystem), unitSystem), 'gain') : Math.min(1, Math.max(0.05, weeklyRateKgFromInput(Number(fatLossRate) || weeklyRateValueKg(0.5, unitSystem), unitSystem))),
       proteinGoalG: Math.max(20, Math.round(Number(proteinGoal) || n.goals.protein)),
       fiberGoalG: Math.max(5, Math.round(Number(fiberGoal) || 30)),
       dailyStepsGoal: Math.max(0, Math.round(Number(stepsGoal) || 8000)),
-      waterGoalMl: Math.max(250, Math.round((Number(waterGoal) || 2.5) * 1000)),
-      targetWeight: Math.max(30, Number(weightGoal) || n.profile.targetWeight),
+      waterGoalMl: Math.max(250, Math.round(waterUnit === 'floz' ? waterMlFromInput(Number(waterGoal) || waterValueMl(2500, waterUnit), waterUnit) : (Number(waterGoal) || 2.5) * 1000)),
+      targetWeight: Math.max(30, weightKgFromInput(Number(weightGoal) || weightValueKg(n.profile.targetWeight, unitSystem), unitSystem)),
     };
     await n.updateProfile(patch);
     setP({ ...p, ...patch });
@@ -188,7 +198,7 @@ export default function ProfileScreen() {
           <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
             <Text style={[s.title, { fontSize: 27 }]}>{n.profile.displayName}</Text>
             <Text style={s.sub}>{n.profile.age} years · {genderLabel(n.profile.sex)}</Text>
-            <Text style={s.sub}>{latestWeight.toFixed(1)} kg · {n.profile.height} cm · BMI {bmiValue ? bmiValue.toFixed(1) : '—'} · BMR {bmr ? `${bmr.toLocaleString()} kcal` : '—'}</Text>
+            <Text style={s.sub}>{formatWeightKg(latestWeight, unitSystem)} · {formatHeightCm(n.profile.height, unitSystem)} · BMI {bmiValue ? bmiValue.toFixed(1) : 'Unknown'} · BMR {bmr ? `${bmr.toLocaleString()} kcal` : 'Unknown'}</Text>
           </View>
         </View>
         <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
@@ -206,7 +216,7 @@ export default function ProfileScreen() {
       <ProfileSection id="profile-photo" title="Profile photo" summary={hasProfilePhoto ? 'Your photo is showing in header, Social and chat' : 'Add your photo or keep your initials'} icon={<ImagePlus color={C.periwinkle} size={22} />} {...sectionProps('profile-photo')}>
         <ProfilePhotoEditor embedded />
       </ProfileSection>
-      <ProfileSection id="weekly-report" title="Weekly Report" summary={`${friendlyJourneyDate(weekStart)} to ${friendlyJourneyDate(localDate())}`} icon={<CalendarRange color={C.orange} size={22} />} {...sectionProps('weekly-report')}>
+      <ProfileSection id="weekly-report" title="Weekly Report" summary={`${friendlyJourneyDate(weekStart)} to ${friendlyJourneyDate(n.todayDate)}`} icon={<CalendarRange color={C.orange} size={22} />} {...sectionProps('weekly-report')}>
         <Text style={s.sub}>Nutrition, activity, progress and clear actions for next week.</Text>
         <Button title="Open weekly report" onPress={() => router.push('/weekly-report' as never)} />
       </ProfileSection>
@@ -216,7 +226,7 @@ export default function ProfileScreen() {
         title="Current Journey"
         summary={n.weights.length === 0 ? 'Add your first weight to build your path' : `${goalName} · ${Math.round(journeyDone * 100)}% complete${expectedGoalDate ? ` · Goal ${friendlyJourneyDate(expectedGoalDate)}` : remainingKg <= 0.05 ? ' · Goal reached' : ''}`}
         icon={<JourneyDirectionIcon goal={n.profile.goal} />}
-        collapsedContent={n.weights.length > 0 ? <CurrentJourneyCollapsed latestWeight={latestWeight} goalWeight={goalWeight} progress={journeyDone} goal={n.profile.goal} /> : undefined}
+        collapsedContent={n.weights.length > 0 ? <CurrentJourneyCollapsed latestWeight={latestWeight} goalWeight={goalWeight} progress={journeyDone} goal={n.profile.goal} unitSystem={unitSystem} /> : undefined}
         collapsedContentHeight={44}
         {...sectionProps('current-journey')}
       >
@@ -234,7 +244,7 @@ export default function ProfileScreen() {
           carbs={n.goals.carbs}
           fat={n.goals.fat}
           onEdit={openEditJourney}
-          onStart={() => router.push('/onboarding')}
+          onStart={() => router.push('/onboarding')} unitSystem={unitSystem}
         />
       </ProfileSection>
 
@@ -254,12 +264,12 @@ export default function ProfileScreen() {
         <NativeIntegrationsCard embedded />
       </ProfileSection>
 
-      <ProfileSection id="edit-journey" title="Edit Current Journey" summary={`Protein ${proteinGoal} g · steps ${stepsGoal} · water ${waterGoal} L`} icon={<PencilLine color={C.purple} size={22} />} expanded={editJourneyExpanded} onExpandedChange={setEditJourneyExpanded} {...sectionProps('edit-journey')}>
+      <ProfileSection id="edit-journey" title="Edit Current Journey" summary={`Protein ${proteinGoal} g · steps ${stepsGoal} · water ${waterGoal} ${waterUnit === 'floz' ? 'fl oz' : 'L'}`} icon={<PencilLine color={C.purple} size={22} />} expanded={editJourneyExpanded} onExpandedChange={setEditJourneyExpanded} {...sectionProps('edit-journey')}>
         <Button title="Start a new journey" secondary onPress={() => router.push('/onboarding')} />
         <View style={s.row}>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={{ color: C.text, fontWeight: '700' }}>Dynamic Calories</Text>
-            <Text style={s.sub}>Real steps raise your minimum burn for the day.</Text>
+            <Text style={s.sub}>Real extra steps above your activity baseline raise today target. {n.dynamicExtraCalories > 0 ? `Added ${n.dynamicExtraCalories} kcal today.` : 'No extra calories added yet.'}</Text>
           </View>
           <Switch
             accessibilityLabel="Dynamic Calories toggle"
@@ -275,33 +285,33 @@ export default function ProfileScreen() {
           />
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-          <Field label={n.profile.goal === 'gain' ? 'Bulk target kg per week' : 'Fat loss target kg per week'} value={fatLossRate} onChange={setFatLossRate} keyboard />
+          <Field label={n.profile.goal === 'gain' ? `Bulk target ${unitSystem === 'imperial' ? 'lb' : 'kg'} per week` : `Fat loss target ${unitSystem === 'imperial' ? 'lb' : 'kg'} per week`} value={fatLossRate} onChange={setFatLossRate} keyboard />
           <Field label="Protein goal g" value={proteinGoal} onChange={setProteinGoal} keyboard />
           <Field label="Fiber goal g" value={fiberGoal} onChange={setFiberGoal} keyboard />
           <Field label="Steps goal" value={stepsGoal} onChange={setStepsGoal} keyboard />
-          <Field label="Water goal litres" value={waterGoal} onChange={setWaterGoal} keyboard />
-          <Field label="Weight goal kg" value={weightGoal} onChange={setWeightGoal} keyboard />
+          <Field label={waterUnit === 'floz' ? 'Water goal fl oz' : 'Water goal litres'} value={waterGoal} onChange={setWaterGoal} keyboard />
+          <Field label={unitSystem === 'imperial' ? 'Weight goal lb' : 'Weight goal kg'} value={weightGoal} onChange={setWeightGoal} keyboard />
         </View>
         <Button title="Save journey targets" disabled={busy} onPress={saveJourney} />
       </ProfileSection>
 
       <ProfileSection id="daily-target" title="Your daily target" summary={finalTargets ? `${finalTargets.calories.toLocaleString()} kcal · protein ${finalTargets.protein} g · carbs ${finalTargets.carbs} g · fat ${finalTargets.fat} g` : 'Add valid details to calculate your target'} badge={goalDirty ? 'Unsaved' : undefined} icon={<Target color={C.pink} size={22} />} {...sectionProps('daily-target')}>
-        {finalTargets ? <View style={{ gap: 4 }}><Text style={{ color: C.coral, fontSize: 34, fontWeight: '900' }}>{finalTargets.calories.toLocaleString()} kcal</Text><Text style={s.sub}>Protein {finalTargets.protein} g · Carbs {finalTargets.carbs} g · Fat {finalTargets.fat} g · Fiber {finalTargets.fiber ?? 30} g · Water {((finalTargets.waterMl ?? 2500) / 1000).toFixed(1)} L · Steps {(p.dailyStepsGoal ?? 8000).toLocaleString()}</Text></View> : <Text style={s.sub}>Enter valid details to see your daily target.</Text>}
+        {finalTargets ? <View style={{ gap: 4 }}><Text style={{ color: C.coral, fontSize: 34, fontWeight: '900' }}>{finalTargets.calories.toLocaleString()} kcal</Text><Text style={s.sub}>Protein {finalTargets.protein} g · Carbs {finalTargets.carbs} g · Fat {finalTargets.fat} g · Fiber {finalTargets.fiber ?? 30} g · Water {formatWaterMl(finalTargets.waterMl ?? 2500, waterUnit, 'compact')} · Steps {(p.dailyStepsGoal ?? 8000).toLocaleString()}</Text></View> : <Text style={s.sub}>Enter valid details to see your daily target.</Text>}
         {p.goal === 'gain' && <Text style={s.sub}>{bulkPlan(p.weeklyRateKg ?? 0.3, p.weight, p.trainingExperience).tier} · About +{bulkPlan(p.weeklyRateKg ?? 0.3, p.weight, p.trainingExperience).surplusKcal.toLocaleString()} kcal surplus · Hold 2 to 3 weeks before a 50 to 100 kcal trend adjustment.</Text>}
         <Field label="Display name" value={p.displayName} onChange={(displayName) => setP({ ...p, displayName })} />
         <View style={[s.row, { flexWrap: 'wrap' }]}>
           {(['age', 'height', 'weight', 'targetWeight'] as const).map((key) => (
             <Field
               key={key}
-              label={{ age: 'Age', height: 'Height (cm)', weight: 'Weight (kg)', targetWeight: 'Target weight (kg)' }[key]}
-              value={String(p[key])}
-              onChange={(value) => setP({ ...p, [key]: value === '' ? 0 : Number(value) })}
+              label={{ age: 'Age', height: unitSystem === 'imperial' ? 'Height (in)' : 'Height (cm)', weight: unitSystem === 'imperial' ? 'Weight (lb)' : 'Weight (kg)', targetWeight: unitSystem === 'imperial' ? 'Target weight (lb)' : 'Target weight (kg)' }[key]}
+              value={String(key === 'height' ? Number(heightValueCm(p.height, unitSystem).toFixed(1)) : key === 'weight' || key === 'targetWeight' ? Number(weightValueKg(p[key], unitSystem).toFixed(1)) : p[key])}
+              onChange={(value) => setP({ ...p, [key]: value === '' ? 0 : key === 'height' ? heightCmFromInput(Number(value), unitSystem) : key === 'weight' || key === 'targetWeight' ? weightKgFromInput(Number(value), unitSystem) : Number(value) })}
               keyboard
             />
           ))}
         </View>
         <Field label="Body fat percent optional" value={p.bodyFatPct === undefined ? '' : String(p.bodyFatPct)} onChange={(value) => setP({ ...p, bodyFatPct: value.trim() ? Number(value) : undefined })} keyboard />
-        <Field label="Weekly rate kg per week optional" value={p.weeklyRateKg === undefined ? '' : String(p.weeklyRateKg)} onChange={(value) => setP({ ...p, weeklyRateKg: value.trim() ? Number(value) : undefined })} keyboard />
+        <Field label={unitSystem === 'imperial' ? 'Weekly rate lb per week optional' : 'Weekly rate kg per week optional'} value={p.weeklyRateKg === undefined ? '' : String(Number(weeklyRateValueKg(p.weeklyRateKg, unitSystem).toFixed(2)))} onChange={(value) => setP({ ...p, weeklyRateKg: value.trim() ? weeklyRateKgFromInput(Number(value), unitSystem) : undefined })} keyboard />
         <Field label="Daily steps goal" value={String(p.dailyStepsGoal ?? 8000)} onChange={(value) => setP({ ...p, dailyStepsGoal: value.trim() ? Number(value) : undefined })} keyboard />
         
         <GenderOptions value={p.sex} calculationBasis={p.calculationBasis} onChange={(sex, calculationBasis) => setP({ ...p, sex, calculationBasis })} />

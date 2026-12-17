@@ -1,68 +1,72 @@
 import { Platform } from 'react-native';
+import { soundGain } from '../../shared/appSettingsLogic';
 
 let soundEnabled = true;
+let soundVolume = 0.7;
 
 export function setSoundEnabled(enabled: boolean): void {
   soundEnabled = enabled;
 }
-
+export function setSoundSettings(enabled: boolean, volume: number): void {
+  soundEnabled = enabled;
+  soundVolume = Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 0.7;
+}
 export function isSoundEnabled(): boolean {
-  return soundEnabled;
+  return soundEnabled && soundVolume > 0;
 }
 
-/**
- * Plays a subtle, Apple-style pop sound when logging food.
- * Uses Web Audio API on web and gracefully no-ops if native audio isn't configured.
- */
-export async function playPopSound(): Promise<void> {
-  if (!soundEnabled) return;
-  if (Platform.OS === 'web' && typeof window !== 'undefined') {
-    try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
+async function playNative(kind: 'pop' | 'chime', gain: number): Promise<void> {
+  const audio = await import('expo-audio').catch(() => null);
+  if (!audio || typeof audio.createAudioPlayer !== 'function') return;
+  const source = kind === 'pop'
+    ? require('../../assets/sounds/pop.wav')
+    : require('../../assets/sounds/chime.wav');
+  const player = audio.createAudioPlayer(source);
+  player.volume = gain;
+  player.play();
+  setTimeout(() => {
+    try { player.remove(); } catch { /* Player already released. */ }
+  }, kind === 'pop' ? 500 : 900);
+}
+
+function playWeb(kind: 'pop' | 'chime', gain: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const notes = kind === 'pop' ? [660] : [523.25, 659.25, 783.99];
+    notes.forEach((freq, index) => {
       const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
+      const node = ctx.createGain();
+      const start = ctx.currentTime + index * 0.09;
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(520, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.06);
-      gain.gain.setValueAtTime(0.08, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.07);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.07);
-    } catch {
-      // Ignore audio context restrictions
-    }
+      osc.frequency.setValueAtTime(freq, start);
+      node.gain.setValueAtTime(Math.max(0.0001, gain * 0.18), start);
+      node.gain.exponentialRampToValueAtTime(0.0001, start + 0.16);
+      osc.connect(node);
+      node.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.17);
+    });
+  } catch {
+    // Ignore audio context restrictions.
   }
 }
 
-/**
- * Plays a subtle celebratory chime when hitting a daily calorie/protein goal or streak.
- */
+async function play(kind: 'pop' | 'chime'): Promise<void> {
+  const gain = soundGain(soundEnabled, soundVolume);
+  if (gain <= 0) return;
+  if (Platform.OS === 'web') playWeb(kind, gain);
+  else await playNative(kind, gain).catch(() => undefined);
+}
+
+/** Gentle pop after a meal is saved. Volume follows App Settings. */
+export async function playPopSound(): Promise<void> {
+  await play('pop');
+}
+
+/** Gentle chime after a real goal or streak win. Volume follows App Settings. */
 export async function playCelebrationChime(): Promise<void> {
-  if (!soundEnabled) return;
-  if (Platform.OS === 'web' && typeof window !== 'undefined') {
-    try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      [523.25, 659.25, 783.99].forEach((freq, idx) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        const start = ctx.currentTime + idx * 0.07;
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, start);
-        gain.gain.setValueAtTime(0.06, start);
-        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.18);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(start);
-        osc.stop(start + 0.18);
-      });
-    } catch {
-      // Ignore audio context restrictions
-    }
-  }
+  await play('chime');
 }

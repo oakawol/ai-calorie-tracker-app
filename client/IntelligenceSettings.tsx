@@ -18,7 +18,7 @@ export function IntelligenceSettings({ embedded = false }: { embedded?: boolean 
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => { void getScannerSettings().then(settings => { setMode(settings.mode); setHasKey(settings.hasApiKey); setHasOpenAiKey(settings.hasOpenAiKey); setBaseUrl(settings.openAiBaseUrl); setModel(settings.openAiModel); }).catch(() => {}); }, []);
-  const adaptive = calculateAdaptiveTdee({ profile: n.profile, weights: n.weights, intake: completedIntakeFromLogs(n.logs, n.completedDays), asOfDate: localDate() });
+  const adaptive = calculateAdaptiveTdee({ profile: n.profile, weights: n.weights, intake: completedIntakeFromLogs(n.logs, n.completedDays), asOfDate: n.todayDate });
   const run = async (action: () => Promise<void>, success: string) => {
     setBusy(true); setMessage('');
     try { await action(); setMessage(success); } catch (e) { setMessage(e instanceof Error ? e.message : 'Please try again.'); } finally { setBusy(false); }

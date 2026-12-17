@@ -8,6 +8,7 @@ import { hapticStrongSelection, hapticWaterDrop } from '../src/utils/haptics';
 import HydrationLiquid from './HydrationLiquid';
 import PhaseOneAnimation from './PhaseOneAnimation';
 import { C, Card, s } from './ui';
+import { formatWaterMl, formatWaterPairMl } from '../shared/appSettingsLogic';
 
 export function waterTotalMl(
   waterLogs: readonly { date: string; amountMl: number }[],
@@ -30,6 +31,7 @@ export default function HydrationCard({ date }: { date?: string }) {
   let goal = n.goals.waterMl ?? 0;
   if (!goal) { try { goal = waterGoalMl(n.profile); } catch { goal = 2500; } }
   const glass = n.appSettings.glassSizeMl > 0 ? Math.round(n.appSettings.glassSizeMl) : 250;
+  const waterUnit = n.appSettings.waterUnit;
   const logs = n.waterLogs.filter(l => l.date === day);
   const latest = [...logs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   const act = async (fn: () => Promise<void>) => {
@@ -45,16 +47,16 @@ export default function HydrationCard({ date }: { date?: string }) {
       <PhaseOneAnimation kind="waterDrop" size={38} active={focused} fallback={<Droplets color={C.blue} size={22} />} />
     </View>
     <View style={[s.row, { alignItems: 'flex-end', flexWrap: 'wrap' }]}>
-      <Text style={{ color: C.blue, fontSize: 32, fontWeight: '900' }}>{(total / 1000).toFixed(1)}<Text style={{ color: C.muted, fontSize: 15, fontWeight: '700' }}> / {(goal / 1000).toFixed(1)} L</Text></Text>
-      <Text style={s.sub}>{total.toLocaleString()} ml · {goal > 0 ? Math.round(total / goal * 100) : 0}%</Text>
+      <Text style={{ color: C.blue, fontSize: 32, fontWeight: '900' }}>{formatWaterPairMl(total, goal, waterUnit)}</Text>
+      <Text style={s.sub}>{formatWaterMl(total, waterUnit)} · {goal > 0 ? Math.round(total / goal * 100) : 0}%</Text>
     </View>
     <HydrationLiquid active={focused} fraction={goal > 0 ? Math.min(1, total / goal) : 0} />
     <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
-      <Pressable accessibilityRole="button" accessibilityLabel={'Add ' + glass + ' ml water'} disabled={busy}
+      <Pressable accessibilityRole="button" accessibilityLabel={'Add ' + formatWaterMl(glass, waterUnit) + ' water'} disabled={busy}
         onPress={() => void act(async () => { await n.addWater(glass, day); void hapticStrongSelection(); void hapticWaterDrop(); })}
         style={{ flex: 1, minWidth: 0, minHeight: 50, justifyContent: 'center', flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: C.blue, borderRadius: 999, paddingHorizontal: 18, paddingVertical: 12, opacity: busy ? 0.55 : 1 }}>
         <Plus color={C.onAccent} size={17} strokeWidth={3} />
-        <Text style={{ color: C.onAccent, fontSize: 14, fontWeight: '900' }}>{glass} ml</Text>
+        <Text style={{ color: C.onAccent, fontSize: 14, fontWeight: '900' }}>{formatWaterMl(glass, waterUnit)}</Text>
       </Pressable>
       {!!latest && <Pressable accessibilityRole="button" accessibilityLabel="Undo last water" disabled={busy}
         onPress={() => void act(async () => { await n.deleteWater(latest.id); void hapticStrongSelection(); })}

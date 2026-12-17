@@ -12,15 +12,13 @@ import {
   setRemindersEnabled,
 } from '../src/services/notifications';
 import {
-  REMINDER_SCHEDULE,
   acceptReminderPrompt,
   declineReminderPrompt,
   shouldShowReminderPrompt,
   type ReminderPromptState,
 } from '../shared/reminderPrompt';
 import { hapticGoalCelebration, hapticStrongSelection } from '../src/utils/haptics';
-
-const ROW_ICONS = [Coffee, Sun, Moon, Droplets, Droplets, Droplets] as const;
+import { reminderPlan } from '../shared/appSettingsLogic';
 
 const APP_LAUNCHED_AT = Date.now();
 
@@ -48,13 +46,16 @@ export default function ReminderPrompt() {
     const check = async () => {
       try {
         const [settings, state] = await Promise.all([
-          getReminderSettings(accountId),
+          getReminderSettings(accountId, n.appSettings),
           getReminderPromptState(accountId),
         ]);
         if (cancelled) return;
         checkedFor.current = checkKey;
         setPromptState(state);
         if (!settings.supported) return;
+        if (n.appSettings.automaticReminders !== settings.enabled) {
+          await n.updateAppSettings({ automaticReminders: settings.enabled }).catch(() => undefined);
+        }
         if (settings.enabled) {
           if (state?.status !== 'accepted') {
             const accepted = acceptReminderPrompt(state);
@@ -119,8 +120,9 @@ export default function ReminderPrompt() {
     setBusy(true);
     setError('');
     try {
-      const settings = await setRemindersEnabled(true, accountId);
+      const settings = await setRemindersEnabled(true, accountId, n.appSettings);
       if (!settings.enabled) throw new Error('Reminders could not be turned on. You can try again in Settings.');
+      await n.updateAppSettings({ automaticReminders: true });
       const next = acceptReminderPrompt(promptState);
       setPromptState(next);
       await saveReminderPromptState(next, accountId).catch(() => undefined);
@@ -134,6 +136,18 @@ export default function ReminderPrompt() {
   };
 
   const bellRotate = bellSwing.interpolate({ inputRange: [-1, 0, 1], outputRange: ['-14deg', '0deg', '14deg'] });
+  const plan = reminderPlan(n.appSettings.wakingTime, n.appSettings.reminderFrequency, n.appSettings.sleepingTime);
+  const formatTime = (hour: number, minute: number) => {
+    const suffix = hour >= 12 ? 'PM' : 'AM';
+    const displayHour = hour % 12 || 12;
+    return `${displayHour}:${String(minute).padStart(2, '0')} ${suffix}`;
+  };
+  const rows = plan.map(item => ({
+    group: item.key.startsWith('water') ? 'Water' as const : 'Food' as const,
+    label: item.key === 'breakfast' ? 'Breakfast' : item.key === 'lunch' ? 'Lunch' : item.key === 'dinner' ? 'Dinner' : 'Water',
+    time: formatTime(item.hour, item.minute),
+    key: item.key,
+  }));
 
   return (
     <Modal transparent visible animationType="fade" onRequestClose={() => { void close(); }}>
@@ -237,7 +251,7 @@ export default function ReminderPrompt() {
             Turn on reminders?
           </Text>
           <Text style={{ color: colors.muted, fontSize: 15, lineHeight: 22, textAlign: 'center', maxWidth: 330 }}>
-            6 gentle reminders a day.
+            {rows.length} gentle {rows.length === 1 ? 'reminder' : 'reminders'} a day.
           </Text>
 
           {(['Food', 'Water'] as const).map(group => (
@@ -245,12 +259,12 @@ export default function ReminderPrompt() {
               <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '900', letterSpacing: 1.2, textTransform: 'uppercase' }}>
                 {group}
               </Text>
-              {REMINDER_SCHEDULE.map((row, index) => {
+              {rows.map((row) => {
                 if (row.group !== group) return null;
-                const Icon = ROW_ICONS[index]!;
+                const Icon = row.label === 'Breakfast' ? Coffee : row.label === 'Lunch' ? Sun : row.label === 'Dinner' ? Moon : Droplets;
                 return (
                   <View
-                    key={`${row.label}-${row.time}`}
+                    key={row.key}
                     style={{
                       width: '100%',
                       minHeight: 44,

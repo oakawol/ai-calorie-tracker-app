@@ -38,6 +38,7 @@ import { useNutrition } from '../../src/store';
 import { hapticButtonPress, hapticDelete, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
 import { microSummary } from '../MicronutrientsCard';
+import { formatWaterMl, formatWaterPairMl, formatWeightKg } from '../../shared/appSettingsLogic';
 import PixelAvatar from '../PixelAvatar';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 import ProfileAvatar from '../ProfileAvatar';
@@ -134,6 +135,7 @@ const CoachComposer = memo(forwardRef<CoachComposerHandle, CoachComposerProps>(f
   }), [applyText]);
 
   void themeMode; // rerender with fresh palette colors on theme change
+  const n = useNutrition();
   const sendDisabled = busy || (!hasText && !hasPhoto);
   return (
     <View style={{ flexDirection: 'row', gap: 6, alignItems: 'flex-end', backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 28, padding: 7, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: C.bg === '#000000' ? 0.35 : 0.12, shadowRadius: 16, elevation: 8 }}>
@@ -193,6 +195,7 @@ const CoachPlanHeader = memo(function CoachPlanHeader({ themeMode, coachSummary,
   onQuickAction: (prompt: string) => void;
 }) {
   void themeMode; // rerender with fresh palette colors on theme change
+  const n = useNutrition();
   return (
     <>
           <LinearGradient colors={C.bg === '#000000' ? ['#17102B', '#111111', '#2A1408'] : ['#F3E8FF', '#FFFFFF', '#FFF1E6']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
@@ -220,10 +223,10 @@ const CoachPlanHeader = memo(function CoachPlanHeader({ themeMode, coachSummary,
                 {[
                   { label: 'Protein', value: `${coachSummary.protein} / ${coachSummary.proteinGoal} g`, color: '#EC4899', progress: coachSummary.protein / coachSummary.proteinGoal },
                   { label: 'Fiber', value: `${coachSummary.fiber} / ${coachSummary.fiberGoal} g`, color: '#22C55E', progress: coachSummary.fiber / coachSummary.fiberGoal },
-                  { label: 'Water', value: `${(coachSummary.waterMl / 1000).toFixed(1)} / ${(coachSummary.waterGoalMl / 1000).toFixed(1)} L`, color: '#38BDF8', progress: coachSummary.waterMl / coachSummary.waterGoalMl },
+                  { label: 'Water', value: formatWaterPairMl(coachSummary.waterMl, coachSummary.waterGoalMl, n.appSettings.waterUnit), color: '#38BDF8', progress: coachSummary.waterMl / coachSummary.waterGoalMl },
                   { label: 'Steps', value: coachSummary.steps === null ? `Not connected / ${coachSummary.stepsGoal.toLocaleString()}` : `${coachSummary.steps.toLocaleString()} / ${coachSummary.stepsGoal.toLocaleString()}`, color: '#2DD4BF', progress: coachSummary.steps === null ? 0 : coachSummary.steps / coachSummary.stepsGoal },
-                  { label: 'Weight', value: `${coachSummary.weightKg.toFixed(1)} kg`, color: '#A855F7', progress: coachSummary.goalWeightKg ? Math.min(1, coachSummary.weightKg / coachSummary.goalWeightKg) : 0 },
-                  { label: 'Goal', value: `${coachSummary.goalWeightKg.toFixed(1)} kg`, color: '#F59E0B', progress: coachSummary.weightToGoalKg === 0 ? 1 : 0.72 },
+                  { label: 'Weight', value: formatWeightKg(coachSummary.weightKg, n.appSettings.unitSystem), color: '#A855F7', progress: coachSummary.goalWeightKg ? Math.min(1, coachSummary.weightKg / coachSummary.goalWeightKg) : 0 },
+                  { label: 'Goal', value: formatWeightKg(coachSummary.goalWeightKg, n.appSettings.unitSystem), color: '#F59E0B', progress: coachSummary.weightToGoalKg === 0 ? 1 : 0.72 },
                 ].map(item => (
                   <View key={item.label} style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 13, paddingHorizontal: 10, paddingVertical: 6 }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
@@ -285,7 +288,9 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   const { mode: themeMode } = useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutrition();
   const aiProcessing = useAiProcessing();
-  const today = localDate();
+  const today = n.todayDate;
+  const waterText = (ml: number) => formatWaterMl(ml, n.appSettings.waterUnit);
+  const weightText = (kg: number) => formatWeightKg(kg, n.appSettings.unitSystem);
   const owner = n.user?.id;
   const signedIn = n.authKind === 'oracle' && !!n.user;
   const { spriteId } = useUserPixelSprite(owner ?? n.profile.displayName, n.profile.avatarId);
@@ -387,10 +392,14 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
     let active = true;
     void getHealthStatus(owner).then(async status => {
       if (!active || !status.enabled) return;
-      const summary = await readHealthSummary(today, owner).catch(() => null);
-      if (!active || !summary) return;
-      setSteps(summary.steps ?? null);
-      setHealthSleepHours(summary.sleepMinutes != null ? Math.round(summary.sleepMinutes / 6) / 10 : null);
+      const calendarToday = localDate();
+      const [diarySummary, calendarSummary] = await Promise.all([
+        readHealthSummary(today, owner).catch(() => null),
+        calendarToday === today ? Promise.resolve(null) : readHealthSummary(calendarToday, owner).catch(() => null),
+      ]);
+      if (!active) return;
+      setSteps(calendarSummary?.steps ?? diarySummary?.steps ?? null);
+      setHealthSleepHours(diarySummary?.sleepMinutes != null ? Math.round(diarySummary.sleepMinutes / 6) / 10 : null);
     }).catch(() => undefined);
     void fetch(`${CALORIE_API_URL}/weather/indore`)
       .then(response => response.ok ? response.json() : null)
@@ -413,11 +422,13 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
 
   const sleepHours = n.sleepLogs.find(log => log.date === today)?.hours ?? healthSleepHours;
   const context = useMemo(() => buildChatContext({
-    today, now: new Date(), profile: n.profile, goals: n.goals, logs: n.logs, waterLogs: n.waterLogs,
+    today, now: new Date(), profile: n.profile, goals: n.goals,
+    dynamicCalories: { enabled: n.dynamicCaloriesEnabled, baseCalories: n.baseGoals.calories, extraCalories: n.dynamicExtraCalories, baselineSteps: n.dynamicBaselineSteps, steps: n.dynamicSteps },
+    logs: n.logs, waterLogs: n.waterLogs,
     weights: n.weights, sleepLogs: n.sleepLogs, streak: n.streak, steps, sleepHours,
     savedFoods: n.savedFoods, memories: memories.map(memory => memory.text), weather,
     fiberG: microSummary(n.logs.filter(log => log.date === today)).fiberG,
-  }), [memories, weather, n.goals, n.logs, n.profile, n.savedFoods, n.sleepLogs, n.streak, n.waterLogs, n.weights, sleepHours, steps, today]);
+  }), [memories, weather, n.goals, n.baseGoals.calories, n.dynamicCaloriesEnabled, n.dynamicExtraCalories, n.dynamicBaselineSteps, n.dynamicSteps, n.logs, n.profile, n.savedFoods, n.sleepLogs, n.streak, n.waterLogs, n.weights, sleepHours, steps, today]);
 
   const coachSummary = useMemo(() => {
     const todayLogs = n.logs.filter(log => log.date === today);
@@ -580,7 +591,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       try {
         const entry = await n.addWater(action.amountMl, today);
         const totalMl = beforeTotal + action.amountMl;
-        const reply = assistantMessage(`Done. Added ${action.amountMl.toLocaleString()} ml of water. Your total for today is now ${totalMl.toLocaleString()} ml, including water from food.`);
+        const reply = assistantMessage(`Done. Added ${waterText(action.amountMl)} of water. Your total for today is now ${waterText(totalMl)}, including water from food.`);
         setActionCards(current => ({
           ...current,
           [reply.id]: { kind: 'water', status: 'done', amountMl: action.amountMl, totalMl, waterLogId: entry.id, date: today },
@@ -614,7 +625,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       const previousWeightKg = n.weights.find(log => log.date === today)?.weight;
       try {
         await n.addWeight(action.weightKg, today);
-        const reply = assistantMessage(`Done. Logged today's weight as ${trimNumber(action.weightKg)} kg.`);
+        const reply = assistantMessage(`Done. Logged today's weight as ${weightText(action.weightKg)}.`);
         setActionCards(current => ({
           ...current,
           [reply.id]: { kind: 'weight', status: 'done', weightKg: action.weightKg, previousWeightKg, date: today },
@@ -693,7 +704,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         appendLocalMessages([assistantMessage('There is no water entry today, so nothing was deleted.')], key);
         return;
       }
-      const reply = assistantMessage(`Delete your latest water entry of ${entry.amountMl.toLocaleString()} ml? Tap Confirm delete only if this is right.`);
+      const reply = assistantMessage(`Delete your latest water entry of ${waterText(entry.amountMl)}? Tap Confirm delete only if this is right.`);
       setActionCards(current => ({ ...current, [reply.id]: { kind: 'deleteWater', status: 'pending', waterLogId: entry.id, amountMl: entry.amountMl, date: entry.date } }));
       appendLocalMessages([reply], key);
       return;
@@ -704,7 +715,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         appendLocalMessages([assistantMessage('There is no weight entry today, so nothing was deleted.')], key);
         return;
       }
-      const reply = assistantMessage(`Delete today's weight entry of ${trimNumber(entry.weight)} kg? Tap Confirm delete only if this is right.`);
+      const reply = assistantMessage(`Delete today's weight entry of ${weightText(entry.weight)}? Tap Confirm delete only if this is right.`);
       setActionCards(current => ({ ...current, [reply.id]: { kind: 'deleteWeight', status: 'pending', weightKg: entry.weight, date: entry.date } }));
       appendLocalMessages([reply], key);
       return;
@@ -825,7 +836,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       } else if (card.kind === 'deleteWater') {
         await n.deleteWater(card.waterLogId);
         nextCard = { ...card, status: 'done' };
-        replyText = `Done. Deleted ${card.amountMl.toLocaleString()} ml of water.`;
+        replyText = `Done. Deleted ${waterText(card.amountMl)} of water.`;
       } else if (card.kind === 'forgetMemory') {
         await oracleDeleteCoachMemory(card.memory.id);
         setMemories(current => current.filter(memory => memory.id !== card.memory.id));
@@ -834,7 +845,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       } else if (card.kind === 'deleteWeight') {
         await n.deleteWeight(card.date);
         nextCard = { ...card, status: 'done' };
-        replyText = `Done. Deleted today's weight entry of ${trimNumber(card.weightKg)} kg.`;
+        replyText = `Done. Deleted today's weight entry of ${weightText(card.weightKg)}.`;
       }
       setActionCards(current => ({ ...current, [messageId]: nextCard }));
       appendLocalMessages([assistantMessage(replyText)], activeId ?? 'local-new');
@@ -872,7 +883,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       if (card.kind === 'water') {
         const totalMl = Math.max(0, waterTotalMlForDay(n.waterLogs, n.logs, card.date) - card.amountMl);
         await n.deleteWater(card.waterLogId);
-        replyText = `Undone. Removed ${card.amountMl.toLocaleString()} ml of water. Your total for today is now ${totalMl.toLocaleString()} ml, including water from food.`;
+        replyText = `Undone. Removed ${waterText(card.amountMl)} of water. Your total for today is now ${waterText(totalMl)}, including water from food.`;
       } else if (card.kind === 'food') {
         if (!card.foodLogId) throw new Error('missing food log');
         await n.deleteFood(card.foodLogId);
@@ -889,10 +900,10 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         replyText = `Undone. Restored ${card.log.name} to ${Math.round(card.log.macros.calories)} kcal.`;
       } else if (card.kind === 'deleteWater') {
         await n.addWater(card.amountMl, card.date);
-        replyText = `Undone. Restored ${card.amountMl.toLocaleString()} ml of water.`;
+        replyText = `Undone. Restored ${waterText(card.amountMl)} of water.`;
       } else if (card.kind === 'deleteWeight') {
         await n.addWeight(card.weightKg, card.date);
-        replyText = `Undone. Restored today's weight to ${trimNumber(card.weightKg)} kg.`;
+        replyText = `Undone. Restored today's weight to ${weightText(card.weightKg)}.`;
       } else if (card.kind === 'forgetMemory') {
         const restored = await oracleCreateCoachMemory(card.memory.text);
         setMemories(current => [restored, ...current.filter(memory => memory.id !== restored.id)]);
@@ -905,7 +916,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         if (card.previousWeightKg !== undefined) await n.addWeight(card.previousWeightKg, card.date);
         else await n.deleteWeight(card.date);
         replyText = card.previousWeightKg !== undefined
-          ? `Undone. Restored today's weight to ${trimNumber(card.previousWeightKg)} kg.`
+          ? `Undone. Restored today's weight to ${weightText(card.previousWeightKg)}.`
           : 'Undone. Removed the weight log for today.';
       } else {
         await n.updateProfile({ dailyStepsGoal: card.previousStepsGoal });
@@ -1148,8 +1159,8 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       <View style={{ marginTop: 8, backgroundColor: C.cardInner, borderColor: '#C98A4B', borderWidth: 1.5, borderRadius: 18, padding: 13, gap: 8 }}>
         {card.kind === 'water' && (
           <>
-            <Text style={{ color: C.text, fontSize: 14, fontWeight: '900' }}>💧 {card.amountMl.toLocaleString()} ml water</Text>
-            <Text style={{ color: C.muted, fontSize: 12 }}>Total today is {card.totalMl.toLocaleString()} ml. Water from food is included.</Text>
+            <Text style={{ color: C.text, fontSize: 14, fontWeight: '900' }}>💧 {waterText(card.amountMl)} water</Text>
+            <Text style={{ color: C.muted, fontSize: 12 }}>Total today is {waterText(card.totalMl)}. Water from food is included.</Text>
           </>
         )}
         {card.kind === 'food' && (
@@ -1183,8 +1194,8 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
               {card.kind === 'savedMeal' ? card.savedMeal.name
                 : card.kind === 'deleteFood' ? `Delete ${card.log.name}`
                 : card.kind === 'editFood' ? `Edit ${card.log.name}`
-                : card.kind === 'deleteWater' ? `Delete ${card.amountMl.toLocaleString()} ml water`
-                : card.kind === 'forgetMemory' ? 'Forget memory' : `Delete weight ${trimNumber(card.weightKg)} kg`}
+                : card.kind === 'deleteWater' ? `Delete ${waterText(card.amountMl)} water`
+                : card.kind === 'forgetMemory' ? 'Forget memory' : `Delete weight ${weightText(card.weightKg)}`}
             </Text>
             <Text style={{ color: C.muted, fontSize: 12, lineHeight: 18 }}>
               {card.kind === 'savedMeal' ? `${MEAL_LABELS[card.meal]} · ${card.food.serving}`
@@ -1223,7 +1234,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         )}
         {card.kind === 'weight' && (
           <>
-            <Text style={{ color: C.text, fontSize: 14, fontWeight: '900' }}>⚖️ Weight {trimNumber(card.weightKg)} kg</Text>
+            <Text style={{ color: C.text, fontSize: 14, fontWeight: '900' }}>⚖️ Weight {weightText(card.weightKg)}</Text>
             <Text style={{ color: C.muted, fontSize: 12 }}>Logged for today.</Text>
           </>
         )}

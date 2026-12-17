@@ -4,6 +4,8 @@ import { ChevronLeft, ChevronRight, Flame, Share2, X } from 'lucide-react-native
 import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 import { C, s } from './ui';
 import PixelAvatar from './PixelAvatar';
+import { useNutrition } from '../src/store';
+import { formatWaterMl, formatWeightKg } from '../shared/appSettingsLogic';
 
 interface WeeklyWrappedModalProps {
   visible: boolean;
@@ -20,16 +22,17 @@ interface WeeklyWrappedModalProps {
 
 export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
   const { visible, onClose, streakDays, avgProteinG, mealsLogged, weightDeltaKg } = props;
+  const n = useNutrition();
   const [slide, setSlide] = useState(0);
   const fade = useRef(new Animated.Value(1)).current;
-  const deltaLabel = weightDeltaKg === 0 ? '0.0 kg' : `${weightDeltaKg > 0 ? '+' : ''}${weightDeltaKg.toFixed(1)} kg`;
+  const deltaLabel = weightDeltaKg === 0 ? formatWeightKg(0, n.appSettings.unitSystem) : `${weightDeltaKg > 0 ? '+' : ''}${formatWeightKg(weightDeltaKg, n.appSettings.unitSystem)}`;
   const personality = avgProteinG >= 100 ? 'Protein Powerhouse' : streakDays >= 5 ? 'Streak Keeper' : mealsLogged >= 14 ? 'Steady Logger' : 'Gentle Starter';
   const slides = [
     { eyebrow: 'OAKAWOL WEEKLY WRAPPED', title: 'Your week, in balance.', big: `${mealsLogged}`, unit: 'meals logged', note: props.loggedDays ? `Across ${props.loggedDays} nourished days. Every log taught your plan something.` : 'Every log taught your plan something.', color: C.coral },
     { eyebrow: 'YOUR TOP FOOD', title: props.topFood || 'A fresh plate', big: props.topFood || '—', unit: 'most loved this week', note: 'Your comfort pick. Balance loves a favourite it can plan around.', color: C.green },
     { eyebrow: 'PROTEIN STORY', title: 'Stronger, one meal at a time.', big: `${Math.round(avgProteinG)} g`, unit: 'average protein a day', note: props.avgCalories ? `Around ${Math.round(props.avgCalories).toLocaleString()} kcal a day on logged days.` : 'Protein first keeps hunger calmer.', color: C.blue },
     { eyebrow: 'STREAK AND TREND', title: 'Small steps, real progress.', big: `${streakDays} days`, unit: 'current streak', note: `Weight trend ${deltaLabel}. The trend matters more than one morning.`, color: C.yellow },
-    { eyebrow: 'WATER AND REST', title: 'Strong roots, steady rain.', big: props.waterLitres !== undefined ? `${props.waterLitres.toFixed(1)} L` : 'Water', unit: 'logged this week', note: props.waterLitres !== undefined ? `You logged ${props.waterLitres.toFixed(1)} litres of water across the week.` : 'Water logs will appear here as you drink.', color: C.green },
+    { eyebrow: 'WATER AND REST', title: 'Strong roots, steady rain.', big: props.waterLitres !== undefined ? formatWaterMl(props.waterLitres * 1000, n.appSettings.waterUnit, 'compact') : 'Water', unit: 'logged this week', note: props.waterLitres !== undefined ? `You logged ${formatWaterMl(props.waterLitres * 1000, n.appSettings.waterUnit, 'compact')} of water across the week.` : 'Water logs will appear here as you drink.', color: C.green },
     { eyebrow: 'YOUR WEEKLY PERSONALITY', title: personality, big: personality, unit: 'this week you were', note: 'Share your week, then let next week surprise you.', color: C.coral },
   ];
   useEffect(() => { if (visible) setSlide(0); }, [visible]);

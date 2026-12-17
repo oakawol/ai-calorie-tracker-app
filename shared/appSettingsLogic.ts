@@ -1,0 +1,303 @@
+import { localDate, parseLocalDate, shiftDate } from './dates';
+import { stepsKcal } from './nutrition';
+import type { AppSettingsState, FoodLog, Goals, Profile, WeightLog } from './types';
+
+export type UnitSystem = AppSettingsState['unitSystem'];
+export type WaterUnit = AppSettingsState['waterUnit'];
+
+export const KG_TO_LB = 2.2046226218;
+export const CM_TO_IN = 0.3937007874;
+export const ML_TO_FLOZ = 0.0338140226;
+
+const finite = (value: number, fallback = 0) => Number.isFinite(value) ? value : fallback;
+const trim = (value: number, digits = 1) => {
+  const fixed = finite(value).toFixed(digits);
+  return fixed.includes('.') ? fixed.replace(/\.?0+$/, '') : fixed;
+};
+
+export function weightValueKg(kg: number, unit: UnitSystem): number {
+  return unit === 'imperial' ? finite(kg) * KG_TO_LB : finite(kg);
+}
+export function weightKgFromInput(value: number, unit: UnitSystem): number {
+  return unit === 'imperial' ? finite(value) / KG_TO_LB : finite(value);
+}
+export function formatWeightKg(kg: number, unit: UnitSystem, digits = 1): string {
+  return `${trim(weightValueKg(kg, unit), digits)} ${unit === 'imperial' ? 'lb' : 'kg'}`;
+}
+export function heightValueCm(cm: number, unit: UnitSystem): number {
+  return unit === 'imperial' ? finite(cm) * CM_TO_IN : finite(cm);
+}
+export function heightCmFromInput(value: number, unit: UnitSystem): number {
+  return unit === 'imperial' ? finite(value) / CM_TO_IN : finite(value);
+}
+export function formatHeightCm(cm: number, unit: UnitSystem): string {
+  if (unit === 'metric') return `${Math.round(finite(cm))} cm`;
+  const totalInches = Math.round(heightValueCm(cm, unit));
+  return `${Math.floor(totalInches / 12)} ft ${totalInches % 12} in`;
+}
+export function formatLengthCm(cm: number, unit: UnitSystem): string {
+  return unit === 'imperial' ? `${trim(heightValueCm(cm, unit))} in` : `${trim(cm)} cm`;
+}
+export function lengthCmFromInput(value: number, unit: UnitSystem): number {
+  return heightCmFromInput(value, unit);
+}
+export function formatDistanceKm(km: number, unit: UnitSystem): string {
+  return unit === 'imperial' ? `${trim(finite(km) * 0.6213711922, 2)} mi` : `${trim(km, 2)} km`;
+}
+export function weeklyRateValueKg(kg: number, unit: UnitSystem): number {
+  return weightValueKg(kg, unit);
+}
+export function weeklyRateKgFromInput(value: number, unit: UnitSystem): number {
+  return weightKgFromInput(value, unit);
+}
+
+export function waterValueMl(ml: number, unit: WaterUnit): number {
+  return unit === 'floz' ? finite(ml) * ML_TO_FLOZ : finite(ml);
+}
+export function waterMlFromInput(value: number, unit: WaterUnit): number {
+  return unit === 'floz' ? finite(value) / ML_TO_FLOZ : finite(value);
+}
+export function formatWaterMl(ml: number, unit: WaterUnit, style: 'compact' | 'full' = 'full'): string {
+  if (unit === 'floz') return `${trim(waterValueMl(ml, unit), style === 'compact' ? 0 : 1)} fl oz`;
+  if (style === 'compact' && Math.abs(ml) >= 1000) return `${trim(ml / 1000, 1)} L`;
+  return `${Math.round(finite(ml)).toLocaleString()} ml`;
+}
+export function formatWaterPairMl(totalMl: number, goalMl: number, unit: WaterUnit): string {
+  if (unit === 'floz') return `${trim(waterValueMl(totalMl, unit), 1)} / ${trim(waterValueMl(goalMl, unit), 1)} fl oz`;
+  return `${trim(totalMl / 1000, 1)} / ${trim(goalMl / 1000, 1)} L`;
+}
+
+export function normalizeDayCutoffHour(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, Math.min(6, Math.round(value))) : 0;
+}
+export function diaryDateFor(now: Date = new Date(), cutoffHour = 0): string {
+  const shifted = new Date(now.getTime() - normalizeDayCutoffHour(cutoffHour) * 60 * 60 * 1000);
+  return localDate(shifted);
+}
+export function healthExportTimestamp(log: Pick<FoodLog, 'date' | 'createdAt'>): Date {
+  const created = new Date(log.createdAt);
+  if (Number.isFinite(created.getTime())) {
+    const createdDate = localDate(created);
+    const nextDiaryDate = shiftDate(log.date, 1);
+    if (createdDate === log.date || (createdDate === nextDiaryDate && created.getHours() < 6)) return created;
+  }
+  return parseLocalDate(log.date);
+}
+
+export function isValidClockTime(value: string): boolean {
+  const text = String(value ?? '').trim().toUpperCase();
+  const match = /^(\d{1,2}):(\d{2})\s*(AM|PM)?$/.exec(text);
+  if (!match) return false;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (minute > 59) return false;
+  return match[3] ? hour >= 1 && hour <= 12 : hour <= 23;
+}
+export function parseClockTime(value: string, fallbackMinutes = 8 * 60): number {
+  const text = String(value ?? '').trim().toUpperCase();
+  const match = /^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?$/.exec(text);
+  if (!match) return fallbackMinutes;
+  let hour = Number(match[1]);
+  const minute = Number(match[2] ?? 0);
+  if (minute > 59) return fallbackMinutes;
+  if (match[3]) {
+    if (hour < 1 || hour > 12) return fallbackMinutes;
+    if (match[3] === 'PM' && hour !== 12) hour += 12;
+    if (match[3] === 'AM' && hour === 12) hour = 0;
+  } else if (hour > 23) return fallbackMinutes;
+  return hour * 60 + minute;
+}
+
+export interface ReminderPlanItem {
+  key: string;
+  hour: number;
+  minute: number;
+  title: string;
+  body: string;
+  url: string;
+}
+
+const REMINDER_COPY = [
+  { key: 'breakfast', title: 'A fresh start', body: 'Take a moment to log your breakfast.', url: '/log' },
+  { key: 'water-morning', title: 'A little hydration break', body: 'Have some water and update your hydration log.', url: '/' },
+  { key: 'lunch', title: 'Your midday check in', body: 'Remember to log your lunch.', url: '/log' },
+  { key: 'water-afternoon', title: 'Time for a sip', body: 'Check in with your hydration for the afternoon.', url: '/' },
+  { key: 'water-evening', title: 'Keep your water close', body: 'Take a water break and log what you drink.', url: '/' },
+  { key: 'dinner', title: 'How was dinner?', body: 'Log your evening meal when you are ready.', url: '/log' },
+] as const;
+
+export function reminderPlan(wakingTime: string, frequency: number, sleepingTime = '11:00 PM'): ReminderPlanItem[] {
+  const count = Math.max(1, Math.min(6, Math.round(finite(frequency, 3)) || 3));
+  const wake = parseClockTime(wakingTime, 8 * 60);
+  let sleep = parseClockTime(sleepingTime, 23 * 60);
+  if (sleep <= wake) sleep += 24 * 60;
+  const start = wake + 30;
+  const end = Math.max(start, Math.min(sleep - 60, wake + 13 * 60, 21 * 60 + 30));
+  const indexes = count === 1
+    ? [2]
+    : Array.from({ length: count }, (_, index) => Math.round(index * (REMINDER_COPY.length - 1) / (count - 1)));
+  return indexes.map((copyIndex, index) => {
+    const minuteOfDay = count === 1
+      ? Math.max(start, Math.min(end, 13 * 60))
+      : Math.round(start + (end - start) * index / (count - 1));
+    const copy = REMINDER_COPY[copyIndex]!;
+    return {
+      ...copy,
+      hour: Math.floor(minuteOfDay / 60) % 24,
+      minute: minuteOfDay % 60,
+    };
+  });
+}
+
+export function normalizedHealthPriority(priority: readonly string[] | undefined, platform: string): string[] {
+  const provider = platform === 'android' ? 'Health Connect' : 'Apple Health';
+  const allowed = [provider, 'Phone'];
+  const saved = [...new Set((priority ?? []).map(source => source === 'Apple Health' || source === 'Health Connect' ? provider : source).filter(source => allowed.includes(source)))];
+  return [...saved, ...allowed.filter(source => !saved.includes(source))];
+}
+export function healthProviderFirst(priority: readonly string[] | undefined, platform: string): boolean {
+  return normalizedHealthPriority(priority, platform)[0] !== 'Phone';
+}
+export function chooseByHealthPriority<T>(input: {
+  priority: readonly string[] | undefined;
+  platform: string;
+  providerValue: T | null | undefined;
+  phoneValue: T | null | undefined;
+}): T | null {
+  const provider = input.providerValue ?? null;
+  const phone = input.phoneValue ?? null;
+  return healthProviderFirst(input.priority, input.platform) ? provider ?? phone : phone ?? provider;
+}
+export function mergeWeightsByHealthPriority(
+  current: readonly WeightLog[],
+  imported: readonly WeightLog[],
+  priority: readonly string[] | undefined,
+  platform: string,
+): WeightLog[] {
+  const byDate = new Map(current.map(entry => [entry.date, entry]));
+  const providerWins = healthProviderFirst(priority, platform);
+  for (const entry of imported) {
+    const existing = byDate.get(entry.date);
+    const existingImported = Boolean(existing?.note?.startsWith('Imported from '));
+    if (!existing || existingImported || providerWins) byDate.set(entry.date, entry);
+  }
+  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+export function baselineStepsForActivity(activity: number): number {
+  if (activity <= 1.2) return 4000;
+  if (activity <= 1.375) return 6000;
+  if (activity <= 1.45 || activity === 1.55) return 8000;
+  if (activity <= 1.625 || activity === 1.725) return 10000;
+  return 12000;
+}
+
+export function resolveDynamicCalories(profile: Pick<Profile, 'dynamicCalories'>, settings: Pick<AppSettingsState, 'dynamicCalories'>): boolean {
+  return profile.dynamicCalories ?? settings.dynamicCalories;
+}
+export interface DynamicCalorieResult {
+  goals: Goals;
+  extraCalories: number;
+  extraSteps: number;
+  baselineSteps: number;
+}
+
+export function dynamicCalorieGoals(input: {
+  enabled: boolean;
+  profile: Profile;
+  baseGoals: Goals;
+  steps: number | null | undefined;
+}): DynamicCalorieResult {
+  const baselineSteps = baselineStepsForActivity(input.profile.activity);
+  const steps = input.steps;
+  if (!input.enabled || steps === null || steps === undefined || !Number.isFinite(steps) || steps <= baselineSteps) {
+    return { goals: input.baseGoals, extraCalories: 0, extraSteps: 0, baselineSteps };
+  }
+  const extraSteps = Math.floor(steps - baselineSteps);
+  const extraCalories = Math.min(600, stepsKcal(extraSteps, input.profile.weight));
+  if (extraCalories <= 0) return { goals: input.baseGoals, extraCalories: 0, extraSteps, baselineSteps };
+  const goals: Goals = {
+    ...input.baseGoals,
+    calories: input.baseGoals.calories + extraCalories,
+    carbs: input.baseGoals.carbs + Math.round(extraCalories / 4),
+  };
+  return { goals, extraCalories, extraSteps, baselineSteps };
+}
+
+export interface HomeNutrientValue {
+  label: string;
+  value: number | null;
+  unit: string;
+  target: number;
+  fraction: number;
+  display: string;
+}
+
+const HOME_NUTRIENT_TARGETS: Record<string, { unit: string; target: number }> = {
+  Protein: { unit: 'g', target: 0 },
+  Fiber: { unit: 'g', target: 0 },
+  Carbs: { unit: 'g', target: 0 },
+  Fat: { unit: 'g', target: 0 },
+  Sugar: { unit: 'g', target: 50 },
+  Sodium: { unit: 'mg', target: 2300 },
+  Iron: { unit: 'mg', target: 18 },
+  Calcium: { unit: 'mg', target: 1000 },
+  'Vitamin C': { unit: 'mg', target: 90 },
+  'Vitamin D': { unit: 'mcg', target: 15 },
+  Potassium: { unit: 'mg', target: 3500 },
+  Magnesium: { unit: 'mg', target: 400 },
+};
+
+export function homeNutrientValues(
+  selected: readonly string[],
+  entries: readonly FoodLog[],
+  goals: Goals,
+  microRows: readonly { label: string; value: number; unit: string; rda: number; known: boolean }[] = [],
+): HomeNutrientValue[] {
+  const totals = entries.reduce((sum, entry) => ({
+    protein: sum.protein + entry.macros.protein,
+    carbs: sum.carbs + entry.macros.carbs,
+    fat: sum.fat + entry.macros.fat,
+    fiber: sum.fiber + (entry.fiber ?? entry.micronutrients?.fiber_g ?? 0),
+    sugar: sum.sugar + (entry.sugar ?? entry.micronutrients?.sugar_g ?? 0),
+    sodium: sum.sodium + (entry.sodiumMg ?? entry.micronutrients?.sodium_mg ?? 0),
+  }), { protein: 0, carbs: 0, fat: 0, fiber: 0, sugar: 0, sodium: 0 });
+  const knownFiber = entries.some(entry => entry.fiber !== undefined || entry.micronutrients?.fiber_g !== undefined);
+  const knownSugar = entries.some(entry => entry.sugar !== undefined || entry.micronutrients?.sugar_g !== undefined);
+  const knownSodium = entries.some(entry => entry.sodiumMg !== undefined || entry.micronutrients?.sodium_mg !== undefined);
+  const direct: Record<string, { value: number | null; target: number }> = {
+    Protein: { value: totals.protein, target: goals.protein },
+    Fiber: { value: knownFiber ? totals.fiber : null, target: goals.fiber ?? 30 },
+    Carbs: { value: totals.carbs, target: goals.carbs },
+    Fat: { value: totals.fat, target: goals.fat },
+    Sugar: { value: knownSugar ? totals.sugar : null, target: 50 },
+    Sodium: { value: knownSodium ? totals.sodium : null, target: 2300 },
+  };
+  return [...new Set(selected)].slice(0, 2).flatMap(label => {
+    const meta = HOME_NUTRIENT_TARGETS[label];
+    if (!meta) return [];
+    const micro = microRows.find(row => row.label === label);
+    const source = direct[label] ?? (micro ? { value: micro.known ? micro.value : null, target: micro.rda } : { value: null, target: meta.target });
+    const target = source.target > 0 ? source.target : meta.target;
+    const value = source.value;
+    return [{
+      label,
+      value,
+      unit: micro?.unit ?? meta.unit,
+      target,
+      fraction: value === null || target <= 0 ? 0 : Math.max(0, Math.min(1, value / target)),
+      display: value === null ? 'Unknown' : `${trim(value, value < 10 ? 1 : 0)} / ${trim(target, 0)} ${micro?.unit ?? meta.unit}`,
+    }];
+  });
+}
+
+export function soundGain(enabled: boolean, volume: number): number {
+  if (!enabled) return 0;
+  return Math.max(0, Math.min(1, finite(volume, 0.7))) * 0.45;
+}
+export function navigationBarLayout(style: AppSettingsState['navigationStyle'], bottomInset: number) {
+  const inset = Math.max(0, finite(bottomInset));
+  return style === 'classic'
+    ? { classic: true, left: 0, right: 0, bottom: 0, borderRadius: 0, padding: 6, paddingBottom: 6 + inset }
+    : { classic: false, left: 16, right: 16, bottom: Math.max(12, inset), borderRadius: 32, padding: 6, paddingBottom: 6 };
+}

@@ -27,7 +27,7 @@ export default function FloatingAdd() {
   const go = (mode: string) => {
     void hapticTabSelect();
     setOpen(false);
-    if (pathname === '/') n.setSelectedDate(localDate());
+    if (pathname === '/') n.setSelectedDate(n.todayDate);
     router.push({ pathname: '/log', params: { mode, t: String(Date.now()) } });
   };
   return <>

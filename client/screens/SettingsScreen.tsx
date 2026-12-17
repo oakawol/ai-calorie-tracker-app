@@ -5,7 +5,9 @@ import { router } from 'expo-router';
 import { Check, ChevronDown, ChevronUp, HeartHandshake, Search, Share2 } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import { hapticStrongSelection, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
-import { setRemindersEnabled } from '../../src/services/notifications';
+import { getReminderSettings, rescheduleReminders, setRemindersEnabled } from '../../src/services/notifications';
+import { formatWaterMl, heightCmFromInput, heightValueCm, isValidClockTime } from '../../shared/appSettingsLogic';
+import { playPopSound, setSoundSettings } from '../../src/utils/sounds';
 import PixelAvatar from '../PixelAvatar';
 import ProfileAvatar from '../ProfileAvatar';
 import ProfilePhotoEditor from '../ProfilePhotoEditor';
@@ -107,9 +109,10 @@ export default function SettingsScreen() {
   const [name, setName] = useState(n.profile.displayName);
   const [phone, setPhone] = useState('');
   const [dob, setDob] = useState('');
-  const [heightUnit, setHeightUnit] = useState<'cm' | 'ft'>('cm');
-  const [heightInput, setHeightInput] = useState(String(n.profile.height));
+  const [heightUnit, setHeightUnit] = useState<'cm' | 'ft'>(n.appSettings.unitSystem === 'imperial' ? 'ft' : 'cm');
+  const [heightInput, setHeightInput] = useState(String(Math.round(heightValueCm(n.profile.height, n.appSettings.unitSystem))));
   const [bodyFat, setBodyFat] = useState(Math.round(n.profile.bodyFatPct ?? 20));
+  const [wakingTimeInput, setWakingTimeInput] = useState(n.appSettings.wakingTime);
   const [chatMediaStats, setChatMediaStats] = useState<ChatMediaCacheStats>({ photos: 0, videos: 0, bytes: 0, chats: 0 });
   const [cloudVideoStorage, setCloudVideoStorage] = useState<VideoStorageStatus | null>(null);
 
@@ -142,6 +145,18 @@ export default function SettingsScreen() {
       || (section === 'Chat Media' && 'chat media cache storage photos videos phone offline clear cloudflare r2 cloud'.includes(query)));
   }, [search, sections]);
 
+  useEffect(() => { setWakingTimeInput(settings.wakingTime); }, [settings.wakingTime]);
+  useEffect(() => {
+    let active = true;
+    void getReminderSettings(n.user?.id, settings).then(reminder => {
+      if (active && reminder.supported && settings.automaticReminders !== reminder.enabled) {
+        void n.updateAppSettings({ automaticReminders: reminder.enabled }).catch(() => undefined);
+      }
+    }).catch(() => undefined);
+    return () => { active = false; };
+  // Sync only when the account changes. Toggle handlers sync after each change.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [n.user?.id]);
   useEffect(() => {
     if (openSection !== 'Chat Media') return;
     setChatMediaStats(chatMediaCacheStats(n.user?.id));
@@ -163,7 +178,7 @@ export default function SettingsScreen() {
     </Pressable>
   );
 
-  const glassLabel = (ml: number) => settings.waterUnit === 'floz' ? `${(ml / 29.5735).toFixed(1)} fl oz` : `${ml} ml`;
+  const glassLabel = (ml: number) => formatWaterMl(ml, settings.waterUnit);
 
   return (
     <Page safeArea refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh}>
@@ -210,12 +225,12 @@ export default function SettingsScreen() {
                 onChange={(value) => {
                   const next = value as 'cm' | 'ft';
                   setHeightUnit(next);
-                  setHeightInput(next === 'ft' ? (n.profile.height / 30.48).toFixed(2) : String(n.profile.height));
+                  setHeightInput(String(Math.round(heightValueCm(n.profile.height, next === 'ft' ? 'imperial' : 'metric'))));
                 }}
               />
-              <Field label={heightUnit === 'cm' ? 'Height cm' : 'Height ft'} value={heightInput} onChange={setHeightInput} keyboard />
+              <Field label={heightUnit === 'cm' ? 'Height cm' : 'Height in'} value={heightInput} onChange={setHeightInput} keyboard />
               <Button title="Save personal info" onPress={() => {
-                const heightCm = heightUnit === 'ft' ? Math.round((Number(heightInput) || 0) * 30.48) : Math.round(Number(heightInput) || 0);
+                const heightCm = Math.round(heightCmFromInput(Number(heightInput) || 0, heightUnit === 'ft' ? 'imperial' : 'metric'));
                 if (heightCm < 100 || heightCm > 250) { setMessage('Height should be between 100 and 250 cm.'); return; }
                 void Promise.all([
                   n.updateProfile({ displayName: name.trim() || n.profile.displayName, height: heightCm }),
@@ -237,12 +252,12 @@ export default function SettingsScreen() {
               <AppIconPicker />
               <ChoiceRow label="Unit system" options={['Metric', 'Imperial']} value={settings.unitSystem === 'metric' ? 'Metric' : 'Imperial'} onChange={(value) => void n.updateAppSettings({ unitSystem: value === 'Metric' ? 'metric' : 'imperial' })} />
               <ChoiceRow label="Navigation bar style" options={['Floating', 'Classic']} value={settings.navigationStyle === 'floating' ? 'Floating' : 'Classic'} onChange={(value) => void n.updateAppSettings({ navigationStyle: value === 'Floating' ? 'floating' : 'classic' })} />
-              <ToggleRow label="Sound effects" detail="Gentle farm sounds for wins and taps." value={settings.soundEffects} onChange={(soundEffects) => void n.updateAppSettings({ soundEffects })} />
-              <SegmentSlider label="Sound volume" value={Math.round(settings.soundVolume * 10)} min={0} max={10} step={1} format={(value) => `${value * 10}%`} onChange={(value) => void n.updateAppSettings({ soundVolume: value / 10 })} />
+              <ToggleRow label="Sound effects" detail="Gentle sounds for saved meals, water and wins." value={settings.soundEffects} onChange={(soundEffects) => { setSoundSettings(soundEffects, settings.soundVolume); void n.updateAppSettings({ soundEffects }); if (soundEffects) void playPopSound(); }} />
+              <SegmentSlider label="Sound volume" value={Math.round(settings.soundVolume * 10)} min={0} max={10} step={1} format={(value) => `${value * 10}%`} onChange={(value) => { setSoundSettings(settings.soundEffects, value / 10); void n.updateAppSettings({ soundVolume: value / 10 }); void playPopSound(); }} />
 
               <Text style={[s.label, { color: C.coral, marginTop: 8 }]}>Features</Text>
               <SegmentSlider label="Day cutoff hour" value={settings.dayCutoffHour} min={0} max={6} step={1} format={(value) => `${String(value).padStart(2, '0')}:00`} onChange={(dayCutoffHour) => void n.updateAppSettings({ dayCutoffHour })} />
-              <Text style={s.sub}>Meals logged before the cutoff count toward the previous day once day grouping uses this setting everywhere.</Text>
+              <Text style={s.sub}>Meals and water logged before this hour count toward the previous diary day.</Text>
 
               <Text style={[s.label, { color: C.coral, marginTop: 8 }]}>Nutrition</Text>
               <Text style={s.sub}>Home nutrients. Pick up to 2 extra nutrients to show on Home. Already on Home: calories, protein, fiber and water.</Text>
@@ -273,7 +288,7 @@ export default function SettingsScreen() {
               <ToggleRow
                 label="Dynamic Calories"
                 detail="Adjusts your eating target with daily steps and activity."
-                value={settings.dynamicCalories}
+                value={n.dynamicCaloriesEnabled}
                 onChange={(dynamicCalories) => { void n.updateAppSettings({ dynamicCalories }); void n.updateProfile({ dynamicCalories }); }}
               />
               <ToggleRow label="Fasting tracker" detail="Shows a fasting timer on the Nutrition tab." value={settings.fastingTracker} onChange={(fastingTracker) => void n.updateAppSettings({ fastingTracker })} />
@@ -288,20 +303,31 @@ export default function SettingsScreen() {
               </View>
 
               <Text style={[s.label, { color: C.coral, marginTop: 8 }]}>Notifications and Reminders</Text>
-              <Field label="Waking time" value={settings.wakingTime} onChange={(wakingTime) => void n.updateAppSettings({ wakingTime })} />
-              <SegmentSlider label="Reminder frequency per day" value={settings.reminderFrequency} min={1} max={6} step={1} format={(value) => `${value} times`} onChange={(reminderFrequency) => void n.updateAppSettings({ reminderFrequency })} />
+              <Field label="Waking time" value={wakingTimeInput} onChange={(wakingTime) => {
+                setWakingTimeInput(wakingTime);
+                if (!isValidClockTime(wakingTime)) return;
+                void n.updateAppSettings({ wakingTime }).then(() => settings.automaticReminders ? rescheduleReminders(n.user?.id, { ...settings, wakingTime }) : undefined);
+              }} />
+              {!isValidClockTime(wakingTimeInput) && <Text style={s.sub}>Use a full time like 8:00 AM. Your last valid reminder schedule stays active.</Text>}
+              <SegmentSlider label="Reminder frequency per day" value={settings.reminderFrequency} min={1} max={6} step={1} format={(value) => `${value} times`} onChange={(reminderFrequency) => { void n.updateAppSettings({ reminderFrequency }).then(() => settings.automaticReminders ? rescheduleReminders(n.user?.id, { ...settings, reminderFrequency }) : undefined); }} />
               <ToggleRow
                 label="Automatic reminders"
                 detail="Meal and water reminders on this device. Permission is asked when you turn this on."
                 value={settings.automaticReminders}
                 onChange={(automaticReminders) => {
-                  void n.updateAppSettings({ automaticReminders });
-                  void setRemindersEnabled(automaticReminders, n.user?.id)
-                    .then(() => setMessage(automaticReminders ? 'Reminders are on for this device.' : 'Reminders are off.'))
-                    .catch((error) => setMessage(error instanceof Error ? error.message : 'Reminders could not change.'));
+                  void setRemindersEnabled(automaticReminders, n.user?.id, settings)
+                    .then(async (reminder) => {
+                      await n.updateAppSettings({ automaticReminders: reminder.enabled });
+                      setMessage(reminder.enabled ? 'Reminders are on for this device.' : 'Reminders are off.');
+                    })
+                    .catch(async (error) => {
+                      const reminder = await getReminderSettings(n.user?.id, settings).catch(() => null);
+                      if (reminder) await n.updateAppSettings({ automaticReminders: reminder.enabled }).catch(() => undefined);
+                      setMessage(error instanceof Error ? error.message : 'Reminders could not change.');
+                    });
                 }}
               />
-              <Text style={s.sub}>Reminder times follow the built in meal and water schedule. Waking time guides quiet hours as scheduling support lands.</Text>
+              <Text style={s.sub}>Reminder times start after your waking time and spread through the day by your chosen frequency.</Text>
 
               <Text style={[s.label, { color: C.coral, marginTop: 8 }]}>Integrations</Text>
               <Text style={s.sub}>Health, notifications and phone tracking are below.</Text>

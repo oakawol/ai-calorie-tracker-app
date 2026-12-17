@@ -9,6 +9,7 @@ import { Card, Button, C, s } from './ui';
 import { disableBackgroundSteps, enableBackgroundSteps, getBackgroundStepsStatus, type BackgroundStepsStatus } from '../src/services/backgroundSteps';
 import { sendTestStepNotification } from '../src/services/chatNotifications';
 import NtfyAlertsCard from './NtfyAlertsCard';
+import { reminderPlan } from '../shared/appSettingsLogic';
 
 const DEFAULT_PRIORITY = Platform.OS === 'android' ? ['Health Connect', 'Phone'] : ['Apple Health', 'Phone'];
 
@@ -66,11 +67,15 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
     setHealth(null);
     setBackgroundSteps(null);
     void getBackgroundStepsStatus(account).then(value => { if (active) setBackgroundSteps(value); }).catch(() => undefined);
-    void Promise.all([getReminderSettings(account), getHealthStatus(account)])
-      .then(([r, h]) => { if (active) { setReminders(r); setHealth(h); } })
+    void Promise.all([getReminderSettings(account, n.appSettings), getHealthStatus(account)])
+      .then(([r, h]) => {
+        if (!active) return;
+        setReminders(r); setHealth(h);
+        if (n.appSettings.automaticReminders !== r.enabled) void n.updateAppSettings({ automaticReminders: r.enabled }).catch(() => undefined);
+      })
       .catch((e) => { if (active) setMessage(e instanceof Error ? e.message : 'Please try again.'); });
     return () => { active = false; };
-  }, [account]);
+  }, [account, n.appSettings]);
 
   async function act(fn: () => Promise<void>) {
     setBusy(true);
@@ -87,7 +92,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
     const [item] = next.splice(index, 1);
     next.splice(target, 0, item!);
     void hapticTabSelect();
-    void n.updateAppSettings({ healthSourcePriority: next });
+    void n.updateAppSettings({ healthSourcePriority: next }).then(() => n.syncHealth()).catch(() => undefined);
   };
 
   const backgroundOn = backgroundSteps?.enabled === true;
@@ -118,12 +123,16 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
           title="Meal and water reminders"
           pill={<StatusPill label={reminders?.enabled ? 'On' : 'Off'} tone={reminders?.enabled ? 'good' : 'neutral'} />}
         />
-        <Text style={s.sub}>Meals at 8:00, 13:00 and 20:00. Water at 10:00, 15:00 and 18:00.</Text>
+        <Text style={s.sub}>{reminderPlan(n.appSettings.wakingTime, n.appSettings.reminderFrequency, n.appSettings.sleepingTime).map(item => `${String(item.hour).padStart(2, '0')}:${String(item.minute).padStart(2, '0')}`).join(', ')}. Based on waking time and frequency.</Text>
         <Button
           title={reminders?.enabled ? 'Turn off reminders' : 'Turn on reminders'}
           secondary
           disabled={busy || !reminders?.supported}
-          onPress={() => void act(async () => setReminders(await setRemindersEnabled(!reminders?.enabled, account)))}
+          onPress={() => void act(async () => {
+            const next = await setRemindersEnabled(!reminders?.enabled, account, n.appSettings);
+            setReminders(next);
+            await n.updateAppSettings({ automaticReminders: next.enabled });
+          })}
         />
         {reminders && !reminders.supported && <Text style={s.sub}>Available in the iOS and Android app.</Text>}
       </InnerCard>
@@ -223,7 +232,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
       <View style={{ gap: 10 }}>
         <View style={{ gap: 3 }}>
           <Text style={s.label}>Health source priority</Text>
-          <Text style={s.sub}>The higher source wins when readings match.</Text>
+          <Text style={s.sub}>The higher source wins for matching weight and sleep readings. Steps use the connected health source when phone steps are unavailable.</Text>
         </View>
         {priority.map((source, index) => (
           <View key={source} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.cardInner, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10 }}>
@@ -236,7 +245,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
             </Pressable>
           </View>
         ))}
-        <Pressable accessibilityLabel="Reset health source priority" onPress={() => { void hapticTabSelect(); void n.updateAppSettings({ healthSourcePriority: DEFAULT_PRIORITY }); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 }}>
+        <Pressable accessibilityLabel="Reset health source priority" onPress={() => { void hapticTabSelect(); void n.updateAppSettings({ healthSourcePriority: DEFAULT_PRIORITY }).then(() => n.syncHealth()).catch(() => undefined); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 }}>
           <RotateCcw color={C.blue} size={16} />
           <Text style={{ color: C.blue, fontWeight: '800' }}>Reset priority order</Text>
         </Pressable>

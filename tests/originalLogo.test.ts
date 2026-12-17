@@ -60,6 +60,6 @@ describe('primary app icon logo', () => {
     expect(ui).toContain("width: '100%', maxWidth: '100%', minWidth: 0, alignSelf: 'stretch'");
     expect(ui).toContain('paddingBottom: safeArea ? Math.max(156, insets.bottom + 132) : footer ? 140 : 132');
     expect(floatingAdd).toContain('right: tabletLandscape ? 24 : compact ? 14 : 18, bottom: Math.max(112, insets.bottom + 102)');
-    expect(readFileSync('app/(tabs)/_layout.tsx', 'utf8')).toContain('paddingBottom: !desktop && !immersive && !fullBleed ? Math.max(104, insets.bottom + 92) : 0');
+    expect(readFileSync('app/(tabs)/_layout.tsx', 'utf8')).toContain('paddingBottom: !desktop && !immersive && !fullBleed ? (navLayout.classic ? 78 + insets.bottom : Math.max(104, insets.bottom + 92)) : 0');
   });
 });
