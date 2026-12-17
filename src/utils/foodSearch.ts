@@ -54,14 +54,34 @@ function stem(word: string): string {
   if (word.length > 3 && word.endsWith('s') && !word.endsWith('ss')) return word.slice(0, -1);
   return word;
 }
+const STEM_CACHE = new Map<string, string>();
+function stemCached(word: string): string {
+  let value = STEM_CACHE.get(word);
+  if (value === undefined) {
+    value = stem(word);
+    if (STEM_CACHE.size > 20000) STEM_CACHE.clear();
+    STEM_CACHE.set(word, value);
+  }
+  return value;
+}
+const WORDS_CACHE = new Map<string, string[]>();
+function nameWords(name: string): string[] {
+  let words = WORDS_CACHE.get(name);
+  if (!words) {
+    words = name.split(' ');
+    if (WORDS_CACHE.size > 20000) WORDS_CACHE.clear();
+    WORDS_CACHE.set(name, words);
+  }
+  return words;
+}
 function termMatches(term: string, words: string[]): number {
   let best = 0;
   const variants = [term, ...(SYNONYMS[term] ?? [])];
   for (const variant of variants) {
     const synonym = variant !== term;
-    const stemmedVariant = stem(variant);
+    const stemmedVariant = stemCached(variant);
     for (const word of words) {
-      const stemmedWord = stem(word);
+      const stemmedWord = stemCached(word);
       if (word === variant || stemmedWord === stemmedVariant) best = Math.max(best, synonym ? 14 : 20);
       // A two-letter word like "ki" must not prefix-match a typo like "kiwii".
       else if (word.startsWith(variant) || (word.length >= 3 && variant.startsWith(word)) || stemmedWord.startsWith(stemmedVariant)) best = Math.max(best, synonym ? 10 : 16);
@@ -81,7 +101,7 @@ function relevance(name: string, query: string): number {
   // Whole-word phrase (custard apple for apple) beats a substring (pineapple).
   if (` ${name} `.includes(` ${query} `)) return 92;
   if (name.includes(query)) return 85;
-  const terms = query.split(' '), words = name.split(' ');
+  const terms = query.split(' '), words = nameWords(name);
   let score = 70, matched = 0;
   for (const term of terms) {
     const best = termMatches(term, words);
@@ -130,24 +150,33 @@ function foodNames(food: IndianFood): string[] {
   return names;
 }
 
+const HISTORY_CACHE = new WeakMap<readonly FoodLog[], Map<string, { count: number; latest: number }>>();
+function foodHistoryIndex(logs: readonly FoodLog[]): Map<string, { count: number; latest: number }> {
+  let history = HISTORY_CACHE.get(logs);
+  if (history) return history;
+  history = new Map();
+  for (const log of logs) {
+    const key = log.foodId ?? normalizeFoodName(log.name);
+    const entry = history.get(key) ?? { count: 0, latest: 0 };
+    entry.count++; entry.latest = Math.max(entry.latest, Date.parse(log.createdAt) || 0); history.set(key, entry);
+  }
+  HISTORY_CACHE.set(logs, history);
+  return history;
+}
+
 /** Relevance leads; bounded personal boosts never introduce unrelated foods. */
 export function searchIndianFoods(query: string, foods: readonly IndianFood[], logs: readonly FoodLog[], limit = 20, now = Date.now()): Food[] {
   const normalized = normalizeFoodName(query).slice(0, 120);
   const genericFruit = ['fruit','fruits','phal','fal'].includes(normalized);
   // "kiwi fruit" / "apple phal" means the plain fruit, not a dish with fruit in it.
   const effective = genericFruit ? normalized : normalized.replace(/ (?:fruit|fruits|phal)$/, '');
-  const history = new Map<string, { count: number; latest: number }>();
-  for (const log of logs) {
-    const key = log.foodId ?? normalizeFoodName(log.name);
-    const entry = history.get(key) ?? { count: 0, latest: 0 };
-    entry.count++; entry.latest = Math.max(entry.latest, Date.parse(log.createdAt) || 0); history.set(key, entry);
-  }
+  const history = foodHistoryIndex(logs);
   return foods.map(food => {
     const names = foodNames(food);
     let match = effective ? Math.max(...names.map(name => relevance(name, effective))) : 1;
     if (effective && match > 0) {
-      const nameWords = names[0]!.split(' ');
-      const plainFruit = food.category.toLowerCase().startsWith('fruit') && !nameWords.some(word => PRODUCE_WORDS.has(word));
+      const firstNameWords = nameWords(names[0]!);
+      const plainFruit = food.category.toLowerCase().startsWith('fruit') && !firstNameWords.some(word => PRODUCE_WORDS.has(word));
       if (genericFruit) {
         // Plain fruit first, common fruit before obscure; chaat and salads trail.
         const commonIndex = COMMON_FRUITS.indexOf(food.name);

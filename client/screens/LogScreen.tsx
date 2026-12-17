@@ -11,7 +11,7 @@ import FloatingAdd from '../FloatingAdd';
 import FoodCamera from '../FoodCamera';
 import { FoodLibrary } from '../FoodLibrary';
 import { waterTotalMl } from '../HydrationCard';
-import MicronutrientsCard, { microSummary } from '../MicronutrientsCard';
+import MicronutrientsCard, { microSummary, useFoodCatalogueReady } from '../MicronutrientsCard';
 import PrivateMealPhoto from '../PrivateMealPhoto';
 import IngredientBreakdown from '../IngredientBreakdown';
 import VoiceMealCard from '../VoiceMealCard';
@@ -24,7 +24,7 @@ import { scaleIngredientEstimates } from '../../shared/ingredientEstimate';
 import { fiberGoalG, foodWaterEstimateMl, scaleMacros, sumMacros, waterGoalMl } from '../../shared/nutrition';
 import type { Food, FoodHistoryEntry, FoodLog, IndianFood, Macros, MealType, SavedFood, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
 import { scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
-import { getBundledIndianFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
+import { getLoadedBundledFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
 import { BarcodeNotFoundError, cacheBarcodeFood, getFoodByBarcode, searchFoods } from '../../src/services/openFoodFacts';
 import { estimateVoiceMeal } from '../../src/services/voiceMealLogger';
 import { oracleGenerateFoodSprite } from '../../src/lib/oracleAuth';
@@ -379,7 +379,7 @@ export default function LogScreen() {
   const [mode, setMode] = useState<AddMode | null>(null);
   const [meal, setMeal] = useState<MealType>(autoMeal);
   const [libraryTab, setLibraryTab] = useState('Discover');
-  const [indianFoods, setIndianFoods] = useState(getBundledIndianFoods);
+  const [indianFoods, setIndianFoods] = useState(getLoadedBundledFoods);
   const [food, setFood] = useState<Food | null>(null);
   const [editName, setEditName] = useState('');
   const [baseMacros, setBaseMacros] = useState<Macros>({ calories: 0, protein: 0, carbs: 0, fat: 0 });
@@ -437,7 +437,8 @@ export default function LogScreen() {
 
   const entries = useMemo(() => n.logs.filter(l => l.date === n.selectedDate), [n.logs, n.selectedDate]);
   const total = useMemo(() => sumMacros(entries), [entries]);
-  const micros = useMemo(() => microSummary(entries), [entries]);
+  const catalogueReady = useFoodCatalogueReady();
+  const micros = useMemo(() => microSummary(entries), [entries, catalogueReady]);
   const waterTotal = useMemo(() => waterTotalMl(n.waterLogs, entries, n.selectedDate), [entries, n.selectedDate, n.waterLogs]);
   const waterGoal = useMemo(() => {
     if (n.baseGoals.waterMl) return n.baseGoals.waterMl;

@@ -5,7 +5,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { AccessibilityInfo, Animated, AppState, Easing, Platform, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, AppState, Easing, InteractionManager, Platform, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { enableFreeze } from 'react-native-screens';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,6 +24,7 @@ import { AiProcessingProvider } from '../client/AiProcessing';
 import { hapticAppOpenStrong, hapticGoalCelebration, hapticWheelTick } from '../src/utils/haptics';
 import { APP_OPEN_HAPTIC_SUPPRESS_KEY, isAppOpenHapticSuppressed, shouldFireWarmOpenHaptic } from '../shared/appOpenHaptic';
 import { getInstalledAppVersion } from '../src/services/appVersion';
+import { preloadIndianFoods } from '../src/services/indianFoods';
 import './global.css';
 // Side effect only: defines the Android background step task and the
 // iOS HealthKit observer subscription at module load, including
@@ -248,6 +249,12 @@ function RootNavigatorInner() {
 }
 
 function RootNavigator() {
+  useEffect(() => {
+    const task = InteractionManager.runAfterInteractions(() => {
+      setTimeout(preloadIndianFoods, 1200);
+    });
+    return () => task.cancel();
+  }, []);
   return <RootNavigatorInner />;
 }
 

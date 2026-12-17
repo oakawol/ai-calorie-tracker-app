@@ -1,18 +1,32 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { Check, ChevronDown, ChevronUp } from 'lucide-react-native';
 import type { FoodLog } from '../shared/types';
 import { MICRO_TARGETS, microSummary as summarizeMicros, type MicroRow, type MicroSummary, type MicroTarget } from '../shared/microSummary';
-import { getBundledIndianFoods } from '../src/services/indianFoods';
+import { getLoadedBundledFoods, isBundledFoodsLoaded, loadIndianFoods } from '../src/services/indianFoods';
 import { hapticTabSelect } from '../src/utils/haptics';
 import { C, Card, Progress, s } from './ui';
 
-const FOODS = getBundledIndianFoods();
-
 export { MICRO_TARGETS };
 export type { MicroRow, MicroSummary, MicroTarget };
+/**
+ * Uses the catalogue only when it is already loaded, so Home first paint
+ * never waits for the lazy food data. Screens rerender through
+ * useFoodCatalogueReady once loading finishes.
+ */
 export function microSummary(entries: readonly FoodLog[]): MicroSummary {
-  return summarizeMicros(entries, FOODS);
+  return summarizeMicros(entries, getLoadedBundledFoods());
+}
+
+export function useFoodCatalogueReady(): boolean {
+  const [ready, setReady] = useState(isBundledFoodsLoaded);
+  useEffect(() => {
+    if (ready) return undefined;
+    let active = true;
+    void loadIndianFoods().then(() => { if (active) setReady(true); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [ready]);
+  return ready;
 }
 
 export function LowChips({ low, onPress }: { low: MicroRow[]; onPress?: () => void }) {
@@ -27,7 +41,8 @@ export function LowChips({ low, onPress }: { low: MicroRow[]; onPress?: () => vo
 
 export default function MicronutrientsCard({ entries, defaultExpanded = false }: { entries: FoodLog[]; defaultExpanded?: boolean }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
-  const summary = useMemo(() => microSummary(entries), [entries]);
+  const catalogueReady = useFoodCatalogueReady();
+  const summary = useMemo(() => microSummary(entries), [entries, catalogueReady]);
   const toggle = () => { void hapticTabSelect(); setExpanded(v => !v); };
   return <Card>
     <Pressable accessibilityRole="button" accessibilityLabel="Toggle full vitamins and minerals list" accessibilityState={{ expanded }} onPress={toggle} style={s.row}>

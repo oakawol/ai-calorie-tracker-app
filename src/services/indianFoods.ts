@@ -1,6 +1,3 @@
-import catalogue from '../../data/indian-foods.json';
-import extraCatalogue from '../../data/extra-foods.json';
-import usdaCatalogue from '../../data/usda-foods.json';
 import type { IndianFood } from '../../shared/types';
 export { searchIndianFoods } from '../utils/foodSearch';
 
@@ -57,15 +54,45 @@ function mergeCatalogues(...groups: IndianFood[][]): IndianFood[] {
   return [...byName.values()].map(food => enrichMissingMicronutrients(food, candidatesByName));
 }
 
-const bundled = mergeCatalogues(
-  catalogue as IndianFood[],
-  extraCatalogue as IndianFood[],
-  usdaCatalogue as IndianFood[],
-);
-export function getBundledIndianFoods(): IndianFood[] { return bundled; }
-export function getBundledFoodCount(): number { return bundled.length; }
+/**
+ * The catalogue JSON is large. It loads lazily on first real use instead of
+ * during app startup, then stays cached for the whole session. The complete
+ * catalogue still ships with the app and works offline.
+ */
+let bundled: IndianFood[] | null = null;
+let loadPromise: Promise<IndianFood[]> | null = null;
+const EMPTY_CATALOGUE: IndianFood[] = [];
 
-/** The complete catalogue ships with the app and works offline. */
-export async function loadIndianFoods(): Promise<IndianFood[]> {
+export function isBundledFoodsLoaded(): boolean {
+  return bundled !== null;
+}
+
+export function getBundledIndianFoods(): IndianFood[] {
+  if (!bundled) {
+    const catalogue = require('../../data/indian-foods.json') as IndianFood[];
+    const extraCatalogue = require('../../data/extra-foods.json') as IndianFood[];
+    const usdaCatalogue = require('../../data/usda-foods.json') as IndianFood[];
+    bundled = mergeCatalogues(catalogue, extraCatalogue, usdaCatalogue);
+  }
   return bundled;
+}
+
+/** Loaded catalogue only. Never triggers the lazy load during render. */
+export function getLoadedBundledFoods(): IndianFood[] {
+  return bundled ?? EMPTY_CATALOGUE;
+}
+
+export function getBundledFoodCount(): number { return getBundledIndianFoods().length; }
+
+/** Loads after the current frame so first paint is never blocked. */
+export async function loadIndianFoods(): Promise<IndianFood[]> {
+  if (bundled) return bundled;
+  loadPromise ??= new Promise<IndianFood[]>(resolve => {
+    setTimeout(() => resolve(getBundledIndianFoods()), 0);
+  });
+  return loadPromise;
+}
+
+export function preloadIndianFoods(): void {
+  void loadIndianFoods().catch(() => undefined);
 }

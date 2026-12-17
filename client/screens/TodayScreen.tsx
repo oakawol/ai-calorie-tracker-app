@@ -12,7 +12,7 @@ import {
 import BalanceBoard, { ScoreRing } from '../BalanceBoard';
 import FloatingAdd from '../FloatingAdd';
 import HydrationCard, { waterTotalMl } from '../HydrationCard';
-import { LowChips, microSummary } from '../MicronutrientsCard';
+import { LowChips, microSummary, useFoodCatalogueReady } from '../MicronutrientsCard';
 import PixelAvatar from '../PixelAvatar';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 import StepsDetailModal from '../StepsDetailModal';
@@ -216,7 +216,8 @@ export default function TodayScreen() {
     if (goal.fiber) return goal.fiber;
     try { return fiberGoalG(n.profile); } catch { return 30; }
   }, [goal.fiber, n.profile]);
-  const micros = useMemo(() => microSummary(entries), [entries]);
+  const catalogueReady = useFoodCatalogueReady();
+  const micros = useMemo(() => microSummary(entries), [entries, catalogueReady]);
   const extraNutrients = useMemo(() => homeNutrientValues(n.appSettings.homeNutrients, entries, goal, micros.rows), [entries, goal, micros.rows, n.appSettings.homeNutrients]);
   const stepsGoal = n.profile.dailyStepsGoal ?? 10000;
   const steps = health?.steps ?? null;
