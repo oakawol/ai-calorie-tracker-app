@@ -10,10 +10,38 @@ interface Props {
   size?: number;
 }
 
+export const ORBIT_STAGE_COLORS = {
+  idle: '#F472B6',
+  thinking: '#EF4444',
+  speaking: '#F97316',
+} as const;
+
+export function orbitStageColor(state: CoachVoiceState): string {
+  if (state === 'thinking') return ORBIT_STAGE_COLORS.thinking;
+  if (state === 'speaking') return ORBIT_STAGE_COLORS.speaking;
+  return ORBIT_STAGE_COLORS.idle;
+}
+
+function orbitStageIndex(state: CoachVoiceState): number {
+  if (state === 'thinking') return 1;
+  if (state === 'speaking') return 2;
+  return 0;
+}
+
 export default function OrbitCoachBot({ state, volume, reducedMotion = false, size = 300 }: Props) {
   const ring = useRef(new Animated.Value(0)).current;
   const sparkle = useRef(new Animated.Value(0)).current;
   const gaze = useRef(new Animated.Value(0)).current;
+  const stage = useRef(new Animated.Value(orbitStageIndex(state))).current;
+
+  useEffect(() => {
+    Animated.timing(stage, {
+      toValue: orbitStageIndex(state),
+      duration: reducedMotion ? 0 : 520,
+      easing: Easing.inOut(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  }, [reducedMotion, stage, state]);
 
   useEffect(() => {
     if (reducedMotion) {
@@ -54,23 +82,39 @@ export default function OrbitCoachBot({ state, volume, reducedMotion = false, si
   );
   const sparkleOpacity = sparkle.interpolate({ inputRange: [0, 1], outputRange: [0.25, 1] });
   const sparkleScale = sparkle.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1.12] });
-  const bodyColor = state === 'error' || state === 'permission' ? '#C084FC' : '#F472B6';
-  const deepColor = state === 'thinking' ? '#A855F7' : '#DB2777';
+  const bodyColor = stage.interpolate({
+    inputRange: [0, 1, 2],
+    outputRange: [ORBIT_STAGE_COLORS.idle, ORBIT_STAGE_COLORS.thinking, ORBIT_STAGE_COLORS.speaking],
+  });
+  const glowColor = stage.interpolate({
+    inputRange: [0, 1, 2],
+    outputRange: ['rgba(244,114,182,0.16)', 'rgba(239,68,68,0.16)', 'rgba(249,115,22,0.16)'],
+  });
 
   return (
     <View
       accessibilityLabel="Orbit style AI Coach"
       style={{ width: size, height: size * 0.82, alignItems: 'center', justifyContent: 'center' }}
     >
-      <View style={{ position: 'absolute', width: size * 0.72, height: size * 0.72, borderRadius: size, backgroundColor: 'rgba(236,72,153,0.16)' }} />
+      <Animated.View style={{ position: 'absolute', width: size * 0.72, height: size * 0.72, borderRadius: size, backgroundColor: glowColor }} />
+      <Animated.View
+        style={{
+          position: 'absolute',
+          left: size * 0.225,
+          top: size * 0.119,
+          width: size * 0.55,
+          height: size * 0.55,
+          borderRadius: size,
+          backgroundColor: bodyColor,
+        }}
+      />
       <Svg width={size} height={size * 0.82} viewBox="0 0 320 262">
-        <Circle cx="160" cy="126" r="88" fill={bodyColor} />
         <Ellipse cx="126" cy="76" rx="25" ry="19" fill="rgba(255,255,255,0.72)" transform="rotate(-18 126 76)" />
         <Circle cx="214" cy="91" r="10" fill="rgba(255,255,255,0.24)" />
-        <Circle cx="205" cy="174" r="15" fill="rgba(190,24,93,0.18)" />
-        <Ellipse cx="103" cy="151" rx="17" ry="8" fill="rgba(255,105,135,0.72)" />
-        <Ellipse cx="217" cy="151" rx="17" ry="8" fill="rgba(255,105,135,0.72)" />
-        <Path d="M126 196 Q160 216 194 196" stroke={deepColor} strokeWidth="5" strokeLinecap="round" fill="none" opacity="0.28" />
+        <Circle cx="205" cy="174" r="15" fill="rgba(0,0,0,0.12)" />
+        <Ellipse cx="103" cy="151" rx="17" ry="8" fill="rgba(255,255,255,0.38)" />
+        <Ellipse cx="217" cy="151" rx="17" ry="8" fill="rgba(255,255,255,0.38)" />
+        <Path d="M126 196 Q160 216 194 196" stroke="rgba(0,0,0,0.35)" strokeWidth="5" strokeLinecap="round" fill="none" opacity="0.28" />
       </Svg>
       <Animated.View style={{ position: 'absolute', width: size, height: size * 0.82, transform: [{ translateY: ringY }, { rotate: ringRotate }] }}>
         <Svg width={size} height={size * 0.82} viewBox="0 0 320 262">
@@ -95,7 +139,7 @@ export default function OrbitCoachBot({ state, volume, reducedMotion = false, si
           <SvgText x="34" y="76" fontSize="30" fontWeight="900" fill="#FACC15">+</SvgText>
           <SvgText x="272" y="88" fontSize="26" fontWeight="900" fill="#FACC15">+</SvgText>
           <SvgText x="52" y="205" fontSize="24" fontWeight="900" fill="#FACC15">+</SvgText>
-          <SvgText x="258" y="214" fontSize="20" fontWeight="900" fill="#F9A8D4">+</SvgText>
+          <SvgText x="258" y="214" fontSize="20" fontWeight="900" fill="#FACC15">+</SvgText>
         </Svg>
       </Animated.View>
     </View>

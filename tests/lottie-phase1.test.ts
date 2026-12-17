@@ -74,7 +74,7 @@ describe('Phase 1 animations', () => {
     expect(today).toContain('oakawol.phase1.goalCelebrations.');
     expect(read('client/HydrationCard.tsx')).toContain('kind="waterDrop"');
     expect(read('client/screens/LogScreen.tsx')).toContain('kind="mealCheck"');
-    expect(read('client/screens/AiChatScreen.tsx')).toContain('kind="aiThinking"');
+    expect(read('client/screens/AiChatScreen.tsx')).toContain('<OrbitCoachBot state="thinking"');
     expect(read('client/AiCoachVoiceModal.tsx')).not.toContain('kind="aiThinking"');
     expect(read('client/AiProcessing.tsx')).toContain('kind="scanner"');
   });
