@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { Check, ChevronDown, ChevronUp } from 'lucide-react-native';
 import type { FoodLog } from '../shared/types';
 import { MICRO_TARGETS, microSummary as summarizeMicros, type MicroRow, type MicroSummary, type MicroTarget } from '../shared/microSummary';
 import { getLoadedBundledFoods, isBundledFoodsLoaded, loadIndianFoods } from '../src/services/indianFoods';
 import { hapticTabSelect } from '../src/utils/haptics';
 import { C, Card, Progress, s } from './ui';
+import { FeedbackPressable } from './Motion';
 
 export { MICRO_TARGETS };
 export type { MicroRow, MicroSummary, MicroTarget };
@@ -31,11 +32,11 @@ export function useFoodCatalogueReady(): boolean {
 
 export function LowChips({ low, onPress }: { low: MicroRow[]; onPress?: () => void }) {
   return <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-    {low.map(row => <Pressable key={row.key} accessibilityRole="button" accessibilityLabel={'Low nutrient ' + row.label + ' ' + row.pct + ' percent'} onPress={onPress}
+    {low.map(row => <FeedbackPressable key={row.key} accessibilityRole="button" accessibilityLabel={'Low nutrient ' + row.label + ' ' + row.pct + ' percent'} onPress={onPress}
       style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6 }}>
       <Text style={{ color: C.text, fontSize: 12, fontWeight: '800' }}>{row.label}</Text>
       <Text style={{ color: row.pct >= 50 ? '#1F6B43' : '#B94727', fontSize: 12, fontWeight: '900' }}>{row.pct}%</Text>
-    </Pressable>)}
+    </FeedbackPressable>)}
   </View>;
 }
 
@@ -45,13 +46,13 @@ export default function MicronutrientsCard({ entries, defaultExpanded = false }:
   const summary = useMemo(() => microSummary(entries), [entries, catalogueReady]);
   const toggle = () => { void hapticTabSelect(); setExpanded(v => !v); };
   return <Card>
-    <Pressable accessibilityRole="button" accessibilityLabel="Toggle full vitamins and minerals list" accessibilityState={{ expanded }} onPress={toggle} style={s.row}>
+    <FeedbackPressable accessibilityRole="button" accessibilityLabel="Toggle full vitamins and minerals list" accessibilityState={{ expanded }} onPress={toggle} style={s.row}>
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <Text style={s.label}>Vitamins and Minerals</Text>
         <Text style={s.sub}>{summary.matched ? 'Estimated from ' + summary.matched + ' of ' + summary.totalEntries + ' foods. Coverage ' + summary.coveragePct + ' percent.' : 'Add ingredient quantities or a matched food to estimate vitamins and minerals.'}</Text>
       </View>
       {expanded ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
-    </Pressable>
+    </FeedbackPressable>
     {([['Vitamins', summary.vitaminsPct, C.lavender], ['Minerals', summary.mineralsPct, C.periwinkle]] as const).map(([label, pct, color]) => <View key={label} style={{ gap: 6 }}>
       <View style={s.row}><Text style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{label}</Text><Text style={{ color, fontSize: 16, fontWeight: '900' }}>{pct === null ? 'Unknown' : pct + '%'}</Text></View>
       <Progress value={(pct ?? 0) / 100} color={color} />

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Alert, Platform, Pressable, Text, View } from 'react-native';
+import { Alert, Platform, Text, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import { Camera, Crop, Images, Trash2 } from 'lucide-react-native';
@@ -9,6 +9,7 @@ import { hapticStrongSelection } from '../src/utils/haptics';
 import ProfileAvatar from './ProfileAvatar';
 import { prepareOrientedPhoto } from '../src/services/preparePhoto';
 import { C, Card, s } from './ui';
+import { FeedbackPressable } from './Motion';
 
 export default function ProfilePhotoEditor({ compact = false, embedded = false }: { compact?: boolean; embedded?: boolean }) {
   const n = useNutrition();
@@ -110,7 +111,7 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
                 size={100}
               />
             </View>
-            <Pressable
+            <FeedbackPressable
               accessibilityRole="button"
               accessibilityLabel="Take profile photo"
               disabled={busy}
@@ -132,29 +133,29 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
               })}
             >
               <Camera color={C.onAccent} size={19} strokeWidth={2.6} />
-            </Pressable>
+            </FeedbackPressable>
           </View>
           <Text style={[s.sub, { textAlign: 'center' }]}>Shows in header, chat and reports</Text>
           <Text style={[s.sub, { fontSize: 11, textAlign: 'center' }]}>{n.user ? 'Private account storage. Chat members can see your profile photo.' : 'Your guest photo stays on this device.'}</Text>
         </View>
         <View style={{ flexDirection: 'row', gap: 10 }}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Take profile photo" disabled={busy} onPress={() => void choose('camera')} style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: 52, borderRadius: 16, backgroundColor: C.orange, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: busy ? 0.55 : pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
+          <FeedbackPressable accessibilityRole="button" accessibilityLabel="Take profile photo" disabled={busy} onPress={() => void choose('camera')} style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: 52, borderRadius: 16, backgroundColor: C.orange, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: busy ? 0.55 : pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
             <Camera color={C.onAccent} size={19} />
             <Text numberOfLines={1} style={{ color: C.onAccent, fontWeight: '900', fontSize: 14 }}>{busy ? 'Saving' : 'Take photo'}</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Choose profile photo from gallery" disabled={busy} onPress={() => void choose('gallery')} style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: 52, borderRadius: 16, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: busy ? 0.55 : pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
+          </FeedbackPressable>
+          <FeedbackPressable accessibilityRole="button" accessibilityLabel="Choose profile photo from gallery" disabled={busy} onPress={() => void choose('gallery')} style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: 52, borderRadius: 16, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: busy ? 0.55 : pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
             <Images color={C.text} size={19} />
             <Text numberOfLines={1} style={{ color: C.text, fontWeight: '900', fontSize: 14 }}>Gallery</Text>
-          </Pressable>
+          </FeedbackPressable>
         </View>
         <View style={{ flexDirection: 'row', gap: 10 }}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Change profile photo" disabled={busy} onPress={() => void choose('gallery')} style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: 48, borderRadius: 16, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.55 : pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
+          <FeedbackPressable accessibilityRole="button" accessibilityLabel="Change profile photo" disabled={busy} onPress={() => void choose('gallery')} style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: 48, borderRadius: 16, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.55 : pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
             <Text numberOfLines={1} style={{ color: C.text, fontWeight: '900', fontSize: 13.5 }}>Change photo</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Remove profile photo" disabled={busy || !hasPhoto} onPress={confirmRemove} style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: 48, borderRadius: 16, borderWidth: 1.5, borderColor: C.danger, backgroundColor: C.dangerSurface, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, opacity: busy || !hasPhoto ? 0.45 : pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
+          </FeedbackPressable>
+          <FeedbackPressable accessibilityRole="button" accessibilityLabel="Remove profile photo" disabled={busy || !hasPhoto} onPress={confirmRemove} style={({ pressed }) => ({ flex: 1, minWidth: 0, minHeight: 48, borderRadius: 16, borderWidth: 1.5, borderColor: C.danger, backgroundColor: C.dangerSurface, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, opacity: busy || !hasPhoto ? 0.45 : pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
             <Trash2 color={C.danger} size={16} />
             <Text numberOfLines={1} style={{ color: C.danger, fontWeight: '900', fontSize: 13.5 }}>Remove</Text>
-          </Pressable>
+          </FeedbackPressable>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 13, borderWidth: 1.5, borderStyle: 'dashed', borderColor: C.line, borderRadius: 16, padding: 13, backgroundColor: C.cardInner }}>
           <View style={{ width: 52, height: 52, flexShrink: 0, borderRadius: 14, backgroundColor: C.card, borderWidth: 1, borderColor: C.orange, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
@@ -191,20 +192,20 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
         </View>
       </View>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 9 }}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Take profile photo" disabled={busy} onPress={() => void choose('camera')} style={{ flex: 1, flexBasis: '46%', minWidth: 132, minHeight: 50, borderRadius: 14, borderWidth: 1.5, borderColor: C.blue, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: busy ? 0.55 : 1 }}>
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel="Take profile photo" disabled={busy} onPress={() => void choose('camera')} style={{ flex: 1, flexBasis: '46%', minWidth: 132, minHeight: 50, borderRadius: 14, borderWidth: 1.5, borderColor: C.blue, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: busy ? 0.55 : 1 }}>
           <Camera color={C.blue} size={19} />
           <Text style={{ color: C.text, fontWeight: '900', fontSize: 13 }}>{busy ? 'Saving' : 'Camera'}</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Choose profile photo from gallery" disabled={busy} onPress={() => void choose('gallery')} style={{ flex: 1, flexBasis: '46%', minWidth: 132, minHeight: 50, borderRadius: 14, borderWidth: 1.5, borderColor: C.purple, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: busy ? 0.55 : 1 }}>
+        </FeedbackPressable>
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel="Choose profile photo from gallery" disabled={busy} onPress={() => void choose('gallery')} style={{ flex: 1, flexBasis: '46%', minWidth: 132, minHeight: 50, borderRadius: 14, borderWidth: 1.5, borderColor: C.purple, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: busy ? 0.55 : 1 }}>
           <Images color={C.purple} size={19} />
           <Text style={{ color: C.text, fontWeight: '900', fontSize: 13 }}>Gallery</Text>
-        </Pressable>
+        </FeedbackPressable>
       </View>
       {hasPhoto && (
-        <Pressable accessibilityRole="button" accessibilityLabel="Remove profile photo" disabled={busy} onPress={confirmRemove} style={{ minHeight: 46, borderRadius: 14, borderWidth: 1, borderColor: C.danger, backgroundColor: C.dangerSurface, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: busy ? 0.55 : 1 }}>
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel="Remove profile photo" disabled={busy} onPress={confirmRemove} style={{ minHeight: 46, borderRadius: 14, borderWidth: 1, borderColor: C.danger, backgroundColor: C.dangerSurface, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: busy ? 0.55 : 1 }}>
           <Trash2 color={C.danger} size={17} />
           <Text style={{ color: C.danger, fontWeight: '900', fontSize: 13 }}>Remove photo</Text>
-        </Pressable>
+        </FeedbackPressable>
       )}
       {!!message && <Text accessibilityRole="alert" style={[s.sub, { color: C.text }]}>{message}</Text>}
     </Wrapper>

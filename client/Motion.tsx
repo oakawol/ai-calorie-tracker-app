@@ -7,15 +7,39 @@ import Svg, { Circle, G } from 'react-native-svg';
 import Reanimated, { useAnimatedProps, useSharedValue, withTiming } from 'react-native-reanimated';
 const AnimatedCircle = Reanimated.createAnimatedComponent(Circle);
 
-export function useReducedMotion() {
-  const [reduced, setReduced] = React.useState(false);
-  useEffect(() => {
-    let alive = true;
-    void AccessibilityInfo.isReduceMotionEnabled().then(value => { if (alive) setReduced(value); }).catch(() => undefined);
-    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduced);
-    return () => { alive = false; sub.remove(); };
-  }, []);
-  return reduced;
+/**
+ * One shared reduced motion subscription for the whole app.
+ * Every pressable and animation used to subscribe on its own.
+ */
+let reducedMotionValue = false;
+const reducedMotionListeners = new Set<() => void>();
+let reducedMotionStarted = false;
+function startReducedMotion(): void {
+  if (reducedMotionStarted) return;
+  reducedMotionStarted = true;
+  void AccessibilityInfo.isReduceMotionEnabled()
+    .then(value => {
+      if (value === reducedMotionValue) return;
+      reducedMotionValue = value;
+      reducedMotionListeners.forEach(listener => listener());
+    })
+    .catch(() => undefined);
+  AccessibilityInfo.addEventListener('reduceMotionChanged', value => {
+    if (value === reducedMotionValue) return;
+    reducedMotionValue = value;
+    reducedMotionListeners.forEach(listener => listener());
+  });
+}
+export function useReducedMotion(): boolean {
+  return React.useSyncExternalStore(
+    listener => {
+      startReducedMotion();
+      reducedMotionListeners.add(listener);
+      return () => { reducedMotionListeners.delete(listener); };
+    },
+    () => reducedMotionValue,
+    () => reducedMotionValue,
+  );
 }
 
 export const MotionPressable = React.memo(function MotionPressable({ children, style, disabled, onPressIn, onPressOut, ...props }: PressableProps & { children: React.ReactNode; style?: ViewStyle | ViewStyle[] }) {
@@ -171,7 +195,7 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 // Drop in Pressable with calm press feedback. Supports style objects,
 // style arrays and pressed style functions like the plain Pressable.
-export const FeedbackPressable = React.memo(function FeedbackPressable({ children, style, disabled, onPressIn, onPressOut, ...props }: Omit<PressableProps, 'style' | 'children'> & { children: React.ReactNode; style?: ViewStyle | (ViewStyle | false | null | undefined)[] | ((state: { pressed: boolean }) => ViewStyle | (ViewStyle | false | null | undefined)[]) }) {
+export const FeedbackPressable = React.memo(function FeedbackPressable({ children, style, disabled, feedback = true, onPressIn, onPressOut, ...props }: Omit<PressableProps, 'style' | 'children'> & { children?: React.ReactNode; feedback?: boolean; style?: ViewStyle | (ViewStyle | false | null | undefined)[] | ((state: { pressed: boolean }) => ViewStyle | (ViewStyle | false | null | undefined)[]) }) {
   const scale = useRef(new Animated.Value(1)).current;
   const opacity = useRef(new Animated.Value(1)).current;
   const [pressed, setPressed] = React.useState(false);
@@ -187,9 +211,9 @@ export const FeedbackPressable = React.memo(function FeedbackPressable({ childre
     <AnimatedPressable
       {...props}
       disabled={disabled}
-      android_ripple={props.android_ripple ?? { color: 'rgba(127,127,127,0.16)', borderless: false }}
-      onPressIn={event => { setPressed(true); if (!disabled) animate(0.97, 0.88, 70); onPressIn?.(event); }}
-      onPressOut={event => { setPressed(false); animate(1, 1, 110); onPressOut?.(event); }}
+      android_ripple={props.android_ripple ?? (feedback ? { color: 'rgba(127,127,127,0.16)', borderless: false } : null)}
+      onPressIn={event => { if (typeof style === 'function') setPressed(true); if (feedback && !disabled) animate(0.97, 0.88, 70); onPressIn?.(event); }}
+      onPressOut={event => { if (typeof style === 'function') setPressed(false); animate(1, 1, 110); onPressOut?.(event); }}
       style={[resolvedStyle, { opacity, transform: [{ scale }] }]}
     >
       {children}

@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { PanResponder, Pressable, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
+import { PanResponder, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
 import { AlertTriangle, Check } from 'lucide-react-native';
 import { bulkPlan, PACE_CAUTION, paceDifficulty, paceMax, paceMin, paceWarning, snapPace } from '../../shared/pace';
 import { hapticDelete, hapticGoalCelebration, hapticStrongSelection, hapticStrongSnap, hapticTabSelect } from '../utils/haptics';
 import { s } from '../../client/ui';
+import { FeedbackPressable } from '../../client/Motion';
 
 type Goal = 'lose' | 'maintain' | 'gain';
 
@@ -135,7 +136,7 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
         {chips.map(chip => {
           const active = paceLabel === chip.label;
           return (
-            <Pressable
+            <FeedbackPressable
               key={chip.label}
               accessibilityRole="radio"
               accessibilityLabel={`${chip.label} pace`}
@@ -145,7 +146,7 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
             >
               <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.15} style={{ width: '100%', color: active ? chip.color : colors.muted, fontSize: 12.5, lineHeight: 18, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>{chip.label}</Text>
               <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.1} style={{ width: '100%', color: colors.muted, fontSize: 10, lineHeight: 15, fontWeight: '700', textAlign: 'center', includeFontPadding: true }}>{chip.range} kg</Text>
-            </Pressable>
+            </FeedbackPressable>
           );
         })}
       </View>
@@ -167,7 +168,7 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
             <Text style={{ color: colors.danger, fontSize: 15, fontWeight: '900' }}>Fast pace check</Text>
           </View>
           <Text style={{ color: colors.text, fontSize: 13, lineHeight: 20 }}>{warning}</Text>
-          <Pressable
+          <FeedbackPressable
             accessibilityRole="checkbox"
             accessibilityLabel="I understand this fast pace can be harmful and I want to continue"
             accessibilityState={{ checked: acknowledged }}
@@ -178,7 +179,7 @@ export function PaceSlider({ goal, rate, onRateChange, acknowledged, onAcknowled
               {acknowledged && <Check color="#FFF8EC" size={16} strokeWidth={3.4} />}
             </View>
             <Text style={{ flex: 1, color: colors.text, fontSize: 13, lineHeight: 19, fontWeight: '700' }}>I understand this fast pace can be harmful. I still want to continue.</Text>
-          </Pressable>
+          </FeedbackPressable>
         </View>
       )}
       <Text style={[s.sub, { color: colors.muted, fontSize: 11 }]}>A planning guide only. Real results vary and safety caps still apply.</Text>

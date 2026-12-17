@@ -1,6 +1,6 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { ActivityIndicator, Alert, Animated, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Text, TextInput, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
@@ -46,7 +46,7 @@ import { useAiProcessing } from '../AiProcessing';
 import { aiJobKey } from '../../shared/aiProcessing';
 import { Button, C, Card, s } from '../ui';
 import AiCoachVoiceModal, { type CoachVoiceResult } from '../AiCoachVoiceModal';
-import { EmptyState, FeedbackBanner, ThinkingDots, useReducedMotion } from '../Motion';
+import { EmptyState, FeedbackBanner, ThinkingDots, useReducedMotion, FeedbackPressable } from '../Motion';
 import OrbitCoachBot from '../OrbitCoachBot';
 
 const QUICK_ACTION_ICONS = { plan: CalendarDays, protein: Egg, weight: TrendingUp, review: ClipboardList } as const;
@@ -139,9 +139,9 @@ const CoachComposer = memo(forwardRef<CoachComposerHandle, CoachComposerProps>(f
   const sendDisabled = busy || (!hasText && !hasPhoto);
   return (
     <View style={{ flexDirection: 'row', gap: 6, alignItems: 'flex-end', backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 28, padding: 7, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: C.bg === '#000000' ? 0.35 : 0.12, shadowRadius: 16, elevation: 8 }}>
-      <Pressable accessibilityLabel="Attach food photo" onPress={onAttachPress} style={{ width: 42, height: 46, alignItems: 'center', justifyContent: 'center' }}>
+      <FeedbackPressable accessibilityLabel="Attach food photo" onPress={onAttachPress} style={{ width: 42, height: 46, alignItems: 'center', justifyContent: 'center' }}>
         <ImageIcon size={23} color="#A855F7" />
-      </Pressable>
+      </FeedbackPressable>
       <TextInput
         ref={inputRef}
         accessibilityLabel="Message your coach"
@@ -158,26 +158,26 @@ const CoachComposer = memo(forwardRef<CoachComposerHandle, CoachComposerProps>(f
         selectionColor="#EC4899"
         style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: C.text, ...CHAT_INPUT_STYLE }}
       />
-      {!tinyChat && <Pressable accessibilityLabel="Paste message" onPress={() => void pasteClipboardText().then(text => {
+      {!tinyChat && <FeedbackPressable accessibilityLabel="Paste message" onPress={() => void pasteClipboardText().then(text => {
         if (text) applyText(draftRef.current ? `${draftRef.current} ${text}` : text);
         else onPasteEmpty();
       })} style={{ width: 34, height: 46, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
         <Copy size={18} color={C.muted} />
-      </Pressable>}
-      <Pressable accessibilityLabel={recording ? 'Stop dictation' : 'Dictate message'} onPress={onToggleDictation}
+      </FeedbackPressable>}
+      <FeedbackPressable accessibilityLabel={recording ? 'Stop dictation' : 'Dictate message'} onPress={onToggleDictation}
         style={{ width: 42, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: recording ? C.danger : 'transparent' }}>
         {recording ? <Square size={17} color="#fff" /> : <Mic size={22} color={C.text} />}
-      </Pressable>
-      {!tinyChat && <Pressable accessibilityLabel="Start voice conversation" onPress={onVoicePress}
+      </FeedbackPressable>
+      {!tinyChat && <FeedbackPressable accessibilityLabel="Start voice conversation" onPress={onVoicePress}
         style={{ width: 34, height: 46, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
         <AudioLines size={20} color="#2563EB" />
-      </Pressable>}
-      <Pressable accessibilityLabel="Send message" disabled={sendDisabled} onPress={() => onSend(draftRef.current)}
+      </FeedbackPressable>}
+      <FeedbackPressable accessibilityLabel="Send message" disabled={sendDisabled} onPress={() => onSend(draftRef.current)}
         style={{ borderRadius: 23, width: 46, height: 46, overflow: 'hidden', opacity: sendDisabled ? 0.45 : 1 }}>
         <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
           <ArrowUp color="#FFFFFF" size={21} strokeWidth={2.8} />
         </LinearGradient>
-      </Pressable>
+      </FeedbackPressable>
     </View>
   );
 }));
@@ -201,7 +201,7 @@ const CoachPlanHeader = memo(function CoachPlanHeader({ themeMode, coachSummary,
           <LinearGradient colors={C.bg === '#000000' ? ['#17102B', '#111111', '#2A1408'] : ['#F3E8FF', '#FFFFFF', '#FFF1E6']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
             style={{ borderRadius: 24, borderWidth: 1.5, borderColor: '#A855F7', padding: compactChat ? 14 : 16, gap: 14 }}>
             <View style={{ gap: 2 }}>
-              <Text style={{ color: C.text, fontSize: 18, lineHeight: 22, fontWeight: '900' }}>Today's coach plan</Text>
+              <Text style={{ color: C.text, fontSize: 18, lineHeight: 22, fontWeight: '900' }}>Today&apos;s coach plan</Text>
               <Text style={{ color: C.muted, fontSize: 12, lineHeight: 16 }}>{coachSummary.planSubtitle}</Text>
             </View>
             <View style={{ flexDirection: 'row', gap: compactChat ? 10 : 14, alignItems: 'center' }}>
@@ -262,7 +262,7 @@ const CoachPlanHeader = memo(function CoachPlanHeader({ themeMode, coachSummary,
               const Icon = QUICK_ACTION_ICONS[action.id];
               const primary = index === 0;
               return (
-                <Pressable key={action.id} accessibilityLabel={action.label} disabled={busy}
+                <FeedbackPressable key={action.id} accessibilityLabel={action.label} disabled={busy}
                   onPress={() => onQuickAction(action.prompt)}
                   style={{ width: '48.8%', minHeight: 44, borderRadius: 999, overflow: 'hidden', opacity: busy ? 0.55 : 1 }}>
                   {primary ? (
@@ -276,7 +276,7 @@ const CoachPlanHeader = memo(function CoachPlanHeader({ themeMode, coachSummary,
                       <Text numberOfLines={1} style={{ color: C.text, fontSize: 12, fontWeight: '800', flexShrink: 1 }}>{action.label}</Text>
                     </View>
                   )}
-                </Pressable>
+                </FeedbackPressable>
               );
             })}
           </View>
@@ -1163,11 +1163,11 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
     if (!card) return null;
     const busyCard = card.status === 'busy';
     const undoButton = card.status === 'done' ? (
-      <Pressable accessibilityLabel="Undo this action" disabled={busyCard} onPress={() => void undoAction(messageId, card)}
+      <FeedbackPressable accessibilityLabel="Undo this action" disabled={busyCard} onPress={() => void undoAction(messageId, card)}
         style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9, opacity: busyCard ? 0.55 : 1 }}>
         <Undo2 size={15} color={C.text} />
         <Text style={{ color: C.text, fontSize: 13, fontWeight: '800' }}>Undo</Text>
-      </Pressable>
+      </FeedbackPressable>
     ) : null;
     return (
       <View style={{ marginTop: 8, backgroundColor: C.cardInner, borderColor: '#C98A4B', borderWidth: 1.5, borderRadius: 18, padding: 13, gap: 8 }}>
@@ -1186,15 +1186,15 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
             </Text>
             {(card.status === 'pending' || card.status === 'error') && (
               <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-                <Pressable accessibilityLabel={`Confirm add ${card.food.name}`} disabled={busyCard} onPress={() => void confirmFoodAction(messageId, card)}
+                <FeedbackPressable accessibilityLabel={`Confirm add ${card.food.name}`} disabled={busyCard} onPress={() => void confirmFoodAction(messageId, card)}
                   style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.coral, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 10, opacity: busyCard ? 0.55 : 1 }}>
                   <Check size={15} color={C.onAccent} />
                   <Text style={{ color: C.onAccent, fontSize: 13, fontWeight: '900' }}>Confirm add</Text>
-                </Pressable>
-                <Pressable accessibilityLabel={`Cancel add ${card.food.name}`} disabled={busyCard} onPress={() => cancelFoodAction(messageId, card)}
+                </FeedbackPressable>
+                <FeedbackPressable accessibilityLabel={`Cancel add ${card.food.name}`} disabled={busyCard} onPress={() => cancelFoodAction(messageId, card)}
                   style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 10, opacity: busyCard ? 0.55 : 1 }}>
                   <Text style={{ color: C.text, fontSize: 13, fontWeight: '800' }}>Cancel</Text>
-                </Pressable>
+                </FeedbackPressable>
               </View>
             )}
             {card.status === 'cancelled' && <Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}>Cancelled. Nothing went into your diary.</Text>}
@@ -1225,15 +1225,15 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
             )}
             {(card.status === 'pending' || card.status === 'error') && (
               <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-                <Pressable accessibilityLabel={card.kind === 'savedMeal' ? `Confirm add saved meal ${card.savedMeal.name}` : card.kind === 'editFood' ? 'Confirm change' : 'Confirm delete'} disabled={busyCard} onPress={() => void confirmCoachAction(messageId, card)}
+                <FeedbackPressable accessibilityLabel={card.kind === 'savedMeal' ? `Confirm add saved meal ${card.savedMeal.name}` : card.kind === 'editFood' ? 'Confirm change' : 'Confirm delete'} disabled={busyCard} onPress={() => void confirmCoachAction(messageId, card)}
                   style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: card.kind === 'savedMeal' || card.kind === 'editFood' ? C.coral : C.danger, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 10, opacity: busyCard ? 0.55 : 1 }}>
                   <Check size={15} color={C.onAccent} />
                   <Text style={{ color: C.onAccent, fontSize: 13, fontWeight: '900' }}>{card.kind === 'savedMeal' ? 'Confirm add' : card.kind === 'editFood' ? 'Confirm change' : 'Confirm delete'}</Text>
-                </Pressable>
-                <Pressable accessibilityLabel="Cancel coach action" disabled={busyCard} onPress={() => cancelCoachAction(messageId, card)}
+                </FeedbackPressable>
+                <FeedbackPressable accessibilityLabel="Cancel coach action" disabled={busyCard} onPress={() => cancelCoachAction(messageId, card)}
                   style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 10, opacity: busyCard ? 0.55 : 1 }}>
                   <Text style={{ color: C.text, fontSize: 13, fontWeight: '800' }}>Cancel</Text>
-                </Pressable>
+                </FeedbackPressable>
               </View>
             )}
             {card.status === 'cancelled' && <Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}>Cancelled. Nothing changed.</Text>}
@@ -1306,7 +1306,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 21, borderBottomLeftRadius: 7, paddingHorizontal: 16, paddingVertical: 12 }}>
-                <Text style={{ color: '#22C55E', fontSize: 10, lineHeight: 14, fontWeight: '900', marginBottom: 4 }}>● Based on today's log</Text>
+                <Text style={{ color: '#22C55E', fontSize: 10, lineHeight: 14, fontWeight: '900', marginBottom: 4 }}>● Based on today&apos;s log</Text>
                 <Text style={{ color: C.text, fontSize: 14, lineHeight: 21 }}>
                   {parseChatMarkdown(message.content).map((segment, index) => (
                     <Text key={`${message.id}-${index}`} style={segment.bold ? { fontWeight: '800' } : undefined}>{segment.text}</Text>
@@ -1337,9 +1337,9 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: C.bg }} behavior={chatKeyboardBehavior(Platform.OS)}>
       <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: compactChat ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: 10, gap: compactChat ? 8 : 10, backgroundColor: C.bg }}>
-        <Pressable accessibilityLabel="Back to Social" onPress={() => onBack ? onBack() : router.navigate('/chat' as never)} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}>
+        <FeedbackPressable accessibilityLabel="Back to Social" onPress={() => onBack ? onBack() : router.navigate('/chat' as never)} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}>
           <ArrowLeft size={21} color={C.text} />
-        </Pressable>
+        </FeedbackPressable>
         <View style={{ width: 48, height: 48, flexShrink: 0, borderRadius: 24, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: C.cardInner }}>
           <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={40} pose="standing" />
         </View>
@@ -1349,22 +1349,22 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
             <Sparkles size={15} color="#F59E0B" />
           </View>
         </View>
-        <Pressable accessibilityLabel="Start voice conversation" onPress={() => { setVoiceOpen(true); void hapticStrongSelection(); }} style={{ width: 40, height: 40, flexShrink: 0, borderRadius: 20, overflow: 'hidden' }}>
+        <FeedbackPressable accessibilityLabel="Start voice conversation" onPress={() => { setVoiceOpen(true); void hapticStrongSelection(); }} style={{ width: 40, height: 40, flexShrink: 0, borderRadius: 20, overflow: 'hidden' }}>
           <LinearGradient colors={['#1D4ED8', '#38BDF8']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
             <AudioLines size={21} color="#FFFFFF" />
           </LinearGradient>
-        </Pressable>
-        <Pressable accessibilityLabel="Open coach memory" onPress={() => { setMemoryOpen(true); void refreshMemories().catch(() => undefined); void hapticStrongSelection(); }} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}>
+        </FeedbackPressable>
+        <FeedbackPressable accessibilityLabel="Open coach memory" onPress={() => { setMemoryOpen(true); void refreshMemories().catch(() => undefined); void hapticStrongSelection(); }} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}>
           <Brain size={20} color="#EC4899" />
-        </Pressable>
-        <Pressable accessibilityLabel="Open coach history" onPress={() => setDrawer(true)} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}>
+        </FeedbackPressable>
+        <FeedbackPressable accessibilityLabel="Open coach history" onPress={() => setDrawer(true)} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}>
           <Menu size={20} color={C.text} />
-        </Pressable>
-        <Pressable accessibilityLabel="New coach chat" onPress={() => void newChat()} style={{ width: 40, height: 40, flexShrink: 0, borderRadius: 20, overflow: 'hidden' }}>
+        </FeedbackPressable>
+        <FeedbackPressable accessibilityLabel="New coach chat" onPress={() => void newChat()} style={{ width: 40, height: 40, flexShrink: 0, borderRadius: 20, overflow: 'hidden' }}>
           <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
             <Plus size={21} color="#FFFFFF" />
           </LinearGradient>
-        </Pressable>
+        </FeedbackPressable>
       </View>
 
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 14, paddingTop: 2, paddingBottom: 4 }}>
@@ -1375,11 +1375,11 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
           const Icon = item.icon;
           const selected = mode === item.id;
           return (
-            <Pressable key={item.id} accessibilityLabel={`${item.label} mode`} onPress={() => { setMode(item.id); void hapticTabSelect(); }}
+            <FeedbackPressable key={item.id} accessibilityLabel={`${item.label} mode`} onPress={() => { setMode(item.id); void hapticTabSelect(); }}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, borderWidth: 1.5, paddingHorizontal: 14, paddingVertical: 8, backgroundColor: selected ? C.coral : C.cardInner, borderColor: selected ? C.coral : C.line }}>
               <Icon size={15} color={selected ? C.onAccent : C.muted} />
               <Text style={{ color: selected ? C.onAccent : C.text, fontWeight: '800', fontSize: 13 }}>{item.label}</Text>
-            </Pressable>
+            </FeedbackPressable>
           );
         })}
         {mode === 'smart' && smartAvailable === false && (
@@ -1449,7 +1449,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
               <Image fadeDuration={0} source={{ uri: photo.uri }} style={{ width: 54, height: 54, borderRadius: 14 }} resizeMode="cover" />
               <Text style={{ color: C.text, fontSize: 13, flex: 1 }}>Photo attached. Write your question and send it 📷</Text>
-              <Pressable accessibilityLabel="Remove photo" hitSlop={12} onPress={() => setPhoto(null)} style={({ pressed }) => ({ opacity: pressed ? 0.55 : 1 })}><X size={19} color={C.muted} /></Pressable>
+              <FeedbackPressable accessibilityLabel="Remove photo" hitSlop={12} onPress={() => setPhoto(null)} style={({ pressed }) => ({ opacity: pressed ? 0.55 : 1 })}><X size={19} color={C.muted} /></FeedbackPressable>
             </View>
           )}
           <CoachComposer
@@ -1481,7 +1481,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
 
       <Modal visible={memoryOpen} transparent animationType="slide" onRequestClose={() => setMemoryOpen(false)}>
         <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' }} behavior={chatKeyboardBehavior(Platform.OS)}>
-          <Pressable accessibilityLabel="Close coach memory" onPress={() => setMemoryOpen(false)} style={{ flex: 1 }} />
+          <FeedbackPressable feedback={false} accessibilityLabel="Close coach memory" onPress={() => setMemoryOpen(false)} style={{ flex: 1 }} />
           <View style={{ backgroundColor: C.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '92%', paddingHorizontal: 18, paddingTop: 20, gap: 13, paddingBottom: Math.max(24, insets.bottom + 16) }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: '#EC4899', alignItems: 'center', justifyContent: 'center' }}><Brain size={22} color="#FFFFFF" /></View>
@@ -1489,15 +1489,15 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
                 <Text style={{ color: C.text, fontSize: 20, fontWeight: '900' }}>Coach memory</Text>
                 <Text style={{ color: C.muted, fontSize: 12, lineHeight: 17 }}>Shared across voice and text chats. You control every memory.</Text>
               </View>
-              <Pressable accessibilityLabel="Close coach memory" onPress={() => setMemoryOpen(false)} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}><X size={19} color={C.muted} /></Pressable>
+              <FeedbackPressable accessibilityLabel="Close coach memory" onPress={() => setMemoryOpen(false)} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}><X size={19} color={C.muted} /></FeedbackPressable>
             </View>
             <TextInput accessibilityLabel="Memory text" value={memoryDraft} onChangeText={value => setMemoryDraft(value.slice(0, 300))} placeholder="Add a preference or routine" placeholderTextColor={C.muted} multiline
               style={{ color: C.text, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 15, paddingVertical: 13, fontSize: 15, minHeight: 54 }} />
-            <Pressable accessibilityLabel={editingMemory ? 'Save memory' : 'Add memory'} disabled={memoryBusy || !memoryDraft.trim()} onPress={() => void saveMemoryDraft()}
+            <FeedbackPressable accessibilityLabel={editingMemory ? 'Save memory' : 'Add memory'} disabled={memoryBusy || !memoryDraft.trim()} onPress={() => void saveMemoryDraft()}
               style={{ backgroundColor: '#EC4899', borderRadius: 999, paddingVertical: 14, alignItems: 'center', opacity: memoryBusy || !memoryDraft.trim() ? 0.5 : 1 }}>
               <Text style={{ color: '#FFFFFF', fontWeight: '900' }}>{editingMemory ? 'Save memory' : 'Add memory'}</Text>
-            </Pressable>
-            {editingMemory ? <Pressable accessibilityLabel="Cancel memory edit" onPress={() => { setEditingMemory(null); setMemoryDraft(''); }} style={{ alignItems: 'center', paddingVertical: 6 }}><Text style={{ color: C.muted, fontWeight: '800' }}>Cancel edit</Text></Pressable> : null}
+            </FeedbackPressable>
+            {editingMemory ? <FeedbackPressable accessibilityLabel="Cancel memory edit" onPress={() => { setEditingMemory(null); setMemoryDraft(''); }} style={{ alignItems: 'center', paddingVertical: 6 }}><Text style={{ color: C.muted, fontWeight: '800' }}>Cancel edit</Text></FeedbackPressable> : null}
             <FlatList
               data={memories}
               keyExtractor={memory => memory.id}
@@ -1507,11 +1507,11 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
               renderItem={({ item: memory }) => (
                 <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 18, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                   <Text style={{ color: C.text, fontSize: 14, lineHeight: 20, flex: 1 }}>{memory.text}</Text>
-                  <Pressable accessibilityLabel={`Edit memory ${memory.text}`} onPress={() => { setEditingMemory(memory); setMemoryDraft(memory.text); }} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner }}><Pencil size={17} color={C.text} /></Pressable>
-                  <Pressable accessibilityLabel={`Delete memory ${memory.text}`} onPress={() => Alert.alert('Delete this memory?', 'Your coach will stop using it in future chats.', [
+                  <FeedbackPressable accessibilityLabel={`Edit memory ${memory.text}`} onPress={() => { setEditingMemory(memory); setMemoryDraft(memory.text); }} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner }}><Pencil size={17} color={C.text} /></FeedbackPressable>
+                  <FeedbackPressable accessibilityLabel={`Delete memory ${memory.text}`} onPress={() => Alert.alert('Delete this memory?', 'Your coach will stop using it in future chats.', [
                     { text: 'Cancel', style: 'cancel' },
                     { text: 'Delete', style: 'destructive', onPress: () => void deleteMemory(memory) },
-                  ])} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner }}><Trash2 size={17} color={C.danger} /></Pressable>
+                  ])} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner }}><Trash2 size={17} color={C.danger} /></FeedbackPressable>
                 </View>
               )}
             />
@@ -1533,21 +1533,21 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
                 <Text style={{ color: C.text, fontSize: 21, lineHeight: 25, fontWeight: '900' }}>AI Coach</Text>
                 <Text style={{ color: '#22C55E', fontSize: 11, lineHeight: 15, fontWeight: '800' }}>History preserved</Text>
               </View>
-              <Pressable accessibilityLabel="Close coach history" onPress={() => setDrawer(false)} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}>
+              <FeedbackPressable accessibilityLabel="Close coach history" onPress={() => setDrawer(false)} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}>
                 <X size={19} color={C.muted} />
-              </Pressable>
+              </FeedbackPressable>
             </View>
-            <Pressable accessibilityLabel="New coach chat" onPress={() => void newChat()} style={{ borderRadius: 999, overflow: 'hidden' }}>
+            <FeedbackPressable accessibilityLabel="New coach chat" onPress={() => void newChat()} style={{ borderRadius: 999, overflow: 'hidden' }}>
               <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
                 <Plus size={18} color="#FFFFFF" />
                 <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '900' }}>New coach chat</Text>
               </LinearGradient>
-            </Pressable>
-            <Pressable accessibilityLabel="Coach memory" onPress={() => { setDrawer(false); setMemoryOpen(true); void refreshMemories().catch(() => undefined); }} style={{ minHeight: 50, borderRadius: 999, borderWidth: 1.5, borderColor: '#EC4899', backgroundColor: C.card, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+            </FeedbackPressable>
+            <FeedbackPressable accessibilityLabel="Coach memory" onPress={() => { setDrawer(false); setMemoryOpen(true); void refreshMemories().catch(() => undefined); }} style={{ minHeight: 50, borderRadius: 999, borderWidth: 1.5, borderColor: '#EC4899', backgroundColor: C.card, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
               <Brain size={18} color="#EC4899" />
               <Text style={{ color: C.text, fontSize: 14, fontWeight: '900' }}>Coach memory</Text>
               <Text style={{ color: C.muted, fontSize: 12, fontWeight: '800' }}>{memories.length}</Text>
-            </Pressable>
+            </FeedbackPressable>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 10 }}>
               <Search size={16} color={C.muted} />
               <TextInput accessibilityLabel="Search coach history" value={drawerSearch} onChangeText={setDrawerSearch} placeholder="Search history"
@@ -1575,34 +1575,34 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
                 </View>
               )}
               renderItem={({ item: conversation }) => (
-                <Pressable accessibilityLabel={`Open chat ${conversation.title}`}
+                <FeedbackPressable accessibilityLabel={`Open chat ${conversation.title}`}
                   onPress={() => void openConversation(conversation.id)}
                   style={{ backgroundColor: conversation.id === activeId ? C.cardInner : 'transparent', borderColor: conversation.id === activeId ? '#EC4899' : 'transparent', borderWidth: conversation.id === activeId ? 1.5 : 1, borderRadius: 18, padding: 13 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                     <Text numberOfLines={1} style={{ color: C.text, fontWeight: '800', fontSize: 14, flex: 1 }}>{conversation.title}</Text>
                     <Text style={{ color: C.muted, fontSize: 10 }}>{listTimeLabel(conversation.updatedAt)}</Text>
-                    <Pressable accessibilityLabel={`Chat options ${conversation.title}`} hitSlop={10} onPress={() => { setMenuFor(conversation); setRenameText(conversation.title); }} style={({ pressed }) => ({ padding: 4, opacity: pressed ? 0.55 : 1 })}>
+                    <FeedbackPressable accessibilityLabel={`Chat options ${conversation.title}`} hitSlop={10} onPress={() => { setMenuFor(conversation); setRenameText(conversation.title); }} style={({ pressed }) => ({ padding: 4, opacity: pressed ? 0.55 : 1 })}>
                       <MoreVertical size={17} color={C.muted} />
-                    </Pressable>
+                    </FeedbackPressable>
                   </View>
                   {!!conversation.lastMessage && <Text numberOfLines={1} style={{ color: C.muted, fontSize: 12, marginTop: 3 }}>{conversation.lastMessage}</Text>}
-                </Pressable>
+                </FeedbackPressable>
               )}
             />
           </Animated.View>
-          <Pressable accessibilityLabel="Close coach history" onPress={() => setDrawer(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }} />
+          <FeedbackPressable feedback={false} accessibilityLabel="Close coach history" onPress={() => setDrawer(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }} />
         </View>
       </Modal>
 
       <Modal visible={!!menuFor} transparent animationType="slide" onRequestClose={() => setMenuFor(null)}>
         <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: C.bg }} behavior={chatKeyboardBehavior(Platform.OS)}>
-          <Pressable accessibilityLabel="Close chat options" onPress={() => setMenuFor(null)} style={{ flex: 1 }} />
+          <FeedbackPressable feedback={false} accessibilityLabel="Close chat options" onPress={() => setMenuFor(null)} style={{ flex: 1 }} />
           <View style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '92%', paddingHorizontal: 18, paddingTop: 20, gap: 13, paddingBottom: Math.max(24, insets.bottom + 16) }}>
             <Text style={{ color: C.text, fontSize: 19, fontWeight: '900' }}>Rename chat</Text>
             <TextInput accessibilityLabel="Chat title" value={renameText} onChangeText={setRenameText} maxLength={80}
               placeholder="Chat name" placeholderTextColor={C.muted}
               style={{ color: C.text, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 15, paddingVertical: 13, fontSize: 15 }} />
-            <Pressable accessibilityLabel="Save chat name" onPress={() => void (async () => {
+            <FeedbackPressable accessibilityLabel="Save chat name" onPress={() => void (async () => {
               if (!menuFor || !renameText.trim()) return;
               try {
                 const updated = await oracleRenameChatConversation(menuFor.id, renameText.trim());
@@ -1611,8 +1611,8 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
               } catch (e) { setError(e instanceof Error ? e.message : 'The name could not be changed.'); }
             })()} style={{ backgroundColor: C.coral, borderRadius: 999, paddingVertical: 14, alignItems: 'center' }}>
               <Text style={{ color: C.onAccent, fontWeight: '800' }}>Save name</Text>
-            </Pressable>
-            <Pressable accessibilityLabel="Delete chat" onPress={() => {
+            </FeedbackPressable>
+            <FeedbackPressable accessibilityLabel="Delete chat" onPress={() => {
               if (!menuFor) return;
               Alert.alert('Delete this chat?', 'This chat and its messages will be removed.', [
                 { text: 'Cancel', style: 'cancel' },
@@ -1629,10 +1629,10 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
               ]);
             }} style={{ backgroundColor: C.cardInner, borderRadius: 999, paddingVertical: 14, alignItems: 'center' }}>
               <Text style={{ color: C.danger, fontWeight: '800' }}>Delete chat</Text>
-            </Pressable>
-            <Pressable accessibilityLabel="Close chat options" onPress={() => setMenuFor(null)} style={{ alignItems: 'center', paddingVertical: 14, borderRadius: 999, borderWidth: 1.5, borderColor: '#C98A4B', backgroundColor: C.cardInner }}>
+            </FeedbackPressable>
+            <FeedbackPressable accessibilityLabel="Close chat options" onPress={() => setMenuFor(null)} style={{ alignItems: 'center', paddingVertical: 14, borderRadius: 999, borderWidth: 1.5, borderColor: '#C98A4B', backgroundColor: C.cardInner }}>
               <Text style={{ color: C.text, fontWeight: '900' }}>Close</Text>
-            </Pressable>
+            </FeedbackPressable>
           </View>
         </KeyboardAvoidingView>
       </Modal>

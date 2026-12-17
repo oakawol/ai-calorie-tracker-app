@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { Platform, Text, useWindowDimensions, View } from 'react-native';
 import { ArrowDown, ArrowUp, Bell, Check, HeartPulse, RotateCcw, Smartphone } from 'lucide-react-native';
 import { useNutrition } from '../src/store';
 import { getReminderSettings, setRemindersEnabled, type ReminderSettings } from '../src/services/notifications';
@@ -10,6 +10,7 @@ import { disableBackgroundSteps, enableBackgroundSteps, getBackgroundStepsStatus
 import { sendTestStepNotification } from '../src/services/chatNotifications';
 import NtfyAlertsCard from './NtfyAlertsCard';
 import { reminderPlan } from '../shared/appSettingsLogic';
+import { FeedbackPressable } from './Motion';
 
 const DEFAULT_PRIORITY = Platform.OS === 'android' ? ['Health Connect', 'Phone'] : ['Apple Health', 'Phone'];
 
@@ -237,18 +238,18 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
         {priority.map((source, index) => (
           <View key={source} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.cardInner, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10 }}>
             <Text style={{ color: C.text, fontWeight: '800', flex: 1, minWidth: 0 }}>{index + 1}. {source}</Text>
-            <Pressable accessibilityLabel={`Move ${source} up`} disabled={index === 0} onPress={() => move(index, -1)} style={{ opacity: index === 0 ? 0.45 : 1, width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' }}>
+            <FeedbackPressable accessibilityLabel={`Move ${source} up`} disabled={index === 0} onPress={() => move(index, -1)} style={{ opacity: index === 0 ? 0.45 : 1, width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' }}>
               <ArrowUp color={C.muted} size={18} />
-            </Pressable>
-            <Pressable accessibilityLabel={`Move ${source} down`} disabled={index === priority.length - 1} onPress={() => move(index, 1)} style={{ opacity: index === priority.length - 1 ? 0.45 : 1, width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' }}>
+            </FeedbackPressable>
+            <FeedbackPressable accessibilityLabel={`Move ${source} down`} disabled={index === priority.length - 1} onPress={() => move(index, 1)} style={{ opacity: index === priority.length - 1 ? 0.45 : 1, width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' }}>
               <ArrowDown color={C.muted} size={18} />
-            </Pressable>
+            </FeedbackPressable>
           </View>
         ))}
-        <Pressable accessibilityLabel="Reset health source priority" onPress={() => { void hapticTabSelect(); void n.updateAppSettings({ healthSourcePriority: DEFAULT_PRIORITY }).then(() => n.syncHealth()).catch(() => undefined); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 }}>
+        <FeedbackPressable accessibilityLabel="Reset health source priority" onPress={() => { void hapticTabSelect(); void n.updateAppSettings({ healthSourcePriority: DEFAULT_PRIORITY }).then(() => n.syncHealth()).catch(() => undefined); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 }}>
           <RotateCcw color={C.blue} size={16} />
           <Text style={{ color: C.blue, fontWeight: '800' }}>Reset priority order</Text>
-        </Pressable>
+        </FeedbackPressable>
       </View>
 
       {!!n.healthSyncMessage && <Text style={s.sub}>{n.healthSyncMessage}</Text>}

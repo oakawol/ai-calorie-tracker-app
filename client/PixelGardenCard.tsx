@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { Text, useWindowDimensions, View } from 'react-native';
 import Svg, { Rect } from 'react-native-svg';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { computeDailyQuests, type CropStage, type DailyQuest } from '../src/utils/dailyQuests';
 import { hapticStreakMilestone, hapticTabSelect } from '../src/utils/haptics';
 import { Card, s } from './ui';
+import { FeedbackPressable } from './Motion';
 
 const STAGE_LABEL: Record<CropStage, string> = {
   0: 'Seed',
@@ -114,7 +115,7 @@ export default function PixelGardenCard(props: PixelGardenCardProps) {
         {quests.map((q) => {
           const isSelected = activeQuest.id === q.id;
           return (
-            <Pressable
+            <FeedbackPressable
               key={q.id}
               accessibilityLabel={`Quest ${q.title}`}
               onPress={() => {
@@ -143,7 +144,7 @@ export default function PixelGardenCard(props: PixelGardenCardProps) {
               <Text numberOfLines={2} style={{ color: isSelected ? '#4A2E18' : colors.text, fontSize: 10, lineHeight: 13, fontWeight: '700', textAlign: 'center', includeFontPadding: true }}>
                 {q.cropName}
               </Text>
-            </Pressable>
+            </FeedbackPressable>
           );
         })}
       </View>

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Modal, ScrollView, Text, View } from 'react-native';
 import { Footprints, X } from 'lucide-react-native';
 import {
   HEALTH_PROVIDER_NAME, readStepsDetail,
@@ -10,6 +10,7 @@ import { hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import { Button, C, Progress, s } from './ui';
 import { useNutrition } from '../src/store';
 import { formatDistanceKm } from '../shared/appSettingsLogic';
+import { FeedbackPressable } from './Motion';
 
 const RANGES: { id: StepsRange; label: string }[] = [
   { id: 'day', label: 'Day' },
@@ -159,21 +160,21 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
                 : `Real data from ${HEALTH_PROVIDER_NAME} only`}
             </Text>
           </View>
-          <Pressable accessibilityRole="button" accessibilityLabel="Close steps detail" onPress={onClose}
+          <FeedbackPressable accessibilityRole="button" accessibilityLabel="Close steps detail" onPress={onClose}
             style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center' }}>
             <X color={C.muted} size={19} />
-          </Pressable>
+          </FeedbackPressable>
         </View>
 
         <View style={{ flexDirection: 'row', gap: 6, marginHorizontal: 22, backgroundColor: C.cardInner, borderRadius: 16, padding: 4, borderWidth: 1, borderColor: C.line }}>
           {RANGES.map(item => {
             const active = range === item.id;
-            return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`Show ${item.label.toLowerCase()} steps`}
+            return <FeedbackPressable key={item.id} accessibilityRole="button" accessibilityLabel={`Show ${item.label.toLowerCase()} steps`}
               accessibilityState={{ selected: active }}
               onPress={() => { if (range !== item.id) void hapticStrongSelection(); setRange(item.id); }}
               style={{ flex: 1, borderRadius: 12, paddingVertical: 10, alignItems: 'center', backgroundColor: active ? C.coral : 'transparent', borderWidth: 1, borderColor: active ? C.coral : 'transparent' }}>
               <Text style={{ color: active ? C.onAccent : C.muted, fontSize: 13, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{item.label}</Text>
-            </Pressable>;
+            </FeedbackPressable>;
           })}
         </View>
 
@@ -221,7 +222,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
                   {detail.buckets.map((bucket, index) => {
                     const value = bucket.steps ?? 0;
                     const isSelected = selected === index;
-                    return <Pressable key={bucket.start} accessibilityRole="button"
+                    return <FeedbackPressable key={bucket.start} accessibilityRole="button"
                       accessibilityLabel={`${bucketLabel(detail, index)}: ${value.toLocaleString()} steps`}
                       onPress={() => { void hapticTabSelect(); setSelected(isSelected ? null : index); }}
                       style={{ flex: 1, height: 118, justifyContent: 'flex-end', alignItems: 'stretch' }}>
@@ -231,7 +232,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
                         backgroundColor: value === 0 ? C.line : isSelected ? C.coral : C.green,
                         opacity: selected === null || isSelected ? 1 : 0.45,
                       }} />
-                    </Pressable>;
+                    </FeedbackPressable>;
                   })}
                 </View>
                 <View style={{ flexDirection: 'row', gap: range === 'month' ? 2 : 4 }}>

@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Appearance, Image, Linking, NativeModules, Platform, Pressable, ScrollView, Text, TextInput, TurboModuleRegistry, View, useWindowDimensions } from 'react-native';
+import { AppState, Appearance, Image, Linking, NativeModules, Platform, ScrollView, Text, TextInput, TurboModuleRegistry, View, useWindowDimensions } from 'react-native';
 import { ChevronDown, ExternalLink, Music, Pause, Play, RotateCcw, SkipForward, Trash2, X } from 'lucide-react-native';
 import { useAppTheme } from '../src/theme/ThemeContext';
-import { EmptyState, Equalizer, MotionPressable } from './Motion';
+import { EmptyState, Equalizer, MotionPressable, FeedbackPressable } from './Motion';
 import {
   addRoomMusicSong, claimRoomMusicHost, controlRoomMusic, reactRoomMusic,
   removeRoomMusicSong, requestRoomMusic, resetRoomMusic, respondRoomMusicInvite, searchRoomMusic,
@@ -803,7 +803,7 @@ function RoomMusicPartyInner({
               </View>
             ) : null}
             {expanded && playerPhase === 'tap' ? (
-              <Pressable
+              <FeedbackPressable
                 accessibilityLabel="Tap to play music"
                 onPress={() => {
                   tapPromptDismissedAtRef.current = Date.now();
@@ -816,7 +816,7 @@ function RoomMusicPartyInner({
                   <Play size={18} color="#10231A" />
                   <Text style={{ color: '#10231A', fontWeight: '900' }}>Tap to play</Text>
                 </View>
-              </Pressable>
+              </FeedbackPressable>
             ) : null}
           </View>
   ) : null;
@@ -825,13 +825,13 @@ function RoomMusicPartyInner({
     <View style={{ width: '100%', aspectRatio: 16 / 9, borderRadius: 14, overflow: 'hidden', backgroundColor: '#000' }}>
       <Image fadeDuration={0} source={{ uri: current.thumbnailUrl }} style={{ width: '100%', height: '100%', opacity: 0.86 }} resizeMode="cover" />
       {joined ? (
-        <Pressable
+        <FeedbackPressable
           accessibilityLabel="Open music player"
           onPress={openPlayer}
           style={{ position: 'absolute', alignSelf: 'center', top: '38%', flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.green, borderRadius: 999, paddingHorizontal: 18, paddingVertical: 11 }}>
           <Play size={18} color="#10231A" />
           <Text style={{ color: '#10231A', fontWeight: '900' }}>Open player</Text>
-        </Pressable>
+        </FeedbackPressable>
       ) : null}
     </View>
   ) : (
@@ -880,19 +880,19 @@ function RoomMusicPartyInner({
             <Play size={18} color="#10231A" />
           </MotionPressable>
           {current && canReset ? (
-            <Pressable
+            <FeedbackPressable
               accessibilityLabel="Reset stuck music"
               onPress={resetMusic}
               style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' }}>
               <RotateCcw size={17} color={colors.text} />
-            </Pressable>
+            </FeedbackPressable>
           ) : null}
-          <Pressable
+          <FeedbackPressable
             accessibilityLabel="Close music party"
             onPress={() => closePlayer(true)}
             style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' }}>
             <X size={18} color={colors.text} />
-          </Pressable>
+          </FeedbackPressable>
         </View>
         {invite && !isInviteHost && myInviteStatus !== 'accepted' ? (
           <View style={{ gap: 7 }}>
@@ -900,7 +900,7 @@ function RoomMusicPartyInner({
               {`${invite.hostName} is requesting that you listen to this song together`}
             </Text>
             <View style={{ flexDirection: 'row', gap: 8 }}>
-              <Pressable
+              <FeedbackPressable
                 accessibilityLabel="Accept music request"
                 disabled={busy}
                 onPress={() => {
@@ -912,9 +912,9 @@ function RoomMusicPartyInner({
                 }}
                 style={{ backgroundColor: colors.green, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 8 }}>
                 <Text style={{ color: '#10231A', fontWeight: '900' }}>Accept</Text>
-              </Pressable>
+              </FeedbackPressable>
               {myInviteStatus !== 'declined' ? (
-                <Pressable
+                <FeedbackPressable
                   accessibilityLabel="Decline music request"
                   disabled={busy}
                   onPress={() => void act(async () => {
@@ -922,7 +922,7 @@ function RoomMusicPartyInner({
                   })}
                   style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 8 }}>
                   <Text style={{ color: colors.text, fontWeight: '800' }}>Decline</Text>
-                </Pressable>
+                </FeedbackPressable>
               ) : null}
             </View>
           </View>
@@ -937,12 +937,12 @@ function RoomMusicPartyInner({
       <View style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 2, backgroundColor: colors.card }}>
         <Music size={18} color={colors.coral} />
         <Text style={{ flex: 1, color: colors.text, fontWeight: '900', fontSize: 14 }}>Music party</Text><Equalizer playing={music.status === 'playing'} color={colors.green} />
-        <Pressable accessibilityLabel="Minimise music player" onPress={() => onExpandedChange(false)} style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' }}>
+        <FeedbackPressable accessibilityLabel="Minimise music player" onPress={() => onExpandedChange(false)} style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' }}>
           <ChevronDown size={20} color={colors.text} />
-        </Pressable>
-        <Pressable accessibilityLabel="Close music party" onPress={() => closePlayer(true)} style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' }}>
+        </FeedbackPressable>
+        <FeedbackPressable accessibilityLabel="Close music party" onPress={() => closePlayer(true)} style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' }}>
           <X size={19} color={colors.text} />
-        </Pressable>
+        </FeedbackPressable>
       </View>
       <ScrollView style={{ flexShrink: 1, minHeight: 0 }} nestedScrollEnabled keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexDirection: 'column', gap: 12, padding: 12 }}>
         <View style={{ minWidth: 0, gap: 8 }}>
@@ -957,12 +957,12 @@ function RoomMusicPartyInner({
                   : 'Paste a YouTube link and invite everyone'}
               </Text>
             </View>
-            <Pressable
+            <FeedbackPressable
               accessibilityLabel="Close music party"
               onPress={() => closePlayer(true)}
               style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' }}>
               <X size={19} color={colors.text} />
-            </Pressable>
+            </FeedbackPressable>
           </View>
 
           {invite && !isInviteHost && myInviteStatus !== 'accepted' ? (
@@ -976,7 +976,7 @@ function RoomMusicPartyInner({
                 </Text>
               ) : null}
               <View style={{ flexDirection: 'row', gap: 8 }}>
-                <Pressable
+                <FeedbackPressable
                   accessibilityLabel="Accept music request"
                   disabled={busy}
                   onPress={() => {
@@ -988,9 +988,9 @@ function RoomMusicPartyInner({
                   }}
                   style={{ backgroundColor: colors.green, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 8 }}>
                   <Text style={{ color: '#10231A', fontWeight: '900' }}>Accept</Text>
-                </Pressable>
+                </FeedbackPressable>
                 {myInviteStatus !== 'declined' ? (
-                  <Pressable
+                  <FeedbackPressable
                     accessibilityLabel="Decline music request"
                     disabled={busy}
                     onPress={() => void act(async () => {
@@ -998,17 +998,17 @@ function RoomMusicPartyInner({
                     })}
                     style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 8 }}>
                     <Text style={{ color: colors.text, fontWeight: '800' }}>Decline</Text>
-                  </Pressable>
+                  </FeedbackPressable>
                 ) : null}
               </View>
             </View>
           ) : current && !joined ? (
-            <Pressable
+            <FeedbackPressable
               accessibilityLabel="Join music party"
               onPress={() => { setJoinedOpen(true); openPlayer(); }}
               style={{ alignSelf: 'flex-start', backgroundColor: colors.green, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 8 }}>
               <Text style={{ color: '#10231A', fontWeight: '900' }}>Join the party</Text>
-            </Pressable>
+            </FeedbackPressable>
           ) : null}
 
           {invite && isInviteHost ? (
@@ -1030,19 +1030,19 @@ function RoomMusicPartyInner({
               <Text style={{ color: colors.muted, fontSize: 12 }}>
                 This app version does not have a built-in player. You need a newer app build. Until then, open the official YouTube player.
               </Text>
-              <Pressable
+              <FeedbackPressable
                 accessibilityLabel="Open official YouTube player"
                 onPress={() => void Linking.openURL(`https://www.youtube.com/watch?v=${current.videoId}&t=${startSeconds}s`)}
                 style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', backgroundColor: colors.coral, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 }}>
                 <ExternalLink size={15} color={colors.onAccent} />
                 <Text style={{ color: colors.onAccent, fontWeight: '900' }}>Open in YouTube</Text>
-              </Pressable>
+              </FeedbackPressable>
             </View>
           ) : null}
 
           {current ? (
             <View style={{ gap: 8, paddingTop: 2 }}>
-              <Pressable
+              <FeedbackPressable
                 accessibilityLabel="Seek music"
                 disabled={!canControl || durationMs <= 0}
                 onPress={event => {
@@ -1057,14 +1057,14 @@ function RoomMusicPartyInner({
                 <View style={{ height: 5, borderRadius: 3, backgroundColor: colors.cardInner }}>
                   <View style={{ height: 5, borderRadius: 3, backgroundColor: colors.green, width: `${Math.round(progress * 100)}%` }} />
                 </View>
-              </Pressable>
+              </FeedbackPressable>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, rowGap: 6 }}>
                 <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 11, minWidth: 74 }}>
                   {formatMusicTime(positionMs)}{durationMs > 0 ? ` / ${formatMusicTime(durationMs)}` : ''}
                 </Text>
                 {canControl ? (
                   <>
-                    <Pressable
+                    <FeedbackPressable
                       accessibilityLabel="Seek back ten seconds"
                       disabled={busyControl}
                       onPress={() => void act(async () => {
@@ -1072,8 +1072,8 @@ function RoomMusicPartyInner({
                       })}
                       style={{ paddingHorizontal: 8, paddingVertical: 5 }}>
                       <Text style={{ color: colors.text, fontWeight: '800', fontSize: 12 }}>{'-10s'}</Text>
-                    </Pressable>
-                    <Pressable
+                    </FeedbackPressable>
+                    <FeedbackPressable
                       accessibilityLabel={music.status === 'playing' ? 'Pause music for room' : 'Play music for room'}
                       disabled={busyControl}
                       onPress={() => {
@@ -1088,8 +1088,8 @@ function RoomMusicPartyInner({
                       {music.status === 'playing'
                         ? <Pause size={18} color="#10231A" />
                         : <Play size={18} color="#10231A" />}
-                    </Pressable>
-                    <Pressable
+                    </FeedbackPressable>
+                    <FeedbackPressable
                       accessibilityLabel="Seek forward ten seconds"
                       disabled={busyControl}
                       onPress={() => void act(async () => {
@@ -1097,8 +1097,8 @@ function RoomMusicPartyInner({
                       })}
                       style={{ paddingHorizontal: 8, paddingVertical: 5 }}>
                       <Text style={{ color: colors.text, fontWeight: '800', fontSize: 12 }}>{'+10s'}</Text>
-                    </Pressable>
-                    <Pressable
+                    </FeedbackPressable>
+                    <FeedbackPressable
                       accessibilityLabel="Next song"
                       disabled={busyControl}
                       onPress={() => void act(async () => {
@@ -1106,15 +1106,15 @@ function RoomMusicPartyInner({
                       })}
                       style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' }}>
                       <SkipForward size={18} color={colors.text} />
-                    </Pressable>
+                    </FeedbackPressable>
                   </>
                 ) : (
                   <Text style={{ color: colors.muted, fontSize: 11 }}>The host controls playback</Text>
                 )}
                 {joined ? (
-                  <Pressable accessibilityLabel="Sync music again" onPress={() => syncPlayer(true)} style={{ paddingHorizontal: 8, paddingVertical: 5 }}>
+                  <FeedbackPressable accessibilityLabel="Sync music again" onPress={() => syncPlayer(true)} style={{ paddingHorizontal: 8, paddingVertical: 5 }}>
                     <Text style={{ color: colors.coral, fontWeight: '900', fontSize: 12 }}>Sync</Text>
-                  </Pressable>
+                  </FeedbackPressable>
                 ) : null}
               </View>
             </View>
@@ -1124,21 +1124,21 @@ function RoomMusicPartyInner({
             <View style={{ gap: 7 }}>
               <Text style={{ color: colors.danger, fontSize: 12 }}>{playerError}</Text>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                <Pressable accessibilityLabel="Retry music player" onPress={openPlayer} style={{ backgroundColor: colors.green, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 }}>
+                <FeedbackPressable accessibilityLabel="Retry music player" onPress={openPlayer} style={{ backgroundColor: colors.green, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 }}>
                   <Text style={{ color: '#10231A', fontWeight: '900', fontSize: 12 }}>Try again</Text>
-                </Pressable>
+                </FeedbackPressable>
                 {current ? (
-                  <Pressable
+                  <FeedbackPressable
                     accessibilityLabel="Open song in YouTube"
                     onPress={() => void Linking.openURL(`https://www.youtube.com/watch?v=${current.videoId}&t=${startSeconds}s`)}
                     style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 }}>
                     <Text style={{ color: colors.text, fontWeight: '900', fontSize: 12 }}>Open in YouTube</Text>
-                  </Pressable>
+                  </FeedbackPressable>
                 ) : null}
                 {canReset ? (
-                  <Pressable accessibilityLabel="Reset stuck music" onPress={resetMusic} style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 }}>
+                  <FeedbackPressable accessibilityLabel="Reset stuck music" onPress={resetMusic} style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 }}>
                     <Text style={{ color: colors.text, fontWeight: '900', fontSize: 12 }}>Reset music</Text>
-                  </Pressable>
+                  </FeedbackPressable>
                 ) : null}
               </View>
             </View>
@@ -1169,7 +1169,7 @@ function RoomMusicPartyInner({
                 const count = current.reactions.filter(reaction => reaction.emoji === emoji).length;
                 const mine = current.reactions.some(reaction => reaction.userId === me && reaction.emoji === emoji);
                 return (
-                  <Pressable
+                  <FeedbackPressable
                     key={emoji}
                     accessibilityLabel={`React ${emoji} to song`}
                     disabled={busy}
@@ -1178,7 +1178,7 @@ function RoomMusicPartyInner({
                     })}
                     style={{ borderWidth: 1, borderColor: mine ? colors.green : colors.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: colors.cardInner }}>
                     <Text style={{ color: colors.text, fontSize: 14 }}>{emoji}{count ? ` ${count}` : ''}</Text>
-                  </Pressable>
+                  </FeedbackPressable>
                 );
               })}
             </View>
@@ -1197,7 +1197,7 @@ function RoomMusicPartyInner({
                     placeholderTextColor={colors.muted}
                     style={{ flex: 1, borderWidth: 1, borderColor: colors.line, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, color: colors.text, backgroundColor: colors.cardInner }}
                   />
-                  <Pressable
+                  <FeedbackPressable
                     accessibilityLabel="Search songs"
                     disabled={busy || !searchQuery.trim()}
                     onPress={() => void act(async () => {
@@ -1207,7 +1207,7 @@ function RoomMusicPartyInner({
                     })}
                     style={{ backgroundColor: colors.coral, borderRadius: 14, paddingHorizontal: 16, justifyContent: 'center' }}>
                     <Text style={{ color: colors.onAccent, fontWeight: '900' }}>Search</Text>
-                  </Pressable>
+                  </FeedbackPressable>
                 </View>
                 {searchResults.map(result => (
                   <View key={result.videoId} style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
@@ -1218,13 +1218,13 @@ function RoomMusicPartyInner({
                       <Text numberOfLines={2} style={{ color: colors.text, fontWeight: '800', fontSize: 13 }}>{result.title}</Text>
                       <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 11 }}>{result.authorName}</Text>
                     </View>
-                    <Pressable
+                    <FeedbackPressable
                       accessibilityLabel={`Request ${result.title}`}
                       disabled={busy}
                       onPress={() => addSong(true, result.videoId)}
                       style={{ backgroundColor: colors.green, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7 }}>
                       <Text style={{ color: '#10231A', fontWeight: '900', fontSize: 12 }}>Request</Text>
-                    </Pressable>
+                    </FeedbackPressable>
                   </View>
                 ))}
               </>
@@ -1244,20 +1244,20 @@ function RoomMusicPartyInner({
               style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 11, color: colors.text, backgroundColor: colors.cardInner }}
             />
             <View style={{ flexDirection: 'row', gap: 8 }}>
-              <Pressable
+              <FeedbackPressable
                 accessibilityLabel="Request everyone to listen together"
                 disabled={busy || !input.trim()}
                 onPress={() => addSong(true)}
                 style={{ flex: 1, backgroundColor: colors.green, borderRadius: 999, paddingVertical: 11, alignItems: 'center', opacity: input.trim() ? 1 : 0.5 }}>
                 <Text style={{ color: '#10231A', fontWeight: '900' }}>Request everyone</Text>
-              </Pressable>
-              <Pressable
+              </FeedbackPressable>
+              <FeedbackPressable
                 accessibilityLabel="Add song to queue"
                 disabled={busy || !input.trim()}
                 onPress={() => addSong(false)}
                 style={{ flex: 1, borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingVertical: 11, alignItems: 'center', opacity: input.trim() ? 1 : 0.5 }}>
                 <Text style={{ color: colors.text, fontWeight: '900' }}>Add to queue</Text>
-              </Pressable>
+              </FeedbackPressable>
             </View>
           </View>
 
@@ -1265,7 +1265,7 @@ function RoomMusicPartyInner({
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Text style={{ color: colors.text, fontWeight: '900', flex: 1 }}>Queue</Text>
               {!canControl && music.hostUserId !== me && !music.hostOnline ? (
-                <Pressable
+                <FeedbackPressable
                   accessibilityLabel="Become music host"
                   disabled={busy}
                   onPress={() => void act(async () => {
@@ -1273,7 +1273,7 @@ function RoomMusicPartyInner({
                   })}
                   style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
                   <Text style={{ color: colors.text, fontWeight: '800', fontSize: 12 }}>Become host</Text>
-                </Pressable>
+                </FeedbackPressable>
               ) : null}
             </View>
             {music.queue.length === 0 ? (
@@ -1296,7 +1296,7 @@ function RoomMusicPartyInner({
                     </Text>
                   </View>
                   {canControl && !isCurrent ? (
-                    <Pressable
+                    <FeedbackPressable
                       accessibilityLabel={`Play ${song.title} now`}
                       disabled={busy}
                       onPress={() => {
@@ -1308,9 +1308,9 @@ function RoomMusicPartyInner({
                       }}
                       style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: colors.green, alignItems: 'center', justifyContent: 'center' }}>
                       <Play size={16} color="#10231A" />
-                    </Pressable>
+                    </FeedbackPressable>
                   ) : null}
-                  <Pressable
+                  <FeedbackPressable
                     accessibilityLabel={`Request everyone for ${song.title}`}
                     disabled={busy}
                     onPress={() => void act(async () => {
@@ -1318,9 +1318,9 @@ function RoomMusicPartyInner({
                     })}
                     style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 }}>
                     <Text style={{ color: colors.text, fontWeight: '800', fontSize: 11 }}>Invite</Text>
-                  </Pressable>
+                  </FeedbackPressable>
                   {canRemove ? (
-                    <Pressable
+                    <FeedbackPressable
                       accessibilityLabel={`Remove ${song.title} from queue`}
                       disabled={busy}
                       onPress={() => void act(async () => {
@@ -1328,27 +1328,27 @@ function RoomMusicPartyInner({
                       })}
                       style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
                       <Trash2 size={17} color={colors.danger} />
-                    </Pressable>
+                    </FeedbackPressable>
                   ) : null}
                 </View>
               );
             })}
           </View>
           {canReset && (current || invite) ? (
-            <Pressable
+            <FeedbackPressable
               accessibilityLabel="Reset stuck music"
               onPress={resetMusic}
               style={{ alignSelf: 'center', paddingVertical: 9, paddingHorizontal: 18, borderRadius: 999, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.cardInner }}>
               <Text style={{ color: colors.text, fontWeight: '900', fontSize: 12 }}>Reset music</Text>
-            </Pressable>
+            </FeedbackPressable>
           ) : null}
-          <Pressable
+          <FeedbackPressable
             accessibilityLabel="Close music party"
             onPress={() => closePlayer(true)}
             style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'center', paddingVertical: 10, paddingHorizontal: 22, borderRadius: 999, borderWidth: 1.5, borderColor: '#C98A4B', backgroundColor: colors.cardInner }}>
             <X size={16} color={colors.text} />
             <Text style={{ color: colors.text, fontWeight: '900' }}>Close</Text>
-          </Pressable>
+          </FeedbackPressable>
         </View>
       ) : null}
       </ScrollView>
@@ -1423,14 +1423,14 @@ class RoomMusicErrorBoundary extends React.Component<
         <Text style={{ color: Appearance.getColorScheme() === 'dark' ? '#BBBBBB' : '#555555', fontSize: 13 }}>Your room and messages are safe. Reset the music and try again.</Text>
         {!!this.state.message && <Text style={{ color: '#B3261E', fontSize: 12 }}>{this.state.message}</Text>}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          <Pressable
+          <FeedbackPressable
             accessibilityLabel="Reset stuck music"
             disabled={this.state.busy}
             onPress={() => void this.reset()}
             style={{ backgroundColor: '#7BC47F', borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9 }}>
             <Text style={{ color: '#10231A', fontWeight: '900' }}>Reset music</Text>
-          </Pressable>
-          <Pressable
+          </FeedbackPressable>
+          <FeedbackPressable
             accessibilityLabel="Close music party"
             onPress={() => {
               this.setState(state => ({ failed: false, resetNonce: state.resetNonce + 1 }));
@@ -1438,7 +1438,7 @@ class RoomMusicErrorBoundary extends React.Component<
             }}
             style={{ borderWidth: 1, borderColor: '#C98A4B', borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9 }}>
             <Text style={{ color: Appearance.getColorScheme() === 'dark' ? '#FFFFFF' : '#111111', fontWeight: '900' }}>Close</Text>
-          </Pressable>
+          </FeedbackPressable>
         </View>
       </View>
     );

@@ -1,6 +1,6 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Image, Modal, PanResponder, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Image, Modal, PanResponder, Platform, ScrollView, Text, TextInput, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
@@ -35,7 +35,7 @@ import { hapticButtonPress, hapticGoalCelebration, hapticRingTick, hapticStrongS
 import { Button, C, Card, Field, Heading, Page, Progress, s } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
 import { formatWaterMl } from '../../shared/appSettingsLogic';
-import { EmptyState, FeedbackBanner } from '../Motion';
+import { EmptyState, FeedbackBanner, FeedbackPressable } from '../Motion';
 import { isTabletLandscape, TABLET_COLUMN_GAP } from '../../shared/tabletLayout';
 import type { MealAddStatus } from '../../shared/instantMealAdd';
 
@@ -51,11 +51,11 @@ function MealAddStatusPill({ status, onDismiss }: { status: MealAddStatus | null
   if (!status) return null;
   const color = status.state === 'saved' ? C.green : status.state === 'offline' ? C.coral : status.state === 'failed' ? C.danger : C.blue;
   return <View style={{ gap: 8 }}>
-    <Pressable accessibilityRole="button" accessibilityLabel={status.message + '. Dismiss'} accessibilityLiveRegion="polite" onPress={onDismiss}
+    <FeedbackPressable accessibilityRole="button" accessibilityLabel={status.message + '. Dismiss'} accessibilityLiveRegion="polite" onPress={onDismiss}
       style={{ alignSelf: 'center', maxWidth: '100%', minHeight: 42, borderRadius: 999, borderWidth: 1, borderColor: color, backgroundColor: C.cardInner, paddingHorizontal: 14, paddingVertical: 5, flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center' }}>
       {status.state === 'saved' && <PhaseOneAnimation kind="mealCheck" size={30} active loop={false} fallback={<Check color={color} size={17} strokeWidth={3} />} />}
       <Text numberOfLines={1} style={{ color, fontSize: 13, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{status.message}</Text>
-    </Pressable>
+    </FeedbackPressable>
     {status.state === 'failed' && <View accessibilityRole="alert" style={{ alignSelf: 'center', width: '100%', maxWidth: 420, borderRadius: 18, backgroundColor: C.text, paddingHorizontal: 18, paddingVertical: 13, alignItems: 'center', gap: 2 }}>
       <Text style={{ color: C.bg, fontSize: 15, lineHeight: 20, fontWeight: '900', textAlign: 'center' }}>Could not save</Text>
       <Text style={{ color: C.bg, fontSize: 13, lineHeight: 18, fontWeight: '700', textAlign: 'center' }}>Food removed. Totals restored.</Text>
@@ -87,13 +87,13 @@ function isPackagedFood(food: Food | null): boolean {
 }
 
 function StampChip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
-  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} onPress={() => { void hapticTabSelect(); onPress(); }}
+  return <FeedbackPressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} onPress={() => { void hapticTabSelect(); onPress(); }}
     style={{ maxWidth: '100%', minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: selected ? C.coral : C.cardInner, borderColor: selected ? C.coral : C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 9 }}>
     {selected && <View style={{ width: 17, height: 17, borderRadius: 5, backgroundColor: C.onAccent, borderColor: C.onAccent, borderWidth: 1, alignItems: 'center', justifyContent: 'center' }}>
       <Check color={C.coral} size={11} strokeWidth={3.6} />
     </View>}
     <Text style={{ flexShrink: 1, color: selected ? C.onAccent : C.muted, fontSize: 12, lineHeight: 17, fontWeight: '800', includeFontPadding: true }}>{label}</Text>
-  </Pressable>;
+  </FeedbackPressable>;
 }
 
 function QuantitySlider({ value, min, max, step, onChange }: { value: number; min: number; max: number; step: number; onChange: (v: number) => void }) {
@@ -224,12 +224,12 @@ function PacketPhotoCard({ photo, number, label, onAdd, onReplace, onRemove }: {
         <Animated.View style={{ width: '100%', height: '100%', transform: [{ translateX }, { translateY }, { scale }] }}>
           <Image fadeDuration={0} source={{ uri: photo.dataUri }} resizeMode="contain" style={{ width: '100%', height: '100%' }} />
         </Animated.View>
-      </View> : <Pressable accessibilityRole="button" accessibilityLabel={`Add ${label.toLowerCase()} photo`} onPress={onAdd}
+      </View> : <FeedbackPressable accessibilityRole="button" accessibilityLabel={`Add ${label.toLowerCase()} photo`} onPress={onAdd}
         style={{ aspectRatio: 0.78, borderRadius: 16, borderWidth: 1.5, borderStyle: 'dashed', borderColor: C.coral, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 12 }}>
         <Plus color={C.coral} size={30} />
         <Text style={{ color: C.text, fontSize: 13, lineHeight: 18, fontWeight: '900', textAlign: 'center' }}>{number === 1 ? 'Add front photo' : 'Add back label'}</Text>
         <Text style={{ color: C.muted, fontSize: 11, lineHeight: 15, fontWeight: '700', textAlign: 'center' }}>Camera or gallery</Text>
-      </Pressable>}
+      </FeedbackPressable>}
       <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, width: 28, height: 28, borderRadius: 999, backgroundColor: C.coral, borderWidth: 2, borderColor: C.bg, alignItems: 'center', justifyContent: 'center', zIndex: 2 }}>
         <Text style={{ color: C.onAccent, fontSize: 13, fontWeight: '900' }}>{number}</Text>
       </View>
@@ -238,14 +238,14 @@ function PacketPhotoCard({ photo, number, label, onAdd, onReplace, onRemove }: {
       <Text numberOfLines={1} style={{ color: C.text, fontSize: 12.5, fontWeight: '900' }}>{label}</Text>
     </View>
     {!!photo && <View style={{ flexDirection: 'row', gap: 7 }}>
-      <Pressable accessibilityRole="button" accessibilityLabel={`Replace ${label.toLowerCase()} photo`} onPress={onReplace}
+      <FeedbackPressable accessibilityRole="button" accessibilityLabel={`Replace ${label.toLowerCase()} photo`} onPress={onReplace}
         style={{ flex: 1, minHeight: 38, borderRadius: 999, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}>
         <Text style={{ color: C.text, fontSize: 12, fontWeight: '800' }}>Replace</Text>
-      </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${label.toLowerCase()} photo`} onPress={onRemove}
+      </FeedbackPressable>
+      <FeedbackPressable accessibilityRole="button" accessibilityLabel={`Remove ${label.toLowerCase()} photo`} onPress={onRemove}
         style={{ flex: 1, minHeight: 38, borderRadius: 999, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}>
         <Text style={{ color: C.text, fontSize: 12, fontWeight: '800' }}>Remove</Text>
-      </Pressable>
+      </FeedbackPressable>
     </View>}
   </View>;
 }
@@ -266,7 +266,7 @@ const MemoFoodSearchRow = React.memo(function MemoFoodSearchRow({ item, note, li
   onToggleLike: (item: Food) => void;
 }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={'Preview ' + item.name} onPress={() => onPreview(item)} onLongPress={() => onToggleLike(item)}>
+    <FeedbackPressable accessibilityRole="button" accessibilityLabel={'Preview ' + item.name} onPress={() => onPreview(item)} onLongPress={() => onToggleLike(item)}>
       <Card>
         <View style={[s.row, { alignItems: 'flex-start', gap: 10 }]}>
           <PrivateMealPhoto food={item} size={48} />
@@ -281,14 +281,14 @@ const MemoFoodSearchRow = React.memo(function MemoFoodSearchRow({ item, note, li
               <Text style={{ color: C.yellow, fontWeight: '800' }}>F {item.macros.fat}g</Text>
             </Text>
           </View>
-          <Pressable accessibilityRole="button" accessibilityLabel={liked ? `Unlike ${item.name}` : `Like and save ${item.name}`}
+          <FeedbackPressable accessibilityRole="button" accessibilityLabel={liked ? `Unlike ${item.name}` : `Like and save ${item.name}`}
             onPress={() => onToggleLike(item)} style={{ padding: 6, flexShrink: 0 }}>
             <Heart size={22} color={liked ? '#FF4D6D' : C.muted} fill={liked ? '#FF4D6D' : 'transparent'} />
-          </Pressable>
+          </FeedbackPressable>
           <View style={{ backgroundColor: C.cardInner, width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 12, flexShrink: 0 }}><Plus size={19} color={C.coral} /></View>
         </View>
       </Card>
-    </Pressable>
+    </FeedbackPressable>
   );
 });
 
@@ -388,7 +388,7 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
       </View>
     </Card>
     {normalizeFoodName(query) ? <>
-      <Pressable accessibilityRole="button" accessibilityLabel={'AI log ' + query}
+      <FeedbackPressable accessibilityRole="button" accessibilityLabel={'AI log ' + query}
         onPress={() => onAiLog(queryRef.current.trim())}>
         <Card style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1 }}>
           <View style={s.row}>
@@ -399,7 +399,7 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
             <Sparkles color={C.text} size={23} />
           </View>
         </Card>
-      </Pressable>
+      </FeedbackPressable>
       {results}
     </> : emptyContent}
   </>;
@@ -956,10 +956,10 @@ export default function LogScreen() {
     } catch { setMessage('Could not save. Please try again.'); }
   };
   const heartButton = (item: Food) => (
-    <Pressable accessibilityRole="button" accessibilityLabel={isLiked(item) ? `Unlike ${item.name}` : `Like and save ${item.name}`}
+    <FeedbackPressable accessibilityRole="button" accessibilityLabel={isLiked(item) ? `Unlike ${item.name}` : `Like and save ${item.name}`}
       onPress={() => void toggleLike(item)} style={{ padding: 6, flexShrink: 0 }}>
       <Heart size={22} color={isLiked(item) ? '#FF4D6D' : C.muted} fill={isLiked(item) ? '#FF4D6D' : 'transparent'} />
-    </Pressable>
+    </FeedbackPressable>
   );
 
   const openPreviewRef = useRef(openPreview);
@@ -998,21 +998,21 @@ export default function LogScreen() {
 
   const addFlow = mode !== null && <>
     <View style={[s.row, { flexWrap: 'wrap' }]}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Back to Nutrition" onPress={() => { void hapticTabSelect(); setMode(null); setMessage(''); }}
+      <FeedbackPressable accessibilityRole="button" accessibilityLabel="Back to Nutrition" onPress={() => { void hapticTabSelect(); setMode(null); setMessage(''); }}
         style={{ maxWidth: '100%', minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9 }}>
         <ChevronLeft color={C.text} size={17} />
         <Text style={{ color: C.text, fontSize: 13, fontWeight: '800' }}>Nutrition</Text>
-      </Pressable>
+      </FeedbackPressable>
       <Text style={s.sub}>Adding to {mealLabel(meal)} · {n.selectedDate === today ? 'Today' : n.selectedDate}</Text>
     </View>
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
       {([['Photo', Camera], ['Voice', Sparkles], ['Search', Search], ['Barcode', ScanBarcode]] as const).map(([id, Icon]) =>
-        <Pressable key={id} accessibilityRole="tab" accessibilityLabel={id} accessibilityState={{ selected: mode === id }}
+        <FeedbackPressable key={id} accessibilityRole="tab" accessibilityLabel={id} accessibilityState={{ selected: mode === id }}
           onPress={() => { void hapticTabSelect(); setMode(id); latch.current = false; setMessage(''); if (id === 'Photo') setFoodCamera({ open: true, gallery: false }); }}
           style={{ flexGrow: 1, flexBasis: compact ? '47%' : '22%', minWidth: 0, minHeight: 48, flexDirection: 'row', gap: 6, justifyContent: 'center', alignItems: 'center', paddingVertical: 12, borderRadius: 14, backgroundColor: mode === id ? C.coral : C.card, borderColor: mode === id ? C.coral : C.line, borderWidth: 1 }}>
           <Icon size={16} color={mode === id ? C.onAccent : C.muted} />
           <Text style={{ fontSize: 12, color: mode === id ? C.onAccent : C.muted, fontWeight: '800' }}>{id}</Text>
-        </Pressable>)}
+        </FeedbackPressable>)}
     </View>
     {mealSelector}
     {!!message && <FeedbackBanner kind={(message.startsWith('Added') || message.startsWith('AI') || message.startsWith('Food') || message.includes('repeated') || message.includes('added.')) ? 'success' : 'error'} message={message} />}
@@ -1066,24 +1066,24 @@ export default function LogScreen() {
         {yesterdayCard}
         {!!n.savedFoods.length && <><Text style={s.label}>Saved meals</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingRight: 8 }}>
-            {n.savedFoods.slice(0, 10).map(routine => <Pressable key={routine.id} accessibilityRole="button" accessibilityLabel={'Preview saved ' + routine.name}
+            {n.savedFoods.slice(0, 10).map(routine => <FeedbackPressable key={routine.id} accessibilityRole="button" accessibilityLabel={'Preview saved ' + routine.name}
               onPress={() => openPreview(combineFoods(routine.name, routine.foods))}
               onLongPress={() => Alert.alert('Remove from Saved?', routine.name, [{ text: 'Keep it', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => void n.removeSavedFood(routine.id) }])}
               style={{ width: 138, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 18, padding: 14, gap: 8 }}>
               {routine.foods[0] && <PrivateMealPhoto food={routine.foods[0]} size={54} />}
               <Text numberOfLines={2} style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{routine.name}</Text>
               <Text style={[s.sub, { fontSize: 12 }]}>{Math.round(sumMacros(routine.foods).calories)} kcal · P {Math.round(sumMacros(routine.foods).protein)} g</Text>
-            </Pressable>)}
+            </FeedbackPressable>)}
           </ScrollView></>}
         {!!n.recentFoods.length && <><Text style={s.label}>Recent meals</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingRight: 8 }}>
-            {n.recentFoods.slice(0, 10).map(item => <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={'Preview recent ' + item.name}
+            {n.recentFoods.slice(0, 10).map(item => <FeedbackPressable key={item.id} accessibilityRole="button" accessibilityLabel={'Preview recent ' + item.name}
               onPress={() => openPreview(item)} onLongPress={() => void toggleLike(item)}
               style={{ width: 138, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 18, padding: 14, gap: 8 }}>
               <PrivateMealPhoto food={item} size={54} />
               <Text numberOfLines={2} style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{item.name}</Text>
               <Text style={[s.sub, { fontSize: 12 }]}>{Math.round(item.macros.calories)} kcal · P {item.macros.protein} g · quantity 1.0</Text>
-            </Pressable>)}
+            </FeedbackPressable>)}
           </ScrollView></>}
         <FoodLibrary meal={meal} onPreview={openPreview} onTabChange={setLibraryTab} />
         {libraryTab === 'Discover' && <Text style={s.sub}>Long press a food or tap the heart to add it to Saved ❤️</Text>}
@@ -1108,7 +1108,7 @@ export default function LogScreen() {
     />}
 
     {mode === 'QuickAdd' && <Card>
-      <Pressable accessibilityRole="button" accessibilityLabel="Back to search" onPress={() => {
+      <FeedbackPressable accessibilityRole="button" accessibilityLabel="Back to search" onPress={() => {
         const typed = Object.values(quick).some(value => value.trim().length > 0);
         const leave = () => { void hapticTabSelect(); setMode('Search'); setMessage(''); };
         if (!typed) { leave(); return; }
@@ -1120,7 +1120,7 @@ export default function LogScreen() {
       }} style={{ maxWidth: '100%', minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9 }}>
         <ChevronLeft color={C.text} size={17} />
         <Text style={{ color: C.text, fontSize: 13, fontWeight: '800' }}>Back</Text>
-      </Pressable>
+      </FeedbackPressable>
       <Text style={s.label}>{missingBarcode ? 'Add this product from its label' : 'Enter manually'}</Text>
       <Text style={s.sub}>{missingBarcode ? 'Barcode ' + missingBarcode + ' will be saved on this phone. Next scan will find it instantly.' : 'Nutrition for one serving. You can edit every number again in the preview.'}</Text>
       {(['name', 'brand', 'quantity', 'servingGrams', 'calories', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'sodium', 'saturatedFat'] as const).map(k =>
@@ -1176,13 +1176,13 @@ export default function LogScreen() {
       <Text style={s.sub}>{mode === 'Barcode' ? 'Point your camera at a product barcode.' : 'Take a photo or pick one from your gallery. AI recognizes the food, then you confirm quantity.'}</Text>
       {mode === 'Photo' && <View style={{ flexDirection: 'row', gap: 12 }}>
         {([['Gallery', Images, 'Pick a meal photo'], ['Camera', Camera, 'Take a fresh photo']] as const).map(([label, Icon, note]) =>
-          <Pressable key={label} accessibilityRole="button" accessibilityLabel={'Choose ' + label.toLowerCase()}
+          <FeedbackPressable key={label} accessibilityRole="button" accessibilityLabel={'Choose ' + label.toLowerCase()}
             onPress={() => { void hapticTabSelect(); setFoodCamera({ open: true, gallery: label === 'Gallery' }); }}
             style={{ flex: 1, minWidth: 0, minHeight: 112, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 20, padding: 14, gap: 8 }}>
             <Icon color={C.text} size={27} />
             <Text style={{ color: C.text, fontSize: 18, fontWeight: '900' }}>{label}</Text>
             <Text style={{ color: C.muted, fontSize: 12, fontWeight: '600' }}>{note}</Text>
-          </Pressable>)}
+          </FeedbackPressable>)}
       </View>}
       {mode === 'Barcode' && <>
         {!permission?.granted
@@ -1269,14 +1269,14 @@ export default function LogScreen() {
     {Array.from({ length: 14 }, (_, i) => shiftDate(today, i - 13)).map(date => {
       const selected = date === n.selectedDate;
       const day = parseLocalDate(date);
-      return <Pressable key={date} accessibilityRole="button" accessibilityLabel={'Select ' + date} accessibilityState={{ selected }}
+      return <FeedbackPressable key={date} accessibilityRole="button" accessibilityLabel={'Select ' + date} accessibilityState={{ selected }}
         onPress={() => { void (tabletLandscape ? hapticStrongSelection() : hapticRingTick()); n.setSelectedDate(date); setMessage(''); }}
         style={{ flex: tabletLandscape ? 1 : undefined, width: tabletLandscape ? undefined : 56, minWidth: tabletLandscape ? 64 : undefined, alignItems: 'center', gap: 3, paddingVertical: tabletLandscape ? 8 : 11, borderRadius: 16, backgroundColor: selected ? C.coral : C.card, borderColor: selected ? C.coral : C.line, borderWidth: 1 }}>
         <Text style={{ color: selected ? C.onAccent : C.muted, fontSize: 10, fontWeight: '800' }}>{date === today ? 'Today' : day.toLocaleDateString('en-US', { weekday: 'short' })}</Text>
         <Text style={{ color: selected ? C.onAccent : C.text, fontSize: 17, fontWeight: '900' }}>{day.getDate()}</Text>
         <Text style={{ color: selected ? C.onAccent : C.muted, fontSize: 10, fontWeight: '700' }}>{day.toLocaleDateString('en-US', { month: 'short' })}</Text>
         {selected && <Check color={C.onAccent} size={13} strokeWidth={3.4} />}
-      </Pressable>;
+      </FeedbackPressable>;
     })}
   </ScrollView>;
 
@@ -1296,13 +1296,13 @@ export default function LogScreen() {
     return <Card key={m.id} style={tabletLandscape ? { padding: 16, gap: 10 } : undefined}>
       <View style={s.row}>
         <Text style={s.label}>{m.label} · {Math.round(sumMacros(foods).calories).toLocaleString()} kcal</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel={'Add ' + m.label}
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel={'Add ' + m.label}
           onPress={() => { void hapticStrongSelection(); setMeal(m.id); setMode('Search'); setMessage(''); }}
           style={({ pressed }) => ({ minHeight: 38, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.coral, borderWidth: 1, borderColor: C.coral, paddingHorizontal: 14, opacity: pressed ? 0.82 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
           <Text style={{ color: C.onAccent, fontSize: 13, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{'+ Add one'}</Text>
-        </Pressable>
+        </FeedbackPressable>
       </View>
-      {foods.map(entry => <Pressable key={entry.id} onLongPress={() => void toggleLike(entry)} style={[s.row, tabletLandscape && { alignItems: 'flex-start' }, n.mealAddStatus?.logId === entry.id && n.mealAddStatus.state !== 'failed' && { backgroundColor: C.cardInner, borderColor: C.green, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 8, paddingVertical: 7 }]}>
+      {foods.map(entry => <FeedbackPressable key={entry.id} onLongPress={() => void toggleLike(entry)} style={[s.row, tabletLandscape && { alignItems: 'flex-start' }, n.mealAddStatus?.logId === entry.id && n.mealAddStatus.state !== 'failed' && { backgroundColor: C.cardInner, borderColor: C.green, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 8, paddingVertical: 7 }]}>
         <PrivateMealPhoto food={entry} size={48} />
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <Text style={s.label}>{entry.name}</Text>
@@ -1312,11 +1312,11 @@ export default function LogScreen() {
         {n.mealAddStatus?.logId === entry.id && n.mealAddStatus.state === 'saved' && <PhaseOneAnimation kind="mealCheck" size={28} active loop={false} fallback={<Check color={C.green} size={16} strokeWidth={3} />} />}
         <Text style={{ color: C.text, fontWeight: '800' }}>{Math.round(entry.macros.calories)} kcal</Text>
         {heartButton(entry)}
-        <Pressable accessibilityRole="button" accessibilityLabel={'Delete ' + entry.name}
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel={'Delete ' + entry.name}
           onPress={() => Alert.alert(`Remove ${entry.name}? 🐣`, 'This food will be removed from your diary.', [{ text: 'Keep it', style: 'cancel' }, { text: 'Yes, remove it', style: 'destructive', onPress: () => void run(() => n.deleteFood(entry.id)) }])} style={{ padding: 6 }}>
           <Trash2 size={17} color={C.muted} />
-        </Pressable>
-      </Pressable>)}
+        </FeedbackPressable>
+      </FeedbackPressable>)}
       {!foods.length && <EmptyState title={`Nothing logged for ${m.label.toLowerCase()} yet`} message="Tap Add one to start this meal." />}
     </Card>;
   });
@@ -1416,7 +1416,7 @@ export default function LogScreen() {
         <Text style={{ color: C.text, fontSize: 12.5, fontWeight: '700' }}>One AI request · More context</Text>
       </View>
       <View style={{ borderWidth: 2, borderColor: C.coral, borderRadius: 24, padding: 4 }}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Analyze both photos" onPress={analyzePacketPhotos}
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel="Analyze both photos" onPress={analyzePacketPhotos}
           style={({ pressed }) => ({
             minHeight: 58,
             borderRadius: 20,
@@ -1427,11 +1427,11 @@ export default function LogScreen() {
             transform: [{ scale: pressed ? 0.985 : 1 }],
           })}>
           <Text style={{ color: C.onAccent, fontSize: 17, fontWeight: '900' }}>Analyze both photos</Text>
-        </Pressable>
+        </FeedbackPressable>
       </View>
     </>}
   </View> : null;
-  const packetSecondaryButton = (title: string, onPress: () => void, disabled = false) => <Pressable
+  const packetSecondaryButton = (title: string, onPress: () => void, disabled = false) => <FeedbackPressable
     accessibilityRole="button"
     accessibilityLabel={title}
     accessibilityState={{ disabled }}
@@ -1450,7 +1450,7 @@ export default function LogScreen() {
       opacity: disabled ? 0.55 : pressed ? 0.82 : 1,
     })}>
     <Text style={{ color: disabled ? C.muted : C.text, fontSize: 14, fontWeight: '800', textAlign: 'center' }}>{title}</Text>
-  </Pressable>;
+  </FeedbackPressable>;
 
   return <>
     <Page refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh}>
@@ -1490,9 +1490,9 @@ export default function LogScreen() {
           <Card style={{ maxWidth: 500, width: '100%', gap: 13 }}>
             <View style={s.row}>
               <Text style={[s.eyebrow, { flex: 1, minWidth: 0 }]}>CONFIRM BEFORE YOU LOG</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel="Close preview" onPress={closePreview} style={{ width: 38, height: 38, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 999, backgroundColor: C.cardInner }}>
+              <FeedbackPressable accessibilityRole="button" accessibilityLabel="Close preview" onPress={closePreview} style={{ width: 38, height: 38, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 999, backgroundColor: C.cardInner }}>
                 <X color={C.muted} size={20} />
-              </Pressable>
+              </FeedbackPressable>
             </View>
             {!!food && <View style={{ flexDirection: 'row', gap: 11, alignItems: 'flex-start' }}>
               <PrivateMealPhoto food={food} size={tiny ? 50 : 56} />
@@ -1501,11 +1501,11 @@ export default function LogScreen() {
                 {!!food.brand && <Text style={s.sub}>{food.brand}{food.quantity ? ' · Pack ' + food.quantity : ''}</Text>}
                 <Text style={s.sub}>{food.serving}{food.barcode ? ' · Barcode ' + food.barcode : ''}</Text>
               </View>
-              <Pressable accessibilityRole="button" accessibilityLabel={favorite ? 'Remove favourite' : 'Save as favourite'} accessibilityState={{ selected: favorite }}
+              <FeedbackPressable accessibilityRole="button" accessibilityLabel={favorite ? 'Remove favourite' : 'Save as favourite'} accessibilityState={{ selected: favorite }}
                 onPress={() => { void hapticTabSelect(); setFavorite(v => !v); }}
                 style={{ width: 42, height: 42, flexShrink: 0, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: favorite ? C.coral : C.cardInner, borderColor: favorite ? C.coral : C.line, borderWidth: 1 }}>
                 <Heart color={favorite ? '#B94727' : C.muted} fill={favorite ? '#B94727' : 'transparent'} size={21} />
-              </Pressable>
+              </FeedbackPressable>
             </View>}
             {packetPhotoSection}
             {!!food?.ingredients?.length && !!scaled && <IngredientBreakdown
@@ -1574,17 +1574,17 @@ export default function LogScreen() {
               </View>
               {unit === 'gram' && food && <Text style={[s.sub, { fontSize: 12 }]}>One serving is about {foodBaseGrams(food)} g for this food.</Text>}
               <View style={s.row}>
-                <Pressable accessibilityRole="button" accessibilityLabel="Decrease quantity"
+                <FeedbackPressable accessibilityRole="button" accessibilityLabel="Decrease quantity"
                   onPress={() => changeQty(Math.max(sliderRange.min, Math.round((qty - sliderRange.step) * 100) / 100))}
                   style={{ width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
                   <Minus color={C.text} size={18} />
-                </Pressable>
+                </FeedbackPressable>
                 <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ flex: 1, minWidth: 0, textAlign: 'center', color: C.text, fontSize: 21, lineHeight: 28, fontWeight: '900', includeFontPadding: true }}>{qty} <Text style={{ color: C.muted, fontSize: 13, fontWeight: '700' }}>{unit === 'gram' ? 'gram' : unit === 'katori' ? 'katori / plate' : unit}</Text></Text>
-                <Pressable accessibilityRole="button" accessibilityLabel="Increase quantity"
+                <FeedbackPressable accessibilityRole="button" accessibilityLabel="Increase quantity"
                   onPress={() => changeQty(Math.min(sliderRange.max, Math.round((qty + sliderRange.step) * 100) / 100))}
                   style={{ width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
                   <Plus color={C.text} size={18} />
-                </Pressable>
+                </FeedbackPressable>
               </View>
               <QuantitySlider value={qty} min={sliderRange.min} max={sliderRange.max} step={sliderRange.step} onChange={changeQty} />
             </View>

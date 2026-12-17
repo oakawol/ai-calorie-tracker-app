@@ -21,6 +21,7 @@ import { hapticStrongSelection } from '../src/utils/haptics';
 import { preparePhotoBase64 } from '../src/services/preparePhoto';
 import { C } from './ui';
 import OrbitCoachBot from './OrbitCoachBot';
+import { FeedbackPressable } from './Motion';
 
 type NativeAudio = {
   initialize: () => Promise<unknown>;
@@ -734,17 +735,17 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
               </View>
               <Text style={{ color: mutedText, fontSize: 12, fontWeight: '700', marginTop: 2 }}>Knows your full day</Text>
             </View>
-            <Pressable
+            <FeedbackPressable
               accessibilityLabel="Voice settings"
               onPress={() => setSettingsOpen(true)}
               style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: surface, zIndex: 2 }}
             >
               <Settings2 size={21} color={surfaceText} />
-            </Pressable>
+            </FeedbackPressable>
           </View>
 
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 220 }}>
-            <Pressable
+            <FeedbackPressable
               accessibilityLabel="Interrupt coach"
               onPress={() => {
                 try { nativeRef.current?.bargeIn(); } catch { /* gone */ }
@@ -758,7 +759,7 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
               }}
             >
               <OrbitCoachBot state={state} volume={volume} reducedMotion={reducedMotion} size={310} />
-            </Pressable>
+            </FeedbackPressable>
           </View>
 
           <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ height: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, marginBottom: 8 }}>
@@ -778,21 +779,21 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
               <Text style={{ color: surfaceText, fontSize: 15, lineHeight: 21, textAlign: 'center' }}>{error}</Text>
               <View style={{ flexDirection: 'row', gap: 10 }}>
                 {state === 'permission' && (
-                  <Pressable
+                  <FeedbackPressable
                     accessibilityLabel="Open phone settings"
                     onPress={() => void Linking.openSettings()}
                     style={{ flex: 1, minHeight: 48, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: dark ? '#FFFFFF' : '#111111' }}
                   >
                     <Text style={{ color: dark ? '#111111' : '#FFFFFF', fontWeight: '900' }}>Open Settings</Text>
-                  </Pressable>
+                  </FeedbackPressable>
                 )}
-                <Pressable
+                <FeedbackPressable
                   accessibilityLabel="Retry voice chat"
                   onPress={() => void retry()}
                   style={{ flex: 1, minHeight: 48, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: '#2563EB' }}
                 >
                   <Text style={{ color: '#FFFFFF', fontWeight: '900' }}>Retry</Text>
-                </Pressable>
+                </FeedbackPressable>
               </View>
             </View>
           )}
@@ -812,59 +813,59 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
                   style={{ color: surfaceText, fontSize: 16, paddingVertical: 12 }}
                 />
               </View>
-              <Pressable
+              <FeedbackPressable
                 accessibilityLabel="Send typed question"
                 onPress={sendAsk}
                 style={{ width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: '#2563EB' }}
               >
                 <Send size={22} color="#FFFFFF" />
-              </Pressable>
-              <Pressable
+              </FeedbackPressable>
+              <FeedbackPressable
                 accessibilityLabel="End voice chat"
                 onPress={close}
                 style={{ width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FF4655' }}
               >
                 <X size={27} color="#FFFFFF" />
-              </Pressable>
+              </FeedbackPressable>
             </View>
           ) : (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <View style={{ flex: 1, height: 58, borderRadius: 999, backgroundColor: surface, flexDirection: 'row', alignItems: 'center', paddingLeft: 8, paddingRight: 18 }}>
-                <Pressable
+                <FeedbackPressable
                   accessibilityLabel="More voice options"
                   onPress={() => { setPlusOpen(true); void hapticStrongSelection(); }}
                   style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}
                 >
                   <Plus size={22} color={mutedText} />
-                </Pressable>
-                <Pressable
+                </FeedbackPressable>
+                <FeedbackPressable
                   accessibilityLabel="Ask AI Coach"
                   onPress={() => { setAskOpen(true); void hapticStrongSelection(); }}
                   style={{ flex: 1, height: 58, justifyContent: 'center' }}
                 >
                   <Text style={{ color: mutedText, fontSize: 16 }}>Ask AI Coach</Text>
-                </Pressable>
+                </FeedbackPressable>
               </View>
-              <Pressable
+              <FeedbackPressable
                 accessibilityLabel={muted ? 'Unmute microphone' : 'Mute microphone'}
                 onPress={toggleMute}
                 style={{ width: 58, height: 58, borderRadius: 29, alignItems: 'center', justifyContent: 'center', backgroundColor: muted ? '#DC2626' : surface }}
               >
                 {muted ? <MicOff size={24} color="#FFFFFF" /> : <Mic size={24} color={surfaceText} />}
-              </Pressable>
-              <Pressable
+              </FeedbackPressable>
+              <FeedbackPressable
                 accessibilityLabel="End voice chat"
                 onPress={close}
                 style={{ width: 58, height: 58, borderRadius: 29, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FF4655' }}
               >
                 <X size={28} color="#FFFFFF" />
-              </Pressable>
+              </FeedbackPressable>
             </View>
           )}
         </View>
 
         <Modal visible={plusOpen} transparent animationType="slide" onRequestClose={() => setPlusOpen(false)}>
-          <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.42)', justifyContent: 'flex-end' }} onPress={() => setPlusOpen(false)}>
+          <FeedbackPressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.42)', justifyContent: 'flex-end' }} onPress={() => setPlusOpen(false)}>
             <View style={{ backgroundColor: dark ? '#111111' : '#FFFFFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, paddingBottom: Math.max(24, insets.bottom + 14), gap: 10 }}>
               {[
                 { label: 'Ask AI Coach', icon: Send, action: () => { setPlusOpen(false); setAskOpen(true); } },
@@ -872,7 +873,7 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
                 { label: 'Photo', icon: ImageIcon, action: () => void sendPhoto(false) },
                 { label: 'Share transcript', icon: Share2, action: () => void shareTranscript() },
               ].map(item => (
-                <Pressable
+                <FeedbackPressable
                   key={item.label}
                   accessibilityLabel={item.label}
                   onPress={item.action}
@@ -880,28 +881,28 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
                 >
                   <item.icon size={22} color={surfaceText} />
                   <Text style={{ color: surfaceText, fontSize: 16, fontWeight: '800' }}>{item.label}</Text>
-                </Pressable>
+                </FeedbackPressable>
               ))}
             </View>
-          </Pressable>
+          </FeedbackPressable>
         </Modal>
 
         <Modal visible={settingsOpen} transparent animationType="slide" onRequestClose={() => setSettingsOpen(false)}>
-          <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.42)', justifyContent: 'flex-end' }} onPress={() => setSettingsOpen(false)}>
-            <Pressable style={{ backgroundColor: dark ? '#111111' : '#FFFFFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, paddingBottom: Math.max(24, insets.bottom + 14), gap: 16 }}>
+          <FeedbackPressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.42)', justifyContent: 'flex-end' }} onPress={() => setSettingsOpen(false)}>
+            <FeedbackPressable style={{ backgroundColor: dark ? '#111111' : '#FFFFFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, paddingBottom: Math.max(24, insets.bottom + 14), gap: 16 }}>
               <Text style={{ color: surfaceText, fontSize: 20, fontWeight: '900' }}>Voice settings</Text>
               <View style={{ gap: 8 }}>
                 <Text style={{ color: mutedText, fontWeight: '800' }}>Voice</Text>
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   {VOICES.map(item => (
-                    <Pressable
+                    <FeedbackPressable
                       key={item.value}
                       accessibilityLabel={`${item.label} voice`}
                       onPress={() => setVoiceName(item.value)}
                       style={{ flex: 1, minHeight: 46, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: voiceName === item.value ? '#2563EB' : surface }}
                     >
                       <Text style={{ color: voiceName === item.value ? '#FFFFFF' : surfaceText, fontWeight: '900' }}>{item.label}</Text>
-                    </Pressable>
+                    </FeedbackPressable>
                   ))}
                 </View>
               </View>
@@ -909,26 +910,26 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
                 <Text style={{ color: mutedText, fontWeight: '800' }}>Language</Text>
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   {LANGUAGES.map(item => (
-                    <Pressable
+                    <FeedbackPressable
                       key={item.value}
                       accessibilityLabel={`${item.label} language`}
                       onPress={() => setLanguage(item.value)}
                       style={{ flex: 1, minHeight: 46, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: language === item.value ? '#2563EB' : surface }}
                     >
                       <Text style={{ color: language === item.value ? '#FFFFFF' : surfaceText, fontWeight: '900' }}>{item.label}</Text>
-                    </Pressable>
+                    </FeedbackPressable>
                   ))}
                 </View>
               </View>
-              <Pressable
+              <FeedbackPressable
                 accessibilityLabel="Apply voice settings"
                 onPress={() => void applySettings()}
                 style={{ minHeight: 54, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: '#2563EB' }}
               >
                 <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '900' }}>Apply and reconnect</Text>
-              </Pressable>
-            </Pressable>
-          </Pressable>
+              </FeedbackPressable>
+            </FeedbackPressable>
+          </FeedbackPressable>
         </Modal>
       </KeyboardAvoidingView>
     </Modal>

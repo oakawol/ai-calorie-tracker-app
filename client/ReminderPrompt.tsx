@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Animated, Modal, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, Modal, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { usePathname } from 'expo-router';
 import { BellRing, Coffee, Droplets, Moon, Sun, X } from 'lucide-react-native';
 import PixelAvatar from './PixelAvatar';
@@ -19,6 +19,7 @@ import {
 } from '../shared/reminderPrompt';
 import { hapticGoalCelebration, hapticStrongSelection } from '../src/utils/haptics';
 import { reminderPlan } from '../shared/appSettingsLogic';
+import { FeedbackPressable } from './Motion';
 
 const APP_LAUNCHED_AT = Date.now();
 
@@ -182,7 +183,7 @@ export default function ReminderPrompt() {
             transform: [{ scale }],
           }}
         >
-          <Pressable
+          <FeedbackPressable
             accessibilityRole="button"
             accessibilityLabel="Close reminders"
             disabled={busy}
@@ -204,7 +205,7 @@ export default function ReminderPrompt() {
             }}
           >
             <X color={colors.muted} size={18} strokeWidth={3} />
-          </Pressable>
+          </FeedbackPressable>
 
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ alignItems: 'center', gap: 12, width: '100%' }}>
           <View style={{ width: 112, height: 112, alignItems: 'center', justifyContent: 'center' }}>
@@ -293,7 +294,7 @@ export default function ReminderPrompt() {
             </Text>
           )}
 
-          <Pressable
+          <FeedbackPressable
             accessibilityRole="button"
             accessibilityLabel="Yes, turn on reminders"
             disabled={busy}
@@ -321,9 +322,9 @@ export default function ReminderPrompt() {
             <Text style={{ color: colors.onAccent, fontSize: 19, fontWeight: '900' }}>
               {busy ? 'Turning them on…' : 'Yes, remind me'}
             </Text>
-          </Pressable>
+          </FeedbackPressable>
 
-          <Pressable
+          <FeedbackPressable
             accessibilityRole="button"
             accessibilityLabel="Not now"
             disabled={busy}
@@ -341,7 +342,7 @@ export default function ReminderPrompt() {
             }}
           >
             <Text style={{ color: colors.text, fontSize: 16, fontWeight: '800' }}>Not now</Text>
-          </Pressable>
+          </FeedbackPressable>
           </ScrollView>
         </Animated.View>
       </View>

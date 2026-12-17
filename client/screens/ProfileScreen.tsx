@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
+import { ScrollView, Switch, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
 import { Bell, CalendarRange, ChartNoAxesCombined, CircleUserRound, ImagePlus, PencilLine, Settings as SettingsIcon, ShieldCheck, Sparkles, Target, TriangleAlert } from 'lucide-react-native';
 import NativeIntegrationsCard from '../NativeIntegrationsCard';
@@ -23,6 +23,7 @@ import type { Profile } from '../../shared/types';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
 import { formatHeightCm, formatWaterMl, formatWeightKg, heightCmFromInput, heightValueCm, waterMlFromInput, waterValueMl, weightKgFromInput, weightValueKg, weeklyRateKgFromInput, weeklyRateValueKg } from '../../shared/appSettingsLogic';
+import { FeedbackPressable } from '../Motion';
 
 const GOAL_FIELDS = ['displayName', 'age', 'height', 'weight', 'targetWeight', 'bodyFatPct', 'weeklyRateKg', 'dailyStepsGoal', 'sex', 'calculationBasis', 'activity', 'goal'] as const;
 const sameGoalProfile = (a: Profile, b: Profile) => GOAL_FIELDS.every((field) => (a[field] ?? null) === (b[field] ?? null));
@@ -318,7 +319,7 @@ export default function ProfileScreen() {
         <Text style={s.sub}>How active is your day?</Text>
         <View style={{ gap: 10 }}>
           {([[1.2, 'Mostly sitting', 'Desk job or study all day', 'sitting'], [1.375, 'Lightly active', 'College, home work, some walking', 'standing'], [1.45, 'Moderately active', 'Walking daily or gym 3 to 5 days', 'walking'], [1.625, 'Very active', 'Field work or hard training most days', 'running']] as const).map(([activity, label, note, pose]) => (
-            <Pressable key={activity} accessibilityRole="radio" accessibilityState={{ checked: p.activity === activity }} accessibilityLabel={label} onPress={() => { void hapticTabSelect(); setP({ ...p, activity }); }}
+            <FeedbackPressable key={activity} accessibilityRole="radio" accessibilityState={{ checked: p.activity === activity }} accessibilityLabel={label} onPress={() => { void hapticTabSelect(); setP({ ...p, activity }); }}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 16, borderWidth: 1, borderColor: p.activity === activity ? C.coral : C.line, backgroundColor: p.activity === activity ? C.coral : C.cardInner }}>
               <View style={{ width: 72, height: 72, borderRadius: 16, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
                 <PixelAvatar spriteId={COMPANION_SPRITE_ID} size={64} pose={pose} selected={p.activity === activity} bare interactive={false} />
@@ -332,15 +333,15 @@ export default function ProfileScreen() {
                   <Text style={{ color: C.coral, fontSize: 19, fontWeight: '900' }}>✓</Text>
                 </View>
               )}
-            </Pressable>
+            </FeedbackPressable>
           ))}
         </View>
         <Text style={s.sub}>Your focus</Text>
         <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
           {(['lose', 'maintain', 'gain'] as const).map((goal) => (
-            <Pressable key={goal} accessibilityRole="radio" accessibilityState={{ checked: p.goal === goal }} accessibilityLabel={goal === 'lose' ? 'Lose weight' : goal === 'gain' ? 'Build muscle' : 'Maintain'} onPress={() => { void hapticStrongSelection(); setP({ ...p, goal }); }} style={[s.pill, p.goal === goal && { backgroundColor: C.coral, borderColor: C.coral }]}>
+            <FeedbackPressable key={goal} accessibilityRole="radio" accessibilityState={{ checked: p.goal === goal }} accessibilityLabel={goal === 'lose' ? 'Lose weight' : goal === 'gain' ? 'Build muscle' : 'Maintain'} onPress={() => { void hapticStrongSelection(); setP({ ...p, goal }); }} style={[s.pill, p.goal === goal && { backgroundColor: C.coral, borderColor: C.coral }]}>
               <Text style={[s.pillText, p.goal === goal && { color: C.onAccent }]}>{goal === 'lose' ? 'Lose weight' : goal === 'gain' ? 'Build muscle' : 'Maintain'}</Text>
-            </Pressable>
+            </FeedbackPressable>
           ))}
         </View>
         <Button title={showCalculation ? 'Hide calculation detail' : 'See calculation detail'} secondary onPress={() => setShowCalculation(value => !value)} />
@@ -397,20 +398,20 @@ export default function ProfileScreen() {
           <Text style={[s.label, { color: C.danger }]}>Delete account</Text>
           <Text style={[s.sub, { color: C.text }]}>This permanently deletes your Oakawol account, diary and private meal photos from the live server. Private backups expire within 14 days. This cannot be undone.</Text>
           {!confirmDelete ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Delete my account" disabled={busy} onPress={() => setConfirmDelete(true)}
+            <FeedbackPressable accessibilityRole="button" accessibilityLabel="Delete my account" disabled={busy} onPress={() => setConfirmDelete(true)}
               style={{ backgroundColor: C.danger, borderRadius: 12, paddingVertical: 14, alignItems: 'center' }}>
               <Text style={{ color: C.onDanger, fontSize: 14, fontWeight: '900' }}>Delete my account</Text>
-            </Pressable>
+            </FeedbackPressable>
           ) : (
             <>
               <Text style={[s.sub, { color: C.danger, fontWeight: '800' }]}>Type DELETE to confirm. This cannot be undone.</Text>
               <TextInput accessibilityLabel="Type DELETE to confirm account deletion" value={deleteText} onChangeText={setDeleteText} autoCapitalize="characters" autoCorrect={false}
                 placeholder="DELETE" placeholderTextColor={C.muted} style={[s.input, { borderColor: C.danger, color: C.text, backgroundColor: C.dangerSurfaceInner }]} selectionColor={C.danger} cursorColor={C.danger} />
-              <Pressable accessibilityRole="button" accessibilityLabel="Permanently delete my account" disabled={busy || deleteText !== 'DELETE'}
+              <FeedbackPressable accessibilityRole="button" accessibilityLabel="Permanently delete my account" disabled={busy || deleteText !== 'DELETE'}
                 onPress={() => void act(async () => { await n.deleteAccount(); setConfirmDelete(false); setDeleteText(''); }, 'Your account and private photos were deleted.')}
                 style={{ backgroundColor: deleteText === 'DELETE' ? C.danger : C.dangerSurfaceInner, borderWidth: 1, borderColor: C.danger, borderRadius: 12, paddingVertical: 14, alignItems: 'center' }}>
                 <Text style={{ color: deleteText === 'DELETE' ? C.onDanger : C.muted, fontSize: 14, fontWeight: '900' }}>Permanently delete my account</Text>
-              </Pressable>
+              </FeedbackPressable>
               <Button title="Keep my account" secondary disabled={busy} onPress={() => { setConfirmDelete(false); setDeleteText(''); }} />
             </>
           )}

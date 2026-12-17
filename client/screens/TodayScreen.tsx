@@ -1,6 +1,6 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing, Modal, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, Modal, Platform, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect, useIsFocused } from 'expo-router';
@@ -371,7 +371,7 @@ export default function TodayScreen() {
         </View>)}
       </Card>
 
-      <Pressable accessibilityRole="button" accessibilityLabel="Open Nutrition for vitamins and minerals" onPress={() => go('/log')}>
+      <FeedbackPressable accessibilityRole="button" accessibilityLabel="Open Nutrition for vitamins and minerals" onPress={() => go('/log')}>
         <Card>
           <View style={s.row}>
             <Text style={s.label}>Vitamins and Minerals</Text>
@@ -383,12 +383,12 @@ export default function TodayScreen() {
           </View>)}
           <LowChips low={micros.low} onPress={() => go('/log')} />
         </Card>
-      </Pressable>
+      </FeedbackPressable>
 
       <HydrationCard date={today} />
 
       <Card>
-        <Pressable accessibilityRole="button" accessibilityLabel="Toggle minimum burn details" accessibilityState={{ expanded: burnOpen }}
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel="Toggle minimum burn details" accessibilityState={{ expanded: burnOpen }}
           onPress={() => { void hapticStrongSelection(); setBurnOpen(v => !v); }} style={[s.row, { flexWrap: 'wrap' }]}>
           <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
             <Text style={s.label}>Min burn today</Text>
@@ -396,7 +396,7 @@ export default function TodayScreen() {
           </View>
           <Text style={{ color: C.coral, fontSize: compact ? 21 : 24, lineHeight: 28, fontWeight: '900', includeFontPadding: true }}>{burn ? burn.total.toLocaleString() : '—'}<Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}> kcal</Text></Text>
           {burnOpen ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
-        </Pressable>
+        </FeedbackPressable>
         {burnOpen && (burn ? <View style={{ gap: 10 }}>
           {([
             ['Base BMR', burn.baseBmr, 'Resting body energy'],
@@ -424,7 +424,7 @@ export default function TodayScreen() {
         </View>
         {n.routines.length ? n.routines.map(routine => {
           const done = routine.doneDates.includes(today);
-          return <Pressable key={routine.id} accessibilityRole="checkbox" accessibilityState={{ checked: done }} accessibilityLabel={'Routine ' + routine.name}
+          return <FeedbackPressable key={routine.id} accessibilityRole="checkbox" accessibilityState={{ checked: done }} accessibilityLabel={'Routine ' + routine.name}
             onPress={() => void act(async () => { await n.toggleRoutine(routine.id, today); void hapticTabSelect(); })}
             style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: done ? C.coral : C.cardInner, borderColor: done ? C.coral : C.line, borderWidth: 1, borderRadius: 16, padding: 14 }}>
             <View style={{ width: 26, height: 26, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: done ? C.onAccent : C.card, borderColor: done ? C.onAccent : C.line, borderWidth: 1 }}>
@@ -435,7 +435,7 @@ export default function TodayScreen() {
               {!!routine.time && <Text style={{ color: done ? C.onAccent : C.muted, fontSize: 12 }}>{routine.time}</Text>}
             </View>
             <Text style={{ color: done ? C.onAccent : C.muted, fontSize: 12, fontWeight: '900' }}>{done ? 'Done' : 'Tap when done'}</Text>
-          </Pressable>;
+          </FeedbackPressable>;
         }) : <Text style={s.sub}>No routines yet. Add a small one like morning walk or protein first.</Text>}
         <RoutineAddRow compact={compact} busy={busy} onAdd={async name => { let done = false; await act(async () => { await n.addRoutine(name); done = true; }); return done; }} />
       </Card>
@@ -443,16 +443,16 @@ export default function TodayScreen() {
       {!!error && <FeedbackBanner kind="error" message={error} />}
 
       <View style={{ flexDirection: 'row', gap: 12 }}>
-        {([['resources', 'Resources', BookOpen, C.blue], ['rewards', 'Rewards', Gift, C.yellow]] as const).map(([id, label, Icon, color]) => <Pressable key={id}
+        {([['resources', 'Resources', BookOpen, C.blue], ['rewards', 'Rewards', Gift, C.yellow]] as const).map(([id, label, Icon, color]) => <FeedbackPressable key={id}
           accessibilityRole="button" accessibilityLabel={'Open ' + label} onPress={() => { void hapticTabSelect(); setSheet(id); }}
           style={{ flex: 1, minWidth: 0, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 20, padding: compact ? 14 : 18, gap: 8 }}>
           <Icon color={color} size={23} />
           <Text style={{ color: C.text, fontSize: 16, fontWeight: '900' }}>{label}</Text>
           <Text style={[s.sub, { fontSize: 12 }]}>{id === 'resources' ? 'Simple honest tips' : 'Streak and freezes'}</Text>
-        </Pressable>)}
+        </FeedbackPressable>)}
       </View>
 
-      <Pressable accessibilityRole="button" accessibilityLabel="Open Nutrition meals" onPress={() => go('/log')}>
+      <FeedbackPressable accessibilityRole="button" accessibilityLabel="Open Nutrition meals" onPress={() => go('/log')}>
         <Card>
           <View style={s.row}>
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
@@ -472,7 +472,7 @@ export default function TodayScreen() {
           </View>
           <Text style={[s.sub, { fontSize: 12 }]}>Full meals live in the Nutrition tab.</Text>
         </Card>
-      </Pressable>
+      </FeedbackPressable>
 
       <View style={{ height: 18 }} />
     </Page>
@@ -486,8 +486,8 @@ export default function TodayScreen() {
     <FloatingAdd />
     <StepsDetailModal visible={stepsOpen} onClose={() => setStepsOpen(false)} owner={owner} stepsGoal={stepsGoal} />
     <Modal visible={sheet !== null} transparent animationType="slide" onRequestClose={() => setSheet(null)}>
-      <Pressable accessibilityLabel="Close sheet" onPress={() => setSheet(null)} style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'flex-end' }}>
-        <Pressable accessible={false} onPress={() => undefined} style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 2, borderColor: C.line, maxHeight: '90%', paddingHorizontal: compact ? 16 : 24, paddingTop: 20, paddingBottom: Math.max(24, insets.bottom + 16), gap: 14 }}>
+      <FeedbackPressable accessibilityLabel="Close sheet" onPress={() => setSheet(null)} style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'flex-end' }}>
+        <FeedbackPressable accessible={false} onPress={() => undefined} style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 2, borderColor: C.line, maxHeight: '90%', paddingHorizontal: compact ? 16 : 24, paddingTop: 20, paddingBottom: Math.max(24, insets.bottom + 16), gap: 14 }}>
           {sheet === 'resources' ? <>
             <Text style={{ color: C.text, fontSize: 22, fontWeight: '900' }}>Resources</Text>
             {[
@@ -518,8 +518,8 @@ export default function TodayScreen() {
             </View>
           </>}
           <Button title="Close" secondary onPress={() => setSheet(null)} />
-        </Pressable>
-      </Pressable>
+        </FeedbackPressable>
+      </FeedbackPressable>
     </Modal>
   </>;
 }

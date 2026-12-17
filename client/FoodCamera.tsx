@@ -20,6 +20,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { preparePhotoBase64 } from '../src/services/preparePhoto';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import { C } from './ui';
+import { FeedbackPressable } from './Motion';
 
 type CapturedPhoto = { uri: string; base64: string; dataUri: string; width?: number; height?: number };
 
@@ -339,10 +340,10 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
 
   const permissionScreen = (
     <View style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 18, paddingHorizontal: 26 }}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Close camera" onPress={close}
+      <FeedbackPressable accessibilityRole="button" accessibilityLabel="Close camera" onPress={close}
         style={{ width: 46, height: 46, borderRadius: 999, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center' }}>
         <X size={24} color={C.text} />
-      </Pressable>
+      </FeedbackPressable>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16 }}>
         <View style={{ width: 132, height: 132, borderRadius: 999, backgroundColor: C.bg === '#FFFFFF' ? '#FFE8D6' : '#2A1A0E', alignItems: 'center', justifyContent: 'center' }}>
           <Camera size={62} color="#FF8A3D" fill="#FF8A3D" />
@@ -353,7 +354,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
         </Text>
         {!!error && <Text accessibilityRole="alert" style={{ color: C.red, fontSize: 13, fontWeight: '700', textAlign: 'center' }}>{error}</Text>}
         <View style={{ width: '100%', gap: 12, marginTop: 10 }}>
-          <Pressable accessibilityRole="button" accessibilityLabel={permission?.canAskAgain ? 'Allow camera' : 'Open Settings'}
+          <FeedbackPressable accessibilityRole="button" accessibilityLabel={permission?.canAskAgain ? 'Allow camera' : 'Open Settings'}
             onPress={() => {
               void hapticButtonPress();
               if (permission?.canAskAgain) void requestPermission();
@@ -361,11 +362,11 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
             }}
             style={{ minHeight: 58, borderRadius: 999, backgroundColor: C.text, alignItems: 'center', justifyContent: 'center' }}>
             <Text style={{ color: C.bg, fontSize: 16, fontWeight: '900' }}>{permission?.canAskAgain ? 'Allow camera' : 'Open Settings'}</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Choose from gallery" onPress={() => void pickGallery()}
+          </FeedbackPressable>
+          <FeedbackPressable accessibilityRole="button" accessibilityLabel="Choose from gallery" onPress={() => void pickGallery()}
             style={{ minHeight: 58, borderRadius: 999, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center' }}>
             <Text style={{ color: C.text, fontSize: 16, fontWeight: '900' }}>Choose from gallery</Text>
-          </Pressable>
+          </FeedbackPressable>
         </View>
       </View>
       <Text style={{ color: C.muted, fontSize: 13, fontWeight: '800', textAlign: 'center' }}>{chipLabel}</Text>
@@ -383,15 +384,15 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
         style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
       <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#000000', opacity: darkPreview ? 0.48 : 0.30 }} />
       <View style={{ paddingTop: insets.top + 10, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Retake photo"
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel="Retake photo"
           onPress={() => { void hapticTabSelect(); setCaptured(null); resetPreviewTransform(false); setError(''); }}
           style={{ minHeight: 44, borderRadius: 999, backgroundColor: darkPreview ? 'rgba(0,0,0,0.72)' : 'rgba(255,255,255,0.92)', borderColor: darkPreview ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.14)', borderWidth: 1, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ color: darkPreview ? '#FFFFFF' : '#000000', fontSize: 15, fontWeight: '800' }}>Retake</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Use photo" onPress={analyze}
+        </FeedbackPressable>
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel="Use photo" onPress={analyze}
           style={{ minHeight: 44, borderRadius: 999, backgroundColor: darkPreview ? '#FFFFFF' : '#000000', paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ color: darkPreview ? '#000000' : '#FFFFFF', fontSize: 15, fontWeight: '900' }}>Use photo</Text>
-        </Pressable>
+        </FeedbackPressable>
       </View>
       <View style={{ alignItems: 'center', marginTop: 12 }}>{chip}</View>
       <View
@@ -454,26 +455,26 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
         </View>
         </>}
         {!!error && <Text accessibilityRole="alert" style={{ color: darkPreview ? '#FF8A8A' : '#C62828', fontSize: 13, fontWeight: '700' }}>{error}</Text>}
-        <Pressable accessibilityRole="button" accessibilityLabel={actionLabel} disabled={busy} onPress={analyze}
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel={actionLabel} disabled={busy} onPress={analyze}
           style={{ minHeight: 58, borderRadius: 999, backgroundColor: '#FF8A3D', alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.6 : 1 }}>
           <Text style={{ color: '#1A0E02', fontSize: 17, fontWeight: '900' }}>{actionLabel}</Text>
-        </Pressable>
+        </FeedbackPressable>
       </View>
     </KeyboardAvoidingView>
   );
   const cameraScreen = (
     <View style={{ flex: 1, backgroundColor: '#000000' }}>
       <View style={{ paddingTop: insets.top + 10, paddingBottom: 12, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#000000', zIndex: 3 }}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close camera" onPress={close}
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel="Close camera" onPress={close}
           style={{ width: 46, height: 46, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.12)', borderColor: 'rgba(255,255,255,0.30)', borderWidth: 1, alignItems: 'center', justifyContent: 'center' }}>
           <X size={25} color="#FFFFFF" />
-        </Pressable>
+        </FeedbackPressable>
         {chip}
-        <Pressable accessibilityRole="button" accessibilityLabel={flash === 'off' ? 'Flash off' : 'Flash on'} accessibilityState={{ selected: flash !== 'off' }}
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel={flash === 'off' ? 'Flash off' : 'Flash on'} accessibilityState={{ selected: flash !== 'off' }}
           onPress={() => { void hapticTabSelect(); setFlash(current => current === 'off' ? 'on' : 'off'); }}
           style={{ width: 46, height: 46, borderRadius: 999, backgroundColor: flash === 'off' ? 'rgba(255,255,255,0.12)' : 'rgba(255,138,61,0.30)', borderColor: 'rgba(255,255,255,0.30)', borderWidth: 1, alignItems: 'center', justifyContent: 'center' }}>
           {flash === 'off' ? <ZapOff size={23} color="#FFFFFF" /> : <Zap size={23} color="#FFB37A" fill="#FFB37A" />}
-        </Pressable>
+        </FeedbackPressable>
       </View>
       <View style={{ flex: 1, overflow: 'hidden' }} {...viewfinderResponder.panHandlers}>
         <CameraView ref={cameraRef} style={{ flex: 1 }} facing={facing} flash={flash} zoom={zoom} autofocus={autofocus} />
@@ -518,30 +519,30 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
           {([['1x', 0], ['2x', 0.35]] as const).map(([label, value]) => {
             const selected = value === 0 ? zoom < 0.18 : zoom >= 0.18;
             return (
-              <Pressable key={label} accessibilityRole="button" accessibilityLabel={'Zoom ' + label} accessibilityState={{ selected }}
+              <FeedbackPressable key={label} accessibilityRole="button" accessibilityLabel={'Zoom ' + label} accessibilityState={{ selected }}
                 onPress={() => { void hapticTabSelect(); setZoom(value); }}
                 style={{ minWidth: 52, minHeight: 38, borderRadius: 999, backgroundColor: selected ? '#FFFFFF' : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
                 <Text style={{ color: selected ? '#000000' : '#FFFFFF', fontSize: 14, fontWeight: '900' }}>{label}</Text>
-              </Pressable>
+              </FeedbackPressable>
             );
           })}
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Choose from gallery" onPress={() => void pickGallery()}
+          <FeedbackPressable accessibilityRole="button" accessibilityLabel="Choose from gallery" onPress={() => void pickGallery()}
             style={{ width: 54, height: 54, borderRadius: 14, overflow: 'hidden', borderColor: '#FFFFFF', borderWidth: 2, backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' }}>
             {lastThumb
               ? <Image fadeDuration={0} source={{ uri: lastThumb }} resizeMode="cover" style={{ width: '100%', height: '100%' }} />
               : <Images size={26} color="#FFFFFF" />}
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Take photo" disabled={busy} onPress={() => void capture()}
+          </FeedbackPressable>
+          <FeedbackPressable accessibilityRole="button" accessibilityLabel="Take photo" disabled={busy} onPress={() => void capture()}
             style={{ width: 82, height: 82, borderRadius: 999, borderColor: '#FFFFFF', borderWidth: 5, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.6 : 1 }}>
             <View style={{ width: 66, height: 66, borderRadius: 999, backgroundColor: '#FFFFFF' }} />
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Flip camera"
+          </FeedbackPressable>
+          <FeedbackPressable accessibilityRole="button" accessibilityLabel="Flip camera"
             onPress={() => { void hapticTabSelect(); setFacing(current => current === 'back' ? 'front' : 'back'); }}
             style={{ width: 54, height: 54, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.14)', borderColor: 'rgba(255,255,255,0.30)', borderWidth: 1, alignItems: 'center', justifyContent: 'center' }}>
             <SwitchCamera size={27} color="#FFFFFF" />
-          </Pressable>
+          </FeedbackPressable>
         </View>
       </View>
     </View>

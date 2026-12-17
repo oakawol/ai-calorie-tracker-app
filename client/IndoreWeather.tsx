@@ -4,7 +4,7 @@ import {
   Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, Haze, Moon, RefreshCw, Sun, X,
 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Modal, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Animated, Modal, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { isIndoreWeather, type IndoreWeather as WeatherData, type WeatherIconKind } from '../shared/weather';
 import { CALORIE_API_URL } from '../src/lib/oracleAuth';
@@ -12,6 +12,7 @@ import { useAppTheme } from '../src/theme/ThemeContext';
 import { hapticButtonPress, hapticStrongSelection } from '../src/utils/haptics';
 import AnimatedWeatherIcon from './AnimatedWeatherIcon';
 import { C } from './ui';
+import { FeedbackPressable } from './Motion';
 
 const CACHE_KEY = 'oakawol.indoreWeather.v1';
 const REFRESH_MS = 10 * 60 * 1000;
@@ -149,7 +150,7 @@ export default React.memo(function IndoreWeather() {
   ] : [];
 
   return <>
-    <Pressable
+    <FeedbackPressable
       accessibilityRole="button"
       accessibilityLabel={weather ? `Indore weather ${Math.round(weather.temperature)} degrees. Tap for detail.` : 'Indore weather loading. Tap for detail.'}
       onPress={showDetail}
@@ -181,17 +182,17 @@ export default React.memo(function IndoreWeather() {
         <Text numberOfLines={1} style={{ color: C.text, fontSize: 13.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>Indore</Text>
         <Text numberOfLines={1} style={{ color: C.muted, fontSize: 14.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>—°</Text>
       </>}
-    </Pressable>
+    </FeedbackPressable>
 
     <Modal visible={open} transparent animationType="none" onRequestClose={closeDetail}>
-      <Pressable accessibilityLabel="Close weather detail" onPress={closeDetail} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'flex-start', paddingHorizontal: 16, paddingTop: Math.max(insets.top + 54, 76), paddingBottom: Math.max(insets.bottom + 18, 24) }}>
+      <FeedbackPressable accessibilityLabel="Close weather detail" onPress={closeDetail} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'flex-start', paddingHorizontal: 16, paddingTop: Math.max(insets.top + 54, 76), paddingBottom: Math.max(insets.bottom + 18, 24) }}>
         <Animated.View style={{ opacity, transform: [{ scale }], width: '100%', maxWidth: 560, alignSelf: 'center', borderRadius: 28, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, padding: width < 350 ? 18 : 22, gap: 16 }}>
-          <Pressable accessible={false} onPress={() => undefined} style={{ gap: 16 }}>
+          <FeedbackPressable accessible={false} onPress={() => undefined} style={{ gap: 16 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
               <Text style={{ color: C.text, fontSize: 25, lineHeight: 31, fontWeight: '900', includeFontPadding: true }}>Indore</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel="Close weather" onPress={closeDetail} hitSlop={10} style={({ pressed }) => ({ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, transform: [{ scale: pressed ? 0.94 : 1 }] })}>
+              <FeedbackPressable accessibilityRole="button" accessibilityLabel="Close weather" onPress={closeDetail} hitSlop={10} style={({ pressed }) => ({ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, transform: [{ scale: pressed ? 0.94 : 1 }] })}>
                 <X color={C.text} size={19} strokeWidth={2.6} />
-              </Pressable>
+              </FeedbackPressable>
             </View>
 
             {weather ? <>
@@ -229,13 +230,13 @@ export default React.memo(function IndoreWeather() {
               <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, fontWeight: '700', textAlign: 'center' }}>{loading ? 'No temperature is shown until real weather arrives.' : 'Check your internet and tap refresh.'}</Text>
             </View>}
 
-            <Pressable accessibilityRole="button" accessibilityLabel="Refresh Indore weather" disabled={refreshing} onPress={() => { void hapticButtonPress(); void refresh(true); }} style={({ pressed }) => ({ minHeight: 44, borderRadius: 999, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, opacity: refreshing ? 0.65 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] })}>
+            <FeedbackPressable accessibilityRole="button" accessibilityLabel="Refresh Indore weather" disabled={refreshing} onPress={() => { void hapticButtonPress(); void refresh(true); }} style={({ pressed }) => ({ minHeight: 44, borderRadius: 999, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, opacity: refreshing ? 0.65 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] })}>
               {refreshing ? <ActivityIndicator color={C.blue} size="small" /> : <RefreshCw color={C.blue} size={17} strokeWidth={2.5} />}
               <Text style={{ color: C.text, fontSize: 13.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{weather ? `Updated ${updatedClock(weather.updatedAt)} · Tap to refresh` : 'Tap to refresh'}</Text>
-            </Pressable>
-          </Pressable>
+            </FeedbackPressable>
+          </FeedbackPressable>
         </Animated.View>
-      </Pressable>
+      </FeedbackPressable>
     </Modal>
   </>;
 });

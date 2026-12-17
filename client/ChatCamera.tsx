@@ -31,6 +31,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import { orientedPhotoDisplayUri } from '../src/services/preparePhoto';
+import { FeedbackPressable } from './Motion';
 
 export type ChatCameraPhotoResult = {
   uri: string;
@@ -109,7 +110,7 @@ function TopControl({
   children: React.ReactNode;
 }) {
   return (
-    <Pressable
+    <FeedbackPressable
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ selected: !!active, disabled: !!disabled }}
@@ -122,7 +123,7 @@ function TopControl({
       style={({ pressed }) => [styles.topControl, disabled && styles.dimmed, pressed && styles.pressed]}
     >
       {children}
-    </Pressable>
+    </FeedbackPressable>
   );
 }
 
@@ -574,26 +575,26 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
             <Text style={styles.centerTitle}>Camera permission needed</Text>
             <Text style={styles.centerSub}>Turn on the camera to take photos and videos.</Text>
             {cameraPermission.canAskAgain ? (
-              <Pressable
+              <FeedbackPressable
                 accessibilityRole="button"
                 accessibilityLabel="Allow camera permission"
                 onPress={() => void askCameraPermission()}
                 style={({ pressed }) => [styles.permissionButton, pressed && styles.pressed]}
               >
                 <Text style={styles.permissionButtonText}>Allow permission</Text>
-              </Pressable>
+              </FeedbackPressable>
             ) : (
               <Text style={styles.centerSub}>Turn on the camera in Settings, then come back.</Text>
             )}
             {message ? <Text style={styles.centerMessage}>{message}</Text> : null}
-            <Pressable
+            <FeedbackPressable
               accessibilityRole="button"
               accessibilityLabel="Close camera"
               onPress={handleClose}
               style={({ pressed }) => [styles.closeTextButton, pressed && styles.pressed]}
             >
               <Text style={styles.closeText}>Close</Text>
-            </Pressable>
+            </FeedbackPressable>
           </View>
         ) : preview ? (
           <KeyboardAvoidingView
@@ -615,7 +616,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                 </View>
               )}
               <View style={[styles.previewTop, { paddingTop: 14 }]}>
-                <Pressable
+                <FeedbackPressable
                   accessibilityRole="button"
                   accessibilityLabel="Retake"
                   onPress={() => {
@@ -628,15 +629,15 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                 >
                   <RotateCcw size={18} color="#FFFFFF" />
                   <Text style={styles.retakeText}>Retake</Text>
-                </Pressable>
-                <Pressable
+                </FeedbackPressable>
+                <FeedbackPressable
                   accessibilityRole="button"
                   accessibilityLabel="Close camera"
                   onPress={handleClose}
                   style={({ pressed }) => [styles.topControl, pressed && styles.pressed]}
                 >
                   <X size={21} color="#FFFFFF" />
-                </Pressable>
+                </FeedbackPressable>
               </View>
             </View>
             <View style={[styles.captionBar, { paddingBottom: insets.bottom + 14 }]}>
@@ -653,14 +654,14 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                   maxLength={2000}
                   style={styles.captionInput}
                 />
-                <Pressable
+                <FeedbackPressable
                   accessibilityRole="button"
                   accessibilityLabel="Send media"
                   onPress={sendPreview}
                   style={({ pressed }) => [styles.sendButton, pressed && styles.pressed]}
                 >
                   <Send size={21} color="#000000" />
-                </Pressable>
+                </FeedbackPressable>
               </View>
             </View>
           </KeyboardAvoidingView>
@@ -744,7 +745,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
 
             <View style={[styles.bottomPanel, { paddingBottom: insets.bottom + 16 }]}>
               {message ? (
-                <Pressable
+                <FeedbackPressable
                   accessibilityRole="button"
                   accessibilityLabel="Dismiss message"
                   onPress={() => setMessage(null)}
@@ -752,11 +753,11 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                 >
                   <Text style={styles.messageText}>{message}</Text>
                   <X size={15} color="#FFFFFF" />
-                </Pressable>
+                </FeedbackPressable>
               ) : null}
 
               <View style={styles.shutterRow}>
-                <Pressable
+                <FeedbackPressable
                   accessibilityRole="button"
                   accessibilityLabel="Open gallery"
                   accessibilityState={{ disabled: recording }}
@@ -769,10 +770,10 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                   ) : (
                     <ImageIcon size={23} color="#FFFFFF" />
                   )}
-                </Pressable>
+                </FeedbackPressable>
 
                 <Animated.View style={{ transform: [{ scale: shutterScale }] }}>
-                  <Pressable
+                  <FeedbackPressable
                     accessibilityRole="button"
                     accessibilityLabel={
                       mode === 'photo'
@@ -797,10 +798,10 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                     ) : (
                       <View style={[styles.shutterInner, mode === 'video' && styles.shutterInnerVideo]} />
                     )}
-                  </Pressable>
+                  </FeedbackPressable>
                 </Animated.View>
 
-                <Pressable
+                <FeedbackPressable
                   accessibilityRole="button"
                   accessibilityLabel="Flip camera"
                   accessibilityState={{ disabled: recording }}
@@ -809,7 +810,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                   style={({ pressed }) => [styles.flipButton, recording && styles.dimmed, pressed && styles.pressed]}
                 >
                   <SwitchCamera size={27} color="#FFFFFF" />
-                </Pressable>
+                </FeedbackPressable>
               </View>
             </View>
           </>

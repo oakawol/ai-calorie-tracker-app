@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { PanResponder, Pressable, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
+import { PanResponder, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
 import { STEPS_MAX, STEPS_MIN, STEPS_STEP, snapSteps, stepsDifficulty } from '../../shared/steps';
 import { hapticDelete, hapticStrongSelection, hapticStrongSnap, hapticTabSelect } from '../utils/haptics';
 import { s } from '../../client/ui';
+import { FeedbackPressable } from '../../client/Motion';
 
 const CHIPS = [
   { label: 'Gentle', range: '4k to 6k', target: 5000, color: '#22C55E' },
@@ -136,7 +137,7 @@ export function StepsSlider({ value, onChange, colors }: {
         {CHIPS.map(chip => {
           const active = label === chip.label;
           return (
-            <Pressable
+            <FeedbackPressable
               key={chip.label}
               accessibilityRole="radio"
               accessibilityLabel={`${chip.label} step goal`}
@@ -146,7 +147,7 @@ export function StepsSlider({ value, onChange, colors }: {
             >
               <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.15} style={{ width: '100%', color: active ? chip.color : colors.muted, fontSize: 12.5, lineHeight: 18, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>{chip.label}</Text>
               <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.1} style={{ width: '100%', color: colors.muted, fontSize: 10.5, lineHeight: 16, fontWeight: '700', textAlign: 'center', includeFontPadding: true }}>{chip.range} steps</Text>
-            </Pressable>
+            </FeedbackPressable>
           );
         })}
       </View>

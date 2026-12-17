@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Pressable, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, Text, View } from 'react-native';
 import PixelAvatar, { type PixelSpriteId } from '../../client/PixelAvatar';
 import { firstNameFrom } from '../../shared/name';
 import { companionLine, type CompanionFocus } from '../../shared/companion';
 import { hapticDelete, hapticTabSelect } from '../utils/haptics';
 import { COMPANION_SPEAK_MS } from '../../shared/companionVisibility';
+import { FeedbackPressable } from '../../client/Motion';
 
 export function RoamingCompanion({ step, focus, name, rate, goal, spriteId, steps, notice }: {
   step: number;
@@ -83,7 +84,7 @@ export function RoamingCompanion({ step, focus, name, rate, goal, spriteId, step
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, maxWidth: 570, width: '100%', alignSelf: 'center' }}>
         <Animated.View style={{ transform: [{ translateX: peekShift }] }}>
-          <Pressable
+          <FeedbackPressable
             accessibilityRole="button"
             accessibilityLabel={peeking ? 'Bring your companion back' : 'Hide companion bubble'}
             onPress={() => {
@@ -99,7 +100,7 @@ export function RoamingCompanion({ step, focus, name, rate, goal, spriteId, step
                 <Text style={{ color: '#4A2E18', fontSize: 10, fontWeight: '900' }}>…</Text>
               </View>
             )}
-          </Pressable>
+          </FeedbackPressable>
         </Animated.View>
         <Animated.View
           pointerEvents="none"

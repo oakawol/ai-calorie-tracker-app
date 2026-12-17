@@ -1,10 +1,11 @@
 import React from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { Check, Helicopter, Mars, Transgender, Venus } from 'lucide-react-native';
 import { GENDER_OPTIONS } from '../shared/gender';
 import type { CalculationBasis, GenderOption } from '../shared/types';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { hapticStrongSelection } from '../src/utils/haptics';
+import { FeedbackPressable } from './Motion';
 
 const ICONS = { male: Mars, female: Venus, transgender: Transgender, attackHelicopter: Helicopter } as const;
 const BASIS_OPTIONS: readonly { value: CalculationBasis; label: string }[] = [
@@ -29,7 +30,7 @@ export default function GenderOptions({ value, calculationBasis, onChange }: {
           const active = value === option.value;
           const Icon = ICONS[option.value];
           return (
-            <Pressable
+            <FeedbackPressable
               key={option.value}
               accessibilityRole="radio"
               accessibilityLabel={option.label}
@@ -49,7 +50,7 @@ export default function GenderOptions({ value, calculationBasis, onChange }: {
               )}
               <Icon color={active ? option.color : colors.muted} size={34} strokeWidth={2.4} />
               <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={1.15} style={{ color: colors.text, fontSize: option.label.length > 12 ? 14 : 16, lineHeight: 21, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>{option.label}</Text>
-            </Pressable>
+            </FeedbackPressable>
           );
         })}
       </View>
@@ -64,7 +65,7 @@ export default function GenderOptions({ value, calculationBasis, onChange }: {
               {BASIS_OPTIONS.map(option => {
                 const active = basis === option.value;
                 return (
-                  <Pressable
+                  <FeedbackPressable
                     key={option.value}
                     accessibilityRole="radio"
                     accessibilityLabel={`Calculation basis ${option.label}`}
@@ -73,7 +74,7 @@ export default function GenderOptions({ value, calculationBasis, onChange }: {
                     style={{ flex: 1, minWidth: 0, minHeight: 46, borderRadius: 13, paddingHorizontal: 6, paddingVertical: 9, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: active ? '#5EC9FF' : colors.line, backgroundColor: active ? '#5EC9FF' : colors.card }}
                   >
                     <Text numberOfLines={2} maxFontSizeMultiplier={1.1} style={{ color: active ? '#111116' : colors.text, fontSize: 12.5, lineHeight: 17, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>{option.label}</Text>
-                  </Pressable>
+                  </FeedbackPressable>
                 );
               })}
             </View>

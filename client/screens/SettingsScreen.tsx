@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, Share, Switch, Text, TextInput, View } from 'react-native';
+import { Share, Switch, Text, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { Check, ChevronDown, ChevronUp, HeartHandshake, Search, Share2 } from 'lucide-react-native';
@@ -30,6 +30,7 @@ import {
 } from '../../shared/videoStorage';
 import { C, s, Page, Card, Heading, Button, Field } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
+import { FeedbackPressable } from '../Motion';
 
 const HOME_NUTRIENTS = ['Protein', 'Fiber', 'Carbs', 'Fat', 'Sugar', 'Sodium', 'Iron', 'Calcium', 'Vitamin C', 'Vitamin D', 'Potassium', 'Magnesium'];
 const LOCAL_KEY = 'oakawol.settings.local.v1';
@@ -61,9 +62,9 @@ const ChoiceRow = React.memo(function ChoiceRow({ label, options, value, onChang
       <Text style={s.sub}>{label}</Text>
       <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
         {options.map((option) => (
-          <Pressable key={option} accessibilityLabel={`${label} ${option}`} onPress={() => { void hapticTabSelect(); onChange(option); }} style={[s.pill, value === option && { backgroundColor: C.coral }]}>
+          <FeedbackPressable key={option} accessibilityLabel={`${label} ${option}`} onPress={() => { void hapticTabSelect(); onChange(option); }} style={[s.pill, value === option && { backgroundColor: C.coral }]}>
             <Text style={[s.pillText, value === option && { color: C.onAccent }]}>{option}</Text>
-          </Pressable>
+          </FeedbackPressable>
         ))}
       </View>
     </View>
@@ -85,7 +86,7 @@ const SegmentSlider = React.memo(function SegmentSlider({ label, value, min, max
           const segmentValue = min + index * step;
           const active = segmentValue <= value;
           return (
-            <Pressable
+            <FeedbackPressable
               key={segmentValue}
               accessibilityLabel={`${label} ${format(segmentValue)}`}
               onPress={() => { void hapticWheelTick(); onChange(segmentValue); }}
@@ -168,14 +169,14 @@ export default function SettingsScreen() {
   }, [n.user?.id, openSection]);
 
   const sectionHeader = (title: string) => (
-    <Pressable
+    <FeedbackPressable
       accessibilityLabel={`Toggle ${title}`}
       onPress={() => { void hapticTabSelect(); setOpenSection(openSection === title ? '' : title); }}
       style={s.row}
     >
       <Text style={[s.label, { flex: 1, minWidth: 0 }]}>{title}</Text>
       {openSection === title ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
-    </Pressable>
+    </FeedbackPressable>
   );
 
   const glassLabel = (ml: number) => formatWaterMl(ml, settings.waterUnit);
@@ -265,7 +266,7 @@ export default function SettingsScreen() {
                 {HOME_NUTRIENTS.map((nutrient) => {
                   const active = settings.homeNutrients.includes(nutrient);
                   return (
-                    <Pressable
+                    <FeedbackPressable
                       key={nutrient}
                       accessibilityLabel={`Home nutrient ${nutrient}`}
                       onPress={() => {
@@ -281,7 +282,7 @@ export default function SettingsScreen() {
                     >
                       {active && <Check color={C.onAccent} size={13} />}
                       <Text style={[s.pillText, active && { color: C.onAccent }]}>{nutrient}</Text>
-                    </Pressable>
+                    </FeedbackPressable>
                   );
                 })}
               </View>
@@ -296,9 +297,9 @@ export default function SettingsScreen() {
               <Text style={s.sub}>Glass size</Text>
               <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                 {[100, 150, 200, 250, 300].map((ml) => (
-                  <Pressable key={ml} accessibilityLabel={`Glass size ${glassLabel(ml)}`} onPress={() => { void hapticWheelTick(); void n.updateAppSettings({ glassSizeMl: ml }); }} style={[s.pill, settings.glassSizeMl === ml && { backgroundColor: C.coral }]}>
+                  <FeedbackPressable key={ml} accessibilityLabel={`Glass size ${glassLabel(ml)}`} onPress={() => { void hapticWheelTick(); void n.updateAppSettings({ glassSizeMl: ml }); }} style={[s.pill, settings.glassSizeMl === ml && { backgroundColor: C.coral }]}>
                     <Text style={[s.pillText, settings.glassSizeMl === ml && { color: C.onAccent }]}>{glassLabel(ml)}</Text>
-                  </Pressable>
+                  </FeedbackPressable>
                 ))}
               </View>
 

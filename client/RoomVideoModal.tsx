@@ -23,6 +23,7 @@ import {
 import { roomMediaCachedUriSync, roomVideoSource, type RoomMessage } from '../src/lib/roomChat';
 import { startRoomVideoSave, type RoomVideoSaveTask } from '../src/lib/roomVideoActions';
 import { hapticButtonPress, hapticStrongSelection } from '../src/utils/haptics';
+import { FeedbackPressable } from './Motion';
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'permission' | 'error';
 type VideoModule = typeof import('expo-video');
@@ -185,7 +186,7 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
         nativeControls={false}
         requiresLinearPlayback={false}
       />
-      <Pressable
+      <FeedbackPressable
         accessibilityLabel={playing ? 'Pause video' : 'Play video'}
         onPress={togglePlayback}
         style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}
@@ -216,19 +217,19 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
       {status === 'error' && (
         <View style={{ position: 'absolute', left: 24, right: 24, top: '42%', borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.78)', padding: 20, alignItems: 'center', gap: 14 }}>
           <Text style={{ color: '#FFFFFF', fontSize: 18, lineHeight: 24, fontWeight: '800', textAlign: 'center', includeFontPadding: true }}>Video could not be opened</Text>
-          <Pressable
+          <FeedbackPressable
             accessibilityLabel="Try playing video again"
             onPress={retryPlayback}
             style={{ minHeight: 48, borderRadius: 16, backgroundColor: '#FFA637', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 }}
           >
             <Text style={{ color: '#2D1E05', fontSize: 17, lineHeight: 22, fontWeight: '900', includeFontPadding: true }}>Try again</Text>
-          </Pressable>
+          </FeedbackPressable>
         </View>
       )}
 
       <View style={{ position: 'absolute', left: 14, right: 14, bottom: bottomInset + 12, borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.46)', paddingHorizontal: 12, paddingTop: 8, paddingBottom: 10, gap: 2 }}>
         <View style={{ alignItems: 'flex-end' }}>
-          <Pressable
+          <FeedbackPressable
             accessibilityLabel={`Video speed ${speed}x`}
             accessibilityHint="Tap to change video speed"
             onPress={cycleSpeed}
@@ -244,16 +245,16 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
             })}
           >
             <Text style={{ color: '#2D1E05', fontSize: 17, lineHeight: 22, fontWeight: '900', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{speed}x</Text>
-          </Pressable>
+          </FeedbackPressable>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <Pressable
+          <FeedbackPressable
             accessibilityLabel={playing ? 'Pause video' : 'Play video'}
             onPress={togglePlayback}
             style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(0,0,0,0.72)', alignItems: 'center', justifyContent: 'center' }}
           >
             {playing ? <Pause size={20} color="#FFFFFF" fill="#FFFFFF" /> : <Play size={20} color="#FFFFFF" fill="#FFFFFF" />}
-          </Pressable>
+          </FeedbackPressable>
           <Text style={{ minWidth: 38, color: '#FFFFFF', fontSize: 13, lineHeight: 18, fontWeight: '700', fontVariant: ['tabular-nums'], includeFontPadding: true }}>
             {formatRoomVideoTime(shownTime)}
           </Text>
@@ -432,21 +433,21 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
           </View>
         )}
 
-        <Pressable
+        <FeedbackPressable
           accessibilityLabel="Close full screen video"
           onPress={close}
           style={{ position: 'absolute', left: 16, top: insets.top + 12, width: 46, height: 46, borderRadius: 23, backgroundColor: 'rgba(0,0,0,0.72)', alignItems: 'center', justifyContent: 'center' }}
         >
           <X size={24} color="#FFFFFF" strokeWidth={2.5} />
-        </Pressable>
-        <Pressable
+        </FeedbackPressable>
+        <FeedbackPressable
           accessibilityLabel="Save video to Gallery"
           disabled={!message || saveState === 'saving'}
           onPress={() => void startSave()}
           style={{ position: 'absolute', right: 16, top: insets.top + 12, width: 46, height: 46, borderRadius: 23, backgroundColor: '#FFA637', alignItems: 'center', justifyContent: 'center', opacity: saveState === 'saving' ? 0.65 : 1 }}
         >
           <Download size={23} color="#2D1E05" strokeWidth={2.6} />
-        </Pressable>
+        </FeedbackPressable>
 
         {!!message && saveState === 'saving' && (
           <View style={{ position: 'absolute', left: 16, right: 16, bottom: overlayBottom, borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.82)', padding: 16, gap: 10 }}>
@@ -461,13 +462,13 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
               <Text style={{ flex: 1, color: '#E8EAF2', fontSize: 13, lineHeight: 18, fontWeight: '600', fontVariant: ['tabular-nums'], includeFontPadding: true }}>
                 {roomVideoSizeLabel(progress.writtenBytes)} of {roomVideoSizeLabel(progress.totalBytes || message.bytes)}
               </Text>
-              <Pressable
+              <FeedbackPressable
                 accessibilityLabel="Cancel saving video"
                 onPress={cancelSave}
                 style={{ minHeight: 40, borderRadius: 999, backgroundColor: '#FF505A', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 }}
               >
                 <Text style={{ color: '#FFFFFF', fontSize: 15, lineHeight: 20, fontWeight: '900', includeFontPadding: true }}>Cancel</Text>
-              </Pressable>
+              </FeedbackPressable>
             </View>
           </View>
         )}
@@ -483,20 +484,20 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
           <View style={{ position: 'absolute', left: 16, right: 16, bottom: overlayBottom, borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.86)', padding: 18, alignItems: 'center', gap: 12 }}>
             <Text style={{ color: '#FFFFFF', fontSize: 19, lineHeight: 24, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>Gallery permission is off</Text>
             <View style={{ alignSelf: 'stretch', flexDirection: 'row', gap: 10 }}>
-              <Pressable
+              <FeedbackPressable
                 accessibilityLabel="Dismiss gallery permission message"
                 onPress={() => { void hapticStrongSelection(); setSaveState('idle'); }}
                 style={{ flex: 1, minHeight: 48, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 }}
               >
                 <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '800', includeFontPadding: true }}>Not now</Text>
-              </Pressable>
-              <Pressable
+              </FeedbackPressable>
+              <FeedbackPressable
                 accessibilityLabel="Open Settings"
                 onPress={() => { void hapticStrongSelection(); void Linking.openSettings(); }}
                 style={{ flex: 1, minHeight: 48, borderRadius: 16, backgroundColor: '#FFA637', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 }}
               >
                 <Text style={{ color: '#2D1E05', fontSize: 16, lineHeight: 21, fontWeight: '900', includeFontPadding: true }}>Open Settings</Text>
-              </Pressable>
+              </FeedbackPressable>
             </View>
           </View>
         )}
@@ -505,20 +506,20 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
           <View style={{ position: 'absolute', left: 16, right: 16, bottom: overlayBottom, borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.86)', padding: 18, gap: 12 }}>
             <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 22, fontWeight: '800', textAlign: 'center', includeFontPadding: true }}>{saveError}</Text>
             <View style={{ flexDirection: 'row', gap: 10 }}>
-              <Pressable
+              <FeedbackPressable
                 accessibilityLabel="Dismiss video save error"
                 onPress={() => { void hapticStrongSelection(); setSaveState('idle'); }}
                 style={{ flex: 1, minHeight: 48, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' }}
               >
                 <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '800', includeFontPadding: true }}>Not now</Text>
-              </Pressable>
-              <Pressable
+              </FeedbackPressable>
+              <FeedbackPressable
                 accessibilityLabel="Try saving video again"
                 onPress={() => void startSave()}
                 style={{ flex: 1, minHeight: 48, borderRadius: 16, backgroundColor: '#FFA637', alignItems: 'center', justifyContent: 'center' }}
               >
                 <Text style={{ color: '#2D1E05', fontSize: 16, lineHeight: 21, fontWeight: '900', includeFontPadding: true }}>Try again</Text>
-              </Pressable>
+              </FeedbackPressable>
             </View>
           </View>
         )}

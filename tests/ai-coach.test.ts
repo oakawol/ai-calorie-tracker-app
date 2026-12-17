@@ -48,7 +48,7 @@ describe('premium AI Coach', () => {
   it('keeps old history and Fast Smart routing in the premium screen', () => {
     const screen = readFileSync('client/screens/AiChatScreen.tsx', 'utf8');
     const social = readFileSync('client/screens/RoomChatScreen.tsx', 'utf8');
-    expect(screen).toContain("Today's coach plan");
+    expect(screen).toContain("Today&apos;s coach plan");
     expect(screen).toContain('Coach insight');
     expect(screen).toContain('Message your coach');
     expect(screen).not.toContain('Answers are based on your logged numbers');

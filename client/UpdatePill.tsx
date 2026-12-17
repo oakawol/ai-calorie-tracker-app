@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AppState, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { AppState, Text, useWindowDimensions, View } from 'react-native';
 import * as Updates from 'expo-updates';
 import { usePathname } from 'expo-router';
 import { Download } from 'lucide-react-native';
@@ -10,6 +10,7 @@ import { getUpdateTargetVersion } from '../src/services/appVersion';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 import { C } from './ui';
+import { FeedbackPressable } from './Motion';
 
 export default function UpdatePill() {
   const insets = useSafeAreaInsets();
@@ -79,7 +80,7 @@ export default function UpdatePill() {
           <View style={{ width: 30, height: 30, borderRadius: 999, backgroundColor: C.coral, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
             <Download color={C.onAccent} size={16} strokeWidth={2.6} />
           </View>
-          <Pressable
+          <FeedbackPressable
             accessibilityRole="button"
             accessibilityLabel={state === 'ready' ? `${label}. Tap to restart.` : label}
             disabled={state !== 'ready'}
@@ -90,8 +91,8 @@ export default function UpdatePill() {
             style={{ flex: 1, minWidth: 0, paddingVertical: 4 }}
           >
             <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.15} style={{ color: C.text, fontSize: 13, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{label}</Text>
-          </Pressable>
-          <Pressable
+          </FeedbackPressable>
+          <FeedbackPressable
             accessibilityRole="button"
             accessibilityLabel="Hide update pill"
             onPress={() => {
@@ -101,7 +102,7 @@ export default function UpdatePill() {
             style={{ width: 32, height: 32, flexShrink: 0, borderRadius: 16, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center' }}
           >
             <Text style={{ color: C.text, fontSize: 15, fontWeight: '900', lineHeight: 17 }}>×</Text>
-          </Pressable>
+          </FeedbackPressable>
         </View>
         {(state === 'downloading' || state === 'available' || state === 'ready') && percent !== null && (
           <View style={{ height: 5, borderRadius: 999, backgroundColor: isDark ? '#343641' : '#EDF0F4', marginHorizontal: 18, overflow: 'hidden' }}>

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Modal, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { Modal, Platform, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, usePathname } from 'expo-router';
 import { Camera, Check, Mic, Plus, ScanBarcode, Search, X } from 'lucide-react-native';
@@ -8,6 +8,7 @@ import { useNutritionActions, useNutritionSession } from '../src/store';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import { isTabletLandscape } from '../shared/tabletLayout';
 import { C, s } from './ui';
+import { FeedbackPressable } from './Motion';
 
 const ACTIONS = [
   { label: 'Photo', note: 'Gallery or camera. AI reads the plate.', mode: 'Photo', color: 'purple', icon: Camera },
@@ -31,29 +32,29 @@ export default function FloatingAdd() {
     router.push({ pathname: '/log', params: { mode, t: String(Date.now()) } });
   };
   return <>
-    <Pressable accessibilityRole="button" accessibilityLabel="Add food" accessibilityState={{ expanded: open }}
+    <FeedbackPressable accessibilityRole="button" accessibilityLabel="Add food" accessibilityState={{ expanded: open }}
       onPress={() => { void (tabletLandscape ? hapticStrongSelection() : hapticButtonPress()); setOpen(true); }}
       style={{ position: 'absolute', right: tabletLandscape ? 24 : compact ? 14 : 18, bottom: Math.max(112, insets.bottom + 102), zIndex: 90, width: tabletLandscape ? 68 : compact ? 58 : 62, height: tabletLandscape ? 68 : compact ? 58 : 62, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.coral, borderWidth: 1, borderColor: C.orange, shadowColor: C.orange, shadowOpacity: 0.45, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 6 }}>
       <Plus color={C.onAccent} size={30} strokeWidth={2.8} />
-    </Pressable>
+    </FeedbackPressable>
     <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
-      <Pressable accessibilityLabel="Close add food sheet" onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'flex-end' }}>
-        <Pressable accessible={false} onPress={() => undefined} style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: C.line, maxHeight: '92%', padding: compact ? 16 : 22, paddingBottom: Math.max(22, insets.bottom + 14), gap: 14 }}>
+      <FeedbackPressable accessibilityLabel="Close add food sheet" onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'flex-end' }}>
+        <FeedbackPressable accessible={false} onPress={() => undefined} style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: C.line, maxHeight: '92%', padding: compact ? 16 : 22, paddingBottom: Math.max(22, insets.bottom + 14), gap: 14 }}>
           <View style={s.row}>
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
               <Text style={s.eyebrow}>ADD FOOD</Text>
               <Text style={{ color: C.text, fontSize: 22, fontWeight: '900' }}>How are we logging?</Text>
               <Text style={s.sub}>Meal is picked by time of day. You can change it before saving.</Text>
             </View>
-            <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => setOpen(false)}
+            <FeedbackPressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => setOpen(false)}
               style={{ width: 38, height: 38, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
               <X color={C.muted} size={19} />
-            </Pressable>
+            </FeedbackPressable>
           </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
             {ACTIONS.map(action => {
               const Icon = action.icon;
-              return <Pressable key={action.mode} accessibilityRole="button" accessibilityLabel={'Add food by ' + action.label} onPress={() => go(action.mode)}
+              return <FeedbackPressable key={action.mode} accessibilityRole="button" accessibilityLabel={'Add food by ' + action.label} onPress={() => go(action.mode)}
                 style={{ flexGrow: 1, flexBasis: '46%', minWidth: 0, minHeight: compact ? 116 : 128, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 20, padding: compact ? 13 : 16, gap: 8, shadowOpacity: 0, elevation: 0 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                   <View style={{ width: 46, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: C[action.color] }}>
@@ -65,11 +66,11 @@ export default function FloatingAdd() {
                 </View>
                 <Text style={{ color: C.text, fontSize: 19, fontWeight: '900' }}>{action.label}</Text>
                 <Text style={{ color: C.muted, fontSize: 12, lineHeight: 17, fontWeight: '600' }}>{action.note}</Text>
-              </Pressable>;
+              </FeedbackPressable>;
             })}
           </View>
-        </Pressable>
-      </Pressable>
+        </FeedbackPressable>
+      </FeedbackPressable>
     </Modal>
   </>;
 }

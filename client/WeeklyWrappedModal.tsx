@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Modal, Pressable, Share, Text, View } from 'react-native';
+import { Animated, Modal, Share, Text, View } from 'react-native';
 import { ChevronLeft, ChevronRight, Flame, Share2, X } from 'lucide-react-native';
 import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 import { C, s } from './ui';
 import PixelAvatar from './PixelAvatar';
 import { useNutrition } from '../src/store';
 import { formatWaterMl, formatWeightKg } from '../shared/appSettingsLogic';
+import { FeedbackPressable } from './Motion';
 
 interface WeeklyWrappedModalProps {
   visible: boolean;
@@ -58,7 +59,7 @@ export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
         </View>
         <View style={s.row}>
           <Text style={{ color: current.color, fontSize: 11, fontWeight: '800', letterSpacing: 1.4 }}>{current.eyebrow}</Text>
-          <Pressable accessibilityLabel="Close Weekly Wrapped" onPress={onClose}><X color={C.muted} size={21} /></Pressable>
+          <FeedbackPressable accessibilityLabel="Close Weekly Wrapped" onPress={onClose}><X color={C.muted} size={21} /></FeedbackPressable>
         </View>
         <Animated.View style={{ opacity: fade, flex: 1, gap: 16, justifyContent: 'center' }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}><PixelAvatar seed="weekly-wrapped" size={64} /><Flame color={current.color} size={34} /></View>
@@ -70,19 +71,19 @@ export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
           <Text style={[s.sub, { fontSize: 15, lineHeight: 23 }]}>{current.note}</Text>
         </Animated.View>
         <View style={{ flexDirection: 'row', gap: 10 }}>
-          <Pressable accessibilityLabel="Previous Wrapped slide" disabled={slide === 0} onPress={() => go(slide - 1)}
+          <FeedbackPressable accessibilityLabel="Previous Wrapped slide" disabled={slide === 0} onPress={() => go(slide - 1)}
             style={{ width: 52, height: 52, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, opacity: slide === 0 ? 0.4 : 1 }}>
             <ChevronLeft color={C.text} size={24} />
-          </Pressable>
+          </FeedbackPressable>
           {slide < slides.length - 1
-            ? <Pressable accessibilityLabel="Next Wrapped slide" onPress={() => go(slide + 1)}
+            ? <FeedbackPressable accessibilityLabel="Next Wrapped slide" onPress={() => go(slide + 1)}
                 style={{ flex: 1, height: 52, borderRadius: 999, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: current.color }}>
                 <Text style={{ color: C.onAccent, fontWeight: '800', fontSize: 15 }}>Next</Text><ChevronRight color={C.onAccent} size={20} />
-              </Pressable>
-            : <Pressable accessibilityLabel="Share Weekly Wrapped" onPress={() => void share()}
+              </FeedbackPressable>
+            : <FeedbackPressable accessibilityLabel="Share Weekly Wrapped" onPress={() => void share()}
                 style={{ flex: 1, height: 52, borderRadius: 999, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: current.color }}>
                 <Share2 color={C.onAccent} size={18} /><Text style={{ color: C.onAccent, fontWeight: '800', fontSize: 15 }}>Share Summary</Text>
-              </Pressable>}
+              </FeedbackPressable>}
         </View>
         <Text style={[s.sub, { textAlign: 'center', fontSize: 11 }]}>{slide + 1} of {slides.length} · Tap Next to keep unwrapping</Text>
       </View>

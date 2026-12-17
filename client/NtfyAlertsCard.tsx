@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Linking, Platform, Pressable, Switch, Text, View } from 'react-native';
+import { Linking, Platform, Switch, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Bell, Check, Copy, LockKeyhole, RefreshCw, Trash2 } from 'lucide-react-native';
 import { useAppTheme } from '../src/theme/ThemeContext';
@@ -17,6 +17,7 @@ import {
   type NtfyCompanionStatus,
 } from '../src/services/chatNotifications';
 import { hapticButtonPress, hapticStrongSelection } from '../src/utils/haptics';
+import { FeedbackPressable } from './Motion';
 
 const SERVER_URL = 'https://calorie.oakawol.online';
 const APP_STORE_URL = 'https://apps.apple.com/us/app/ntfy/id1625396347';
@@ -244,7 +245,7 @@ export default function NtfyAlertsCard({ signedIn }: { signedIn: boolean }) {
           <Text style={{ color: colors.text, fontSize: 13, lineHeight: 19, fontWeight: '900', includeFontPadding: true }}>Family Fitness</Text>
           <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 18, includeFontPadding: true }}>Aarav: Dinner is ready. Come fast!</Text>
         </View>
-        <Pressable
+        <FeedbackPressable
           accessibilityRole="button"
           accessibilityLabel="Send test alert"
           disabled={!!busy}
@@ -276,7 +277,7 @@ export default function NtfyAlertsCard({ signedIn }: { signedIn: boolean }) {
           <Text style={{ color: busy ? colors.muted : '#FFFFFF', fontSize: 14, lineHeight: 20, fontWeight: '900' }}>
             {busy === 'android-test' ? 'Sending test' : 'Send test alert'}
           </Text>
-        </Pressable>
+        </FeedbackPressable>
         <Text style={{ color: colors.muted, fontSize: 11, lineHeight: 16, textAlign: 'center', includeFontPadding: true }}>
           Same Settings look. Same tap to open room.
         </Text>
@@ -333,7 +334,7 @@ export default function NtfyAlertsCard({ signedIn }: { signedIn: boolean }) {
         {fields.map(field => {
           const done = copied === field.key;
           return (
-            <Pressable
+            <FeedbackPressable
               key={field.key}
               accessibilityRole="button"
               accessibilityLabel={`Copy ${field.label.toLowerCase()}`}
@@ -364,7 +365,7 @@ export default function NtfyAlertsCard({ signedIn }: { signedIn: boolean }) {
               {done
                 ? <Check color={colors.green} size={19} strokeWidth={3} />
                 : <Copy color={field.color} size={18} strokeWidth={2.2} />}
-            </Pressable>
+            </FeedbackPressable>
           );
         })}
       </View>
@@ -377,7 +378,7 @@ export default function NtfyAlertsCard({ signedIn }: { signedIn: boolean }) {
       </View>
 
       <View style={{ flexDirection: 'row', gap: 9 }}>
-        <Pressable
+        <FeedbackPressable
           accessibilityRole="button"
           accessibilityLabel="Open App Store"
           onPress={() => {
@@ -389,8 +390,8 @@ export default function NtfyAlertsCard({ signedIn }: { signedIn: boolean }) {
           <LinearGradient colors={copied ? ['#059669', '#10B981'] : ['#7C3AED', '#DB2777']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ minHeight: 52, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 }}>
             <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 14, lineHeight: 20, fontWeight: '900' }}>{copied ? 'Copied' : 'Open App Store'}</Text>
           </LinearGradient>
-        </Pressable>
-        <Pressable
+        </FeedbackPressable>
+        <FeedbackPressable
           accessibilityRole="button"
           accessibilityLabel="Send test alert"
           disabled={!signedIn || !!busy}
@@ -416,7 +417,7 @@ export default function NtfyAlertsCard({ signedIn }: { signedIn: boolean }) {
           <Text numberOfLines={1} style={{ color: testSent ? colors.green : colors.orange, fontSize: 14, lineHeight: 20, fontWeight: '900' }}>
             {busy === 'test' ? 'Sending test' : testSent ? 'Test sent' : 'Send test alert'}
           </Text>
-        </Pressable>
+        </FeedbackPressable>
       </View>
 
       {testSent && (
@@ -437,7 +438,7 @@ export default function NtfyAlertsCard({ signedIn }: { signedIn: boolean }) {
 
       {(status?.connected || details) && (
         <View style={{ flexDirection: 'row', gap: 14, flexWrap: 'wrap' }}>
-          <Pressable
+          <FeedbackPressable
             accessibilityRole="button"
             accessibilityLabel="New private details"
             disabled={!!busy}
@@ -451,8 +452,8 @@ export default function NtfyAlertsCard({ signedIn }: { signedIn: boolean }) {
             <Text style={{ color: colors.blue, fontSize: 12, lineHeight: 18, fontWeight: '900' }}>
               {busy === 'rotate' ? 'Making new details' : 'New private details'}
             </Text>
-          </Pressable>
-          <Pressable
+          </FeedbackPressable>
+          <FeedbackPressable
             accessibilityRole="button"
             accessibilityLabel="Disconnect iPhone companion alerts"
             disabled={!!busy}
@@ -466,7 +467,7 @@ export default function NtfyAlertsCard({ signedIn }: { signedIn: boolean }) {
             <Text style={{ color: colors.red, fontSize: 12, lineHeight: 18, fontWeight: '900' }}>
               {busy === 'disconnect' ? 'Disconnecting' : 'Disconnect'}
             </Text>
-          </Pressable>
+          </FeedbackPressable>
         </View>
       )}
 

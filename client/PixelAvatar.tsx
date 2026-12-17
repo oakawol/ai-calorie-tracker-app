@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AppState, Image, Pressable, View, type ImageSourcePropType, type ViewStyle } from 'react-native';
+import { AppState, Image, View, type ImageSourcePropType, type ViewStyle } from 'react-native';
 import Animated, {
   type AnimatedStyle,
   cancelAnimation,
@@ -31,6 +31,7 @@ import {
   type PixelSpriteMeta,
 } from '../src/data/pixelSprites';
 import { hapticGoalCelebration } from '../src/utils/haptics';
+import { FeedbackPressable } from './Motion';
 
 export {
   ALL_PIXEL_SPRITES,
@@ -261,7 +262,7 @@ function PhotoPixelAvatar({
   );
   if (!interactive) return sprite;
   return (
-    <Pressable
+    <FeedbackPressable
       accessibilityLabel="Pixel avatar"
       onPress={() => {
         void hapticGoalCelebration();
@@ -270,7 +271,7 @@ function PhotoPixelAvatar({
       }}
     >
       {sprite}
-    </Pressable>
+    </FeedbackPressable>
   );
 }
 

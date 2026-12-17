@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AccessibilityInfo, Pressable, Text, View } from 'react-native';
+import { AccessibilityInfo, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, { Easing, useAnimatedProps, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import Svg, { Circle, Path } from 'react-native-svg';
@@ -9,6 +9,7 @@ import { hapticStrongSelection } from '../src/utils/haptics';
 import { C, Progress, s } from './ui';
 import { bulkPlan } from '../shared/pace';
 import { formatWeightKg, weeklyRateValueKg } from '../shared/appSettingsLogic';
+import { FeedbackPressable } from './Motion';
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 
@@ -211,7 +212,7 @@ export default function CurrentJourneyCard({
             <Text style={{ color: colors.text, fontSize: 17, lineHeight: 22, fontWeight: '900' }}>Add your first weight</Text>
             <Text style={s.sub}>We will build your path from there.</Text>
           </View>
-          <Pressable
+          <FeedbackPressable
             accessibilityRole="button"
             accessibilityLabel="Start journey"
             onPress={() => { void hapticStrongSelection(); onStart(); }}
@@ -220,7 +221,7 @@ export default function CurrentJourneyCard({
             <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ minHeight: 48, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center' }}>
               <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '900' }}>Start journey</Text>
             </LinearGradient>
-          </Pressable>
+          </FeedbackPressable>
         </View>
       </View>
     );
@@ -252,14 +253,14 @@ export default function CurrentJourneyCard({
             <Text style={{ color: colors.orange, fontSize: 25, lineHeight: 31, fontWeight: '900' }}>{formatWeightKg(goalWeight, unitSystem)} reached</Text>
             <Text style={s.sub}>You did it. Time to celebrate.</Text>
           </View>
-          <Pressable
+          <FeedbackPressable
             accessibilityRole="button"
             accessibilityLabel="Set new goal"
             onPress={() => { void hapticStrongSelection(); onEdit(); }}
             style={({ pressed }) => ({ minHeight: 44, borderRadius: 999, paddingHorizontal: 17, backgroundColor: isDark ? '#3A2410' : '#FFF1E6', borderWidth: 1, borderColor: colors.orange, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.85 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] })}
           >
             <Text style={{ color: colors.orange, fontSize: 13.5, fontWeight: '900' }}>Set new goal</Text>
-          </Pressable>
+          </FeedbackPressable>
         </View>
       </View>
     );
@@ -403,7 +404,7 @@ function DailyTargets({ calories, protein, carbs, fat }: { calories: number; pro
 
 function EditJourneyButton({ onEdit }: { onEdit: () => void }) {
   return (
-    <Pressable
+    <FeedbackPressable
       accessibilityRole="button"
       accessibilityLabel="Edit journey"
       onPress={() => { void hapticStrongSelection(); onEdit(); }}
@@ -413,7 +414,7 @@ function EditJourneyButton({ onEdit }: { onEdit: () => void }) {
         <PencilLine color="#FFFFFF" size={18} />
         <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '900' }}>Edit journey</Text>
       </LinearGradient>
-    </Pressable>
+    </FeedbackPressable>
   );
 }
 

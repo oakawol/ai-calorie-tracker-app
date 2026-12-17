@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Modal, Pressable, StyleSheet, Text, useColorScheme, View } from 'react-native';
+import { Animated, Modal, StyleSheet, Text, useColorScheme, View } from 'react-native';
 import { Copy, Download, ExternalLink, Pin, PinOff, Plus, Reply, RotateCcw, Share2, Trash2 } from 'lucide-react-native';
 import { dmChatTheme } from '../shared/chatContrast';
 import { firstChatLinkUrl } from '../shared/linkPreview';
 import type { RoomMessage } from '../src/lib/roomChat';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
-import { EnterMotion, MotionPressable } from './Motion';
+import { EnterMotion, MotionPressable, FeedbackPressable } from './Motion';
 
 export const MESSAGE_REACTIONS = ['❤️', '😂', '😮', '😢', '😡', '👍'];
 const MORE_REACTIONS = ['🙏', '🔥', '👏', '🎉', '💪', '🥗', '🍎', '☕', '🤔', '😴', '🥹', '🫶'];
@@ -65,7 +65,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
       <View style={[styles.backdrop, { backgroundColor: dark ? 'rgba(18,18,24,0.78)' : 'rgba(245,245,248,0.82)' }]}>
-        <Pressable accessibilityLabel="Close message options" onPress={onClose} style={StyleSheet.absoluteFill} />
+        <FeedbackPressable feedback={false} accessibilityLabel="Close message options" onPress={onClose} style={StyleSheet.absoluteFill} />
         <Animated.View style={[styles.content, { alignItems: align }, liftStyle]}>
           <View style={[styles.reactionPill, { backgroundColor: pillBackground, shadowColor: dark ? '#000000' : '#777777' }]}>
             {MESSAGE_REACTIONS.map((emoji, index) => (
@@ -73,9 +73,9 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
                 <Text style={styles.reactionEmoji}>{emoji}</Text>
               </MotionPressable></EnterMotion>
             ))}
-            <Pressable accessibilityLabel="More reactions" onPress={() => { void hapticButtonPress(); setShowMore(current => !current); }} style={styles.reactionButton}>
+            <FeedbackPressable accessibilityLabel="More reactions" onPress={() => { void hapticButtonPress(); setShowMore(current => !current); }} style={styles.reactionButton}>
               <Plus size={27} color={mutedColor} strokeWidth={2.2} />
-            </Pressable>
+            </FeedbackPressable>
           </View>
 
           {showMore && (
@@ -98,41 +98,41 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
 
           {!reactionsOnly && <View style={[styles.menu, { alignSelf: align, backgroundColor: menuBackground, shadowColor: dark ? '#000000' : '#888888' }]}>
             {message.kind === 'video' && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed' && onSaveVideo && (
-              <Pressable accessibilityLabel="Save video" onPress={() => { void hapticStrongSelection(); onSaveVideo(); }} style={({ pressed }) => [styles.menuRow, { backgroundColor: '#FFA637', marginHorizontal: 8, marginTop: 2, borderRadius: 18 }, pressed && { opacity: 0.82 }]}>
+              <FeedbackPressable accessibilityLabel="Save video" onPress={() => { void hapticStrongSelection(); onSaveVideo(); }} style={({ pressed }) => [styles.menuRow, { backgroundColor: '#FFA637', marginHorizontal: 8, marginTop: 2, borderRadius: 18 }, pressed && { opacity: 0.82 }]}>
                 <Download size={25} color="#2D1E05" strokeWidth={2.4} />
                 <Text style={[styles.menuText, { color: '#2D1E05', fontWeight: '800' }]}>Save video</Text>
-              </Pressable>
+              </FeedbackPressable>
             )}
             {!!linkUrl && onOpenLink && (
-              <Pressable accessibilityLabel="Open link" onPress={() => { void hapticStrongSelection(); onOpenLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+              <FeedbackPressable accessibilityLabel="Open link" onPress={() => { void hapticStrongSelection(); onOpenLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
                 <ExternalLink size={24} color={textColor} strokeWidth={2.1} />
                 <Text style={[styles.menuText, { color: textColor }]}>Open link</Text>
-              </Pressable>
+              </FeedbackPressable>
             )}
             {!!linkUrl && onCopyLink && (
-              <Pressable accessibilityLabel="Copy link" onPress={() => { void hapticStrongSelection(); onCopyLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+              <FeedbackPressable accessibilityLabel="Copy link" onPress={() => { void hapticStrongSelection(); onCopyLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
                 <Copy size={24} color={textColor} strokeWidth={2.1} />
                 <Text style={[styles.menuText, { color: textColor }]}>Copy link</Text>
-              </Pressable>
+              </FeedbackPressable>
             )}
             {!!linkUrl && onShareLink && (
-              <Pressable accessibilityLabel="Share link" onPress={() => { void hapticStrongSelection(); onShareLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+              <FeedbackPressable accessibilityLabel="Share link" onPress={() => { void hapticStrongSelection(); onShareLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
                 <Share2 size={24} color={textColor} strokeWidth={2.1} />
                 <Text style={[styles.menuText, { color: textColor }]}>Share link</Text>
-              </Pressable>
+              </FeedbackPressable>
             )}
-            <Pressable accessibilityLabel="Reply" onPress={() => { void hapticButtonPress(); onReply(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+            <FeedbackPressable accessibilityLabel="Reply" onPress={() => { void hapticButtonPress(); onReply(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
               <Reply size={25} color={textColor} strokeWidth={2.1} />
               <Text style={[styles.menuText, { color: textColor }]}>Reply</Text>
-            </Pressable>
-            <Pressable accessibilityLabel={pinned ? 'Unpin' : 'Pin'} onPress={() => { void hapticButtonPress(); onPin(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+            </FeedbackPressable>
+            <FeedbackPressable accessibilityLabel={pinned ? 'Unpin' : 'Pin'} onPress={() => { void hapticButtonPress(); onPin(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
               {pinned ? <PinOff size={24} color={textColor} strokeWidth={2.1} /> : <Pin size={24} color={textColor} strokeWidth={2.1} />}
               <Text style={[styles.menuText, { color: textColor }]}>{pinned ? 'Unpin' : 'Pin'}</Text>
-            </Pressable>
-            <Pressable accessibilityLabel={own ? 'Unsend' : 'Delete for me'} onPress={() => { void hapticButtonPress(); if (own) onUnsend(); else onDeleteForMe(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#2A171B' : '#FFF0F2' }]}>
+            </FeedbackPressable>
+            <FeedbackPressable accessibilityLabel={own ? 'Unsend' : 'Delete for me'} onPress={() => { void hapticButtonPress(); if (own) onUnsend(); else onDeleteForMe(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#2A171B' : '#FFF0F2' }]}>
               {own ? <RotateCcw size={24} color="#FF5C73" strokeWidth={2.1} /> : <Trash2 size={24} color="#FF5C73" strokeWidth={2.1} />}
               <Text style={[styles.menuText, { color: '#FF5C73' }]}>{own ? 'Unsend' : 'Delete for me'}</Text>
-            </Pressable>
+            </FeedbackPressable>
           </View>}
         </Animated.View>
       </View>

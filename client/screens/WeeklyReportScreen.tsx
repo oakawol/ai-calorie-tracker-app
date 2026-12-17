@@ -1,6 +1,6 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Modal, Pressable, Share, Text, TextInput, View } from 'react-native';
+import { Modal, Share, Text, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { FileText, Sprout, Star, X } from 'lucide-react-native';
@@ -17,6 +17,7 @@ import PrivateMealPhoto from '../PrivateMealPhoto';
 import { C, s, Page, Card, Heading, Button, Progress } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
 import { formatWaterMl, formatWeightKg } from '../../shared/appSettingsLogic';
+import { FeedbackPressable } from '../Motion';
 
 const TABS = ['Summary', 'Nutrition', 'Activity', 'Trends', 'Other areas', 'Next week'] as const;
 type ReportTab = typeof TABS[number];
@@ -200,9 +201,9 @@ export default function WeeklyReportScreen() {
       </Card>
       <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
         {TABS.map((item) => (
-          <Pressable key={item} accessibilityLabel={`Report tab ${item}`} accessibilityState={{ selected: tab === item }} onPress={() => { void hapticTabSelect(); setTab(item); }} style={[s.pill, tab === item && { backgroundColor: C.coral }]}>
+          <FeedbackPressable key={item} accessibilityLabel={`Report tab ${item}`} accessibilityState={{ selected: tab === item }} onPress={() => { void hapticTabSelect(); setTab(item); }} style={[s.pill, tab === item && { backgroundColor: C.coral }]}>
             <Text style={[s.pillText, tab === item && { color: C.onAccent }]}>{item}</Text>
-          </Pressable>
+          </FeedbackPressable>
         ))}
       </View>
 
@@ -390,9 +391,9 @@ export default function WeeklyReportScreen() {
             <Text style={s.label}>Rate this report</Text>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               {[1, 2, 3, 4, 5].map((star) => (
-                <Pressable key={star} accessibilityLabel={`Rate ${star} stars`} onPress={() => { void hapticGoalCelebration(); setRating(star); setFeedbackSaved(false); }} style={{ padding: 6 }}>
+                <FeedbackPressable key={star} accessibilityLabel={`Rate ${star} stars`} onPress={() => { void hapticGoalCelebration(); setRating(star); setFeedbackSaved(false); }} style={{ padding: 6 }}>
                   <Star color={star <= rating ? C.yellow : C.muted} fill={star <= rating ? C.yellow : 'transparent'} size={30} />
-                </Pressable>
+                </FeedbackPressable>
               ))}
             </View>
             <TextInput
@@ -430,7 +431,7 @@ export default function WeeklyReportScreen() {
           <Card style={{ maxHeight: '90%' }}>
             <View style={s.row}>
               <Text style={s.label}>Weekly report summary</Text>
-              <Pressable accessibilityLabel="Close report" onPress={() => setReportOpen(false)}><X color={C.muted} size={22} /></Pressable>
+              <FeedbackPressable accessibilityLabel="Close report" onPress={() => setReportOpen(false)}><X color={C.muted} size={22} /></FeedbackPressable>
             </View>
             <Text style={[s.sub, { color: C.text, lineHeight: 23 }]}>{reportText}</Text>
             <Text style={s.sub}>This build has no in app PDF printer library, so sharing sends this exact text summary. The Monday email remains the PDF route for signed in accounts.</Text>

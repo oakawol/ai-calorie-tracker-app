@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import LottiePlayer, { type LottieDiagnostic } from './LottiePlayer';
 import { C, s } from './ui';
+import { FeedbackPressable } from './Motion';
 
 const moon = require('../assets/weather/moon.json');
 const flame = require('../assets/animations/streak-flame.json');
@@ -55,7 +56,7 @@ export default function AnimationDiagnosticCard() {
         />
       </View>
       <Text style={s.sub}>{status}</Text>
-      <Pressable
+      <FeedbackPressable
         accessibilityRole="button"
         accessibilityLabel="Restart animation test"
         onPress={() => setTestKey(value => value + 1)}
@@ -69,7 +70,7 @@ export default function AnimationDiagnosticCard() {
         })}
       >
         <Text style={{ color: '#FFFFFF', fontWeight: '900' }}>Restart animation test</Text>
-      </Pressable>
+      </FeedbackPressable>
     </View>
   );
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, Text, useWindowDimensions, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check, Flame, Heart, HeartPulse, Settings2, Sprout, TrendingUp, Unplug } from 'lucide-react-native';
@@ -23,7 +23,7 @@ import type { CompanionFocus } from '../shared/companion';
 import { bulkPlan, paceNeedsAcknowledgement, snapPace } from '../shared/pace';
 import { getHealthStatus, HEALTH_PROVIDER_NAME, openHealthConnectSettings, requestHealthAccess, setHealthEnabled } from '../src/services/healthKit';
 import { Button, C, Card, Field, Page, s } from '../client/ui';
-import { EnterMotion, FeedbackBanner, MotionPressable } from '../client/Motion';
+import { EnterMotion, FeedbackBanner, MotionPressable, FeedbackPressable } from '../client/Motion';
 import PhaseOneAnimation from '../client/PhaseOneAnimation';
 
 const TITLES = ['What brings you here?', 'Set your cozy pace.', 'Tell me about you.', 'Steps & daily rhythm.', 'Your cozy starting plan!'];
@@ -301,7 +301,7 @@ export default function OnboardingScreen() {
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} maxFontSizeMultiplier={1.15} style={{ flex: 1, minWidth: 0, color: colors.text, fontSize: windowWidth < 350 ? 16.5 : 20, lineHeight: 26, fontWeight: '900', letterSpacing: -0.6 }}>
             Oakawol<Text style={{ color: colors.coral }}> Calorie Tracker</Text>
           </Text>
-          <Pressable
+          <FeedbackPressable
             accessibilityRole="button"
             accessibilityLabel={n.user ? 'Connected' : 'Sign in'}
             onPress={() => { void hapticTabSelect(); router.push('/auth'); }}
@@ -314,7 +314,7 @@ export default function OnboardingScreen() {
             }}
           >
             <Text style={{ color: colors.onAccent, fontSize: 13, lineHeight: 19, fontWeight: '900', letterSpacing: 0.3, includeFontPadding: true }}>{n.user ? 'Connected' : 'Sign in'}</Text>
-          </Pressable>
+          </FeedbackPressable>
         </View>
         <View style={{ gap: 10, paddingBottom: 10 }}>
           <View style={s.row}>
@@ -521,15 +521,15 @@ export default function OnboardingScreen() {
                     {healthConnected ? (
                       <View style={{ flexDirection: 'row', gap: 9 }}>
                         {Platform.OS === 'android' && (
-                          <Pressable accessibilityRole="button" accessibilityLabel="Manage Health Connect permissions" disabled={healthBusy} onPress={() => { void hapticStrongSelection(); void openHealthConnectSettings().catch(() => setHealthMessage('Health Connect settings could not open here.')); }} style={{ flex: 1, minWidth: 0, minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 13, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.card, paddingHorizontal: 8, paddingVertical: 10 }}>
+                          <FeedbackPressable accessibilityRole="button" accessibilityLabel="Manage Health Connect permissions" disabled={healthBusy} onPress={() => { void hapticStrongSelection(); void openHealthConnectSettings().catch(() => setHealthMessage('Health Connect settings could not open here.')); }} style={{ flex: 1, minWidth: 0, minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 13, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.card, paddingHorizontal: 8, paddingVertical: 10 }}>
                             <Settings2 color={colors.muted} size={16} />
                             <Text style={{ color: colors.text, fontSize: 13, lineHeight: 19, fontWeight: '900', includeFontPadding: true }}>Manage</Text>
-                          </Pressable>
+                          </FeedbackPressable>
                         )}
-                        <Pressable accessibilityRole="button" accessibilityLabel={`Disconnect ${HEALTH_PROVIDER_NAME}`} disabled={healthBusy} onPress={() => void disconnectHealth()} style={{ flex: 1, minWidth: 0, minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 13, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.card, paddingHorizontal: 8, paddingVertical: 10, opacity: healthBusy ? 0.55 : 1 }}>
+                        <FeedbackPressable accessibilityRole="button" accessibilityLabel={`Disconnect ${HEALTH_PROVIDER_NAME}`} disabled={healthBusy} onPress={() => void disconnectHealth()} style={{ flex: 1, minWidth: 0, minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 13, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.card, paddingHorizontal: 8, paddingVertical: 10, opacity: healthBusy ? 0.55 : 1 }}>
                           <Unplug color={colors.muted} size={16} />
                           <Text style={{ color: colors.text, fontSize: 13, lineHeight: 19, fontWeight: '900', includeFontPadding: true }}>{healthBusy ? 'Working' : 'Disconnect'}</Text>
-                        </Pressable>
+                        </FeedbackPressable>
                       </View>
                     ) : (
                       <Button title={healthBusy ? 'Opening' : 'Connect'} secondary disabled={healthBusy} onPress={() => { void connectHealth(); }} />
@@ -607,7 +607,7 @@ export default function OnboardingScreen() {
           style={step === 4 ? { backgroundColor: colors.green, borderColor: colors.green, shadowColor: colors.green, shadowOpacity: 0.45, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 6 } : undefined}
         />
         {step > 0 && (
-          <Pressable
+          <FeedbackPressable
             accessibilityRole="button"
             accessibilityLabel="Back"
             disabled={busy}
@@ -620,7 +620,7 @@ export default function OnboardingScreen() {
             }}
           >
             <Text style={{ color: colors.text, fontSize: 13, lineHeight: 19, fontWeight: '900', includeFontPadding: true }}>Back</Text>
-          </Pressable>
+          </FeedbackPressable>
         )}
       </View>
     </KeyboardAvoidingView>

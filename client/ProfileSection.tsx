@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, Text, useWindowDimensions, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, interpolate, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { ChevronDown } from 'lucide-react-native';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { hapticStrongSelection } from '../src/utils/haptics';
 import { Card } from './ui';
+import { FeedbackPressable } from './Motion';
 
 const expandedThisSession = new Set<string>();
 
@@ -123,7 +124,7 @@ export default function ProfileSection({
         ...(danger ? { borderColor: colors.danger, borderWidth: 1.5, backgroundColor: colors.dangerSurface } : null),
       }}
     >
-      <Pressable
+      <FeedbackPressable
         accessibilityRole="button"
         accessibilityLabel={`${title}. ${expanded ? 'Collapse' : 'Expand'} section`}
         accessibilityHint={summary}
@@ -196,7 +197,7 @@ export default function ProfileSection({
         >
           <ChevronDown color={expanded ? colors.onAccent : colors.muted} size={22} strokeWidth={2.7} />
         </Animated.View>
-      </Pressable>
+      </FeedbackPressable>
 
       {!!collapsedContent && (
         <Animated.View pointerEvents={expanded ? 'none' : 'auto'} style={[{ overflow: 'hidden', paddingHorizontal: horizontalPadding }, collapsedStyle]}>

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Linking, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, AppState, Linking, Platform, Text, TextInput, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import { requireOptionalNativeModule } from 'expo-modules-core';
@@ -20,6 +20,7 @@ import type { Food, MealType, ScannerEstimate } from '../shared/types';
 import { Card, Button, s, C } from './ui';
 import IngredientBreakdown from './IngredientBreakdown';
 import { hapticStrongSelection } from '../src/utils/haptics';
+import { FeedbackPressable } from './Motion';
 
 type Stage = 'idle' | 'listening' | 'check' | 'ingredients' | 'fallback' | 'offline';
 type NativeAudio = {
@@ -618,11 +619,11 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
           selectionColor={C.orange}
           cursorColor={C.orange}
         /> : <Text style={{ color: C.text, fontSize: 23, lineHeight: 30, fontWeight: '900' }}>{transcript}</Text>}
-        <Pressable accessibilityRole="button" accessibilityLabel="Edit transcript" onPress={() => { void hapticStrongSelection(); setEditing(value => !value); }}
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel="Edit transcript" onPress={() => { void hapticStrongSelection(); setEditing(value => !value); }}
           style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 999, borderWidth: 1, borderColor: C.orange, paddingHorizontal: 12, paddingVertical: 8 }}>
           <Pencil color={C.orange} size={15} />
           <Text style={{ color: C.orange, fontSize: 13, fontWeight: '900' }}>Edit transcript</Text>
-        </Pressable>
+        </FeedbackPressable>
       </View>
       <Text style={s.sub}>Wrong word? Edit it before checking.{'\n'}Nothing is logged until you confirm.</Text>
       <View style={{ borderRadius: 20, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner, padding: 16, gap: 8 }}>
@@ -660,11 +661,11 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       <View style={{ flexDirection: 'row', gap: 8 }}>
         {MEALS.map(item => {
           const selected = meal === item.id;
-          return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={item.label} accessibilityState={{ selected }}
+          return <FeedbackPressable key={item.id} accessibilityRole="button" accessibilityLabel={item.label} accessibilityState={{ selected }}
             onPress={() => { void hapticStrongSelection(); onMealChange(item.id); }}
             style={{ flex: 1, minHeight: 44, borderRadius: 999, borderWidth: 1, borderColor: selected ? C.orange : C.line, backgroundColor: selected ? C.orange : C.cardInner, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 }}>
             <Text numberOfLines={1} style={{ color: selected ? C.onAccent : C.muted, fontSize: 13, fontWeight: '900' }}>{item.label}</Text>
-          </Pressable>;
+          </FeedbackPressable>;
         })}
       </View>
       <Button title={`+ Add to ${mealLabel}`} onPress={() => {
@@ -682,11 +683,11 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   return <Card style={{ gap: 16 }}>
     {header}
     <Text style={s.sub}>Speak Hindi, English or both. Words appear live. You check the words and ingredients before anything is logged.</Text>
-    <Pressable accessibilityRole="button" accessibilityLabel="Record meal" accessibilityState={{ busy }} disabled={busy} onPressIn={() => void hapticStrongSelection()} onPress={() => void startListening()}
+    <FeedbackPressable accessibilityRole="button" accessibilityLabel="Record meal" accessibilityState={{ busy }} disabled={busy} onPressIn={() => void hapticStrongSelection()} onPress={() => void startListening()}
       style={{ minHeight: 58, borderRadius: 999, backgroundColor: C.orange, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 9, opacity: busy ? 0.65 : 1 }}>
       {busy ? <ActivityIndicator color={C.onAccent} /> : <Mic color={C.onAccent} size={21} />}
       <Text style={{ color: C.onAccent, fontSize: 17, fontWeight: '900' }}>Record meal</Text>
-    </Pressable>
+    </FeedbackPressable>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
       <View style={{ height: 1, backgroundColor: C.line, flex: 1 }} />
       <Text style={s.sub}>or type it</Text>

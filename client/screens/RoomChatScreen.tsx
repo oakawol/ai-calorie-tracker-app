@@ -1,6 +1,6 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator, Alert, Animated, AppState, BackHandler, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, AppState, BackHandler, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, ScrollView, Share, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
@@ -40,7 +40,7 @@ import ProfileAvatar from '../ProfileAvatar';
 import RoomProfile from '../RoomProfile';
 import RoomVideoModal from '../RoomVideoModal';
 import MessageActionOverlay from '../MessageActionOverlay';
-import { AnimatedBell, EnterMotion, MotionPressable, PopValue } from '../Motion';
+import { AnimatedBell, EnterMotion, MotionPressable, PopValue, FeedbackPressable } from '../Motion';
 import MessageSwipe from '../MessageSwipe';
 import ReplyPreviewBar from '../ReplyPreviewBar';
 import { memberDisplayName, roomDisplayTitle } from '../../shared/chatProfile';
@@ -427,7 +427,7 @@ function LinkPreviewCard({ roomId, message, own, onLongPress }: { roomId: string
   const metaColor = own ? dm.ownMeta : dm.otherMeta;
   if (status === 'loading') {
     return (
-      <Pressable
+      <FeedbackPressable
         accessibilityLabel={`Loading preview for ${preview.host}`}
         onPress={open}
         onLongPress={onLongPress}
@@ -442,12 +442,12 @@ function LinkPreviewCard({ roomId, message, own, onLongPress }: { roomId: string
           <View style={{ height: 11, width: '58%', borderRadius: 6, marginTop: 7, backgroundColor: own ? 'rgba(255,255,255,0.20)' : dm.line }} />
           <Text numberOfLines={1} style={{ color: own ? '#FFFFFF' : dm.accent, fontSize: 11, fontWeight: '800', marginTop: 8 }}>{preview.host}</Text>
         </View>
-      </Pressable>
+      </FeedbackPressable>
     );
   }
   if (status === 'fallback') {
     return (
-      <Pressable
+      <FeedbackPressable
         accessibilityLabel={`Open link ${preview.host}`}
         onPress={open}
         onLongPress={onLongPress}
@@ -461,11 +461,11 @@ function LinkPreviewCard({ roomId, message, own, onLongPress }: { roomId: string
           <Text numberOfLines={1} style={{ color: metaColor, fontSize: 12, marginTop: 2 }}>Tap to open website</Text>
         </View>
         <ChevronRight size={19} color={metaColor} />
-      </Pressable>
+      </FeedbackPressable>
     );
   }
   return (
-    <Pressable
+    <FeedbackPressable
       accessibilityLabel={`Open link ${preview.host}`}
       onPress={open}
       onLongPress={onLongPress}
@@ -491,7 +491,7 @@ function LinkPreviewCard({ roomId, message, own, onLongPress }: { roomId: string
         )}
         <Text numberOfLines={1} style={{ color: metaColor, fontSize: 11, fontWeight: '700', marginTop: 6 }}>{preview.host}</Text>
       </View>
-    </Pressable>
+    </FeedbackPressable>
   );
 }
 function WaveformScrub({ bars, progress, playing = false, own, onSeek }: { bars: number[]; progress: number; playing?: boolean; own: boolean; onSeek: (fraction: number) => void }) {
@@ -752,17 +752,17 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri }: { roomId: 
             <Mic size={9} color="#10231A" strokeWidth={2.8} />
           </View>
         </View>
-        <Pressable accessibilityLabel={playing ? 'Pause voice note' : 'Play voice note'} hitSlop={6} onPress={() => void toggle()}
+        <FeedbackPressable accessibilityLabel={playing ? 'Pause voice note' : 'Play voice note'} hitSlop={6} onPress={() => void toggle()}
           style={[styles.voicePlay, { backgroundColor: own ? 'rgba(255,255,255,0.18)' : dm.surface }]}>
           {playing ? <Pause size={15} color={own ? '#FFFFFF' : dm.text} /> : <Play size={15} color={own ? '#FFFFFF' : dm.text} />}
-        </Pressable>
+        </FeedbackPressable>
         <WaveformScrub bars={bars} progress={progress} playing={playing} own={own} onSeek={seek} />
         {!!message.fileName && !message.queued && (
-          <Pressable accessibilityLabel="Save original audio" onPress={() => void saveOriginal()} hitSlop={8} style={{ width: 30, height: 30, alignItems: 'center', justifyContent: 'center' }}>
+          <FeedbackPressable accessibilityLabel="Save original audio" onPress={() => void saveOriginal()} hitSlop={8} style={{ width: 30, height: 30, alignItems: 'center', justifyContent: 'center' }}>
             <Download size={16} color={own ? '#FFFFFF' : dm.accent} />
-          </Pressable>
+          </FeedbackPressable>
         )}
-        <Pressable accessibilityLabel="Voice speed" onPress={() => {
+        <FeedbackPressable accessibilityLabel="Voice speed" onPress={() => {
           const next = nextVoicePlaybackRate(speedRef.current);
           rateTouchedRef.current = true;
           speedRef.current = next;
@@ -774,7 +774,7 @@ function VoiceBubble({ roomId, message, own, colors, localPhotoUri }: { roomId: 
         }}
           style={[styles.speedChip, { borderColor: 'transparent', backgroundColor: own ? 'rgba(255,255,255,0.16)' : dm.surface }]}>
           <Text style={{ color: own ? dm.ownText : dm.otherText, fontSize: 10.5, lineHeight: 14, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{speed}x</Text>
-        </Pressable>
+        </FeedbackPressable>
       </View>
       <Text numberOfLines={error ? 2 : 1} style={{ color: own ? dm.ownMeta : dm.otherMeta, fontSize: 10.5, lineHeight: 14, marginTop: 1, marginLeft: 44, fontWeight: '700', fontVariant: ['tabular-nums'] }}>
         {message.fileName ? `${message.formatLabel || 'Audio'} · ` : ''}
@@ -824,7 +824,7 @@ function VoicePreviewBar({ uri, durationMs, waveform, colors, onDelete, onSend, 
   return (
     <View style={{ marginHorizontal: 10 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: dm.accent, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 12 }}>
-        <Pressable
+        <FeedbackPressable
           accessibilityLabel={playing ? 'Pause voice preview' : 'Play voice preview'}
           onPress={() => void (async () => {
             try {
@@ -836,7 +836,7 @@ function VoicePreviewBar({ uri, durationMs, waveform, colors, onDelete, onSend, 
           style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}
         >
           {playing ? <Pause size={22} color="#FFFFFF" fill="#FFFFFF" /> : <Square size={20} color="#FFFFFF" fill="#FFFFFF" />}
-        </Pressable>
+        </FeedbackPressable>
         <View style={{ flex: 1, minWidth: 0 }}>
           <WaveformScrub
             bars={bars}
@@ -856,15 +856,15 @@ function VoicePreviewBar({ uri, durationMs, waveform, colors, onDelete, onSend, 
         </Text>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingTop: 10 }}>
-        <Pressable accessibilityLabel="Delete voice preview" onPress={() => { cleanup(); onDelete(); }} style={{ width: 48, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+        <FeedbackPressable accessibilityLabel="Delete voice preview" onPress={() => { cleanup(); onDelete(); }} style={{ width: 48, height: 44, alignItems: 'center', justifyContent: 'center' }}>
           <Trash2 size={27} color={dm.text} strokeWidth={1.9} />
-        </Pressable>
+        </FeedbackPressable>
         <View accessibilityLabel="Voice preview" style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
           {[12, 22, 16].map((height, index) => <View key={index} style={{ width: 3, height, borderRadius: 2, backgroundColor: dm.text }} />)}
         </View>
-        <Pressable accessibilityLabel="Send voice note" disabled={busy} onPress={() => { cleanup(); onSend(); }} style={{ minWidth: 64, height: 44, borderRadius: 999, backgroundColor: dm.accent, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.55 : 1 }}>
+        <FeedbackPressable accessibilityLabel="Send voice note" disabled={busy} onPress={() => { cleanup(); onSend(); }} style={{ minWidth: 64, height: 44, borderRadius: 999, backgroundColor: dm.accent, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.55 : 1 }}>
           <Send size={22} color="#FFFFFF" fill="#FFFFFF" />
-        </Pressable>
+        </FeedbackPressable>
       </View>
     </View>
   );
@@ -913,7 +913,7 @@ function DocumentBubble({ roomId, message, own, colors, onLongPress }: { roomId:
   };
   return (
     <>
-      <Pressable accessibilityLabel={`Open safe preview for ${message.fileName || 'document'}`} onPress={() => void openPreview()} onLongPress={onLongPress} style={{ width: 238, maxWidth: '100%', minWidth: 0 }}>
+      <FeedbackPressable accessibilityLabel={`Open safe preview for ${message.fileName || 'document'}`} onPress={() => void openPreview()} onLongPress={onLongPress} style={{ width: 238, maxWidth: '100%', minWidth: 0 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: own ? 'rgba(255,255,255,0.16)' : dm.surface, alignItems: 'center', justifyContent: 'center' }}>
             <FileText size={23} color={own ? '#FFFFFF' : dm.accent} />
@@ -926,14 +926,14 @@ function DocumentBubble({ roomId, message, own, colors, onLongPress }: { roomId:
               {ext} · {formatFileSize(message.originalBytes || message.bytes)} · Safe preview · Download{state === 'saved' ? ' · Saved' : ''}
             </Text>
           </View>
-          <Pressable accessibilityLabel={`Download original ${message.fileName || 'document'}`} onPress={() => void download()} hitSlop={8} style={{ width: 34, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+          <FeedbackPressable accessibilityLabel={`Download original ${message.fileName || 'document'}`} onPress={() => void download()} hitSlop={8} style={{ width: 34, height: 40, alignItems: 'center', justifyContent: 'center' }}>
             {state === 'busy'
               ? <ActivityIndicator color={own ? '#FFFFFF' : dm.accent} />
               : <Download size={20} color={own ? '#FFFFFF' : dm.accent} />}
-          </Pressable>
+          </FeedbackPressable>
         </View>
         {!!error && <Text style={{ color: own ? '#FFD2C4' : colors.danger, fontSize: 11, lineHeight: 15, marginTop: 5 }}>{error}</Text>}
-      </Pressable>
+      </FeedbackPressable>
       <Modal visible={previewOpen} transparent animationType="fade" onRequestClose={() => setPreviewOpen(false)}>
         <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.58)', justifyContent: 'flex-end' }}>
           <View style={{ maxHeight: '88%', backgroundColor: colors.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 20, paddingTop: 20, paddingBottom: 26, gap: 12 }}>
@@ -947,9 +947,9 @@ function DocumentBubble({ roomId, message, own, colors, onLongPress }: { roomId:
                   {ext} · {formatFileSize(message.originalBytes || message.bytes)}{preview?.pageCount ? ` · ${preview.pageCount} pages` : ''}
                 </Text>
               </View>
-              <Pressable accessibilityLabel="Close document preview" onPress={() => setPreviewOpen(false)} style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
+              <FeedbackPressable accessibilityLabel="Close document preview" onPress={() => setPreviewOpen(false)} style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
                 <X size={20} color={colors.text} />
-              </Pressable>
+              </FeedbackPressable>
             </View>
             <View style={{ backgroundColor: colors.cardInner, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 11 }}>
               <Text style={{ color: colors.text, fontSize: 13, lineHeight: 18, fontWeight: '800' }}>Safe preview</Text>
@@ -976,9 +976,9 @@ function DocumentBubble({ roomId, message, own, colors, onLongPress }: { roomId:
                 </>
               )}
             </ScrollView>
-            <Pressable accessibilityLabel="Download original document" onPress={() => void download()} style={{ minHeight: 52, borderRadius: 999, backgroundColor: colors.blue, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 }}>
+            <FeedbackPressable accessibilityLabel="Download original document" onPress={() => void download()} style={{ minHeight: 52, borderRadius: 999, backgroundColor: colors.blue, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 }}>
               <Text style={{ color: '#FFFFFF', fontSize: 15, lineHeight: 20, fontWeight: '900' }}>Download original</Text>
-            </Pressable>
+            </FeedbackPressable>
           </View>
         </View>
       </Modal>
@@ -1021,20 +1021,20 @@ function ImageBubble({ roomId, message, onOpen, onLongPress }: { roomId: string;
   const source = useMemo(() => ({ uri: uri ?? '' }), [uri]);
   if (failed) return <Text style={{ color: '#FF967D', fontSize: 13 }}>Photo could not load.</Text>;
   if (!uri) return (
-    <Pressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
+    <FeedbackPressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
       <ActivityIndicator />
       <Text style={{ color: '#FFFFFF', fontSize: 12, lineHeight: 16, fontWeight: '900' }}>{message.formatLabel || 'Photo'} preview</Text>
-    </Pressable>
+    </FeedbackPressable>
   );
   return (
-    <Pressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)}>
+    <FeedbackPressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)}>
       <EnterMotion><Image source={source} fadeDuration={0} style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }]} resizeMode={sticker ? 'contain' : 'cover'} /></EnterMotion>
       {isHdRoomImage(message) && !sticker && (
         <View style={{ position: 'absolute', right: 8, bottom: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
           <Text style={{ color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '900', letterSpacing: 0.6, includeFontPadding: true }}>HD</Text>
         </View>
       )}
-    </Pressable>
+    </FeedbackPressable>
   );
 }
 
@@ -1064,7 +1064,7 @@ function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { 
   }, [roomId, message.id, message.localUri]);
   const source = useMemo(() => ({ uri: uri ?? '' }), [uri]);
   return (
-    <Pressable accessibilityLabel="Open album photo" onPress={onPress} onLongPress={onLongPress} style={[style, { overflow: 'hidden', backgroundColor: '#111111' }]}>
+    <FeedbackPressable accessibilityLabel="Open album photo" onPress={onPress} onLongPress={onLongPress} style={[style, { overflow: 'hidden', backgroundColor: '#111111' }]}>
       {!!uri && !(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) && <Image source={source} fadeDuration={0} style={{ width: '100%', height: '100%' }} resizeMode="cover" />}
       {(!uri || (message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType))) && (
         <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
@@ -1082,7 +1082,7 @@ function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { 
           <Text style={{ color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '800', includeFontPadding: true }}>Queued</Text>
         </View>
       )}
-    </Pressable>
+    </FeedbackPressable>
   );
 }
 
@@ -1165,7 +1165,7 @@ function VideoBubble({ roomId, message, colors, onOpen }: { roomId: string; mess
     return <Text style={{ color: colors.danger, fontSize: 13 }}>Video could not be processed. Please send it again.</Text>;
   }
   return (
-    <Pressable accessibilityLabel="Open video full screen" onPress={() => onOpen(message)} style={styles.imageBox}>
+    <FeedbackPressable accessibilityLabel="Open video full screen" onPress={() => onOpen(message)} style={styles.imageBox}>
       {thumb
         ? <Image source={thumbSource} fadeDuration={0} style={[styles.imageBox, { position: 'absolute' }]} resizeMode="cover" />
         : <View style={[styles.imageBox, { position: 'absolute', backgroundColor: 'rgba(0,0,0,0.35)' }]} />}
@@ -1182,7 +1182,7 @@ function VideoBubble({ roomId, message, colors, onOpen }: { roomId: string; mess
       <View style={{ position: 'absolute', right: 8, bottom: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
         <Text style={{ color: '#FFFFFF', fontSize: 11, lineHeight: 14, fontWeight: '800', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{durationLabel(message.durationMs)}</Text>
       </View>
-    </Pressable>
+    </FeedbackPressable>
   );
 }
 
@@ -1220,7 +1220,7 @@ function SheetModal({ visible, onClose, children }: { visible: boolean; onClose:
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={[styles.modalWrap, { paddingBottom: keyboardHeight, backgroundColor: colors.bg }]}>
-        <Pressable accessibilityLabel="Close sheet" onPress={onClose} style={StyleSheet.absoluteFill} />
+        <FeedbackPressable feedback={false} accessibilityLabel="Close sheet" onPress={onClose} style={StyleSheet.absoluteFill} />
         <Animated.View style={{ transform: [{ translateY }] }}>
           <View {...pan.panHandlers} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 30, zIndex: 5, alignItems: 'center', paddingTop: 9 }}>
             <View style={{ width: 44, height: 5, borderRadius: 3, backgroundColor: colors.muted }} />
@@ -1234,13 +1234,13 @@ function SheetModal({ visible, onClose, children }: { visible: boolean; onClose:
 
 function CloseSheetButton({ onPress, colors }: { onPress: () => void; colors: ReturnType<typeof useAppTheme>['colors'] }) {
   return (
-    <Pressable
+    <FeedbackPressable
       accessibilityLabel="Close"
       onPress={onPress}
       style={{ alignItems: 'center', paddingVertical: 13, borderRadius: 999, borderWidth: 0, borderColor: 'transparent', backgroundColor: colors.cardInner }}
     >
       <Text style={{ color: colors.text, fontWeight: '900', fontSize: 15 }}>Close</Text>
-    </Pressable>
+    </FeedbackPressable>
   );
 }
 
@@ -1331,14 +1331,14 @@ function ReplyComposerCard({ roomId, message, editing, onCancel }: {
           <Footprints size={22} color="#FFFFFF" />
         </LinearGradient>
       )}
-      <Pressable
+      <FeedbackPressable
         accessibilityLabel="Cancel reply or edit"
         onPress={onCancel}
         hitSlop={10}
         style={[styles.replyClose, { backgroundColor: dark ? 'rgba(255,255,255,0.13)' : 'rgba(0,0,0,0.07)' }]}
       >
         <X size={15} color={dm.text} strokeWidth={2.6} />
-      </Pressable>
+      </FeedbackPressable>
     </ReplyPreviewBar>
   );
 }
@@ -1445,9 +1445,9 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
   const hasText = text.trim().length > 0;
   return (
     <View style={[styles.composer, styles.floatingGlass, { backgroundColor: floatingGlass.composer, borderColor: floatingGlass.border, marginBottom: composerBottom }]}>
-      <Pressable accessibilityLabel="Camera" onPress={onCamera} style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: dm.accent, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+      <FeedbackPressable accessibilityLabel="Camera" onPress={onCamera} style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: dm.accent, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
         <Camera size={23} color="#FFFFFF" fill="#FFFFFF" />
-      </Pressable>
+      </FeedbackPressable>
       <TextInput
         accessibilityLabel="Type a message"
         value={text}
@@ -1463,23 +1463,23 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
         }}
       />
       {hasText ? (
-        <Pressable accessibilityLabel="Send message" disabled={busy} onPress={onSend} style={{ minWidth: 52, height: 42, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        <FeedbackPressable accessibilityLabel="Send message" disabled={busy} onPress={onSend} style={{ minWidth: 52, height: 42, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
           <Text style={{ color: dm.accent, fontSize: 16, fontWeight: '800' }}>Send</Text>
-        </Pressable>
+        </FeedbackPressable>
       ) : (
         <>
-          <Pressable accessibilityLabel="Record voice note" disabled={busy} onPress={onRecord} style={[styles.iconButton, styles.composerIcon]}>
+          <FeedbackPressable accessibilityLabel="Record voice note" disabled={busy} onPress={onRecord} style={[styles.iconButton, styles.composerIcon]}>
             <Mic size={25} color={dm.icon} strokeWidth={2.1} />
-          </Pressable>
-          <Pressable accessibilityLabel="Gallery" onPress={onGallery} style={[styles.iconButton, styles.composerIcon]}>
+          </FeedbackPressable>
+          <FeedbackPressable accessibilityLabel="Gallery" onPress={onGallery} style={[styles.iconButton, styles.composerIcon]}>
             <ImageIcon size={25} color={dm.icon} strokeWidth={2.1} />
-          </Pressable>
-          <Pressable accessibilityLabel="Stickers and emoji" onPress={onEmoji} style={[styles.iconButton, styles.composerIcon]}>
+          </FeedbackPressable>
+          <FeedbackPressable accessibilityLabel="Stickers and emoji" onPress={onEmoji} style={[styles.iconButton, styles.composerIcon]}>
             <Smile size={25} color={dm.icon} strokeWidth={2.1} />
-          </Pressable>
-          <Pressable accessibilityLabel="More attachments" onPress={onAttach} style={[styles.iconButton, styles.composerIcon]}>
+          </FeedbackPressable>
+          <FeedbackPressable accessibilityLabel="More attachments" onPress={onAttach} style={[styles.iconButton, styles.composerIcon]}>
             <Plus size={26} color={dm.icon} strokeWidth={2.1} />
-          </Pressable>
+          </FeedbackPressable>
         </>
       )}
     </View>
@@ -1536,22 +1536,22 @@ function RecordingComposer({ recorder, paused, busy, composerBottom, dm, dataRef
         <View accessibilityLabel={paused ? 'Recording paused' : 'Recording'} style={{ width: 11, height: 11, borderRadius: 6, backgroundColor: '#FF453A', flexShrink: 0, opacity: paused ? 0.45 : 1 }} />
         <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '800', fontVariant: ['tabular-nums'], minWidth: 42, flexShrink: 0 }}>{durationLabel(recordElapsedMs)}</Text>
         <LiveRecordingWaveform samples={recordSamples} paused={paused} />
-        <Pressable accessibilityLabel="Stop and preview voice note" disabled={busy} onPress={onStopPreview} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        <FeedbackPressable accessibilityLabel="Stop and preview voice note" disabled={busy} onPress={onStopPreview} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
           <View style={{ width: 19, height: 19, borderRadius: 5, backgroundColor: '#FFFFFF' }} />
-        </Pressable>
+        </FeedbackPressable>
       </LinearGradient>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingTop: 10 }}>
-        <Pressable accessibilityLabel="Cancel voice note" onPress={onCancel} style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: dm.surfaceStrong, borderWidth: 1, borderColor: dm.line, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        <FeedbackPressable accessibilityLabel="Cancel voice note" onPress={onCancel} style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: dm.surfaceStrong, borderWidth: 1, borderColor: dm.line, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
           <Trash2 size={23} color="#FF453A" strokeWidth={2} />
-        </Pressable>
+        </FeedbackPressable>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Pressable accessibilityLabel={paused ? 'Resume recording' : 'Pause recording'} onPress={onTogglePause} style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: dm.surfaceStrong, borderWidth: 1, borderColor: dm.line, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          <FeedbackPressable accessibilityLabel={paused ? 'Resume recording' : 'Pause recording'} onPress={onTogglePause} style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: dm.surfaceStrong, borderWidth: 1, borderColor: dm.line, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
             {paused ? <Play size={24} color={dm.text} fill={dm.text} /> : <Pause size={24} color={dm.text} fill={dm.text} />}
-          </Pressable>
-          <Pressable accessibilityLabel="Send voice note" disabled={busy} onPress={onSend} style={{ minWidth: 104, height: 52, borderRadius: 999, backgroundColor: '#7C3AED', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, paddingHorizontal: 18, opacity: busy ? 0.55 : 1 }}>
+          </FeedbackPressable>
+          <FeedbackPressable accessibilityLabel="Send voice note" disabled={busy} onPress={onSend} style={{ minWidth: 104, height: 52, borderRadius: 999, backgroundColor: '#7C3AED', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, paddingHorizontal: 18, opacity: busy ? 0.55 : 1 }}>
             <Send size={21} color="#FFFFFF" fill="#FFFFFF" />
             <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '800' }}>Send</Text>
-          </Pressable>
+          </FeedbackPressable>
         </View>
       </View>
     </View>
@@ -3586,13 +3586,13 @@ export default function RoomChatScreen() {
             <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11, lineHeight: 15, fontWeight: '800' }}>{day}</Text>
           </View>
         )}
-        <Pressable accessibilityLabel="System updates" onPress={() => setExpandedStacks(current => {
+        <FeedbackPressable accessibilityLabel="System updates" onPress={() => setExpandedStacks(current => {
           const next = new Set(current);
           if (next.has(item.key)) next.delete(item.key); else next.add(item.key);
           return next;
         })} style={[styles.systemChip, { backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : dm.system, borderColor: dm.line }]}>
           <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11.5, lineHeight: 16, fontWeight: '800', textAlign: 'center' }}>{label}</Text>
-        </Pressable>
+        </FeedbackPressable>
         {expanded && group.map(entry => (
           <View key={entry.id} style={[styles.systemChip, { backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : dm.system, borderColor: dm.line, marginVertical: 3 }]}>
             <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11.5, lineHeight: 16, textAlign: 'center' }}>{entry.text} · {timeLabel(entry.createdAt)}</Text>
@@ -3639,7 +3639,8 @@ export default function RoomChatScreen() {
           </View>
         )}
         <View style={{ maxWidth: '84%', minWidth: 0, alignItems: own ? 'flex-end' : 'flex-start' }}>
-        <Pressable
+        <FeedbackPressable
+          feedback={false}
           accessibilityLabel={message.deleted ? 'Deleted message' : 'Message options'}
           onLongPress={message.deleted ? undefined : () => { if (message.kind === 'video') void hapticStrongSelection(); else void hapticTabSelect(); setActionFor(message); }}
           style={[styles.bubble, { maxWidth: '100%' }, own ? { borderBottomRightRadius: 7 } : { borderBottomLeftRadius: 7 }, bareMedia ? { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: 'transparent' } : hasReply ? { paddingHorizontal: 7, paddingVertical: 7 } : message.kind === 'voice' ? { paddingHorizontal: 10, paddingVertical: 8 } : isEmojiOnly(message.text) && !message.deleted ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' } : null, unreadHighlight.has(message.id) ? { borderColor: UNREAD_ACCENT, borderWidth: 2 } : highlightId === message.id || message.mentions?.includes(me) ? { borderColor: dm.accent, borderWidth: 2 } : null, own
@@ -3649,7 +3650,7 @@ export default function RoomChatScreen() {
             <Text style={{ color: own ? dm.ownMeta : dm.otherMeta, fontSize: 11, fontStyle: 'italic', fontWeight: '700', marginBottom: 3 }}>↪ Forwarded</Text>
           )}
           {hasReply && message.replyTo && (
-            <Pressable
+            <FeedbackPressable
               accessibilityLabel="Go to original message"
               onPress={() => message.replyTo && jumpToMessage(message.replyTo.id)}
               style={{ borderLeftWidth: 4, borderLeftColor: '#A855F7', backgroundColor: own ? 'rgba(255,255,255,0.14)' : dm.surface, borderRadius: 13, paddingHorizontal: 10, paddingVertical: 7, marginBottom: 7, minWidth: 180 }}
@@ -3660,7 +3661,7 @@ export default function RoomChatScreen() {
               <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: own ? dm.ownMeta : dm.muted, fontSize: 12.5, lineHeight: 17, marginTop: 1 }}>
                 {replyCardSummary({ kind: message.replyTo.kind, text: message.replyTo.text, senderName: message.replyTo.senderName, deleted: message.replyTo.deleted }).text}
               </Text>
-            </Pressable>
+            </FeedbackPressable>
           )}
           {message.deleted ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, paddingVertical: 1 }}>
@@ -3706,7 +3707,7 @@ export default function RoomChatScreen() {
                 fromScale={0.55}
                 style={{ position: 'absolute', bottom: anchor.bottom, zIndex: 3, elevation: 4, transformOrigin: anchor.transformOrigin, ...(anchor.side === 'right' ? { right: anchor.inset } : { left: anchor.inset }) }}
               >
-                <Pressable
+                <FeedbackPressable
                   accessibilityLabel="Message reactions"
                   accessibilityRole="button"
                   hitSlop={10}
@@ -3714,11 +3715,11 @@ export default function RoomChatScreen() {
                   style={[styles.reactionChip, { backgroundColor: dm.surface, borderColor: dm.line }]}
                 >
                   <Text style={{ fontSize: 13, lineHeight: 16, color: dm.text }}>{summary.label}</Text>
-                </Pressable>
+                </FeedbackPressable>
               </PopValue>
             );
           })()}
-          </Pressable>
+          </FeedbackPressable>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, alignSelf: own ? 'flex-end' : 'flex-start', marginTop: hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3, minHeight: showWallpaperPhoto ? 22 : 15, paddingHorizontal: showWallpaperPhoto ? 9 : 4, paddingVertical: showWallpaperPhoto ? 3 : 0, borderRadius: 999, backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : 'transparent' }}>
             {pinnedIds.includes(message.id) && <Text style={{ fontSize: 10 }}>📌</Text>}
             {!!message.editedAt && !message.deleted && <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.muted, fontSize: 10 }}>edited</Text>}
@@ -3765,7 +3766,7 @@ export default function RoomChatScreen() {
               Your AI Coach and chat rooms, all in one place.
             </Text>
           </View>
-          <Pressable
+          <FeedbackPressable
             accessibilityRole="button"
             accessibilityLabel="Sign in to open AI Coach"
             onPress={openSignIn}
@@ -3790,7 +3791,7 @@ export default function RoomChatScreen() {
               </View>
               <Text style={{ color: colors.muted, fontSize: 11, alignSelf: 'flex-start' }}>Now</Text>
             </LinearGradient>
-          </Pressable>
+          </FeedbackPressable>
           <View style={{ backgroundColor: colors.card, borderColor: 'transparent', borderWidth: 0, borderRadius: 28, padding: 24, alignItems: 'center', gap: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.2, shadowRadius: 16, elevation: 6 }}>
             <View style={[styles.roomAvatar, { width: 76, height: 76, borderRadius: 38, backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
               <PixelAvatar spriteId={spriteId} size={62} />
@@ -3802,14 +3803,14 @@ export default function RoomChatScreen() {
             <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, textAlign: 'center', fontSize: 14, lineHeight: 21 }}>
               Create a room with friends and send photos, voice notes and videos. Sign in with email to get started.
             </Text>
-            <Pressable
+            <FeedbackPressable
               accessibilityRole="button"
               accessibilityLabel="Sign in with email"
               onPress={openSignIn}
               style={[styles.primaryButton, { alignSelf: 'stretch', backgroundColor: dm.accent, paddingHorizontal: 22 }]}
             >
               <Text maxFontSizeMultiplier={1.15} style={{ color: colors.onAccent, fontSize: 16, lineHeight: 21, fontWeight: '900' }}>Sign in</Text>
-            </Pressable>
+            </FeedbackPressable>
             <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, textAlign: 'center', fontSize: 12, lineHeight: 17 }}>
               You will get an email code. No password to remember.
             </Text>
@@ -3834,20 +3835,20 @@ export default function RoomChatScreen() {
             <Text style={[styles.bigTitle, { color: colors.text }]}>Social</Text>
             {!live && <Text style={{ color: colors.muted, fontSize: 12 }}>Connecting… 🐣</Text>}
           </View>
-          <Pressable accessibilityLabel="Join room with invite code" onPress={() => setShowJoin(true)} style={[styles.headerButton, { backgroundColor: colors.cardInner, borderColor: colors.line }]}>
+          <FeedbackPressable accessibilityLabel="Join room with invite code" onPress={() => setShowJoin(true)} style={[styles.headerButton, { backgroundColor: colors.cardInner, borderColor: colors.line }]}>
             <Text style={{ color: colors.text, fontWeight: '700', fontSize: 13 }}>Join</Text>
-          </Pressable>
-          <Pressable accessibilityLabel="Create new room" onPress={() => setShowCreate(true)} style={[styles.headerButton, { backgroundColor: '#A855F7', overflow: 'hidden' }]}>
+          </FeedbackPressable>
+          <FeedbackPressable accessibilityLabel="Create new room" onPress={() => setShowCreate(true)} style={[styles.headerButton, { backgroundColor: '#A855F7', overflow: 'hidden' }]}>
             <Plus size={18} color="#FFFFFF" />
             <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>Room</Text>
-          </Pressable>
+          </FeedbackPressable>
         </View>
         <View style={[styles.searchBox, { backgroundColor: colors.cardInner, borderColor: colors.line }]}>
           <Search size={16} color={colors.muted} />
           <TextInput accessibilityLabel="Search rooms" value={search} onChangeText={setSearch} placeholder="Search"
             placeholderTextColor={colors.muted} style={{ flex: 1, color: colors.text, fontSize: 15 }} />
         </View>
-        <Pressable accessibilityLabel="Open AI Coach" onPress={() => setShowAiChat(true)}
+        <FeedbackPressable accessibilityLabel="Open AI Coach" onPress={() => setShowAiChat(true)}
           style={{ borderRadius: 24, padding: 1.5, backgroundColor: '#A855F7', marginHorizontal: 16, marginBottom: 12, shadowColor: '#A855F7', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.35, shadowRadius: 14, elevation: 7 }}>
           <LinearGradient colors={colors.bg === '#000000' ? ['#1B1033', '#111111', '#2A1408'] : ['#F3E8FF', '#FFFFFF', '#FFF1E6']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 23, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 13 }}>
             <View style={{ width: 64, height: 64, borderRadius: 32, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: colors.cardInner }}>
@@ -3873,7 +3874,7 @@ export default function RoomChatScreen() {
               </View>
             </View>
           </LinearGradient>
-        </Pressable>
+        </FeedbackPressable>
         {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger }]}>{error}</Text>}
         {updatingRooms && rooms.length > 0 ? <UpdatingPill /> : null}
         {loading && !rooms.length ? <SkeletonBubbles /> : null}
@@ -3889,7 +3890,7 @@ export default function RoomChatScreen() {
           keyExtractor={room => room.id}
           contentContainerStyle={{ paddingBottom: 110 }}
           ListFooterComponent={(
-            <Pressable accessibilityLabel="Open AI Coach focus today" onPress={() => setShowAiChat(true)} style={{ marginHorizontal: 16, marginTop: 12, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1, borderRadius: 22, padding: 16, gap: 8 }}>
+            <FeedbackPressable accessibilityLabel="Open AI Coach focus today" onPress={() => setShowAiChat(true)} style={{ marginHorizontal: 16, marginTop: 12, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1, borderRadius: 22, padding: 16, gap: 8 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
                 <View style={{ width: 4, height: 28, borderRadius: 2, backgroundColor: '#F97316' }} />
                 <Text style={{ color: colors.text, fontSize: 16, fontWeight: '900', flex: 1 }}>Coach focus today</Text>
@@ -3907,7 +3908,7 @@ export default function RoomChatScreen() {
                   </View>
                 ))}
               </View>
-            </Pressable>
+            </FeedbackPressable>
           )}
           ListEmptyComponent={!loading ? (
             <EnterMotion><View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: dm.line }]}>
@@ -3923,7 +3924,7 @@ export default function RoomChatScreen() {
           renderItem={({ item: room }) => {
             const other = room.members.find(member => member.userId !== me);
             return (
-              <Pressable accessibilityLabel={`Open room ${roomDisplayTitle(room, me)}. Long press for chat notifications`} onPress={() => void openRoom(room)}
+              <FeedbackPressable accessibilityLabel={`Open room ${roomDisplayTitle(room, me)}. Long press for chat notifications`} onPress={() => void openRoom(room)}
                 onLongPress={() => { void hapticStrongSelection(); setNotificationRoomId(room.id); }}
                 style={[styles.roomRow, { backgroundColor: colors.card, borderColor: room.unread > 0 ? dm.accent : 'transparent', borderWidth: room.unread > 0 ? 1.5 : 0 }]}>
                 <View style={[styles.roomAvatar, { backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
@@ -3956,11 +3957,11 @@ export default function RoomChatScreen() {
                         );
                       })();
                     })()}
-                    <Pressable accessibilityRole="button" accessibilityLabel={`Chat notifications for ${roomDisplayTitle(room, me)}`} accessibilityState={{ selected: !room.muted }} hitSlop={8}
+                    <FeedbackPressable accessibilityRole="button" accessibilityLabel={`Chat notifications for ${roomDisplayTitle(room, me)}`} accessibilityState={{ selected: !room.muted }} hitSlop={8}
                       onPress={event => { event.stopPropagation(); void hapticButtonPress(); setNotificationRoomId(room.id); }}
                       style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: room.muted ? 'rgba(255,92,92,0.14)' : colors.cardInner, borderColor: colors.line, borderWidth: 1 }}>
                       {room.muted ? <BellOff size={17} color="#FF5C5C" strokeWidth={2.5} /> : <Bell size={17} color="#7C5CFF" strokeWidth={2.5} />}
-                    </Pressable>
+                    </FeedbackPressable>
                     {(room.mentionUnread ?? 0) > 0 && (
                       <View style={[styles.unreadBadge, { backgroundColor: dm.accent }]}>
                         <Text style={{ color: '#fff', fontSize: 11, fontWeight: '900' }}>@</Text>
@@ -3973,7 +3974,7 @@ export default function RoomChatScreen() {
                     )}
                   </View>
                 </View>
-              </Pressable>
+              </FeedbackPressable>
             );
           }}
         />
@@ -4004,7 +4005,7 @@ export default function RoomChatScreen() {
                       <Text style={{ color: colors.muted, fontSize: 14, lineHeight: 19 }}>Chat notifications</Text>
                     </View>
                   </View>
-                  <Pressable accessibilityRole="switch" accessibilityLabel={`Notifications for ${roomDisplayTitle(room, me)}`} accessibilityState={{ checked: !room.muted, disabled: notificationBusy }} disabled={notificationBusy}
+                  <FeedbackPressable accessibilityRole="switch" accessibilityLabel={`Notifications for ${roomDisplayTitle(room, me)}`} accessibilityState={{ checked: !room.muted, disabled: notificationBusy }} disabled={notificationBusy}
                     onPress={() => void updateRoomNotifications(room, !room.muted, mentionsOn)}
                     style={{ minHeight: 62, borderRadius: 22, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1, opacity: notificationBusy ? 0.65 : 1 }}>
                     {room.muted ? <BellOff size={22} color="#FF5C5C" strokeWidth={2.5} /> : <Bell size={22} color="#7C5CFF" strokeWidth={2.5} />}
@@ -4013,8 +4014,8 @@ export default function RoomChatScreen() {
                       <Text style={{ color: room.muted ? '#FF5C5C' : '#23CD69', fontSize: 13, lineHeight: 18, fontWeight: '900' }}>{room.muted ? 'Off' : 'On'}</Text>
                     </View>
                     {toggle(!room.muted)}
-                  </Pressable>
-                  <Pressable accessibilityRole="switch" accessibilityLabel="Mentions still notify" accessibilityState={{ checked: mentionsOn, disabled: notificationBusy }} disabled={notificationBusy}
+                  </FeedbackPressable>
+                  <FeedbackPressable accessibilityRole="switch" accessibilityLabel="Mentions still notify" accessibilityState={{ checked: mentionsOn, disabled: notificationBusy }} disabled={notificationBusy}
                     onPress={() => void updateRoomNotifications(room, !!room.muted, !mentionsOn)}
                     style={{ minHeight: 62, borderRadius: 22, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1, opacity: notificationBusy ? 0.65 : 1 }}>
                     <Text style={{ color: '#7C5CFF', fontSize: 22, lineHeight: 26, fontWeight: '900', width: 22, textAlign: 'center' }}>@</Text>
@@ -4023,20 +4024,20 @@ export default function RoomChatScreen() {
                       <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 17 }}>Only when someone tags you</Text>
                     </View>
                     {toggle(mentionsOn)}
-                  </Pressable>
+                  </FeedbackPressable>
                   <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 18, fontWeight: '800', textAlign: 'center' }}>Unread and double tick stay same</Text>
                   <View style={{ flexDirection: 'row', gap: 10 }}>
-                    <Pressable accessibilityLabel={room.pinned ? 'Unpin room' : 'Pin room'} onPress={() => void act(async () => { await pinChatRoom(room.id, !room.pinned); setNotificationRoomId(null); await refreshRooms(); })}
+                    <FeedbackPressable accessibilityLabel={room.pinned ? 'Unpin room' : 'Pin room'} onPress={() => void act(async () => { await pinChatRoom(room.id, !room.pinned); setNotificationRoomId(null); await refreshRooms(); })}
                       style={{ flex: 1, minHeight: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1 }}>
                       <Text style={{ color: colors.text, fontSize: 14, fontWeight: '900' }}>{room.pinned ? 'Unpin room' : 'Pin room'}</Text>
-                    </Pressable>
-                    <Pressable accessibilityLabel="Leave room" onPress={() => Alert.alert(roomDisplayTitle(room, me), 'Leave this room?', [
+                    </FeedbackPressable>
+                    <FeedbackPressable accessibilityLabel="Leave room" onPress={() => Alert.alert(roomDisplayTitle(room, me), 'Leave this room?', [
                       { text: 'Cancel', style: 'cancel' },
                       { text: 'Leave room', style: 'destructive', onPress: () => void act(async () => { await leaveRoom(room.id); clearChatMediaRoomCache(room.id, accountRef.current); if (accountRef.current) await removeCachedRoom(accountRef.current, room.id); setNotificationRoomId(null); await refreshRooms(); }) },
                     ])}
                       style={{ flex: 1, minHeight: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,92,92,0.12)', borderColor: 'rgba(255,92,92,0.35)', borderWidth: 1 }}>
                       <Text style={{ color: '#FF5C5C', fontSize: 14, fontWeight: '900' }}>Leave room</Text>
-                    </Pressable>
+                    </FeedbackPressable>
                   </View>
                 </View>
               )}
@@ -4055,17 +4056,17 @@ export default function RoomChatScreen() {
               <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
                 <TextInput accessibilityLabel="Room name" value={newRoomName} onChangeText={setNewRoomName} placeholder="Room name, for example Gym Friends"
                   placeholderTextColor={colors.muted} maxLength={60} style={[styles.input, { flex: 1, color: colors.text, backgroundColor: colors.cardInner, borderColor: colors.line }]} />
-                <Pressable accessibilityLabel="Paste room name" onPress={() => void pasteClipboardText().then(text => { if (text.trim()) { setNewRoomName(text.trim().slice(0, 60)); void hapticButtonPress(); } else showToast('Clipboard is empty 🐣'); })}
-                  style={{ padding: 12, borderRadius: 14, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1 }}><Copy size={18} color={colors.text} /></Pressable>
+                <FeedbackPressable accessibilityLabel="Paste room name" onPress={() => void pasteClipboardText().then(text => { if (text.trim()) { setNewRoomName(text.trim().slice(0, 60)); void hapticButtonPress(); } else showToast('Clipboard is empty 🐣'); })}
+                  style={{ padding: 12, borderRadius: 14, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1 }}><Copy size={18} color={colors.text} /></FeedbackPressable>
               </View>
-              <Pressable disabled={busy || !newRoomName.trim()} onPress={() => void act(async () => {
+              <FeedbackPressable disabled={busy || !newRoomName.trim()} onPress={() => void act(async () => {
                 const room = await createRoom(newRoomName.trim(), n.profile.displayName, ownAvatarRef);
                 setNewRoomName(''); setShowCreate(false);
                 await refreshRooms();
                 await openRoom(room);
               })} style={[styles.primaryButton, { backgroundColor: dm.accent, opacity: busy || !newRoomName.trim() ? 0.5 : 1 }]}>
                 <Text style={{ color: colors.onAccent, fontWeight: '800' }}>Create room</Text>
-              </Pressable>
+              </FeedbackPressable>
               <CloseSheetButton onPress={() => {
                 if (!newRoomName.trim()) { setShowCreate(false); return; }
                 Alert.alert('Room name entered', 'Closing will discard the room name you entered. Close anyway?', [
@@ -4088,12 +4089,12 @@ export default function RoomChatScreen() {
               <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
                 <TextInput accessibilityLabel="Invite code" value={joinCode} onChangeText={value => { setJoinCode(value.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 6)); setJoinError(''); }} placeholder="ABC123"
                   autoCapitalize="characters" placeholderTextColor={colors.muted} maxLength={12} style={[styles.input, { flex: 1, color: colors.text, backgroundColor: colors.cardInner, borderColor: joinError ? colors.danger : colors.line, letterSpacing: 3, fontWeight: '800' }]} />
-                <Pressable accessibilityLabel="Paste invite code" onPress={() => void pasteClipboardText().then(text => { const clean = text.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 6); if (clean) { setJoinCode(clean); setJoinError(''); void hapticButtonPress(); } else setJoinError('Clipboard is empty. Copy the code and paste it here.'); })}
-                  style={{ padding: 12, borderRadius: 14, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1 }}><Copy size={18} color={colors.text} /></Pressable>
+                <FeedbackPressable accessibilityLabel="Paste invite code" onPress={() => void pasteClipboardText().then(text => { const clean = text.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 6); if (clean) { setJoinCode(clean); setJoinError(''); void hapticButtonPress(); } else setJoinError('Clipboard is empty. Copy the code and paste it here.'); })}
+                  style={{ padding: 12, borderRadius: 14, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1 }}><Copy size={18} color={colors.text} /></FeedbackPressable>
               </View>
               </Animated.View>
               {!!joinError && <Text accessibilityRole="alert" style={{ color: colors.danger, fontSize: 13, fontWeight: '700' }}>{joinError}</Text>}
-              <Pressable disabled={busy || joinCode.length < 6} onPress={() => void (async () => {
+              <FeedbackPressable disabled={busy || joinCode.length < 6} onPress={() => void (async () => {
                 setJoinError('');
                 try {
                   const joined = await joinRoom(joinCode, n.profile.displayName, ownAvatarRef);
@@ -4108,7 +4109,7 @@ export default function RoomChatScreen() {
                 }
               })()} style={[styles.primaryButton, { backgroundColor: dm.accent, opacity: busy || joinCode.length < 6 ? 0.5 : 1 }]}>
                 <Text style={{ color: colors.onAccent, fontWeight: '800' }}>Join</Text>
-              </Pressable>
+              </FeedbackPressable>
               <CloseSheetButton onPress={() => {
                 if (!joinCode.trim()) { setShowJoin(false); return; }
                 Alert.alert('Invite code entered', 'Closing will discard the invite code you entered. Close anyway?', [
@@ -4134,10 +4135,10 @@ export default function RoomChatScreen() {
         style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top + 150, zIndex: 30, elevation: 9 }}
       />
       <View style={[styles.roomHeader, { paddingTop: insets.top + 8, paddingHorizontal: floatingHeader.paddingHorizontal }]}>
-        <Pressable accessibilityLabel="Back to Social list" onPress={leaveChat} style={[styles.headerCircle, { width: floatingHeader.backSize, height: floatingHeader.backSize, borderRadius: floatingHeader.backSize / 2, backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }]}>
+        <FeedbackPressable accessibilityLabel="Back to Social list" onPress={leaveChat} style={[styles.headerCircle, { width: floatingHeader.backSize, height: floatingHeader.backSize, borderRadius: floatingHeader.backSize / 2, backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }]}>
           <ChevronLeft size={floatingHeader.backIconSize} color={floatingGlass.text} strokeWidth={2.2} />
-        </Pressable>
-        <Pressable accessibilityLabel="Change group icon" onPress={() => setShowIcon(true)} style={{ width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, alignItems: 'center', justifyContent: 'center', flexShrink: 0, zIndex: 2 }}>
+        </FeedbackPressable>
+        <FeedbackPressable accessibilityLabel="Change group icon" onPress={() => setShowIcon(true)} style={{ width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, alignItems: 'center', justifyContent: 'center', flexShrink: 0, zIndex: 2 }}>
           <View style={[styles.floatingGlass, { width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, borderRadius: floatingHeader.avatarSize / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }]}>
             <RoomIconView room={activeRoom} accountId={me} fallbackName={memberDisplayName(activeRoom.members.find(member => member.userId !== me)) || activeRoom.name} fallbackUserId={activeRoom.members.find(member => member.userId !== me)?.userId} fallbackAvatarRef={activeRoom.members.find(member => member.userId !== me)?.avatarId} size={floatingHeader.avatarSize - 6} />
           </View>
@@ -4146,8 +4147,8 @@ export default function RoomChatScreen() {
               <RecordingMicPulse size={14} />
             </View>
           ) : null}
-        </Pressable>
-        <Pressable accessibilityLabel="Open chat profile" onPress={() => setShowMembers(true)} style={[styles.floatingGlass, styles.floatingNamePill, { height: floatingHeader.pillHeight, marginLeft: floatingHeader.pillGap - 8, marginRight: -(floatingHeader.actionOverlap + 5), paddingLeft: 18, paddingRight: 10, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }]}>
+        </FeedbackPressable>
+        <FeedbackPressable accessibilityLabel="Open chat profile" onPress={() => setShowMembers(true)} style={[styles.floatingGlass, styles.floatingNamePill, { height: floatingHeader.pillHeight, marginLeft: floatingHeader.pillGap - 8, marginRight: -(floatingHeader.actionOverlap + 5), paddingLeft: 18, paddingRight: 10, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 0 }}>
             <Text numberOfLines={1} style={{ flexShrink: 1, color: floatingGlass.text, fontSize: floatingHeader.nameFontSize, lineHeight: 20, fontWeight: '800' }}>{roomDisplayTitle(activeRoom, me)}</Text>
             <ChevronRight size={16} color={floatingGlass.text} strokeWidth={2.4} />
@@ -4170,16 +4171,16 @@ export default function RoomChatScreen() {
               </View>
             );
           })()}
-        </Pressable>
+        </FeedbackPressable>
         <HeaderPresenceActionSlot progress={headerPresenceActionProgress} size={floatingHeader.actionSize} gap={0} hidden={hideHeaderPresenceActions}>
-          <Pressable accessibilityLabel={showRoomSearch ? 'Close search' : 'Search in chat'} onPress={() => { void hapticStrongSelection(); if (showRoomSearch) setRoomSearch(''); setShowRoomSearch(current => !current); }} style={[styles.headerCircle, { width: floatingHeader.actionSize, height: floatingHeader.actionSize, borderRadius: floatingHeader.actionSize / 2, backgroundColor: floatingGlass.circle, borderColor: showRoomSearch ? dm.accent : floatingGlass.border }]}>
+          <FeedbackPressable accessibilityLabel={showRoomSearch ? 'Close search' : 'Search in chat'} onPress={() => { void hapticStrongSelection(); if (showRoomSearch) setRoomSearch(''); setShowRoomSearch(current => !current); }} style={[styles.headerCircle, { width: floatingHeader.actionSize, height: floatingHeader.actionSize, borderRadius: floatingHeader.actionSize / 2, backgroundColor: floatingGlass.circle, borderColor: showRoomSearch ? dm.accent : floatingGlass.border }]}>
             <ChatSearchLottieIcon open={showRoomSearch} size={floatingHeader.actionIconSize} color={floatingGlass.text} />
-          </Pressable>
+          </FeedbackPressable>
         </HeaderPresenceActionSlot>
         <HeaderPresenceActionSlot progress={headerPresenceActionProgress} size={floatingHeader.actionSize} gap={0} leadingGap={floatingHeader.actionGap} hidden={hideHeaderPresenceActions}>
-          <Pressable accessibilityLabel="Open chat profile" onPress={() => setShowMembers(true)} style={[styles.headerCircle, { width: floatingHeader.actionSize, height: floatingHeader.actionSize, borderRadius: floatingHeader.actionSize / 2, backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }]}>
+          <FeedbackPressable accessibilityLabel="Open chat profile" onPress={() => setShowMembers(true)} style={[styles.headerCircle, { width: floatingHeader.actionSize, height: floatingHeader.actionSize, borderRadius: floatingHeader.actionSize / 2, backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }]}>
             <MoreHorizontal size={floatingHeader.actionIconSize} color={floatingGlass.text} strokeWidth={2.4} />
-          </Pressable>
+          </FeedbackPressable>
         </HeaderPresenceActionSlot>
       </View>
       {showRoomSearch ? (
@@ -4205,7 +4206,7 @@ export default function RoomChatScreen() {
                   : pinnedMessage.text
           : 'Pinned message';
         return (
-          <Pressable
+          <FeedbackPressable
             accessibilityLabel={`Pinned message ${pinIndex + 1} of ${pinnedIds.length}. Tap to jump. Long press to unpin`}
             onPress={() => {
               jumpToMessage(pinnedId);
@@ -4233,7 +4234,7 @@ export default function RoomChatScreen() {
             {pinnedIds.length > 1 && (
               <Text style={{ color: floatingGlass.muted, fontSize: 11, fontWeight: '800' }}>{pinIndex + 1}/{pinnedIds.length}</Text>
             )}
-          </Pressable>
+          </FeedbackPressable>
         );
       })()}
       {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger, position: 'absolute', top: floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? 52 : 0), left: 18, right: 18, zIndex: 35, elevation: 8 }]}>{error}</Text>}
@@ -4260,7 +4261,7 @@ export default function RoomChatScreen() {
         contentContainerStyle={{ paddingHorizontal: 14, paddingTop: floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? 52 : 0), paddingBottom: 12 }}
         onScrollToIndexFailed={info => { listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: true }); }}
         ListHeaderComponent={hasMore && !roomSearch ? (
-          <Pressable accessibilityLabel="Load older messages" onPress={() => void act(async () => {
+          <FeedbackPressable accessibilityLabel="Load older messages" onPress={() => void act(async () => {
             const first = messages[0];
             if (!first) return;
             const result = await roomMessages(activeRoom.id, first.createdAt);
@@ -4268,7 +4269,7 @@ export default function RoomChatScreen() {
             setHasMore(result.hasMore);
           })} style={[styles.loadOlder, { backgroundColor: colors.card, borderColor: colors.line }]}>
             <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>View older messages</Text>
-          </Pressable>
+          </FeedbackPressable>
         ) : null}
         renderItem={renderChatItem}
       />
@@ -4314,15 +4315,15 @@ export default function RoomChatScreen() {
               <Text style={{ fontSize: 22 }}>{emoji}</Text>
             </MotionPressable></EnterMotion>
           ))}
-          <Pressable accessibilityLabel="Close" onPress={() => setShowEmoji(false)} style={[styles.emojiButton, { borderWidth: 0, borderColor: 'transparent', borderRadius: 999, backgroundColor: colors.cardInner, width: 92 }]}>
+          <FeedbackPressable accessibilityLabel="Close" onPress={() => setShowEmoji(false)} style={[styles.emojiButton, { borderWidth: 0, borderColor: 'transparent', borderRadius: 999, backgroundColor: colors.cardInner, width: 92 }]}>
             <Text style={{ color: colors.text, fontWeight: '900', fontSize: 13 }}>Close</Text>
-          </Pressable>
+          </FeedbackPressable>
         </View>
       )}
       {mentionSuggestions.length > 0 && (
         <View style={{ marginHorizontal: 10, marginBottom: 6, borderWidth: 0, borderColor: 'transparent', borderRadius: 16, backgroundColor: colors.card, overflow: 'hidden' }}>
           {mentionSuggestions.map(member => (
-            <Pressable
+            <FeedbackPressable
               key={member.userId}
               accessibilityLabel={`Mention ${memberDisplayName(member)}`}
               onPress={() => setDraft(current => current.replace(/@[\p{L}\p{N} ]{0,40}$/u, `@${memberDisplayName(member)} `))}
@@ -4331,7 +4332,7 @@ export default function RoomChatScreen() {
               <ProfileAvatar name={memberDisplayName(member)} userId={member.userId} avatarRef={member.avatarId} localPhotoUri={member.userId === me ? n.profile.profilePhotoDataUri : undefined} size={30} />
               <Text style={{ color: colors.text, fontWeight: '800' }}>@{memberDisplayName(member)}</Text>
               <Text style={{ color: member.online ? colors.green : colors.muted, fontSize: 11 }}>{memberPresenceLabel(member)}</Text>
-            </Pressable>
+            </FeedbackPressable>
           ))}
         </View>
       )}
@@ -4352,12 +4353,12 @@ export default function RoomChatScreen() {
             </View>
             {!!remaining && (
               <>
-                <Pressable accessibilityLabel="Retry failed album photos" onPress={() => { void hapticButtonPress(); void flushQueue(); }} style={{ paddingHorizontal: 10, paddingVertical: 8 }}>
+                <FeedbackPressable accessibilityLabel="Retry failed album photos" onPress={() => { void hapticButtonPress(); void flushQueue(); }} style={{ paddingHorizontal: 10, paddingVertical: 8 }}>
                   <Text style={{ color: dm.accent, fontSize: 13, fontWeight: '900' }}>Retry failed</Text>
-                </Pressable>
-                <Pressable accessibilityLabel="Cancel album upload" onPress={cancelAlbumUpload} style={{ paddingHorizontal: 10, paddingVertical: 8 }}>
+                </FeedbackPressable>
+                <FeedbackPressable accessibilityLabel="Cancel album upload" onPress={cancelAlbumUpload} style={{ paddingHorizontal: 10, paddingVertical: 8 }}>
                   <Text style={{ color: colors.danger, fontSize: 13, fontWeight: '900' }}>Cancel upload</Text>
-                </Pressable>
+                </FeedbackPressable>
               </>
             )}
           </View>
@@ -4385,20 +4386,20 @@ export default function RoomChatScreen() {
             </View>
             {record.state !== 'processing' && (
               <>
-                <Pressable
+                <FeedbackPressable
                   accessibilityLabel={record.pausedByUser ? 'Resume video upload' : 'Pause video upload'}
                   onPress={() => { void hapticButtonPress(); void (record.pausedByUser ? resumeVideoUpload(record) : pauseVideoUpload(record)); }}
                   style={{ paddingHorizontal: 10, paddingVertical: 8 }}
                 >
                   <Text style={{ color: dm.accent, fontSize: 13, fontWeight: '900' }}>{record.pausedByUser ? 'Resume' : 'Pause'}</Text>
-                </Pressable>
-                <Pressable
+                </FeedbackPressable>
+                <FeedbackPressable
                   accessibilityLabel="Cancel video upload"
                   onPress={() => { void hapticButtonPress(); void cancelVideoUpload(record); }}
                   style={{ paddingHorizontal: 10, paddingVertical: 8 }}
                 >
                   <Text style={{ color: colors.danger, fontSize: 13, fontWeight: '900' }}>Cancel</Text>
-                </Pressable>
+                </FeedbackPressable>
               </>
             )}
           </View>
@@ -4415,14 +4416,14 @@ export default function RoomChatScreen() {
         </View>
       )}
       {newBelowCount > 0 && (
-        <Pressable
+        <FeedbackPressable
           accessibilityRole="button"
           accessibilityLabel={unreadAnchor ? `${newBelowCount} more new messages. Tap to scroll to latest` : `${newBelowCount} new messages. Tap to scroll to latest`}
           onPress={() => { void hapticButtonPress(); atBottomRef.current = true; setNewBelowCount(0); listRef.current?.scrollToEnd({ animated: true }); }}
           style={{ alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: UNREAD_ACCENT, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9, marginBottom: 8, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8, elevation: 5 }}
         >
           <Text style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '900' }}>↓ {unreadAnchor ? `${newBelowCount} more new` : `${newBelowCount} new messages`}</Text>
-        </Pressable>
+        </FeedbackPressable>
       )}
       <ChatPresenceLane
         recorders={Object.values(voiceRecorders[activeRoom.id] ?? {})}
@@ -4501,9 +4502,9 @@ export default function RoomChatScreen() {
         <View style={{ position: 'absolute', alignSelf: 'center', bottom: 130, flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: dm.system, borderColor: 'transparent', borderWidth: 0, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 9, maxWidth: '92%' }}>
           <Text numberOfLines={2} style={{ color: dm.systemText, fontWeight: '800', fontSize: 13, textAlign: 'center', flexShrink: 1 }}>{toastText}</Text>
           {!!toastAction && (
-            <Pressable accessibilityLabel={toastAction.label} onPress={() => { const action = toastAction; setToastText(''); setToastAction(null); action.onPress(); }} hitSlop={8}>
+            <FeedbackPressable accessibilityLabel={toastAction.label} onPress={() => { const action = toastAction; setToastText(''); setToastAction(null); action.onPress(); }} hitSlop={8}>
               <Text style={{ color: dm.accent, fontWeight: '900', fontSize: 13 }}>{toastAction.label}</Text>
-            </Pressable>
+            </FeedbackPressable>
           )}
         </View>
       )}
@@ -4511,7 +4512,7 @@ export default function RoomChatScreen() {
           <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
             <Text style={[styles.sheetTitle, { color: colors.text }]}>Send something</Text>
             <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 19 }}>Write a caption in the message box first if you want one with your photo or video.</Text>
-            <Pressable accessibilityLabel="Document audio or file" onPress={() => void sendDocument()} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
+            <FeedbackPressable accessibilityLabel="Document audio or file" onPress={() => void sendDocument()} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
               <View style={{ width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.blue }}>
                 <FileText size={22} color="#FFFFFF" />
               </View>
@@ -4519,8 +4520,8 @@ export default function RoomChatScreen() {
                 <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '800' }}>Document, audio or file</Text>
                 <Text numberOfLines={2} style={{ color: colors.muted, fontSize: 12.5, lineHeight: 17 }}>Photos, videos, audio and documents in all major formats</Text>
               </View>
-            </Pressable>
-            <Pressable accessibilityLabel="Photo or video from gallery" onPress={() => void sendGalleryMedia()} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
+            </FeedbackPressable>
+            <FeedbackPressable accessibilityLabel="Photo or video from gallery" onPress={() => void sendGalleryMedia()} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
               <View style={{ width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.green }}>
                 <ImageIcon size={22} color="#FFFFFF" />
               </View>
@@ -4528,8 +4529,8 @@ export default function RoomChatScreen() {
                 <Text numberOfLines={2} style={{ color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '800' }}>Photo or video from gallery</Text>
                 <Text numberOfLines={2} style={{ color: colors.muted, fontSize: 12.5, lineHeight: 17 }}>Up to 30 photos in one album. Videos one at a time.</Text>
               </View>
-            </Pressable>
-            <Pressable accessibilityLabel="Send my current steps" onPress={() => void sendCurrentSteps()} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
+            </FeedbackPressable>
+            <FeedbackPressable accessibilityLabel="Send my current steps" onPress={() => void sendCurrentSteps()} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
               <View style={{ width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coral }}>
                 <Footprints size={23} color="#FFFFFF" fill="#FFFFFF" />
               </View>
@@ -4537,7 +4538,7 @@ export default function RoomChatScreen() {
                 <Text numberOfLines={2} style={{ color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '800' }}>Send my current steps</Text>
                 <Text numberOfLines={2} style={{ color: colors.muted, fontSize: 12.5, lineHeight: 17 }}>Animated card with today goal and progress</Text>
               </View>
-            </Pressable>
+            </FeedbackPressable>
             <CloseSheetButton onPress={() => setShowAttach(false)} colors={colors} />
           </View>
       </SheetModal>
@@ -4549,9 +4550,9 @@ export default function RoomChatScreen() {
                 <Text style={[styles.sheetTitle, { color: colors.text }]}>Send album</Text>
                 <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 2 }}>{albumDraft.photos.length} / {ROOM_ALBUM_MAX_PHOTOS} selected · Max 30 · Original quality</Text>
               </View>
-              <Pressable accessibilityLabel="Close album" onPress={() => setAlbumDraft(null)} style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
+              <FeedbackPressable accessibilityLabel="Close album" onPress={() => setAlbumDraft(null)} style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
                 <X size={20} color={colors.text} />
-              </Pressable>
+              </FeedbackPressable>
             </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingVertical: 2 }}>
               {albumDraft.photos.map((photo, index) => (
@@ -4560,20 +4561,20 @@ export default function RoomChatScreen() {
                   <View style={{ position: 'absolute', left: 6, top: 6, minWidth: 24, height: 24, borderRadius: 12, backgroundColor: dm.accent, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}>
                     <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>{index + 1}</Text>
                   </View>
-                  <Pressable
+                  <FeedbackPressable
                     accessibilityLabel={`Remove photo ${index + 1}`} hitSlop={9}
                     onPress={() => { void hapticButtonPress(); setAlbumDraft(current => current ? { ...current, photos: current.photos.filter((_item, itemIndex) => itemIndex !== index) } : current); }}
                     style={{ position: 'absolute', right: 5, top: 5, width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(0,0,0,0.72)', alignItems: 'center', justifyContent: 'center' }}
                   >
                     <X size={15} color="#FFFFFF" strokeWidth={2.6} />
-                  </Pressable>
+                  </FeedbackPressable>
                 </View>
               ))}
               {albumDraft.photos.length < ROOM_ALBUM_MAX_PHOTOS && (
-                <Pressable accessibilityLabel="Add more photos" onPress={() => void addMoreAlbumPhotos()} style={{ width: 86, height: 104, borderRadius: 16, borderWidth: 1.5, borderStyle: 'dashed', borderColor: dm.accent, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                <FeedbackPressable accessibilityLabel="Add more photos" onPress={() => void addMoreAlbumPhotos()} style={{ width: 86, height: 104, borderRadius: 16, borderWidth: 1.5, borderStyle: 'dashed', borderColor: dm.accent, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
                   <Plus size={26} color={dm.accent} />
                   <Text style={{ color: dm.accent, fontSize: 12, fontWeight: '900' }}>Add more</Text>
-                </Pressable>
+                </FeedbackPressable>
               )}
             </ScrollView>
             <TextInput
@@ -4586,14 +4587,14 @@ export default function RoomChatScreen() {
               style={[styles.input, { color: colors.text, borderColor: colors.line, backgroundColor: colors.cardInner }]}
             />
             <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 16 }}>Chat preview loads fast at quality 80. Tap any photo for the original.</Text>
-            <Pressable
+            <FeedbackPressable
               accessibilityLabel={`Send ${albumDraft.photos.length} photos`}
               disabled={albumDraft.photos.length < 2 || busy}
               onPress={() => void sendAlbumDraft()}
               style={[styles.primaryButton, { backgroundColor: dm.accent, opacity: albumDraft.photos.length < 2 || busy ? 0.5 : 1 }]}
             >
               <Text style={{ color: '#FFFFFF', fontSize: 16, fontWeight: '900' }}>Send {albumDraft.photos.length} photos</Text>
-            </Pressable>
+            </FeedbackPressable>
           </View>
         )}
       </SheetModal>
@@ -4704,26 +4705,26 @@ export default function RoomChatScreen() {
             <Text style={{ color: colors.text, fontSize: 15, fontWeight: '800' }}>Font size</Text>
             <View style={{ flexDirection: 'row', gap: 9 }}>
               {[{ label: 'Small', size: 14 }, { label: 'Medium', size: 16 }, { label: 'Large', size: 18 }].map(item => (
-                <Pressable key={item.label} accessibilityLabel={`Font size ${item.label}`} accessibilityState={{ selected: chatFontSize === item.size }} onPress={() => saveChatFontSize(item.size)}
+                <FeedbackPressable key={item.label} accessibilityLabel={`Font size ${item.label}`} accessibilityState={{ selected: chatFontSize === item.size }} onPress={() => saveChatFontSize(item.size)}
                   style={{ flex: 1, minHeight: 52, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: chatFontSize === item.size ? dm.accent : colors.cardInner }}>
                   <Text style={{ color: chatFontSize === item.size ? '#FFFFFF' : colors.text, fontSize: item.size, lineHeight: item.size + 5, fontWeight: '800', includeFontPadding: true }}>{item.label}</Text>
-                </Pressable>
+                </FeedbackPressable>
               ))}
             </View>
             <Text style={{ color: colors.text, fontSize: 15, fontWeight: '800' }}>Chat background</Text>
             <Text style={{ color: colors.muted, fontSize: 13 }}>The background will change for the whole group, and everyone will see the same one.</Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
               {WALLPAPERS.map(item => (
-                <Pressable key={item.id} accessibilityLabel={`Wallpaper ${item.label}`} onPress={() => void applyWallpaperPreset(item.id)}
+                <FeedbackPressable key={item.id} accessibilityLabel={`Wallpaper ${item.label}`} onPress={() => void applyWallpaperPreset(item.id)}
                   style={[styles.wallpaperSwatch, { backgroundColor: item.bg, borderColor: sharedWallpaper?.kind === 'preset' && sharedWallpaper.id === item.id ? colors.green : colors.line }]}>
                   <Text style={{ color: '#FFF8EC', fontSize: 11, fontWeight: '700' }}>{item.label}</Text>
-                </Pressable>
+                </FeedbackPressable>
               ))}
-              <Pressable accessibilityLabel="Wallpaper from gallery photo" onPress={() => void pickWallpaperPhoto()}
+              <FeedbackPressable accessibilityLabel="Wallpaper from gallery photo" onPress={() => void pickWallpaperPhoto()}
                 style={[styles.wallpaperSwatch, { backgroundColor: colors.cardInner, borderColor: sharedWallpaper?.kind === 'photo' ? colors.green : colors.line }]}>
                 <ImageIcon size={20} color={dm.accent} />
                 <Text style={{ color: colors.text, fontSize: 11, fontWeight: '700' }}>My photo</Text>
-              </Pressable>
+              </FeedbackPressable>
             </View>
             <CloseSheetButton onPress={() => setShowWallpaper(false)} colors={colors} />
           </View>
@@ -4739,22 +4740,22 @@ export default function RoomChatScreen() {
           </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center' }}>
             {['🥗', '💪', '🔥', '🍎', '☕', '🎉', '🏋️', '🌻', '🐣', '🍓'].map(emoji => (
-              <Pressable key={emoji} accessibilityLabel={`Group icon ${emoji}`} onPress={() => void applyRoomIcon(() => setRoomIconEmoji(activeRoom.id, emoji))}
+              <FeedbackPressable key={emoji} accessibilityLabel={`Group icon ${emoji}`} onPress={() => void applyRoomIcon(() => setRoomIconEmoji(activeRoom.id, emoji))}
                 style={[styles.iconChoice, { backgroundColor: colors.cardInner, borderColor: colors.line }]}>
                 <Text style={{ fontSize: 24 }}>{emoji}</Text>
-              </Pressable>
+              </FeedbackPressable>
             ))}
           </View>
-          <Pressable onPress={() => void pickRoomIconPhoto(false)} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
+          <FeedbackPressable onPress={() => void pickRoomIconPhoto(false)} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
             <ImageIcon size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Photo from gallery</Text>
-          </Pressable>
-          <Pressable onPress={() => void pickRoomIconPhoto(true)} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
+          </FeedbackPressable>
+          <FeedbackPressable onPress={() => void pickRoomIconPhoto(true)} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
             <Camera size={22} color={dm.accent} /><Text style={{ color: colors.text, fontWeight: '700' }}>Photo from camera</Text>
-          </Pressable>
+          </FeedbackPressable>
           {!!activeRoom.icon && (
-            <Pressable accessibilityLabel="Remove group icon" onPress={() => void applyRoomIcon(() => removeRoomIcon(activeRoom.id))} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
+            <FeedbackPressable accessibilityLabel="Remove group icon" onPress={() => void applyRoomIcon(() => removeRoomIcon(activeRoom.id))} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
               <Trash2 size={22} color={colors.danger} /><Text style={{ color: colors.danger, fontWeight: '700' }}>Remove group icon</Text>
-            </Pressable>
+            </FeedbackPressable>
           )}
           <CloseSheetButton onPress={() => setShowIcon(false)} colors={colors} />
         </View>
@@ -4777,7 +4778,7 @@ export default function RoomChatScreen() {
       />
       <Modal visible={!!fullImage} animationType="fade" presentationStyle="fullScreen" onRequestClose={closeFullImage}>
         <View {...fullImagePan.panHandlers} style={[styles.fullImageWrap, { backgroundColor: colors.bg }]}>
-          <Pressable
+          <FeedbackPressable
             accessibilityLabel="Full screen photo"
             accessibilityHint="Tap to hide or show controls. Double tap to zoom. Pinch to zoom. Swipe for the next photo"
             onPress={handleFullImageTap}
@@ -4818,14 +4819,14 @@ export default function RoomChatScreen() {
                 <Text style={{ color: '#FFFFFF', fontWeight: '800', textAlign: 'center', lineHeight: 21, includeFontPadding: true }}>This photo preview could not load. Use the download button to get the original file.</Text>
               </View>
             )}
-          </Pressable>
+          </FeedbackPressable>
 
           {!!fullImage && fullImage.status === 'failed' && (
             <View style={{ position: 'absolute', left: 24, right: 24, bottom: insets.bottom + 76, alignItems: 'center', gap: 10, borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.58)', paddingHorizontal: 18, paddingVertical: 14 }}>
               <Text style={{ color: '#FFFFFF', fontWeight: '800', textAlign: 'center', includeFontPadding: true }}>Photo preview could not load.</Text>
-              <Pressable accessibilityLabel="Retry photo" onPress={retryFullImage} style={{ minHeight: 42, borderRadius: 999, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 22 }}>
+              <FeedbackPressable accessibilityLabel="Retry photo" onPress={retryFullImage} style={{ minHeight: 42, borderRadius: 999, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 22 }}>
                 <Text style={{ color: '#FFFFFF', fontWeight: '900', includeFontPadding: true }}>Retry</Text>
-              </Pressable>
+              </FeedbackPressable>
             </View>
           )}
 
@@ -4836,13 +4837,13 @@ export default function RoomChatScreen() {
               importantForAccessibility={fullImageControlsVisible ? 'auto' : 'no-hide-descendants'}
               style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: fullImageControlsOpacity }}
             >
-              <Pressable
+              <FeedbackPressable
                 accessibilityLabel="Close full screen photo"
                 onPress={closeFullImage}
                 style={{ position: 'absolute', left: 16, top: insets.top + 12, width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center', shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}
               >
                 <X size={22} color="#FFFFFF" strokeWidth={2.4} />
-              </Pressable>
+              </FeedbackPressable>
               <View
                 pointerEvents="none"
                 style={{ position: 'absolute', alignSelf: 'center', top: insets.top + 15, minWidth: 92, height: 38, borderRadius: 19, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}
@@ -4851,14 +4852,14 @@ export default function RoomChatScreen() {
                   {fullImage.album?.length ? `${Math.max(1, fullImage.album.findIndex(item => item.id === fullImage.message.id) + 1)} of ${fullImage.album.length}` : '1 of 1'}
                 </Text>
               </View>
-              <Pressable
+              <FeedbackPressable
                 accessibilityLabel="Save photo to Gallery"
                 disabled={fullImageSaveState === 'saving'}
                 onPress={saveFullImage}
                 style={{ position: 'absolute', right: 16, top: insets.top + 12, width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center', opacity: fullImageSaveState === 'saving' ? 0.65 : 1, shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}
               >
                 <Download size={22} color="#FFFFFF" strokeWidth={2.4} />
-              </Pressable>
+              </FeedbackPressable>
               <View
                 pointerEvents="none"
                 style={{ position: 'absolute', alignSelf: 'center', bottom: insets.bottom + 18, maxWidth: '92%', minHeight: 34, borderRadius: 17, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 7, shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}
@@ -4894,20 +4895,20 @@ export default function RoomChatScreen() {
             <View style={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + 72, borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.72)', padding: 18, alignItems: 'center', gap: 12 }}>
               <Text style={{ color: '#FFFFFF', fontSize: 19, lineHeight: 24, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>Gallery permission is off</Text>
               <View style={{ alignSelf: 'stretch', flexDirection: 'row', gap: 10 }}>
-                <Pressable
+                <FeedbackPressable
                   accessibilityLabel="Dismiss gallery permission message"
                   onPress={() => { void hapticStrongSelection(); setFullImageSaveState('idle'); }}
                   style={{ flex: 1, minHeight: 48, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 }}
                 >
                   <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '800', includeFontPadding: true }}>Not now</Text>
-                </Pressable>
-                <Pressable
+                </FeedbackPressable>
+                <FeedbackPressable
                   accessibilityLabel="Open Settings"
                   onPress={() => { void hapticStrongSelection(); void Linking.openSettings(); }}
                   style={{ flex: 1, minHeight: 48, borderRadius: 16, backgroundColor: '#FFA637', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 }}
                 >
                   <Text style={{ color: '#2D1E05', fontSize: 16, lineHeight: 21, fontWeight: '900', includeFontPadding: true }}>Open Settings</Text>
-                </Pressable>
+                </FeedbackPressable>
               </View>
             </View>
           )}
@@ -4916,20 +4917,20 @@ export default function RoomChatScreen() {
             <View style={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + 72, borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.72)', padding: 18, gap: 12 }}>
               <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 22, fontWeight: '800', textAlign: 'center', includeFontPadding: true }}>{fullImageSaveError}</Text>
               <View style={{ flexDirection: 'row', gap: 10 }}>
-                <Pressable
+                <FeedbackPressable
                   accessibilityLabel="Dismiss photo save error"
                   onPress={() => { void hapticStrongSelection(); setFullImageSaveState('idle'); }}
                   style={{ flex: 1, minHeight: 48, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' }}
                 >
                   <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 21, fontWeight: '800', includeFontPadding: true }}>Not now</Text>
-                </Pressable>
-                <Pressable
+                </FeedbackPressable>
+                <FeedbackPressable
                   accessibilityLabel="Try saving photo again"
                   onPress={saveFullImage}
                   style={{ flex: 1, minHeight: 48, borderRadius: 16, backgroundColor: '#FFA637', alignItems: 'center', justifyContent: 'center' }}
                 >
                   <Text style={{ color: '#2D1E05', fontSize: 16, lineHeight: 21, fontWeight: '900', includeFontPadding: true }}>Try again</Text>
-                </Pressable>
+                </FeedbackPressable>
               </View>
             </View>
           )}
