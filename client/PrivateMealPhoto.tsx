@@ -6,8 +6,19 @@ import { cachedFoodImageUri, storeFoodImageDataUri } from '../src/lib/foodImageC
 import type { Food } from '../shared/types';
 
 const cache = new Map<string, string>();
+const inflight = new Map<string, Promise<string>>();
+const CACHE_LIMIT = 120;
+function remember(key: string, uri: string): void {
+  cache.delete(key);
+  cache.set(key, uri);
+  while (cache.size > CACHE_LIMIT) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
 
-export default function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'image' | 'photoId' | 'generatedSpriteKey' | 'generatedImagePending' | 'category' | 'brand' | 'barcode'>; size?: number }) {
+function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'image' | 'photoId' | 'generatedSpriteKey' | 'generatedImagePending' | 'category' | 'brand' | 'barcode'>; size?: number }) {
   const remoteKey = food.photoId ? `photo:${food.photoId}` : food.generatedSpriteKey ? `sprite:${food.generatedSpriteKey}` : '';
   const [uri, setUri] = useState<string | null>(() => remoteKey ? cache.get(remoteKey) ?? (food.generatedSpriteKey && !food.photoId ? cachedFoodImageUri(food.generatedSpriteKey) : null) : null);
   const opacity = useRef(new Animated.Value(1)).current;
@@ -18,14 +29,23 @@ export default function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food,
     const cached = cache.get(remoteKey) ?? (food.generatedSpriteKey && !food.photoId ? cachedFoodImageUri(food.generatedSpriteKey) : null);
     if (cached) { setUri(cached); return; }
     setUri(null);
-    const load = food.photoId
-      ? oracleDownloadPhotoDataUri(food.photoId)
-      : oracleDownloadFoodSpriteDataUri(food.generatedSpriteKey!);
-    void load.then(dataUri => {
-      const stored = food.generatedSpriteKey && !food.photoId
-        ? storeFoodImageDataUri(food.generatedSpriteKey, dataUri)
-        : dataUri;
-      cache.set(remoteKey, stored);
+    let load = inflight.get(remoteKey);
+    if (!load) {
+      load = (food.photoId
+        ? oracleDownloadPhotoDataUri(food.photoId)
+        : oracleDownloadFoodSpriteDataUri(food.generatedSpriteKey!)
+      ).then(dataUri => {
+        const stored = food.generatedSpriteKey && !food.photoId
+          ? storeFoodImageDataUri(food.generatedSpriteKey, dataUri)
+          : dataUri;
+        remember(remoteKey, stored);
+        return stored;
+      }).finally(() => {
+        if (inflight.get(remoteKey) === load) inflight.delete(remoteKey);
+      });
+      inflight.set(remoteKey, load);
+    }
+    void load.then(stored => {
       if (active) setUri(stored);
     }).catch(() => { if (active) setUri(null); });
     return () => { active = false; };
@@ -42,3 +62,15 @@ export default function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food,
   }
   return <Animated.Image fadeDuration={0} source={{ uri: source }} onLoad={() => { if (food.generatedSpriteKey && !food.photoId) { opacity.setValue(0); revealScale.setValue(0.9); Animated.parallel([Animated.timing(opacity, { toValue: 1, duration: 380, useNativeDriver: true }), Animated.spring(revealScale, { toValue: 1, speed: 20, bounciness: 6, useNativeDriver: true })]).start(); } }} style={{ width: size, height: size, borderRadius: 11, opacity, transform: [{ scale: revealScale }] }} accessibilityLabel={'Photo of ' + food.name} />;
 }
+
+export default React.memo(PrivateMealPhoto, (previous, next) => (
+  previous.size === next.size &&
+  previous.food.name === next.food.name &&
+  previous.food.image === next.food.image &&
+  previous.food.photoId === next.food.photoId &&
+  previous.food.generatedSpriteKey === next.food.generatedSpriteKey &&
+  previous.food.generatedImagePending === next.food.generatedImagePending &&
+  previous.food.category === next.food.category &&
+  previous.food.brand === next.food.brand &&
+  previous.food.barcode === next.food.barcode
+));

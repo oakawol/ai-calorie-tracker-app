@@ -5,7 +5,7 @@ import { cachedAvatarUriSync, hasExactCachedAvatar, loadCachedAvatarUri } from '
 import { oracleDownloadProfilePhotoBytes } from '../src/lib/oracleAuth';
 import { C } from './ui';
 
-export default function ProfileAvatar({
+function ProfileAvatar({
   name,
   userId,
   photoUpdatedAt,
@@ -79,3 +79,5 @@ export default function ProfileAvatar({
     </View>
   );
 }
+
+export default React.memo(ProfileAvatar);

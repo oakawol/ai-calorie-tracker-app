@@ -28,6 +28,12 @@ let activeAccountId: string | null = null;
 const memory = new Map<string, string>();
 const fallbackMemory = new Map<string, string | null>();
 const pending = new Map<string, Promise<string>>();
+/**
+ * One directory listing per account, reused by every avatar lookup.
+ * Chat lists render many avatars. Listing the folder for each one blocked
+ * the render thread. Writes and clears invalidate the index.
+ */
+const directoryIndex = new Map<string, File[]>();
 
 export function setActiveAvatarCacheAccount(accountId: string | null): void {
   activeAccountId = accountId || null;
@@ -50,30 +56,34 @@ function ensureDirectory(directory: Directory): void {
   if (!directory.exists) directory.create({ intermediates: true, idempotent: true });
 }
 
-function exactFile(accountId: string, kind: AvatarCacheKind, id: string, version: number): File | null {
+function indexedFiles(accountId: string): File[] {
+  const cached = directoryIndex.get(accountId);
+  if (cached) return cached;
   const directory = accountDirectory(accountId);
-  if (!directory) return null;
+  let files: File[] = [];
   try {
-    for (const extension of AVATAR_CACHE_EXTENSIONS) {
-      const file = new File(directory, avatarCacheFileName(kind, id, version, extension));
-      if (file.exists && (file.size ?? 0) > 0) return file;
+    if (directory?.exists) {
+      files = directory.list().filter((item): item is File => item instanceof File && (item.size ?? 0) > 0);
     }
   } catch {
-    return null;
+    files = [];
+  }
+  directoryIndex.set(accountId, files);
+  return files;
+}
+
+function exactFile(accountId: string, kind: AvatarCacheKind, id: string, version: number): File | null {
+  const files = indexedFiles(accountId);
+  for (const extension of AVATAR_CACHE_EXTENSIONS) {
+    const name = avatarCacheFileName(kind, id, version, extension);
+    const file = files.find(item => item.name === name);
+    if (file) return file;
   }
   return null;
 }
 
 function newestStoredFile(accountId: string, kind: AvatarCacheKind, id: string): File | null {
-  const directory = accountDirectory(accountId);
-  if (!directory) return null;
-  try {
-    if (!directory.exists) return null;
-    const files = directory.list().filter((item): item is File => item instanceof File && (item.size ?? 0) > 0);
-    return newestAvatarCacheFile(files, kind, id);
-  } catch {
-    return null;
-  }
+  return newestAvatarCacheFile(indexedFiles(accountId), kind, id);
 }
 
 // Synchronous first frame lookup. Returns the exact version when stored,
@@ -171,6 +181,7 @@ export async function loadCachedAvatarUri(
     memory.set(key, file.uri);
     fallbackMemory.delete(key);
     pruneOlderVersions(directory, kind, id, fileName);
+    directoryIndex.delete(accountId);
     return file.uri;
   })();
   pending.set(key, job);
@@ -193,6 +204,7 @@ export function clearAvatarCache(accountId: string | null | undefined): void {
   for (const key of [...pending.keys()]) {
     if (key.startsWith(`${accountId}|`)) pending.delete(key);
   }
+  directoryIndex.delete(accountId);
   const directory = accountDirectory(accountId);
   try {
     if (directory?.exists) directory.delete();

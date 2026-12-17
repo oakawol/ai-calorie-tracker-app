@@ -7,6 +7,18 @@ import { Platform } from 'react-native';
 
 const EXTENSIONS = ['webp', 'png', 'jpg', 'jpeg'] as const;
 const memory = new Map<string, string>();
+const missing = new Set<string>();
+const MEMORY_LIMIT = 160;
+function remember(key: string, uri: string): void {
+  missing.delete(key);
+  memory.delete(key);
+  memory.set(key, uri);
+  while (memory.size > MEMORY_LIMIT) {
+    const oldest = memory.keys().next().value;
+    if (oldest === undefined) break;
+    memory.delete(oldest);
+  }
+}
 
 function cacheDirectory(): Directory | null {
   if (Platform.OS === 'web') return null;
@@ -28,19 +40,22 @@ export function cachedFoodImageUri(key: string): string | null {
   if (!safe) return null;
   const remembered = memory.get(safe);
   if (remembered) return remembered;
+  if (missing.has(safe)) return null;
   const directory = cacheDirectory();
   if (!directory) return null;
   try {
     for (const extension of EXTENSIONS) {
       const file = new File(directory, safe + '.' + extension);
       if (file.exists && (file.size ?? 0) > 0) {
-        memory.set(safe, file.uri);
+        remember(safe, file.uri);
         return file.uri;
       }
     }
   } catch {
     return null;
   }
+  if (missing.size > 400) missing.clear();
+  missing.add(safe);
   return null;
 }
 
@@ -55,7 +70,7 @@ export function storeFoodImageDataUri(key: string, dataUri: string): string {
     const file = new File(directory, safe + '.' + extension);
     if (!file.exists || (file.size ?? 0) === 0) file.write(match[2]!, { encoding: 'base64' });
     if (file.exists && (file.size ?? 0) > 0) {
-      memory.set(safe, file.uri);
+      remember(safe, file.uri);
       return file.uri;
     }
   } catch {
