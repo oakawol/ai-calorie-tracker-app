@@ -1,6 +1,7 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   ScrollView,
@@ -41,6 +42,7 @@ import {
   type RoomMusicSearchResult,
   type RoomMusicState,
 } from '../src/lib/roomChat';
+import { chatKeyboardBehavior } from '../shared/chatKeyboard';
 import {
   expectedMusicPositionMs,
   formatMusicTime,
@@ -405,9 +407,9 @@ function RoomMusicPartyInner({
       )}
 
       <Modal visible={expanded} transparent animationType="slide" onRequestClose={() => onExpandedChange(false)}>
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView style={styles.modalBackdrop} behavior={chatKeyboardBehavior(Platform.OS)}>
           <FeedbackPressable feedback={false} accessibilityLabel="Close music player" onPress={() => onExpandedChange(false)} style={{ flex: 1 }} />
-          <View style={[styles.sheet, { backgroundColor: colors.card, maxHeight: Math.round(windowHeight * 0.86) }]}>
+          <View style={[styles.sheet, { backgroundColor: colors.card, maxHeight: Math.round(windowHeight * 0.88) }]}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Headphones size={20} color={colors.coral} />
@@ -418,10 +420,36 @@ function RoomMusicPartyInner({
               </FeedbackPressable>
             </View>
 
+            <View style={[styles.searchBox, { backgroundColor: colors.cardInner, borderColor: colors.line }]}>
+              <Search size={17} color={colors.muted} />
+              <TextInput
+                accessibilityLabel="Search JioSaavn songs"
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                onSubmitEditing={handleSearch}
+                returnKeyType="search"
+                placeholder="Search JioSaavn songs or paste link"
+                placeholderTextColor={colors.muted}
+                style={{ flex: 1, color: colors.text, fontSize: 14, paddingVertical: Platform.OS === 'ios' ? 10 : 8 }}
+              />
+              {busyAction === 'search' ? (
+                <ActivityIndicator size="small" color={colors.coral} />
+              ) : (
+                <FeedbackPressable accessibilityLabel="Search" onPress={handleSearch} style={[styles.pillBtn, { backgroundColor: colors.coral }]}>
+                  <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>Go</Text>
+                </FeedbackPressable>
+              )}
+            </View>
+
             {!!error && <Text style={{ color: colors.danger, fontSize: 12, fontWeight: '700' }}>{error}</Text>}
             {!!notice && <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '600' }}>{notice}</Text>}
 
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 14, paddingBottom: 24 }}>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="interactive"
+              contentContainerStyle={{ gap: 14, paddingBottom: 24 }}
+            >
               {currentSong ? (
                 <View style={[styles.nowCard, { backgroundColor: colors.cardInner, borderColor: colors.line }]}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -585,30 +613,9 @@ function RoomMusicPartyInner({
                 <View style={[styles.nowCard, { backgroundColor: colors.cardInner, borderColor: colors.line, alignItems: 'center', paddingVertical: 20 }]}>
                   <Music2 size={28} color={colors.muted} />
                   <Text style={{ color: colors.text, fontSize: 15, fontWeight: '800' }}>No song playing</Text>
-                  <Text style={{ color: colors.muted, fontSize: 12, textAlign: 'center' }}>Search JioSaavn below to play music together in sync.</Text>
+                  <Text style={{ color: colors.muted, fontSize: 12, textAlign: 'center' }}>Search JioSaavn above to play music together in sync.</Text>
                 </View>
               )}
-
-              <View style={[styles.searchBox, { backgroundColor: colors.cardInner, borderColor: colors.line }]}>
-                <Search size={17} color={colors.muted} />
-                <TextInput
-                  accessibilityLabel="Search JioSaavn songs"
-                  value={searchQuery}
-                  onChangeText={setSearchQuery}
-                  onSubmitEditing={handleSearch}
-                  returnKeyType="search"
-                  placeholder="Search JioSaavn songs or paste link"
-                  placeholderTextColor={colors.muted}
-                  style={{ flex: 1, color: colors.text, fontSize: 14, paddingVertical: Platform.OS === 'ios' ? 10 : 8 }}
-                />
-                {busyAction === 'search' ? (
-                  <ActivityIndicator size="small" color={colors.coral} />
-                ) : (
-                  <FeedbackPressable accessibilityLabel="Search" onPress={handleSearch} style={[styles.pillBtn, { backgroundColor: colors.coral }]}>
-                    <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>Go</Text>
-                  </FeedbackPressable>
-                )}
-              </View>
 
               {searchResults.length > 0 && (
                 <View style={{ gap: 8 }}>
@@ -695,7 +702,7 @@ function RoomMusicPartyInner({
               )}
             </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </>
   );
