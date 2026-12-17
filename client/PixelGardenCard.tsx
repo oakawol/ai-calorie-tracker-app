@@ -6,7 +6,7 @@ import { useAppTheme } from '../src/theme/ThemeContext';
 import { computeDailyQuests, type CropStage, type DailyQuest } from '../src/utils/dailyQuests';
 import { hapticStreakMilestone, hapticTabSelect } from '../src/utils/haptics';
 import { Card, s } from './ui';
-import { FeedbackPressable } from './Motion';
+import { FeedbackPressable, useReducedMotion } from './Motion';
 
 const STAGE_LABEL: Record<CropStage, string> = {
   0: 'Seed',
@@ -21,14 +21,15 @@ const PixelCrop = React.memo(function PixelCrop({ stage, color }: { stage: CropS
   const soil = '#5C4033';
   const soilTop = '#7C5846';
   const pulse = useSharedValue(1);
+  const reducedMotion = useReducedMotion();
 
   useEffect(() => {
-    if (stage === 3) {
+    if (stage === 3 && !reducedMotion) {
       pulse.value = withRepeat(withSequence(withTiming(1.08, { duration: 900 }), withTiming(1, { duration: 900 })), -1, true);
     } else {
       pulse.value = 1;
     }
-  }, [pulse, stage]);
+  }, [pulse, reducedMotion, stage]);
 
   const animStyle = useAnimatedStyle(() => ({ transform: [{ scale: pulse.value }] }));
 
