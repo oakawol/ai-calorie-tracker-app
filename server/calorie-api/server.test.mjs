@@ -779,6 +779,7 @@ test('configured Google Search API runs before Gemini built in search', async t 
       assert.equal(parsed.tools, undefined);
       const prompt = parsed.contents[0].parts.map(part => part.text || '').join('\n');
       if (prompt.includes('google_programmable search results')) {
+        assert.ok(parsed.generationConfig.responseJsonSchema.properties.exact_match);
         return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({
           exact_match: true, brand: 'Kurkure', product_name: 'Jowar Puffs', variant: 'Chatpata Masala', price_inr: 20,
           claims: ['Power of Millet', 'Baked Not Fried', 'Made with No Palm Oil'], pack_weight_g: 56.2, serving_size_g: 20,
@@ -826,6 +827,8 @@ test('configured Exa search runs first and exact packet result is cached', async
         assert.equal(parsed.type, 'lite');
         assert.equal(parsed.userLocation, 'IN');
         assert.ok(parsed.includeDomains.includes('blinkit.com'));
+        assert.equal(parsed.numResults, 8);
+        assert.match(parsed.contents.highlights.query, /sodium/);
         assert.match(parsed.query, /Kurkure/);
         return res.end(JSON.stringify({ results: [{
           title: 'Kurkure Chatpata Masala Jowar Puffs 56.2 g',
