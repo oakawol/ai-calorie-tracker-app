@@ -15,7 +15,34 @@ import { hapticGoalCelebration, hapticStrongSelection } from '../../src/utils/ha
 import WeeklyWrappedModal from '../WeeklyWrappedModal';
 import PixelGardenCard from '../PixelGardenCard';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
-import { EmptyState, EnterMotion, FeedbackBanner, MotionPressable, PopValue } from '../Motion';
+import { EmptyState, EnterMotion, FeedbackBanner, MotionPressable, PopValue, useReducedMotion } from '../Motion';
+import Reanimated, { Easing as ReanimatedEasing, useAnimatedProps, useSharedValue, withTiming } from 'react-native-reanimated';
+
+const AnimatedChartPath = Reanimated.createAnimatedComponent(Path);
+const AnimatedChartCircle = Reanimated.createAnimatedComponent(Circle);
+
+function WeightChartMotion({ chart }: { chart: ReturnType<typeof buildWeightChart> }) {
+  const reduced = useReducedMotion();
+  const progress = useSharedValue(0);
+  const length = chart.points.reduce((sum, point, index) => {
+    const prev = chart.points[index - 1];
+    return prev ? sum + Math.hypot(point.x - prev.x, point.y - prev.y) : sum;
+  }, 0);
+  useEffect(() => {
+    progress.value = 0;
+    progress.value = reduced ? 1 : withTiming(1, { duration: 950, easing: ReanimatedEasing.out(ReanimatedEasing.cubic) });
+  }, [chart.line, progress, reduced]);
+  const lineProps = useAnimatedProps(() => ({ strokeDashoffset: length * (1 - progress.value) }));
+  const areaProps = useAnimatedProps(() => ({ opacity: 0.16 * progress.value }));
+  const lastProps = useAnimatedProps(() => ({ r: 3 + progress.value * 3, opacity: progress.value }));
+  const last = chart.points.at(-1);
+  return <>
+    {!!chart.area && <AnimatedChartPath d={chart.area} fill={C.orange} animatedProps={areaProps} />}
+    {chart.points.length > 1 && <AnimatedChartPath d={chart.line} stroke={C.orange} strokeWidth={3.5} strokeLinecap="round" strokeLinejoin="round" fill="none" strokeDasharray={String(Math.max(1, length))} animatedProps={lineProps} />}
+    {chart.points.slice(0, -1).map((point, index) => <Circle key={`${point.date}-${index}`} cx={point.x} cy={point.y} r={4} fill={C.orange} stroke={C.card} strokeWidth={2.5} />)}
+    {!!last && <AnimatedChartCircle cx={last.x} cy={last.y} fill={C.orange} stroke={C.card} strokeWidth={2.5} animatedProps={lastProps} />}
+  </>;
+}
 import PhaseOneAnimation from '../PhaseOneAnimation';
 import { formatLengthCm, formatWaterMl, formatWeightKg, lengthCmFromInput, weightKgFromInput, weightValueKg } from '../../shared/appSettingsLogic';
 import { playCelebrationChime } from '../../src/utils/sounds';
@@ -190,12 +217,7 @@ export default function ProgressScreen() {
               <SvgText x={WEIGHT_CHART.left - 7} y={13} fill={C.muted} fontSize={10} fontWeight="800" textAnchor="end">{weightUnit}</SvgText>
               <Line x1={WEIGHT_CHART.left} x2={WEIGHT_CHART.right} y1={chart.targetY} y2={chart.targetY} stroke={C.green} strokeWidth={2} strokeDasharray="7 6" />
               <SvgText x={WEIGHT_CHART.right} y={Math.max(14, chart.targetY - 7)} fill={C.green} fontSize={11} fontWeight="900" textAnchor="end">Target {formatWeightKg(n.profile.targetWeight, unitSystem)}</SvgText>
-              {!!chart.area && <Path d={chart.area} fill={C.orange} opacity={0.16} />}
-              {chart.points.length > 1 && <Path d={chart.line} stroke={C.orange} strokeWidth={3.5} strokeLinecap="round" strokeLinejoin="round" fill="none" />}
-              {chart.points.map((point, index) => {
-                const latestPoint = index === chart.points.length - 1;
-                return <Circle key={`${point.date}-${index}`} cx={point.x} cy={point.y} r={latestPoint ? 6 : 4} fill={C.orange} stroke={C.card} strokeWidth={2.5} />;
-              })}
+              <WeightChartMotion chart={chart} />
               <SvgText x={Math.min(WEIGHT_CHART.right, Math.max(WEIGHT_CHART.left + 24, chart.points.at(-1)!.x))} y={Math.max(15, chart.points.at(-1)!.y - 12)} fill={C.orange} fontSize={12} fontWeight="900" textAnchor="end">{formatWeightKg(current, unitSystem)}</SvgText>
             </Svg>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingLeft: 38, marginTop: -16 }}>

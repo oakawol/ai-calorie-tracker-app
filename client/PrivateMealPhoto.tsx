@@ -11,6 +11,7 @@ export default function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food,
   const remoteKey = food.photoId ? `photo:${food.photoId}` : food.generatedSpriteKey ? `sprite:${food.generatedSpriteKey}` : '';
   const [uri, setUri] = useState<string | null>(() => remoteKey ? cache.get(remoteKey) ?? (food.generatedSpriteKey && !food.photoId ? cachedFoodImageUri(food.generatedSpriteKey) : null) : null);
   const opacity = useRef(new Animated.Value(1)).current;
+  const revealScale = useRef(new Animated.Value(1)).current;
   useEffect(() => {
     let active = true;
     if (!remoteKey) { setUri(null); return; }
@@ -39,5 +40,5 @@ export default function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food,
     }
     return <FoodSprite name={food.name} category={food.category} brand={food.brand} barcode={food.barcode} size={size - 2} />;
   }
-  return <Animated.Image fadeDuration={0} source={{ uri: source }} onLoad={() => { if (food.generatedSpriteKey && !food.photoId) { opacity.setValue(0); Animated.timing(opacity, { toValue: 1, duration: 350, useNativeDriver: true }).start(); } }} style={{ width: size, height: size, borderRadius: 11, opacity }} accessibilityLabel={'Photo of ' + food.name} />;
+  return <Animated.Image fadeDuration={0} source={{ uri: source }} onLoad={() => { if (food.generatedSpriteKey && !food.photoId) { opacity.setValue(0); revealScale.setValue(0.9); Animated.parallel([Animated.timing(opacity, { toValue: 1, duration: 380, useNativeDriver: true }), Animated.spring(revealScale, { toValue: 1, speed: 20, bounciness: 6, useNativeDriver: true })]).start(); } }} style={{ width: size, height: size, borderRadius: 11, opacity, transform: [{ scale: revealScale }] }} accessibilityLabel={'Photo of ' + food.name} />;
 }

@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, Easing, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 import Reanimated, {
@@ -22,6 +22,7 @@ import {
 } from '../shared/aiProcessing';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import PhaseOneAnimation from './PhaseOneAnimation';
+import { FeedbackPressable } from './Motion';
 import { hapticButtonPress, hapticDelete, hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 
 export interface AiJobOptions<T> {
@@ -98,7 +99,7 @@ function blobPath(phase: number, scale: number): string {
 }
 
 function AiBlob({ size, danger = false }: { size: number; danger?: boolean }) {
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
   const reducedMotion = useReducedMotion();
   const phase = useSharedValue(0.8);
 
@@ -130,21 +131,21 @@ function AiBlob({ size, danger = false }: { size: number; danger?: boolean }) {
       <Svg width={size} height={size} viewBox="0 0 240 240">
         <Defs>
           <LinearGradient id="oakawolAiBlob" x1="0" y1="0" x2="1" y2="1">
-            <Stop offset="0" stopColor={danger ? colors.danger : colors.blue} />
-            <Stop offset="0.48" stopColor={danger ? colors.coral : colors.green} />
-            <Stop offset="1" stopColor={danger ? colors.yellow : colors.coral} />
+            <Stop offset="0" stopColor={danger ? colors.danger : '#F97316'} />
+            <Stop offset="0.48" stopColor={danger ? colors.coral : '#FACC15'} />
+            <Stop offset="1" stopColor={danger ? colors.yellow : '#FB923C'} />
           </LinearGradient>
         </Defs>
-        <AnimatedPath animatedProps={outer} fill="none" stroke={danger ? colors.danger : colors.blue} strokeWidth={9} opacity={0.13} />
-        <AnimatedPath animatedProps={middle} fill="none" stroke={danger ? colors.coral : colors.green} strokeWidth={6} opacity={0.2} />
-        <AnimatedPath animatedProps={main} fill={colors.cardInner} fillOpacity={0.42} stroke="url(#oakawolAiBlob)" strokeWidth={3.2} />
-        <AnimatedPath animatedProps={inner} fill="none" stroke={danger ? colors.danger : colors.coral} strokeWidth={1.4} opacity={0.5} />
+        <AnimatedPath animatedProps={outer} fill="none" stroke={danger ? colors.danger : '#F97316'} strokeWidth={11} opacity={0.16} />
+        <AnimatedPath animatedProps={middle} fill="none" stroke={danger ? colors.coral : '#FACC15'} strokeWidth={7} opacity={0.24} />
+        <AnimatedPath animatedProps={main} fill={isDark ? '#171006' : '#2A1A08'} fillOpacity={0.96} stroke="url(#oakawolAiBlob)" strokeWidth={3.4} />
+        <AnimatedPath animatedProps={inner} fill="none" stroke={danger ? colors.danger : '#FDE68A'} strokeWidth={1.4} opacity={0.55} />
       </Svg>
-      <View pointerEvents="none" style={{ position: 'absolute' }}>
-        {danger
-          ? <AlertCircle color={colors.danger} size={34} strokeWidth={2.2} />
-          : <Sparkles color={colors.coral} size={32} strokeWidth={2.1} />}
-      </View>
+      {danger && (
+        <View pointerEvents="none" style={{ position: 'absolute' }}>
+          <AlertCircle color={colors.danger} size={34} strokeWidth={2.2} />
+        </View>
+      )}
     </View>
   );
 }
@@ -234,7 +235,7 @@ function AiSheet({
               </Text>
             )}
           </View>
-          <Pressable
+          <FeedbackPressable
             accessibilityRole="button"
             accessibilityLabel={job.status === 'processing' ? 'Cancel AI processing' : 'Close AI result'}
             onPress={job.status === 'processing' ? onCancel : onClose}
@@ -246,12 +247,10 @@ function AiSheet({
             })}
           >
             <X color={colors.text} size={21} strokeWidth={2.5} />
-          </Pressable>
+          </FeedbackPressable>
         </View>
 
-        {job.status === 'processing' && /meal|label|packet/i.test(job.title)
-          ? <PhaseOneAnimation kind="scanner" size={blobSize} active fallback={<AiBlob size={blobSize} />} />
-          : <AiBlob size={blobSize} danger={job.status === 'error'} />}
+        <AiBlob size={blobSize} danger={job.status === 'error'} />
 
         <View accessibilityLiveRegion="polite" style={{ width: '100%', alignItems: 'center', gap: 6, paddingHorizontal: 4 }}>
           <Text
@@ -274,7 +273,7 @@ function AiSheet({
 
         {job.status === 'processing' ? (
           <View style={{ width: '100%', gap: 8 }}>
-            <Pressable
+            <FeedbackPressable
               accessibilityRole="button"
               accessibilityLabel="Process in Background"
               onPress={onBackground}
@@ -287,8 +286,8 @@ function AiSheet({
               <Text maxFontSizeMultiplier={1.2} style={{ color: colors.onAccent, fontSize: 16, lineHeight: 22, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>
                 Process in Background
               </Text>
-            </Pressable>
-            <Pressable
+            </FeedbackPressable>
+            <FeedbackPressable
               accessibilityRole="button"
               accessibilityLabel="Cancel processing"
               onPress={onCancel}
@@ -300,10 +299,10 @@ function AiSheet({
               <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, fontSize: 14, lineHeight: 20, fontWeight: '800', includeFontPadding: true }}>
                 Cancel
               </Text>
-            </Pressable>
+            </FeedbackPressable>
           </View>
         ) : (
-          <Pressable
+          <FeedbackPressable
             accessibilityRole="button"
             accessibilityLabel="Close"
             onPress={onClose}
@@ -315,7 +314,7 @@ function AiSheet({
             <Text maxFontSizeMultiplier={1.2} style={{ color: colors.onAccent, fontSize: 16, lineHeight: 22, fontWeight: '900', includeFontPadding: true }}>
               Close
             </Text>
-          </Pressable>
+          </FeedbackPressable>
         )}
       </Animated.View>
     </View>
@@ -328,7 +327,7 @@ function AiPill({ job, onPress }: { job: AiJobSnapshot; onPress: () => void }) {
   const error = job.status === 'error';
   const label = ready ? job.readyLabel : error ? 'AI could not finish. Tap to see.' : `${job.title}. AI is working. Tap to open.`;
   return (
-    <Pressable
+    <FeedbackPressable
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityLiveRegion="polite"
@@ -369,7 +368,7 @@ function AiPill({ job, onPress }: { job: AiJobSnapshot; onPress: () => void }) {
           {ready ? 'Tap to open the result' : error ? 'Tap to see why' : 'Running in the background'}
         </Text>
       </View>
-    </Pressable>
+    </FeedbackPressable>
   );
 }
 

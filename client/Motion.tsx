@@ -166,3 +166,63 @@ export function AnimatedRing({ size, radius, fraction, color, trackColor, stroke
     </Svg>
   );
 }
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+// Drop in Pressable with calm press feedback. Supports style objects,
+// style arrays and pressed style functions like the plain Pressable.
+export const FeedbackPressable = React.memo(function FeedbackPressable({ children, style, disabled, onPressIn, onPressOut, ...props }: Omit<PressableProps, 'style' | 'children'> & { children: React.ReactNode; style?: ViewStyle | (ViewStyle | false | null | undefined)[] | ((state: { pressed: boolean }) => ViewStyle | (ViewStyle | false | null | undefined)[]) }) {
+  const scale = useRef(new Animated.Value(1)).current;
+  const opacity = useRef(new Animated.Value(1)).current;
+  const [pressed, setPressed] = React.useState(false);
+  const reduced = useReducedMotion();
+  const animate = (toScale: number, toOpacity: number, duration: number) => {
+    Animated.parallel([
+      Animated.spring(scale, { toValue: reduced ? 1 : toScale, speed: 42, bounciness: 0, useNativeDriver: true }),
+      Animated.timing(opacity, { toValue: toOpacity, duration, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+    ]).start();
+  };
+  const resolvedStyle = typeof style === 'function' ? style({ pressed }) : style;
+  return (
+    <AnimatedPressable
+      {...props}
+      disabled={disabled}
+      android_ripple={props.android_ripple ?? { color: 'rgba(127,127,127,0.16)', borderless: false }}
+      onPressIn={event => { setPressed(true); if (!disabled) animate(0.97, 0.88, 70); onPressIn?.(event); }}
+      onPressOut={event => { setPressed(false); animate(1, 1, 110); onPressOut?.(event); }}
+      style={[resolvedStyle, { opacity, transform: [{ scale }] }]}
+    >
+      {children}
+    </AnimatedPressable>
+  );
+});
+
+export function ThinkingDots({ color }: { color: string }) {
+  const dots = useRef([0, 1, 2].map(() => new Animated.Value(0.25))).current;
+  const reduced = useReducedMotion();
+  useEffect(() => {
+    if (reduced) {
+      dots.forEach(dot => dot.setValue(0.7));
+      return undefined;
+    }
+    const loops = dots.map((dot, index) => Animated.loop(Animated.sequence([
+      Animated.delay(index * 160),
+      Animated.timing(dot, { toValue: 1, duration: 320, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+      Animated.timing(dot, { toValue: 0.25, duration: 320, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+      Animated.delay(480 - index * 160),
+    ])));
+    const appSub = AppState.addEventListener('change', state => {
+      if (state === 'active') loops.forEach(loop => loop.start());
+      else loops.forEach(loop => loop.stop());
+    });
+    loops.forEach(loop => loop.start());
+    return () => { appSub.remove(); loops.forEach(loop => loop.stop()); };
+  }, [dots, reduced]);
+  return (
+    <View accessibilityLabel="Thinking" style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+      {dots.map((dot, index) => (
+        <Animated.View key={index} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color, opacity: dot, transform: [{ scale: dot.interpolate({ inputRange: [0.25, 1], outputRange: [0.8, 1.15] }) }] }} />
+      ))}
+    </View>
+  );
+}

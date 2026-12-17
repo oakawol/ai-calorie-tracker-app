@@ -46,8 +46,8 @@ import { useAiProcessing } from '../AiProcessing';
 import { aiJobKey } from '../../shared/aiProcessing';
 import { Button, C, Card, s } from '../ui';
 import AiCoachVoiceModal, { type CoachVoiceResult } from '../AiCoachVoiceModal';
-import PhaseOneAnimation from '../PhaseOneAnimation';
-import { EmptyState, FeedbackBanner } from '../Motion';
+import { EmptyState, FeedbackBanner, ThinkingDots, useReducedMotion } from '../Motion';
+import OrbitCoachBot from '../OrbitCoachBot';
 
 const QUICK_ACTION_ICONS = { plan: CalendarDays, protein: Egg, weight: TrendingUp, review: ClipboardList } as const;
 
@@ -309,6 +309,8 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   const [renameText, setRenameText] = useState('');
   const [photo, setPhoto] = useState<AttachedPhoto | null>(null);
   const [busy, setBusy] = useState(false);
+  const thinkingVolume = useRef(new Animated.Value(0)).current;
+  const reducedMotion = useReducedMotion();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [failedSend, setFailedSend] = useState<PendingSend | null>(null);
@@ -1408,12 +1410,10 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
           <View style={{ gap: 12 }}>
             {signedIn && busy && (
               <View style={{ flexDirection: 'row', gap: 9, alignItems: 'center' }}>
-                <View style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 14, padding: 3 }}>
-                  <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={38} pose="sitting" />
-                </View>
+                <OrbitCoachBot state="thinking" volume={thinkingVolume} reducedMotion={reducedMotion} size={62} />
                 <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9, flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                  <PhaseOneAnimation kind="aiThinking" size={44} active fallback={<ActivityIndicator color={C.coral} size="small" />} />
-                  <Text style={s.sub}>Thinking…</Text>
+                  <Text style={s.sub}>Thinking</Text>
+                  <ThinkingDots color={C.coral} />
                 </View>
               </View>
             )}

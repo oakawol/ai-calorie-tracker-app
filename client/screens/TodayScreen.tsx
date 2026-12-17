@@ -32,7 +32,7 @@ import { dailyQuote } from '../../shared/quotes';
 import type { MealType } from '../../shared/types';
 import { Button, C, Card, Page, Progress, s } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
-import { AnimatedRing, EmptyState, FeedbackBanner, MotionPressable, PopValue } from '../Motion';
+import { AnimatedRing, EmptyState, FeedbackBanner, FeedbackPressable, MotionPressable, PopValue } from '../Motion';
 import { chooseByHealthPriority, formatDistanceKm, formatWaterPairMl, homeNutrientValues } from '../../shared/appSettingsLogic';
 import { playCelebrationChime } from '../../src/utils/sounds';
 
@@ -71,6 +71,20 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
   const percent = steps === null ? 0 : Math.min(100, Math.round(steps / Math.max(1, goal) * 100));
   const fill = steps === null || steps <= 0 ? 0 : Math.max(7, Math.min(100, steps / Math.max(1, goal) * 100));
   const fillAnim = React.useRef(new Animated.Value(0)).current;
+  const shimmerAnim = React.useRef(new Animated.Value(0)).current;
+  const [trackWidth, setTrackWidth] = React.useState(0);
+  React.useEffect(() => {
+    if (!focused || fill <= 0) { shimmerAnim.stopAnimation(); return undefined; }
+    let loop: Animated.CompositeAnimation | null = null;
+    let alive = true;
+    void AccessibilityInfo.isReduceMotionEnabled().then(reduced => {
+      if (!alive || reduced) return;
+      shimmerAnim.setValue(0);
+      loop = Animated.loop(Animated.timing(shimmerAnim, { toValue: 1, duration: 1800, easing: Easing.inOut(Easing.quad), useNativeDriver: true }));
+      loop.start();
+    }).catch(() => undefined);
+    return () => { alive = false; loop?.stop(); shimmerAnim.stopAnimation(); };
+  }, [fill, focused, shimmerAnim]);
   React.useEffect(() => {
     let alive = true;
     if (!focused) {
@@ -89,7 +103,7 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
     }).catch(() => fillAnim.setValue(fill));
     return () => { alive = false; fillAnim.stopAnimation(); };
   }, [fill, fillAnim, focused]);
-  return <Pressable accessibilityRole="button" accessibilityLabel="Open steps detail" accessibilityValue={{ min: 0, max: 100, now: percent, text: percent + ' percent of steps goal' }}
+  return <FeedbackPressable accessibilityRole="button" accessibilityLabel="Open steps detail" accessibilityValue={{ min: 0, max: 100, now: percent, text: percent + ' percent of steps goal' }}
     onPress={() => { void hapticTabSelect(); onPress(); }}
     style={({ pressed }) => ({ borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: C.line, backgroundColor: C.card, shadowOpacity: 0, elevation: 0, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
     <View style={{ padding: compact ? 13 : 16, gap: 11, backgroundColor: C.card }}>
@@ -113,8 +127,10 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
       </View>
 
       <View>
-        <View style={{ height: 18, borderRadius: 999, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, overflow: 'hidden' }}>
-          <Animated.View style={{ width: '100%', height: '100%', borderRadius: 999, backgroundColor: C.coral, transformOrigin: 'left center', transform: [{ scaleX: fillAnim.interpolate({ inputRange: [0, 6, 100], outputRange: fill ? [0, 0.06, 1] : [0, 0, 0], extrapolate: 'clamp' }) }] }} />
+        <View onLayout={event => setTrackWidth(event.nativeEvent.layout.width)} style={{ height: 18, borderRadius: 999, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, overflow: 'hidden' }}>
+          <Animated.View style={{ width: '100%', height: '100%', borderRadius: 999, backgroundColor: '#F97316', overflow: 'hidden', transformOrigin: 'left center', transform: [{ scaleX: fillAnim.interpolate({ inputRange: [0, 6, 100], outputRange: fill ? [0, 0.06, 1] : [0, 0, 0], extrapolate: 'clamp' }) }] }}>
+            <Animated.View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, width: 72, backgroundColor: 'rgba(255,214,120,0.55)', transform: [{ translateX: shimmerAnim.interpolate({ inputRange: [0, 1], outputRange: [-80, Math.max(80, trackWidth)] }) }, { skewX: '-18deg' }] }} />
+          </Animated.View>
           {[25, 50, 75].map(mark => <View key={mark} style={{ position: 'absolute', left: (mark + '%') as `${number}%`, top: 2, bottom: 2, width: 2, marginLeft: -1, borderRadius: 2, backgroundColor: C.line }} />)}
         </View>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 5, paddingHorizontal: 1 }}>
@@ -134,7 +150,7 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
       </View>
       {steps === null && <Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}>Connect {HEALTH_PROVIDER_NAME}. Tap for details.</Text>}
     </View>
-  </Pressable>;
+  </FeedbackPressable>;
 });
 
 function RoutineAddRow({ compact, busy, onAdd }: { compact: boolean; busy: boolean; onAdd: (name: string) => Promise<boolean> }) {

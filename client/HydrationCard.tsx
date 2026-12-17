@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
+import { FeedbackPressable } from './Motion';
 import { Droplets, Plus, Undo2 } from 'lucide-react-native';
 import { foodWaterEstimateMl, waterGoalMl } from '../shared/nutrition';
 import { useIsFocused } from 'expo-router';
@@ -52,18 +53,18 @@ export default function HydrationCard({ date }: { date?: string }) {
     </View>
     <HydrationLiquid active={focused} fraction={goal > 0 ? Math.min(1, total / goal) : 0} />
     <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
-      <Pressable accessibilityRole="button" accessibilityLabel={'Add ' + formatWaterMl(glass, waterUnit) + ' water'} disabled={busy}
+      <FeedbackPressable accessibilityRole="button" accessibilityLabel={'Add ' + formatWaterMl(glass, waterUnit) + ' water'} disabled={busy}
         onPress={() => void act(async () => { await n.addWater(glass, day); void hapticStrongSelection(); void hapticWaterDrop(); })}
         style={{ flex: 1, minWidth: 0, minHeight: 50, justifyContent: 'center', flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: C.blue, borderRadius: 999, paddingHorizontal: 18, paddingVertical: 12, opacity: busy ? 0.55 : 1 }}>
         <Plus color={C.onAccent} size={17} strokeWidth={3} />
         <Text style={{ color: C.onAccent, fontSize: 14, fontWeight: '900' }}>{formatWaterMl(glass, waterUnit)}</Text>
-      </Pressable>
-      {!!latest && <Pressable accessibilityRole="button" accessibilityLabel="Undo last water" disabled={busy}
+      </FeedbackPressable>
+      {!!latest && <FeedbackPressable accessibilityRole="button" accessibilityLabel="Undo last water" disabled={busy}
         onPress={() => void act(async () => { await n.deleteWater(latest.id); void hapticStrongSelection(); })}
         style={{ flex: 1, minWidth: 0, minHeight: 50, justifyContent: 'center', flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 12, opacity: busy ? 0.55 : 1 }}>
         <Undo2 color={C.muted} size={16} />
         <Text style={{ color: C.text, fontSize: 13, fontWeight: '800' }}>Undo</Text>
-      </Pressable>}
+      </FeedbackPressable>}
     </View>
     {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
   </Card>;
