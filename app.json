@@ -6,7 +6,7 @@
       "oakawol",
       "reshape"
     ],
-    "version": "1.5.3",
+    "version": "1.6.0",
     "runtimeVersion": "1.0.0",
     "updates": {
       "url": "https://oakawol.online/calorie-api/updates/manifest",
@@ -45,7 +45,7 @@
           "group.app.reshape.nutrition.widget"
         ]
       },
-      "buildNumber": "6"
+      "buildNumber": "7"
     },
     "android": {
       "package": "app.reshape.nutrition",
@@ -83,7 +83,7 @@
       "buildArchs": [
         "arm64-v8a"
       ],
-      "versionCode": 6
+      "versionCode": 7
     },
     "web": {
       "bundler": "metro",
