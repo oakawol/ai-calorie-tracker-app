@@ -280,7 +280,10 @@ export function roomLinkPreviewImageUri(
     if (!bytes.length || bytes.length > 2 * 1024 * 1024) return null;
     return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
   })().catch(() => null);
-  if (linkPreviewImageCache.size > 80) linkPreviewImageCache.clear();
+  if (linkPreviewImageCache.size > 80) {
+    const oldestKey = linkPreviewImageCache.keys().next().value;
+    if (oldestKey !== undefined) linkPreviewImageCache.delete(oldestKey);
+  }
   linkPreviewImageCache.set(key, load);
   return load;
 }
@@ -758,6 +761,16 @@ function bytesToBase64(bytes: Uint8Array): string {
   return out;
 }
 
+async function fetchWithTimeout(input: string, init: RequestInit, timeoutMs = 20000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function roomMediaBytes(
   roomId: string,
   messageId: string,
@@ -765,9 +778,9 @@ export async function roomMediaBytes(
 ): Promise<{ bytes: Uint8Array; mimeType: string }> {
   const token = await oracleSessionToken();
   if (!token) throw new Error('Sign in again.');
-  const response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/${variant}`, {
+  const response = await fetchWithTimeout(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/${variant}`, {
     headers: { Authorization: `Bearer ${token}` },
-  });
+  }, 25000);
   if (!response.ok) throw new Error('This media is no longer available.');
   const mimeType = response.headers.get('content-type')?.split(';')[0] || 'application/octet-stream';
   return { bytes: new Uint8Array(await response.arrayBuffer()), mimeType };
@@ -827,7 +840,7 @@ export async function roomVideoBytes(
   message: RoomMessage,
 ): Promise<{ bytes: Uint8Array; mimeType: string }> {
   const source = await fetchRoomVideoSource(roomId, message.id);
-  const response = await fetch(source.uri, { headers: source.headers });
+  const response = await fetchWithTimeout(source.uri, { headers: source.headers }, 60000);
   if (!response.ok) throw new Error('This video is no longer available.');
   const mimeType = response.headers.get('content-type')?.split(';')[0] || message.mimeType || 'video/mp4';
   return { bytes: new Uint8Array(await response.arrayBuffer()), mimeType };
@@ -1322,6 +1335,7 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
   let heartbeat: ReturnType<typeof setInterval> | null = null;
   let attempts = 0;
   let ready = false;
+  let lastPongAt = Date.now();
   const pendingDelivered = new Map<string, number>();
   let latestPresenceState: { foreground: boolean; activeRoomId: string | null } | null = null;
   const flushPresenceState = () => {
@@ -1354,14 +1368,22 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
     socket.onmessage = event => {
       try {
         const parsed = JSON.parse(String(event.data)) as RoomSocketEvent;
+        if (parsed.type === 'pong') {
+          lastPongAt = Date.now();
+        }
         if (parsed.type === 'ready') {
           attempts = 0;
           ready = true;
+          lastPongAt = Date.now();
           flushPresenceState();
           flushDelivered();
           onState(true);
           if (heartbeat) clearInterval(heartbeat);
           heartbeat = setInterval(() => {
+            if (Date.now() - lastPongAt > 65000) {
+              try { socket?.close(); } catch { /* reconnect handles it */ }
+              return;
+            }
             try { socket?.send(JSON.stringify({ type: 'ping' })); } catch { /* reconnect handles it */ }
           }, 25000);
         }
@@ -1381,7 +1403,9 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
       onState(false);
       if (closed) return;
       attempts += 1;
-      retry = setTimeout(() => void connect(), Math.min(15000, 1000 * 2 ** Math.min(attempts, 4)));
+      const baseDelay = Math.min(15000, 1000 * 2 ** Math.min(attempts, 4));
+      const jitter = Math.round(baseDelay * (0.8 + Math.random() * 0.4));
+      retry = setTimeout(() => void connect(), jitter);
     };
   };
   void connect();

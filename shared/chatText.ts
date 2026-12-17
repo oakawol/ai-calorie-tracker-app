@@ -1,4 +1,4 @@
-export interface ChatTextSegment { text: string; bold?: boolean }
+export interface ChatTextSegment { text: string; bold?: boolean; italic?: boolean; code?: boolean }
 export interface ChatMessageLike { id: string; role: 'user' | 'assistant'; content: string; createdAt: number; clientMessageId?: string }
 
 export function parseChatMarkdown(content: string): ChatTextSegment[] {
@@ -18,8 +18,16 @@ export function parseChatMarkdown(content: string): ChatTextSegment[] {
       const index = match.index ?? 0;
       if (index > last) segments.push({ text: line.slice(last, index), bold: forceBold || undefined });
       const token = match[0];
-      const inner = token.startsWith('**') || token.startsWith('__') ? token.slice(2, -2) : token.slice(1, -1);
-      segments.push({ text: inner, bold: token.startsWith('`') ? forceBold || undefined : true });
+      const isDouble = token.startsWith('**') || token.startsWith('__');
+      const isCode = token.startsWith('`');
+      const isItalic = !isDouble && !isCode && token.startsWith('*');
+      const inner = isDouble ? token.slice(2, -2) : token.slice(1, -1);
+      segments.push({
+        text: inner,
+        bold: isDouble || forceBold ? true : undefined,
+        italic: isItalic ? true : undefined,
+        code: isCode ? true : undefined,
+      });
       last = index + token.length;
     }
     if (last < line.length) segments.push({ text: line.slice(last), bold: forceBold || undefined });

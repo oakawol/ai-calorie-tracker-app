@@ -1,0 +1,84 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Easing, PanResponder, useColorScheme, View } from 'react-native';
+import { dmChatTheme } from '../shared/chatContrast';
+
+export default React.memo(function WaveformScrub({ bars, progress, playing = false, own, onSeek }: {
+  bars: number[];
+  progress: number;
+  playing?: boolean;
+  own: boolean;
+  onSeek: (fraction: number) => void;
+}) {
+  const dm = dmChatTheme(useColorScheme());
+  const widthRef = useRef(1);
+  const pulse = useRef(new Animated.Value(0)).current;
+  const clamped = Math.min(1, Math.max(0, progress));
+  const nextPlayedCount = Math.min(bars.length, Math.max(0, Math.round(clamped * bars.length)));
+  const [playedCount, setPlayedCount] = useState(nextPlayedCount);
+
+  useEffect(() => {
+    setPlayedCount(current => (current === nextPlayedCount ? current : nextPlayedCount));
+  }, [nextPlayedCount]);
+
+  useEffect(() => {
+    if (!playing) {
+      pulse.stopAnimation();
+      Animated.timing(pulse, {
+        toValue: 0,
+        duration: 140,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }).start();
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 1, duration: 280, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 0, duration: 280, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [playing, pulse]);
+
+  const seekFromX = (x: number) => onSeek(Math.min(1, Math.max(0, x / Math.max(1, widthRef.current))));
+  const pan = useRef(PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderGrant: event => seekFromX(event.nativeEvent.locationX),
+    onPanResponderMove: event => seekFromX(event.nativeEvent.locationX),
+  })).current;
+
+  return (
+    <View
+      accessibilityLabel="Seek voice note"
+      accessibilityRole="adjustable"
+      onLayout={event => { widthRef.current = event.nativeEvent.layout.width; }}
+      {...pan.panHandlers}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 1.5, flex: 1, minWidth: 0, height: 30, overflow: 'hidden' }}
+    >
+      {bars.map((level, i) => {
+        const played = i < playedCount;
+        const even = i % 2 === 0;
+        const scaleY = pulse.interpolate({
+          inputRange: [0, 1],
+          outputRange: [1, even ? 1 + 0.14 * (0.4 + level) : 1 - 0.1 * (0.4 + level)],
+        });
+        return (
+          <Animated.View
+            key={i}
+            pointerEvents="none"
+            style={{
+              width: 2.5,
+              height: 5 + Math.round(level * 16),
+              borderRadius: 2,
+              backgroundColor: played ? (own ? '#FFFFFF' : dm.accent) : own ? 'rgba(255,255,255,0.55)' : dm.muted,
+              transform: [{ scaleY }],
+            }}
+          />
+        );
+      })}
+    </View>
+  );
+});

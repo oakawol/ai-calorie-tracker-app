@@ -168,7 +168,7 @@ export function cleanAlbumFields(value: { albumId?: unknown; albumIndex?: unknow
 export interface QueuedRoomEntry {
   clientId: string;
   roomId: string;
-  kind: 'text' | 'image' | 'voice' | 'document' | 'steps';
+  kind: 'text' | 'image' | 'video' | 'voice' | 'document' | 'steps';
   text: string;
   replyTo?: string;
   mimeType?: string;
@@ -204,7 +204,7 @@ export function parseQueuedRoomEntries(raw: string | null): QueuedRoomEntry[] {
       if (!item || typeof item !== 'object') continue;
       const entry = item as Partial<QueuedRoomEntry>;
       if (typeof entry.clientId !== 'string' || typeof entry.roomId !== 'string') continue;
-      if (!['text', 'image', 'voice', 'document', 'steps'].includes(String(entry.kind))) continue;
+      if (!['text', 'image', 'video', 'voice', 'document', 'steps'].includes(String(entry.kind))) continue;
       if (seen.has(entry.clientId)) continue;
       if (entry.kind === 'steps' && !cleanStepsSnapshot(entry.steps)) continue;
       seen.add(entry.clientId);

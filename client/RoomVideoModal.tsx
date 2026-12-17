@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Linking,
   Modal,
+  PanResponder,
   Pressable,
   Text,
   useColorScheme,
@@ -405,6 +407,32 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
     onClose();
   }, [onClose]);
 
+  const dragY = useRef(new Animated.Value(0)).current;
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  useEffect(() => {
+    if (message) dragY.setValue(0);
+  }, [dragY, message]);
+  const dismissPan = useRef(PanResponder.create({
+    onMoveShouldSetPanResponder: (_event, gesture) =>
+      gesture.dy > 14 && Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.4,
+    onPanResponderMove: (_event, gesture) => {
+      if (gesture.dy > 0) dragY.setValue(gesture.dy);
+    },
+    onPanResponderRelease: (_event, gesture) => {
+      if (gesture.dy > 110 || gesture.vy > 0.9) {
+        Animated.timing(dragY, { toValue: 420, duration: 180, useNativeDriver: true }).start(() => {
+          closeRef.current();
+        });
+        return;
+      }
+      Animated.spring(dragY, { toValue: 0, damping: 18, stiffness: 260, useNativeDriver: true }).start();
+    },
+    onPanResponderTerminate: () => {
+      Animated.spring(dragY, { toValue: 0, damping: 18, stiffness: 260, useNativeDriver: true }).start();
+    },
+  })).current;
+
   const cancelSave = useCallback(() => {
     void hapticStrongSelection();
     void saveTaskRef.current?.cancel();
@@ -414,8 +442,16 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
   const overlayBottom = insets.bottom + 116;
 
   return (
-    <Modal visible={!!message} animationType="fade" onRequestClose={close} presentationStyle="fullScreen">
-      <View style={{ flex: 1, backgroundColor: dark ? '#000000' : '#FFFFFF' }}>
+    <Modal visible={!!message} animationType="fade" transparent onRequestClose={close} presentationStyle="overFullScreen">
+      <Animated.View
+        {...dismissPan.panHandlers}
+        style={{
+          flex: 1,
+          backgroundColor: dark ? '#000000' : '#FFFFFF',
+          transform: [{ translateY: dragY }],
+          opacity: dragY.interpolate({ inputRange: [0, 260], outputRange: [1, 0.35], extrapolate: 'clamp' }),
+        }}
+      >
         {message && source && videoModule ? (
           <VideoPlayer
             source={source}
@@ -523,7 +559,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
             </View>
           </View>
         )}
-      </View>
+      </Animated.View>
     </Modal>
   );
 }

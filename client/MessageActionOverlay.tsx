@@ -5,6 +5,7 @@ import { dmChatTheme } from '../shared/chatContrast';
 import { firstChatLinkUrl } from '../shared/linkPreview';
 import type { RoomMessage } from '../src/lib/roomChat';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
+import GuardedBlurView from './GuardedBlurView';
 import { EnterMotion, MotionPressable, FeedbackPressable } from './Motion';
 
 export const MESSAGE_REACTIONS = ['❤️', '😂', '😮', '😢', '😡', '👍'];
@@ -64,7 +65,8 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-      <View style={[styles.backdrop, { backgroundColor: dark ? 'rgba(18,18,24,0.78)' : 'rgba(245,245,248,0.82)' }]}>
+      <View style={[styles.backdrop, { backgroundColor: dark ? 'rgba(18,18,24,0.54)' : 'rgba(245,245,248,0.58)' }]}>
+        <GuardedBlurView intensity={48} tint={dark ? 'dark' : 'light'} fallbackColor={dark ? 'rgba(18,18,24,0.78)' : 'rgba(245,245,248,0.82)'} />
         <FeedbackPressable feedback={false} accessibilityLabel="Close message options" onPress={onClose} style={StyleSheet.absoluteFill} />
         <Animated.View style={[styles.content, { alignItems: align }, liftStyle]}>
           <View style={[styles.reactionPill, { backgroundColor: pillBackground, shadowColor: dark ? '#000000' : '#777777' }]}>

@@ -1,7 +1,7 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import FastImage from '../FastImage';
 import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Easing, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, Text, TextInput, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Text, TextInput, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
@@ -348,6 +348,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   const edgeScroll = useScrollEdgeHaptics();
   const drawerScroll = useScrollEdgeHaptics();
   const sendingRef = useRef(false);
+  const messagePhotoThumbsRef = useRef<Map<string, string>>(new Map());
   const composerRef = useRef<CoachComposerHandle | null>(null);
   const sendRef = useRef<(text: string) => Promise<void>>(async () => undefined);
   const dictationRef = useRef<() => Promise<void>>(async () => undefined);
@@ -990,9 +991,12 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
     composerRef.current?.clear();
     const pending = retry ?? { clientMessageId: newClientId(), content: message || 'What is in this photo? How does this food look?' };
     setFailedSend(null);
+    if (photo) {
+      messagePhotoThumbsRef.current.set(pending.clientMessageId, `data:${photo.mimeType};base64,${photo.base64}`);
+    }
     const optimistic: ChatMessage = {
       id: `local-${pending.clientMessageId}`, clientMessageId: pending.clientMessageId,
-      role: 'user', content: photo ? `${pending.content} [Photo attached]` : pending.content, createdAt: Date.now(),
+      role: 'user', content: pending.content, createdAt: Date.now(),
     };
     if (!retry) setMessages(current => mergeChatMessages(current, [optimistic]));
     scrollToEnd();
@@ -1133,9 +1137,8 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       setVoiceNote('Recording… tap the mic again and I will write it down 🎤');
     } catch {
       setRecording(false);
-      setError('Dictation did not work 🐣 Please type your message instead.');
-    } finally {
       setBusy(false);
+      setError('Dictation did not work 🐣 Please type your message instead.');
     }
   }
 
@@ -1312,7 +1315,14 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         {message.role === 'user' ? (
           <View style={{ alignSelf: 'flex-end', maxWidth: compactChat ? '94%' : '90%', minWidth: 0, flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
             <View style={{ flexShrink: 1, minWidth: 0 }}>
-              <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 21, borderBottomRightRadius: 7, paddingHorizontal: 16, paddingVertical: 12 }}>
+              <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 21, borderBottomRightRadius: 7, paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}>
+                {!!(message.clientMessageId && messagePhotoThumbsRef.current.get(message.clientMessageId)) && (
+                  <Image
+                    source={{ uri: messagePhotoThumbsRef.current.get(message.clientMessageId)! }}
+                    style={{ width: 160, height: 120, borderRadius: 12 }}
+                    resizeMode="cover"
+                  />
+                )}
                 <Text style={{ color: '#FFFFFF', fontSize: 14, lineHeight: 20, fontWeight: '700' }}>{message.content}</Text>
               </LinearGradient>
               <Text style={{ color: C.muted, fontSize: 10, textAlign: 'right', marginTop: 3 }}>{timeLabel(message.createdAt)}</Text>
@@ -1329,7 +1339,16 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
                 <Text style={{ color: '#22C55E', fontSize: 10, lineHeight: 14, fontWeight: '900', marginBottom: 4 }}>● Based on today&apos;s log</Text>
                 <Text style={{ color: C.text, fontSize: 14, lineHeight: 21 }}>
                   {parseChatMarkdown(message.content).map((segment, index) => (
-                    <Text key={`${message.id}-${index}`} style={segment.bold ? { fontWeight: '800' } : undefined}>{segment.text}</Text>
+                    <Text
+                      key={`${message.id}-${index}`}
+                      style={[
+                        segment.bold ? { fontWeight: '800' } : null,
+                        segment.italic ? { fontStyle: 'italic' } : null,
+                        segment.code ? { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', backgroundColor: C.cardInner, fontSize: 13 } : null,
+                      ]}
+                    >
+                      {segment.text}
+                    </Text>
                   ))}
                 </Text>
               </View>
@@ -1415,6 +1434,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         style={{ flex: 1, backgroundColor: C.bg }}
         contentContainerStyle={{ paddingHorizontal: compactChat ? 12 : 16, paddingTop: 14, paddingBottom: 20, gap: 12 }}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="interactive"
         onScroll={handleCoachScroll}
         scrollEventThrottle={16}
         bounces
@@ -1617,7 +1637,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
       </Modal>
 
       <Modal visible={!!menuFor} transparent animationType="slide" onRequestClose={() => setMenuFor(null)}>
-        <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: C.bg }} behavior={chatKeyboardBehavior(Platform.OS)}>
+        <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.52)' }} behavior={chatKeyboardBehavior(Platform.OS)}>
           <FeedbackPressable feedback={false} accessibilityLabel="Close chat options" onPress={() => setMenuFor(null)} style={{ flex: 1 }} />
           <View style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '92%', paddingHorizontal: 18, paddingTop: 20, gap: 13, paddingBottom: Math.max(24, insets.bottom + 16) }}>
             <Text style={{ color: C.text, fontSize: 19, fontWeight: '900' }}>Rename chat</Text>
