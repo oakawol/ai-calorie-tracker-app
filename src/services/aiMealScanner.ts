@@ -224,6 +224,7 @@ function cleanPacketEstimate(estimate: ScannerEstimate): ScannerEstimate {
 
 // Gemini 2.5 Flash is deprecated and routes to 3.5 Flash-Lite. Use its explicit ID.
 const GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'] as const;
+const PACKET_SEARCH_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite'] as const;
 const geminiEndpoint = (model: string) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 90000;
@@ -355,7 +356,7 @@ async function enrichWithOwnKeyPacketSearch(
     ? Boolean(estimate.brand && (estimate.needs_pack_weight || estimate.pack_weight_grams || /\bpack\b/i.test(estimate.serving_description)))
     : estimate.needs_pack_weight === true || !estimate.pack_weight_grams || missingOptional;
   if (!needsSearch || !estimate.brand) return estimate;
-  for (const model of GEMINI_MODELS) {
+  for (const model of PACKET_SEARCH_MODELS) {
     try {
       const body = JSON.stringify({
         contents: [{ role: 'user', parts: [
