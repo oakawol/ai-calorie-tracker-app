@@ -5,7 +5,7 @@ import { ActivityIndicator, Alert, Animated, Easing, FlatList, Image, Keyboard, 
 import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
-import { ArrowLeft, ArrowUp, Brain, CalendarDays, Check, ClipboardList, Egg, Image as ImageIcon, AudioLines, Menu, Mic, MoreVertical, Copy, Pencil, Plus, Search, Sparkles, Square, Trash2, TrendingUp, Undo2, X, Zap } from 'lucide-react-native';
+import { ArrowLeft, ArrowUp, Brain, CalendarDays, Check, ChevronDown, ClipboardList, Egg, Image as ImageIcon, AudioLines, Menu, Mic, MoreVertical, Copy, Pencil, Plus, Search, Sparkles, Square, Trash2, TrendingUp, Undo2, X, Zap } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle } from 'react-native-svg';
 import { parseChatAction, scaleChatFood, waterTotalMlForDay, type ChatAction } from '../../shared/chatActions';
@@ -62,9 +62,9 @@ function dayLabel(at: number): string {
   const date = new Date(at);
   const today = new Date();
   const yesterday = new Date(today); yesterday.setDate(today.getDate() - 1);
-  if (date.toDateString() === today.toDateString()) return `Today ${timeLabel(at)}`;
-  if (date.toDateString() === yesterday.toDateString()) return `Yesterday ${timeLabel(at)}`;
-  return `${date.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })} ${timeLabel(at)}`;
+  if (date.toDateString() === today.toDateString()) return 'Today';
+  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return date.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
 }
 function listTimeLabel(at: number): string {
   const date = new Date(at);
@@ -123,6 +123,7 @@ const CoachComposer = memo(forwardRef<CoachComposerHandle, CoachComposerProps>(f
   const inputRef = useRef<TextInput | null>(null);
   const draftRef = useRef('');
   const [hasText, setHasText] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
 
   const applyText = useCallback((value: string) => {
     draftRef.current = value.slice(0, 1000);
@@ -138,47 +139,67 @@ const CoachComposer = memo(forwardRef<CoachComposerHandle, CoachComposerProps>(f
   void themeMode; // rerender with fresh palette colors on theme change
   const n = useNutrition();
   const sendDisabled = busy || (!hasText && !hasPhoto);
+  const showSend = hasText || hasPhoto;
   return (
-    <View style={{ flexDirection: 'row', gap: 6, alignItems: 'flex-end', backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 28, padding: 7, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: C.bg === '#000000' ? 0.35 : 0.12, shadowRadius: 16, elevation: 8 }}>
-      <FeedbackPressable accessibilityLabel="Attach food photo" onPress={onAttachPress} style={{ width: 42, height: 46, alignItems: 'center', justifyContent: 'center' }}>
-        <ImageIcon size={23} color="#A855F7" />
-      </FeedbackPressable>
-      <TextInput
-        ref={inputRef}
-        accessibilityLabel="Message your coach"
-        placeholder="Message your coach"
-        placeholderTextColor={C.muted}
-        defaultValue=""
-        onChangeText={value => {
-          draftRef.current = value;
-          const next = value.trim().length > 0;
-          setHasText(current => (current === next ? current : next));
-        }}
-        multiline
-        maxLength={1000}
-        selectionColor="#EC4899"
-        style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: C.text, ...CHAT_INPUT_STYLE }}
-      />
-      {!tinyChat && <FeedbackPressable accessibilityLabel="Paste message" onPress={() => void pasteClipboardText().then(text => {
-        if (text) applyText(draftRef.current ? `${draftRef.current} ${text}` : text);
-        else onPasteEmpty();
-      })} style={{ width: 34, height: 46, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
-        <Copy size={18} color={C.muted} />
-      </FeedbackPressable>}
-      <FeedbackPressable accessibilityLabel={recording ? 'Stop dictation' : 'Dictate message'} onPress={onToggleDictation}
-        style={{ width: 42, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: recording ? C.danger : 'transparent' }}>
-        {recording ? <Square size={17} color="#fff" /> : <Mic size={22} color={C.text} />}
-      </FeedbackPressable>
-      {!tinyChat && <FeedbackPressable accessibilityLabel="Start voice conversation" onPress={onVoicePress}
-        style={{ width: 34, height: 46, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
-        <AudioLines size={20} color="#2563EB" />
-      </FeedbackPressable>}
-      <FeedbackPressable accessibilityLabel="Send message" disabled={sendDisabled} onPress={() => onSend(draftRef.current)}
-        style={{ borderRadius: 23, width: 46, height: 46, overflow: 'hidden', opacity: sendDisabled ? 0.45 : 1 }}>
-        <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-          <ArrowUp color="#FFFFFF" size={21} strokeWidth={2.8} />
-        </LinearGradient>
-      </FeedbackPressable>
+    <View style={{ gap: 8 }}>
+      {toolsOpen && (
+        <View style={{ flexDirection: 'row', alignSelf: 'flex-start', gap: 8, backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 20, padding: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 6 }, shadowOpacity: C.bg === '#000000' ? 0.35 : 0.12, shadowRadius: 12, elevation: 6 }}>
+          <FeedbackPressable accessibilityLabel="Attach food photo" onPress={() => { setToolsOpen(false); onAttachPress(); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14, backgroundColor: C.cardInner }}>
+            <ImageIcon size={17} color="#A855F7" />
+            <Text style={{ color: C.text, fontSize: 13, fontWeight: '700' }}>Photo</Text>
+          </FeedbackPressable>
+          <FeedbackPressable accessibilityLabel="Paste message" onPress={() => {
+            setToolsOpen(false);
+            void pasteClipboardText().then(text => {
+              if (text) applyText(draftRef.current ? `${draftRef.current} ${text}` : text);
+              else onPasteEmpty();
+            });
+          }} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14, backgroundColor: C.cardInner }}>
+            <Copy size={16} color={C.muted} />
+            <Text style={{ color: C.text, fontSize: 13, fontWeight: '700' }}>Paste</Text>
+          </FeedbackPressable>
+        </View>
+      )}
+      <View style={{ flexDirection: 'row', gap: 6, alignItems: 'flex-end', backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 28, padding: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: C.bg === '#000000' ? 0.35 : 0.12, shadowRadius: 16, elevation: 8 }}>
+        <FeedbackPressable accessibilityLabel={toolsOpen ? 'Close tools' : 'More tools'} onPress={() => setToolsOpen(current => !current)} style={{ width: 40, height: 44, borderRadius: 20, alignItems: 'center', justifyContent: 'center' }}>
+          {toolsOpen ? <X size={20} color={C.muted} /> : <Plus size={22} color={C.muted} />}
+        </FeedbackPressable>
+        <TextInput
+          ref={inputRef}
+          accessibilityLabel="Message your coach"
+          placeholder="Message your coach"
+          placeholderTextColor={C.muted}
+          defaultValue=""
+          onChangeText={value => {
+            draftRef.current = value;
+            const next = value.trim().length > 0;
+            setHasText(current => (current === next ? current : next));
+          }}
+          multiline
+          maxLength={1000}
+          selectionColor="#EC4899"
+          style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: C.text, ...CHAT_INPUT_STYLE }}
+        />
+        <FeedbackPressable accessibilityLabel={recording ? 'Stop dictation' : 'Dictate message'} onPress={onToggleDictation}
+          style={{ width: 40, height: 44, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: recording ? C.danger : 'transparent' }}>
+          {recording ? <Square size={17} color="#fff" /> : <Mic size={21} color={C.muted} />}
+        </FeedbackPressable>
+        {showSend ? (
+          <FeedbackPressable accessibilityLabel="Send message" disabled={sendDisabled} onPress={() => { setToolsOpen(false); onSend(draftRef.current); }}
+            style={{ borderRadius: 22, width: 44, height: 44, overflow: 'hidden', opacity: sendDisabled ? 0.45 : 1 }}>
+            <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+              <ArrowUp color="#FFFFFF" size={20} strokeWidth={2.8} />
+            </LinearGradient>
+          </FeedbackPressable>
+        ) : (
+          <FeedbackPressable accessibilityLabel="Start voice conversation" onPress={() => { setToolsOpen(false); onVoicePress(); }}
+            style={{ borderRadius: 22, width: 44, height: 44, overflow: 'hidden' }}>
+            <LinearGradient colors={['#1D4ED8', '#38BDF8']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+              <AudioLines size={20} color="#FFFFFF" />
+            </LinearGradient>
+          </FeedbackPressable>
+        )}
+      </View>
     </View>
   );
 }));
@@ -1343,7 +1364,6 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 21, borderBottomLeftRadius: 7, paddingHorizontal: 16, paddingVertical: 12 }}>
-                <Text style={{ color: '#22C55E', fontSize: 10, lineHeight: 14, fontWeight: '900', marginBottom: 4 }}>● Based on today&apos;s log</Text>
                 <Text style={{ color: C.text, fontSize: 14, lineHeight: 21 }}>
                   {parseChatMarkdown(message.content).map((segment, index) => (
                     <Text
@@ -1386,23 +1406,23 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         <FeedbackPressable accessibilityLabel="Back to Social" onPress={() => onBack ? onBack() : router.navigate('/chat' as never)} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}>
           <ArrowLeft size={21} color={C.text} />
         </FeedbackPressable>
-        <View style={{ width: 48, height: 48, flexShrink: 0, borderRadius: 24, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: C.cardInner }}>
-          <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={40} pose="standing" />
+        <View style={{ width: 44, height: 44, flexShrink: 0, borderRadius: 22, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: C.cardInner }}>
+          <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={36} pose="standing" />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-            <Text numberOfLines={1} style={{ color: C.text, fontSize: 20, lineHeight: 24, fontWeight: '900' }}>AI Coach</Text>
-            <Sparkles size={15} color="#F59E0B" />
-          </View>
+          <Text numberOfLines={1} style={{ color: C.text, fontSize: 19, lineHeight: 22, fontWeight: '900' }}>AI Coach</Text>
+          <FeedbackPressable
+            accessibilityLabel={mode === 'fast' ? 'Fast mode. Tap to switch to Smart mode' : 'Smart mode. Tap to switch to Fast mode'}
+            onPress={() => { setMode(current => current === 'fast' ? 'smart' : 'fast'); void hapticTabSelect(); }}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', marginTop: 1 }}
+          >
+            {mode === 'fast' ? <Zap size={12} color="#F59E0B" /> : <Sparkles size={12} color="#A855F7" />}
+            <Text style={{ color: mode === 'fast' ? '#F59E0B' : '#A855F7', fontSize: 12, lineHeight: 15, fontWeight: '800' }}>
+              {mode === 'fast' ? 'Fast' : 'Smart'}
+            </Text>
+            <ChevronDown size={12} color={C.muted} />
+          </FeedbackPressable>
         </View>
-        <FeedbackPressable accessibilityLabel="Start voice conversation" onPress={() => { setVoiceOpen(true); void hapticStrongSelection(); }} style={{ width: 40, height: 40, flexShrink: 0, borderRadius: 20, overflow: 'hidden' }}>
-          <LinearGradient colors={['#1D4ED8', '#38BDF8']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-            <AudioLines size={21} color="#FFFFFF" />
-          </LinearGradient>
-        </FeedbackPressable>
-        <FeedbackPressable accessibilityLabel="Open coach memory" onPress={() => { setMemoryOpen(true); void refreshMemories().catch(() => undefined); void hapticStrongSelection(); }} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}>
-          <Brain size={20} color="#EC4899" />
-        </FeedbackPressable>
         <FeedbackPressable accessibilityLabel="Open coach history" onPress={() => setDrawer(true)} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}>
           <Menu size={20} color={C.text} />
         </FeedbackPressable>
@@ -1413,25 +1433,9 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         </FeedbackPressable>
       </View>
 
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 14, paddingTop: 2, paddingBottom: 4 }}>
-        {([
-          { id: 'fast' as const, label: 'Fast', icon: Zap },
-          { id: 'smart' as const, label: 'Smart', icon: Sparkles },
-        ]).map(item => {
-          const Icon = item.icon;
-          const selected = mode === item.id;
-          return (
-            <FeedbackPressable key={item.id} accessibilityLabel={`${item.label} mode`} onPress={() => { setMode(item.id); void hapticTabSelect(); }}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, borderWidth: 1.5, paddingHorizontal: 14, paddingVertical: 8, backgroundColor: selected ? C.coral : C.cardInner, borderColor: selected ? C.coral : C.line }}>
-              <Icon size={15} color={selected ? C.onAccent : C.muted} />
-              <Text style={{ color: selected ? C.onAccent : C.text, fontWeight: '800', fontSize: 13 }}>{item.label}</Text>
-            </FeedbackPressable>
-          );
-        })}
-        {mode === 'smart' && smartAvailable === false && (
-          <Text style={{ color: C.muted, fontSize: 11, alignSelf: 'center', flex: 1 }}>Smart is not on yet, so Fast will be used</Text>
-        )}
-      </View>
+      {mode === 'smart' && smartAvailable === false && (
+        <Text style={{ color: C.muted, fontSize: 11, paddingHorizontal: 16, paddingBottom: 4 }}>Smart is not on yet, so Fast will be used</Text>
+      )}
 
       <FlatList
         ref={scrollRef}
