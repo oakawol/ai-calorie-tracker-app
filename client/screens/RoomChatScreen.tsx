@@ -3529,7 +3529,8 @@ export default function RoomChatScreen() {
         else items.push({ kind: 'stack', key: `stack-${message.id}`, messages: [message] } as ChatDisplayItem);
       } else items.push({ kind: 'message', message } as ChatDisplayItem);
     }
-      return items.map((item, index) => {
+    let lastDay = '';
+    return items.map((item, index) => {
       if (item.kind === 'unread') return item;
       const message = item.kind === 'stack' ? item.messages[item.messages.length - 1]! : item.message;
       const day = dayLabel(message.createdAt);
@@ -4122,7 +4123,6 @@ export default function RoomChatScreen() {
   }
 
   const activeRecorders = Object.values(voiceRecorders[activeRoom.id] ?? {});
-  let lastDay = '';
   return (
     <ChatTransition leaving={leavingChat} onExited={() => { setActiveRoomId(null); setLeavingChat(false); setNewBelowCount(0); setUnreadAnchor(null); anchorRef.current = null; void refreshRooms().catch(() => undefined); }}>
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: dm.bg }} behavior={undefined}>
