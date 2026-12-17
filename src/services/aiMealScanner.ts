@@ -170,7 +170,8 @@ function cleanPhotoEstimate(estimate: ScannerEstimate, kind: string): ScannerEst
     return clean;
   }
   if (!estimate.needs_pack_weight) {
-    if (!estimate.ingredients?.length) throw new Error('The ingredient breakdown was missing. Please try again.');
+    const searchedPacket = estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts');
+    if (!estimate.ingredients?.length && !searchedPacket) throw new Error('The ingredient breakdown was missing. Please try again.');
     return estimate;
   }
   const {

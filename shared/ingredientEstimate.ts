@@ -134,7 +134,8 @@ export function normalizeEstimateIngredients(
   }
   const ingredients = estimate.ingredients;
   if (!ingredients?.length) {
-    if (options.requireIngredients && !estimate.needs_pack_weight) {
+    const searchedPacket = estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts');
+    if (options.requireIngredients && !estimate.needs_pack_weight && !searchedPacket) {
       throw new Error('The ingredient breakdown was missing. Please try again.');
     }
     if (!macroCaloriesPlausible(

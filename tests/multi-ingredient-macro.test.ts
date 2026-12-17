@@ -44,6 +44,30 @@ describe('multi ingredient macro validation', () => {
     }, { requireIngredients: true })).toThrow('did not match the ingredient breakdown');
   });
 
+  it('accepts a searched packet without ingredient cards', () => {
+    const result = validateEstimate({
+      food_name: 'Kurkure Jowar Puffs Chatpata Masala',
+      brand: 'Kurkure',
+      product_variant: 'Chatpata Masala',
+      price_inr: 20,
+      serving_description: '1 pack (56.2 g)',
+      serving_grams: 56.2,
+      pack_weight_grams: 56.2,
+      estimated_calories: 292,
+      protein_g: 3.8,
+      carbs_g: 33.3,
+      fat_g: 16,
+      sugar_g: 1.9,
+      sodium_mg: 362,
+      saturated_fat_g: 3.5,
+      source_badges: ['front', 'web_search', 'unknown'],
+      confidence: 'high',
+    }, { requireIngredients: true });
+    expect(result.pack_weight_grams).toBe(56.2);
+    expect(result.source_badges).toContain('web_search');
+    expect(result.ingredients).toBeUndefined();
+  });
+
   it('rejects missing cards and gross macro math errors', () => {
     const { ingredients: _ingredients, ...withoutCards } = exact;
     expect(() => validateEstimate(withoutCards, { requireIngredients: true })).toThrow('breakdown was missing');
