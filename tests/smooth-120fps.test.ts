@@ -44,7 +44,7 @@ describe('smooth 120 fps work', () => {
   });
 
   it('isolates the music one second clock from the player tree', () => {
-    expect(music).toContain('function MusicProgressFill');
+    expect(music).toContain('function MusicProgressBar');
     expect(music).toContain('function MusicTimeLabel');
     expect(music).not.toContain('void tick');
     expect(music).not.toContain('setTick');

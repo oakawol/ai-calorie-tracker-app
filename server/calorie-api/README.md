@@ -38,13 +38,9 @@ The Workers AI free allowance is 10000 Neurons per day shared with Indore Life. 
 
 ## Room music party
 
-Room members paste a YouTube link or video id. Playback uses only the official YouTube embed player in the app. The server stores the queue and playback state with server timestamps and broadcasts changes over the existing room socket. Late joiners read the state endpoint and catch up to the shared position.
+Room members search songs via the server's JioSaavn proxy (`SAAVN_API_BASE_URL`) and play audio natively via `expo-audio`. The server stores the queue and playback state with server timestamps and broadcasts changes over the existing room socket. Late joiners read the state endpoint and catch up to the shared position.
 
-A member can request that everyone listens together. Others get an in room card with Accept and Decline plus a push notification when they have a registered push token. Nobody autoplays before accepting. The host sees accepted and declined and waiting lists and controls play and pause and seek and next.
-
-Song titles and thumbnails come from the official YouTube oEmbed endpoint. The server builds that URL from a validated video id only. Search stays off unless YOUTUBE_API_KEY is set in the server environment. Without that key the app offers paste link only and says so. Never put that key in an app variable.
-
-The in app player needs react native webview in the native binary. Older binaries sent an over the air update show the queue and request card and offer the official YouTube player link instead.
+A member can request that everyone listens together. Others get an in-room card with Accept and Decline plus a push notification when they have a registered push token. Nobody autoplays before accepting. The host sees accepted, declined, and waiting lists and controls play, pause, seek, and next.
 
 ## iPhone companion alerts
 
@@ -52,7 +48,7 @@ Shared signing certificates cannot provide an APNs key. The free companion route
 
 Each signed in account gets one random private topic and one ntfy user with read only access to that exact topic. Topic username and password are encrypted in the Calorie database with a key derived from the server secret. Setup details return only to the signed in account over HTTPS with no store caching. A separate publisher account has write only access to the Oakawol topic pattern. The admin token and publisher token live only in the server environment.
 
-Chat alerts respect muted rooms and mention override. A foreground open room suppresses the companion alert. Native iOS push or an Expo iOS token suppresses the companion route to avoid duplicates. Android keeps the direct FCM route and never uses ntfy. Notification tap uses the reshape scheme and opens the exact room after the app deep link handler ships by OTA.
+Chat alerts respect muted rooms and mention override. A foreground open room suppresses the companion alert. Native iOS push or an Expo iOS token suppresses the companion route to avoid duplicates. Android keeps the direct FCM route and never uses ntfy. Notification tap uses the `oakawol` scheme (`oakawol:///chat`) and opens the exact room.
 
 Required server environment values are NTFY_PUBLIC_BASE_URL and NTFY_INTERNAL_BASE_URL and NTFY_ADMIN_TOKEN and NTFY_PUBLISHER_TOKEN. NTFY_CREDENTIAL_SECRET is optional because AUTH_SECRET is used when it is absent. Never commit token values or private topic credentials.
 

@@ -19,7 +19,7 @@ describe('animation phases', () => {
     expect(read('client/screens/ProgressScreen.tsx')).toContain('Badges');
     expect(read('client/screens/ProgressScreen.tsx')).toContain('Weight goal reached');
     expect(read('client/MessageActionOverlay.tsx')).toContain('delay={index * 35}');
-    expect(read('client/RoomMusicParty.tsx')).toContain('<Equalizer');
+    expect(read('client/RoomMusicParty.tsx')).toContain('<MusicProgressBar');
     expect(read('app/_layout.tsx')).toContain('reducedMotion');
     expect(read('client/ui.tsx')).toContain('RefreshControl');
     expect(read('app/(tabs)/_layout.tsx')).toContain('<AnimatedBell');

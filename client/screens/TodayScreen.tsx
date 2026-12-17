@@ -43,6 +43,7 @@ const MEALS: { id: MealType; label: string }[] = [
 ];
 
 const TargetRing = React.memo(function TargetRing({ label, value, fraction, done, color }: { label: string; value: string; fraction: number; done: boolean; color: string }) {
+  useAppTheme();
   const { width } = useWindowDimensions();
   const size = width < 350 ? 54 : width < 430 ? 60 : 64;
   const radius = size / 2 - 6;
@@ -64,6 +65,7 @@ const TargetRing = React.memo(function TargetRing({ label, value, fraction, done
 const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, burnKcal, distanceKm, spriteId, onPress, unitSystem }: {
   steps: number | null; goal: number; burnKcal: number | null; distanceKm: number | null; spriteId: string; onPress: () => void; unitSystem: 'metric' | 'imperial';
 }) {
+  useAppTheme();
   const { width } = useWindowDimensions();
   const focused = useIsFocused();
   const compact = width < 380;

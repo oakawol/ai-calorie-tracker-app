@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 describe('approved model routing', () => {
   it('keeps every model chain in the approved order', () => {
-    const server = readFileSync('server/calorie-api/server.mjs', 'utf8');
+    const server = readFileSync('server/calorie-api/server.mjs', 'utf8').replace(/\r\n/g, '\n');
     const voice = readFileSync('server/calorie-api/coach-voice.mjs', 'utf8');
     const settings = readFileSync('client/screens/SettingsScreen.tsx', 'utf8');
 

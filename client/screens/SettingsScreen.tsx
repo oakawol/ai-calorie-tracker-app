@@ -36,6 +36,7 @@ const HOME_NUTRIENTS = ['Protein', 'Fiber', 'Carbs', 'Fat', 'Sugar', 'Sodium', '
 const LOCAL_KEY = 'oakawol.settings.local.v1';
 
 const ToggleRow = React.memo(function ToggleRow({ label, detail, value, onChange }: { label: string; detail: string; value: boolean; onChange: (value: boolean) => void }) {
+  useAppTheme();
   return (
     <View style={s.row}>
       <View style={{ flex: 1, minWidth: 0 }}>
@@ -57,6 +58,7 @@ const ToggleRow = React.memo(function ToggleRow({ label, detail, value, onChange
 });
 
 const ChoiceRow = React.memo(function ChoiceRow({ label, options, value, onChange }: { label: string; options: string[]; value: string; onChange: (value: string) => void }) {
+  useAppTheme();
   return (
     <View style={{ gap: 8 }}>
       <Text style={s.sub}>{label}</Text>
@@ -74,6 +76,7 @@ const ChoiceRow = React.memo(function ChoiceRow({ label, options, value, onChang
 const SegmentSlider = React.memo(function SegmentSlider({ label, value, min, max, step, format, onChange }: {
   label: string; value: number; min: number; max: number; step: number; format: (value: number) => string; onChange: (value: number) => void;
 }) {
+  useAppTheme();
   const steps = Math.round((max - min) / step);
   return (
     <View style={{ gap: 8 }}>

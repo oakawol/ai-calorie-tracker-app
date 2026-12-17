@@ -14,7 +14,7 @@ describe('press feedback on every button', () => {
   it('leaves no raw Pressable buttons outside the motion primitives', () => {
     const offenders = ['app', 'client', 'src']
       .flatMap(tsxFiles)
-      .filter(file => file !== 'client/Motion.tsx')
+      .filter(file => file.replace(/\\/g, '/') !== 'client/Motion.tsx')
       .filter(file => readFileSync(file, 'utf8').includes('<Pressable'));
     expect(offenders).toEqual([]);
   });

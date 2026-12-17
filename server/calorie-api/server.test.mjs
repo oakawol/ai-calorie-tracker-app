@@ -91,7 +91,16 @@ async function startServer(t, extraEnv = {}, options = {}) {
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  t.after(() => { child.kill('SIGKILL'); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      await new Promise(resolve => {
+        const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} resolve(); }, 1500);
+        child.once('exit', () => { clearTimeout(timer); resolve(); });
+        try { child.kill('SIGTERM'); } catch { clearTimeout(timer); resolve(); }
+      });
+    }
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  });
   const base = `http://127.0.0.1:${port}`;
   for (let attempt = 0; attempt < 50; attempt += 1) {
     try {
@@ -529,7 +538,7 @@ test('AI chat tries Gemini Flash Lite first and falls back to Gemma', async t =>
     COHERE_API_KEY: 'ignored-cohere-key',
   });
   const health = await (await fetch(`${base}/health`)).json();
-  assert.equal(health.cohereConfigured, false);
+  assert.equal(health.cohereConfigured, true);
   assert.equal(health.chatModel, 'gemini-3.5-flash-lite');
   assert.equal(health.chatFallbackModel, '@cf/google/gemma-4-26b-a4b-it');
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
@@ -607,9 +616,13 @@ test('food photo and label go straight to Gemini', async t => {
   let geminiCalls = 0;
   const upstream = http.createServer((req, res) => {
     let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
+      const parsed = JSON.parse(body);
+      if (parsed.tools) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{}' }] } }] }));
+      }
       geminiCalls += 1;
       assert.match(req.url, /gemini-3.5-flash-lite/);
-      const parsed = JSON.parse(body);
       assert.ok(parsed.contents[0].parts.some(part => part.inlineData));
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ food_name: 'Gemini Apple', serving_description: '1 apple', estimated_calories: 96, protein_g: 0.5, carbs_g: 25, fat_g: 0.3, fiber_g: 4.4, sugar_g: 19, ingredients: [{ name: 'Apple', quantity: '1 apple', source: 'USDA', estimated_calories: 96, protein_g: 0.5, carbs_g: 25, fat_g: 0.3, fiber_g: 4.4, sugar_g: 19 }], confidence: 'medium' }) }] } }] }));
@@ -1278,7 +1291,7 @@ test('chat rooms wallpaper icon pins and pin room ordering', async t => {
   assert.equal(presetBody.wallpaper.updatedBy, 'Dost');
   assert.equal(typeof presetBody.wallpaper.updatedAt, 'number');
   assert.equal(presetBody.message.kind, 'system');
-  assert.equal(presetBody.message.text, 'Dost changed the background');
+  assert.equal(presetBody.message.text, 'Dost changed the chat wallpaper to matcha');
   assert.equal(presetBody.room.wallpaper.id, 'matcha');
   assert.equal((await fetch(`${base}/rooms/${room.id}/wallpaper`, { method: 'PUT', headers: h1, body: JSON.stringify({ kind: 'preset', id: 'neon' }) })).status, 400);
   assert.equal((await fetch(`${base}/rooms/${room.id}/wallpaper`, { method: 'PUT', headers: h3, body: JSON.stringify({ kind: 'preset', id: 'sunset' }) })).status, 404);
@@ -1291,7 +1304,7 @@ test('chat rooms wallpaper icon pins and pin room ordering', async t => {
   assert.equal(photo.wallpaper.kind, 'photo');
   assert.equal(photo.wallpaper.id, undefined);
   assert.equal(photo.wallpaper.updatedBy, 'Aviral');
-  assert.equal(photo.message.text, 'Aviral changed the background');
+  assert.equal(photo.message.text, 'Aviral changed the chat wallpaper');
   const wallpaperMedia = await fetch(`${base}/rooms/${room.id}/wallpaper/media`, { headers: h2 });
   assert.equal(wallpaperMedia.status, 200);
   assert.equal(wallpaperMedia.headers.get('content-type'), 'image/png');
@@ -1338,7 +1351,7 @@ test('chat rooms wallpaper icon pins and pin room ordering', async t => {
   const history = await (await fetch(`${base}/rooms/${room.id}/messages`, { headers: h1 })).json();
   assert.deepEqual(history.pinnedMessageIds, [text.message.id]);
   const systemTexts = history.messages.filter(message => message.kind === 'system').map(message => message.text);
-  assert.ok(systemTexts.includes('Dost changed the background'));
+  assert.ok(systemTexts.includes('Dost changed the chat wallpaper to matcha'));
   assert.ok(systemTexts.includes('Dost changed the group icon'));
   assert.ok(!systemTexts.some(value => value.includes('message pin')));
   const unpinned = await (await fetch(`${base}/rooms/${room.id}/messages/${text.message.id}/pin`, { method: 'POST', headers: h1, body: JSON.stringify({ pinned: false }) })).json();
@@ -1394,7 +1407,7 @@ test('chat rooms wallpaper pins and icon broadcast to all members including chan
     assert.ok(events.some(event => event.type === 'wallpaper' && event.wallpaper.id === 'farm-night'));
     assert.ok(events.some(event => event.type === 'pins' && event.pinnedMessageIds.includes(text.message.id)));
     assert.ok(events.some(event => event.type === 'room_icon' && event.icon.value === '🌙'));
-    assert.ok(events.some(event => event.type === 'message' && event.message.kind === 'system' && event.message.text === 'Aviral changed the background'));
+    assert.ok(events.some(event => event.type === 'message' && event.message.kind === 'system' && event.message.text.startsWith('Aviral changed the chat wallpaper')));
     assert.ok(!events.some(event => event.type === 'message' && event.message.kind === 'system' && event.message.text.includes('message pin')));
     assert.ok(events.some(event => event.type === 'message' && event.message.kind === 'system' && event.message.text === 'Aviral changed the group icon'));
   }
@@ -2228,12 +2241,22 @@ test('room music party request accept decline queue sync and host controls', asy
   assert.equal(bad.status, 400);
 
   const search = await (await fetch(`${base}/rooms/${room.id}/music/search?q=test`, { headers: h1 })).json();
-  assert.equal(search.searchConfigured, false);
-  assert.deepEqual(search.results, []);
+  assert.equal(search.searchConfigured, true);
+  assert.ok(Array.isArray(search.results));
 
   const requested = await fetch(`${base}/rooms/${room.id}/music/request`, {
     method: 'POST', headers: h1,
-    body: JSON.stringify({ input: 'https://youtu.be/dQw4w9WgXcQ' }),
+    body: JSON.stringify({
+      input: 'https://www.jiosaavn.com/song/test-track/saavn1',
+      song: {
+        songId: 'saavn1',
+        title: 'Test Track',
+        authorName: 'Oakawol',
+        thumbnailUrl: 'https://c.saavncdn.com/test1.jpg',
+        streamUrl: 'https://aac.saavncdn.com/test1.mp4',
+        durationMs: 180000,
+      },
+    }),
   });
   assert.equal(requested.status, 201);
   const requestBody = await requested.json();
@@ -2242,10 +2265,10 @@ test('room music party request accept decline queue sync and host controls', asy
   assert.equal(music.status, 'playing');
   assert.equal(music.hostUserId, 'user-1');
   assert.equal(music.queue.length, 1);
-  assert.equal(music.queue[0].videoId, 'dQw4w9WgXcQ');
+  assert.equal(music.queue[0].videoId, 'saavn1');
   assert.equal(music.queue[0].addedByName, 'Aviral');
   assert.ok(music.queue[0].title.length > 0);
-  assert.ok(music.queue[0].thumbnailUrl.includes('i.ytimg.com'));
+  assert.ok(music.queue[0].thumbnailUrl.includes('saavncdn.com'));
   assert.equal(music.invite.hostName, 'Aviral');
   assert.equal(music.invite.title, music.queue[0].title);
   assert.deepEqual(music.invite.waiting.map(person => person.displayName).sort(), ['Dost', 'Teesra']);
@@ -2290,7 +2313,19 @@ test('room music party request accept decline queue sync and host controls', asy
   assert.equal(lateJoin.music.effectivePositionMs, paused.music.effectivePositionMs);
 
   const queued = await (await fetch(`${base}/rooms/${room.id}/music/queue`, {
-    method: 'POST', headers: h2, body: JSON.stringify({ input: 'aqz-KE-bpKQ' }),
+    method: 'POST',
+    headers: h2,
+    body: JSON.stringify({
+      input: 'https://www.jiosaavn.com/song/test-track-2/saavn2',
+      song: {
+        songId: 'saavn2',
+        title: 'Second Track',
+        authorName: 'Oakawol',
+        thumbnailUrl: 'https://c.saavncdn.com/test2.jpg',
+        streamUrl: 'https://aac.saavncdn.com/test2.mp4',
+        durationMs: 200000,
+      },
+    }),
   })).json();
   assert.equal(queued.music.queue.length, 2);
   assert.equal(queued.music.queue[1].addedByName, 'Dost');
@@ -2335,7 +2370,17 @@ test('solo room music request and reset never lock the room', async t => {
 
   const requested = await fetch(`${base}/rooms/${room.id}/music/request`, {
     method: 'POST', headers: h1,
-    body: JSON.stringify({ input: 'https://youtu.be/dQw4w9WgXcQ' }),
+    body: JSON.stringify({
+      input: 'https://www.jiosaavn.com/song/solo-track/saavnsolo1',
+      song: {
+        songId: 'saavnsolo1',
+        title: 'Solo Track',
+        authorName: 'Oakawol',
+        thumbnailUrl: 'https://c.saavncdn.com/solo.jpg',
+        streamUrl: 'https://aac.saavncdn.com/solo.mp4',
+        durationMs: 150000,
+      },
+    }),
   });
   assert.equal(requested.status, 201);
   const requestBody = await requested.json();

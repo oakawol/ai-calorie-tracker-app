@@ -4077,7 +4077,7 @@ async function makeRoomImageThumbnail(messageId, sourcePath) {
     const tempPath = `${thumbPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}.jpg`;
     try {
       await runFfmpeg([
-        '-y', '-autorotate', '1', '-i', sourcePath, '-frames:v', '1',
+        '-y', '-autorotate', '-i', sourcePath, '-frames:v', '1',
         '-vf', "scale=w='min(720,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
         '-q:v', '7', '-map_metadata', '-1', tempPath,
       ], 60000);
@@ -4108,14 +4108,14 @@ async function makeRoomImagePreview(messageId, sourcePath, mimeType, filterId = 
       const base = chain ? `[0:v]${scale},${chain}[base]` : `[0:v]${scale}[base]`;
       const graph = `${base};[1:v][base]scale2ref=w=iw:h=ih[ov][bg];[bg][ov]overlay=0:0:format=auto`;
       await runFfmpeg([
-        '-y', '-autorotate', '1', '-i', sourcePath, '-i', lensOverlayPath, '-filter_complex', graph,
+        '-y', '-autorotate', '-i', sourcePath, '-i', lensOverlayPath, '-filter_complex', graph,
         '-frames:v', '1', '-map_metadata', '-1',
         ...(keepAlpha ? ['-compression_level', '6'] : ['-q:v', '2']),
         tempPath,
       ], 120000);
     } else {
       await runFfmpeg([
-        '-y', '-autorotate', '1', '-i', sourcePath, '-frames:v', '1', '-vf', filter, '-map_metadata', '-1',
+        '-y', '-autorotate', '-i', sourcePath, '-frames:v', '1', '-vf', filter, '-map_metadata', '-1',
         ...(keepAlpha ? ['-compression_level', '6'] : ['-q:v', '2']),
         tempPath,
       ], 120000);
@@ -4142,7 +4142,7 @@ async function normalizeOrientedImageBuffer(buffer, mimeType, maxSide) {
     fs.writeFileSync(sourcePath, buffer, { mode: 0o600 });
     const format = outputMimeType === 'image/png' ? 'rgba' : 'yuvj420p';
     const scale = `scale=w='min(${maxSide},iw)':h='min(${maxSide},ih)':force_original_aspect_ratio=decrease`;
-    await runFfmpeg(['-y', '-autorotate', '1', '-i', sourcePath, '-frames:v', '1',
+    await runFfmpeg(['-y', '-autorotate', '-i', sourcePath, '-frames:v', '1',
       '-vf', `${scale},format=${format}`, '-map_metadata', '-1',
       ...(outputMimeType === 'image/png' ? ['-compression_level', '6'] : ['-q:v', '2']), outputPath], 30000);
     const normalized = fs.readFileSync(outputPath);
@@ -8386,3 +8386,16 @@ setInterval(() => { try { cleanupExpiredVideoUploads(); } catch {} }, 3600000).u
 setTimeout(() => { void runR2OrphanCleanup().catch(() => {}); }, 5 * 60 * 1000).unref?.();
 setInterval(() => { void runR2OrphanCleanup().catch(() => {}); }, 24 * 60 * 60 * 1000).unref?.();
 server.listen(PORT, '127.0.0.1', () => { console.log(`calorie api on ${PORT} emailConfigured=${emailConfigured} videoStorageConfigured=${R2_CONFIG.configured}`); recoverLoadingLinkPreviews(); });
+
+function shutdownServer() {
+  server.close(() => {
+    try { db.close(); } catch {}
+    process.exit(0);
+  });
+  setTimeout(() => {
+    try { db.close(); } catch {}
+    process.exit(0);
+  }, 2000).unref?.();
+}
+process.on('SIGTERM', shutdownServer);
+process.on('SIGINT', shutdownServer);

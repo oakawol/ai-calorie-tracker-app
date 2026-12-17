@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Modal, Pressable, StyleSheet, Text, useColorScheme, View } from 'react-native';
+import { Animated, Modal, StyleSheet, Text, useColorScheme, View } from 'react-native';
 import { Copy, Download, ExternalLink, Pin, PinOff, Plus, Reply, RotateCcw, Share2, Trash2 } from 'lucide-react-native';
 import { dmChatTheme } from '../shared/chatContrast';
 import { firstChatLinkUrl } from '../shared/linkPreview';
@@ -49,7 +49,7 @@ function HoldableReactionButton({
   useEffect(() => () => clearTimers(), []);
 
   return (
-    <Pressable
+    <FeedbackPressable
       accessibilityLabel={`React ${emoji}. Hold to burst`}
       onPressIn={() => {
         clearTimers();
@@ -85,7 +85,7 @@ function HoldableReactionButton({
       style={({ pressed }) => [buttonStyle, pressed && { transform: [{ scale: 0.9 }] }]}
     >
       <Text style={emojiStyle}>{emoji}</Text>
-    </Pressable>
+    </FeedbackPressable>
   );
 }
 

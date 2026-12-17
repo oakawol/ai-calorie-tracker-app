@@ -47,8 +47,10 @@ test('install writes owner only file and env lines', () => {
   fs.writeFileSync(envFile, 'PORT=8793\n', { mode: 0o600 });
   const result = installFcmServiceAccount(Buffer.from(JSON.stringify(account())), { targetFile, envFile });
   assert.equal(result.ok, true);
-  assert.equal(fs.statSync(targetFile).mode & 0o777, 0o600);
-  assert.equal(fs.statSync(path.dirname(targetFile)).mode & 0o777, 0o700);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(targetFile).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(path.dirname(targetFile)).mode & 0o777, 0o700);
+  }
   const env = fs.readFileSync(envFile, 'utf8');
   assert.match(env, /FCM_SERVICE_ACCOUNT_FILE=/);
   assert.match(env, /FCM_PROJECT_ID=oakawol-calorie-tracker/);

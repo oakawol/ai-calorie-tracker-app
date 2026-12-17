@@ -107,7 +107,16 @@ async function startVoiceTestServer(t, upstreamPort, seedUsage = null, extraEnv 
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  t.after(() => { child.kill('SIGKILL'); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      await new Promise(resolve => {
+        const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} resolve(); }, 1500);
+        child.once('exit', () => { clearTimeout(timer); resolve(); });
+        try { child.kill('SIGTERM'); } catch { clearTimeout(timer); resolve(); }
+      });
+    }
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  });
   const base = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 50; i += 1) {
     try {
@@ -226,6 +235,7 @@ test('voice socket proxies synthetic audio and saves transcript history', async 
   const upstreamMessages = [];
   const upstream = http.createServer();
   upstream.on('upgrade', (req, socket) => {
+    socket.on('error', () => {});
     upgrade(socket, req.headers['sec-websocket-key']);
     socket.on('data', frameReader(message => {
       upstreamMessages.push(message);
@@ -287,7 +297,16 @@ test('voice socket proxies synthetic audio and saves transcript history', async 
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  t.after(() => { child.kill('SIGKILL'); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      await new Promise(resolve => {
+        const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} resolve(); }, 1500);
+        child.once('exit', () => { clearTimeout(timer); resolve(); });
+        try { child.kill('SIGTERM'); } catch { clearTimeout(timer); resolve(); }
+      });
+    }
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  });
   const base = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 50; i += 1) {
     try {
@@ -316,6 +335,7 @@ test('voice socket proxies synthetic audio and saves transcript history', async 
     },
   });
   client.on('upgrade', (res, socket) => {
+    socket.on('error', () => {});
     socket.on('data', frameReader(message => {
       events.push(message);
       if (message.type === 'ready') {
@@ -360,6 +380,7 @@ test('transcribe live socket streams interim and final food words', async t => {
   const upstreamMessages = [];
   const upstream = http.createServer();
   upstream.on('upgrade', (req, socket) => {
+    socket.on('error', () => {});
     upgrade(socket, req.headers['sec-websocket-key']);
     socket.on('data', frameReader(message => {
       upstreamMessages.push(message);
@@ -417,7 +438,16 @@ test('transcribe live socket streams interim and final food words', async t => {
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  t.after(() => { child.kill('SIGKILL'); fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      await new Promise(resolve => {
+        const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} resolve(); }, 1500);
+        child.once('exit', () => { clearTimeout(timer); resolve(); });
+        try { child.kill('SIGTERM'); } catch { clearTimeout(timer); resolve(); }
+      });
+    }
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  });
   const base = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 50; i += 1) {
     try {
@@ -438,6 +468,7 @@ test('transcribe live socket streams interim and final food words', async t => {
     },
   });
   client.on('upgrade', (res, socket) => {
+    socket.on('error', () => {});
     socket.on('data', frameReader(message => {
       events.push(message);
       if (message.type === 'ready') {
@@ -467,6 +498,7 @@ test('voice socket falls back to Gemini 3.8 Live when primary quota fails', asyn
   const upstreamModels = [];
   const upstream = http.createServer();
   upstream.on('upgrade', (req, socket) => {
+    socket.on('error', () => {});
     upgrade(socket, req.headers['sec-websocket-key']);
     socket.on('data', frameReader(message => {
       if (!message.setup) return;
@@ -508,6 +540,7 @@ test('voice socket falls back to Gemini 3.8 Live when primary quota fails', asyn
 test('voice has no app daily limit after heavy recorded usage', async t => {
   const upstream = http.createServer();
   upstream.on('upgrade', (req, socket) => {
+    socket.on('error', () => {});
     upgrade(socket, req.headers['sec-websocket-key']);
     socket.on('data', frameReader(message => {
       if (message.setup) socket.write(encodeFrame({ setupComplete: {} }));
@@ -545,7 +578,7 @@ test('voice has no app daily limit after heavy recorded usage', async t => {
   });
   assert.equal(readyEvents.length, 2);
   assert.equal(readyEvents.every(event => event.model === 'gemini-4-live'), true);
-  assert.equal(readyEvents.every(event => event.maxSeconds === 300), true);
+  assert.equal(readyEvents.every(event => event.maxSeconds === 0), true);
 });
 
 test('voice context gets coach memories cached Indore weather and topic title preserves rename', async t => {
@@ -566,6 +599,7 @@ test('voice context gets coach memories cached Indore weather and topic title pr
     }));
   });
   upstream.on('upgrade', (req, socket) => {
+    socket.on('error', () => {});
     upgrade(socket, req.headers['sec-websocket-key']);
     socket.on('data', frameReader(message => {
       if (message.setup) {

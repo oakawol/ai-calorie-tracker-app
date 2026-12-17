@@ -89,7 +89,9 @@ test('valid values pass the probe and save to the env file owner only', async ()
   assert.ok(env.includes(`R2_BUCKET=${R2_INSTALL_BUCKET}`));
   assert.ok(env.includes(`R2_ACCESS_KEY_ID=${INPUT.accessKeyId}`));
   assert.ok(env.includes(`R2_SECRET_ACCESS_KEY=${INPUT.secretAccessKey}`));
-  assert.equal(fs.statSync(envFile).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(envFile).mode & 0o777, 0o600);
+  }
 });
 
 test('rejected values save nothing', async () => {

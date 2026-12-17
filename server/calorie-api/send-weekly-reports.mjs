@@ -6,9 +6,17 @@ import { weeklyReportPdf, weeklyReportAttachment, weekRange } from './report.mjs
 
 const envPath = process.env.ENV_PATH || path.join(process.cwd(), '.env');
 if (fs.existsSync(envPath)) {
-  for (const line of fs.readFileSync(envPath, 'utf8').split('\n')) {
+  for (const rawLine of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
     const i = line.indexOf('=');
-    if (i > 0 && !process.env[line.slice(0, i)]) process.env[line.slice(0, i)] = line.slice(i + 1);
+    if (i <= 0) continue;
+    const key = line.slice(0, i).trim();
+    let val = line.slice(i + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    if (key && !process.env[key]) process.env[key] = val;
   }
 }
 const SECRET = process.env.AUTH_SECRET || '';

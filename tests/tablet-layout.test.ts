@@ -45,7 +45,8 @@ describe('tablet landscape layout', () => {
     expect(log).toContain('>Meals</Text>');
     expect(log).toContain('flex: 1.08');
     expect(log).toContain('flex: 0.92');
-    expect(log).toContain("label === 'Calories' ? '100%' : '47%'");
+    expect(log).toContain("flexBasis: '100%'");
+    expect(log).toContain("flexBasis: '47%'");
     expect(log).toContain('alignItems: \'flex-start\'');
     expect(floatingAdd).toContain('right: tabletLandscape ? 24');
     expect(floatingAdd).toContain('bottom: Math.max(112, insets.bottom + 102)');
@@ -57,7 +58,7 @@ describe('tablet landscape layout', () => {
     const floatingAdd = readFileSync('client/FloatingAdd.tsx', 'utf8');
 
     expect(log).toContain('<Heading eyebrow="NUTRITION"');
-    expect(log).toContain('width: tabletLandscape ? undefined : 56');
+    expect(log).toContain('width: tabletLandscape ? undefined : 54');
     expect(log).toContain('tabletLandscape ? hapticStrongSelection() : hapticRingTick()');
     expect(log).toContain("onPress={() => { void hapticStrongSelection(); setMeal(m.id);");
     expect(layout).toContain('tabletLandscape ? hapticStrongSelection() : hapticTabSelect()');

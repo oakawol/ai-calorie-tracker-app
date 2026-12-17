@@ -95,7 +95,7 @@ describe('chat media phone cache', () => {
   });
 
   it('shows Settings count size and clear with strong haptic', () => {
-    const settings = read('client/screens/SettingsScreen.tsx');
+    const settings = read('client/screens/SettingsScreen.tsx').replace(/\r\n/g, '\n');
     expect(settings).toContain('Chat media on phone');
     expect(settings).toContain('Last 10 photos and last 10 videos from every chat stay ready offline.');
     expect(settings).toContain('chatMediaStats.photos');

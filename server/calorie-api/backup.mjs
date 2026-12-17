@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 
 const execFileAsync = promisify(execFile);
-const DB_PATH = process.env.DB_PATH || './data/calorie.db';
+const DB_PATH = process.env.DB_PATH || './calorie.db';
 const PHOTO_DIR = process.env.PHOTO_DIR || './data/photos';
 const CHAT_MEDIA_DIR = process.env.CHAT_MEDIA_DIR || './data/chat-media';
 const BACKUP_DIR = process.env.BACKUP_DIR || '/home/ubuntu/backups/calorie-api';
