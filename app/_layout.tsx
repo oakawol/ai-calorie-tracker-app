@@ -31,7 +31,7 @@ import './global.css';
 // headless/background starts where no screen mounts.
 import '../src/services/backgroundSteps';
 
-enableFreeze(true);
+enableFreeze(false);
 
 const SPLASH_SEEN_KEY = '@oakawol/splash-seen/v1';
 const STARS = [
@@ -57,6 +57,7 @@ function SplashOverlay() {
   const insets = useSafeAreaInsets();
   const appVersion = getInstalledAppVersion();
   const [visible, setVisible] = useState(true);
+  const [fading, setFading] = useState(false);
   const [iconSlug, setIconSlug] = useState<AppIconSlug>('default');
   const fade = useRef(new Animated.Value(1)).current;
   const stars = useRef(new Animated.Value(0)).current;
@@ -112,12 +113,14 @@ function SplashOverlay() {
       if (!reducedMotion) driftLoop.start();
 
       timers.push(setTimeout(() => {
+        if (!cancelled) setFading(true);
         Animated.timing(fade, { toValue: 0, duration: 320, easing: Easing.inOut(Easing.quad), useNativeDriver: true }).start(() => {
-          if (!cancelled) {
-            setVisible(false);
-          }
+          if (!cancelled) setVisible(false);
         });
       }, Math.max(0, duration - 320)));
+      timers.push(setTimeout(() => {
+        if (!cancelled) setVisible(false);
+      }, duration + 700));
       timers.push(setTimeout(() => {
         void AsyncStorage.setItem(SPLASH_SEEN_KEY, 'true').catch(() => undefined);
       }, duration));
@@ -143,7 +146,7 @@ function SplashOverlay() {
 
   return (
     <Animated.View
-      pointerEvents="auto"
+      pointerEvents={fading ? 'none' : 'auto'}
       accessibilityLabel="Oakawol Calorie Tracker"
       style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 999, elevation: 999, backgroundColor: colors.bg, opacity: fade, overflow: 'hidden' }}
     >

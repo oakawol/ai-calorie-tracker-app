@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 const camera = readFileSync('client/FoodCamera.tsx', 'utf8');
 const log = readFileSync('client/screens/LogScreen.tsx', 'utf8');
+const layout = readFileSync('app/_layout.tsx', 'utf8');
 
 describe('full screen food camera', () => {
   it('opens edge to edge with iOS style controls', () => {
@@ -62,5 +63,14 @@ describe('food camera reopening', () => {
     expect(log).toContain('key={foodCamera.session}');
     expect(log).toContain('session: current.session + 1');
     expect(log).not.toContain('setFoodCamera({ open: true');
+  });
+});
+
+
+describe('page touch recovery', () => {
+  it('does not freeze screens or leave the splash overlay blocking touches', () => {
+    expect(layout).toContain('enableFreeze(false)');
+    expect(layout).toContain("pointerEvents={fading ? 'none' : 'auto'}");
+    expect(layout).toContain('duration + 700');
   });
 });
