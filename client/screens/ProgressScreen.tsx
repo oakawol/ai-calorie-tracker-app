@@ -17,6 +17,7 @@ import { hapticGoalCelebration, hapticStrongSelection } from '../../src/utils/ha
 import WeeklyWrappedModal from '../WeeklyWrappedModal';
 import PixelGardenCard from '../PixelGardenCard';
 import GuardedBlurView from '../GuardedBlurView';
+import AmbientGlowBackdrop from '../AmbientGlowBackdrop';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
 import { EmptyState, EnterMotion, FeedbackBanner, MotionPressable, PopValue, useReducedMotion } from '../Motion';
 import Reanimated, { Easing as ReanimatedEasing, useAnimatedProps, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -230,11 +231,12 @@ export default function ProgressScreen() {
   const glassCardBg = isOled ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.74)';
   const glassBorder = isOled ? 'rgba(255,255,255,0.13)' : 'rgba(15,23,42,0.10)';
   const progressBackdrop = (
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      <View style={{ position: 'absolute', top: -35, left: -45, width: 230, height: 230, borderRadius: 115, backgroundColor: isOled ? 'rgba(255,107,74,0.18)' : 'rgba(255,107,74,0.10)' }} />
-      <View style={{ position: 'absolute', top: 210, right: -55, width: 225, height: 225, borderRadius: 112, backgroundColor: isOled ? 'rgba(56,189,248,0.15)' : 'rgba(56,189,248,0.09)' }} />
-      <View style={{ position: 'absolute', bottom: 90, left: -40, width: 210, height: 210, borderRadius: 105, backgroundColor: isOled ? 'rgba(34,197,94,0.14)' : 'rgba(34,197,94,0.08)' }} />
-    </View>
+    <AmbientGlowBackdrop
+      topLeftColor="#FF6B4A"
+      midRightColor="#38BDF8"
+      bottomLeftColor="#22C55E"
+      isOled={isOled}
+    />
   );
 
   return (

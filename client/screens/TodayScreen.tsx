@@ -15,6 +15,7 @@ import PixelAvatar from '../PixelAvatar';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 import StepsDetailModal from '../StepsDetailModal';
 import FestivalHomeDecoration from '../FestivalHomeDecoration';
+import AmbientGlowBackdrop from '../AmbientGlowBackdrop';
 import IndoreWeather from '../IndoreWeather';
 import PhaseOneAnimation from '../PhaseOneAnimation';
 import CalorieRing from '../../src/components/CalorieRing';
@@ -272,9 +273,17 @@ export default function TodayScreen() {
   };
   const go = (path: '/log' | '/profile') => { void hapticTabSelect(); router.push(path as never); };
   const openSteps = useCallback(() => setStepsOpen(true), []);
+  const homeBackdrop = (
+    <AmbientGlowBackdrop
+      topLeftColor="#FF6B4A"
+      midRightColor="#38BDF8"
+      bottomLeftColor="#22C55E"
+      isOled={C.bg === '#000000'}
+    />
+  );
 
   return <>
-    <Page refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh}>
+    <Page refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh} backdrop={homeBackdrop}>
       <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.82} style={{ color: C.text, fontSize: width < 350 ? 20 : 22, lineHeight: width < 350 ? 26 : 28, includeFontPadding: true, fontWeight: '900', letterSpacing: -0.5 }}>{greeting}</Text>

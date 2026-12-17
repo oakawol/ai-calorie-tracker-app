@@ -38,6 +38,7 @@ import { usePullRefresh } from '../usePullRefresh';
 import { formatWaterMl } from '../../shared/appSettingsLogic';
 import { EmptyState, FeedbackBanner, FeedbackPressable, useReducedMotion } from '../Motion';
 import GuardedBlurView from '../GuardedBlurView';
+import AmbientGlowBackdrop from '../AmbientGlowBackdrop';
 import { isTabletLandscape, TABLET_COLUMN_GAP } from '../../shared/tabletLayout';
 import type { MealAddStatus } from '../../shared/instantMealAdd';
 
@@ -1297,8 +1298,7 @@ export default function LogScreen() {
     const inner = (
       <View
         style={{
-          flexGrow: 1,
-          flexBasis: hero ? '100%' : '47%',
+          width: '100%',
           minWidth: 0,
           backgroundColor: glassCardBg,
           borderColor: hero ? (isOled ? 'rgba(255,255,255,0.18)' : 'rgba(56,189,248,0.28)') : glassBorder,
@@ -1578,11 +1578,12 @@ export default function LogScreen() {
   </FeedbackPressable>;
 
   const nutritionBackdrop = mode === null ? (
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      <View style={{ position: 'absolute', top: -35, left: -45, width: 230, height: 230, borderRadius: 115, backgroundColor: isOled ? 'rgba(255,107,74,0.18)' : 'rgba(255,107,74,0.10)' }} />
-      <View style={{ position: 'absolute', top: 190, right: -55, width: 225, height: 225, borderRadius: 112, backgroundColor: isOled ? 'rgba(56,189,248,0.16)' : 'rgba(56,189,248,0.09)' }} />
-      <View style={{ position: 'absolute', bottom: 80, left: -40, width: 210, height: 210, borderRadius: 105, backgroundColor: isOled ? 'rgba(34,197,94,0.13)' : 'rgba(34,197,94,0.08)' }} />
-    </View>
+    <AmbientGlowBackdrop
+      topLeftColor="#FF6B4A"
+      midRightColor="#38BDF8"
+      bottomLeftColor="#22C55E"
+      isOled={isOled}
+    />
   ) : undefined;
 
   return <>

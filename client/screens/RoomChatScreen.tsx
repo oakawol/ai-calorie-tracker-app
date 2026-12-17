@@ -11,6 +11,7 @@ import { useNutrition } from '../../src/store';
 import FastImage from '../FastImage';
 import AnimatedChatWallpaper from '../AnimatedChatWallpaper';
 import GuardedBlurView from '../GuardedBlurView';
+import AmbientGlowBackdrop from '../AmbientGlowBackdrop';
 import WaveformScrub from '../WaveformScrub';
 import { ANIMATED_CHAT_THEMES, findChatTheme } from '../../shared/chatThemes';
 import { useAppTheme } from '../../src/theme/ThemeContext';
@@ -3981,11 +3982,12 @@ export default function RoomChatScreen() {
     const glassBorder = isOled ? 'rgba(255,255,255,0.13)' : 'rgba(15,23,42,0.10)';
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
-        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          <View style={{ position: 'absolute', top: -40, left: -50, width: 240, height: 240, borderRadius: 120, backgroundColor: isOled ? 'rgba(124,58,237,0.20)' : 'rgba(124,58,237,0.10)' }} />
-          <View style={{ position: 'absolute', top: 180, right: -60, width: 220, height: 220, borderRadius: 110, backgroundColor: isOled ? 'rgba(236,72,153,0.14)' : 'rgba(236,72,153,0.08)' }} />
-          <View style={{ position: 'absolute', bottom: 90, left: -45, width: 200, height: 200, borderRadius: 100, backgroundColor: isOled ? 'rgba(56,189,248,0.12)' : 'rgba(56,189,248,0.08)' }} />
-        </View>
+        <AmbientGlowBackdrop
+          topLeftColor="#7C3AED"
+          midRightColor="#EC4899"
+          bottomLeftColor="#38BDF8"
+          isOled={isOled}
+        />
         <View style={styles.listHeader}>
           <View style={{ flex: 1 }}>
             <Text style={[styles.bigTitle, { color: colors.text }]}>Social</Text>
