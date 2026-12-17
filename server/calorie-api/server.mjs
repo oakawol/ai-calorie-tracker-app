@@ -3471,6 +3471,13 @@ function wsSend(socket, payload) {
   else { header = Buffer.alloc(10); header[0] = 0x81; header[1] = 127; header.writeBigUInt64BE(BigInt(data.length), 2); }
   try { socket.write(Buffer.concat([header, data])); return true; } catch { return false; }
 }
+function closeRoomSockets(userId, sessionHash = null) {
+  for (const socket of [...(roomSockets.get(userId) || [])]) {
+    if (!sessionHash || socket.oakawolSessionHash === sessionHash) {
+      try { socket.destroy(); } catch {}
+    }
+  }
+}
 function broadcastToRoom(roomId, payload, exceptUserId = null) {
   const reached = [];
   for (const member of roomMembers(roomId)) {
@@ -5329,6 +5336,8 @@ function handleRoomSocket(req, socket) {
   let buffer = Buffer.alloc(0);
   let lastActivityAt = now();
   let lastSeenWrittenAt = 0;
+  const authTimer = setTimeout(() => { if (!user) socket.destroy(); }, 10000);
+  authTimer.unref?.();
   const pingTimer = setInterval(() => {
     if (socket.destroyed) return;
     // A phone that vanished without closing must not stay Active now.
@@ -5337,6 +5346,7 @@ function handleRoomSocket(req, socket) {
     try { socket.write(Buffer.from([0x89, 0])); } catch {}
   }, 30000);
   const cleanup = () => {
+    clearTimeout(authTimer);
     clearInterval(pingTimer);
     clearVoiceRecordingForSocket(socket);
     if (!user) return;
@@ -5379,6 +5389,8 @@ function handleRoomSocket(req, socket) {
         const row = db.prepare('SELECT users.id, users.email, sessions.expires_at FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.token_hash = ?').get(sha(event.token));
         if (!row || row.expires_at < now()) { wsSend(socket, { type: 'auth_error' }); socket.end(); return; }
         user = { id: row.id, email: row.email };
+        socket.oakawolSessionHash = sha(event.token);
+        clearTimeout(authTimer);
         if (!roomSockets.has(user.id)) roomSockets.set(user.id, new Set());
         roomSockets.get(user.id).add(socket);
         lastActivityAt = now();
@@ -8305,6 +8317,7 @@ const server = http.createServer(async (req, res) => {
       if (user) {
         db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(user.tokenHash);
         db.prepare('UPDATE ntfy_companions SET enabled = 0, updated_at = ? WHERE user_id = ?').run(now(), user.id);
+        closeRoomSockets(user.id, user.tokenHash);
       }
       return json(res, 200, { ok: true });
     }
@@ -8333,6 +8346,11 @@ const server = http.createServer(async (req, res) => {
         db.prepare('DELETE FROM room_music_invites WHERE host_user_id = ?').run(user.id);
         db.prepare('DELETE FROM room_music_queue WHERE added_by = ?').run(user.id);
         db.prepare('UPDATE room_music_state SET host_user_id = NULL WHERE host_user_id = ?').run(user.id);
+        db.prepare('DELETE FROM room_message_hidden WHERE user_id = ? OR message_id IN (SELECT id FROM room_messages WHERE user_id = ?)').run(user.id, user.id);
+        db.prepare('DELETE FROM room_video_uploads WHERE user_id = ?').run(user.id);
+        db.prepare('UPDATE room_music_state SET current_queue_id = NULL, status = \'idle\', host_user_id = NULL WHERE current_queue_id IN (SELECT id FROM room_music_queue WHERE added_by = ?) OR host_user_id = ?').run(user.id, user.id);
+        db.prepare('DELETE FROM room_music_invite_responses WHERE invite_id IN (SELECT id FROM room_music_invites WHERE host_user_id = ?)').run(user.id);
+        db.prepare('UPDATE rooms SET owner_id = COALESCE((SELECT user_id FROM room_members WHERE room_id = rooms.id AND user_id != ? ORDER BY joined_at ASC LIMIT 1), owner_id) WHERE owner_id = ?').run(user.id, user.id);
         db.prepare('DELETE FROM room_members WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM push_tokens WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM ntfy_companions WHERE user_id = ?').run(user.id);
@@ -8344,6 +8362,7 @@ const server = http.createServer(async (req, res) => {
         try { db.exec('ROLLBACK'); } catch {}
         throw error;
       }
+      closeRoomSockets(user.id);
       for (const row of roomMediaRows) {
         deleteRoomMediaFiles(row);
         try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`)); } catch {}

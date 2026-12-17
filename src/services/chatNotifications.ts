@@ -320,10 +320,28 @@ export async function registerChatNotifications(options?: { ask?: boolean }): Pr
 
 export async function unregisterChatNotifications(): Promise<void> {
   await clearPendingDeliveredAcks();
-  const token = lastRegisteredToken;
-  const tokenType = lastRegisteredTokenType;
+  let token = lastRegisteredToken;
+  let tokenType = lastRegisteredTokenType;
   lastRegisteredToken = null;
   lastRegisteredTokenType = null;
+  if (!token && Platform.OS !== 'web') {
+    try {
+      const module = await notifications();
+      if (await permissionGranted(module, false)) {
+        try {
+          const native = await module.getDevicePushTokenAsync();
+          if (typeof native.data === 'string' && native.data) { token = native.data; tokenType = 'native'; }
+        } catch { /* try Expo token below */ }
+        if (!token) {
+          const projectId = easProjectId();
+          if (projectId) {
+            const expo = await module.getExpoPushTokenAsync({ projectId });
+            if (expo.data) { token = expo.data; tokenType = 'expo'; }
+          }
+        }
+      }
+    } catch { /* server logout still closes the session */ }
+  }
   if (!token) return;
   const session = await oracleSessionToken().catch(() => null);
   if (!session) return;

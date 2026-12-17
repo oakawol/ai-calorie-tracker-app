@@ -80,3 +80,12 @@ describe('touch safety', () => {
     expect(read('client/AiProcessing.tsx')).toContain('hardwareBackPress');
   });
 });
+
+describe('account privacy', () => {
+  it('claimed guest diary and logout sockets do not leak', () => {
+    expect(read('src/store.tsx')).toContain('AsyncStorage.removeItem(GUEST_KEY)');
+    expect(read('src/services/chatNotifications.ts')).toContain('getDevicePushTokenAsync');
+    expect(read('server/calorie-api/server.mjs')).toContain('closeRoomSockets(user.id, user.tokenHash)');
+    expect(read('server/calorie-api/server.mjs')).toContain('room_message_hidden WHERE user_id');
+  });
+});
