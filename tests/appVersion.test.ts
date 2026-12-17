@@ -21,7 +21,7 @@ describe('app version scheme', () => {
   });
 
   it('increments only the patch for every OTA', () => {
-    expect(bumpOtaVersion(BUNDLED_APP_VERSION).otaVersion).toBe('1.6.5');
+    expect(bumpOtaVersion(BUNDLED_APP_VERSION).otaVersion).toBe('1.6.6');
     expect(bumpOtaVersion({ nativeVersion: '1.1.0', nativeBuild: 2, otaVersion: '1.1.2' }).otaVersion).toBe('1.1.3');
     expect(compareAppVersions('1.0.2', '1.0.1')).toBeGreaterThan(0);
     expect(compareAppVersions('1.1.0', '1.0.15')).toBeGreaterThan(0);
