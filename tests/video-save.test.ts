@@ -35,7 +35,7 @@ describe('chat video save', () => {
   });
 
   it('opens edge to edge full screen with one speed button and saving overlay states', () => {
-    expect(roomChat).toContain('onOpen={openFullVideo}');
+    expect(roomChat).toContain('onOpen={openFullVideoRef.current}');
     expect(roomProfile).toContain('<RoomVideoModal');
     expect(modal).not.toContain('Original stored video');
     expect(modal).not.toContain('>Save to Gallery</Text>');

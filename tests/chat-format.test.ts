@@ -21,7 +21,7 @@ describe('approved chat formatting', () => {
   });
 
   it('shows group names only on the first message of a run', () => {
-    expect(room).toContain('const showGroupName = !own && activeRoom.memberCount > 2 && firstOfRun');
+    expect(room).toContain('const showGroupName = !own && room.memberCount > 2 && firstOfRun');
     expect(room).toContain('const lastOfRun =');
     expect(room).not.toContain("fontSize: 11.5, lineHeight: 15, fontWeight: '700', marginBottom: 3, paddingHorizontal: 4 }}>{message.senderName}");
   });
