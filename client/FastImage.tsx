@@ -1,6 +1,6 @@
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import React from 'react';
-import { Image, Platform, UIManager, type ImageStyle, type StyleProp } from 'react-native';
+import { Image, Platform, UIManager, type ImageStyle, type StyleProp, type ViewStyle } from 'react-native';
 
 /**
  * Guarded expo image wrapper.
@@ -18,7 +18,7 @@ import { Image, Platform, UIManager, type ImageStyle, type StyleProp } from 'rea
 
 type ExpoImageComponent = React.ComponentType<{
   source: { uri: string } | number;
-  style?: StyleProp<ImageStyle>;
+  style?: StyleProp<ViewStyle>;
   contentFit?: 'cover' | 'contain' | 'fill' | 'none' | 'scale-down';
   cachePolicy?: 'none' | 'disk' | 'memory' | 'memory-disk';
   recyclingKey?: string;
@@ -64,7 +64,7 @@ function loadExpoImage(): ExpoImageComponent | null {
 export interface FastImageProps {
   uri?: string | null;
   source?: number;
-  style?: StyleProp<ImageStyle>;
+  style?: StyleProp<ViewStyle>;
   resizeMode?: 'cover' | 'contain' | 'stretch' | 'center';
   accessibilityLabel?: string;
   recyclingKey?: string;
@@ -91,7 +91,7 @@ function FastImage({ uri, source, style, resizeMode = 'cover', accessibilityLabe
     <Image
       fadeDuration={0}
       source={source ?? { uri: uri ?? '' }}
-      style={style}
+      style={style as StyleProp<ImageStyle>}
       resizeMode={resizeMode}
       accessibilityLabel={accessibilityLabel}
       onLoad={onLoad}

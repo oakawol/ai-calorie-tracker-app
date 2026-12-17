@@ -8,6 +8,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import { Ban, Bell, BellOff, Camera, Globe, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreHorizontal, Copy, Pause, Play, Square, Video, Plus, Search, Send, Trash2, Users, X, Footprints, Sticker, Gamepad2, Dices, Coins } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
+import FastImage from '../FastImage';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
   connectRoomSocket, createRoom, deleteRoomMessage, deleteRoomMessageForMe, undoDeleteRoomMessageForMe, downloadRoomDocument, downloadRoomOriginal, roomDocumentPreview, uploadRoomAudio, roomImagePreviewFileUri, roomImageUsesSafePreview, type RoomDocumentPreview, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, copyClipboardText, roomLinkPreviewImageUri, listRooms,
@@ -471,11 +472,11 @@ function LinkPreviewCard({ roomId, message, own, onLongPress }: { roomId: string
       onLongPress={onLongPress}
       style={{ marginTop: 7, width: 248, maxWidth: '100%', borderRadius: 14, overflow: 'hidden', backgroundColor: cardBackground }}
     >
-      {!!imageUri && <Image fadeDuration={0} source={{ uri: imageUri }} style={{ width: '100%', height: 132 }} resizeMode="cover" />}
+      {!!imageUri && <FastImage uri={imageUri} style={{ width: '100%', height: 132 }} resizeMode="cover" />}
       <View style={{ paddingHorizontal: 11, paddingVertical: 9 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           {faviconUri ? (
-            <Image fadeDuration={0} source={{ uri: faviconUri }} style={{ width: 16, height: 16, borderRadius: 4 }} resizeMode="contain" />
+            <FastImage uri={faviconUri} style={{ width: 16, height: 16, borderRadius: 4 }} resizeMode="contain" />
           ) : (
             <Globe size={15} color={own ? '#FFFFFF' : dm.accent} strokeWidth={2.2} />
           )}
@@ -593,7 +594,7 @@ function RoomIconView({ room, accountId, fallbackName, fallbackUserId, fallbackA
     return () => { alive = false; };
   }, [accountId, icon?.kind, room.id, version]);
   if (icon?.kind === 'emoji' && icon.value) return <Text style={{ fontSize: size * 0.62 }}>{icon.value}</Text>;
-  if (icon?.kind === 'photo' && uri) return <Image fadeDuration={0} source={{ uri }} style={{ width: size, height: size, borderRadius: size / 2 }} resizeMode="cover" />;
+  if (icon?.kind === 'photo' && uri) return <FastImage uri={uri} style={{ width: size, height: size, borderRadius: size / 2 }} resizeMode="cover" />;
   return <ProfileAvatar name={fallbackName || room.name} userId={fallbackUserId} avatarRef={fallbackAvatarRef} size={size} />;
 }
 
@@ -1018,7 +1019,6 @@ function ImageBubble({ roomId, message, onOpen, onLongPress }: { roomId: string;
     return () => { alive = false; };
   }, [roomId, message.id, message.localUri]);
   const sticker = isRoomStickerImage(message);
-  const source = useMemo(() => ({ uri: uri ?? '' }), [uri]);
   if (failed) return <Text style={{ color: '#FF967D', fontSize: 13 }}>Photo could not load.</Text>;
   if (!uri) return (
     <FeedbackPressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
@@ -1028,7 +1028,7 @@ function ImageBubble({ roomId, message, onOpen, onLongPress }: { roomId: string;
   );
   return (
     <FeedbackPressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)}>
-      <EnterMotion><Image source={source} fadeDuration={0} style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }]} resizeMode={sticker ? 'contain' : 'cover'} /></EnterMotion>
+      <EnterMotion><FastImage uri={uri} recyclingKey={message.id} style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }]} resizeMode={sticker ? 'contain' : 'cover'} /></EnterMotion>
       {isHdRoomImage(message) && !sticker && (
         <View style={{ position: 'absolute', right: 8, bottom: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
           <Text style={{ color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '900', letterSpacing: 0.6, includeFontPadding: true }}>HD</Text>
@@ -1062,10 +1062,9 @@ function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { 
       .catch(() => undefined);
     return () => { alive = false; };
   }, [roomId, message.id, message.localUri]);
-  const source = useMemo(() => ({ uri: uri ?? '' }), [uri]);
   return (
     <FeedbackPressable accessibilityLabel="Open album photo" onPress={onPress} onLongPress={onLongPress} style={[style, { overflow: 'hidden', backgroundColor: '#111111' }]}>
-      {!!uri && !(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) && <Image source={source} fadeDuration={0} style={{ width: '100%', height: '100%' }} resizeMode="cover" />}
+      {!!uri && !(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) && <FastImage uri={uri} recyclingKey={message.id} style={{ width: '100%', height: '100%' }} resizeMode="cover" />}
       {(!uri || (message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType))) && (
         <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
           <ActivityIndicator color="#FFFFFF" />
@@ -1151,7 +1150,6 @@ function VideoBubble({ roomId, message, colors, onOpen }: { roomId: string; mess
     roomVideoThumbDataUri(roomId, message.id, message).then(value => { if (alive) setThumb(value); }).catch(() => undefined);
     return () => { alive = false; };
   }, [roomId, message.id, message.mediaStatus]);
-  const thumbSource = useMemo(() => ({ uri: thumb ?? '' }), [thumb]);
   if (message.mediaStatus === 'processing') {
     return (
       <View style={[styles.imageBox, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
@@ -1167,7 +1165,7 @@ function VideoBubble({ roomId, message, colors, onOpen }: { roomId: string; mess
   return (
     <FeedbackPressable accessibilityLabel="Open video full screen" onPress={() => onOpen(message)} style={styles.imageBox}>
       {thumb
-        ? <Image source={thumbSource} fadeDuration={0} style={[styles.imageBox, { position: 'absolute' }]} resizeMode="cover" />
+        ? <FastImage uri={thumb} recyclingKey={message.id} style={[styles.imageBox, { position: 'absolute' }]} resizeMode="cover" />
         : <View style={[styles.imageBox, { position: 'absolute', backgroundColor: 'rgba(0,0,0,0.35)' }]} />}
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
         <View style={[styles.voicePlay, { backgroundColor: 'rgba(0,0,0,0.55)', width: 52, height: 52, borderRadius: 26 }]}>
@@ -1323,7 +1321,7 @@ function ReplyComposerCard({ roomId, message, editing, onCancel }: {
       {summary.showThumbnail && (
         <View style={styles.replyThumb}>
           {thumb
-            ? <Image fadeDuration={0} source={{ uri: thumb }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+            ? <FastImage uri={thumb} style={StyleSheet.absoluteFill} resizeMode="cover" />
             : <LinearGradient colors={message.kind === 'video' ? ['#06B6D4', '#8B5CF6'] : ['#F59E0B', '#EC4899']} style={StyleSheet.absoluteFill} />}
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
             {message.kind === 'video'
@@ -3916,6 +3914,7 @@ export default function RoomChatScreen() {
           initialNumToRender={12}
           maxToRenderPerBatch={8}
           windowSize={7}
+          updateCellsBatchingPeriod={16}
           removeClippedSubviews={Platform.OS === 'android'}
           data={visibleRooms}
           keyExtractor={room => room.id}
@@ -4158,7 +4157,7 @@ export default function RoomChatScreen() {
   return (
     <ChatTransition leaving={leavingChat} onExited={() => { setActiveRoomId(null); setLeavingChat(false); setNewBelowCount(0); setUnreadAnchor(null); anchorRef.current = null; void refreshRooms().catch(() => undefined); }}>
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: dm.bg }} behavior={undefined}>
-      {showWallpaperPhoto && <Image fadeDuration={0} source={{ uri: wallpaperPhotoUri ?? '' }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
+      {showWallpaperPhoto && <FastImage uri={wallpaperPhotoUri ?? ''} style={StyleSheet.absoluteFill} resizeMode="cover" />}
       <LinearGradient
         pointerEvents="none"
         colors={[...floatingGlass.gradient]}
@@ -4648,7 +4647,7 @@ export default function RoomChatScreen() {
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingVertical: 2 }}>
               {albumDraft.photos.map((photo, index) => (
                 <View key={`${photo.uri}-${index}`} style={{ width: 86, height: 104, borderRadius: 16, overflow: 'hidden', backgroundColor: colors.cardInner }}>
-                  <Image fadeDuration={0} source={{ uri: photo.displayUri ?? photo.uri }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+                  <FastImage uri={photo.displayUri ?? photo.uri} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
                   <View style={{ position: 'absolute', left: 6, top: 6, minWidth: 24, height: 24, borderRadius: 12, backgroundColor: dm.accent, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}>
                     <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>{index + 1}</Text>
                   </View>
