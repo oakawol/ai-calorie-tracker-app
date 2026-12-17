@@ -7,6 +7,7 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { AccessibilityInfo, Animated, AppState, Easing, Platform, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { enableFreeze } from 'react-native-screens';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NutritionProvider } from '../src/store';
 import { ThemeProvider, useAppTheme } from '../src/theme/ThemeContext';
@@ -28,6 +29,8 @@ import './global.css';
 // iOS HealthKit observer subscription at module load, including
 // headless/background starts where no screen mounts.
 import '../src/services/backgroundSteps';
+
+enableFreeze(true);
 
 const SPLASH_SEEN_KEY = '@oakawol/splash-seen/v1';
 const STARS = [
