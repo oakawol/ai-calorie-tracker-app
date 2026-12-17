@@ -61,3 +61,12 @@ describe('overnight audit fixes', () => {
     expect(player).not.toContain('motionStyle');
   });
 });
+
+describe('voice recording length', () => {
+  it('allows three minutes in meal voice and dictation', () => {
+    expect(read('client/VoiceMealCard.tsx')).toContain('recordForDuration(180)');
+    expect(read('client/screens/AiChatScreen.tsx')).toContain('recordForDuration(180)');
+    expect(read('server/calorie-api/server.mjs')).toContain('maxSeconds: 180');
+    expect(read('src/services/voiceMealLogger.ts')).not.toContain('60 seconds');
+  });
+});

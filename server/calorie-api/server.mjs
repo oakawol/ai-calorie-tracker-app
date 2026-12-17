@@ -91,8 +91,8 @@ const COHERE_API_BASE = (process.env.COHERE_API_BASE || 'https://api.cohere.com'
 const GEMINI_API_BASE = (process.env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
 // Food photo and label photo try Cloudflare Gemma vision first. Gemini
 // 3.5 Flash Lite is next. Gemini 3.1 Flash Lite is last. The user never chooses.
-const SCANNER_BODY_MAX_BYTES = 8 * 1024 * 1024;
-const SCANNER_MEDIA_MAX_BYTES = 6 * 1024 * 1024;
+const SCANNER_BODY_MAX_BYTES = 12 * 1024 * 1024;
+const SCANNER_MEDIA_MAX_BYTES = 8 * 1024 * 1024;
 const SCANNER_USER_HOURLY_LIMIT = Number(process.env.SCANNER_USER_HOURLY_LIMIT || 40);
 const SCANNER_USER_DAILY_LIMIT = Number(process.env.SCANNER_USER_DAILY_LIMIT || 200);
 const SCANNER_IP_HOURLY_LIMIT = Number(process.env.SCANNER_IP_HOURLY_LIMIT || 80);
@@ -127,7 +127,7 @@ const COACH_MEMORY_MAX_CHARS = 1000;
 const COACH_MEMORY_CONTEXT_MAX_CHARS = 3000;
 const CHAT_LEGACY_TITLE = 'Earlier chat';
 const CHAT_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
-const CHAT_AUDIO_MAX_BYTES = 2 * 1024 * 1024;
+const CHAT_AUDIO_MAX_BYTES = 8 * 1024 * 1024;
 const GEMINI_INSTALL_TOKEN_FILE = process.env.GEMINI_INSTALL_TOKEN_FILE || './data/.gemini-install-token.json';
 const FCM_INSTALL_TOKEN_FILE = process.env.FCM_INSTALL_TOKEN_FILE || './data/.fcm-install-token.json';
 const R2_INSTALL_TOKEN_FILE = process.env.R2_INSTALL_TOKEN_FILE || './data/.r2-install-token.json';
@@ -837,7 +837,7 @@ function decodeScannerMedia(base64, label) {
   }
   const buffer = Buffer.from(base64, 'base64');
   if (buffer.length > SCANNER_MEDIA_MAX_BYTES) {
-    throw new ScannerError(413, `The ${label} is too large. Keep it under 6 MB and try again.`, 'scanner_media_too_large');
+    throw new ScannerError(413, `The ${label} is too large. Keep it under 8 MB and try again.`, 'scanner_media_too_large');
   }
   return base64;
 }
@@ -5617,9 +5617,9 @@ function handleTranscribeLiveSocket(req, socket) {
         if (event.type === 'setup_complete') {
           upstreamReady = true;
           clearTimeout(setupTimer);
-          send({ type: 'ready', model: GEMINI_TRANSCRIBE_LIVE_MODEL, maxSeconds: 60 });
+          send({ type: 'ready', model: GEMINI_TRANSCRIBE_LIVE_MODEL, maxSeconds: 180 });
           armIdle();
-          maxTimer = setTimeout(() => finish('time_limit', 'Voice logging reached 60 seconds.'), 65000);
+          maxTimer = setTimeout(() => finish('time_limit', 'Voice logging reached 3 minutes.'), 65000);
           maxTimer.unref?.();
           return;
         }
@@ -5681,7 +5681,7 @@ function handleTranscribeLiveSocket(req, socket) {
       const pcm = Buffer.from(event.data, 'base64');
       if (pcm.length < 2 || pcm.length > 65536 || pcm.length % 2 !== 0) return;
       audioBytes += pcm.length;
-      if (audioBytes > 16000 * 2 * 62) { finish('time_limit', 'Voice logging reached 60 seconds.'); return; }
+      if (audioBytes > 16000 * 2 * 182) { finish('time_limit', 'Voice logging reached 3 minutes.'); return; }
       upstream.sendJson({ realtimeInput: { audio: { data: event.data, mimeType: 'audio/pcm;rate=16000' } } });
       armIdle();
       return;
@@ -8065,7 +8065,7 @@ const server = http.createServer(async (req, res) => {
         }
       } catch (error) {
         if (error instanceof ScannerError) return json(res, error.status, { error: error.message, code: error.code });
-        if (error?.message === 'too large') return json(res, 413, { error: 'The scan request is too large. Use a smaller photo or a recording under 60 seconds.', code: 'scanner_request_too_large' });
+        if (error?.message === 'too large') return json(res, 413, { error: 'The scan request is too large. Use a smaller photo or a recording under 3 minutes.', code: 'scanner_request_too_large' });
         throw error;
       }
     }

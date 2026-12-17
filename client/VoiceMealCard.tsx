@@ -200,7 +200,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   useEffect(() => {
     if (stage !== 'listening' || liveMode || !recorderState.isRecording) return;
     pushLevel(meteringToLevel(recorderState.metering));
-    setSeconds(Math.min(60, Math.floor((recorderState.durationMillis || 0) / 1000)));
+    setSeconds(Math.min(180, Math.floor((recorderState.durationMillis || 0) / 1000)));
   }, [liveMode, pushLevel, recorderState.durationMillis, recorderState.isRecording, recorderState.metering, stage]);
 
   const startTimer = useCallback((generation: number) => {
@@ -210,9 +210,9 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     timerRef.current = setInterval(() => {
       if (generation !== generationRef.current) return;
       const elapsed = Math.floor((Date.now() - startedAtRef.current) / 1000);
-      setSeconds(Math.min(60, elapsed));
+      setSeconds(Math.min(180, elapsed));
       if (elapsed < 2) pushLevel(0.16 + (Math.floor((Date.now() - startedAtRef.current) / 250) % 3) * 0.08);
-      if (elapsed >= 60) void stopListeningRef.current();
+      if (elapsed >= 180) void stopListeningRef.current();
     }, 250);
   }, [clearTimer, pushLevel]);
 
@@ -317,7 +317,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       const bytes = data instanceof Uint8Array ? data : Array.isArray(data) ? new Uint8Array(data as number[]) : null;
       if (!bytes?.length) return;
       const copy = new Uint8Array(bytes);
-      if (pcmBytesRef.current < 16000 * 2 * 60) {
+      if (pcmBytesRef.current < 16000 * 2 * 180) {
         pcmChunksRef.current.push(copy);
         pcmBytesRef.current += copy.length;
       }
@@ -389,7 +389,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
     await recorder.prepareToRecordAsync();
     if (generation !== generationRef.current) return;
-    recorder.recordForDuration(60);
+    recorder.recordForDuration(180);
     setRecordingState('recording');
     setBusy(false);
     void hapticStrongSelection();

@@ -1183,7 +1183,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       if (!permission.granted) { setError('Microphone permission was not granted.'); return; }
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await recorder.prepareToRecordAsync();
-      recorder.recordForDuration(60);
+      recorder.recordForDuration(180);
       setRecording(true);
       setVoiceNote('Recording… tap the mic again and I will write it down 🎤');
     } catch {

@@ -13,10 +13,10 @@ export const VOICE_MEAL_PROMPT = buildVoiceParsePrompt('char roti aur thoda sa c
 
 const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
 const GEMINI_TRANSCRIBE_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${TRANSCRIBE_RECORDED_MODEL}:generateContent`;
-const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
-const MAX_AUDIO_BYTES = 6 * 1024 * 1024 - 16384;
+const MAX_REQUEST_BYTES = 12 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 8 * 1024 * 1024 - 16384;
 const MAX_AUDIO_BASE64 = 4 * Math.ceil(MAX_AUDIO_BYTES / 3);
-const TIMEOUT_MS = 90000;
+const TIMEOUT_MS = 150000;
 const AUDIO_MIME_TYPES = new Set([
   'audio/wav', 'audio/mp3', 'audio/mpeg', 'audio/aiff', 'audio/aac',
   'audio/ogg', 'audio/flac', 'audio/m4a', 'audio/webm', 'audio/opus',
@@ -72,7 +72,7 @@ function normalizeInput(input: VoiceMealInput): VoiceMealInput {
     return { text: input.text.trim(), correction: input.correction === true };
   }
   if (typeof input.audioBase64 !== 'string' || input.audioBase64.length > MAX_AUDIO_BASE64) {
-    throw new Error('The recording is too large. Record a meal description of up to 60 seconds.');
+    throw new Error('The recording is too large. Record a meal description of up to 3 minutes.');
   }
   if (input.audioBase64.length < 100 || input.audioBase64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(input.audioBase64)) {
     throw new Error('The recording could not be read. Please record your meal again.');
@@ -102,7 +102,7 @@ export async function audioUriToPayload(uri: string, mimeType?: string): Promise
       const response = await fetch(uri, { signal: controller.signal });
       if (!response.ok) throw new Error('Recording unavailable');
       const blob = await response.blob();
-      if (blob.size > MAX_AUDIO_BYTES) throw new Error('The recording is too large. Keep it under 60 seconds.');
+      if (blob.size > MAX_AUDIO_BYTES) throw new Error('The recording is too large. Keep it under 3 minutes.');
       const type = normalizeAudioMimeType(mimeType || blob.type || 'audio/webm');
       const audioBase64 = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -127,7 +127,7 @@ export async function audioUriToPayload(uri: string, mimeType?: string): Promise
       const { File } = await import('expo-file-system');
       const file = new File(uri);
       if (!file.exists) throw new Error('Recording unavailable');
-      if (file.size > MAX_AUDIO_BYTES) throw new Error('The recording is too large. Keep it under 60 seconds.');
+      if (file.size > MAX_AUDIO_BYTES) throw new Error('The recording is too large. Keep it under 3 minutes.');
       payload = { audioBase64: await file.base64(), mimeType: type };
     } catch (error) {
       if (error instanceof Error && error.message.includes('too large')) throw error;
@@ -143,7 +143,7 @@ async function geminiJson(parts: unknown[], schema: unknown, apiKey: string, sig
     contents: [{ role: 'user', parts }],
     generationConfig: { maxOutputTokens: 2048, responseMimeType: 'application/json', responseJsonSchema: schema },
   });
-  if (body.length > MAX_REQUEST_BYTES) throw new Error('The recording is too large. Keep it under 60 seconds.');
+  if (body.length > MAX_REQUEST_BYTES) throw new Error('The recording is too large. Keep it under 3 minutes.');
   let response: Response;
   try {
     response = await fetch(GEMINI_ENDPOINT, {
@@ -184,7 +184,7 @@ async function transcribeWithOwnKey(input: VoiceMealInput, apiKey: string, signa
       },
     },
   });
-  if (body.length > MAX_REQUEST_BYTES) throw new Error('The recording is too large. Keep it under 60 seconds.');
+  if (body.length > MAX_REQUEST_BYTES) throw new Error('The recording is too large. Keep it under 3 minutes.');
   let response: Response;
   try {
     response = await fetch(GEMINI_TRANSCRIBE_ENDPOINT, {
