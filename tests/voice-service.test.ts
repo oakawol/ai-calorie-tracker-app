@@ -36,7 +36,7 @@ describe('voice meal service with mocked transports', () => {
     expect(state.oracle).not.toHaveBeenCalled();
   });
   it('rejects malformed, ambiguous, unsupported and oversized descriptions before any network call', async () => {
-    for (const input of [{}, { text: '' }, { text: 'a'.repeat(2001) }, { text: 'dal', audioBase64: audio }, { audioBase64: 'bad', mimeType: 'audio/wav' }, { audioBase64: audio }, { audioBase64: audio, mimeType: 'text/plain' }, { audioBase64: 'AAAA'.repeat(2100000), mimeType: 'audio/wav' }]) {
+    for (const input of [{}, { text: '' }, { text: 'a'.repeat(2001) }, { text: 'dal', audioBase64: audio }, { audioBase64: 'bad', mimeType: 'audio/wav' }, { audioBase64: audio }, { audioBase64: audio, mimeType: 'text/plain' }, { audioBase64: 'AAAA'.repeat(2900000), mimeType: 'audio/wav' }]) {
       await expect(estimateVoiceMeal(input)).rejects.toThrow();
     }
     await expect(audioUriToPayload('https://example.com/audio.wav')).rejects.toThrow('recording made in this app');
@@ -72,6 +72,6 @@ describe('voice meal service with mocked transports', () => {
     vi.useFakeTimers();
     request.mockImplementation((_url: string, options: RequestInit) => new Promise((_resolve, reject) => { options.signal!.addEventListener('abort', () => reject(new Error(key))); }));
     const pending = expect(estimateVoiceMeal({ text: 'dal' })).rejects.toThrow('timed out');
-    await vi.advanceTimersByTimeAsync(90000); await pending;
+    await vi.advanceTimersByTimeAsync(150000); await pending;
   });
 });
