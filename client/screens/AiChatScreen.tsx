@@ -1413,6 +1413,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
           <Text numberOfLines={1} style={{ color: C.text, fontSize: 19, lineHeight: 22, fontWeight: '900' }}>AI Coach</Text>
           <FeedbackPressable
             accessibilityLabel={mode === 'fast' ? 'Fast mode. Tap to switch to Smart mode' : 'Smart mode. Tap to switch to Fast mode'}
+            hitSlop={{ top: 10, bottom: 10, left: 8, right: 12 }}
             onPress={() => { setMode(current => current === 'fast' ? 'smart' : 'fast'); void hapticTabSelect(); }}
             style={{ flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', marginTop: 1 }}
           >

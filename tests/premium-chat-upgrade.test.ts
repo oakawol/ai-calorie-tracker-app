@@ -64,6 +64,16 @@ describe('premium chat upgrade source contracts', () => {
     expect(roomChat).toContain('while (linkPreviewImageCache.size >= 80)');
   });
 
+  it('preserves the minimal AI Coach redesign', () => {
+    const aiChat = read('client/screens/AiChatScreen.tsx');
+    expect(aiChat).toContain("return 'Today';");
+    expect(aiChat).toContain('const [toolsOpen, setToolsOpen] = useState(false);');
+    expect(aiChat).toContain("mode === 'fast' ? 'Fast' : 'Smart'");
+    expect(aiChat).toContain('hitSlop={{ top: 10, bottom: 10, left: 8, right: 12 }}');
+    expect(aiChat).not.toContain("Based on today");
+    expect(aiChat).toContain('accessibilityLabel="Coach memory"');
+  });
+
   it('bounds AI Coach photo thumbnails', () => {
     const aiChat = read('client/screens/AiChatScreen.tsx');
     expect(aiChat).toContain('messagePhotoThumbsRef.current.size > 8');
