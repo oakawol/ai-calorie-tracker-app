@@ -137,7 +137,7 @@ export function validateEstimate(value: unknown, options: { requireIngredients?:
   };
   const round1 = (n: number) => Math.round(n * 10) / 10;
   const sourceBadges = Array.isArray(data.source_badges)
-    ? [...new Set(data.source_badges.filter((badge): badge is ScanSourceBadge => badge === 'front' || badge === 'back_label' || badge === 'google_search' || badge === 'open_food_facts' || badge === 'unknown'))]
+    ? [...new Set(data.source_badges.filter((badge): badge is ScanSourceBadge => badge === 'front' || badge === 'back_label' || badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts' || badge === 'unknown'))]
     : [];
   const ingredients = options.stripIngredients ? undefined : cleanIngredientEstimates(data.ingredients);
   return normalizeEstimateIngredients({ food_name: data.food_name.trim(), serving_description: data.serving_description.trim(),
@@ -241,7 +241,7 @@ const RESPONSE_SCHEMA = {
     serving_grams: { type: 'number' }, fiber_g: { type: 'number' },
     sugar_g: { type: 'number' }, sodium_mg: { type: 'number' },
     saturated_fat_g: { type: 'number' }, needs_pack_weight: { type: 'boolean' }, pack_weight_grams: { type: 'number' },
-    source_badges: { type: 'array', items: { type: 'string', enum: ['front', 'back_label', 'google_search', 'open_food_facts', 'unknown'] } },
+    source_badges: { type: 'array', items: { type: 'string', enum: ['front', 'back_label', 'google_search', 'web_search', 'open_food_facts', 'unknown'] } },
     ingredients: {
       type: 'array',
       items: {

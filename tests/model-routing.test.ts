@@ -28,7 +28,7 @@ describe('approved model routing', () => {
     expect(server).toContain("const COHERE_VISION_MODEL = process.env.COHERE_VISION_MODEL || 'command-a-vision-07-2025'");
     expect(settings).toContain('Google Gemini 3.5 Flash Lite reads the photo first');
     expect(settings).toContain('the same photo automatically goes to Command A Vision');
-    expect(settings).toContain('the server also searches Google to match one exact pack');
+    expect(settings).toContain('the server also searches the web to match one exact pack');
     expect(settings).toContain('AI Coach text tries Gemini 3.5 Flash Lite first');
     expect(settings).toContain('Cloudflare Workers AI Gemma 4 26B is the fallback');
     expect(settings).toContain('Voice conversation uses Gemini 4 Live first with Gemini 3.8 Live as backup');

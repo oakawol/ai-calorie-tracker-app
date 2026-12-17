@@ -75,7 +75,7 @@ function reliableSource(candidate, groundingSources = []) {
   return Boolean(brandToken && host.replace(/[^a-z0-9]/g, '').includes(brandToken));
 }
 
-export function cleanPacketSearchCandidate(value, groundingSources = []) {
+export function cleanPacketSearchCandidate(value, groundingSources = [], sourceKind = 'google_search') {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   if (value.exact_match !== true) return null;
   if (!['high', 'medium'].includes(value.confidence)) return null;
@@ -115,7 +115,7 @@ export function cleanPacketSearchCandidate(value, groundingSources = []) {
     nutrition_per_100g: nutrition,
     source_name: sourceName,
     source_url: sourceUrl,
-    source_kind: sourceHost(sourceUrl)?.includes('openfoodfacts.org') ? 'open_food_facts' : 'google_search',
+    source_kind: sourceHost(sourceUrl)?.includes('openfoodfacts.org') ? 'open_food_facts' : sourceKind,
     confidence: value.confidence,
   };
   if (!reliableSource(candidate, groundingSources)) return null;
@@ -187,7 +187,7 @@ export function mergePacketSearchEstimate(estimate, candidate, kind = 'photo') {
   const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g'].some(field => merged[field] === undefined);
   if (missingOptional) badges.add('unknown');
   else badges.delete('unknown');
-  merged.source_badges = ['front', 'back_label', 'google_search', 'open_food_facts', 'unknown'].filter(badge => badges.has(badge));
+  merged.source_badges = ['front', 'back_label', 'google_search', 'web_search', 'open_food_facts', 'unknown'].filter(badge => badges.has(badge));
   merged.confidence = candidate.confidence === 'high' && estimate.confidence !== 'low' ? 'high' : 'medium';
   return merged;
 }

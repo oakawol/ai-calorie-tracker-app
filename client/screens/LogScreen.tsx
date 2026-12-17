@@ -580,7 +580,7 @@ export default function LogScreen() {
     });
   };
   const openPreview = (item: Food) => {
-    if (!item.needsPackWeight && !item.scanSourceBadges?.some(badge => badge === 'back_label' || badge === 'google_search' || badge === 'open_food_facts')) setPacketPhotos({});
+    if (!item.needsPackWeight && !item.scanSourceBadges?.some(badge => badge === 'back_label' || badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts')) setPacketPhotos({});
     setFood(item);
     setEditName(item.name);
     setBaseMacros(item.macros);
@@ -788,7 +788,7 @@ export default function LogScreen() {
         : undefined;
     const per100 = servingGrams ? 100 / servingGrams : undefined;
     const round1 = (value: number) => Math.round(value * 10) / 10;
-    const searchedPacket = estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'open_food_facts');
+    const searchedPacket = estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts');
     const missingNutrients = options.readingLabel || options.packet || needsPackWeight || searchedPacket ? [
       ...(estimate.fiber_g === undefined ? ['fiber'] : []),
       ...(estimate.sugar_g === undefined ? ['sugar'] : []),
@@ -987,7 +987,7 @@ export default function LogScreen() {
         : scanMealPhoto(base64, 'image/jpeg', hint, signal),
       onResult: estimate => {
         setPendingPhoto({ base64, dataUri });
-        if ((estimate.needs_pack_weight || estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'open_food_facts')) && !readingLabel) {
+        if ((estimate.needs_pack_weight || estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts')) && !readingLabel) {
           setPacketPhotos({ front: { base64, dataUri } });
         } else {
           setPacketPhotos({});
@@ -1499,7 +1499,7 @@ export default function LogScreen() {
 
 
   const packetPhotoCount = Number(Boolean(packetPhotos.front)) + Number(Boolean(packetPhotos.back));
-  const showPacketPhotos = Boolean(food && (packetPhotoCount > 0 || food.needsPackWeight || food.scanSourceBadges?.some(badge => badge === 'back_label' || badge === 'google_search' || badge === 'open_food_facts')));
+  const showPacketPhotos = Boolean(food && (packetPhotoCount > 0 || food.needsPackWeight || food.scanSourceBadges?.some(badge => badge === 'back_label' || badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts')));
   const packetSourceBadges = food?.scanSourceBadges ?? [];
   const packetPhotoSection = showPacketPhotos && food ? <View style={{ gap: 12 }}>
     <View style={s.row}>
@@ -1534,7 +1534,7 @@ export default function LogScreen() {
         paddingVertical: 6,
       }}>
         <Text style={{ color: badge === 'unknown' ? C.coral : C.green, fontSize: 11, fontWeight: '900' }}>
-          {badge === 'front' ? 'Front' : badge === 'back_label' ? 'Back label' : badge === 'google_search' ? 'Google matched' : badge === 'open_food_facts' ? 'Open Food Facts' : 'Unknown · Not invented'}
+          {badge === 'front' ? 'Front' : badge === 'back_label' ? 'Back label' : badge === 'google_search' ? 'Google matched' : badge === 'web_search' ? 'Web matched' : badge === 'open_food_facts' ? 'Open Food Facts' : 'Unknown · Not invented'}
         </Text>
       </View>)}
     </View>}

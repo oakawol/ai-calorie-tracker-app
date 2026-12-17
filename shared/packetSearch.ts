@@ -12,7 +12,7 @@ export interface PacketSearchCandidate {
   nutrition_per_100g: Record<string, number>;
   source_name: string;
   source_url: string;
-  source_kind: 'google_search' | 'open_food_facts';
+  source_kind: 'google_search' | 'web_search' | 'open_food_facts';
   confidence: 'high' | 'medium';
 }
 
@@ -94,7 +94,7 @@ function reliableSource(candidate: PacketSearchCandidate, groundingSources: Arra
   return Boolean(brandToken && host.replace(/[^a-z0-9]/g, '').includes(brandToken));
 }
 
-export function cleanPacketSearchCandidate(value: unknown, groundingSources: Array<{ uri?: string; url?: string; title?: string }> = []): PacketSearchCandidate | null {
+export function cleanPacketSearchCandidate(value: unknown, groundingSources: Array<{ uri?: string; url?: string; title?: string }> = [], sourceKind: PacketSearchCandidate['source_kind'] = 'google_search'): PacketSearchCandidate | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const input = value as Record<string, any>;
   if (input.exact_match !== true) return null;
@@ -135,7 +135,7 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
     nutrition_per_100g: nutrition,
     source_name: sourceName,
     source_url: sourceUrl,
-    source_kind: sourceHost(sourceUrl)?.includes('openfoodfacts.org') ? 'open_food_facts' : 'google_search',
+    source_kind: sourceHost(sourceUrl)?.includes('openfoodfacts.org') ? 'open_food_facts' : sourceKind,
     confidence: input.confidence,
   };
   if (!reliableSource(candidate, groundingSources)) return null;
@@ -208,7 +208,7 @@ export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: 
   const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g'].some(field => (merged as unknown as Record<string, unknown>)[field] === undefined);
   if (missingOptional) badges.add('unknown');
   else badges.delete('unknown');
-  merged.source_badges = (['front', 'back_label', 'google_search', 'open_food_facts', 'unknown'] as ScanSourceBadge[]).filter(badge => badges.has(badge));
+  merged.source_badges = (['front', 'back_label', 'google_search', 'web_search', 'open_food_facts', 'unknown'] as ScanSourceBadge[]).filter(badge => badges.has(badge));
   merged.confidence = candidate.confidence === 'high' && estimate.confidence !== 'low' ? 'high' : 'medium';
   return merged;
 }

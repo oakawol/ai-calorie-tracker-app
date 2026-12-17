@@ -6,7 +6,7 @@ export type GenderOption = 'male' | 'female' | 'transgender' | 'attackHelicopter
 export type CalculationBasis = 'male' | 'female' | 'average';
 export interface Macros { calories: number; protein: number; carbs: number; fat: number }
 export interface Goals extends Macros { fiber?: number; waterMl?: number }
-export type ScanSourceBadge = 'front' | 'back_label' | 'google_search' | 'open_food_facts' | 'unknown';
+export type ScanSourceBadge = 'front' | 'back_label' | 'google_search' | 'web_search' | 'open_food_facts' | 'unknown';
 export type UnknownNutrient = 'fiber' | 'sugar';
 export interface IngredientEstimate {
   name: string;
