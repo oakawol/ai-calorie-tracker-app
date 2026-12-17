@@ -15,8 +15,8 @@ import {
 const read = (path: string) => readFileSync(path, 'utf8');
 
 describe('app version scheme', () => {
-  it('keeps native 1.6.0 build 7 with OTA 1.6.4', () => {
-    expect(BUNDLED_APP_VERSION).toEqual({ nativeVersion: '1.6.0', nativeBuild: 7, otaVersion: '1.6.4' });
+  it('keeps native 1.6.0 build 7 with OTA 1.6.5', () => {
+    expect(BUNDLED_APP_VERSION).toEqual({ nativeVersion: '1.6.0', nativeBuild: 7, otaVersion: '1.6.5' });
     expect(validAppVersionData(BUNDLED_APP_VERSION)).toEqual(BUNDLED_APP_VERSION);
   });
 
@@ -84,10 +84,10 @@ describe('app version surfaces', () => {
     expect(config).toContain('expo.version = appVersion.otaVersion');
     expect(config).toContain('versionCode: appVersion.nativeBuild');
     expect(config).toContain('buildNumber: String(appVersion.nativeBuild)');
-    expect(app.version).toBe('1.6.4');
+    expect(app.version).toBe('1.6.5');
     expect(app.ios.buildNumber).toBe('7');
     expect(app.android.versionCode).toBe(7);
-    expect(packageJson.version).toBe('1.6.4');
+    expect(packageJson.version).toBe('1.6.5');
     expect(read('.github/workflows/android-apk.yml')).toContain('npm run version:check-native');
     expect(read('.github/workflows/ios-unsigned-ipa.yml')).toContain('npm run version:check-native');
   });
