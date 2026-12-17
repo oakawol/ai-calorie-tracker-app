@@ -102,9 +102,8 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
   const candidateWeights = Array.isArray(input.candidate_weights_g)
     ? [...new Set(input.candidate_weights_g.map(weight => cleanNumber(weight, 5000)).filter((weight): weight is number => weight !== undefined && weight > 0))]
     : [];
-  if (candidateWeights.length > 1) return null;
   const brand = cleanText(input.brand, 120);
-  const productName = cleanText(input.product_name, 200);
+  const productName = cleanText(input.product_name, 200) || cleanText(input.food_name, 200);
   const variant = cleanText(input.variant, 160);
   const packWeight = cleanNumber(input.pack_weight_g, 5000);
   const servingSize = cleanNumber(input.serving_size_g, 5000);
@@ -112,7 +111,8 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
   const sourceName = cleanText(input.source_name, 160);
   const sourceUrl = cleanText(input.source_url, 1000);
   if (!brand || !productName || !packWeight || packWeight <= 0 || !sourceName || !sourceUrl) return null;
-  if (candidateWeights.length === 1 && Math.abs((candidateWeights[0] ?? 0) - packWeight) > 0.11) return null;
+  const distinctCandidateWeights = candidateWeights.filter(weight => Math.abs(weight - packWeight) > 0.25);
+  if (distinctCandidateWeights.length) return null;
   const nutrition: Record<string, number> = {};
   const per100 = input.nutrition_per_100g && typeof input.nutrition_per_100g === 'object' ? input.nutrition_per_100g : {};
   for (const [key, , max] of NUTRIENTS) {
@@ -138,7 +138,16 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
     source_kind: sourceHost(sourceUrl)?.includes('openfoodfacts.org') ? 'open_food_facts' : 'google_search',
     confidence: input.confidence,
   };
-  return reliableSource(candidate, groundingSources) ? candidate : null;
+  if (!reliableSource(candidate, groundingSources)) return null;
+  const groundedSource = groundingSources.find(source => {
+    const host = sourceHost(candidate.source_url);
+    const groundedHost = sourceHost(source?.uri || source?.url);
+    const title = normalizePacketText(source?.title);
+    return groundedHost === host || title === normalizePacketText(host) || title.endsWith(` ${normalizePacketText(host)}`);
+  });
+  const groundedUrl = groundedSource?.uri || groundedSource?.url;
+  if (groundedUrl) candidate.source_url = groundedUrl;
+  return candidate;
 }
 
 export function packetIdentityMatches(estimate: ScannerEstimate, candidate: PacketSearchCandidate) {
