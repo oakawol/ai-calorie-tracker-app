@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { buildGeminiLiveSetup, buildGeminiTranscribeLiveSetup, geminiLiveErrorCode, isEchoTranscript, isStrongInterruptLevel, mergeVoiceTranscript, normalizeGeminiLiveEvent, normalizeVoiceCaption, pcm16Level, resamplePcm16 } from './coach-voice.mjs';
+import { buildGeminiLiveSetup, buildGeminiTranscribeLiveSetup, geminiLiveErrorCode, isEchoTranscript, isStrongInterruptLevel, mergeVoiceTranscript, normalizeGeminiLiveEvent, nextAssistantPlaybackWindow, normalizeVoiceCaption, pcm16Level, resamplePcm16, shouldLocalBargeIn, subtractEchoReference } from './coach-voice.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const TOKEN = 'voice-test-token';
@@ -189,6 +189,32 @@ test('voice helpers build setup normalize events and resample audio', () => {
   assert.equal(normalizeVoiceCaption('32grams towards yourremaining goal.To reach'), '32 grams towards your remaining goal. To reach');
   assert.equal(isEchoTranscript('To reach your', 'To reach your 105 gram goal'), true);
   assert.equal(isEchoTranscript('Wait stop', 'To reach your 105 gram goal'), false);
+  assert.equal(isEchoTranscript('protein', 'Your protein goal is 105 gram'), true);
+  assert.equal(isEchoTranscript('protein kitna hai', 'Your protein goal is 105 gram hai'), false);
+  assert.equal(isEchoTranscript('ruk ja bhai', 'Your protein goal is 105 gram'), false);
+  const firstWindow = nextAssistantPlaybackWindow(1000, 0, 2000);
+  const secondWindow = nextAssistantPlaybackWindow(1100, firstWindow.endMs, 2000);
+  assert.equal(secondWindow.startMs, 3000);
+  assert.equal(secondWindow.speakingUntilMs, 5700);
+  const makePcm = samples => {
+    const buffer = Buffer.alloc(samples.length * 2);
+    samples.forEach((sample, index) => buffer.writeInt16LE(
+      Math.round(Math.max(-1, Math.min(1, sample)) * 32767), index * 2));
+    return buffer;
+  };
+  const referenceSamples = Array.from({ length: 4800 }, (_, index) =>
+    0.32 * Math.sin(index / 9) + 0.14 * Math.sin(index / 3.7));
+  const roomEcho = makePcm(referenceSamples.slice(1600, 3200).map((value, index) =>
+    value * 0.5
+    + (referenceSamples[1600 + index - 80] ?? 0) * 0.2
+    + (referenceSamples[1600 + index - 320] ?? 0) * 0.1));
+  const roomResult = subtractEchoReference(roomEcho, makePcm(referenceSamples));
+  assert.equal(roomResult.echoRemoved, true);
+  assert.equal(shouldLocalBargeIn(roomResult, pcm16Level(roomEcho)), false);
+  const userPlusEcho = makePcm(referenceSamples.slice(1600, 3200).map((value, index) =>
+    value * 0.45 + 0.16 * Math.sin(index / 5.3) + 0.07 * Math.sin(index / 2.1)));
+  const userResult = subtractEchoReference(userPlusEcho, makePcm(referenceSamples));
+  assert.equal(shouldLocalBargeIn(userResult, pcm16Level(userPlusEcho)), true);
   assert.equal(mergeVoiceTranscript('One complete message', 'complete message'), 'One complete message');
   const loud = Buffer.alloc(3200);
   for (let i = 0; i < 1600; i += 1) loud.writeInt16LE(i % 2 ? -18000 : 18000, i * 2);

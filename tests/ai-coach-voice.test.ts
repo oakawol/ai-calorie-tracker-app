@@ -5,7 +5,8 @@ import {
   appendCaption, base64ToBytes, bytesToBase64, captionWordVisual, coachVoiceHeading,
   coachVoiceNativeLoadMessage, coachVoiceStatus, coachVoiceSubtitle, isEchoCaption,
   isNormalVoiceLevel, isStrongInterruptLevel, mergeTranscriptText, nextCaptionWordIndex,
-  normalizeCaptionSpacing, pcm16Level, splitCaptionWords, subtractEchoReference,
+  nextAssistantPlaybackWindow, normalizeCaptionSpacing, pcm16Level, shouldLocalBargeIn,
+  splitCaptionWords, subtractEchoReference,
   initializeCoachVoiceAudio, loadCoachVoiceExpoAudio, loadCoachVoiceNativeAudio,
   COACH_VOICE_EXPO_AUDIO_MISSING_MESSAGE, COACH_VOICE_FRESH_BUILD_MESSAGE,
   COACH_VOICE_PACKAGE_IMPORT_FAILED_MESSAGE, COACH_VOICE_PACKAGE_SHAPE_INVALID_MESSAGE,
@@ -81,6 +82,26 @@ describe('AI Coach voice conversation', () => {
     const userResult = subtractEchoReference(userPlusEcho, makePcm(referenceSamples));
     expect(userResult.echoRemoved).toBe(true);
     expect(isNormalVoiceLevel(userResult.residualLevel)).toBe(true);
+    expect(shouldLocalBargeIn(userResult, pcm16Level(userPlusEcho))).toBe(true);
+    const roomEcho = makePcm(referenceSamples.slice(1600, 3200).map((value, index) =>
+      value * 0.5
+      + (referenceSamples[1600 + index - 80] ?? 0) * 0.2
+      + (referenceSamples[1600 + index - 320] ?? 0) * 0.1));
+    const roomResult = subtractEchoReference(roomEcho, makePcm(referenceSamples));
+    expect(roomResult.echoRemoved).toBe(true);
+    expect(roomResult.correlation).toBeGreaterThan(0.8);
+    expect(isNormalVoiceLevel(roomResult.residualLevel)).toBe(false);
+    expect(shouldLocalBargeIn(roomResult, pcm16Level(roomEcho))).toBe(false);
+    const firstWindow = nextAssistantPlaybackWindow(1000, 0, 2000);
+    const secondWindow = nextAssistantPlaybackWindow(1100, firstWindow.endMs, 2000);
+    expect(firstWindow.endMs).toBe(3000);
+    expect(secondWindow.startMs).toBe(3000);
+    expect(secondWindow.endMs).toBe(5000);
+    expect(secondWindow.speakingUntilMs).toBe(5700);
+    expect(isEchoCaption('protein', 'Your protein goal is 105 gram')).toBe(true);
+    expect(isEchoCaption('protein kitna hai', 'Your protein goal is 105 gram hai')).toBe(false);
+    expect(isEchoCaption('ruk ja bhai', 'Your protein goal is 105 gram')).toBe(false);
+    expect(isEchoCaption('105 grams protein', 'Your remaining 105 gram protein goal')).toBe(true);
     const modal = read('client/AiCoachVoiceModal.tsx');
     expect(modal).not.toContain('Echo protected · Talk to interrupt');
     expect(modal).not.toContain('Listening for your voice');
@@ -90,8 +111,8 @@ describe('AI Coach voice conversation', () => {
     expect(modal).not.toContain('function CaptionWord');
     expect(modal).not.toContain('Mic gated');
     expect(modal).not.toContain('strongMicChunks');
-    expect(modal).toContain('subtractEchoReference(bytes, echoReferenceRef.current)');
-    expect(modal).toContain('isNormalVoiceLevel(cleaned.residualLevel)');
+    expect(modal).toContain('subtractEchoReference(bytes, reference)');
+    expect(modal).toContain('shouldLocalBargeIn(cleaned, originalLevel)');
     expect(modal).toContain('assistantCompleteRef');
     expect(modal).toContain('assistantCaptionRef');
     expect(modal).toContain('userCaptionRef');
@@ -103,6 +124,8 @@ describe('AI Coach voice conversation', () => {
     expect(server).toContain('mergeVoiceTranscript(existing.content, clean)');
     expect(server).toContain('assistantSpeakingUntil');
     expect(server).toContain('subtractEchoReference(pcm, echoReference)');
+    expect(server).toContain('nextAssistantPlaybackWindow');
+    expect(modal).toContain('nextAssistantPlaybackWindow');
     expect(server).not.toContain('strongMicChunks');
     expect(server).not.toContain('interruptOpenUntil');
   });

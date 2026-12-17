@@ -10,8 +10,8 @@ import { Camera, Image as ImageIcon, Mic, MicOff, Plus, Send, Settings2, Share2,
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   appendCaption, base64ToBytes, bytesToBase64, coachVoiceNativeLoadMessage, isEchoCaption,
-  isNormalVoiceLevel, mergeTranscriptText, normalizeCaptionSpacing,
-  pcm16Level, subtractEchoReference,
+  mergeTranscriptText, nextAssistantPlaybackWindow, normalizeCaptionSpacing,
+  pcm16Level, shouldLocalBargeIn, subtractEchoReference,
   initializeCoachVoiceAudio, loadCoachVoiceExpoAudio, loadCoachVoiceNativeAudio,
   COACH_VOICE_START_FAILED_MESSAGE,
   type CoachVoiceAudioMode, type CoachVoiceState,
@@ -131,7 +131,9 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
   const speakingUntilRef = useRef(0);
   const lastAssistantCaptionRef = useRef('');
   const lastAssistantAtRef = useRef(0);
-  const echoReferenceRef = useRef<Uint8Array>(new Uint8Array());
+  const echoReferenceRef = useRef<Array<{ startMs: number; endMs: number; bytes: Uint8Array }>>([]);
+  const playbackEndRef = useRef(0);
+  const echoTailUntilRef = useRef(0);
   const suppressAssistantAudioUntilRef = useRef(0);
   const pendingUserCaptionRef = useRef('');
   const pendingUserFinalRef = useRef(false);
@@ -184,6 +186,7 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
   const rememberTranscript = useCallback((role: 'user' | 'assistant', text: string) => {
     const clean = normalizeCaptionSpacing(text);
     if (!clean) return;
+    if (role === 'user' && isEchoCaption(clean, lastAssistantCaptionRef.current)) return;
     if (role === 'user' && clean !== lastActionTranscriptRef.current) {
       lastActionTranscriptRef.current = clean;
       transcriptCallbackRef.current?.(clean);
@@ -307,16 +310,18 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
       }
       if (type === 'audio' && typeof payload.data === 'string') {
         const bytes = base64ToBytes(payload.data);
-        const reference = new Uint8Array(echoReferenceRef.current.length + bytes.length);
-        reference.set(echoReferenceRef.current);
-        reference.set(bytes, echoReferenceRef.current.length);
-        echoReferenceRef.current = reference.slice(-96000);
         if (Date.now() < suppressAssistantAudioUntilRef.current) return;
-        try { nativeRef.current?.playPCMData(bytes); } catch { /* native gone */ }
-        speakingUntilRef.current = Math.max(
-          speakingUntilRef.current,
-          Date.now() + Math.ceil(bytes.length / 32) + 350,
+        const playback = nextAssistantPlaybackWindow(
+          Date.now(), playbackEndRef.current, Math.ceil(bytes.length / 32), 700,
         );
+        playbackEndRef.current = playback.endMs;
+        speakingUntilRef.current = playback.speakingUntilMs;
+        echoTailUntilRef.current = playback.speakingUntilMs;
+        echoReferenceRef.current = [
+          ...echoReferenceRef.current.filter(chunk => chunk.endMs >= Date.now() - 4000),
+          { startMs: playback.startMs, endMs: playback.endMs, bytes },
+        ];
+        try { nativeRef.current?.playPCMData(bytes); } catch { /* native gone */ }
         setState('speaking');
         return;
       }
@@ -380,7 +385,9 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
       if (type === 'interrupted') {
         assistantTurnClosedRef.current = true;
         assistantCompleteRef.current = true;
-        speakingUntilRef.current = 0;
+        playbackEndRef.current = Date.now();
+        echoTailUntilRef.current = Date.now() + 900;
+        speakingUntilRef.current = echoTailUntilRef.current;
         rememberTranscript('assistant', assistantCaptionRef.current);
         releasePendingUserCaption();
         try { nativeRef.current?.bargeIn(); } catch { /* gone */ }
@@ -391,7 +398,8 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
       if (type === 'turn_complete') {
         assistantTurnClosedRef.current = true;
         assistantCompleteRef.current = true;
-        speakingUntilRef.current = Math.max(speakingUntilRef.current, Date.now() + 500);
+        speakingUntilRef.current = Math.max(speakingUntilRef.current, playbackEndRef.current + 700);
+        echoTailUntilRef.current = speakingUntilRef.current;
         lastAssistantAtRef.current = Date.now();
         rememberTranscript('assistant', assistantCaptionRef.current);
         releasePendingUserCaption();
@@ -463,7 +471,9 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     speakingUntilRef.current = 0;
     lastAssistantCaptionRef.current = '';
     lastAssistantAtRef.current = 0;
-    echoReferenceRef.current = new Uint8Array();
+    echoReferenceRef.current = [];
+    playbackEndRef.current = 0;
+    echoTailUntilRef.current = 0;
     pendingUserCaptionRef.current = '';
     pendingUserFinalRef.current = false;
     setCaption('');
@@ -519,16 +529,30 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
         const bytes = data instanceof Uint8Array ? data : Array.isArray(data) ? new Uint8Array(data as number[]) : null;
         if (!bytes?.length || mutedRef.current) return;
         const nowMs = Date.now();
-        const assistantSpeaking = stateRef.current === 'speaking' || nowMs < speakingUntilRef.current;
+        const actualPlayback = nowMs < playbackEndRef.current;
+        const echoWindow = actualPlayback || nowMs < echoTailUntilRef.current || nowMs < speakingUntilRef.current;
         // Mic always listens. Only AI speaker echo is subtracted. Any normal
         // words in one clear chunk interrupt. No wake word is needed.
-        const cleaned = assistantSpeaking
-          ? subtractEchoReference(bytes, echoReferenceRef.current)
-          : { bytes, residualLevel: pcm16Level(bytes) };
+        const referenceChunks = echoReferenceRef.current.filter(chunk =>
+          chunk.startMs <= nowMs + 100 && chunk.endMs >= nowMs - 1800);
+        echoReferenceRef.current = echoReferenceRef.current.filter(chunk => chunk.endMs >= nowMs - 4000);
+        const referenceBytes = referenceChunks.reduce((sum, chunk) => sum + chunk.bytes.length, 0);
+        const reference = new Uint8Array(referenceBytes);
+        let referenceOffset = 0;
+        for (const chunk of referenceChunks) {
+          reference.set(chunk.bytes, referenceOffset);
+          referenceOffset += chunk.bytes.length;
+        }
+        const originalLevel = pcm16Level(bytes);
+        const cleaned = echoWindow && reference.length
+          ? subtractEchoReference(bytes, reference)
+          : { bytes, echoRemoved: false, correlation: 0, residualLevel: originalLevel, delaySamples: 0 };
         micBufferRef.current.push(cleaned.bytes);
         micBytesRef.current += cleaned.bytes.length;
-        if (assistantSpeaking && isNormalVoiceLevel(cleaned.residualLevel)) {
-          speakingUntilRef.current = 0;
+        if (actualPlayback && shouldLocalBargeIn(cleaned, originalLevel)) {
+          playbackEndRef.current = nowMs;
+          echoTailUntilRef.current = nowMs + 900;
+          speakingUntilRef.current = echoTailUntilRef.current;
           suppressAssistantAudioUntilRef.current = nowMs + 1500;
           assistantTurnClosedRef.current = true;
           assistantCompleteRef.current = true;
@@ -678,7 +702,9 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     speakingUntilRef.current = 0;
     lastAssistantCaptionRef.current = '';
     lastAssistantAtRef.current = 0;
-    echoReferenceRef.current = new Uint8Array();
+    echoReferenceRef.current = [];
+    playbackEndRef.current = 0;
+    echoTailUntilRef.current = 0;
     pendingUserCaptionRef.current = '';
     pendingUserFinalRef.current = false;
     setCaption('');

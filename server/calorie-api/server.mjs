@@ -20,7 +20,7 @@ import {
   GEMINI_TRANSCRIBE_MODEL, GeminiLiveSocket, TRANSCRIBE_CUSTOM_VOCABULARY,
   appendVoiceCaption, buildGeminiLiveSetup, buildGeminiTranscribeLiveSetup, cleanVoiceText,
   isEchoTranscript, mergeVoiceTranscript, normalizeVoiceCaption,
-  resamplePcm16, subtractEchoReference,
+  nextAssistantPlaybackWindow, resamplePcm16, subtractEchoReference,
 } from './coach-voice.mjs';
 import { pushConfigured, sendPushMessages } from './push.mjs';
 import { FCM_UPLOAD_MAX_BYTES, consumeFcmUploadAttempt, fcmUploadTokenValid, installFcmServiceAccount } from './fcm-upload.mjs';
@@ -4273,7 +4273,9 @@ function handleCoachVoiceSocket(req, socket) {
   let assistantSpeakingUntil = 0;
   let lastAssistantCaption = '';
   let lastAssistantAt = 0;
-  let echoReference = Buffer.alloc(0);
+  let echoReferenceChunks = [];
+  let assistantPlaybackEnd = 0;
+  let assistantEchoTailUntil = 0;
   let pendingUserCaption = '';
   let pendingUserFinal = false;
   let pendingUserTimer = null;
@@ -4288,6 +4290,7 @@ function handleCoachVoiceSocket(req, socket) {
     userCaption = '';
     userCaptionClosed = true;
     if (!text || !user || !conversation) return;
+    if (isEchoTranscript(text, lastAssistantCaption)) return;
     if (pendingTyped && text.toLowerCase() === pendingTyped.toLowerCase()) { pendingTyped = ''; return; }
     const row = saveVoiceTranscript(user.id, conversation.id, 'user', text, `voice-${sessionId}-${turnNumber}-user`);
     if (row && !savedMessages.some(message => message.id === row.id)) savedMessages.push(row);
@@ -4399,7 +4402,9 @@ function handleCoachVoiceSocket(req, socket) {
       if (canFallback) {
         triedFallback = true;
         upstreamReady = false;
-        assistantSpeakingUntil = 0;
+        assistantPlaybackEnd = now();
+        assistantEchoTailUntil = now() + 900;
+        assistantSpeakingUntil = assistantEchoTailUntil;
         flushAssistant();
         if (releasePendingUser()) flushUser();
         send({ type: 'state', state: 'thinking' });
@@ -4463,10 +4468,18 @@ function handleCoachVoiceSocket(req, socket) {
             armIdle();
             const pcm24 = Buffer.from(event.data, 'base64');
             if (pcm24.length >= 2 && pcm24.length <= 1024 * 1024) {
-              assistantSpeakingUntil = Math.max(assistantSpeakingUntil, now() + Math.ceil(pcm24.length / 48) + 500);
-              lastAssistantAt = now();
               const pcm16 = resamplePcm16(pcm24, 24000, 16000);
-              echoReference = Buffer.concat([echoReference, pcm16]).subarray(-96000);
+              const playback = nextAssistantPlaybackWindow(
+                now(), assistantPlaybackEnd, Math.ceil(pcm16.length / 32), 700,
+              );
+              assistantPlaybackEnd = playback.endMs;
+              assistantSpeakingUntil = playback.speakingUntilMs;
+              assistantEchoTailUntil = playback.speakingUntilMs;
+              lastAssistantAt = now();
+              echoReferenceChunks = [
+                ...echoReferenceChunks.filter(chunk => chunk.endMs >= now() - 5000),
+                { startMs: playback.startMs, endMs: playback.endMs, buffer: pcm16 },
+              ];
               send({ type: 'audio', data: pcm16.toString('base64') });
               send({ type: 'state', state: 'speaking' });
             }
@@ -4519,7 +4532,9 @@ function handleCoachVoiceSocket(req, socket) {
           if (event.type === 'interrupted') {
             flushAssistant();
             if (releasePendingUser()) flushUser();
-            assistantSpeakingUntil = 0;
+            assistantPlaybackEnd = now();
+            assistantEchoTailUntil = now() + 900;
+            assistantSpeakingUntil = assistantEchoTailUntil;
             turnNumber += 1;
             send({ type: 'interrupted' });
             send({ type: 'state', state: 'listening' });
@@ -4528,7 +4543,8 @@ function handleCoachVoiceSocket(req, socket) {
           if (event.type === 'turn_complete') {
             flushUser();
             flushAssistant();
-            assistantSpeakingUntil = Math.max(assistantSpeakingUntil, now() + 500);
+            assistantSpeakingUntil = Math.max(assistantSpeakingUntil, assistantPlaybackEnd + 700);
+            assistantEchoTailUntil = assistantSpeakingUntil;
             lastAssistantAt = now();
             turnNumber += 1;
             if (releasePendingUser()) flushUser();
@@ -4584,7 +4600,12 @@ function handleCoachVoiceSocket(req, socket) {
       if (pcm.length < 2 || pcm.length > 65536 || pcm.length % 2 !== 0) return;
       // Mic always reaches Gemini Live. Only AI speaker echo is subtracted.
       // Any normal words can interrupt. No wake word or fixed phrase.
-      const cleaned = now() < assistantSpeakingUntil
+      const micNow = now();
+      const referenceChunks = echoReferenceChunks.filter(chunk =>
+        chunk.startMs <= micNow + 250 && chunk.endMs >= micNow - 2400);
+      echoReferenceChunks = echoReferenceChunks.filter(chunk => chunk.endMs >= micNow - 5000);
+      const echoReference = Buffer.concat(referenceChunks.map(chunk => chunk.buffer));
+      const cleaned = micNow < assistantSpeakingUntil && echoReference.length
         ? subtractEchoReference(pcm, echoReference).buffer
         : pcm;
       upstream.sendJson({ realtimeInput: { audio: { data: cleaned.toString('base64'), mimeType: 'audio/pcm;rate=16000' } } });
