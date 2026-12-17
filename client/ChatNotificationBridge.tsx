@@ -65,7 +65,7 @@ export default function ChatNotificationBridge() {
     };
     const socket = connectRoomSocket(event => {
       if (event.type === 'music') {
-        if (event.music.invite) void notifyMusicInvite(event.roomId, event.music.invite, owner);
+        if (event.music.invite) void lookupRooms().then(({ rooms }) => notifyMusicInvite(event.roomId, event.music.invite!, owner, { muted: rooms.find(item => item.id === event.roomId)?.muted })).catch(() => undefined);
         return;
       }
       if (event.type !== 'message') return;
@@ -74,7 +74,7 @@ export default function ChatNotificationBridge() {
       void lookupRooms()
         .then(({ rooms, me }) => {
           const room = rooms.find(item => item.id === event.roomId);
-          return notifyChatMessage(room?.name ?? 'Chat', event.message, me);
+          return notifyChatMessage(room?.name ?? 'Chat', event.message, me, { muted: room?.muted, mentionNotifications: room?.mentionNotifications });
         })
         .catch(() => notifyChatMessage('Chat', event.message));
     }, live => { if (live) void syncRoomDeliveryReceipts().catch(() => undefined); });

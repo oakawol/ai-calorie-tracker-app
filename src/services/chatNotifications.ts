@@ -373,7 +373,10 @@ export async function clearChatBadge(): Promise<void> {
   try { await (await notifications()).setBadgeCountAsync(0); } catch { /* best effort */ }
 }
 
-export async function notifyChatMessage(roomName: string, message: RoomMessage, me?: string): Promise<void> {
+export async function notifyChatMessage(roomName: string, message: RoomMessage, me?: string, options?: { muted?: boolean; mentionNotifications?: boolean }): Promise<void> {
+  const mentionedEarly = !!me && (message.mentions ?? []).includes(me);
+  if (options?.muted && !(mentionedEarly && options.mentionNotifications !== false)) return;
+  if (lastRegisteredToken) return;
   if (Platform.OS === 'web' || activeRoomId === message.roomId || isNtfyCompanionConnected()) return;
   try {
     const module = await notifications();
@@ -402,7 +405,8 @@ const seenMusicInvites = new Set<string>();
 // Local heads up while the app is alive but the room is not open.
 // Closed app delivery uses the server push path when a token exists.
 // The in room card works either way once the room is opened.
-export async function notifyMusicInvite(roomId: string, invite: RoomMusicInvite, myUserId?: string): Promise<void> {
+export async function notifyMusicInvite(roomId: string, invite: RoomMusicInvite, myUserId?: string, options?: { muted?: boolean }): Promise<void> {
+  if (options?.muted || lastRegisteredToken) return;
   if (Platform.OS === 'web' || activeRoomId === roomId || isNtfyCompanionConnected()) return;
   if (myUserId && invite.hostUserId === myUserId) return;
   if (myUserId && [...invite.accepted, ...invite.declined].some(person => person.userId === myUserId)) return;

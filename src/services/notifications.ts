@@ -4,6 +4,7 @@ import { sha256 } from '../../shared/sha256';
 import { parseReminderPromptState, type ReminderPromptState } from '../../shared/reminderPrompt';
 import { reminderPlan } from '../../shared/appSettingsLogic';
 import type { AppSettingsState } from '../../shared/types';
+import { getActiveChatRoom } from './chatNotifications';
 
 export type ReminderScheduleSettings = Pick<AppSettingsState, 'wakingTime' | 'sleepingTime' | 'reminderFrequency'>;
 const DEFAULT_SCHEDULE: ReminderScheduleSettings = { wakingTime: '8:00 AM', sleepingTime: '11:00 PM', reminderFrequency: 3 };
@@ -31,11 +32,18 @@ async function notifications(): Promise<Notifications> {
   if (Platform.OS === 'web') throw new Error('Local reminders are available in the iOS or Android app.');
   loaded ??= import('expo-notifications').then(module => {
     // Same handler as chatNotifications: whichever module loads last
-    // wins globally, so they must not fight. Reminder content itself
-    // carries sound: false, so reminders stay quiet.
-    module.setNotificationHandler({ handleNotification: async () => ({
-      shouldPlaySound: true, shouldSetBadge: true, shouldShowBanner: true, shouldShowList: true,
-    }) });
+    // wins globally, so both use the open room rule. Reminders have no
+    // room id and still show.
+    module.setNotificationHandler({
+      handleNotification: async notification => {
+        const roomId = notification.request.content.data?.roomId;
+        const inOpenRoom = typeof roomId === 'string' && roomId === getActiveChatRoom();
+        return {
+          shouldPlaySound: !inOpenRoom, shouldSetBadge: !inOpenRoom,
+          shouldShowBanner: !inOpenRoom, shouldShowList: !inOpenRoom,
+        };
+      },
+    });
     return module;
   });
   return loaded;

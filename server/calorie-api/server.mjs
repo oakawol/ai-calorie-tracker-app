@@ -3936,8 +3936,9 @@ function unreadBadgeFor(userId) {
   try {
     return db.prepare(`SELECT COUNT(*) AS count FROM room_messages
       JOIN room_members ON room_members.room_id = room_messages.room_id AND room_members.user_id = ?
-      WHERE room_messages.user_id != ? AND room_messages.deleted = 0 AND room_messages.created_at > room_members.last_read_at`)
-      .get(userId, userId).count;
+      WHERE room_messages.user_id != ? AND room_messages.deleted = 0 AND room_members.muted = 0 AND room_messages.created_at > room_members.last_read_at
+        AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)`)
+      .get(userId, userId, userId).count;
   } catch { return 1; }
 }
 async function sendMusicInvitePush(room, invite, song) {
