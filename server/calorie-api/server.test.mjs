@@ -107,10 +107,10 @@ test('health reports scanner not configured and published update', async t => {
   const { base } = await startServer(t);
   const health = await (await fetch(`${base}/health`)).json();
   assert.equal(health.scannerConfigured, false);
-  assert.equal(health.scannerModel, '@cf/google/gemma-4-26b-a4b-it');
-  assert.equal(health.scannerFallbackModel, 'gemini-3.5-flash-lite');
-  assert.equal(health.scannerSecondFallbackModel, 'gemini-3.1-flash-lite');
-  assert.equal(health.scannerProvider, 'cloudflare-workers-ai');
+  assert.equal(health.scannerModel, 'gemini-3.5-flash-lite');
+  assert.equal(health.scannerFallbackModel, 'command-a-vision-07-2025');
+  assert.equal(health.scannerSecondFallbackModel, null);
+  assert.equal(health.scannerProvider, 'google-gemini');
   assert.equal(health.scannerVisionFallbackConfigured, false);
   assert.equal(health.scannerMultiImage, true);
   assert.equal(health.foodSpriteConfigured, false);
@@ -630,9 +630,8 @@ test('food photo and label go straight to Gemini', async t => {
   assert.equal(geminiCalls, 2);
 });
 
-test('meal photo starts with Cloudflare Gemma then Gemini Flash Lite models', async t => {
+test('meal photo starts with Gemini 3.5 Flash Lite then Command A Vision', async t => {
   const calls = [];
-  let cloudflareCalls = 0;
   const upstream = http.createServer((req, res) => {
     let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
       calls.push(req.url);
@@ -640,15 +639,18 @@ test('meal photo starts with Cloudflare Gemma then Gemini Flash Lite models', as
         res.writeHead(429, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: { message: 'quota' } }));
       }
-      if (String(req.url).includes('gemini-3.1-flash-lite')) {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ food_name: 'null', serving_description: 'null', estimated_calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0, confidence: 'low' }) }] } }] }));
-      }
-      cloudflareCalls += 1;
+      assert.equal(req.url, '/v2/chat');
       const parsed = JSON.parse(body);
+      assert.equal(parsed.model, 'command-a-vision-07-2025');
       assert.equal(parsed.messages[0].content.filter(part => part.type === 'image_url').length, 1);
+      const estimate = {
+        food_name: 'Command Apple', serving_description: '1 apple', estimated_calories: 95,
+        protein_g: 0.5, carbs_g: 25, fat_g: 0.3, fiber_g: 4.4, sugar_g: 19,
+        ingredients: [{ name: 'Apple', quantity: '1 apple', source: 'USDA', estimated_calories: 95, protein_g: 0.5, carbs_g: 25, fat_g: 0.3, fiber_g: 4.4, sugar_g: 19 }],
+        confidence: 'high',
+      };
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ success: true, result: { choices: [{ message: { content: JSON.stringify({ food_name: 'null', serving_description: 'null', estimated_calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0, confidence: 'low' }) } }] } }));
+      return res.end(JSON.stringify({ message: { content: [{ type: 'text', text: JSON.stringify(estimate) }] } }));
     });
   });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
@@ -657,6 +659,8 @@ test('meal photo starts with Cloudflare Gemma then Gemini Flash Lite models', as
   const { base } = await startServer(t, {
     GEMINI_API_KEY: 'test-gemini-key',
     GEMINI_API_BASE: upstreamBase,
+    COHERE_API_KEY: 'test-cohere-key',
+    COHERE_API_BASE: upstreamBase,
     CLOUDFLARE_API_TOKEN: 'test-cloudflare-token',
     CLOUDFLARE_ACCOUNT_ID: 'test-account',
     CLOUDFLARE_AI_BASE_URL: upstreamBase,
@@ -664,13 +668,12 @@ test('meal photo starts with Cloudflare Gemma then Gemini Flash Lite models', as
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
   const imageBase64 = Buffer.alloc(300, 7).toString('base64');
   const response = await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/png', imageBase64 }) });
-  assert.equal(response.status, 502);
-  assert.equal((await response.json()).code, 'scanner_retry');
-  assert.equal(cloudflareCalls, 1);
-  assert.equal(calls.length, 3);
-  assert.match(calls[0], /gemma-4-26b-a4b-it/);
-  assert.match(calls[1], /gemini-3.5-flash-lite/);
-  assert.match(calls[2], /gemini-3.1-flash-lite/);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).food_name, 'Command Apple');
+  assert.equal(calls.length, 2);
+  assert.match(calls[0], /gemini-3.5-flash-lite/);
+  assert.equal(calls[1], '/v2/chat');
+  assert.equal(calls.some(url => url.includes('gemma-4') || url.includes('gemini-3.1')), false);
 });
 
 test('front pack photo keeps exact product and asks for unknown pack weight', async t => {
@@ -678,18 +681,21 @@ test('front pack photo keeps exact product and asks for unknown pack weight', as
     if (String(req.url).startsWith('/search?') || String(req.url).startsWith('/cgi/search.pl?')) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ hits: [] })); }
     let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
       const parsed = JSON.parse(body);
-      assert.match(parsed.messages[0].content[0].text, /exact brand and exact product/);
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ success: true, result: { choices: [{ message: { content: JSON.stringify({ food_name: 'No!ce Salted Tapioca Chips No Palm Oil', brand: 'No!ce', serving_description: '1 pack (~100g)', quantity: '100 g', serving_grams: 100, needs_pack_weight: true, estimated_calories: 140, protein_g: 1, carbs_g: 20, fat_g: 6.5, sodium_mg: 999, saturated_fat_g: 9, confidence: 'high' }) } }] } }));
+      if (parsed.tools?.[0]?.google_search) {
+        return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ exact_match: false }) }] } }] }));
+      }
+      assert.match(parsed.contents[0].parts[0].text, /exact brand and exact product/);
+      const estimate = { food_name: 'No!ce Salted Tapioca Chips No Palm Oil', brand: 'No!ce', serving_description: '1 pack (~100g)', quantity: '100 g', serving_grams: 100, needs_pack_weight: true, estimated_calories: 140, protein_g: 1, carbs_g: 20, fat_g: 6.5, sodium_mg: 999, saturated_fat_g: 9, confidence: 'high' };
+      return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(estimate) }] } }] }));
     });
   });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
   t.after(() => upstream.close());
   const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
   const { base } = await startServer(t, {
-    CLOUDFLARE_API_TOKEN: 'test-cloudflare-token',
-    CLOUDFLARE_ACCOUNT_ID: 'test-account',
-    CLOUDFLARE_AI_BASE_URL: upstreamBase,
+    GEMINI_API_KEY: 'test-gemini-key',
+    GEMINI_API_BASE: upstreamBase,
     OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
@@ -723,23 +729,25 @@ test('front only Kurkure uses Google grounding for exact weight sodium and nutri
           source_name: 'Blinkit', source_url: 'https://blinkit.com/prn/kurkure-chatpata-masala-jowar-puffs/prid/751634', confidence: 'high'
         }) }] }, groundingMetadata: { groundingChunks: [{ web: { uri: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/test', title: 'blinkit.com' } }] } }] }));
       }
-      return res.end(JSON.stringify({ success: true, result: { choices: [{ message: { content: JSON.stringify({
+      assert.match(req.url, /gemini-3.5-flash-lite/);
+      return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({
         food_name: 'Kurkure Jowar Puffs Chatpata Masala', brand: 'Kurkure', product_variant: 'Chatpata Masala', price_inr: 20,
         claims: ['Power of Millet', 'Baked Not Fried', 'Made with No Palm Oil'], printed_per_serve_calories: 104,
         serving_description: '1 pack', needs_pack_weight: true, estimated_calories: 104, protein_g: 1, carbs_g: 12, fat_g: 6, confidence: 'medium'
-      }) } }] } }));
+      }) }] } }] }));
     });
   });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
   t.after(() => upstream.close());
   const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
   const { base } = await startServer(t, {
-    CLOUDFLARE_API_TOKEN: 'test-token', CLOUDFLARE_ACCOUNT_ID: 'test-account', CLOUDFLARE_AI_BASE_URL: upstreamBase,
     GEMINI_API_KEY: 'test-gemini-key', GEMINI_API_BASE: upstreamBase, OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
   const result = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.alloc(300, 7).toString('base64') }) })).json();
   assert.equal(calls.length, 2);
+  assert.match(calls[0], /gemini-3.5-flash-lite/);
+  assert.match(calls[1], /gemini-3.5-flash-lite/);
   assert.equal(result.pack_weight_grams, 56.2);
   assert.equal(result.label_serving_grams, 20);
   assert.equal(result.estimated_calories, 292);
@@ -750,18 +758,18 @@ test('front only Kurkure uses Google grounding for exact weight sodium and nutri
 });
 
 
-test('packet scan sends front and back label together to Gemma', async t => {
+test('packet scan sends front and back label together to Gemini 3.5 Flash Lite', async t => {
   const upstream = http.createServer((req, res) => {
     let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
       const parsed = JSON.parse(body);
-      const content = parsed.messages[0].content;
+      const content = parsed.contents[0].parts;
       assert.match(content[0].text, /Image 1 is the front of the pack/);
       assert.match(content[0].text, /Image 2 is the back nutrition label/);
-      assert.equal(content.filter(part => part.type === 'image_url').length, 2);
+      assert.equal(content.filter(part => part.inlineData).length, 2);
       assert.equal(content[1].text, 'Image 1 is the front of the pack.');
       assert.equal(content[3].text, 'Image 2 is the back nutrition label.');
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ success: true, result: { choices: [{ message: { content: JSON.stringify({
+      return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({
         food_name: 'No!ce Salted Tapioca Chips No Palm Oil',
         brand: 'No!ce',
         quantity: '50 g',
@@ -779,16 +787,15 @@ test('packet scan sends front and back label together to Gemma', async t => {
         saturated_fat_g: 2,
         source_badges: ['front', 'back_label'],
         confidence: 'high',
-      }) } }] } }));
+      }) }] } }] }));
     });
   });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
   t.after(() => upstream.close());
   const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
   const { base } = await startServer(t, {
-    CLOUDFLARE_API_TOKEN: 'test-cloudflare-token',
-    CLOUDFLARE_ACCOUNT_ID: 'test-account',
-    CLOUDFLARE_AI_BASE_URL: upstreamBase,
+    GEMINI_API_KEY: 'test-gemini-key',
+    GEMINI_API_BASE: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
   const front = Buffer.alloc(300, 7).toString('base64');
@@ -828,18 +835,12 @@ test('packet scan sends front and back label together to Gemma', async t => {
   assert.equal(anonymous.status, 401);
 });
 
-test('packet scan fallback sends both photos to Gemini and unknown values stay unknown', async t => {
+test('packet scan sends both photos to Gemini and unknown values stay unknown', async t => {
   const calls = [];
   const upstream = http.createServer((req, res) => {
     let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
       calls.push(req.url);
       if (String(req.url).startsWith('/search?') || String(req.url).startsWith('/cgi/search.pl?')) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ hits: [] })); }
-      if (String(req.url).includes('gemma-4-26b-a4b-it')) {
-        const parsed = JSON.parse(body);
-        assert.equal(parsed.messages[0].content.filter(part => part.type === 'image_url').length, 2);
-        res.writeHead(429, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ success: false, errors: [{ code: 10000, message: 'quota' }] }));
-      }
       assert.match(req.url, /gemini-(3\.[51]|2\.5)-flash-lite/);
       const parsed = JSON.parse(body);
       if (parsed.tools?.[0]?.google_search) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ exact_match: false, confidence: 'low', ambiguity: 'multiple weights' }) }] }, groundingMetadata: { groundingChunks: [] } }] })); }
@@ -872,9 +873,6 @@ test('packet scan fallback sends both photos to Gemini and unknown values stay u
   const { base } = await startServer(t, {
     GEMINI_API_KEY: 'test-gemini-key',
     GEMINI_API_BASE: upstreamBase,
-    CLOUDFLARE_API_TOKEN: 'test-cloudflare-token',
-    CLOUDFLARE_ACCOUNT_ID: 'test-account',
-    CLOUDFLARE_AI_BASE_URL: upstreamBase,
     OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
@@ -889,7 +887,8 @@ test('packet scan fallback sends both photos to Gemini and unknown values stay u
       ],
     }),
   })).json();
-  assert.equal(calls.length, 10);
+  assert.equal(calls.length, 9);
+  assert.equal(calls.some(url => url.includes('gemma-4')), false);
   assert.equal(result.needs_pack_weight, true);
   assert.equal(result.serving_description, '1 pack');
   assert.equal(result.quantity, undefined);

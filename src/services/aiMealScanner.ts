@@ -352,10 +352,16 @@ async function enrichWithOwnKeyPacketSearch(
 ): Promise<ScannerEstimate> {
   const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g']
     .some(field => estimate[field as keyof ScannerEstimate] === undefined);
-  const needsSearch = kind === 'photo'
-    ? Boolean(estimate.brand && (estimate.needs_pack_weight || estimate.pack_weight_grams || /\bpack\b/i.test(estimate.serving_description)))
-    : estimate.needs_pack_weight === true || !estimate.pack_weight_grams || missingOptional;
-  if (!needsSearch || !estimate.brand) return estimate;
+  const packaged = kind !== 'photo' || Boolean(
+    estimate.brand || estimate.product_variant || estimate.price_inr !== undefined ||
+    estimate.claims?.length || estimate.needs_pack_weight ||
+    estimate.pack_weight_grams || /\bpack\b/i.test(estimate.serving_description || ''),
+  );
+  const needsSearch = packaged && (
+    kind === 'photo' || estimate.needs_pack_weight === true ||
+    !estimate.pack_weight_grams || missingOptional
+  );
+  if (!needsSearch || !(estimate.brand || estimate.food_name)) return estimate;
   for (const model of PACKET_SEARCH_MODELS) {
     try {
       const body = JSON.stringify({
