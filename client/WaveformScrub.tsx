@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, PanResponder, useColorScheme, View } from 'react-native';
 import { dmChatTheme } from '../shared/chatContrast';
+import { useReducedMotion } from './Motion';
 
 export default React.memo(function WaveformScrub({ bars, progress, playing = false, own, onSeek }: {
   bars: number[];
@@ -10,6 +11,9 @@ export default React.memo(function WaveformScrub({ bars, progress, playing = fal
   onSeek: (fraction: number) => void;
 }) {
   const dm = dmChatTheme(useColorScheme());
+  const reducedMotion = useReducedMotion();
+  const onSeekRef = useRef(onSeek);
+  onSeekRef.current = onSeek;
   const widthRef = useRef(1);
   const pulse = useRef(new Animated.Value(0)).current;
   const clamped = Math.min(1, Math.max(0, progress));
@@ -21,7 +25,7 @@ export default React.memo(function WaveformScrub({ bars, progress, playing = fal
   }, [nextPlayedCount]);
 
   useEffect(() => {
-    if (!playing) {
+    if (!playing || reducedMotion) {
       pulse.stopAnimation();
       Animated.timing(pulse, {
         toValue: 0,
@@ -39,9 +43,9 @@ export default React.memo(function WaveformScrub({ bars, progress, playing = fal
     );
     loop.start();
     return () => loop.stop();
-  }, [playing, pulse]);
+  }, [playing, pulse, reducedMotion]);
 
-  const seekFromX = (x: number) => onSeek(Math.min(1, Math.max(0, x / Math.max(1, widthRef.current))));
+  const seekFromX = (x: number) => onSeekRef.current(Math.min(1, Math.max(0, x / Math.max(1, widthRef.current))));
   const pan = useRef(PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
@@ -54,6 +58,11 @@ export default React.memo(function WaveformScrub({ bars, progress, playing = fal
     <View
       accessibilityLabel="Seek voice note"
       accessibilityRole="adjustable"
+      accessibilityActions={[{ name: 'increment', label: 'Seek forward' }, { name: 'decrement', label: 'Seek back' }]}
+      onAccessibilityAction={event => {
+        const step = event.nativeEvent.actionName === 'increment' ? 0.1 : -0.1;
+        onSeekRef.current(Math.min(1, Math.max(0, clamped + step)));
+      }}
       onLayout={event => { widthRef.current = event.nativeEvent.layout.width; }}
       {...pan.panHandlers}
       style={{ flexDirection: 'row', alignItems: 'center', gap: 1.5, flex: 1, minWidth: 0, height: 30, overflow: 'hidden' }}

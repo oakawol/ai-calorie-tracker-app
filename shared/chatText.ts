@@ -7,12 +7,13 @@ export function parseChatMarkdown(content: string): ChatTextSegment[] {
   lines.forEach((rawLine, lineIndex) => {
     if (lineIndex > 0) segments.push({ text: '\n' });
     let line = rawLine.trimEnd();
+    if (/^\s*```/.test(line)) return;
     let forceBold = false;
     const heading = line.match(/^\s{0,3}#{1,6}\s+(.*)$/);
     if (heading) { line = heading[1] || ''; forceBold = true; }
     const bullet = line.match(/^(\s*)[-*+]\s+(.*)$/);
     if (bullet) line = `${bullet[1] || ''}• ${bullet[2] || ''}`;
-    const pattern = /(\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|\*[^*\n]+\*)/g;
+    const pattern = /(\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|\*(?=\S)[^*\n]*?\S\*)/g;
     let last = 0;
     for (const match of line.matchAll(pattern)) {
       const index = match.index ?? 0;

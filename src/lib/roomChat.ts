@@ -266,7 +266,11 @@ export function roomLinkPreviewImageUri(
 ): Promise<string | null> {
   const key = `${roomId}:${messageId}:${kind}`;
   const cached = linkPreviewImageCache.get(key);
-  if (cached) return cached;
+  if (cached) {
+    linkPreviewImageCache.delete(key);
+    linkPreviewImageCache.set(key, cached);
+    return cached;
+  }
   const load = (async () => {
     const token = await oracleSessionToken();
     if (!token) return null;
@@ -280,11 +284,15 @@ export function roomLinkPreviewImageUri(
     if (!bytes.length || bytes.length > 2 * 1024 * 1024) return null;
     return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
   })().catch(() => null);
-  if (linkPreviewImageCache.size > 80) {
+  while (linkPreviewImageCache.size >= 80) {
     const oldestKey = linkPreviewImageCache.keys().next().value;
-    if (oldestKey !== undefined) linkPreviewImageCache.delete(oldestKey);
+    if (oldestKey === undefined) break;
+    linkPreviewImageCache.delete(oldestKey);
   }
   linkPreviewImageCache.set(key, load);
+  void load.then(result => {
+    if (!result && linkPreviewImageCache.get(key) === load) linkPreviewImageCache.delete(key);
+  });
   return load;
 }
 
@@ -761,11 +769,21 @@ function bytesToBase64(bytes: Uint8Array): string {
   return out;
 }
 
-async function fetchWithTimeout(input: string, init: RequestInit, timeoutMs = 20000): Promise<Response> {
+async function fetchBytesWithTimeout(
+  input: string,
+  init: RequestInit,
+  timeoutMs: number,
+  unavailableMessage: string,
+): Promise<{ bytes: Uint8Array; contentType: string | null }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(input, { ...init, signal: controller.signal });
+    const response = await fetch(input, { ...init, signal: controller.signal });
+    if (!response.ok) throw new Error(unavailableMessage);
+    return {
+      bytes: new Uint8Array(await response.arrayBuffer()),
+      contentType: response.headers.get('content-type'),
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -778,12 +796,14 @@ export async function roomMediaBytes(
 ): Promise<{ bytes: Uint8Array; mimeType: string }> {
   const token = await oracleSessionToken();
   if (!token) throw new Error('Sign in again.');
-  const response = await fetchWithTimeout(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/${variant}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  }, 25000);
-  if (!response.ok) throw new Error('This media is no longer available.');
-  const mimeType = response.headers.get('content-type')?.split(';')[0] || 'application/octet-stream';
-  return { bytes: new Uint8Array(await response.arrayBuffer()), mimeType };
+  const { bytes, contentType } = await fetchBytesWithTimeout(
+    `${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/${variant}`,
+    { headers: { Authorization: `Bearer ${token}` } },
+    variant === 'preview' ? 60000 : 600000,
+    'This media is no longer available.',
+  );
+  const mimeType = contentType?.split(';')[0] || 'application/octet-stream';
+  return { bytes, mimeType };
 }
 
 async function fetchRoomVideoSource(
@@ -840,10 +860,14 @@ export async function roomVideoBytes(
   message: RoomMessage,
 ): Promise<{ bytes: Uint8Array; mimeType: string }> {
   const source = await fetchRoomVideoSource(roomId, message.id);
-  const response = await fetchWithTimeout(source.uri, { headers: source.headers }, 60000);
-  if (!response.ok) throw new Error('This video is no longer available.');
-  const mimeType = response.headers.get('content-type')?.split(';')[0] || message.mimeType || 'video/mp4';
-  return { bytes: new Uint8Array(await response.arrayBuffer()), mimeType };
+  const { bytes, contentType } = await fetchBytesWithTimeout(
+    source.uri,
+    { headers: source.headers },
+    600000,
+    'This video is no longer available.',
+  );
+  const mimeType = contentType?.split(';')[0] || message.mimeType || 'video/mp4';
+  return { bytes, mimeType };
 }
 
 export async function videoStorageStatus(): Promise<VideoStorageStatus | null> {
@@ -921,13 +945,15 @@ export function removeCachedRoomMediaById(roomId: string, messageId: string): vo
 async function roomThumbBytes(roomId: string, messageId: string): Promise<{ bytes: Uint8Array; mimeType: string }> {
   const token = await oracleSessionToken();
   if (!token) throw new Error('Sign in again.');
-  const response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/thumb`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!response.ok) throw new Error('Thumbnail not found.');
+  const { bytes, contentType } = await fetchBytesWithTimeout(
+    `${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/thumb`,
+    { headers: { Authorization: `Bearer ${token}` } },
+    30000,
+    'Thumbnail not found.',
+  );
   return {
-    bytes: new Uint8Array(await response.arrayBuffer()),
-    mimeType: normalizeRoomImageMimeType(response.headers.get('content-type')) || 'image/jpeg',
+    bytes,
+    mimeType: normalizeRoomImageMimeType(contentType) || 'image/jpeg',
   };
 }
 
@@ -1363,9 +1389,14 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
     const token = await oracleSessionToken();
     if (!token || closed) { onState(false); return; }
     const url = `${CALORIE_API_URL.replace(/^http/, 'ws')}/rooms/socket`;
-    socket = new WebSocket(url);
-    socket.onopen = () => { socket?.send(JSON.stringify({ type: 'auth', token })); };
-    socket.onmessage = event => {
+    const current = new WebSocket(url);
+    socket = current;
+    current.onopen = () => {
+      if (socket !== current) return;
+      current.send(JSON.stringify({ type: 'auth', token }));
+    };
+    current.onmessage = event => {
+      if (socket !== current) return;
       try {
         const parsed = JSON.parse(String(event.data)) as RoomSocketEvent;
         if (parsed.type === 'pong') {
@@ -1380,11 +1411,12 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
           onState(true);
           if (heartbeat) clearInterval(heartbeat);
           heartbeat = setInterval(() => {
+            if (socket !== current) return;
             if (Date.now() - lastPongAt > 65000) {
-              try { socket?.close(); } catch { /* reconnect handles it */ }
+              try { current.close(); } catch { /* reconnect handles it */ }
               return;
             }
-            try { socket?.send(JSON.stringify({ type: 'ping' })); } catch { /* reconnect handles it */ }
+            try { current.send(JSON.stringify({ type: 'ping' })); } catch { /* reconnect handles it */ }
           }, 25000);
         }
         if (parsed.type === 'music') {
@@ -1396,8 +1428,13 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
         onEvent(parsed);
       } catch { /* ignore */ }
     };
-    socket.onerror = () => { try { socket?.close(); } catch { /* already closed */ } };
-    socket.onclose = () => {
+    current.onerror = () => {
+      if (socket !== current) return;
+      try { current.close(); } catch { /* already closed */ }
+    };
+    current.onclose = () => {
+      if (socket !== current) return;
+      socket = null;
       ready = false;
       if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
       onState(false);

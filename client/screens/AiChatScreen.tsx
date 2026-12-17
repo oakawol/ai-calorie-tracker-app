@@ -992,7 +992,13 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
     const pending = retry ?? { clientMessageId: newClientId(), content: message || 'What is in this photo? How does this food look?' };
     setFailedSend(null);
     if (photo) {
-      messagePhotoThumbsRef.current.set(pending.clientMessageId, `data:${photo.mimeType};base64,${photo.base64}`);
+      messagePhotoThumbsRef.current.delete(pending.clientMessageId);
+      messagePhotoThumbsRef.current.set(pending.clientMessageId, photo.uri);
+      while (messagePhotoThumbsRef.current.size > 8) {
+        const oldest = messagePhotoThumbsRef.current.keys().next().value;
+        if (!oldest) break;
+        messagePhotoThumbsRef.current.delete(oldest);
+      }
     }
     const optimistic: ChatMessage = {
       id: `local-${pending.clientMessageId}`, clientMessageId: pending.clientMessageId,
@@ -1318,6 +1324,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
               <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 21, borderBottomRightRadius: 7, paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}>
                 {!!(message.clientMessageId && messagePhotoThumbsRef.current.get(message.clientMessageId)) && (
                   <Image
+                    accessibilityLabel="Attached photo"
                     source={{ uri: messagePhotoThumbsRef.current.get(message.clientMessageId)! }}
                     style={{ width: 160, height: 120, borderRadius: 12 }}
                     resizeMode="cover"
