@@ -70,30 +70,30 @@ export function floatingChatHeaderClearance(width: number, safeTop: number): num
 export function floatingChatGlass(dark: boolean, wallpaper: boolean) {
   if (wallpaper) {
     return {
-      circle: 'rgba(18,18,24,0.72)',
-      pill: 'rgba(18,18,24,0.68)',
-      composer: dark ? 'rgba(24,24,30,0.88)' : 'rgba(255,255,255,0.91)',
-      border: 'rgba(255,255,255,0.18)',
+      circle: 'rgba(255,255,255,0.10)',
+      pill: 'rgba(255,255,255,0.09)',
+      composer: dark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.68)',
+      border: 'rgba(255,255,255,0.22)',
       text: '#FFFFFF',
-      muted: 'rgba(255,255,255,0.90)',
-      gradient: ['rgba(0,0,0,0.58)', 'rgba(0,0,0,0.28)', 'rgba(0,0,0,0)'] as const,
+      muted: 'rgba(255,255,255,0.88)',
+      gradient: ['rgba(0,0,0,0.32)', 'rgba(0,0,0,0.10)', 'rgba(0,0,0,0)'] as const,
     };
   }
   if (dark) {
     return {
-      circle: 'rgba(28,28,34,0.80)',
-      pill: 'rgba(24,24,32,0.70)',
-      composer: 'rgba(24,24,30,0.88)',
-      border: 'rgba(255,255,255,0.15)',
+      circle: 'rgba(255,255,255,0.08)',
+      pill: 'rgba(255,255,255,0.07)',
+      composer: 'rgba(255,255,255,0.08)',
+      border: 'rgba(255,255,255,0.18)',
       text: '#FFFFFF',
       muted: 'rgba(224,224,236,1)',
-      gradient: ['rgba(0,0,0,0.46)', 'rgba(0,0,0,0.20)', 'rgba(0,0,0,0)'] as const,
+      gradient: ['rgba(0,0,0,0.32)', 'rgba(0,0,0,0.10)', 'rgba(0,0,0,0)'] as const,
     };
   }
   return {
-    circle: 'rgba(255,255,255,0.80)',
-    pill: 'rgba(255,255,255,0.75)',
-    composer: 'rgba(255,255,255,0.91)',
+    circle: 'rgba(255,255,255,0.68)',
+    pill: 'rgba(255,255,255,0.64)',
+    composer: 'rgba(255,255,255,0.72)',
     border: 'rgba(15,15,25,0.11)',
     text: '#0C0C12',
     muted: '#454556',

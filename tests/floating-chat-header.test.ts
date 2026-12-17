@@ -30,8 +30,8 @@ describe('floating chat header', () => {
   });
 
   it('uses translucent glass in pure black and pure white', () => {
-    expect(floatingChatGlass(true, false).circle).toBe('rgba(28,28,34,0.80)');
-    expect(floatingChatGlass(false, false).circle).toBe('rgba(255,255,255,0.80)');
+    expect(floatingChatGlass(true, false).circle).toBe('rgba(255,255,255,0.08)');
+    expect(floatingChatGlass(false, false).circle).toBe('rgba(255,255,255,0.68)');
     expect(floatingChatGlass(false, true).text).toBe('#FFFFFF');
     expect(roomChat).toContain("backgroundColor: 'transparent'");
     expect(roomChat).toContain('styles.floatingNamePill');

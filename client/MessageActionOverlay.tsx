@@ -37,7 +37,7 @@ function HoldableReactionButton({
   const chargeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const burstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chargedRef = useRef(false);
-  const burstedRef = useRef(false);
+  const sentRef = useRef(false);
 
   const clearTimers = () => {
     if (chargeTimerRef.current) clearTimeout(chargeTimerRef.current);
@@ -54,13 +54,14 @@ function HoldableReactionButton({
       onPressIn={() => {
         clearTimers();
         chargedRef.current = false;
-        burstedRef.current = false;
+        sentRef.current = false;
         chargeTimerRef.current = setTimeout(() => {
           chargedRef.current = true;
           void hapticRingTick();
           onChargeChange(emoji);
           burstTimerRef.current = setTimeout(() => {
-            burstedRef.current = true;
+            if (sentRef.current) return;
+            sentRef.current = true;
             onChargeChange(null);
             void hapticStrongSelection();
             onReact(emoji, { burst: true });
@@ -69,10 +70,14 @@ function HoldableReactionButton({
       }}
       onPressOut={() => {
         const wasCharged = chargedRef.current;
-        const wasBursted = burstedRef.current;
         clearTimers();
         onChargeChange(null);
-        if (!wasCharged && !wasBursted) {
+        if (sentRef.current) return;
+        sentRef.current = true;
+        if (wasCharged) {
+          void hapticStrongSelection();
+          onReact(emoji, { burst: true });
+        } else {
           void hapticTabSelect();
           onReact(emoji);
         }
