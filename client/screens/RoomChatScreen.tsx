@@ -6,7 +6,7 @@ import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
-import { Ban, Bell, BellOff, Camera, Globe, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreHorizontal, Copy, Pause, Play, Square, Video, Plus, Search, Send, Smile, Trash2, Users, X, Footprints } from 'lucide-react-native';
+import { Ban, Bell, BellOff, Camera, Globe, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreHorizontal, Copy, Pause, Play, Square, Video, Plus, Search, Send, Trash2, Users, X, Footprints, Sticker, Gamepad2, Dices, Coins } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
@@ -40,7 +40,7 @@ import ProfileAvatar from '../ProfileAvatar';
 import RoomProfile from '../RoomProfile';
 import RoomVideoModal from '../RoomVideoModal';
 import MessageActionOverlay from '../MessageActionOverlay';
-import { AnimatedBell, EnterMotion, MotionPressable, PopValue, FeedbackPressable } from '../Motion';
+import { AnimatedBell, EnterMotion, MotionPressable, PopValue, FeedbackPressable, useReducedMotion } from '../Motion';
 import MessageSwipe from '../MessageSwipe';
 import ReplyPreviewBar from '../ReplyPreviewBar';
 import { memberDisplayName, roomDisplayTitle } from '../../shared/chatProfile';
@@ -1435,29 +1435,38 @@ function mentionQueryForDraft(value: string): string | null {
 const RoomComposer = forwardRef<RoomComposerHandle, {
   initialValue: string;
   busy: boolean;
+  attachOpen: boolean;
   composerBottom: Animated.Value;
   dm: ReturnType<typeof dmChatTheme>;
   floatingGlass: ReturnType<typeof floatingChatGlass>;
   onChangeText: (value: string) => void;
-  onCamera: () => void;
   onSend: () => void;
   onRecord: () => void;
-  onGallery: () => void;
-  onEmoji: () => void;
   onAttach: () => void;
 }>(function RoomComposer({
-  initialValue, busy, composerBottom, dm, floatingGlass,
-  onChangeText, onCamera, onSend, onRecord, onGallery, onEmoji, onAttach,
+  initialValue, busy, attachOpen, composerBottom, dm, floatingGlass,
+  onChangeText, onSend, onRecord, onAttach,
 }, ref) {
   const [text, setText] = useState(initialValue);
+  const reducedMotion = useReducedMotion();
+  const plusTurn = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const animation = reducedMotion
+      ? Animated.timing(plusTurn, { toValue: attachOpen ? 1 : 0, duration: 90, easing: Easing.out(Easing.quad), useNativeDriver: true })
+      : Animated.spring(plusTurn, { toValue: attachOpen ? 1 : 0, damping: 16, stiffness: 260, mass: 0.7, useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [attachOpen, plusTurn, reducedMotion]);
   useImperativeHandle(ref, () => ({
     setText: value => setText(value),
   }), []);
   const hasText = text.trim().length > 0;
   return (
     <Animated.View style={[styles.composer, styles.floatingGlass, { backgroundColor: floatingGlass.composer, borderColor: floatingGlass.border, marginBottom: composerBottom }]}>
-      <FeedbackPressable accessibilityLabel="Camera" onPress={onCamera} style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: dm.accent, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-        <Camera size={23} color="#FFFFFF" fill="#FFFFFF" />
+      <FeedbackPressable accessibilityLabel={attachOpen ? 'Close attachments' : 'Add to chat'} accessibilityState={{ expanded: attachOpen }} onPress={onAttach} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: '#F97316', alignItems: 'center', justifyContent: 'center', flexShrink: 0, shadowColor: '#F97316', shadowOpacity: 0.45, shadowRadius: 10, shadowOffset: { width: 0, height: 3 }, elevation: 5 }}>
+        <Animated.View style={{ transform: [{ rotate: plusTurn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '45deg'] }) }] }}>
+          <Plus size={26} color="#FFFFFF" strokeWidth={2.4} />
+        </Animated.View>
       </FeedbackPressable>
       <TextInput
         accessibilityLabel="Type a message"
@@ -1467,31 +1476,20 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
         placeholder="Message"
         placeholderTextColor={dm.placeholder}
         selectionColor={dm.accent}
-        style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: dm.inputText, ...CHAT_INPUT_STYLE, fontSize: 16, lineHeight: 22, minHeight: 40, maxHeight: 104, paddingTop: 8, paddingBottom: 8, paddingHorizontal: 4 }}
+        style={{ flex: 1, flexBasis: 0, flexShrink: 1, minWidth: 0, color: dm.inputText, ...CHAT_INPUT_STYLE, fontSize: 16, lineHeight: 22, minHeight: 42, maxHeight: 104, paddingTop: 9, paddingBottom: 9, paddingHorizontal: 8 }}
         onChangeText={value => {
           setText(value);
           onChangeText(value);
         }}
       />
       {hasText ? (
-        <FeedbackPressable accessibilityLabel="Send message" disabled={busy} onPress={onSend} style={{ minWidth: 52, height: 42, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        <FeedbackPressable accessibilityLabel="Send message" disabled={busy} onPress={onSend} style={{ minWidth: 54, height: 42, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
           <Text style={{ color: dm.accent, fontSize: 16, fontWeight: '800' }}>Send</Text>
         </FeedbackPressable>
       ) : (
-        <>
-          <FeedbackPressable accessibilityLabel="Record voice note" disabled={busy} onPress={onRecord} style={[styles.iconButton, styles.composerIcon]}>
-            <Mic size={25} color={dm.icon} strokeWidth={2.1} />
-          </FeedbackPressable>
-          <FeedbackPressable accessibilityLabel="Gallery" onPress={onGallery} style={[styles.iconButton, styles.composerIcon]}>
-            <ImageIcon size={25} color={dm.icon} strokeWidth={2.1} />
-          </FeedbackPressable>
-          <FeedbackPressable accessibilityLabel="Stickers and emoji" onPress={onEmoji} style={[styles.iconButton, styles.composerIcon]}>
-            <Smile size={25} color={dm.icon} strokeWidth={2.1} />
-          </FeedbackPressable>
-          <FeedbackPressable accessibilityLabel="More attachments" onPress={onAttach} style={[styles.iconButton, styles.composerIcon]}>
-            <Plus size={26} color={dm.icon} strokeWidth={2.1} />
-          </FeedbackPressable>
-        </>
+        <FeedbackPressable accessibilityLabel="Record voice note" disabled={busy} onPress={onRecord} style={[styles.iconButton, styles.composerIcon]}>
+          <Mic size={26} color={dm.icon} strokeWidth={2.1} />
+        </FeedbackPressable>
       )}
     </Animated.View>
   );
@@ -1655,7 +1653,25 @@ export default function RoomChatScreen() {
   const [editing, setEditing] = useState<RoomMessage | null>(null);
   const [actionFor, setActionFor] = useState<RoomMessage | null>(null);
   const [showEmoji, setShowEmoji] = useState(false);
+  const [stickerMode, setStickerMode] = useState(false);
   const [showAttach, setShowAttach] = useState(false);
+  const [attachMounted, setAttachMounted] = useState(false);
+  const [attachPanel, setAttachPanel] = useState<'main' | 'games'>('main');
+  const attachAnim = useRef(new Animated.Value(0)).current;
+  const reducedMotion = useReducedMotion();
+  useEffect(() => {
+    if (showAttach) {
+      setAttachMounted(true);
+      const animation = reducedMotion
+        ? Animated.timing(attachAnim, { toValue: 1, duration: 140, easing: Easing.out(Easing.quad), useNativeDriver: true })
+        : Animated.spring(attachAnim, { toValue: 1, damping: 19, stiffness: 240, mass: 0.8, useNativeDriver: true });
+      animation.start();
+      return () => animation.stop();
+    }
+    const animation = Animated.timing(attachAnim, { toValue: 0, duration: reducedMotion ? 90 : 170, easing: Easing.in(Easing.quad), useNativeDriver: true });
+    animation.start(({ finished }) => { if (finished) { setAttachMounted(false); setAttachPanel('main'); } });
+    return () => animation.stop();
+  }, [showAttach, attachAnim, reducedMotion]);
   const [showCreate, setShowCreate] = useState(false);
   const [notificationRoomId, setNotificationRoomId] = useState<string | null>(null);
   const [notificationBusy, setNotificationBusy] = useState(false);
@@ -2635,11 +2651,32 @@ export default function RoomChatScreen() {
     setShowEmoji(false);
   });
 
-  const pickGalleryAssets = async (limit: number) => {
+  const sendGameResult = (text: string) => act(async () => {
+    if (!activeRoom) return;
+    await enqueueMessage({
+      clientId: newClientMessageId(), roomId: activeRoom.id, kind: 'text',
+      text, replyTo: replyTo?.id, createdAt: Date.now(), attempts: 0,
+    });
+    setReplyTo(null);
+    setShowAttach(false);
+  });
+
+  const sendStickerEmoji = (emoji: string) => act(async () => {
+    if (!activeRoom) return;
+    await enqueueMessage({
+      clientId: newClientMessageId(), roomId: activeRoom.id, kind: 'text',
+      text: emoji, replyTo: replyTo?.id, createdAt: Date.now(), attempts: 0,
+    });
+    setReplyTo(null);
+    setShowEmoji(false);
+    setStickerMode(false);
+  });
+
+  const pickGalleryAssets = async (limit: number, mediaTypes: Array<'images' | 'videos'> = ['images', 'videos']) => {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) throw new Error('Photo permission was not granted.');
     const picked = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images', 'videos'],
+      mediaTypes,
       quality: 1,
       allowsMultipleSelection: true,
       selectionLimit: limit,
@@ -2674,11 +2711,11 @@ export default function RoomChatScreen() {
     }
   }));
 
-  const sendGalleryMedia = async () => {
+  const sendGalleryMedia = async (mediaTypes: Array<'images' | 'videos'> = ['images', 'videos']) => {
     setShowAttach(false);
     if (!activeRoom) return;
     await act(async () => {
-      const assets = await pickGalleryAssets(ROOM_ALBUM_MAX_PHOTOS);
+      const assets = await pickGalleryAssets(mediaTypes.length === 1 && mediaTypes[0] === 'videos' ? 1 : ROOM_ALBUM_MAX_PHOTOS, mediaTypes);
       if (!assets.length) return;
       const videos = assets.filter(asset => asset.type === 'video');
       if (videos.length > 0 && assets.length > 1) throw new Error('Videos go one at a time. Select one video or up to 30 photos.');
@@ -2776,37 +2813,6 @@ export default function RoomChatScreen() {
     setMessages(current => current.filter(message => !(message.queued && message.albumId === albumId)));
     setActiveAlbumUpload(null);
     showToast('Album upload cancelled');
-  };
-
-  const sendCurrentSteps = async () => {
-    setShowAttach(false);
-    if (!activeRoom) return;
-    await act(async () => {
-      const owner = n.user?.id;
-      const status = await getHealthStatus(owner);
-      if (!status.enabled) throw new Error(`Connect ${HEALTH_PROVIDER_NAME} first so your real steps can be sent.`);
-      const date = localDate();
-      const summary = await readHealthSummary(date, owner);
-      if (summary.steps === null) throw new Error(`Today steps are not available from ${HEALTH_PROVIDER_NAME} yet.`);
-      const steps = Math.max(0, Math.round(summary.steps));
-      const goal = Math.max(100, Math.round(n.profile.dailyStepsGoal ?? 10000));
-      const snapshot = {
-        steps,
-        goal,
-        distanceKm: stepsDistanceKm(steps, n.profile.height),
-        burnKcal: Math.max(0, Math.round(summary.activeCalories ?? stepsKcal(steps, n.profile.weight))),
-        date,
-        capturedAt: Date.now(),
-        source: HEALTH_PROVIDER_NAME,
-      };
-      await enqueueMessage({
-        clientId: newClientMessageId(), roomId: activeRoom.id, kind: 'steps',
-        text: stepsSnapshotText(snapshot), steps: snapshot, replyTo: replyTo?.id,
-        createdAt: Date.now(), attempts: 0,
-      });
-      setReplyTo(null);
-      void hapticButtonPress();
-    });
   };
 
   const startRecording = () => act(async () => {
@@ -4336,11 +4342,11 @@ export default function RoomChatScreen() {
       {showEmoji && (
         <View style={[styles.emojiRow, { backgroundColor: colors.card, borderColor: colors.line }]}>
           {EMOJIS.map((emoji, index) => (
-            <EnterMotion key={emoji} delay={index * 22}><MotionPressable accessibilityLabel={`Add emoji ${emoji}`} onPress={() => setDraft(current => current + emoji)} style={styles.emojiButton}>
+            <EnterMotion key={emoji} delay={index * 22}><MotionPressable accessibilityLabel={stickerMode ? `Send sticker ${emoji}` : `Add emoji ${emoji}`} onPress={() => { if (stickerMode) { void hapticButtonPress(); void sendStickerEmoji(emoji); } else setDraft(current => current + emoji); }} style={styles.emojiButton}>
               <Text style={{ fontSize: 22 }}>{emoji}</Text>
             </MotionPressable></EnterMotion>
           ))}
-          <FeedbackPressable accessibilityLabel="Close" onPress={() => setShowEmoji(false)} style={[styles.emojiButton, { borderWidth: 0, borderColor: 'transparent', borderRadius: 999, backgroundColor: colors.cardInner, width: 92 }]}>
+          <FeedbackPressable accessibilityLabel="Close" onPress={() => { setShowEmoji(false); setStickerMode(false); }} style={[styles.emojiButton, { borderWidth: 0, borderColor: 'transparent', borderRadius: 999, backgroundColor: colors.cardInner, width: 92 }]}>
             <Text style={{ color: colors.text, fontWeight: '900', fontSize: 13 }}>Close</Text>
           </FeedbackPressable>
         </View>
@@ -4456,6 +4462,102 @@ export default function RoomChatScreen() {
         members={activeRoom.members}
         colors={colors}
       />
+      {attachMounted && !recording && !voicePreview && (
+        <Animated.View
+          accessibilityLabel="Add to chat"
+          style={{
+            marginHorizontal: 10,
+            marginBottom: 8,
+            borderRadius: 30,
+            overflow: 'hidden',
+            borderWidth: 1,
+            borderColor: colorScheme === 'light' ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.22)',
+            backgroundColor: colorScheme === 'light' ? 'rgba(255,255,255,0.78)' : 'rgba(26,26,34,0.72)',
+            shadowColor: '#000000',
+            shadowOpacity: colorScheme === 'light' ? 0.16 : 0.5,
+            shadowRadius: 24,
+            shadowOffset: { width: 0, height: 10 },
+            elevation: 14,
+            opacity: attachAnim,
+            transform: [
+              { translateY: attachAnim.interpolate({ inputRange: [0, 1], outputRange: [reducedMotion ? 0 : 34, 0] }) },
+              { scale: attachAnim.interpolate({ inputRange: [0, 1], outputRange: [reducedMotion ? 1 : 0.96, 1] }) },
+            ],
+          }}
+        >
+          <LinearGradient
+            pointerEvents="none"
+            colors={colorScheme === 'light' ? ['rgba(255,255,255,0.85)', 'rgba(255,255,255,0.12)', 'rgba(249,115,22,0.08)'] : ['rgba(255,255,255,0.20)', 'rgba(255,255,255,0.03)', 'rgba(249,115,22,0.10)']}
+            locations={[0, 0.45, 1]}
+            style={StyleSheet.absoluteFill}
+          />
+          <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 24, right: 24, height: 1, backgroundColor: colorScheme === 'light' ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.38)' }} />
+          <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 16, gap: 12 }}>
+            <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: colorScheme === 'light' ? 'rgba(15,15,25,0.22)' : 'rgba(255,255,255,0.32)' }} />
+            <View>
+              <Text style={{ color: colors.text, fontSize: 20, lineHeight: 25, fontWeight: '900', letterSpacing: -0.3 }}>Add to chat</Text>
+              <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 2 }}>Photos, videos and documents together</Text>
+            </View>
+            {attachPanel === 'main' && (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {([
+                  { label: 'Photos', color: '#3B82F6', Icon: ImageIcon, onPress: () => void sendGalleryMedia(['images']) },
+                  { label: 'Videos', color: '#A855F7', Icon: Video, onPress: () => void sendGalleryMedia(['videos']) },
+                  { label: 'Documents', color: '#F59E0B', Icon: FileText, onPress: () => void sendDocument() },
+                  { label: 'Camera', color: '#EC4899', Icon: Camera, onPress: () => { setShowAttach(false); setShowCamera(true); } },
+                  { label: 'Stickers', color: '#14B8A6', Icon: Sticker, onPress: () => { setShowAttach(false); setStickerMode(true); setShowEmoji(true); } },
+                  { label: 'Games', color: '#F97316', Icon: Gamepad2, onPress: () => setAttachPanel('games') },
+                ] as const).map(({ label, color, Icon, onPress }) => (
+                  <FeedbackPressable
+                    key={label}
+                    accessibilityLabel={label}
+                    onPress={() => { void hapticStrongSelection(); onPress(); }}
+                    style={{
+                      flexBasis: '30%',
+                      flexGrow: 1,
+                      alignItems: 'center',
+                      gap: 7,
+                      paddingVertical: 12,
+                      paddingHorizontal: 2,
+                      borderRadius: 20,
+                      borderWidth: 1,
+                      borderColor: colorScheme === 'light' ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.12)',
+                      backgroundColor: colorScheme === 'light' ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.06)',
+                    }}
+                  >
+                    <View style={{ width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center', backgroundColor: `${color}2E`, borderWidth: 1, borderColor: `${color}55` }}>
+                      <Icon size={24} color={color} strokeWidth={2.1} />
+                    </View>
+                    <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: colors.text, fontSize: 12.5, lineHeight: 16, fontWeight: '800' }}>{label}</Text>
+                  </FeedbackPressable>
+                ))}
+              </View>
+            )}
+            {attachPanel === 'games' && (
+              <View style={{ gap: 8 }}>
+                {([
+                  { label: 'Roll dice', hint: 'Send a dice roll to the chat', color: '#F97316', Icon: Dices, onPress: () => void sendGameResult(`Dice roll: ${1 + Math.floor(Math.random() * 6)}`) },
+                  { label: 'Flip coin', hint: 'Heads or tails in the chat', color: '#EAB308', Icon: Coins, onPress: () => void sendGameResult(`Coin flip: ${Math.random() < 0.5 ? 'Heads' : 'Tails'}`) },
+                  { label: 'Rock paper scissors', hint: 'Your throw lands in the chat', color: '#6366F1', Icon: Gamepad2, onPress: () => void sendGameResult(`Rock paper scissors: ${['Rock', 'Paper', 'Scissors'][Math.floor(Math.random() * 3)]}`) },
+                ] as const).map(({ label, hint, color, Icon, onPress }) => (
+                  <FeedbackPressable key={label} accessibilityLabel={label} onPress={() => { void hapticStrongSelection(); onPress(); }} style={[styles.attachRow, { backgroundColor: colorScheme === 'light' ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: colorScheme === 'light' ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.12)' }]}>
+                    <View style={{ width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: `${color}2E`, borderWidth: 1, borderColor: `${color}55` }}>
+                      <Icon size={23} color={color} strokeWidth={2.1} />
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={{ color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '800' }}>{label}</Text>
+                      <Text style={{ color: colors.muted, fontSize: 12.5, lineHeight: 17 }}>{hint}</Text>
+                    </View>
+                  </FeedbackPressable>
+                ))}
+                <FeedbackPressable accessibilityLabel="Back to all attachments" onPress={() => setAttachPanel('main')} style={{ alignItems: 'center', paddingVertical: 11, borderRadius: 999, backgroundColor: colorScheme === 'light' ? 'rgba(15,15,25,0.06)' : 'rgba(255,255,255,0.08)' }}>
+                  <Text style={{ color: colors.text, fontWeight: '900', fontSize: 14 }}>Back</Text>
+                </FeedbackPressable>
+              </View>
+            )}
+          </View>
+        </Animated.View>
+      )}
       {voicePreview ? (
         <Animated.View style={{ marginBottom: composerBottom }}>
           <VoicePreviewBar
@@ -4515,12 +4617,10 @@ export default function RoomChatScreen() {
               typingActiveRef.current = false;
             }, 2500);
           }}
-          onCamera={() => setShowCamera(true)}
+          attachOpen={showAttach}
           onSend={() => { void hapticButtonPress(); void sendText(); }}
           onRecord={() => void startRecording()}
-          onGallery={() => void sendGalleryMedia()}
-          onEmoji={() => setShowEmoji(current => !current)}
-          onAttach={() => setShowAttach(true)}
+          onAttach={() => { void hapticStrongSelection(); setShowAttach(current => !current); }}
         />
       )}
       {!!toastText && (
@@ -4533,40 +4633,6 @@ export default function RoomChatScreen() {
           )}
         </View>
       )}
-      <SheetModal visible={showAttach} onClose={() => setShowAttach(false)}>
-          <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
-            <Text style={[styles.sheetTitle, { color: colors.text }]}>Send something</Text>
-            <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 19 }}>Write a caption in the message box first if you want one with your photo or video.</Text>
-            <FeedbackPressable accessibilityLabel="Document audio or file" onPress={() => void sendDocument()} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-              <View style={{ width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.blue }}>
-                <FileText size={22} color="#FFFFFF" />
-              </View>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '800' }}>Document, audio or file</Text>
-                <Text numberOfLines={2} style={{ color: colors.muted, fontSize: 12.5, lineHeight: 17 }}>Photos, videos, audio and documents in all major formats</Text>
-              </View>
-            </FeedbackPressable>
-            <FeedbackPressable accessibilityLabel="Photo or video from gallery" onPress={() => void sendGalleryMedia()} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-              <View style={{ width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.green }}>
-                <ImageIcon size={22} color="#FFFFFF" />
-              </View>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text numberOfLines={2} style={{ color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '800' }}>Photo or video from gallery</Text>
-                <Text numberOfLines={2} style={{ color: colors.muted, fontSize: 12.5, lineHeight: 17 }}>Up to 30 photos in one album. Videos one at a time.</Text>
-              </View>
-            </FeedbackPressable>
-            <FeedbackPressable accessibilityLabel="Send my current steps" onPress={() => void sendCurrentSteps()} style={[styles.attachRow, { backgroundColor: colors.cardInner }]}>
-              <View style={{ width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coral }}>
-                <Footprints size={23} color="#FFFFFF" fill="#FFFFFF" />
-              </View>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text numberOfLines={2} style={{ color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '800' }}>Send my current steps</Text>
-                <Text numberOfLines={2} style={{ color: colors.muted, fontSize: 12.5, lineHeight: 17 }}>Animated card with today goal and progress</Text>
-              </View>
-            </FeedbackPressable>
-            <CloseSheetButton onPress={() => setShowAttach(false)} colors={colors} />
-          </View>
-      </SheetModal>
       <SheetModal visible={!!albumDraft} onClose={() => setAlbumDraft(null)}>
         {!!albumDraft && (
           <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>

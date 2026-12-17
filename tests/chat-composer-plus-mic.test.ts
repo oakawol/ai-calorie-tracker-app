@@ -1,0 +1,48 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+
+const roomChat = readFileSync('client/screens/RoomChatScreen.tsx', 'utf8');
+
+describe('chat composer plus and mic', () => {
+  it('keeps only plus and mic visible beside the input', () => {
+    const composer = roomChat.slice(roomChat.indexOf('const RoomComposer'), roomChat.indexOf('function RecordingComposer'));
+    expect(composer).toContain("'Add to chat'");
+    expect(composer).toContain('accessibilityLabel="Record voice note"');
+    expect(composer).toContain('accessibilityLabel="Send message"');
+    expect(composer).not.toContain('<Camera');
+    expect(composer).not.toContain('<ImageIcon');
+    expect(composer).not.toContain('<Smile');
+    expect(composer).toContain("outputRange: ['0deg', '45deg']");
+  });
+
+  it('opens one glass sheet with only the approved actions', () => {
+    for (const label of ['Photos', 'Videos', 'Documents', 'Camera', 'Stickers', 'Games']) {
+      expect(roomChat).toContain(`label: '${label}'`);
+    }
+    for (const label of ['Emoji', 'Music', 'Location', 'Poll', 'More']) {
+      expect(roomChat).not.toContain(`label: '${label}'`);
+    }
+    expect(roomChat).toContain('Add to chat');
+    expect(roomChat).toContain('Photos, videos and documents together');
+    expect(roomChat).toContain("sendGalleryMedia(['images'])");
+    expect(roomChat).toContain("sendGalleryMedia(['videos'])");
+    expect(roomChat).toContain('sendDocument()');
+    expect(roomChat).toContain('setShowCamera(true)');
+  });
+
+  it('uses layered translucent glass with spring rise and reduced motion fade', () => {
+    expect(roomChat).toContain("backgroundColor: colorScheme === 'light' ? 'rgba(255,255,255,0.78)' : 'rgba(26,26,34,0.72)'");
+    expect(roomChat).toContain('LinearGradient');
+    expect(roomChat).toContain('shadowRadius: 24');
+    expect(roomChat).toContain('Animated.spring(attachAnim');
+    expect(roomChat).toContain('reducedMotion');
+    expect(roomChat).not.toContain('Send something');
+  });
+
+  it('games and stickers send real messages', () => {
+    expect(roomChat).toContain('Dice roll:');
+    expect(roomChat).toContain('Coin flip:');
+    expect(roomChat).toContain('Rock paper scissors:');
+    expect(roomChat).toContain('sendStickerEmoji');
+  });
+});

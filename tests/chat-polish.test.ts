@@ -48,19 +48,16 @@ describe('Instagram DM chat polish', () => {
     expect(roomChat).toContain('accessibilityLabel="Send voice note"');
   });
 
-  it('uses Instagram composer order', () => {
-    const camera = roomChat.indexOf('accessibilityLabel="Camera"');
+  it('uses plus and mic composer order', () => {
+    const plus = roomChat.indexOf("accessibilityLabel={attachOpen ? 'Close attachments' : 'Add to chat'}");
     const input = roomChat.indexOf('placeholder="Message"');
     const mic = roomChat.indexOf('accessibilityLabel="Record voice note"');
-    const gallery = roomChat.indexOf('accessibilityLabel="Gallery"');
-    const sticker = roomChat.indexOf('accessibilityLabel="Stickers and emoji"');
-    const plus = roomChat.indexOf('accessibilityLabel="More attachments"');
-    expect(camera).toBeGreaterThan(-1);
-    expect(camera).toBeLessThan(input);
+    expect(plus).toBeGreaterThan(-1);
+    expect(plus).toBeLessThan(input);
     expect(input).toBeLessThan(mic);
-    expect(mic).toBeLessThan(gallery);
-    expect(gallery).toBeLessThan(sticker);
-    expect(sticker).toBeLessThan(plus);
+    expect(roomChat).not.toContain('accessibilityLabel="Gallery"');
+    expect(roomChat).not.toContain('accessibilityLabel="Stickers and emoji"');
+    expect(roomChat).not.toContain('accessibilityLabel="More attachments"');
     expect(roomChat).not.toContain('accessibilityLabel="Paste message"');
   });
 });
