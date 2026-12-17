@@ -96,6 +96,7 @@ export function Page({ children, onScrollActivity, footer, safeArea = false, scr
         scrollEventThrottle={16}
         bounces
         alwaysBounceVertical
+        removeClippedSubviews={Platform.OS === 'android'}
         refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.coral} colors={[colors.coral, colors.green]} progressBackgroundColor={colors.card} /> : undefined}
       >
         {children}

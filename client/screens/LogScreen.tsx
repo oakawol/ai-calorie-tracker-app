@@ -1,5 +1,5 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, Image, Modal, PanResponder, Platform, Pressable, ScrollView, Text, TextInput, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -254,6 +254,44 @@ type AddMode = 'Photo' | 'Voice' | 'Search' | 'Barcode' | 'QuickAdd';
 type Unit = 'serving' | 'gram' | 'piece' | 'katori';
 
 
+/**
+ * Memoised food search row. Typing in the search box rerenders the panel
+ * only. Rows already on screen stay untouched while their food is unchanged.
+ */
+const MemoFoodSearchRow = React.memo(function MemoFoodSearchRow({ item, note, liked, onPreview, onToggleLike }: {
+  item: Food;
+  note?: string;
+  liked: boolean;
+  onPreview: (item: Food) => void;
+  onToggleLike: (item: Food) => void;
+}) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={'Preview ' + item.name} onPress={() => onPreview(item)} onLongPress={() => onToggleLike(item)}>
+      <Card>
+        <View style={[s.row, { alignItems: 'flex-start', gap: 10 }]}>
+          <PrivateMealPhoto food={item} size={48} />
+          <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+            <Text style={s.label}>{item.name}</Text>
+            {!!item.brand && <Text style={[s.sub, { fontSize: 12 }]}>{item.brand}{item.quantity ? ' · Pack ' + item.quantity : ''}</Text>}
+            <Text style={s.sub}>{item.serving} · {Math.round(item.macros.calories)} kcal{note ? ' · ' + note : ''}</Text>
+            {!!item.nutritionPer100g && <Text style={[s.sub, { fontSize: 11 }]}>Per 100 g: {item.nutritionPer100g.calories} kcal · P {item.nutritionPer100g.protein}g · C {item.nutritionPer100g.carbs}g · F {item.nutritionPer100g.fat}g{item.nutritionPer100g.fiber !== undefined ? ' · Fiber ' + item.nutritionPer100g.fiber + 'g' : ''}</Text>}
+            <Text style={{ fontSize: 11, color: C.muted }}>
+              <Text style={{ color: C.green, fontWeight: '800' }}>P {item.macros.protein}g</Text>{'   '}
+              <Text style={{ color: C.blue, fontWeight: '800' }}>C {item.macros.carbs}g</Text>{'   '}
+              <Text style={{ color: C.yellow, fontWeight: '800' }}>F {item.macros.fat}g</Text>
+            </Text>
+          </View>
+          <Pressable accessibilityRole="button" accessibilityLabel={liked ? `Unlike ${item.name}` : `Like and save ${item.name}`}
+            onPress={() => onToggleLike(item)} style={{ padding: 6, flexShrink: 0 }}>
+            <Heart size={22} color={liked ? '#FF4D6D' : C.muted} fill={liked ? '#FF4D6D' : 'transparent'} />
+          </Pressable>
+          <View style={{ backgroundColor: C.cardInner, width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 12, flexShrink: 0 }}><Plus size={19} color={C.coral} /></View>
+        </View>
+      </Card>
+    </Pressable>
+  );
+});
+
 type FoodSearchPanelProps = {
   indianFoods: IndianFood[];
   logs: Parameters<typeof searchIndianFoods>[2];
@@ -280,8 +318,10 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [packaged, setPackaged] = useState<Food[]>([]);
+  const [showAllResults, setShowAllResults] = useState(false);
   const queryRef = useRef('');
 
+  useEffect(() => { setShowAllResults(false); }, [debouncedQuery]);
   useEffect(() => {
     if (!query) { setDebouncedQuery(''); return; }
     const timer = setTimeout(() => setDebouncedQuery(query), 120);
@@ -328,10 +368,11 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
         <Button title={'Add ' + routine.name} disabled={busy} onPress={() => onAddSaved(routine)} />
       </Card>)}</>}
       <Text style={s.label}>Indian foods</Text>
-      {indianResults.length ? indianResults.map(item => renderFoodRow(item)) : <Text style={s.sub}>No close Indian food match. AI log above can still estimate it.</Text>}
+      {indianResults.length ? (showAllResults ? indianResults : indianResults.slice(0, 12)).map(item => renderFoodRow(item)) : <Text style={s.sub}>No close Indian food match. AI log above can still estimate it.</Text>}
+      {!showAllResults && indianResults.length > 12 && <Button title={`Show all ${indianResults.length} foods`} secondary onPress={() => setShowAllResults(true)} />}
       {!!packagedResults.length && <><Text style={s.label}>Packaged foods</Text>{packagedResults.map(item => renderFoodRow(item))}</>}
     </>;
-  }, [debouncedQuery, indianFoods, logs, recentFoods, recentNames, savedFoods, savedNames, packaged, busy, renderFoodRow, onAddSaved]);
+  }, [debouncedQuery, indianFoods, logs, recentFoods, recentNames, savedFoods, savedNames, packaged, busy, renderFoodRow, onAddSaved, showAllResults]);
 
   return <>
     <Card>
@@ -921,25 +962,24 @@ export default function LogScreen() {
     </Pressable>
   );
 
-  const foodRow = (item: Food, note?: string) => <Pressable key={item.id + item.name} accessibilityRole="button" accessibilityLabel={'Preview ' + item.name} onPress={() => openPreview(item)} onLongPress={() => void toggleLike(item)}>
-    <Card>
-      <View style={[s.row, { alignItems: 'flex-start', gap: 10 }]}>
-        <PrivateMealPhoto food={item} size={48} />
-        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-          <Text style={s.label}>{item.name}</Text>
-          {!!item.brand && <Text style={[s.sub, { fontSize: 12 }]}>{item.brand}{item.quantity ? ' · Pack ' + item.quantity : ''}</Text>}
-          <Text style={s.sub}>{item.serving} · {Math.round(item.macros.calories)} kcal{note ? ' · ' + note : ''}</Text>
-          {!!item.nutritionPer100g && <Text style={[s.sub, { fontSize: 11 }]}>Per 100 g: {item.nutritionPer100g.calories} kcal · P {item.nutritionPer100g.protein}g · C {item.nutritionPer100g.carbs}g · F {item.nutritionPer100g.fat}g{item.nutritionPer100g.fiber !== undefined ? ' · Fiber ' + item.nutritionPer100g.fiber + 'g' : ''}</Text>}
-          <Text style={{ fontSize: 11, color: C.muted }}>
-            <Text style={{ color: C.green, fontWeight: '800' }}>P {item.macros.protein}g</Text>{'   '}
-            <Text style={{ color: C.blue, fontWeight: '800' }}>C {item.macros.carbs}g</Text>{'   '}
-            <Text style={{ color: C.yellow, fontWeight: '800' }}>F {item.macros.fat}g</Text>
-          </Text>
-        </View>
-        {heartButton(item)}<View style={{ backgroundColor: C.cardInner, width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 12, flexShrink: 0 }}><Plus size={19} color={C.coral} /></View>
-      </View>
-    </Card>
-  </Pressable>;
+  const openPreviewRef = useRef(openPreview);
+  openPreviewRef.current = openPreview;
+  const toggleLikeRef = useRef(toggleLike);
+  toggleLikeRef.current = toggleLike;
+  const stablePreview = useCallback((item: Food) => openPreviewRef.current(item), []);
+  const stableToggleLike = useCallback((item: Food) => { void toggleLikeRef.current(item); }, []);
+  const foodRow = useCallback((item: Food, note?: string) => (
+    <MemoFoodSearchRow
+      key={item.id + item.name}
+      item={item}
+      note={note}
+      liked={isLiked(item)}
+      onPreview={stablePreview}
+      onToggleLike={stableToggleLike}
+    />
+  // isLiked reads the current saved foods.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  ), [n.savedFoods, stablePreview, stableToggleLike]);
 
   const yesterdayCard = yesterdayEntries.length > 0 && <Card>
     <View style={s.row}>
