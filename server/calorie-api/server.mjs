@@ -2469,7 +2469,6 @@ async function linkPreviewAsset(row, kind) {
 }
 const ROOM_REACTIONS = new Set(['❤️', '😂', '😮', '😢', '😡', '👍', '🙏', '🔥', '👏', '🎉', '💪', '🥗', '🍎', '☕', '🤔', '😴', '🥹', '🫶']);
 const ROOM_WALLPAPER_PRESETS = new Set([
-  'oled-void', 'oled-rain', 'oled-carbon', 'oled-terminal', 'oled-eclipse',
   'pets', 'anime', 'movies', 'songs',
   'love', 'cosmic', 'aurora', 'sunset', 'cyberpunk', 'candy',
   'farm-night', 'parchment', 'matcha', 'midnight',

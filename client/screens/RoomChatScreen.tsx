@@ -4922,24 +4922,28 @@ export default function RoomChatScreen() {
             </View>
             <Text style={{ color: colors.text, fontSize: 15, fontWeight: '800' }}>Chat background</Text>
             <Text style={{ color: colors.muted, fontSize: 13 }}>The background will change for the whole group, and everyone will see the same one.</Text>
-            <ScrollView style={{ maxHeight: 260 }} showsVerticalScrollIndicator={false}>
+            <ScrollView style={{ maxHeight: 280 }} showsVerticalScrollIndicator={false}>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingBottom: 6 }}>
                 {ANIMATED_CHAT_THEMES.map(item => {
                   const selected = activeTheme?.id === item.id;
                   return (
                     <FeedbackPressable key={item.id} accessibilityLabel={`Wallpaper ${item.label}`} onPress={() => void applyWallpaperPreset(item.id)}
-                      style={[styles.wallpaperSwatch, { overflow: 'hidden', borderColor: selected ? colors.green : colors.line }]}>
+                      style={[styles.wallpaperSwatch, { width: 102, height: 112, overflow: 'hidden', justifyContent: 'space-between', padding: 8, borderColor: selected ? colors.green : colors.line }]}>
                       <LinearGradient colors={item.bgColors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
-                      <View style={{ width: 28, height: 10, borderRadius: 5, overflow: 'hidden' }}>
-                        <LinearGradient colors={item.txGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ flex: 1 }} />
+                      <View style={{ width: '100%', gap: 5, marginTop: 4 }}>
+                        <View style={{ alignSelf: 'flex-start', width: '64%', height: 14, borderRadius: 7, backgroundColor: item.rxBg, borderWidth: 1, borderColor: item.rxBorder }} />
+                        <View style={{ alignSelf: 'flex-end', width: '70%', height: 14, borderRadius: 7, overflow: 'hidden' }}>
+                          <LinearGradient colors={item.txGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ flex: 1 }} />
+                        </View>
+                        <View style={{ alignSelf: 'flex-start', width: '48%', height: 11, borderRadius: 6, backgroundColor: item.rxBg, borderWidth: 1, borderColor: item.rxBorder, opacity: 0.85 }} />
                       </View>
-                      <Text style={{ color: item.isLight ? '#1E1B4B' : '#FFF8EC', fontSize: 11, fontWeight: '800', textAlign: 'center' }}>{item.label}</Text>
+                      <Text numberOfLines={1} style={{ color: item.isLight ? '#1E1B4B' : '#FFF8EC', fontSize: 11, fontWeight: '800', textAlign: 'center' }}>{item.label}</Text>
                     </FeedbackPressable>
                   );
                 })}
                 <FeedbackPressable accessibilityLabel="Wallpaper from gallery photo" onPress={() => void pickWallpaperPhoto()}
-                  style={[styles.wallpaperSwatch, { backgroundColor: colors.cardInner, borderColor: sharedWallpaper?.kind === 'photo' ? colors.green : colors.line }]}>
-                  <ImageIcon size={20} color={dm.accent} />
+                  style={[styles.wallpaperSwatch, { width: 102, height: 112, backgroundColor: colors.cardInner, borderColor: sharedWallpaper?.kind === 'photo' ? colors.green : colors.line }]}>
+                  <ImageIcon size={22} color={dm.accent} />
                   <Text style={{ color: colors.text, fontSize: 11, fontWeight: '700' }}>My photo</Text>
                 </FeedbackPressable>
               </View>

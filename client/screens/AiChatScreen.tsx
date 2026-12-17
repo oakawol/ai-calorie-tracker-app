@@ -1624,19 +1624,31 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
                 <FeedbackPressable
                   accessibilityLabel="Wallpaper Default"
                   onPress={() => selectAiTheme(null)}
-                  style={{ width: 64, height: 50, borderRadius: 12, borderWidth: 1.5, borderColor: !aiThemeId ? '#22C55E' : C.line, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center' }}
+                  style={{ width: 78, height: 76, borderRadius: 14, borderWidth: 1.5, borderColor: !aiThemeId ? '#22C55E' : C.line, backgroundColor: C.bg, justifyContent: 'space-between', padding: 7 }}
                 >
-                  <Text style={{ color: C.text, fontSize: 11, fontWeight: '800' }}>Default</Text>
+                  <View style={{ width: '100%', gap: 4, marginTop: 2 }}>
+                    <View style={{ alignSelf: 'flex-start', width: '64%', height: 10, borderRadius: 5, backgroundColor: C.card, borderWidth: 1, borderColor: C.line }} />
+                    <View style={{ alignSelf: 'flex-end', width: '70%', height: 10, borderRadius: 5, overflow: 'hidden' }}>
+                      <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ flex: 1 }} />
+                    </View>
+                  </View>
+                  <Text style={{ color: C.text, fontSize: 10.5, fontWeight: '800', textAlign: 'center' }}>Default</Text>
                 </FeedbackPressable>
                 {ANIMATED_CHAT_THEMES.map(item => (
                   <FeedbackPressable
                     key={item.id}
                     accessibilityLabel={`AI Wallpaper ${item.label}`}
                     onPress={() => selectAiTheme(item.id)}
-                    style={{ width: 72, height: 50, borderRadius: 12, overflow: 'hidden', borderWidth: 1.5, borderColor: aiThemeId === item.id ? '#22C55E' : C.line, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 }}
+                    style={{ width: 84, height: 76, borderRadius: 14, overflow: 'hidden', borderWidth: 1.5, borderColor: aiThemeId === item.id ? '#22C55E' : C.line, justifyContent: 'space-between', padding: 7 }}
                   >
                     <LinearGradient colors={item.bgColors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }} />
-                    <Text numberOfLines={1} style={{ color: item.isLight ? '#1E1B4B' : '#FFFFFF', fontSize: 10.5, fontWeight: '800' }}>{item.label}</Text>
+                    <View style={{ width: '100%', gap: 4, marginTop: 2 }}>
+                      <View style={{ alignSelf: 'flex-start', width: '64%', height: 10, borderRadius: 5, backgroundColor: item.rxBg, borderWidth: 1, borderColor: item.rxBorder }} />
+                      <View style={{ alignSelf: 'flex-end', width: '70%', height: 10, borderRadius: 5, overflow: 'hidden' }}>
+                        <LinearGradient colors={item.txGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ flex: 1 }} />
+                      </View>
+                    </View>
+                    <Text numberOfLines={1} style={{ color: item.isLight ? '#1E1B4B' : '#FFFFFF', fontSize: 10.5, fontWeight: '800', textAlign: 'center' }}>{item.label}</Text>
                   </FeedbackPressable>
                 ))}
               </ScrollView>

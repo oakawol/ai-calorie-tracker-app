@@ -13,11 +13,6 @@ export type ChatThemePatternKind =
   | 'songs';
 
 export type ChatThemeId =
-  | 'oled-void'
-  | 'oled-rain'
-  | 'oled-carbon'
-  | 'oled-terminal'
-  | 'oled-eclipse'
   | 'pets'
   | 'anime'
   | 'movies'
@@ -49,73 +44,6 @@ export interface ChatThemeSpec {
 }
 
 export const ANIMATED_CHAT_THEMES: readonly ChatThemeSpec[] = [
-  // Pure Dark Mode (AMOLED #000000)
-  {
-    id: 'oled-void',
-    label: 'OLED Void',
-    category: 'amoled',
-    bgColors: ['#000000', '#03030A', '#000000'],
-    txGrad: ['#4F46E5', '#1D4ED8'],
-    rxBg: 'rgba(18, 18, 22, 0.95)',
-    rxText: '#E5E7EB',
-    rxBorder: 'rgba(255, 255, 255, 0.08)',
-    pattern: 'stars',
-    patternOpacity: 0.45,
-    glowColor: 'rgba(79, 70, 229, 0.14)',
-  },
-  {
-    id: 'oled-rain',
-    label: 'OLED Rain',
-    category: 'amoled',
-    bgColors: ['#000000', '#02080F', '#000000'],
-    txGrad: ['#0284C7', '#0F766E'],
-    rxBg: 'rgba(15, 18, 22, 0.94)',
-    rxText: '#E2E8F0',
-    rxBorder: 'rgba(56, 189, 248, 0.14)',
-    pattern: 'rain',
-    patternOpacity: 0.36,
-    glowColor: 'rgba(14, 165, 233, 0.10)',
-  },
-  {
-    id: 'oled-carbon',
-    label: 'OLED Carbon',
-    category: 'amoled',
-    bgColors: ['#000000', '#090506', '#000000'],
-    txGrad: ['#DC2626', '#991B1B'],
-    rxBg: 'rgba(20, 20, 22, 0.96)',
-    rxText: '#F4F4F5',
-    rxBorder: 'rgba(255, 255, 255, 0.08)',
-    pattern: 'carbon',
-    patternOpacity: 0.28,
-    glowColor: 'rgba(220, 38, 38, 0.12)',
-  },
-  {
-    id: 'oled-terminal',
-    label: 'OLED Terminal',
-    category: 'amoled',
-    bgColors: ['#000000', '#020A06', '#000000'],
-    txGrad: ['#059669', '#065F46'],
-    rxBg: 'rgba(13, 18, 15, 0.95)',
-    rxText: '#D1FAE5',
-    rxBorder: 'rgba(16, 185, 129, 0.18)',
-    pattern: 'terminal',
-    patternOpacity: 0.26,
-    glowColor: 'rgba(16, 185, 129, 0.08)',
-  },
-  {
-    id: 'oled-eclipse',
-    label: 'OLED Eclipse',
-    category: 'amoled',
-    bgColors: ['#000000', '#0A0602', '#000000'],
-    txGrad: ['#D97706', '#B45309'],
-    rxBg: 'rgba(20, 17, 14, 0.95)',
-    rxText: '#FEF3C7',
-    rxBorder: 'rgba(245, 158, 11, 0.16)',
-    pattern: 'eclipse',
-    patternOpacity: 0.34,
-    glowColor: 'rgba(245, 158, 11, 0.13)',
-  },
-
   // Themed
   {
     id: 'pets',
