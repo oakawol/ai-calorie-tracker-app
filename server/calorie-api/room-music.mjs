@@ -97,12 +97,12 @@ export function decryptSaavnMediaUrl(encryptedUrl) {
     let left = block.slice(0, 32);
     let right = block.slice(32);
     for (let round = 15; round >= 0; round -= 1) {
-      const nextRight = left;
-      const f = desFeistel(left, SAAVN_SUBKEYS[round]);
-      left = right.map((bit, i) => bit ^ f[i]);
+      const f = desFeistel(right, SAAVN_SUBKEYS[round]);
+      const nextRight = left.map((bit, i) => bit ^ f[i]);
+      left = right;
       right = nextRight;
     }
-    plainChunks.push(Buffer.from(bitsToBytes(permute(left.concat(right), FP))));
+    plainChunks.push(Buffer.from(bitsToBytes(permute(right.concat(left), FP))));
   }
   const combined = Buffer.concat(plainChunks);
   const pad = combined[combined.length - 1];

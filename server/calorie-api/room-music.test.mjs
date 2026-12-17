@@ -23,6 +23,9 @@ test('saavn bitrate upgrade and DES decryption work cleanly', () => {
   );
   assert.equal(decryptSaavnMediaUrl(''), null);
   assert.equal(decryptSaavnMediaUrl('not-valid-base64!'), null);
+  const decrypted = decryptSaavnMediaUrl('ID2ieOjCrwfgWvL5sXl4B1ImC5QfbsDyryhkSYK5IH2E7FCO52VR6yhNbcEbes5iCcja4+W8xhE0SwtCJToN4Bw7tS9a8Gtq');
+  assert.ok(decrypted?.startsWith('https://'));
+  assert.ok(decrypted?.endsWith('.mp4'));
 });
 
 test('fetchSaavnSearch normalizes saavn.dev and jiosaavn API payloads', async () => {
