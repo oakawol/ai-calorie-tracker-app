@@ -675,7 +675,7 @@ test('meal photo starts with Cloudflare Gemma then Gemini Flash Lite models', as
 
 test('front pack photo keeps exact product and asks for unknown pack weight', async t => {
   const upstream = http.createServer((req, res) => {
-    if (String(req.url).startsWith('/search?')) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ hits: [] })); }
+    if (String(req.url).startsWith('/search?') || String(req.url).startsWith('/cgi/search.pl?')) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ hits: [] })); }
     let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
       const parsed = JSON.parse(body);
       assert.match(parsed.messages[0].content[0].text, /exact brand and exact product/);
@@ -833,14 +833,14 @@ test('packet scan fallback sends both photos to Gemini and unknown values stay u
   const upstream = http.createServer((req, res) => {
     let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
       calls.push(req.url);
-      if (String(req.url).startsWith('/search?')) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ hits: [] })); }
+      if (String(req.url).startsWith('/search?') || String(req.url).startsWith('/cgi/search.pl?')) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ hits: [] })); }
       if (String(req.url).includes('gemma-4-26b-a4b-it')) {
         const parsed = JSON.parse(body);
         assert.equal(parsed.messages[0].content.filter(part => part.type === 'image_url').length, 2);
         res.writeHead(429, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ success: false, errors: [{ code: 10000, message: 'quota' }] }));
       }
-      assert.match(req.url, /gemini-3\.[51]-flash-lite/);
+      assert.match(req.url, /gemini-(3\.[51]|2\.5)-flash-lite/);
       const parsed = JSON.parse(body);
       if (parsed.tools?.[0]?.google_search) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ exact_match: false, confidence: 'low', ambiguity: 'multiple weights' }) }] }, groundingMetadata: { groundingChunks: [] } }] })); }
       const parts = parsed.contents[0].parts;
@@ -889,7 +889,7 @@ test('packet scan fallback sends both photos to Gemini and unknown values stay u
       ],
     }),
   })).json();
-  assert.equal(calls.length, 5);
+  assert.equal(calls.length, 10);
   assert.equal(result.needs_pack_weight, true);
   assert.equal(result.serving_description, '1 pack');
   assert.equal(result.quantity, undefined);

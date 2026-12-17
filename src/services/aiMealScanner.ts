@@ -398,6 +398,7 @@ async function enrichWithOwnKeyPacketSearch(
           title: typeof chunk.web.title === 'string' ? chunk.web.title : undefined,
         }];
       });
+      if (!sources.length) continue;
       const clean = cleanPacketSearchCandidate(parsed, sources);
       if (!clean || !packetIdentityMatches(estimate, clean)) continue;
       if (estimate.pack_weight_grams && Math.abs(estimate.pack_weight_grams - clean.pack_weight_g) > 0.11) return estimate;
