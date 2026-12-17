@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Text, View } from 'react-native';
 import FoodSprite from './FoodSprite';
+import FastImage from './FastImage';
 import { oracleDownloadFoodSpriteDataUri, oracleDownloadPhotoDataUri } from '../src/lib/oracleAuth';
 import { cachedFoodImageUri, storeFoodImageDataUri } from '../src/lib/foodImageCache';
 import type { Food } from '../shared/types';
@@ -60,7 +61,11 @@ function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'imag
     }
     return <FoodSprite name={food.name} category={food.category} brand={food.brand} barcode={food.barcode} size={size - 2} />;
   }
-  return <Animated.Image fadeDuration={0} source={{ uri: source }} onLoad={() => { if (food.generatedSpriteKey && !food.photoId) { opacity.setValue(0); revealScale.setValue(0.9); Animated.parallel([Animated.timing(opacity, { toValue: 1, duration: 380, useNativeDriver: true }), Animated.spring(revealScale, { toValue: 1, speed: 20, bounciness: 6, useNativeDriver: true })]).start(); } }} style={{ width: size, height: size, borderRadius: 11, opacity, transform: [{ scale: revealScale }] }} accessibilityLabel={'Photo of ' + food.name} />;
+  return (
+    <Animated.View style={{ width: size, height: size, borderRadius: 11, overflow: 'hidden', opacity, transform: [{ scale: revealScale }] }}>
+      <FastImage uri={source} onLoad={() => { if (food.generatedSpriteKey && !food.photoId) { opacity.setValue(0); revealScale.setValue(0.9); Animated.parallel([Animated.timing(opacity, { toValue: 1, duration: 380, useNativeDriver: true }), Animated.spring(revealScale, { toValue: 1, speed: 20, bounciness: 6, useNativeDriver: true })]).start(); } }} style={{ width: size, height: size }} accessibilityLabel={'Photo of ' + food.name} />
+    </Animated.View>
+  );
 }
 
 export default React.memo(PrivateMealPhoto, (previous, next) => (

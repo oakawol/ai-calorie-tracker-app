@@ -1,6 +1,7 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Image, Modal, Text, useWindowDimensions, View } from 'react-native';
+import { Modal, Text, useWindowDimensions, View } from 'react-native';
+import FastImage from '../FastImage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Line, Path, Text as SvgText } from 'react-native-svg';
 import { CameraView, useCameraPermissions } from 'expo-camera';
@@ -312,7 +313,7 @@ export default function ProgressScreen() {
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
           {recentPhotos.map((photo) => (
             photo.image
-              ? <Image key={photo.id} source={{ uri: photo.image }} fadeDuration={0} accessibilityLabel={`Progress photo ${photo.date}`} style={{ width: photoTile, height: Math.round(photoTile * 1.26), borderRadius: 14 }} />
+              ? <FastImage key={photo.id} uri={photo.image} accessibilityLabel={`Progress photo ${photo.date}`} style={{ width: photoTile, height: Math.round(photoTile * 1.26), borderRadius: 14 }} />
               : <View key={photo.id} style={{ width: photoTile, height: Math.round(photoTile * 1.26), borderRadius: 14, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', padding: 8 }}>
                   <Camera color={C.muted} size={22} />
                   <Text style={[s.sub, { textAlign: 'center', fontSize: 11 }]}>{photo.date}</Text>

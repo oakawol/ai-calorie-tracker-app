@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Appearance, Image, Linking, NativeModules, Platform, ScrollView, Text, TextInput, TurboModuleRegistry, View, useWindowDimensions } from 'react-native';
+import { AppState, Appearance, Linking, NativeModules, Platform, ScrollView, Text, TextInput, TurboModuleRegistry, View, useWindowDimensions } from 'react-native';
 import { ChevronDown, ExternalLink, Music, Pause, Play, RotateCcw, SkipForward, Trash2, X } from 'lucide-react-native';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { EmptyState, Equalizer, MotionPressable, FeedbackPressable } from './Motion';
+import FastImage from './FastImage';
 import {
   addRoomMusicSong, claimRoomMusicHost, controlRoomMusic, reactRoomMusic,
   removeRoomMusicSong, requestRoomMusic, resetRoomMusic, respondRoomMusicInvite, searchRoomMusic,
@@ -76,6 +77,53 @@ function onYouTubeIframeAPIReady(){
 </script></body></html>`;
 }
 
+/**
+ * The one second playback clock lives in these two small components only.
+ * The expanded player tree, queue and search results no longer rerender
+ * every second just to move the progress bar and time label.
+ */
+function useMusicClock(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return undefined;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [active]);
+  return now;
+}
+
+function MusicProgressFill({ music, durationMs, clockOffsetMs, active, color }: {
+  music: RoomMusicState;
+  durationMs: number;
+  clockOffsetMs: number;
+  active: boolean;
+  color: string;
+}) {
+  const now = useMusicClock(active);
+  const raw = expectedMusicPositionMs(music, now, clockOffsetMs);
+  const positionMs = durationMs > 0 ? Math.min(raw, durationMs) : raw;
+  const progress = durationMs > 0 ? Math.min(1, positionMs / durationMs) : 0;
+  return <View style={{ height: 5, borderRadius: 3, backgroundColor: color, width: `${Math.round(progress * 100)}%` }} />;
+}
+
+function MusicTimeLabel({ music, durationMs, clockOffsetMs, active, color }: {
+  music: RoomMusicState;
+  durationMs: number;
+  clockOffsetMs: number;
+  active: boolean;
+  color: string;
+}) {
+  const now = useMusicClock(active);
+  const raw = expectedMusicPositionMs(music, now, clockOffsetMs);
+  const positionMs = durationMs > 0 ? Math.min(raw, durationMs) : raw;
+  return (
+    <Text numberOfLines={1} style={{ color, fontSize: 11, minWidth: 74 }}>
+      {formatMusicTime(positionMs)}{durationMs > 0 ? ` / ${formatMusicTime(durationMs)}` : ''}
+    </Text>
+  );
+}
+
 function RoomMusicPartyInner({
   roomId, me, memberCount, music, onMusic, expanded, onExpandedChange,
 }: {
@@ -102,7 +150,6 @@ function RoomMusicPartyInner({
   const [webViewModule, setWebViewModule] = useState<WebViewModule | null>(null);
   const [webViewMissing, setWebViewMissing] = useState(false);
   const [playerError, setPlayerError] = useState('');
-  const [tick, setTick] = useState(0);
   const [seekWidth, setSeekWidth] = useState(0);
   const [posterVisible, setPosterVisible] = useState(true);
   const [dismissed, setDismissed] = useState(false);
@@ -207,12 +254,6 @@ function RoomMusicPartyInner({
   useEffect(() => {
     if (music) clockOffsetRef.current = musicClockOffsetMs(music.serverNow, Date.now());
   }, [music]);
-
-  useEffect(() => {
-    if (!current || !expanded) return undefined;
-    const timer = setInterval(() => setTick(value => value + 1), 1000);
-    return () => clearInterval(timer);
-  }, [current, expanded]);
 
   useEffect(() => {
     if (Platform.OS === 'web' || webViewModule || webViewMissing) return;
@@ -658,8 +699,6 @@ function RoomMusicPartyInner({
   const durationMs = durationRef.current || music.durationMs || 0;
   const rawPositionMs = current ? expectedMusicPositionMs(music, Date.now(), clockOffsetRef.current) : 0;
   const positionMs = durationMs > 0 ? Math.min(rawPositionMs, durationMs) : rawPositionMs;
-  void tick;
-  const progress = durationMs > 0 ? Math.min(1, positionMs / durationMs) : 0;
   const WebView = webViewModule?.WebView;
   const playerMounted = Boolean(playerActive && current && joined && (Platform.OS === 'web' || WebView));
   const startSeconds = Math.floor(positionMs / 1000);
@@ -796,7 +835,7 @@ function RoomMusicPartyInner({
             ) : null}
             {expanded && playerPhase === 'loading' && posterVisible && current.thumbnailUrl ? (
               <View pointerEvents="none" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: '#000' }}>
-                <Image fadeDuration={0} source={{ uri: current.thumbnailUrl }} style={{ width: '100%', height: '100%', opacity: 0.82 }} resizeMode="cover" />
+                <FastImage uri={current.thumbnailUrl} style={{ width: '100%', height: '100%', opacity: 0.82 }} resizeMode="cover" />
                 <View style={{ position: 'absolute', left: 12, bottom: 12, borderRadius: 999, backgroundColor: 'rgba(0,0,0,0.72)', paddingHorizontal: 12, paddingVertical: 7 }}>
                   <Text style={{ color: '#FFF8E7', fontSize: 12, fontWeight: '900' }}>Loading song</Text>
                 </View>
@@ -823,7 +862,7 @@ function RoomMusicPartyInner({
 
   const playerPlaceholder = current?.thumbnailUrl ? (
     <View style={{ width: '100%', aspectRatio: 16 / 9, borderRadius: 14, overflow: 'hidden', backgroundColor: '#000' }}>
-      <Image fadeDuration={0} source={{ uri: current.thumbnailUrl }} style={{ width: '100%', height: '100%', opacity: 0.86 }} resizeMode="cover" />
+      <FastImage uri={current.thumbnailUrl} style={{ width: '100%', height: '100%', opacity: 0.86 }} resizeMode="cover" />
       {joined ? (
         <FeedbackPressable
           accessibilityLabel="Open music player"
@@ -848,7 +887,7 @@ function RoomMusicPartyInner({
     <>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           {current?.thumbnailUrl ? (
-            <Image fadeDuration={0} source={{ uri: current.thumbnailUrl }} style={{ width: 64, height: 38, borderRadius: 9 }} resizeMode="cover" />
+            <FastImage uri={current.thumbnailUrl} style={{ width: 64, height: 38, borderRadius: 9 }} resizeMode="cover" />
           ) : (
             <View style={{ width: 64, height: 38, borderRadius: 9, backgroundColor: colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
               <Music size={20} color={colors.coral} />
@@ -1055,20 +1094,18 @@ function RoomMusicPartyInner({
                 onLayout={event => setSeekWidth(event.nativeEvent.layout.width)}
                 style={{ height: 24, justifyContent: 'center' }}>
                 <View style={{ height: 5, borderRadius: 3, backgroundColor: colors.cardInner }}>
-                  <View style={{ height: 5, borderRadius: 3, backgroundColor: colors.green, width: `${Math.round(progress * 100)}%` }} />
+                  <MusicProgressFill music={music} durationMs={durationMs} clockOffsetMs={clockOffsetRef.current} active={expanded} color={colors.green} />
                 </View>
               </FeedbackPressable>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, rowGap: 6 }}>
-                <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 11, minWidth: 74 }}>
-                  {formatMusicTime(positionMs)}{durationMs > 0 ? ` / ${formatMusicTime(durationMs)}` : ''}
-                </Text>
+<MusicTimeLabel music={music} durationMs={durationMs} clockOffsetMs={clockOffsetRef.current} active={expanded} color={colors.muted} />
                 {canControl ? (
                   <>
                     <FeedbackPressable
                       accessibilityLabel="Seek back ten seconds"
                       disabled={busyControl}
                       onPress={() => void act(async () => {
-                        onMusic(await controlRoomMusic(roomId, { type: 'seek', positionMs: Math.max(0, positionMs - 10000) }));
+                        onMusic(await controlRoomMusic(roomId, { type: 'seek', positionMs: Math.max(0, expectedMusicPositionMs(music, Date.now(), clockOffsetRef.current) - 10000) }));
                       })}
                       style={{ paddingHorizontal: 8, paddingVertical: 5 }}>
                       <Text style={{ color: colors.text, fontWeight: '800', fontSize: 12 }}>{'-10s'}</Text>
@@ -1093,7 +1130,7 @@ function RoomMusicPartyInner({
                       accessibilityLabel="Seek forward ten seconds"
                       disabled={busyControl}
                       onPress={() => void act(async () => {
-                        onMusic(await controlRoomMusic(roomId, { type: 'seek', positionMs: positionMs + 10000 }));
+                        onMusic(await controlRoomMusic(roomId, { type: 'seek', positionMs: expectedMusicPositionMs(music, Date.now(), clockOffsetRef.current) + 10000 }));
                       })}
                       style={{ paddingHorizontal: 8, paddingVertical: 5 }}>
                       <Text style={{ color: colors.text, fontWeight: '800', fontSize: 12 }}>{'+10s'}</Text>
@@ -1212,7 +1249,7 @@ function RoomMusicPartyInner({
                 {searchResults.map(result => (
                   <View key={result.videoId} style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
                     {result.thumbnailUrl ? (
-                      <Image fadeDuration={0} source={{ uri: result.thumbnailUrl }} style={{ width: 84, height: 47, borderRadius: 8 }} resizeMode="cover" />
+                      <FastImage uri={result.thumbnailUrl} style={{ width: 84, height: 47, borderRadius: 8 }} resizeMode="cover" />
                     ) : null}
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text numberOfLines={2} style={{ color: colors.text, fontWeight: '800', fontSize: 13 }}>{result.title}</Text>
@@ -1285,7 +1322,7 @@ function RoomMusicPartyInner({
                 <View key={song.id} style={{ flexDirection: 'row', gap: 10, alignItems: 'center', padding: 8, borderRadius: 14, backgroundColor: isCurrent ? colors.cardInner : 'transparent' }}>
                   <Text style={{ color: colors.muted, fontWeight: '900', width: 20 }}>{index + 1}</Text>
                   {song.thumbnailUrl ? (
-                    <Image fadeDuration={0} source={{ uri: song.thumbnailUrl }} style={{ width: 72, height: 40, borderRadius: 8 }} resizeMode="cover" />
+                    <FastImage uri={song.thumbnailUrl} style={{ width: 72, height: 40, borderRadius: 8 }} resizeMode="cover" />
                   ) : null}
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text numberOfLines={2} style={{ color: colors.text, fontWeight: isCurrent ? '900' : '700', fontSize: 13 }}>

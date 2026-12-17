@@ -1,6 +1,7 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
+import FastImage from '../FastImage';
 import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Text, TextInput, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Easing, FlatList, Keyboard, KeyboardAvoidingView, Modal, Platform, Text, TextInput, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
@@ -1420,6 +1421,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         initialNumToRender={12}
         maxToRenderPerBatch={8}
         windowSize={7}
+        updateCellsBatchingPeriod={16}
         removeClippedSubviews={Platform.OS === 'android'}
         onContentSizeChange={() => { if (messages.length && coachAtBottomRef.current) scrollToEnd(); }}
         ListHeaderComponent={!signedIn ? (
@@ -1466,7 +1468,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
           {!!voiceNote && <Text style={{ color: C.muted, fontSize: 11, textAlign: 'center', marginBottom: 6 }}>{voiceNote}</Text>}
           {!!photo && (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-              <Image fadeDuration={0} source={{ uri: photo.uri }} style={{ width: 54, height: 54, borderRadius: 14 }} resizeMode="cover" />
+              <FastImage uri={photo.uri} style={{ width: 54, height: 54, borderRadius: 14 }} resizeMode="cover" />
               <Text style={{ color: C.text, fontSize: 13, flex: 1 }}>Photo attached. Write your question and send it 📷</Text>
               <FeedbackPressable accessibilityLabel="Remove photo" hitSlop={12} onPress={() => setPhoto(null)} style={({ pressed }) => ({ opacity: pressed ? 0.55 : 1 })}><X size={19} color={C.muted} /></FeedbackPressable>
             </View>
@@ -1581,6 +1583,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
               initialNumToRender={12}
               maxToRenderPerBatch={8}
               windowSize={7}
+        updateCellsBatchingPeriod={16}
               removeClippedSubviews={Platform.OS === 'android'}
               contentContainerStyle={{ gap: 8, paddingBottom: 30 }}
               ListEmptyComponent={<EmptyState title="No coach chats yet" message="Tap New coach chat to start." />}

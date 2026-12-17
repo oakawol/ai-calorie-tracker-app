@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Image, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
+import FastImage from './FastImage';
 import { profileInitials, profilePhotoUpdatedAtFromAvatarRef } from '../shared/profilePhoto';
 import { cachedAvatarUriSync, hasExactCachedAvatar, loadCachedAvatarUri } from '../src/lib/avatarCache';
 import { oracleDownloadProfilePhotoBytes } from '../src/lib/oracleAuth';
@@ -70,7 +71,7 @@ function ProfileAvatar({
       }}
     >
       {uri ? (
-        <Image fadeDuration={0} source={{ uri }} resizeMode="cover" style={{ width: size, height: size }} />
+        <FastImage uri={uri} resizeMode="cover" style={{ width: size, height: size }} />
       ) : (
         <Text style={{ color: C.coral, fontSize: Math.max(11, Math.round(size * 0.34)), lineHeight: Math.max(14, Math.round(size * 0.42)), fontWeight: '900', includeFontPadding: true }}>
           {profileInitials(name)}

@@ -1,6 +1,6 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Image, Modal, PanResponder, Platform, ScrollView, Text, TextInput, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Modal, PanResponder, Platform, ScrollView, Text, TextInput, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
@@ -13,6 +13,7 @@ import { FoodLibrary } from '../FoodLibrary';
 import { waterTotalMl } from '../HydrationCard';
 import MicronutrientsCard, { microSummary, useFoodCatalogueReady } from '../MicronutrientsCard';
 import PrivateMealPhoto from '../PrivateMealPhoto';
+import FastImage from '../FastImage';
 import IngredientBreakdown from '../IngredientBreakdown';
 import VoiceMealCard from '../VoiceMealCard';
 import PhaseOneAnimation from '../PhaseOneAnimation';
@@ -222,7 +223,7 @@ function PacketPhotoCard({ photo, number, label, onAdd, onReplace, onRemove }: {
         style={{ aspectRatio: 0.78, borderRadius: 16, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner, overflow: 'hidden' }}
         {...responder.panHandlers}>
         <Animated.View style={{ width: '100%', height: '100%', transform: [{ translateX }, { translateY }, { scale }] }}>
-          <Image fadeDuration={0} source={{ uri: photo.dataUri }} resizeMode="contain" style={{ width: '100%', height: '100%' }} />
+          <FastImage uri={photo.dataUri} resizeMode="contain" style={{ width: '100%', height: '100%' }} />
         </Animated.View>
       </View> : <FeedbackPressable accessibilityRole="button" accessibilityLabel={`Add ${label.toLowerCase()} photo`} onPress={onAdd}
         style={{ aspectRatio: 0.78, borderRadius: 16, borderWidth: 1.5, borderStyle: 'dashed', borderColor: C.coral, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 12 }}>

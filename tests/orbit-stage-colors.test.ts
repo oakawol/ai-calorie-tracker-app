@@ -15,8 +15,10 @@ describe('Orbit bot stage colors', () => {
     expect(bot).toContain("if (state === 'speaking') return ORBIT_STAGE_COLORS.speaking;");
     expect(bot).toContain('return ORBIT_STAGE_COLORS.idle;');
     expect(bot).toContain('duration: reducedMotion ? 0 : 520');
-    expect(bot).toContain('backgroundColor: bodyColor');
-    expect(bot).toContain('backgroundColor: glowColor');
+    expect(bot).toContain('bodyLayers.map');
+    expect(bot).toContain('glowLayers.map');
+    expect(bot).toContain('opacity: stageOpacity(index)');
+    expect(bot).not.toContain('useNativeDriver: false');
   });
 
   it('uses the red thinking bot in AI Coach text chat', () => {

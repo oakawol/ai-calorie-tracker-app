@@ -292,7 +292,7 @@ export default React.memo(function LottiePlayer({
         loop={loop}
         progress={progressValue ?? (playing ? 0 : stillProgress)}
         speed={speed}
-        renderMode="SOFTWARE"
+        renderMode="AUTOMATIC"
         onLayout={event => {
           const { width: layoutWidth, height: layoutHeight } = event.nativeEvent.layout;
           if (layoutWidth > 0 && layoutHeight > 0) schedulePlay();

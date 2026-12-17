@@ -39,7 +39,7 @@ export default function OrbitCoachBot({ state, volume, reducedMotion = false, si
       toValue: orbitStageIndex(state),
       duration: reducedMotion ? 0 : 520,
       easing: Easing.inOut(Easing.cubic),
-      useNativeDriver: false,
+      useNativeDriver: true,
     }).start();
   }, [reducedMotion, stage, state]);
 
@@ -82,32 +82,40 @@ export default function OrbitCoachBot({ state, volume, reducedMotion = false, si
   );
   const sparkleOpacity = sparkle.interpolate({ inputRange: [0, 1], outputRange: [0.25, 1] });
   const sparkleScale = sparkle.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1.12] });
-  const bodyColor = stage.interpolate({
-    inputRange: [0, 1, 2],
-    outputRange: [ORBIT_STAGE_COLORS.idle, ORBIT_STAGE_COLORS.thinking, ORBIT_STAGE_COLORS.speaking],
+  // Stage colour crossfades with opacity layers so the whole bot stays on
+  // the native driver. Animating background colour would run on the JS
+  // thread every frame and can drop frames while voice audio is flowing.
+  const stageOpacity = (index: number) => stage.interpolate({
+    inputRange: [index - 1, index, index + 1],
+    outputRange: [0, 1, 0],
+    extrapolate: 'clamp',
   });
-  const glowColor = stage.interpolate({
-    inputRange: [0, 1, 2],
-    outputRange: ['rgba(244,114,182,0.16)', 'rgba(239,68,68,0.16)', 'rgba(249,115,22,0.16)'],
-  });
+  const glowLayers = ['rgba(244,114,182,0.16)', 'rgba(239,68,68,0.16)', 'rgba(249,115,22,0.16)'];
+  const bodyLayers = [ORBIT_STAGE_COLORS.idle, ORBIT_STAGE_COLORS.thinking, ORBIT_STAGE_COLORS.speaking];
 
   return (
     <View
       accessibilityLabel="Orbit style AI Coach"
       style={{ width: size, height: size * 0.82, alignItems: 'center', justifyContent: 'center' }}
     >
-      <Animated.View style={{ position: 'absolute', width: size * 0.72, height: size * 0.72, borderRadius: size, backgroundColor: glowColor }} />
-      <Animated.View
-        style={{
-          position: 'absolute',
-          left: size * 0.225,
-          top: size * 0.119,
-          width: size * 0.55,
-          height: size * 0.55,
-          borderRadius: size,
-          backgroundColor: bodyColor,
-        }}
-      />
+      {glowLayers.map((color, index) => (
+        <Animated.View key={color} style={{ position: 'absolute', width: size * 0.72, height: size * 0.72, borderRadius: size, backgroundColor: color, opacity: stageOpacity(index) }} />
+      ))}
+      {bodyLayers.map((color, index) => (
+        <Animated.View
+          key={color}
+          style={{
+            position: 'absolute',
+            left: size * 0.225,
+            top: size * 0.119,
+            width: size * 0.55,
+            height: size * 0.55,
+            borderRadius: size,
+            backgroundColor: color,
+            opacity: stageOpacity(index),
+          }}
+        />
+      ))}
       <Svg width={size} height={size * 0.82} viewBox="0 0 320 262">
         <Ellipse cx="126" cy="76" rx="25" ry="19" fill="rgba(255,255,255,0.72)" transform="rotate(-18 126 76)" />
         <Circle cx="214" cy="91" r="10" fill="rgba(255,255,255,0.24)" />

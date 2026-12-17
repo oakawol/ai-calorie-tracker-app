@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { FlatList, Image, Platform, Text, View } from 'react-native';
+import { FlatList, Platform, Text, View } from 'react-native';
+import FastImage from './FastImage';
 import { chooseManualAppIcon, getAppIconState, setFestivalAppIconAuto } from '../src/services/appIcon';
 import type { AppIconSlug } from '../src/data/appIcons';
 import { useAppTheme } from '../src/theme/ThemeContext';
@@ -88,7 +89,7 @@ export default function AppIconPicker() {
         renderItem={({ item: [slug, label] }) => (
           <FeedbackPressable accessibilityRole="button" accessibilityLabel={`${label} app icon`} accessibilityState={{ selected: selected === slug }}
             onPress={() => void choose(slug, label)} style={{ width: 76, alignItems: 'center', gap: 6 }}>
-            <Image source={APP_ICON_SOURCES[slug]} fadeDuration={0} style={{ width: 64, height: 64, borderRadius: 16, borderWidth: selected === slug ? 3 : 1, borderColor: selected === slug ? colors.coral : colors.line }} />
+            <FastImage source={APP_ICON_SOURCES[slug]} style={{ width: 64, height: 64, borderRadius: 16, borderWidth: selected === slug ? 3 : 1, borderColor: selected === slug ? colors.coral : colors.line }} />
             <Text numberOfLines={1} style={{ color: selected === slug ? colors.coral : colors.muted, fontSize: 11, lineHeight: 15, fontWeight: '800' }}>{label}</Text>
           </FeedbackPressable>
         )}

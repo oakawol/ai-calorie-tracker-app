@@ -47,7 +47,7 @@ describe('Indore compact weather', () => {
     expect(player).toContain("hasViewManagerConfig('LottieAnimationView')");
     expect(player).toContain('onAnimationLoaded');
     expect(player).toContain('onLayout');
-    expect(player).toContain('renderMode="SOFTWARE"');
+    expect(player).toContain('renderMode="AUTOMATIC"');
     expect(animated).toContain('speed={2.8}');
     expect(animated).not.toContain('motion=');
     expect(animated).not.toContain('Animated.View');
