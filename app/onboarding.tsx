@@ -499,8 +499,8 @@ export default function OnboardingScreen() {
                   </View>
                   <View style={{ gap: 12, padding: windowWidth < 380 ? 14 : 16, borderRadius: 18, borderWidth: 1.5, borderColor: healthConnected ? colors.green : colors.line, backgroundColor: colors.cardInner }}>
                     <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}>
-                      <View style={{ width: 52, height: 52, flexShrink: 0, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: Platform.OS === 'android' ? '#E8F5E9' : '#FFF0F3', borderWidth: 1, borderColor: Platform.OS === 'android' ? '#A5D6A7' : '#F8BBD0' }}>
-                        <HeartPulse color={Platform.OS === 'android' ? '#2E7D32' : '#E91E63'} size={30} strokeWidth={2.4} />
+                      <View style={{ width: 52, height: 52, flexShrink: 0, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line }}>
+                        <HeartPulse color={Platform.OS === 'android' ? colors.green : colors.coral} size={30} strokeWidth={2.4} />
                       </View>
                       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                         <Text maxFontSizeMultiplier={1.2} style={{ color: colors.text, fontSize: 17, lineHeight: 23, fontWeight: '900', includeFontPadding: true }}>{HEALTH_PROVIDER_NAME}</Text>

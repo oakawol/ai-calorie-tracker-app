@@ -1,20 +1,6 @@
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AccessibilityInfo, Animated, AppState, Easing, UIManager, type LayoutChangeEvent } from 'react-native';
-
-export type LottieMotion = 'none' | 'bob' | 'drift' | 'sway' | 'pulse' | 'march' | 'burn' | 'spinPulse';
-
-// Strong wrapper motion so small icons clearly read as animated at a glance.
-// Amplitude scales with icon size. Native driver keeps it off the JS thread.
-const MOTION: Record<Exclude<LottieMotion, 'none'>, { duration: number; x: number; y: number; scale: number; rotate: number }> = {
-  bob: { duration: 950, x: 0, y: 0.13, scale: 1.1, rotate: 5 },
-  drift: { duration: 1250, x: 0.16, y: 0.05, scale: 1.06, rotate: 2 },
-  sway: { duration: 1150, x: 0.1, y: 0.06, scale: 1.08, rotate: 8 },
-  pulse: { duration: 900, x: 0, y: 0.04, scale: 1.18, rotate: 3 },
-  march: { duration: 800, x: 0.06, y: 0.14, scale: 1.12, rotate: 7 },
-  burn: { duration: 700, x: 0.04, y: 0.1, scale: 1.16, rotate: 9 },
-  spinPulse: { duration: 1400, x: 0, y: 0.05, scale: 1.15, rotate: 16 },
-};
+import { AccessibilityInfo, AppState, UIManager, View, type LayoutChangeEvent } from 'react-native';
 
 export type LottieDiagnostic = {
   nativeView: boolean;
@@ -145,7 +131,6 @@ export default React.memo(function LottiePlayer({
   loop = true,
   speed = 1,
   stillProgress = 0.18,
-  motion = 'none',
   forcePlay = false,
   progressValue,
   fallback = null,
@@ -160,7 +145,6 @@ export default React.memo(function LottiePlayer({
   loop?: boolean;
   speed?: number;
   stillProgress?: number;
-  motion?: LottieMotion;
   forcePlay?: boolean;
   progressValue?: number;
   fallback?: React.ReactNode;
@@ -182,42 +166,7 @@ export default React.memo(function LottiePlayer({
   const appActive = appState === 'active' || appState === 'unknown';
   const playing = progressValue === undefined && (forcePlay || (active && appActive && !reducedMotion));
   const style = useMemo(() => ({ width, height }), [width, height]);
-  const motionValue = useRef(new Animated.Value(0)).current;
-  const motionSpec = motion === 'none' ? null : MOTION[motion];
 
-  useEffect(() => {
-    if (!playing || !motionSpec) {
-      motionValue.stopAnimation();
-      motionValue.setValue(0);
-      return undefined;
-    }
-    const loop = Animated.loop(Animated.sequence([
-      Animated.timing(motionValue, {
-        toValue: 1, duration: motionSpec.duration / 2,
-        easing: Easing.inOut(Easing.quad), useNativeDriver: true,
-      }),
-      Animated.timing(motionValue, {
-        toValue: 0, duration: motionSpec.duration / 2,
-        easing: Easing.inOut(Easing.quad), useNativeDriver: true,
-      }),
-    ]));
-    loop.start();
-    return () => loop.stop();
-  }, [playing, motionSpec, motionValue]);
-
-  const motionStyle = useMemo(() => {
-    if (!motionSpec) return style;
-    const size = Math.max(width, height);
-    return {
-      ...style,
-      transform: [
-        { translateX: motionValue.interpolate({ inputRange: [0, 1], outputRange: [-motionSpec.x * size, motionSpec.x * size] }) },
-        { translateY: motionValue.interpolate({ inputRange: [0, 1], outputRange: [motionSpec.y * size, -motionSpec.y * size] }) },
-        { scale: motionValue.interpolate({ inputRange: [0, 1], outputRange: [1, motionSpec.scale] }) },
-        { rotate: motionValue.interpolate({ inputRange: [0, 1], outputRange: [`${-motionSpec.rotate}deg`, `${motionSpec.rotate}deg`] }) },
-      ],
-    };
-  }, [motionSpec, motionValue, style, width, height]);
 
   const report = useCallback(() => {
     onDiagnostic?.({
@@ -283,7 +232,7 @@ export default React.memo(function LottiePlayer({
 
   if (!LottieView || failed) return <>{fallback}</>;
   return (
-    <Animated.View style={motionStyle} pointerEvents="none">
+    <View style={style} pointerEvents="none">
       <LottieView
         key={sourceKey}
         ref={ref}
@@ -319,6 +268,6 @@ export default React.memo(function LottiePlayer({
         resizeMode="contain"
         style={style}
       />
-    </Animated.View>
+    </View>
   );
 });

@@ -160,19 +160,21 @@ export function Heading({ eyebrow, title, subtitle, action }: { eyebrow: string;
   );
 }
 
-export function Field({ label, value, onChange, keyboard = false, onFocus, onBlur }: { label: string; value: string; onChange: (v: string) => void; keyboard?: boolean; onFocus?: () => void; onBlur?: () => void }) {
+export function Field({ label, value, onChange, keyboard = false, onFocus, onBlur, readOnly = false }: { label: string; value: string; onChange: (v: string) => void; keyboard?: boolean; onFocus?: () => void; onBlur?: () => void; readOnly?: boolean }) {
   const { colors } = useAppTheme();
   return (
     <View style={{ gap: 7, flexGrow: 1, flexShrink: 1, flexBasis: 'auto', minWidth: 120 }}>
       <Text style={[s.sub, { fontSize: 12, color: colors.muted }]}>{label}</Text>
       <TextInput
-        accessibilityLabel={label}
+        accessibilityLabel={readOnly ? `${label} read only` : label}
+        accessibilityState={{ disabled: readOnly }}
+        editable={!readOnly}
         value={value}
         onChangeText={onChange}
         onFocus={onFocus}
         onBlur={onBlur}
         keyboardType={keyboard ? 'decimal-pad' : 'default'}
-        style={[s.input, { backgroundColor: colors.cardInner, color: colors.text, borderColor: colors.line, minWidth: 0 }]}
+        style={[s.input, { backgroundColor: colors.cardInner, color: readOnly ? colors.muted : colors.text, borderColor: colors.line, minWidth: 0, opacity: readOnly ? 0.78 : 1 }]}
         placeholderTextColor={colors.muted}
         selectionColor={colors.coral}
         cursorColor={colors.coral}

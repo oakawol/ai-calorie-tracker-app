@@ -2,7 +2,7 @@ import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ActivityIndicator, Alert, Animated, AppState, BackHandler, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, ScrollView, Share, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
@@ -1705,6 +1705,10 @@ export default function RoomChatScreen() {
     setAiInitialPrompt(prompt);
     setShowAiChat(true);
   }, []);
+  const routeParams = useLocalSearchParams<{ coach?: string }>();
+  useEffect(() => {
+    if (routeParams.coach === '1') openAiCoach();
+  }, [openAiCoach, routeParams.coach]);
   const [music, setMusic] = useState<RoomMusicState | null>(null);
   const [musicExpanded, setMusicExpanded] = useState(false);
   const [leavingChat, setLeavingChat] = useState(false);

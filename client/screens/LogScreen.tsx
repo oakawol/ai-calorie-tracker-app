@@ -1396,7 +1396,7 @@ export default function LogScreen() {
         <Timer color={C.yellow} size={22} />
       </View>
       <Text style={{ color: C.yellow, fontSize: 32, fontWeight: '900' }}>
-        {hours === null ? '—' : hours.toFixed(1)}
+        {hours === null ? 'Unknown' : hours.toFixed(1)}
         <Text style={{ color: C.muted, fontSize: 14, fontWeight: '700' }}> / {fastTarget} hours</Text>
       </Text>
       <Progress value={hours === null ? 0 : hours / fastTarget} color={C.yellow} />

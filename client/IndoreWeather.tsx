@@ -34,7 +34,7 @@ function rounded(value: number) {
 
 function localClock(value: string) {
   const match = value.match(/T(\d{2}):(\d{2})/);
-  if (!match) return '—';
+  if (!match) return 'Unknown';
   const hour24 = Number(match[1]);
   const hour = hour24 % 12 || 12;
   return hour + ':' + match[2] + ' ' + (hour24 >= 12 ? 'PM' : 'AM');
@@ -42,14 +42,14 @@ function localClock(value: string) {
 
 function updatedClock(value: string) {
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '—';
+  if (Number.isNaN(date.getTime())) return 'Unknown';
   return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
 function hourLabel(value: string, first: boolean) {
   if (first) return 'Now';
   const match = value.match(/T(\d{2}):/);
-  if (!match) return '—';
+  if (!match) return 'Unknown';
   const hour24 = Number(match[1]);
   return (hour24 % 12 || 12) + ' ' + (hour24 >= 12 ? 'PM' : 'AM');
 }
@@ -143,7 +143,7 @@ export default React.memo(function IndoreWeather() {
   const detailTiles = weather ? [
     ['Humidity', Math.round(weather.humidity) + '%'],
     ['Wind', Math.round(weather.windKph) + ' km/h'],
-    ['Rain chance', weather.rainChance === null ? '—' : Math.round(weather.rainChance) + '%'],
+    ['Rain chance', weather.rainChance === null ? 'Unknown' : Math.round(weather.rainChance) + '%'],
     ['Sunrise', localClock(weather.sunrise)],
     ['Sunset', localClock(weather.sunset)],
     ['Updated', updatedClock(weather.updatedAt)],
@@ -180,7 +180,7 @@ export default React.memo(function IndoreWeather() {
       </> : <>
         <Cloud color={C.muted} size={18} />
         <Text numberOfLines={1} style={{ color: C.text, fontSize: 13.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>Indore</Text>
-        <Text numberOfLines={1} style={{ color: C.muted, fontSize: 14.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>—°</Text>
+        <Text numberOfLines={1} style={{ color: C.muted, fontSize: 14.5, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>Unknown</Text>
       </>}
     </FeedbackPressable>
 

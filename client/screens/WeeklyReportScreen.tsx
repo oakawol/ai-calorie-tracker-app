@@ -338,7 +338,7 @@ export default function WeeklyReportScreen() {
             <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, height: 150 }}>
               {dayMacros.map((day) => (
                 <View key={day.date} style={{ flex: 1, alignItems: 'center', gap: 6 }}>
-                  <Text style={[s.sub, { fontSize: 10 }]}>{day.logged ? day.macros.calories : '—'}</Text>
+                  <Text style={[s.sub, { fontSize: 10 }]}>{day.logged ? day.macros.calories : 'Unknown'}</Text>
                   <View style={{ width: '100%', height: Math.max(5, Math.min(105, (day.macros.calories / Math.max(1, n.baseGoals.calories)) * 95)), borderRadius: 6, backgroundColor: day.logged ? C.coral : C.cardInner }} />
                   <Text style={[s.sub, { fontSize: 10 }]}>{day.date.slice(5)}</Text>
                 </View>

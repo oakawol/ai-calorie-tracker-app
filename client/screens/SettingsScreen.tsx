@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Share, Switch, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { PanResponder, Share, Switch, Text, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { Check, ChevronDown, ChevronUp, HeartHandshake, Search, Share2 } from 'lucide-react-native';
@@ -21,6 +21,7 @@ import GenderOptions from '../GenderOptions';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { chatMediaCacheStats, clearChatMediaCache, type ChatMediaCacheStats } from '../../src/lib/chatMediaCache';
 import { chatMediaCacheSizeLabel } from '../../shared/chatMediaCacheLogic';
+import { sha256 } from '../../shared/sha256';
 import { videoStorageStatus } from '../../src/lib/roomChat';
 import {
   videoStorageDetail,
@@ -33,7 +34,8 @@ import { usePullRefresh } from '../usePullRefresh';
 import { FeedbackPressable } from '../Motion';
 
 const HOME_NUTRIENTS = ['Protein', 'Fiber', 'Carbs', 'Fat', 'Sugar', 'Sodium', 'Iron', 'Calcium', 'Vitamin C', 'Vitamin D', 'Potassium', 'Magnesium'];
-const LOCAL_KEY = 'oakawol.settings.local.v1';
+const OLD_LOCAL_KEY = 'oakawol.settings.local.v1';
+const localKey = (accountId?: string) => `oakawol.settings.local.v2.${sha256(accountId || 'guest').slice(0, 24)}`;
 
 const ToggleRow = React.memo(function ToggleRow({ label, detail, value, onChange }: { label: string; detail: string; value: boolean; onChange: (value: boolean) => void }) {
   useAppTheme();
@@ -78,25 +80,49 @@ const SegmentSlider = React.memo(function SegmentSlider({ label, value, min, max
 }) {
   useAppTheme();
   const steps = Math.round((max - min) / step);
+  const widthRef = useRef(0);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const setFromX = (x: number) => {
+    if (!widthRef.current) return;
+    const ratio = Math.max(0, Math.min(1, x / widthRef.current));
+    const next = min + Math.round(ratio * steps) * step;
+    if (next !== valueRef.current) { void hapticWheelTick(); onChange(next); }
+  };
+  const pan = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderGrant: event => setFromX(event.nativeEvent.locationX),
+    onPanResponderMove: event => setFromX(event.nativeEvent.locationX),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [max, min, step, steps]);
   return (
     <View style={{ gap: 8 }}>
       <View style={s.row}>
         <Text style={s.sub}>{label}</Text>
         <Text style={{ color: C.coral, fontWeight: '800' }}>{format(value)}</Text>
       </View>
-      <View style={{ flexDirection: 'row', gap: 3 }}>
-        {Array.from({ length: steps + 1 }, (_, index) => {
-          const segmentValue = min + index * step;
-          const active = segmentValue <= value;
-          return (
-            <FeedbackPressable
-              key={segmentValue}
-              accessibilityLabel={`${label} ${format(segmentValue)}`}
-              onPress={() => { void hapticWheelTick(); onChange(segmentValue); }}
-              style={{ flex: 1, height: 26, borderRadius: 6, backgroundColor: active ? C.coral : C.cardInner }}
-            />
-          );
-        })}
+      <View
+        {...pan.panHandlers}
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel={label}
+        accessibilityValue={{ min, max, now: value, text: format(value) }}
+        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+        onAccessibilityAction={event => {
+          const next = event.nativeEvent.actionName === 'increment' ? Math.min(max, value + step) : Math.max(min, value - step);
+          if (next !== value) { void hapticWheelTick(); onChange(next); }
+        }}
+        onLayout={event => { widthRef.current = event.nativeEvent.layout.width; }}
+        style={{ height: 44, justifyContent: 'center' }}
+      >
+        <View pointerEvents="none" style={{ flexDirection: 'row', gap: 3 }}>
+          {Array.from({ length: steps + 1 }, (_, index) => {
+            const segmentValue = min + index * step;
+            const active = segmentValue <= value;
+            return <View key={segmentValue} style={{ flex: 1, height: 26, borderRadius: 6, backgroundColor: active ? C.coral : C.cardInner }} />;
+          })}
+        </View>
       </View>
     </View>
   );
@@ -115,26 +141,46 @@ export default function SettingsScreen() {
   const [dob, setDob] = useState('');
   const [heightUnit, setHeightUnit] = useState<'cm' | 'ft'>(n.appSettings.unitSystem === 'imperial' ? 'ft' : 'cm');
   const [heightInput, setHeightInput] = useState(String(Math.round(heightValueCm(n.profile.height, n.appSettings.unitSystem))));
-  const [bodyFat, setBodyFat] = useState(Math.round(n.profile.bodyFatPct ?? 20));
+  const [bodyFat, setBodyFat] = useState<number | null>(n.profile.bodyFatPct === undefined ? null : Math.round(n.profile.bodyFatPct));
+  const [pendingSex, setPendingSex] = useState(n.profile.sex);
+  const [pendingBasis, setPendingBasis] = useState(n.profile.calculationBasis);
+  const formAccountRef = useRef<string | undefined>(n.user?.id);
   const [wakingTimeInput, setWakingTimeInput] = useState(n.appSettings.wakingTime);
   const [chatMediaStats, setChatMediaStats] = useState<ChatMediaCacheStats>({ photos: 0, videos: 0, bytes: 0, chats: 0 });
   const [cloudVideoStorage, setCloudVideoStorage] = useState<VideoStorageStatus | null>(null);
 
   useEffect(() => {
-    void AsyncStorage.getItem(LOCAL_KEY).then((raw) => {
-      if (!raw) return;
+    let active = true;
+    setPhone('');
+    setDob('');
+    void AsyncStorage.removeItem(OLD_LOCAL_KEY).catch(() => undefined);
+    void AsyncStorage.getItem(localKey(n.user?.id)).then((raw) => {
+      if (!active || !raw) return;
       try {
         const parsed = JSON.parse(raw) as { phone?: string; dob?: string };
-        if (parsed.phone) setPhone(parsed.phone);
-        if (parsed.dob) setDob(parsed.dob);
+        setPhone(parsed.phone ?? '');
+        setDob(parsed.dob ?? '');
       } catch {
         return;
       }
     }).catch(() => undefined);
-  }, []);
+    return () => { active = false; };
+  }, [n.user?.id]);
+
+  useEffect(() => {
+    if (formAccountRef.current === n.user?.id) return;
+    formAccountRef.current = n.user?.id;
+    setName(n.profile.displayName);
+    setHeightUnit(n.appSettings.unitSystem === 'imperial' ? 'ft' : 'cm');
+    setHeightInput(String(Math.round(heightValueCm(n.profile.height, n.appSettings.unitSystem))));
+    setBodyFat(n.profile.bodyFatPct === undefined ? null : Math.round(n.profile.bodyFatPct));
+    setPendingSex(n.profile.sex);
+    setPendingBasis(n.profile.calculationBasis);
+    setMessage('');
+  }, [n.appSettings.unitSystem, n.profile.bodyFatPct, n.profile.calculationBasis, n.profile.displayName, n.profile.height, n.profile.sex, n.user?.id]);
 
   const saveLocal = async (nextPhone: string, nextDob: string) => {
-    await AsyncStorage.setItem(LOCAL_KEY, JSON.stringify({ phone: nextPhone, dob: nextDob }));
+    await AsyncStorage.setItem(localKey(n.user?.id), JSON.stringify({ phone: nextPhone, dob: nextDob }));
   };
 
   const sections = useMemo(() => [
@@ -142,18 +188,37 @@ export default function SettingsScreen() {
     'Manage Subscription', 'Help and Support', 'Refer a Friend', 'Sources', 'About', 'Log Out',
   ], []);
   const visibleSections = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    if (!query) return sections;
-    return sections.filter((section) => section.toLowerCase().includes(query)
-      || (section === 'App Settings' && 'system features nutrition notifications integrations language glass fasting'.includes(query))
-      || (section === 'Chat Media' && 'chat media cache storage photos videos phone offline clear cloudflare r2 cloud'.includes(query)));
+    const tokens = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!tokens.length) return sections;
+    const keywords: Record<string, string> = {
+      'Personal Info': 'personal info name email phone date birth dob gender height profile photo',
+      'App Settings': 'app settings system unit navigation sound volume day cutoff home nutrients dynamic calories fasting hydration glass waking reminder reminders notifications integrations health icon',
+      'Chat Media': 'chat media cache storage photos videos phone offline clear cloud video',
+      'App Updates': 'app updates update version ota download',
+      'Body Fat Precision': 'body fat precision percent lean mass',
+      'Gemini API Key': 'gemini api key scanner ai intelligence openai provider model',
+      'Reset Password': 'reset password sign in email code login',
+      'Manage Subscription': 'manage subscription plan free trial cancel',
+      'Help and Support': 'help support stuck sync problem',
+      'Refer a Friend': 'refer friend invite share',
+      Sources: 'sources formula calculation privacy license database',
+      About: 'about version privacy license animation',
+      'Log Out': 'log out logout sign out account',
+    };
+    return sections.filter((section) => {
+      const haystack = `${section} ${keywords[section] ?? ''}`.toLowerCase();
+      return tokens.every(token => haystack.includes(token));
+    });
   }, [search, sections]);
+  useEffect(() => {
+    if (search.trim() && visibleSections.length) setOpenSection(visibleSections[0]!);
+  }, [search, visibleSections]);
 
   useEffect(() => { setWakingTimeInput(settings.wakingTime); }, [settings.wakingTime]);
   useEffect(() => {
     let active = true;
     void getReminderSettings(n.user?.id, settings).then(reminder => {
-      if (active && reminder.supported && settings.automaticReminders !== reminder.enabled) {
+      if (active && settings.automaticReminders !== reminder.enabled) {
         void n.updateAppSettings({ automaticReminders: reminder.enabled }).catch(() => undefined);
       }
     }).catch(() => undefined);
@@ -215,13 +280,13 @@ export default function SettingsScreen() {
               </View>
               <ProfilePhotoEditor compact />
               <Field label="Full name" value={name} onChange={setName} />
-              <Field label="Email" value={n.user?.email ?? ''} onChange={() => undefined} />
+              <Field label="Email" value={n.user?.email ?? 'Not signed in'} onChange={() => undefined} readOnly />
               <Text style={s.sub}>{n.user ? 'Email is verified through your sign in. Changing email is not available in this build.' : 'Sign in to verify an email for sync and weekly reports.'}</Text>
               <Field label="Phone with country code" value={phone} onChange={setPhone} />
               <Text style={s.sub}>Phone is stored only on this device for now. WhatsApp verification is not connected yet, so no code is sent.</Text>
               <Field label="Date of birth" value={dob} onChange={setDob} />
               <Text style={s.sub}>Date of birth is stored only on this device. Age in your profile still drives calculations.</Text>
-              <GenderOptions value={n.profile.sex} calculationBasis={n.profile.calculationBasis} onChange={(sex, calculationBasis) => void n.updateProfile({ sex, calculationBasis })} />
+              <GenderOptions value={pendingSex} calculationBasis={pendingBasis} onChange={(sex, calculationBasis) => { setPendingSex(sex); setPendingBasis(calculationBasis); }} />
               <ChoiceRow
                 label="Height unit"
                 options={['cm', 'ft']}
@@ -229,18 +294,34 @@ export default function SettingsScreen() {
                 onChange={(value) => {
                   const next = value as 'cm' | 'ft';
                   setHeightUnit(next);
-                  setHeightInput(String(Math.round(heightValueCm(n.profile.height, next === 'ft' ? 'imperial' : 'metric'))));
+                  setHeightInput(String(Math.round(heightValueCm(heightCmFromInput(Number(heightInput) || n.profile.height, heightUnit === 'ft' ? 'imperial' : 'metric'), next === 'ft' ? 'imperial' : 'metric'))));
                 }}
               />
-              <Field label={heightUnit === 'cm' ? 'Height cm' : 'Height in'} value={heightInput} onChange={setHeightInput} keyboard />
+              <Field label={heightUnit === 'cm' ? 'Height cm' : 'Height inches'} value={heightInput} onChange={setHeightInput} keyboard />
               <Button title="Save personal info" onPress={() => {
                 const heightCm = Math.round(heightCmFromInput(Number(heightInput) || 0, heightUnit === 'ft' ? 'imperial' : 'metric'));
                 if (heightCm < 100 || heightCm > 250) { setMessage('Height should be between 100 and 250 cm.'); return; }
-                void Promise.all([
-                  n.updateProfile({ displayName: name.trim() || n.profile.displayName, height: heightCm }),
-                  saveLocal(phone, dob),
-                ]).then(() => setMessage('Personal info saved. Phone and date of birth stay on this device.'))
-                  .catch((error) => setMessage(error instanceof Error ? error.message : 'Could not save personal info.'));
+                const cleanPhone = phone.trim();
+                if (cleanPhone && !/^\+?[0-9][0-9 ()-]{6,19}$/.test(cleanPhone)) { setMessage('Enter a valid phone number with country code, or leave it blank.'); return; }
+                const cleanDob = dob.trim();
+                const dobDate = cleanDob ? new Date(`${cleanDob}T00:00:00`) : null;
+                if (cleanDob && (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDob) || !dobDate || Number.isNaN(dobDate.getTime()) || dobDate.toISOString().slice(0, 10) !== cleanDob || dobDate.getTime() > Date.now())) {
+                  setMessage('Enter date of birth as YYYY-MM-DD, or leave it blank.'); return;
+                }
+                void (async () => {
+                  let profileSaved = false;
+                  try {
+                    await n.updateProfile({ displayName: name.trim() || n.profile.displayName, height: heightCm, sex: pendingSex, calculationBasis: pendingBasis });
+                    profileSaved = true;
+                    await saveLocal(cleanPhone, cleanDob);
+                    setPhone(cleanPhone);
+                    setDob(cleanDob);
+                    setMessage('Personal info saved. Phone and date of birth stay on this device.');
+                  } catch (error) {
+                    const detail = error instanceof Error ? error.message : 'Could not save personal info.';
+                    setMessage(profileSaved ? `Profile saved, but phone and date of birth could not save on this device. ${detail}` : detail);
+                  }
+                })();
               }} />
             </>
           )}
@@ -415,10 +496,10 @@ export default function SettingsScreen() {
           {openSection === 'Body Fat Precision' && (
             <>
               <Text style={s.sub}>Slide in one percent steps. Each step gives a small haptic tick so you can feel the number.</Text>
-              <SegmentSlider label="Body fat" value={bodyFat} min={5} max={50} step={1} format={(value) => `${value}%`} onChange={setBodyFat} />
+              <SegmentSlider label="Body fat" value={bodyFat ?? 20} min={5} max={50} step={1} format={(value) => bodyFat === null ? 'Not set' : `${value}%`} onChange={setBodyFat} />
               <Text style={s.sub}>With body fat saved, resting burn uses Katch-McArdle from lean mass. Without it, resting burn uses Mifflin-St Jeor from weight, height, age and sex.</Text>
-              <Button title="Save body fat" onPress={() => void n.updateProfile({ bodyFatPct: bodyFat }).then(() => setMessage(`Body fat saved at ${bodyFat}%. Katch-McArdle now guides your burn estimate.`))} />
-              <Button title="Clear body fat and use Mifflin-St Jeor" secondary onPress={() => void n.updateProfile({ bodyFatPct: undefined }).then(() => setMessage('Body fat cleared. Mifflin-St Jeor now guides your burn estimate.'))} />
+              <Button title="Save body fat" onPress={() => { if (bodyFat === null) { setMessage('Move the body fat slider first, then save.'); return; } void n.updateProfile({ bodyFatPct: bodyFat }).then(() => setMessage(`Body fat saved at ${bodyFat}%. Katch-McArdle now guides your burn estimate.`)); }} />
+              <Button title="Clear body fat and use Mifflin-St Jeor" secondary onPress={() => void n.updateProfile({ bodyFatPct: undefined }).then(() => { setBodyFat(null); setMessage('Body fat cleared. Mifflin-St Jeor now guides your burn estimate.'); })} />
             </>
           )}
         </Card>
@@ -538,7 +619,7 @@ export default function SettingsScreen() {
           {openSection === 'About' && (
             <>
               <AppVersionCard />
-              <AnimationDiagnosticCard />
+              {__DEV__ && <AnimationDiagnosticCard />}
               <Text style={s.sub}>A cozy pixel companion for food, training, water, recovery and steady progress.</Text>
               <Text style={s.sub}>Built first for oakawol and friends. Honest numbers, no fake connections and a garden that grows with your habits.</Text>
               <Text style={{ color: C.text, fontWeight: '800' }}>License</Text>

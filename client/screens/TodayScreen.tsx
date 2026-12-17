@@ -141,9 +141,9 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
 
       <View style={{ flexDirection: 'row', gap: 8 }}>
         {([
-          ['Burn', burnKcal === null ? '—' : Math.round(burnKcal).toLocaleString() + ' kcal', 0.88],
+          ['Burn', burnKcal === null ? 'Unknown' : Math.round(burnKcal).toLocaleString() + ' kcal', 0.88],
           ['Distance', distanceKm === null ? 'Unknown' : formatDistanceKm(distanceKm, unitSystem), 0.98],
-          ['Left', steps === null ? '—' : Math.max(0, goal - steps).toLocaleString() + ' steps', 1.3],
+          ['Left', steps === null ? 'Unknown' : Math.max(0, goal - steps).toLocaleString() + ' steps', 1.3],
         ] as [string, string, number][]).map(([label, value, flex]) => <View key={label} style={{ flex, minWidth: 0, borderRadius: 14, paddingHorizontal: compact ? 6 : 8, paddingVertical: 8, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: C.muted, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.8 }}>{label.toUpperCase()}</Text>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ color: C.text, fontSize: 13.5, fontWeight: '900', marginTop: 2 }}>{value}</Text>
@@ -444,7 +444,7 @@ export default function TodayScreen() {
               <Text style={s.label}>Min burn today</Text>
               <Text style={s.sub}>Grows with real steps and food eaten.</Text>
             </View>
-            <Text style={{ color: C.coral, fontSize: compact ? 21 : 24, lineHeight: 28, fontWeight: '800', includeFontPadding: true }}>{burn ? burn.total.toLocaleString() : '—'}<Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}> kcal</Text></Text>
+            <Text style={{ color: C.coral, fontSize: compact ? 21 : 24, lineHeight: 28, fontWeight: '800', includeFontPadding: true }}>{burn ? burn.total.toLocaleString() : 'Unknown'}<Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}> kcal</Text></Text>
             {burnOpen ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
           </FeedbackPressable>
           {burnOpen && (burn ? <View style={{ gap: 10 }}>

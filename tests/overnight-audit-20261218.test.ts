@@ -1,0 +1,63 @@
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const read = (path: string) => readFileSync(path, 'utf8');
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap(name => {
+    const path = join(dir, name);
+    return statSync(path).isDirectory() ? sourceFiles(path) : /\.(ts|tsx)$/.test(name) ? [path] : [];
+  });
+}
+
+describe('overnight audit fixes', () => {
+  it('scopes phone and date of birth to the account', () => {
+    const settings = read('client/screens/SettingsScreen.tsx');
+    expect(settings).toContain('oakawol.settings.local.v2.');
+    expect(settings).toContain('sha256(accountId || \'guest\')');
+    expect(settings).toContain('removeItem(OLD_LOCAL_KEY)');
+    expect(settings).toContain('readOnly');
+    expect(settings).toContain('visibleSections[0]');
+    expect(settings).toContain('accessibilityRole="adjustable"');
+    expect(settings).toContain('{__DEV__ && <AnimationDiagnosticCard />}');
+  });
+
+  it('keeps reminders off until device permission and schedule agree', () => {
+    expect(read('src/lib/accountData.ts')).toContain('automaticReminders: false');
+    expect(read('client/screens/SettingsScreen.tsx')).not.toContain('reminder.supported && settings.automaticReminders');
+  });
+
+  it('marks scanner mode unsaved until save succeeds', () => {
+    const intelligence = read('client/IntelligenceSettings.tsx');
+    expect(intelligence).toContain('savedMode');
+    expect(intelligence).toContain('(unsaved)');
+    expect(intelligence).toContain('setSavedMode(mode)');
+  });
+
+  it('persists coach voice choices per account', () => {
+    const modal = read('client/AiCoachVoiceModal.tsx');
+    expect(modal).toContain('oakawol.coachVoice.v1.');
+    expect(modal).toContain('voiceSettingsKey(accountId)');
+    expect(read('client/screens/AiChatScreen.tsx')).toContain('accountId={n.user?.id}');
+  });
+
+  it('routes standalone coach links into Social', () => {
+    expect(read('app/(tabs)/ai-chat.tsx')).toContain('/chat?coach=1');
+    expect(read('client/screens/RoomChatScreen.tsx')).toContain("routeParams.coach === '1'");
+    expect(read('client/screens/AiChatScreen.tsx')).not.toContain("resultRoute: '/ai-chat'");
+  });
+
+  it('does not render em dash placeholders in app UI source', () => {
+    const offenders = [...sourceFiles('client'), ...sourceFiles('app')]
+      .filter(path => read(path).includes('—'));
+    expect(offenders).toEqual([]);
+  });
+
+  it('removes dead Lottie wrapper motion', () => {
+    const player = read('client/LottiePlayer.tsx');
+    expect(player).not.toContain('LottieMotion');
+    expect(player).not.toContain('motionSpec');
+    expect(player).not.toContain('motionStyle');
+  });
+});

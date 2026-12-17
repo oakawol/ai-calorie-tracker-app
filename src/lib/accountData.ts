@@ -35,7 +35,7 @@ export const DEFAULT_APP_SETTINGS: AppSettingsState = {
   wakingTime: '8:00 AM',
   sleepingTime: '11:00 PM',
   reminderFrequency: 3,
-  automaticReminders: true,
+  automaticReminders: false,
   healthSourcePriority: ['Apple Health', 'Health Connect', 'Phone'],
 };
 

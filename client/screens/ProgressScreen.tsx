@@ -330,7 +330,7 @@ export default function ProgressScreen() {
         <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10, backgroundColor: glassCardBg, borderColor: glassBorder }}>
           <GuardedBlurView intensity={46} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Footprints color={C.red} size={20} /><Text style={s.label}>Steps</Text></View>
-          <Text style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{steps === null ? '—' : steps.toLocaleString()}</Text>
+          <Text style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{steps === null ? 'Unknown' : steps.toLocaleString()}</Text>
           <Text style={s.sub}>Goal {(n.profile.dailyStepsGoal ?? 8000).toLocaleString()} steps. {stepsNote}</Text>
           {steps !== null && <Progress value={steps / (n.profile.dailyStepsGoal ?? 8000)} color={C.red} />}
         </Card>

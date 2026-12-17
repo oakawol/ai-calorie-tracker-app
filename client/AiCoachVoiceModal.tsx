@@ -6,6 +6,8 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { requireOptionalNativeModule } from 'expo-modules-core';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { sha256 } from '../shared/sha256';
 import { Camera, Image as ImageIcon, Mic, MicOff, Plus, Send, Settings2, Share2, X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -47,6 +49,7 @@ export interface CoachVoiceResult {
 
 interface Props {
   visible: boolean;
+  accountId?: string;
   context: string;
   conversationId: string | null;
   onClose: (result: CoachVoiceResult) => void;
@@ -60,6 +63,7 @@ const VOICES = [
   { label: 'Bright', value: 'Kore' },
   { label: 'Calm', value: 'Charon' },
 ] as const;
+const voiceSettingsKey = (accountId?: string) => `oakawol.coachVoice.v1.${sha256(accountId || 'guest').slice(0, 24)}`;
 const LANGUAGES = [
   { label: 'Auto', value: 'auto' },
   { label: 'Hindi', value: 'hindi' },
@@ -93,7 +97,7 @@ function loadExpoAudio() {
 }
 
 
-export default function AiCoachVoiceModal({ visible, context, conversationId, onClose, onConversation, onUserTranscript, actionOverlay }: Props) {
+export default function AiCoachVoiceModal({ visible, accountId, context, conversationId, onClose, onConversation, onUserTranscript, actionOverlay }: Props) {
   const insets = useSafeAreaInsets();
   const dark = C.bg === '#000000';
   const [state, setState] = useState<CoachVoiceState>('connecting');
@@ -629,7 +633,21 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     activeConversationRef.current = conversationId;
     resultRef.current = { conversationId, conversation: null, messages: [] };
     transcriptRef.current = [];
-    void start();
+    void (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(voiceSettingsKey(accountId));
+        const saved = raw ? JSON.parse(raw) as { voiceName?: string; language?: string } : null;
+        if (saved?.voiceName && VOICES.some(item => item.value === saved.voiceName)) {
+          setVoiceName(saved.voiceName);
+          voiceRef.current = saved.voiceName;
+        }
+        if (saved?.language && LANGUAGES.some(item => item.value === saved.language)) {
+          setLanguage(saved.language);
+          languageRef.current = saved.language;
+        }
+      } catch { /* defaults stay */ }
+      await start();
+    })();
     return () => {
       manualCloseRef.current = true;
       startGenerationRef.current += 1;
@@ -721,6 +739,7 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
 
   const applySettings = async () => {
     setSettingsOpen(false);
+    await AsyncStorage.setItem(voiceSettingsKey(accountId), JSON.stringify({ voiceName, language })).catch(() => undefined);
     manualCloseRef.current = false;
     void hapticStrongSelection();
     try { socketRef.current?.send(JSON.stringify({ type: 'end' })); } catch { /* gone */ }

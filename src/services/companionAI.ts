@@ -25,7 +25,7 @@ function buildOfflineReply(question: string, ctx: CompanionContext): string {
   const q = question.toLowerCase();
 
   if (q.includes('over') || q.includes('ate too much') || q.includes('guilt')) {
-    return `Hey, take a deep breath 💛 One higher-calorie day never ruins your ${ctx.streak}-day journey. Tomorrow is a fresh page—hydrate well and enjoy a protein-rich breakfast!`;
+    return `Hey, take a deep breath 💛 One higher-calorie day never ruins your ${ctx.streak}-day journey. Tomorrow is a fresh page. Hydrate well and enjoy a protein-rich breakfast!`;
   }
 
   if (q.includes('protein')) {
@@ -34,7 +34,7 @@ function buildOfflineReply(question: string, ctx: CompanionContext): string {
   }
 
   if (q.includes('cheer') || q.includes('motivat') || q.includes('tired')) {
-    return `You’ve logged ${ctx.mealsCount} meal${ctx.mealsCount === 1 ? '' : 's'} today and built a ${ctx.streak}-day streak! Every small mindful bite adds up—I’m proud of you 🌱✨`;
+    return `You’ve logged ${ctx.mealsCount} meal${ctx.mealsCount === 1 ? '' : 's'} today and built a ${ctx.streak}-day streak! Every small mindful bite adds up. I’m proud of you 🌱✨`;
   }
 
   const calLeft = Math.round(ctx.remainingCalories);

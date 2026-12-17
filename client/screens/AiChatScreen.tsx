@@ -1075,7 +1075,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       ],
       readyLabel: 'Your AI reply is ready',
       showAfterMs: attachedPhoto ? 1800 : 3200,
-      resultRoute: '/ai-chat',
+      resultRoute: '/chat?coach=1',
       task: signal => oracleSendChat(pending.content, chatContext, conversationId ?? 'new', pending.clientMessageId, {
         conversationId: conversationId ?? undefined,
         mode: chatMode,
@@ -1159,7 +1159,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
           statuses: ['Hang tight. Listening to you.', 'Writing your words clearly.', 'Almost there.'],
           readyLabel: 'Your dictation is ready',
           showAfterMs: 2200,
-          resultRoute: '/ai-chat',
+          resultRoute: '/chat?coach=1',
           task: async signal => {
             const payload = await audioUriToPayload(recordedUri);
             return oracleTranscribeChatAudio(payload.mimeType, payload.audioBase64, signal);
@@ -1558,6 +1558,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
 
       <AiCoachVoiceModal
         visible={voiceOpen}
+        accountId={n.user?.id}
         context={context}
         conversationId={activeId}
         onConversation={applyVoiceResult}

@@ -54,6 +54,7 @@ export default function ProfileScreen() {
   const profileViewportHeight = useRef(0);
   const sectionOffsets = useRef<Record<string, number>>({});
   const [editJourneyExpanded, setEditJourneyExpanded] = useState(false);
+  const formAccountRef = useRef<string | undefined>(n.user?.id);
 
   useEffect(() => {
     setFatLossRate(String(Number(weeklyRateValueKg(n.profile.weeklyRateKg ?? (n.profile.goal === 'gain' ? 0.3 : 0.5), unitSystem).toFixed(2))));
@@ -67,11 +68,23 @@ export default function ProfileScreen() {
   }, [n.authKind]);
 
   useEffect(() => {
+    if (formAccountRef.current !== n.user?.id) {
+      formAccountRef.current = n.user?.id;
+      setP(n.profile);
+      setSavedGoalProfile(n.profile);
+      setProteinGoal(String(n.profile.proteinGoalG ?? n.goals.protein));
+      setFiberGoal(String(n.profile.fiberGoalG ?? n.goals.fiber ?? 30));
+      setStepsGoal(String(n.profile.dailyStepsGoal ?? 8000));
+      setMessage('');
+      setConfirmDelete(false);
+      setDeleteText('');
+      return;
+    }
     if (!goalDirty && !sameGoalProfile(n.profile, savedGoalProfile)) {
       setP(n.profile);
       setSavedGoalProfile(n.profile);
     }
-  }, [goalDirty, n.profile, savedGoalProfile]);
+  }, [goalDirty, n.goals.fiber, n.goals.protein, n.profile, n.user?.id, savedGoalProfile]);
 
   const { finalTargets, minBurn } = useMemo(() => {
     try {

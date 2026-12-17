@@ -197,9 +197,9 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
             {loading && <Text style={[s.sub, { fontSize: 12 }]}>Refreshing from {HEALTH_PROVIDER_NAME}…</Text>}
             <View style={{ gap: 6 }}>
               <Text style={{ color: C.text, fontSize: 34, fontWeight: '900' }}>
-                {detail.totalSteps === null ? '—' : detail.totalSteps.toLocaleString()}
+                {detail.totalSteps === null ? 'Unknown' : detail.totalSteps.toLocaleString()}
                 <Text style={{ color: C.muted, fontSize: 14, fontWeight: '700' }}>
-                  {range === 'day' ? ` / ${stepsGoal.toLocaleString()} goal` : ` steps · ${detail.totalSteps === null ? '—' : Math.round(detail.totalSteps / days).toLocaleString()} per day avg`}
+                  {range === 'day' ? ` / ${stepsGoal.toLocaleString()} goal` : ` steps · ${detail.totalSteps === null ? 'Unknown' : Math.round(detail.totalSteps / days).toLocaleString()} per day avg`}
                 </Text>
               </Text>
               {range === 'day' && detail.totalSteps !== null && <Progress value={detail.totalSteps / Math.max(1, stepsGoal)} color={C.green} />}

@@ -53,8 +53,8 @@ describe('Phase 1 animations', () => {
     expect(weather).not.toContain('motion=');
     expect(weather).not.toContain('Animated.View');
     expect(weather).not.toContain('spinPulse');
-    expect(player).toContain('useNativeDriver: true');
-    expect(player).toContain('motionValue.interpolate');
+    expect(player).not.toContain('motionValue');
+    expect(player).not.toContain('LottieMotion');
     // Phase 1 moments stay on the calmer original files at normal speed with
     // no wrapper motion. The streak flame still loops so it keeps burning.
     expect(phase).not.toContain('motion=');
