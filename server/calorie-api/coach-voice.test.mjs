@@ -485,7 +485,7 @@ test('voice socket falls back to Gemini 3.8 Live when primary quota fails', asyn
   assert.equal(health.coachVoiceFallbackModel, 'gemini-3.8-live');
   assert.equal(health.coachVoiceDailyLimit, false);
   assert.equal(health.coachVoiceHourlyLimit, false);
-  assert.equal(health.coachVoiceMaxSeconds, 300);
+  assert.equal(health.coachVoiceMaxSeconds, 0);
   const ready = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('fallback voice test timed out')), 8000);
     connectVoiceClient(port, (message, socket, events) => {

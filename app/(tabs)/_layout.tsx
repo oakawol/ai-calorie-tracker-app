@@ -7,6 +7,7 @@ import ProfileAvatar from '../../client/ProfileAvatar';
 import GuardedBlurView from '../../client/GuardedBlurView';
 import ThemeLogo from '../../client/ThemeLogo';
 import PhaseOneAnimation from '../../client/PhaseOneAnimation';
+import FloatingAdd from '../../client/FloatingAdd';
 import { AnimatedBell, FeedbackBanner, FeedbackPressable, MotionPressable, PopValue } from '../../client/Motion';
 import { useNutritionActions, useNutritionData, useNutritionSession } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
@@ -90,18 +91,21 @@ export default function TabLayout() {
   }, [immersiveAnim]);
   const draggingRef = useRef(false);
   const previewRef = useRef(activeIndex);
-  const tabWidth = barWidth > 12 ? (barWidth - 12) / TABS.length : 0;
+  const totalSlots = TABS.length + 1;
+  const slotForTab = (index: number) => (index >= 2 ? index + 1 : index);
+  const tabWidth = barWidth > 12 ? (barWidth - 12) / totalSlots : 0;
   useEffect(() => { setPreviewIndex(null); }, [cleanPath]);
   useEffect(() => {
     if (!tabWidth || draggingRef.current) return;
     previewRef.current = activeIndex;
-    Animated.spring(pillX, { toValue: activeIndex * tabWidth, damping: 18, stiffness: 220, mass: 0.8, useNativeDriver: true }).start();
+    Animated.spring(pillX, { toValue: slotForTab(activeIndex) * tabWidth, damping: 18, stiffness: 220, mass: 0.8, useNativeDriver: true }).start();
   }, [activeIndex, pillX, tabWidth]);
   const movePill = (locationX: number) => {
     if (!tabWidth) return;
-    const x = Math.max(0, Math.min((TABS.length - 1) * tabWidth, locationX - 6 - tabWidth / 2));
+    const x = Math.max(0, Math.min((totalSlots - 1) * tabWidth, locationX - 6 - tabWidth / 2));
     pillX.setValue(x);
-    const index = Math.max(0, Math.min(TABS.length - 1, Math.round(x / tabWidth)));
+    const rawSlot = Math.max(0, Math.min(totalSlots - 1, Math.round(x / tabWidth)));
+    const index = rawSlot === 2 ? (x / tabWidth < 2 ? 1 : 2) : rawSlot > 2 ? rawSlot - 1 : rawSlot;
     if (index !== previewRef.current) {
       previewRef.current = index;
       setPreviewIndex(index);
@@ -111,7 +115,7 @@ export default function TabLayout() {
   const finishPill = (navigate: boolean) => {
     draggingRef.current = false;
     const index = previewRef.current;
-    if (tabWidth) Animated.spring(pillX, { toValue: index * tabWidth, damping: 16, stiffness: 260, mass: 0.75, useNativeDriver: true }).start();
+    if (tabWidth) Animated.spring(pillX, { toValue: slotForTab(index) * tabWidth, damping: 16, stiffness: 260, mass: 0.75, useNativeDriver: true }).start();
     setPreviewIndex(null);
     if (navigate) {
       void hapticTabSelect();
@@ -158,8 +162,13 @@ export default function TabLayout() {
       {!desktop && <Animated.View pointerEvents={immersive ? 'none' : 'auto'} {...pillPan.panHandlers} accessibilityLabel="Tab bar. Hold and slide to change tabs." onLayout={event => setBarWidth(event.nativeEvent.layout.width)} style={[styles.mobileBar, tabletLandscape && { left: tabletNavbar.left, right: undefined, width: tabletNavbar.width }, { left: tabletLandscape ? tabletNavbar.left : navLayout.left, right: tabletLandscape ? undefined : navLayout.right, bottom: navLayout.bottom, borderRadius: navLayout.borderRadius, padding: navLayout.padding, paddingBottom: navLayout.paddingBottom, borderTopWidth: 1, borderLeftWidth: navLayout.classic && !tabletLandscape ? 0 : 1, borderRightWidth: navLayout.classic && !tabletLandscape ? 0 : 1, borderBottomWidth: navLayout.classic ? 0 : 1, backgroundColor: 'transparent', borderColor: colors.line, overflow: 'hidden', opacity: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }), transform: [{ translateY: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [0, CHAT_CHROME_ANIMATION.navbarTranslateY] }) }] }]}>
         <GuardedBlurView intensity={65} tint={isDark ? 'dark' : 'light'} fallbackColor={colors.card} />
         {tabWidth > 0 && <Animated.View pointerEvents="none" style={[styles.mobilePill, { backgroundColor: colors.cardInner, borderColor: colors.line, borderRadius: navLayout.classic ? 18 : 24, width: tabWidth, transform: [{ translateX: pillX }] }]} />}
-        {navigation}
+        {navigation[0]}
+        {navigation[1]}
+        <FloatingAdd variant="navbar" />
+        {navigation[2]}
+        {navigation[3]}
       </Animated.View>}
+      {desktop && <FloatingAdd variant="floating" />}
     </View>
   </View>;
 }

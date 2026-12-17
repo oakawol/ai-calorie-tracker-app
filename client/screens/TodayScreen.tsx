@@ -9,7 +9,6 @@ import {
   Activity, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp,
   Flame, Footprints, Gift, ListChecks, MoonStar, Plus, Sparkles,
 } from 'lucide-react-native';
-import FloatingAdd from '../FloatingAdd';
 import HydrationCard, { waterTotalMl } from '../HydrationCard';
 import { LowChips, microSummary, useFoodCatalogueReady } from '../MicronutrientsCard';
 import PixelAvatar from '../PixelAvatar';
@@ -481,7 +480,6 @@ export default function TodayScreen() {
         <Text style={[s.sub, { textAlign: 'center' }]}>Beautiful work. This one is yours.</Text>
       </View>
     </View>}
-    <FloatingAdd />
     <StepsDetailModal visible={stepsOpen} onClose={() => setStepsOpen(false)} owner={owner} stepsGoal={stepsGoal} />
     <Modal visible={sheet !== null} transparent animationType="slide" onRequestClose={() => setSheet(null)}>
       <FeedbackPressable accessibilityLabel="Close sheet" onPress={() => setSheet(null)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'flex-end' }}>

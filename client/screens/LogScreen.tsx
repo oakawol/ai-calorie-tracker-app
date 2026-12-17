@@ -1,13 +1,13 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Modal, PanResponder, Platform, ScrollView, Text, TextInput, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Easing, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
   Camera, Check, ChevronLeft, Clock, Heart, Images, Minus, Plus, ScanBarcode, Search, Sparkles, Timer, Trash2, X, Zap,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import FloatingAdd from '../FloatingAdd';
 import FoodCamera from '../FoodCamera';
 import { FoodLibrary } from '../FoodLibrary';
 import { waterTotalMl } from '../HydrationCard';
@@ -36,7 +36,8 @@ import { hapticButtonPress, hapticGoalCelebration, hapticRingTick, hapticStrongS
 import { Button, C, Card, Field, Heading, Page, Progress, s } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
 import { formatWaterMl } from '../../shared/appSettingsLogic';
-import { EmptyState, FeedbackBanner, FeedbackPressable } from '../Motion';
+import { EmptyState, FeedbackBanner, FeedbackPressable, useReducedMotion } from '../Motion';
+import GuardedBlurView from '../GuardedBlurView';
 import { isTabletLandscape, TABLET_COLUMN_GAP } from '../../shared/tabletLayout';
 import type { MealAddStatus } from '../../shared/instantMealAdd';
 
@@ -47,6 +48,68 @@ const MEALS: { id: MealType; label: string }[] = [
   { id: 'snack', label: 'Snacks' },
 ];
 const mealLabel = (meal: MealType) => MEALS.find(m => m.id === meal)?.label ?? meal;
+
+function NutritionBreathingAura({ children }: { children: React.ReactNode }) {
+  const reduced = useReducedMotion();
+  const pulse = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (reduced) { pulse.setValue(0.4); return; }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 1, duration: 2100, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 0, duration: 2100, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [pulse, reduced]);
+  return (
+    <View style={{ position: 'relative', width: '100%' }}>
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFillObject,
+          {
+            borderRadius: 20,
+            borderWidth: 1.5,
+            borderColor: '#38BDF8',
+            opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.20, 0.68] }),
+            transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.008] }) }],
+          },
+        ]}
+      />
+      {children}
+    </View>
+  );
+}
+
+function StaggeredGlassBlock({ index, style, children }: { index: number; style?: object; children: React.ReactNode }) {
+  const reduced = useReducedMotion();
+  const anim = useRef(new Animated.Value(reduced || index >= 10 ? 1 : 0)).current;
+  useEffect(() => {
+    if (reduced || index >= 10) { anim.setValue(1); return; }
+    Animated.timing(anim, {
+      toValue: 1,
+      duration: 260,
+      delay: Math.min(index, 9) * 36,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [anim, index, reduced]);
+  return (
+    <Animated.View
+      style={[
+        style,
+        {
+          opacity: anim,
+          transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
+        },
+      ]}
+    >
+      {children}
+    </Animated.View>
+  );
+}
 
 function MealAddStatusPill({ status, onDismiss }: { status: MealAddStatus | null; onDismiss: () => void }) {
   if (!status) return null;
@@ -990,7 +1053,8 @@ export default function LogScreen() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   ), [n.savedFoods, stablePreview, stableToggleLike]);
 
-  const yesterdayCard = yesterdayEntries.length > 0 && <Card>
+  const yesterdayCard = yesterdayEntries.length > 0 && <Card style={{ backgroundColor: C.bg === '#000000' ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.72)', borderColor: C.bg === '#000000' ? 'rgba(255,255,255,0.13)' : 'rgba(15,23,42,0.10)' }}>
+    <GuardedBlurView intensity={48} tint={C.bg === '#000000' ? 'dark' : 'light'} fallbackColor={C.card} />
     <View style={s.row}>
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <Text style={s.label}>Repeat yesterday</Text>
@@ -1225,16 +1289,64 @@ export default function LogScreen() {
     {busy && <ActivityIndicator color={C.coral} />}
   </>;
 
-  const nutrientCard = (label: string, value: string, target: string, fraction: number, color: string, hero = false) =>
-    <View key={label} style={{ flexGrow: 1, flexBasis: hero ? '100%' : '47%', minWidth: 0, backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 18, padding: hero ? 16 : 13, gap: hero ? 8 : 6 }}>
-      <View style={hero ? s.row : undefined}>
-        <Text style={[s.sub, { fontSize: 12, fontWeight: '700' }]}>{label}</Text>
-        {hero && <Text style={[s.sub, { fontSize: 12 }]}>{target}</Text>}
+  const isOled = C.bg === '#000000';
+  const glassCardBg = isOled ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.74)';
+  const glassBorder = isOled ? 'rgba(255,255,255,0.13)' : 'rgba(15,23,42,0.10)';
+
+  const nutrientCard = (label: string, value: string, target: string, fraction: number, color: string, hero = false, index = 0) => {
+    const inner = (
+      <View
+        style={{
+          flexGrow: 1,
+          flexBasis: hero ? '100%' : '47%',
+          minWidth: 0,
+          backgroundColor: glassCardBg,
+          borderColor: hero ? (isOled ? 'rgba(255,255,255,0.18)' : 'rgba(56,189,248,0.28)') : glassBorder,
+          borderWidth: 1,
+          borderRadius: 18,
+          overflow: 'hidden',
+          padding: hero ? 0 : 13,
+          gap: hero ? 0 : 6,
+        }}
+      >
+        <GuardedBlurView intensity={hero ? 58 : 46} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+        {hero ? (
+          <LinearGradient
+            colors={isOled ? ['rgba(56,189,248,0.16)', 'rgba(255,255,255,0.03)', 'rgba(255,107,74,0.14)'] : ['rgba(224,242,254,0.85)', 'rgba(255,255,255,0.75)', 'rgba(255,237,213,0.82)']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={{ padding: 16, gap: 8 }}
+          >
+            <View style={s.row}>
+              <Text style={[s.sub, { fontSize: 12, fontWeight: '700' }]}>{label}</Text>
+              <Text style={[s.sub, { fontSize: 12 }]}>{target}</Text>
+            </View>
+            <Text style={{ color, fontSize: 28, lineHeight: 33, includeFontPadding: true, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{value}</Text>
+            <Progress value={fraction} color={color} />
+          </LinearGradient>
+        ) : (
+          <>
+            <Text style={[s.sub, { fontSize: 12, fontWeight: '700' }]}>{label}</Text>
+            <Text style={{ color, fontSize: 21, lineHeight: 27, includeFontPadding: true, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{value}</Text>
+            <Text numberOfLines={1} style={[s.sub, { fontSize: 11.5 }]}>{target}</Text>
+            <Progress value={fraction} color={color} />
+          </>
+        )}
       </View>
-      <Text style={{ color, fontSize: hero ? 28 : 21, lineHeight: hero ? 33 : 27, includeFontPadding: true, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{value}</Text>
-      {!hero && <Text numberOfLines={1} style={[s.sub, { fontSize: 11.5 }]}>{target}</Text>}
-      <Progress value={fraction} color={color} />
-    </View>;
+    );
+    if (hero) {
+      return (
+        <View key={label} style={{ flexGrow: 1, flexBasis: '100%', minWidth: 0 }}>
+          <NutritionBreathingAura>{inner}</NutritionBreathingAura>
+        </View>
+      );
+    }
+    return (
+      <StaggeredGlassBlock key={label} index={index} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0 }}>
+        {inner}
+      </StaggeredGlassBlock>
+    );
+  };
 
   const fasting = (() => {
     if (!n.appSettings.fastingTracker) return null;
@@ -1254,7 +1366,8 @@ export default function LogScreen() {
         note = 'Gap between yesterday last logged meal and this day first logged meal.';
       }
     }
-    return <Card>
+    return <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder }}>
+      <GuardedBlurView intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
       <View style={s.row}>
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <Text style={s.label}>Fasting tracker</Text>
@@ -1283,7 +1396,8 @@ export default function LogScreen() {
       const day = parseLocalDate(date);
       return <FeedbackPressable key={date} accessibilityRole="button" accessibilityLabel={'Select ' + date} accessibilityState={{ selected }}
         onPress={() => { void (tabletLandscape ? hapticStrongSelection() : hapticRingTick()); n.setSelectedDate(date); setMessage(''); }}
-        style={{ flex: tabletLandscape ? 1 : undefined, width: tabletLandscape ? undefined : 54, minWidth: tabletLandscape ? 64 : undefined, alignItems: 'center', gap: 2, paddingVertical: tabletLandscape ? 8 : 10, borderRadius: 14, backgroundColor: selected ? (C.bg === '#000000' ? 'rgba(255,138,61,0.16)' : 'rgba(232,93,4,0.11)') : C.card, borderColor: selected ? C.coral : C.line, borderWidth: selected ? 1.5 : 1 }}>
+        style={{ flex: tabletLandscape ? 1 : undefined, width: tabletLandscape ? undefined : 54, minWidth: tabletLandscape ? 64 : undefined, alignItems: 'center', gap: 2, paddingVertical: tabletLandscape ? 8 : 10, borderRadius: 14, overflow: 'hidden', backgroundColor: selected ? (isOled ? 'rgba(255,107,74,0.20)' : 'rgba(232,93,4,0.12)') : glassCardBg, borderColor: selected ? C.coral : glassBorder, borderWidth: selected ? 1.5 : 1 }}>
+        <GuardedBlurView intensity={42} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
         <Text style={{ color: selected ? C.coral : C.muted, fontSize: 10, fontWeight: '700' }}>{date === today ? 'Today' : day.toLocaleDateString('en-US', { weekday: 'short' })}</Text>
         <Text style={{ color: selected ? C.text : C.text, fontSize: 16, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{day.getDate()}</Text>
         <Text style={{ color: selected ? C.coral : C.muted, fontSize: 10, fontWeight: '600' }}>{day.toLocaleDateString('en-US', { month: 'short' })}</Text>
@@ -1292,18 +1406,20 @@ export default function LogScreen() {
   </ScrollView>;
 
   const nutritionSummaryCards = <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' }}>
-    {nutrientCard('Calories', Math.round(total.calories).toLocaleString() + ' kcal', 'of ' + selectedGoals.calories.toLocaleString() + ' kcal · ' + Math.max(0, Math.round(selectedGoals.calories - total.calories)).toLocaleString() + ' left', selectedGoals.calories ? total.calories / selectedGoals.calories : 0, C.blue, true)}
-    {nutrientCard('Protein', Math.round(total.protein) + ' g', 'of ' + selectedGoals.protein + ' g', selectedGoals.protein ? total.protein / selectedGoals.protein : 0, C.peach)}
-    {nutrientCard('Fiber', Math.round(micros.fiberG) + ' g', 'of ' + fiberGoal + ' g', fiberGoal ? micros.fiberG / fiberGoal : 0, C.green)}
-    {nutrientCard('Carbs', Math.round(total.carbs) + ' g', 'of ' + selectedGoals.carbs + ' g', selectedGoals.carbs ? total.carbs / selectedGoals.carbs : 0, C.blue)}
-    {nutrientCard('Fats', Math.round(total.fat) + ' g', 'of ' + selectedGoals.fat + ' g', selectedGoals.fat ? total.fat / selectedGoals.fat : 0, C.yellow)}
-    {nutrientCard('Sugar', micros.rows.find(row => row.key === 'sugar_g')?.known ? Math.round(micros.sugarG) + ' g' : 'Unknown', micros.rows.find(row => row.key === 'sugar_g')?.known ? 'of 50 g guide · ' + micros.rows.find(row => row.key === 'sugar_g')!.coveragePct + '% known' : 'not enough data', micros.sugarG / 50, C.pink)}
-    {nutrientCard('Water', formatWaterMl(waterTotal, n.appSettings.waterUnit, 'compact'), 'of ' + formatWaterMl(waterGoal, n.appSettings.waterUnit, 'compact') + ' total', waterGoal ? waterTotal / waterGoal : 0, C.blue)}
+    {nutrientCard('Calories', Math.round(total.calories).toLocaleString() + ' kcal', 'of ' + selectedGoals.calories.toLocaleString() + ' kcal · ' + Math.max(0, Math.round(selectedGoals.calories - total.calories)).toLocaleString() + ' left', selectedGoals.calories ? total.calories / selectedGoals.calories : 0, C.blue, true, 0)}
+    {nutrientCard('Protein', Math.round(total.protein) + ' g', 'of ' + selectedGoals.protein + ' g', selectedGoals.protein ? total.protein / selectedGoals.protein : 0, C.peach, false, 1)}
+    {nutrientCard('Fiber', Math.round(micros.fiberG) + ' g', 'of ' + fiberGoal + ' g', fiberGoal ? micros.fiberG / fiberGoal : 0, C.green, false, 2)}
+    {nutrientCard('Carbs', Math.round(total.carbs) + ' g', 'of ' + selectedGoals.carbs + ' g', selectedGoals.carbs ? total.carbs / selectedGoals.carbs : 0, C.blue, false, 3)}
+    {nutrientCard('Fats', Math.round(total.fat) + ' g', 'of ' + selectedGoals.fat + ' g', selectedGoals.fat ? total.fat / selectedGoals.fat : 0, C.yellow, false, 4)}
+    {nutrientCard('Sugar', micros.rows.find(row => row.key === 'sugar_g')?.known ? Math.round(micros.sugarG) + ' g' : 'Unknown', micros.rows.find(row => row.key === 'sugar_g')?.known ? 'of 50 g guide · ' + micros.rows.find(row => row.key === 'sugar_g')!.coveragePct + '% known' : 'not enough data', micros.sugarG / 50, C.pink, false, 5)}
+    {nutrientCard('Water', formatWaterMl(waterTotal, n.appSettings.waterUnit, 'compact'), 'of ' + formatWaterMl(waterGoal, n.appSettings.waterUnit, 'compact') + ' total', waterGoal ? waterTotal / waterGoal : 0, C.blue, false, 6)}
   </View>;
 
-  const nutritionMealCards = MEALS.map(m => {
+  const nutritionMealCards = MEALS.map((m, mealIndex) => {
     const foods = entriesByMeal.get(m.id) ?? [];
-    return <Card key={m.id} style={tabletLandscape ? { padding: 16, gap: 10 } : undefined}>
+    return <StaggeredGlassBlock key={m.id} index={mealIndex + 5}>
+    <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder, ...(tabletLandscape ? { padding: 16, gap: 10 } : {}) }}>
+      <GuardedBlurView intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
       <View style={s.row}>
         <Text style={s.label}>{m.label} · {Math.round(sumMacros(foods).calories).toLocaleString()} kcal</Text>
         <FeedbackPressable accessibilityRole="button" accessibilityLabel={'Add ' + m.label}
@@ -1328,7 +1444,8 @@ export default function LogScreen() {
         </FeedbackPressable>
       </FeedbackPressable>)}
       {!foods.length && <EmptyState title={`Nothing logged for ${m.label.toLowerCase()} yet`} message="Tap Add one to start this meal." />}
-    </Card>;
+    </Card>
+    </StaggeredGlassBlock>;
   });
 
   const nutritionView = mode === null && <>
@@ -1460,13 +1577,20 @@ export default function LogScreen() {
     <Text style={{ color: disabled ? C.muted : C.text, fontSize: 14, fontWeight: '800', textAlign: 'center' }}>{title}</Text>
   </FeedbackPressable>;
 
+  const nutritionBackdrop = mode === null ? (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <View style={{ position: 'absolute', top: -35, left: -45, width: 230, height: 230, borderRadius: 115, backgroundColor: isOled ? 'rgba(255,107,74,0.18)' : 'rgba(255,107,74,0.10)' }} />
+      <View style={{ position: 'absolute', top: 190, right: -55, width: 225, height: 225, borderRadius: 112, backgroundColor: isOled ? 'rgba(56,189,248,0.16)' : 'rgba(56,189,248,0.09)' }} />
+      <View style={{ position: 'absolute', bottom: 80, left: -40, width: 210, height: 210, borderRadius: 105, backgroundColor: isOled ? 'rgba(34,197,94,0.13)' : 'rgba(34,197,94,0.08)' }} />
+    </View>
+  ) : undefined;
+
   return <>
-    <Page refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh}>
+    <Page refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh} backdrop={nutritionBackdrop}>
       {nutritionView}
       {addFlow}
       <View style={{ height: 18 }} />
     </Page>
-    <FloatingAdd />
     <FoodCamera
       visible={foodCamera.open}
       initialGallery={foodCamera.gallery}

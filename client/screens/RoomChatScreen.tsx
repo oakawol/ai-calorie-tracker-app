@@ -6,7 +6,7 @@ import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
-import { Ban, Bell, BellOff, Camera, Globe, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreHorizontal, Copy, Pause, Play, Square, Video, Plus, Search, Send, Trash2, Users, X, Footprints, Sticker, Gamepad2 } from 'lucide-react-native';
+import { Ban, Bell, BellOff, Camera, Globe, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreHorizontal, Copy, Pause, Pin, Play, Square, Video, Plus, Search, Send, Trash2, Users, X, Footprints, Sticker, Gamepad2 } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import FastImage from '../FastImage';
 import AnimatedChatWallpaper from '../AnimatedChatWallpaper';
@@ -169,6 +169,65 @@ function RecordingMicPulse({ color = '#E5484D', size = 14 }: { color?: string; s
       }}
     >
       <Mic size={size} color={color} strokeWidth={2.8} />
+    </Animated.View>
+  );
+}
+
+function SocialBreathingAura({ children }: { children: React.ReactNode }) {
+  const reduced = useReducedMotion();
+  const pulse = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (reduced) { pulse.setValue(0.4); return; }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 1, duration: 2000, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 0, duration: 2000, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [pulse, reduced]);
+  return (
+    <View style={{ position: 'relative' }}>
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFillObject,
+          {
+            borderRadius: 26,
+            borderWidth: 1.5,
+            borderColor: '#EC4899',
+            opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.22, 0.72] }),
+            transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.012] }) }],
+          },
+        ]}
+      />
+      {children}
+    </View>
+  );
+}
+
+function StaggeredGlassRoom({ index, children }: { index: number; children: React.ReactNode }) {
+  const reduced = useReducedMotion();
+  const anim = useRef(new Animated.Value(reduced || index >= 8 ? 1 : 0)).current;
+  useEffect(() => {
+    if (reduced || index >= 8) { anim.setValue(1); return; }
+    Animated.timing(anim, {
+      toValue: 1,
+      duration: 280,
+      delay: Math.min(index, 7) * 42,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [anim, index, reduced]);
+  return (
+    <Animated.View
+      style={{
+        opacity: anim,
+        transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }) }],
+      }}
+    >
+      {children}
     </Animated.View>
   );
 }
@@ -1631,6 +1690,14 @@ export default function RoomChatScreen() {
   const [searchResults, setSearchResults] = useState<RoomMessage[] | null>(null);
   const [queue, setQueue] = useState<QueuedRoomEntry[]>([]);
   const [showAiChat, setShowAiChat] = useState(false);
+  const [aiInitialPrompt, setAiInitialPrompt] = useState<string | undefined>(undefined);
+  const [roomFilter, setRoomFilter] = useState<'all' | 'unread' | 'groups'>('all');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [expandedRoomActionsId, setExpandedRoomActionsId] = useState<string | null>(null);
+  const openAiCoach = useCallback((prompt?: string) => {
+    setAiInitialPrompt(prompt);
+    setShowAiChat(true);
+  }, []);
   const [music, setMusic] = useState<RoomMusicState | null>(null);
   const [musicExpanded, setMusicExpanded] = useState(false);
   const [leavingChat, setLeavingChat] = useState(false);
@@ -3530,8 +3597,17 @@ export default function RoomChatScreen() {
 
   const visibleRooms = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return query ? rooms.filter(room => room.name.toLowerCase().includes(query)) : rooms;
-  }, [rooms, search]);
+    const filtered = rooms.filter(room => {
+      if (roomFilter === 'unread' && room.unread <= 0) return false;
+      if (roomFilter === 'groups' && room.memberCount <= 2) return false;
+      if (!query) return true;
+      const title = roomDisplayTitle(room, me).toLowerCase();
+      const preview = (room.lastMessage?.text ?? '').toLowerCase();
+      return title.includes(query) || room.name.toLowerCase().includes(query) || preview.includes(query);
+    });
+    return [...filtered].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
+  }, [me, roomFilter, rooms, search]);
+  const unreadRoomCount = useMemo(() => rooms.filter(room => room.unread > 0).length, [rooms]);
   const visibleMessages = useMemo(() => {
     const query = roomSearch.trim().toLowerCase();
     if (!query) return messages;
@@ -3888,61 +3964,147 @@ export default function RoomChatScreen() {
     );
   }
 
-  if (showAiChat) return <ChatTransition leaving={leavingChat} onExited={() => { setShowAiChat(false); setLeavingChat(false); }}><AiChatScreen onBack={leaveChat} /></ChatTransition>;
+  if (showAiChat) return <ChatTransition leaving={leavingChat} onExited={() => { setShowAiChat(false); setLeavingChat(false); setAiInitialPrompt(undefined); }}><AiChatScreen onBack={leaveChat} initialPrompt={aiInitialPrompt} /></ChatTransition>;
 
   if (!activeRoom) {
+    const isOled = colors.bg === '#000000';
+    const glassCardBg = isOled ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.72)';
+    const glassBorder = isOled ? 'rgba(255,255,255,0.13)' : 'rgba(15,23,42,0.10)';
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          {Array.from({ length: 16 }, (_, i) => (
-            <View key={i} style={{ position: 'absolute', left: `${(i * 41) % 100}%`, top: `${(i * 59) % 100}%`, width: i % 5 === 0 ? 4 : 2.5, height: i % 5 === 0 ? 4 : 2.5, borderRadius: 2, backgroundColor: dm.accent, opacity: 0.35 }} />
-          ))}
+          <View style={{ position: 'absolute', top: -40, left: -50, width: 240, height: 240, borderRadius: 120, backgroundColor: isOled ? 'rgba(124,58,237,0.20)' : 'rgba(124,58,237,0.10)' }} />
+          <View style={{ position: 'absolute', top: 180, right: -60, width: 220, height: 220, borderRadius: 110, backgroundColor: isOled ? 'rgba(236,72,153,0.14)' : 'rgba(236,72,153,0.08)' }} />
+          <View style={{ position: 'absolute', bottom: 90, left: -45, width: 200, height: 200, borderRadius: 100, backgroundColor: isOled ? 'rgba(56,189,248,0.12)' : 'rgba(56,189,248,0.08)' }} />
         </View>
         <View style={styles.listHeader}>
           <View style={{ flex: 1 }}>
             <Text style={[styles.bigTitle, { color: colors.text }]}>Social</Text>
             {!live && <Text style={{ color: colors.muted, fontSize: 12 }}>Connecting… 🐣</Text>}
           </View>
-          <FeedbackPressable accessibilityLabel="Join room with invite code" onPress={() => setShowJoin(true)} style={[styles.headerButton, { backgroundColor: colors.cardInner, borderColor: colors.line }]}>
+          <FeedbackPressable accessibilityLabel="Join room with invite code" onPress={() => setShowJoin(true)} style={[styles.headerButton, { backgroundColor: glassCardBg, borderColor: glassBorder, overflow: 'hidden' }]}>
+            <GuardedBlurView intensity={45} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.cardInner} />
             <Text style={{ color: colors.text, fontWeight: '700', fontSize: 13 }}>Join</Text>
           </FeedbackPressable>
-          <FeedbackPressable accessibilityLabel="Create new room" onPress={() => setShowCreate(true)} style={[styles.headerButton, { backgroundColor: '#A855F7', overflow: 'hidden' }]}>
-            <Plus size={18} color="#FFFFFF" />
-            <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>Room</Text>
+          <FeedbackPressable accessibilityLabel="Create new room" onPress={() => setShowCreate(true)} style={[styles.headerButton, { paddingHorizontal: 0, paddingVertical: 0, borderWidth: 0, overflow: 'hidden' }]}>
+            <LinearGradient colors={['#8B5CF6', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 14, paddingVertical: 9 }}>
+              <Plus size={17} color="#FFFFFF" />
+              <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>Room</Text>
+            </LinearGradient>
           </FeedbackPressable>
         </View>
-        <View style={[styles.searchBox, { backgroundColor: colors.cardInner, borderColor: colors.line }]}>
-          <Search size={16} color={colors.muted} />
-          <TextInput accessibilityLabel="Search rooms" value={search} onChangeText={setSearch} placeholder="Search"
-            placeholderTextColor={colors.muted} style={{ flex: 1, color: colors.text, fontSize: 15 }} />
+        <View style={[styles.searchBox, { backgroundColor: glassCardBg, borderColor: searchFocused ? '#A855F7' : glassBorder, borderWidth: 1, overflow: 'hidden' }]}>
+          <GuardedBlurView intensity={45} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.cardInner} />
+          <Search size={16} color={searchFocused ? '#C084FC' : colors.muted} />
+          <TextInput
+            accessibilityLabel="Search rooms"
+            value={search}
+            onChangeText={setSearch}
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setSearchFocused(false)}
+            placeholder="Search rooms or people"
+            placeholderTextColor={colors.muted}
+            style={{ flex: 1, color: colors.text, fontSize: 15 }}
+          />
+          {search.length > 0 && (
+            <FeedbackPressable accessibilityLabel="Clear search" onPress={() => setSearch('')}>
+              <X size={15} color={colors.muted} />
+            </FeedbackPressable>
+          )}
         </View>
-        <FeedbackPressable accessibilityLabel="Open AI Coach" onPress={() => setShowAiChat(true)}
-          style={{ borderRadius: 24, padding: 1.5, backgroundColor: '#A855F7', marginHorizontal: 16, marginBottom: 12, shadowColor: '#A855F7', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.35, shadowRadius: 14, elevation: 7 }}>
-          <LinearGradient colors={colors.bg === '#000000' ? ['#1B1033', '#111111', '#2A1408'] : ['#F3E8FF', '#FFFFFF', '#FFF1E6']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 23, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 13 }}>
-            <View style={{ width: 64, height: 64, borderRadius: 32, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: colors.cardInner }}>
-              <PixelAvatar spriteId={spriteId} size={56} />
-              <View style={{ position: 'absolute', right: -1, bottom: 2, width: 15, height: 15, borderRadius: 8, backgroundColor: '#22C55E', borderWidth: 2, borderColor: colors.bg }} />
-            </View>
-            <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text style={{ color: colors.text, fontSize: 19, lineHeight: 23, fontWeight: '900' }}>AI Coach</Text>
-          <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 }}>
-                  <Text style={{ color: '#FFFFFF', fontSize: 9, fontWeight: '900', letterSpacing: 0.8 }}>COACH</Text>
-                </LinearGradient>
-              </View>
-              <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 13 }}>Your personal nutrition coach</Text>
-              <View style={{ alignSelf: 'flex-start', maxWidth: '100%', backgroundColor: colors.bg === '#000000' ? '#2B174D' : '#F3E8FF', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 }}>
-                <Text numberOfLines={1} style={{ color: '#EC4899', fontSize: 11, fontWeight: '900' }}>● {aiPreview?.text ? coachSummary.focusLabel : coachSummary.focusLabel}</Text>
-              </View>
-            </View>
-            <View style={{ alignItems: 'flex-end', gap: 18, alignSelf: 'stretch' }}>
-              <Text style={{ color: colors.muted, fontSize: 11 }}>{aiPreview ? timeLabel(aiPreview.time) : 'Now'}</Text>
-              <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: '#A855F7', alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>1</Text>
-              </View>
-            </View>
-          </LinearGradient>
-        </FeedbackPressable>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 12 }}>
+          {([
+            { id: 'all', label: 'All' },
+            { id: 'unread', label: unreadRoomCount > 0 ? `Unread · ${unreadRoomCount}` : 'Unread' },
+            { id: 'groups', label: 'Groups' },
+          ] as const).map(tab => {
+            const active = roomFilter === tab.id;
+            return (
+              <FeedbackPressable
+                key={tab.id}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                onPress={() => { void hapticTabSelect(); setRoomFilter(tab.id); }}
+                style={{
+                  borderRadius: 999,
+                  paddingHorizontal: 14,
+                  paddingVertical: 7,
+                  overflow: 'hidden',
+                  borderWidth: 1,
+                  borderColor: active ? 'rgba(168,85,247,0.7)' : glassBorder,
+                  backgroundColor: active ? 'rgba(168,85,247,0.28)' : glassCardBg,
+                }}
+              >
+                <GuardedBlurView intensity={40} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.cardInner} />
+                <Text style={{ color: active ? '#FFFFFF' : colors.muted, fontSize: 12, fontWeight: active ? '800' : '700' }}>{tab.label}</Text>
+              </FeedbackPressable>
+            );
+          })}
+        </View>
+        <View style={{ marginHorizontal: 16, marginBottom: 12 }}>
+          <SocialBreathingAura>
+            <FeedbackPressable
+              accessibilityLabel="Open AI Coach focus today"
+              onPress={() => openAiCoach()}
+              style={{ borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: isOled ? 'rgba(255,255,255,0.18)' : 'rgba(168,85,247,0.28)', backgroundColor: glassCardBg }}
+            >
+              <GuardedBlurView intensity={60} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.card} />
+              <LinearGradient
+                colors={isOled ? ['rgba(168,85,247,0.20)', 'rgba(255,255,255,0.03)', 'rgba(249,115,22,0.14)'] : ['rgba(243,232,255,0.85)', 'rgba(255,255,255,0.75)', 'rgba(255,241,230,0.85)']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={{ padding: 14, gap: 10 }}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                  <View style={{ width: 58, height: 58, borderRadius: 29, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: isOled ? 'rgba(0,0,0,0.45)' : colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
+                    <PixelAvatar spriteId={spriteId} size={50} />
+                    <View style={{ position: 'absolute', right: -1, bottom: 1, width: 14, height: 14, borderRadius: 7, backgroundColor: '#22C55E', borderWidth: 2, borderColor: colors.bg }} />
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                      <Text style={{ color: colors.text, fontSize: 18, lineHeight: 22, fontWeight: '900' }}>AI Coach</Text>
+                      <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2.5 }}>
+                        <Text style={{ color: '#FFFFFF', fontSize: 9, fontWeight: '900', letterSpacing: 0.8 }}>COACH</Text>
+                      </LinearGradient>
+                    </View>
+                    <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12, fontWeight: '700' }}>Coach focus today</Text>
+                  </View>
+                  <View style={{ alignItems: 'flex-end', gap: 6 }}>
+                    <Text style={{ color: colors.muted, fontSize: 11 }}>{aiPreview ? timeLabel(aiPreview.time) : 'Now'}</Text>
+                    <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: '#A855F7', alignItems: 'center', justifyContent: 'center' }}>
+                      <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>1</Text>
+                    </View>
+                  </View>
+                </View>
+                <Text numberOfLines={2} style={{ color: colors.text, fontSize: 13, lineHeight: 18 }}>
+                  <Text style={{ color: '#EC4899', fontWeight: '900' }}>● {coachSummary.focusLabel} · </Text>
+                  <Text style={{ color: colors.muted }}>{coachSummary.insight}</Text>
+                </Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
+                  {[
+                    { label: 'Protein', color: '#EC4899', prompt: 'Help me hit my remaining protein target today with quick meal ideas.' },
+                    { label: 'Water', color: '#38BDF8', prompt: 'Check my water intake today and suggest how to finish my hydration goal.' },
+                    { label: 'Walk', color: '#22C55E', prompt: 'Give me a simple step and walk plan for the rest of today.' },
+                  ].map(chip => (
+                    <FeedbackPressable
+                      key={chip.label}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Ask AI Coach about ${chip.label}`}
+                      onPress={event => {
+                        event.stopPropagation();
+                        void hapticButtonPress();
+                        openAiCoach(chip.prompt);
+                      }}
+                      style={{ borderColor: chip.color, backgroundColor: `${chip.color}18`, borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5 }}
+                    >
+                      <Text style={{ color: chip.color, fontSize: 11, fontWeight: '900' }}>{chip.label}</Text>
+                    </FeedbackPressable>
+                  ))}
+                </View>
+              </LinearGradient>
+            </FeedbackPressable>
+          </SocialBreathingAura>
+        </View>
         {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger }]}>{error}</Text>}
         {updatingRooms && rooms.length > 0 ? <UpdatingPill /> : null}
         {loading && !rooms.length ? <SkeletonBubbles /> : null}
@@ -3957,93 +4119,124 @@ export default function RoomChatScreen() {
           removeClippedSubviews={Platform.OS === 'android'}
           data={visibleRooms}
           keyExtractor={room => room.id}
-          contentContainerStyle={{ paddingBottom: 110 }}
-          ListFooterComponent={(
-            <FeedbackPressable accessibilityLabel="Open AI Coach focus today" onPress={() => setShowAiChat(true)} style={{ marginHorizontal: 16, marginTop: 12, backgroundColor: colors.cardInner, borderColor: colors.line, borderWidth: 1, borderRadius: 22, padding: 16, gap: 8 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-                <View style={{ width: 4, height: 28, borderRadius: 2, backgroundColor: '#F97316' }} />
-                <Text style={{ color: colors.text, fontSize: 16, fontWeight: '900', flex: 1 }}>Coach focus today</Text>
-                <Text style={{ color: '#F59E0B', fontSize: 16 }}>✦</Text>
-              </View>
-              <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 19 }}>{coachSummary.insight}</Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
-                {[
-                  { label: 'Protein', color: '#EC4899' },
-                  { label: 'Water', color: '#38BDF8' },
-                  { label: 'Walk', color: '#22C55E' },
-                ].map(chip => (
-                  <View key={chip.label} style={{ borderColor: chip.color, borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
-                    <Text style={{ color: chip.color, fontSize: 11, fontWeight: '900' }}>{chip.label}</Text>
-                  </View>
-                ))}
-              </View>
-            </FeedbackPressable>
-          )}
+          contentContainerStyle={{ paddingBottom: 116, gap: 8 }}
           ListEmptyComponent={!loading ? (
-            <EnterMotion><View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: dm.line }]}>
+            <EnterMotion><View style={[styles.emptyCard, { backgroundColor: glassCardBg, borderColor: glassBorder, overflow: 'hidden' }]}>
+              <GuardedBlurView intensity={45} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.card} />
               <View style={[styles.emptyIcon, { backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
                 <Users size={34} color={dm.accent} />
               </View>
-              <Text style={{ color: colors.text, fontWeight: '700', fontSize: 17 }}>No rooms yet</Text>
+              <Text style={{ color: colors.text, fontWeight: '700', fontSize: 17 }}>
+                {roomFilter === 'all' && !search.trim() ? 'No rooms yet' : 'No matching rooms'}
+              </Text>
               <Text style={{ color: colors.muted, textAlign: 'center', lineHeight: 21 }}>
-                Tap Room above to create your first room and send the invite code to friends, or tap Join and enter a code to join a room.
+                {roomFilter === 'all' && !search.trim()
+                  ? 'Tap Room above to create your first room and send the invite code to friends, or tap Join and enter a code to join a room.'
+                  : 'Try clearing the search or switching back to All.'}
               </Text>
             </View></EnterMotion>
           ) : null}
-          renderItem={({ item: room }) => {
+          renderItem={({ item: room, index }) => {
             const other = room.members.find(member => member.userId !== me);
+            const actionsOpen = expandedRoomActionsId === room.id;
             return (
-              <FeedbackPressable accessibilityLabel={`Open room ${roomDisplayTitle(room, me)}. Long press for chat notifications`} onPress={() => void openRoom(room)}
-                onLongPress={() => { void hapticStrongSelection(); setNotificationRoomId(room.id); }}
-                style={[styles.roomRow, { backgroundColor: colors.card, borderColor: room.unread > 0 ? dm.accent : 'transparent', borderWidth: room.unread > 0 ? 1.5 : 0 }]}>
-                <View style={[styles.roomAvatar, { backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
-                  <RoomIconView room={room} accountId={me} fallbackName={other ? memberDisplayName(other) : room.name} fallbackUserId={other?.userId} fallbackAvatarRef={other?.avatarId} size={44} />
-                  {room.members.some(member => member.online && member.userId !== me) && <View accessibilityLabel="Active now" style={[styles.onlineDot, { backgroundColor: dm.online, borderColor: colors.bg }]} />}
-                </View>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: colors.text, fontSize: 16, fontWeight: room.unread > 0 ? '900' : '700' }}>{roomDisplayTitle(room, me)}</Text>
-                    {!!room.muted && <BellOff accessibilityLabel="Notifications off" size={17} color="#FF5C5C" strokeWidth={2.5} />}
-                    <View style={{ flex: 1 }} />
-                    <Text style={{ color: room.unread ? colors.green : colors.muted, fontSize: 12, fontWeight: room.unread ? '800' : '400' }}>
-                      {room.lastMessage ? timeLabel(room.lastMessage.createdAt) : ''}
-                    </Text>
-                  </View>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 3 }}>
-                    {(() => {
-                      const roomRecorders = Object.values(voiceRecorders[room.id] ?? {});
-                      return roomRecorders.length ? (
-                        <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <RecordingMicPulse size={12} />
-                          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: '#E5484D', fontSize: 13, fontWeight: '800' }}>{voiceRecordingLabel(roomRecorders)}</Text>
-                        </View>
-                      ) : (() => {
-                        const roomTypers = Object.values(typersByRoom[room.id] ?? {});
-                        return roomTypers.length ? (
-                          <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: dm.accent, fontSize: 13, fontWeight: '800' }}>{typingLabel(roomTypers)}</Text>
-                        ) : (
-                          <Text numberOfLines={1} style={{ flex: 1, color: room.unread > 0 ? colors.text : colors.muted, fontSize: 13, fontWeight: room.unread > 0 ? '800' : '400' }}>{previewText(room.lastMessage, me, room.memberCount)}</Text>
-                        );
-                      })();
-                    })()}
-                    <FeedbackPressable accessibilityRole="button" accessibilityLabel={`Chat notifications for ${roomDisplayTitle(room, me)}`} accessibilityState={{ selected: !room.muted }} hitSlop={8}
-                      onPress={event => { event.stopPropagation(); void hapticButtonPress(); setNotificationRoomId(room.id); }}
-                      style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: room.muted ? 'rgba(255,92,92,0.14)' : colors.cardInner, borderColor: colors.line, borderWidth: 1 }}>
-                      {room.muted ? <BellOff size={17} color="#FF5C5C" strokeWidth={2.5} /> : <Bell size={17} color="#7C5CFF" strokeWidth={2.5} />}
-                    </FeedbackPressable>
-                    {(room.mentionUnread ?? 0) > 0 && (
-                      <View style={[styles.unreadBadge, { backgroundColor: dm.accent }]}>
-                        <Text style={{ color: '#fff', fontSize: 11, fontWeight: '900' }}>@</Text>
+              <StaggeredGlassRoom index={index}>
+                <View style={{ marginHorizontal: 14, borderRadius: 22, overflow: 'hidden', borderWidth: 1, borderColor: room.unread > 0 ? 'rgba(168,85,247,0.55)' : glassBorder, backgroundColor: glassCardBg }}>
+                  <GuardedBlurView intensity={50} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.card} />
+                  <FeedbackPressable
+                    accessibilityLabel={`Open room ${roomDisplayTitle(room, me)}. Long press for chat notifications and quick actions`}
+                    onPress={() => {
+                      if (actionsOpen) { setExpandedRoomActionsId(null); return; }
+                      void openRoom(room);
+                    }}
+                    onLongPress={() => {
+                      void hapticStrongSelection();
+                      setExpandedRoomActionsId(current => (current === room.id ? null : room.id));
+                    }}
+                    style={[styles.roomRow, { marginHorizontal: 0, marginVertical: 0, backgroundColor: 'transparent', borderWidth: 0 }]}
+                  >
+                    <View style={[styles.roomAvatar, { backgroundColor: dm.surfaceStrong, borderColor: glassBorder }]}>
+                      <RoomIconView room={room} accountId={me} fallbackName={other ? memberDisplayName(other) : room.name} fallbackUserId={other?.userId} fallbackAvatarRef={other?.avatarId} size={44} />
+                      {room.members.some(member => member.online && member.userId !== me) && <View accessibilityLabel="Active now" style={[styles.onlineDot, { backgroundColor: dm.online, borderColor: colors.bg }]} />}
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: colors.text, fontSize: 16, fontWeight: room.unread > 0 ? '900' : '700' }}>{roomDisplayTitle(room, me)}</Text>
+                        {!!room.pinned && <Pin accessibilityLabel="Pinned room" size={13} color="#C084FC" />}
+                        {!!room.muted && <BellOff accessibilityLabel="Notifications off" size={15} color="#FF5C5C" strokeWidth={2.5} />}
+                        <View style={{ flex: 1 }} />
+                        <Text style={{ color: room.unread ? '#C084FC' : colors.muted, fontSize: 12, fontWeight: room.unread ? '800' : '500' }}>
+                          {room.lastMessage ? timeLabel(room.lastMessage.createdAt) : ''}
+                        </Text>
                       </View>
-                    )}
-                    {room.unread > 0 && (
-                      <View accessibilityLabel={`${room.unread} unread messages`} style={[styles.unreadBadge, { backgroundColor: UNREAD_ACCENT }]}>
-                        <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>{room.unread > 99 ? '99+' : room.unread}</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 3 }}>
+                        {(() => {
+                          const roomRecorders = Object.values(voiceRecorders[room.id] ?? {});
+                          return roomRecorders.length ? (
+                            <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                              <RecordingMicPulse size={12} />
+                              <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: '#E5484D', fontSize: 13, fontWeight: '800' }}>{voiceRecordingLabel(roomRecorders)}</Text>
+                            </View>
+                          ) : (() => {
+                            const roomTypers = Object.values(typersByRoom[room.id] ?? {});
+                            return roomTypers.length ? (
+                              <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: dm.accent, fontSize: 13, fontWeight: '800' }}>{typingLabel(roomTypers)}</Text>
+                            ) : (
+                              <Text numberOfLines={1} style={{ flex: 1, color: room.unread > 0 ? colors.text : colors.muted, fontSize: 13, fontWeight: room.unread > 0 ? '700' : '400' }}>{previewText(room.lastMessage, me, room.memberCount)}</Text>
+                            );
+                          })();
+                        })()}
+                        <FeedbackPressable accessibilityRole="button" accessibilityLabel={`Chat notifications for ${roomDisplayTitle(room, me)}`} accessibilityState={{ selected: !room.muted }} hitSlop={8}
+                          onPress={event => { event.stopPropagation(); void hapticButtonPress(); setNotificationRoomId(room.id); }}
+                          style={{ width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: room.muted ? 'rgba(255,92,92,0.14)' : (isOled ? 'rgba(255,255,255,0.08)' : colors.cardInner), borderColor: glassBorder, borderWidth: 1 }}>
+                          {room.muted ? <BellOff size={15} color="#FF5C5C" strokeWidth={2.5} /> : <Bell size={15} color="#A855F7" strokeWidth={2.5} />}
+                        </FeedbackPressable>
+                        {(room.mentionUnread ?? 0) > 0 && (
+                          <View style={[styles.unreadBadge, { backgroundColor: dm.accent }]}>
+                            <Text style={{ color: '#fff', fontSize: 11, fontWeight: '900' }}>@</Text>
+                          </View>
+                        )}
+                        {room.unread > 0 && (
+                          <View accessibilityLabel={`${room.unread} unread messages`} style={[styles.unreadBadge, { backgroundColor: UNREAD_ACCENT }]}>
+                            <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>{room.unread > 99 ? '99+' : room.unread}</Text>
+                          </View>
+                        )}
                       </View>
-                    )}
-                  </View>
+                    </View>
+                  </FeedbackPressable>
+                  {actionsOpen && (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8, paddingHorizontal: 14, paddingBottom: 11, paddingTop: 6, borderTopWidth: 1, borderTopColor: glassBorder }}>
+                      <FeedbackPressable
+                        accessibilityLabel={room.pinned ? 'Unpin room' : 'Pin room'}
+                        onPress={() => void act(async () => { await pinChatRoom(room.id, !room.pinned); setExpandedRoomActionsId(null); await refreshRooms(); })}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999, backgroundColor: isOled ? 'rgba(255,255,255,0.08)' : colors.cardInner, borderWidth: 1, borderColor: glassBorder }}
+                      >
+                        <Pin size={12} color="#C084FC" />
+                        <Text style={{ color: '#C084FC', fontSize: 11, fontWeight: '800' }}>{room.pinned ? 'Unpin' : 'Pin'}</Text>
+                      </FeedbackPressable>
+                      <FeedbackPressable
+                        accessibilityLabel={room.muted ? 'Unmute room' : 'Mute room'}
+                        onPress={() => { void updateRoomNotifications(room, !room.muted, room.mentionNotifications !== false); setExpandedRoomActionsId(null); }}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999, backgroundColor: isOled ? 'rgba(255,255,255,0.08)' : colors.cardInner, borderWidth: 1, borderColor: glassBorder }}
+                      >
+                        {room.muted ? <Bell size={12} color={colors.text} /> : <BellOff size={12} color={colors.text} />}
+                        <Text style={{ color: colors.text, fontSize: 11, fontWeight: '800' }}>{room.muted ? 'Unmute' : 'Mute'}</Text>
+                      </FeedbackPressable>
+                      <FeedbackPressable
+                        accessibilityLabel="Leave room"
+                        onPress={() => Alert.alert(roomDisplayTitle(room, me), 'Leave this room?', [
+                          { text: 'Cancel', style: 'cancel' },
+                          { text: 'Leave room', style: 'destructive', onPress: () => void act(async () => { await leaveRoom(room.id); clearChatMediaRoomCache(room.id, accountRef.current); if (accountRef.current) await removeCachedRoom(accountRef.current, room.id); setExpandedRoomActionsId(null); await refreshRooms(); }) },
+                        ])}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999, backgroundColor: 'rgba(239,68,68,0.16)', borderWidth: 1, borderColor: 'rgba(239,68,68,0.40)' }}
+                      >
+                        <Trash2 size={12} color="#F87171" />
+                        <Text style={{ color: '#F87171', fontSize: 11, fontWeight: '800' }}>Leave</Text>
+                      </FeedbackPressable>
+                    </View>
+                  )}
                 </View>
-              </FeedbackPressable>
+              </StaggeredGlassRoom>
             );
           }}
         />

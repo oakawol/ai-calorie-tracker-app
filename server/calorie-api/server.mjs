@@ -4275,7 +4275,7 @@ async function runR2OrphanCleanup() {
 // AI Coach live voice. The phone talks only to this private server. The
 // Gemini key stays in the server environment and raw voice is forwarded in
 // memory only. Transcripts join the same AI Coach conversation history.
-const COACH_VOICE_MAX_SECONDS = Math.max(60, Number(process.env.COACH_VOICE_MAX_SECONDS || 300));
+const COACH_VOICE_MAX_SECONDS = Math.max(0, Number(process.env.COACH_VOICE_MAX_SECONDS || 0));
 const coachVoiceSockets = new Map();
 function coachVoiceDay(timestamp = now()) {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -4468,7 +4468,7 @@ function handleCoachVoiceSocket(req, socket) {
   };
   const armIdle = () => {
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => finish('idle', 'Voice chat paused because nothing was heard for a while.'), 100000);
+    idleTimer = setTimeout(() => finish('idle', 'Voice chat paused because nothing was heard for a while.'), 600000);
     idleTimer.unref?.();
   };
   authTimer = setTimeout(() => finish('auth_timeout', 'Voice chat could not sign in. Please try again.'), 10000);
@@ -4541,7 +4541,8 @@ function handleCoachVoiceSocket(req, socket) {
             upstreamEverReady = true;
             if (!startedAt) startedAt = now();
             const elapsedSeconds = Math.max(0, Math.floor((now() - startedAt) / 1000));
-            const remainingSeconds = Math.max(1, COACH_VOICE_MAX_SECONDS - elapsedSeconds);
+            const hasLimit = COACH_VOICE_MAX_SECONDS > 0;
+            const remainingSeconds = hasLimit ? Math.max(1, COACH_VOICE_MAX_SECONDS - elapsedSeconds) : 0;
             send({
               type: 'ready', conversationId: conversation.id, model: modelUsed,
               maxSeconds: remainingSeconds,
@@ -4551,12 +4552,14 @@ function handleCoachVoiceSocket(req, socket) {
             armIdle();
             clearTimeout(warningTimer);
             clearTimeout(maxTimer);
-            if (remainingSeconds > 30) {
-              warningTimer = setTimeout(() => send({ type: 'ending_soon', secondsLeft: 30 }), (remainingSeconds - 30) * 1000);
-              warningTimer.unref?.();
+            if (hasLimit) {
+              if (remainingSeconds > 30) {
+                warningTimer = setTimeout(() => send({ type: 'ending_soon', secondsLeft: 30 }), (remainingSeconds - 30) * 1000);
+                warningTimer.unref?.();
+              }
+              maxTimer = setTimeout(() => finish('time_limit', 'Voice chat reached the session limit. Tap Voice to talk again.'), remainingSeconds * 1000);
+              maxTimer.unref?.();
             }
-            maxTimer = setTimeout(() => finish('time_limit', 'Voice chat reached the session limit. Tap Voice to talk again.'), remainingSeconds * 1000);
-            maxTimer.unref?.();
             return;
           }
           if (event.type === 'audio') {
@@ -4627,9 +4630,10 @@ function handleCoachVoiceSocket(req, socket) {
           if (event.type === 'interrupted') {
             flushAssistant();
             if (releasePendingUser()) flushUser();
-            assistantPlaybackEnd = now();
-            assistantEchoTailUntil = now() + 900;
-            assistantSpeakingUntil = assistantEchoTailUntil;
+            assistantPlaybackEnd = 0;
+            assistantEchoTailUntil = 0;
+            assistantSpeakingUntil = 0;
+            echoReferenceChunks = [];
             turnNumber += 1;
             send({ type: 'interrupted' });
             send({ type: 'state', state: 'listening' });

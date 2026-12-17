@@ -321,7 +321,7 @@ const MemoCoachRow = React.memo(function MemoCoachRow({ item, renderRow }: {
   return <>{renderRow(item)}</>;
 });
 
-export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
+export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () => void; initialPrompt?: string } = {}) {
   const { mode: themeMode } = useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutrition();
   const aiProcessing = useAiProcessing();
@@ -387,6 +387,14 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   const sendingRef = useRef(false);
   const messagePhotoThumbsRef = useRef<Map<string, string>>(new Map());
   const composerRef = useRef<CoachComposerHandle | null>(null);
+  const appliedInitialPromptRef = useRef<string | null>(null);
+  useEffect(() => {
+    const prompt = initialPrompt?.trim();
+    if (!prompt || appliedInitialPromptRef.current === prompt) return;
+    appliedInitialPromptRef.current = prompt;
+    const timer = setTimeout(() => composerRef.current?.append(prompt), 80);
+    return () => clearTimeout(timer);
+  }, [initialPrompt]);
   const sendRef = useRef<(text: string) => Promise<void>>(async () => undefined);
   const dictationRef = useRef<() => Promise<void>>(async () => undefined);
   const attachRef = useRef<(fromCamera: boolean) => Promise<void>>(async () => undefined);
@@ -1202,9 +1210,10 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   }
 
   function applyVoiceResult(result: CoachVoiceResult) {
+    const targetId = result.conversationId ?? activeId;
     if (result.conversationId) setActiveId(result.conversationId);
     if (result.messages.length) {
-      const key = result.conversationId ?? activeId ?? 'local-new';
+      const key = targetId ?? 'local-new';
       localMessagesRef.current.set(key, mergeChatMessages(localMessagesRef.current.get(key) ?? [], result.messages));
       setMessages(current => mergeChatMessages(current, result.messages));
     }
@@ -1213,6 +1222,15 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         result.conversation!,
         ...current.filter(item => item.id !== result.conversation!.id),
       ]);
+    }
+    if (targetId && !targetId.startsWith('local-')) {
+      void oracleChatConversationMessages(targetId)
+        .then(data => {
+          if (data.messages.length) {
+            setMessages(current => mergeChatMessages(current, data.messages));
+          }
+        })
+        .catch(() => undefined);
     }
     void refreshConversations().catch(() => undefined);
     scrollToEnd();

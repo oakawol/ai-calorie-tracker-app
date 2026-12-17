@@ -79,7 +79,7 @@ export const s: SharedStyles = new Proxy({} as SharedStyles, {
   }),
 });
 
-export function Page({ children, onScrollActivity, footer, safeArea = false, scrollRef, onScrollOffset, onViewportHeight, refreshing = false, onRefresh }: { children: React.ReactNode; onScrollActivity?: () => void; footer?: React.ReactNode; safeArea?: boolean; scrollRef?: React.RefObject<ScrollView | null>; onScrollOffset?: (offset: number) => void; onViewportHeight?: (height: number) => void; refreshing?: boolean; onRefresh?: () => void }) {
+export function Page({ children, onScrollActivity, footer, safeArea = false, scrollRef, onScrollOffset, onViewportHeight, refreshing = false, onRefresh, backdrop }: { children: React.ReactNode; onScrollActivity?: () => void; footer?: React.ReactNode; safeArea?: boolean; scrollRef?: React.RefObject<ScrollView | null>; onScrollOffset?: (offset: number) => void; onViewportHeight?: (height: number) => void; refreshing?: boolean; onRefresh?: () => void; backdrop?: React.ReactNode }) {
   const onScroll = useScrollEdgeHaptics((event) => { onScrollActivity?.(); onScrollOffset?.(event.nativeEvent.contentOffset.y); });
   const { width, height } = useWindowDimensions();
   const tabletLandscape = isTabletLandscape(width, height, Platform.OS);
@@ -87,10 +87,11 @@ export function Page({ children, onScrollActivity, footer, safeArea = false, scr
   const insets = useSafeAreaInsets();
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: safeArea ? insets.top : 0 }}>
+      {backdrop}
       <ScrollView
         ref={scrollRef}
         onLayout={(event) => onViewportHeight?.(event.nativeEvent.layout.height)}
-        style={{ backgroundColor: colors.bg }}
+        style={{ backgroundColor: backdrop ? 'transparent' : colors.bg }}
         contentContainerStyle={[s.page, width < 700 && { paddingHorizontal: width < 350 ? 14 : width < 400 ? 16 : 18, paddingTop: 20, gap: width < 350 ? 14 : 16, paddingBottom: safeArea ? Math.max(156, insets.bottom + 132) : footer ? 140 : 132 }, tabletLandscape && { width: '100%', maxWidth: TABLET_CONTENT_MAX_WIDTH, alignSelf: 'center', paddingHorizontal: 34, paddingTop: 20, gap: 16, paddingBottom: Math.max(148, insets.bottom + 124) }]}
         onScroll={onScroll}
         scrollEventThrottle={16}

@@ -254,6 +254,23 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
     try { socketRef.current?.close(); } catch { /* gone */ }
     socketRef.current = null;
     stopNative();
+    if (!resultRef.current.messages.length && transcriptRef.current.length) {
+      const baseTime = Date.now() - transcriptRef.current.length * 1000;
+      const fallbackMessages: ChatMessage[] = transcriptRef.current.map((line, index) => {
+        const isUser = line.startsWith('You: ');
+        const content = line.replace(/^(You|Coach): /, '').trim();
+        return {
+          id: `local-voice-${baseTime}-${index}`,
+          clientMessageId: `voice-${baseTime}-${index}`,
+          role: isUser ? ('user' as const) : ('assistant' as const),
+          content,
+          createdAt: baseTime + index * 1000,
+        };
+      }).filter(item => item.content.length > 0);
+      if (fallbackMessages.length) {
+        resultRef.current = { ...resultRef.current, messages: fallbackMessages };
+      }
+    }
     onClose(resultRef.current);
   }, [onClose, stopNative]);
 
@@ -386,9 +403,11 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
       if (type === 'interrupted') {
         assistantTurnClosedRef.current = true;
         assistantCompleteRef.current = true;
-        playbackEndRef.current = Date.now();
-        echoTailUntilRef.current = Date.now() + 900;
-        speakingUntilRef.current = echoTailUntilRef.current;
+        playbackEndRef.current = 0;
+        echoTailUntilRef.current = 0;
+        speakingUntilRef.current = 0;
+        suppressAssistantAudioUntilRef.current = 0;
+        echoReferenceRef.current = [];
         rememberTranscript('assistant', assistantCaptionRef.current);
         releasePendingUserCaption();
         try { nativeRef.current?.bargeIn(); } catch { /* gone */ }
@@ -562,10 +581,11 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
         micBufferRef.current.push(cleaned.bytes);
         micBytesRef.current += cleaned.bytes.length;
         if (bargeIn) {
-          playbackEndRef.current = nowMs;
-          echoTailUntilRef.current = nowMs + 350;
-          speakingUntilRef.current = echoTailUntilRef.current;
-          suppressAssistantAudioUntilRef.current = nowMs + 1500;
+          playbackEndRef.current = 0;
+          echoTailUntilRef.current = 0;
+          speakingUntilRef.current = 0;
+          suppressAssistantAudioUntilRef.current = nowMs + 450;
+          echoReferenceRef.current = [];
           assistantTurnClosedRef.current = true;
           assistantCompleteRef.current = true;
           try { nativeRef.current?.bargeIn(); } catch { /* gone */ }
