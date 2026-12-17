@@ -78,7 +78,12 @@ function isEmojiOnly(text: string): boolean {
   return /^[\p{Extended_Pictographic}\p{Emoji_Presentation}\uFE0F\u200D\s]+$/u.test(trimmed);
 }
 const EMOJIS = ['😀', '😂', '❤️', '👍', '🙏', '😮', '😢', '🔥', '💪', '🥗', '🍎', '☕', '🎉', '👏', '😴', '🤔'];
-type ChatDisplayItem = { kind: 'message'; message: RoomMessage } | { kind: 'stack'; key: string; messages: RoomMessage[] } | { kind: 'album'; key: string; message: RoomMessage; messages: RoomMessage[] } | { kind: 'unread'; key: string; count: number };
+type ChatRowFlags = { day: string; showDay: boolean; firstOfRun: boolean; lastOfRun: boolean };
+type ChatDisplayItem =
+  | ({ kind: 'message'; message: RoomMessage } & ChatRowFlags)
+  | ({ kind: 'stack'; key: string; messages: RoomMessage[] } & ChatRowFlags)
+  | ({ kind: 'album'; key: string; message: RoomMessage; messages: RoomMessage[] } & ChatRowFlags)
+  | { kind: 'unread'; key: string; count: number };
 interface PickedAlbumPhoto { uri: string; displayUri?: string; exif?: unknown; mimeType: string; fileName: string; size?: number; width: number; height: number }
 interface FullImageState {
   message: RoomMessage;
@@ -159,6 +164,17 @@ function RecordingMicPulse({ color = '#E5484D', size = 14 }: { color?: string; s
     </Animated.View>
   );
 }
+
+/**
+ * Memoised chat row. Keyboard, typing and toast rerenders of the screen do
+ * not rerender visible bubbles while the item and row renderer stay stable.
+ */
+const MemoChatRow = React.memo(function MemoChatRow({ item, renderRow }: {
+  item: ChatDisplayItem;
+  renderRow: (item: ChatDisplayItem) => React.ReactNode;
+}) {
+  return <>{renderRow(item)}</>;
+});
 
 function HeaderPresenceActionSlot({ progress, size, gap, leadingGap = 0, hidden, children }: {
   progress: Animated.Value;
@@ -3486,6 +3502,10 @@ export default function RoomChatScreen() {
     : activeRoom.members
       .filter(member => member.userId !== me && memberDisplayName(member).toLowerCase().includes(mentionQuery))
       .slice(0, 5), [activeRoom, me, mentionQuery]);
+  const openFullImageRef = useRef(openFullImage);
+  openFullImageRef.current = openFullImage;
+  const openFullVideoRef = useRef(openFullVideo);
+  openFullVideoRef.current = openFullVideo;
   const displayItems = useMemo(() => {
     const items: ChatDisplayItem[] = [];
     let dividerPlaced = false;
@@ -3501,20 +3521,229 @@ export default function RoomChatScreen() {
           last.messages.push(message);
           last.message = message;
         } else {
-          items.push({ kind: 'album', key: `album-${message.albumId}`, message, messages: [message] });
+          items.push({ kind: 'album', key: `album-${message.albumId}`, message, messages: [message] } as ChatDisplayItem);
         }
       } else if (message.kind === 'system') {
         const last = items[items.length - 1];
         if (last?.kind === 'stack') last.messages.push(message);
-        else items.push({ kind: 'stack', key: `stack-${message.id}`, messages: [message] });
-      } else items.push({ kind: 'message', message });
+        else items.push({ kind: 'stack', key: `stack-${message.id}`, messages: [message] } as ChatDisplayItem);
+      } else items.push({ kind: 'message', message } as ChatDisplayItem);
     }
-    return items;
+      return items.map((item, index) => {
+      if (item.kind === 'unread') return item;
+      const message = item.kind === 'stack' ? item.messages[item.messages.length - 1]! : item.message;
+      const day = dayLabel(message.createdAt);
+      const showDay = day !== lastDay;
+      lastDay = day;
+      const prevItem = items[index - 1];
+      const nextItem = items[index + 1];
+      const prevMessage = prevItem?.kind === 'message' ? prevItem.message : null;
+      const nextMessage = nextItem?.kind === 'message' ? nextItem.message : null;
+      return {
+        ...item,
+        day,
+        showDay,
+        firstOfRun: !prevMessage || prevMessage.userId !== message.userId || prevMessage.kind === 'system',
+        lastOfRun: !nextMessage || nextMessage.userId !== message.userId || nextMessage.kind === 'system',
+      } as ChatDisplayItem;
+    });
   }, [visibleMessages, unreadAnchor, activeRoomId, roomSearch, me]);
   displayItemsRef.current = displayItems;
   const sharedWallpaper = activeRoom?.wallpaper ?? null;
   const showWallpaperPhoto = sharedWallpaper?.kind === 'photo' && !!wallpaperPhotoUri;
   const floatingGlass = useMemo(() => floatingChatGlass(colorScheme !== 'light', showWallpaperPhoto), [colorScheme, showWallpaperPhoto]);
+
+  const renderChatRow = useCallback((item: ChatDisplayItem) => {
+    const room = activeRoom;
+    if (!room) return null;
+  if (item.kind === 'unread') {
+    return (
+      <View accessibilityLabel={`${item.count} new messages`} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 14, paddingHorizontal: 2 }}>
+        <View style={{ flex: 1, height: 1.5, borderRadius: 1, backgroundColor: UNREAD_ACCENT }} />
+        <Text style={{ color: UNREAD_ACCENT, fontSize: 13, lineHeight: 17, fontWeight: '800' }}>New messages</Text>
+        <View style={{ minWidth: 21, height: 21, borderRadius: 11, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, backgroundColor: UNREAD_ACCENT }}>
+          <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>{item.count > 99 ? '99+' : item.count}</Text>
+        </View>
+        <View style={{ flex: 1, height: 1.5, borderRadius: 1, backgroundColor: UNREAD_ACCENT }} />
+      </View>
+    );
+  }
+  if (item.kind === 'stack') {
+    const group = item.messages;
+    const latest = group[group.length - 1] as RoomMessage;
+    const day = item.day;
+    const showDay = item.showDay;
+    const expanded = expandedStacks.has(item.key);
+    const sameText = group.every(entry => entry.text === (group[0] as RoomMessage).text);
+    const label = group.length === 1 ? latest.text
+      : sameText ? `${(group[0] as RoomMessage).text} · ${group.length} times`
+      : `${group.length} updates · tap to view`;
+    return (
+      <View>
+        {showDay && (
+          <View style={[styles.dayChip, { backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : dm.system, borderColor: dm.line }]}>
+            <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11, lineHeight: 15, fontWeight: '800' }}>{day}</Text>
+          </View>
+        )}
+        <Pressable accessibilityLabel="System updates" onPress={() => setExpandedStacks(current => {
+          const next = new Set(current);
+          if (next.has(item.key)) next.delete(item.key); else next.add(item.key);
+          return next;
+        })} style={[styles.systemChip, { backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : dm.system, borderColor: dm.line }]}>
+          <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11.5, lineHeight: 16, fontWeight: '800', textAlign: 'center' }}>{label}</Text>
+        </Pressable>
+        {expanded && group.map(entry => (
+          <View key={entry.id} style={[styles.systemChip, { backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : dm.system, borderColor: dm.line, marginVertical: 3 }]}>
+            <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11.5, lineHeight: 16, textAlign: 'center' }}>{entry.text} · {timeLabel(entry.createdAt)}</Text>
+          </View>
+        ))}
+      </View>
+    );
+  }
+  const message = item.message;
+  const own = message.userId === me;
+  const firstOfRun = item.firstOfRun;
+  const lastOfRun = item.lastOfRun;
+  const showGroupName = !own && room.memberCount > 2 && firstOfRun && message.kind !== 'voice';
+  const hasReply = !!message.replyTo && !message.deleted;
+  const albumMessages = item.kind === 'album' ? item.messages : null;
+  const bareMedia = !hasReply && (message.kind === 'image' || message.kind === 'video' || message.kind === 'steps');
+  const hasReactions = (message.reactions ?? []).length > 0;
+  const day = item.day;
+  const showDay = item.showDay;
+  return (
+    <SlideInMessage fresh={freshIds.has(message.id)}>
+    <View>
+      {showDay && (
+        <View style={[styles.dayChip, { backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : dm.system, borderColor: dm.line }]}>
+          <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11, lineHeight: 15, fontWeight: '800' }}>{day}</Text>
+        </View>
+      )}
+      {message.kind === 'system' ? (
+        <View style={[styles.systemChip, { backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : colors.card, borderColor: dm.line }]}>
+          <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : colors.muted, fontSize: 11.5, lineHeight: 16, fontWeight: '800', textAlign: 'center' }}>{message.text}</Text>
+        </View>
+      ) : (
+      <>
+      {showGroupName && (
+        <Text numberOfLines={1} style={{ marginLeft: 36, marginTop: 8, marginBottom: 4, color: '#A855F7', fontSize: 12, lineHeight: 16, fontWeight: '800' }}>
+          {message.senderName}
+        </Text>
+      )}
+      <MessageSwipe disabled={message.deleted} iconColor={dm.text} iconBackground={dm.surfaceStrong} onLockChange={locked => { listRef.current?.setNativeProps({ scrollEnabled: !locked }); }} onReply={() => { if (!message.deleted) { setReplyTo(message); setEditing(null); } }} onReact={() => { if (!message.deleted) setReactionFor(message); }}>
+      <View style={[styles.bubbleRow, own ? styles.bubbleRowOwn : styles.bubbleRowOther, hasReactions ? { marginBottom: 8 } : null]}>
+        {!own && message.kind !== 'voice' && (
+          <View style={{ width: 28, height: 28, flexShrink: 0, marginBottom: (hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3) + (showWallpaperPhoto ? 22 : 15) }}>
+            {lastOfRun && <ProfileAvatar name={message.senderName} userId={message.userId} avatarRef={message.senderAvatar} size={28} />}
+          </View>
+        )}
+        <View style={{ maxWidth: '84%', minWidth: 0, alignItems: own ? 'flex-end' : 'flex-start' }}>
+        <Pressable
+          accessibilityLabel={message.deleted ? 'Deleted message' : 'Message options'}
+          onLongPress={message.deleted ? undefined : () => { if (message.kind === 'video') void hapticStrongSelection(); else void hapticTabSelect(); setActionFor(message); }}
+          style={[styles.bubble, { maxWidth: '100%' }, own ? { borderBottomRightRadius: 7 } : { borderBottomLeftRadius: 7 }, bareMedia ? { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: 'transparent' } : hasReply ? { paddingHorizontal: 7, paddingVertical: 7 } : message.kind === 'voice' ? { paddingHorizontal: 10, paddingVertical: 8 } : isEmojiOnly(message.text) && !message.deleted ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' } : null, unreadHighlight.has(message.id) ? { borderColor: UNREAD_ACCENT, borderWidth: 2 } : highlightId === message.id || message.mentions?.includes(me) ? { borderColor: dm.accent, borderWidth: 2 } : null, own
+            ? { backgroundColor: bareMedia || (!hasReply && isEmojiOnly(message.text) && !message.deleted) ? 'transparent' : dm.own, borderColor: 'transparent', borderWidth: 0 }
+            : { backgroundColor: bareMedia || (!hasReply && isEmojiOnly(message.text) && !message.deleted) ? 'transparent' : dm.other, borderColor: 'transparent', borderWidth: 0 }]}>
+          {!!message.forwarded && !message.deleted && (
+            <Text style={{ color: own ? dm.ownMeta : dm.otherMeta, fontSize: 11, fontStyle: 'italic', fontWeight: '700', marginBottom: 3 }}>↪ Forwarded</Text>
+          )}
+          {hasReply && message.replyTo && (
+            <Pressable
+              accessibilityLabel="Go to original message"
+              onPress={() => message.replyTo && jumpToMessage(message.replyTo.id)}
+              style={{ borderLeftWidth: 4, borderLeftColor: '#A855F7', backgroundColor: own ? 'rgba(255,255,255,0.14)' : dm.surface, borderRadius: 13, paddingHorizontal: 10, paddingVertical: 7, marginBottom: 7, minWidth: 180 }}
+            >
+              <Text numberOfLines={1} style={{ color: own ? '#E9D5FF' : '#A855F7', fontSize: 12.5, lineHeight: 17, fontWeight: '800' }}>
+                {message.replyTo.userId === me ? 'You' : message.replyTo.senderName}
+              </Text>
+              <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: own ? dm.ownMeta : dm.muted, fontSize: 12.5, lineHeight: 17, marginTop: 1 }}>
+                {replyCardSummary({ kind: message.replyTo.kind, text: message.replyTo.text, senderName: message.replyTo.senderName, deleted: message.replyTo.deleted }).text}
+              </Text>
+            </Pressable>
+          )}
+          {message.deleted ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, paddingVertical: 1 }}>
+              <Ban size={15} color={own ? dm.ownMeta : dm.otherMeta} strokeWidth={2.4} />
+              <Text style={{ color: own ? dm.ownMeta : dm.otherMeta, fontStyle: 'italic', fontSize: 13.5, lineHeight: 19, includeFontPadding: true }}>This message was deleted</Text>
+            </View>
+          ) : albumMessages ? (
+            <View>
+              <AlbumBubble roomId={room.id} messages={albumMessages} onOpen={openFullImageRef.current} onLongPress={entry => { if (!entry.deleted) { void hapticTabSelect(); setActionFor(entry); } }} />
+              {!!albumMessages[0]?.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={albumMessages[0].text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
+            </View>
+          ) : message.kind === 'image' ? (
+            <View>
+              <ImageBubble roomId={room.id} message={message} onOpen={openFullImageRef.current} onLongPress={item => { if (!item.deleted) { void hapticTabSelect(); setActionFor(item); } }} />
+              {!!message.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
+            </View>
+          ) : message.kind === 'video' ? (
+            <View>
+              <VideoBubble roomId={room.id} message={message} colors={colors} onOpen={openFullVideoRef.current} />
+              {!!message.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
+            </View>
+          ) : message.kind === 'voice' ? (
+            <VoiceBubble roomId={room.id} message={message} own={own} colors={colors} localPhotoUri={own ? n.profile.profilePhotoDataUri : undefined} />
+          ) : message.kind === 'steps' && message.steps ? (
+            <StepsChatCard snapshot={message.steps} messageId={message.id} senderName={message.senderName} maxWidthRatio={hasReply ? 0.74 : 0.82} />
+          ) : message.kind === 'document' ? (
+            <View>
+              <DocumentBubble roomId={room.id} message={message} own={own} colors={colors} onLongPress={() => { if (!message.deleted) { void hapticTabSelect(); setActionFor(message); } }} />
+              {!!message.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
+            </View>
+          ) : (
+            <View style={hasReply ? { paddingHorizontal: 6, paddingBottom: 3 } : undefined}>
+              <RichMessageText text={message.text} own={own} memberNames={memberNames} big={!hasReply && isEmojiOnly(message.text)} fontSize={chatFontSize} />
+              <LinkPreviewCard roomId={room.id} message={message} own={own} onLongPress={message.deleted ? undefined : () => { void hapticTabSelect(); setActionFor(message); }} />
+            </View>
+          )}
+          {(message.reactions ?? []).length > 0 && (() => {
+            const anchor = reactionChipAnchor(own);
+            const summary = reactionChipSummary(message.reactions ?? []);
+            return (
+              <PopValue
+                trigger={summary.label}
+                fromScale={0.55}
+                style={{ position: 'absolute', bottom: anchor.bottom, zIndex: 3, elevation: 4, transformOrigin: anchor.transformOrigin, ...(anchor.side === 'right' ? { right: anchor.inset } : { left: anchor.inset }) }}
+              >
+                <Pressable
+                  accessibilityLabel="Message reactions"
+                  accessibilityRole="button"
+                  hitSlop={10}
+                  onPress={() => { if (!message.deleted) setReactionFor(message); }}
+                  style={[styles.reactionChip, { backgroundColor: dm.surface, borderColor: dm.line }]}
+                >
+                  <Text style={{ fontSize: 13, lineHeight: 16, color: dm.text }}>{summary.label}</Text>
+                </Pressable>
+              </PopValue>
+            );
+          })()}
+          </Pressable>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, alignSelf: own ? 'flex-end' : 'flex-start', marginTop: hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3, minHeight: showWallpaperPhoto ? 22 : 15, paddingHorizontal: showWallpaperPhoto ? 9 : 4, paddingVertical: showWallpaperPhoto ? 3 : 0, borderRadius: 999, backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : 'transparent' }}>
+            {pinnedIds.includes(message.id) && <Text style={{ fontSize: 10 }}>📌</Text>}
+            {!!message.editedAt && !message.deleted && <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.muted, fontSize: 10 }}>edited</Text>}
+            <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.muted, fontSize: 10, lineHeight: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{timeLabel(message.createdAt)}</Text>
+            {own && (() => {
+              const tick = roomTickState(message);
+              const tickColor = showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.muted;
+              if (tick === 'queued') return <Check size={15} color={tickColor} accessibilityLabel="Queued. It will send when you are back online" />;
+              if (tick === 'sent') return <Check size={15} color={tickColor} accessibilityLabel="Sent" />;
+              if (tick === 'read') return <CheckCheck size={15} color={showWallpaperPhoto ? '#C4B5FD' : dm.accent} accessibilityLabel="Read" />;
+              return <CheckCheck size={15} color={tickColor} accessibilityLabel="Delivered" />;
+            })()}
+        </View>
+        </View>
+      </View>
+      </MessageSwipe>
+      </>
+      )}
+    </View>
+    </SlideInMessage>
+  );
+  }, [activeRoom, colors, dm, showWallpaperPhoto, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIds, memberNames, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri]);
+  const renderChatItem = useCallback(
+    ({ item }: { item: ChatDisplayItem }) => <MemoChatRow item={item} renderRow={renderChatRow} />,
+    [renderChatRow],
+  );
 
   if (!signedIn) {
     const openSignIn = () => {
@@ -4041,197 +4270,7 @@ export default function RoomChatScreen() {
             <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>View older messages</Text>
           </Pressable>
         ) : null}
-        renderItem={({ item, index }) => {
-          if (item.kind === 'unread') {
-            return (
-              <View accessibilityLabel={`${item.count} new messages`} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 14, paddingHorizontal: 2 }}>
-                <View style={{ flex: 1, height: 1.5, borderRadius: 1, backgroundColor: UNREAD_ACCENT }} />
-                <Text style={{ color: UNREAD_ACCENT, fontSize: 13, lineHeight: 17, fontWeight: '800' }}>New messages</Text>
-                <View style={{ minWidth: 21, height: 21, borderRadius: 11, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, backgroundColor: UNREAD_ACCENT }}>
-                  <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>{item.count > 99 ? '99+' : item.count}</Text>
-                </View>
-                <View style={{ flex: 1, height: 1.5, borderRadius: 1, backgroundColor: UNREAD_ACCENT }} />
-              </View>
-            );
-          }
-          if (item.kind === 'stack') {
-            const group = item.messages;
-            const latest = group[group.length - 1] as RoomMessage;
-            const day = dayLabel(latest.createdAt);
-            const showDay = day !== lastDay;
-            lastDay = day;
-            const expanded = expandedStacks.has(item.key);
-            const sameText = group.every(entry => entry.text === (group[0] as RoomMessage).text);
-            const label = group.length === 1 ? latest.text
-              : sameText ? `${(group[0] as RoomMessage).text} · ${group.length} times`
-              : `${group.length} updates · tap to view`;
-            return (
-              <View>
-                {showDay && (
-                  <View style={[styles.dayChip, { backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : dm.system, borderColor: dm.line }]}>
-                    <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11, lineHeight: 15, fontWeight: '800' }}>{day}</Text>
-                  </View>
-                )}
-                <Pressable accessibilityLabel="System updates" onPress={() => setExpandedStacks(current => {
-                  const next = new Set(current);
-                  if (next.has(item.key)) next.delete(item.key); else next.add(item.key);
-                  return next;
-                })} style={[styles.systemChip, { backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : dm.system, borderColor: dm.line }]}>
-                  <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11.5, lineHeight: 16, fontWeight: '800', textAlign: 'center' }}>{label}</Text>
-                </Pressable>
-                {expanded && group.map(entry => (
-                  <View key={entry.id} style={[styles.systemChip, { backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : dm.system, borderColor: dm.line, marginVertical: 3 }]}>
-                    <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11.5, lineHeight: 16, textAlign: 'center' }}>{entry.text} · {timeLabel(entry.createdAt)}</Text>
-                  </View>
-                ))}
-              </View>
-            );
-          }
-          const message = item.message;
-          const own = message.userId === me;
-          const prevItem = displayItems[index - 1];
-          const nextItem = displayItems[index + 1];
-          const prevMessage = prevItem?.kind === 'message' ? prevItem.message : null;
-          const nextMessage = nextItem?.kind === 'message' ? nextItem.message : null;
-          const firstOfRun = !prevMessage || prevMessage.userId !== message.userId || prevMessage.kind === 'system';
-          const lastOfRun = !nextMessage || nextMessage.userId !== message.userId || nextMessage.kind === 'system';
-          const showGroupName = !own && activeRoom.memberCount > 2 && firstOfRun && message.kind !== 'voice';
-          const hasReply = !!message.replyTo && !message.deleted;
-          const albumMessages = item.kind === 'album' ? item.messages : null;
-          const bareMedia = !hasReply && (message.kind === 'image' || message.kind === 'video' || message.kind === 'steps');
-          const hasReactions = (message.reactions ?? []).length > 0;
-          const day = dayLabel(message.createdAt);
-          const showDay = day !== lastDay;
-          lastDay = day;
-          return (
-            <SlideInMessage fresh={freshIds.has(message.id)}>
-            <View>
-              {showDay && (
-                <View style={[styles.dayChip, { backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : dm.system, borderColor: dm.line }]}>
-                  <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.systemText, fontSize: 11, lineHeight: 15, fontWeight: '800' }}>{day}</Text>
-                </View>
-              )}
-              {message.kind === 'system' ? (
-                <View style={[styles.systemChip, { backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : colors.card, borderColor: dm.line }]}>
-                  <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : colors.muted, fontSize: 11.5, lineHeight: 16, fontWeight: '800', textAlign: 'center' }}>{message.text}</Text>
-                </View>
-              ) : (
-              <>
-              {showGroupName && (
-                <Text numberOfLines={1} style={{ marginLeft: 36, marginTop: 8, marginBottom: 4, color: '#A855F7', fontSize: 12, lineHeight: 16, fontWeight: '800' }}>
-                  {message.senderName}
-                </Text>
-              )}
-              <MessageSwipe disabled={message.deleted} iconColor={dm.text} iconBackground={dm.surfaceStrong} onLockChange={locked => { listRef.current?.setNativeProps({ scrollEnabled: !locked }); }} onReply={() => { if (!message.deleted) { setReplyTo(message); setEditing(null); } }} onReact={() => { if (!message.deleted) setReactionFor(message); }}>
-              <View style={[styles.bubbleRow, own ? styles.bubbleRowOwn : styles.bubbleRowOther, hasReactions ? { marginBottom: 8 } : null]}>
-                {!own && message.kind !== 'voice' && (
-                  <View style={{ width: 28, height: 28, flexShrink: 0, marginBottom: (hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3) + (showWallpaperPhoto ? 22 : 15) }}>
-                    {lastOfRun && <ProfileAvatar name={message.senderName} userId={message.userId} avatarRef={message.senderAvatar} size={28} />}
-                  </View>
-                )}
-                <View style={{ maxWidth: '84%', minWidth: 0, alignItems: own ? 'flex-end' : 'flex-start' }}>
-                <Pressable
-                  accessibilityLabel={message.deleted ? 'Deleted message' : 'Message options'}
-                  onLongPress={message.deleted ? undefined : () => { if (message.kind === 'video') void hapticStrongSelection(); else void hapticTabSelect(); setActionFor(message); }}
-                  style={[styles.bubble, { maxWidth: '100%' }, own ? { borderBottomRightRadius: 7 } : { borderBottomLeftRadius: 7 }, bareMedia ? { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: 'transparent' } : hasReply ? { paddingHorizontal: 7, paddingVertical: 7 } : message.kind === 'voice' ? { paddingHorizontal: 10, paddingVertical: 8 } : isEmojiOnly(message.text) && !message.deleted ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' } : null, unreadHighlight.has(message.id) ? { borderColor: UNREAD_ACCENT, borderWidth: 2 } : highlightId === message.id || message.mentions?.includes(me) ? { borderColor: dm.accent, borderWidth: 2 } : null, own
-                    ? { backgroundColor: bareMedia || (!hasReply && isEmojiOnly(message.text) && !message.deleted) ? 'transparent' : dm.own, borderColor: 'transparent', borderWidth: 0 }
-                    : { backgroundColor: bareMedia || (!hasReply && isEmojiOnly(message.text) && !message.deleted) ? 'transparent' : dm.other, borderColor: 'transparent', borderWidth: 0 }]}>
-                  {!!message.forwarded && !message.deleted && (
-                    <Text style={{ color: own ? dm.ownMeta : dm.otherMeta, fontSize: 11, fontStyle: 'italic', fontWeight: '700', marginBottom: 3 }}>↪ Forwarded</Text>
-                  )}
-                  {hasReply && message.replyTo && (
-                    <Pressable
-                      accessibilityLabel="Go to original message"
-                      onPress={() => message.replyTo && jumpToMessage(message.replyTo.id)}
-                      style={{ borderLeftWidth: 4, borderLeftColor: '#A855F7', backgroundColor: own ? 'rgba(255,255,255,0.14)' : dm.surface, borderRadius: 13, paddingHorizontal: 10, paddingVertical: 7, marginBottom: 7, minWidth: 180 }}
-                    >
-                      <Text numberOfLines={1} style={{ color: own ? '#E9D5FF' : '#A855F7', fontSize: 12.5, lineHeight: 17, fontWeight: '800' }}>
-                        {message.replyTo.userId === me ? 'You' : message.replyTo.senderName}
-                      </Text>
-                      <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: own ? dm.ownMeta : dm.muted, fontSize: 12.5, lineHeight: 17, marginTop: 1 }}>
-                        {replyCardSummary({ kind: message.replyTo.kind, text: message.replyTo.text, senderName: message.replyTo.senderName, deleted: message.replyTo.deleted }).text}
-                      </Text>
-                    </Pressable>
-                  )}
-                  {message.deleted ? (
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, paddingVertical: 1 }}>
-                      <Ban size={15} color={own ? dm.ownMeta : dm.otherMeta} strokeWidth={2.4} />
-                      <Text style={{ color: own ? dm.ownMeta : dm.otherMeta, fontStyle: 'italic', fontSize: 13.5, lineHeight: 19, includeFontPadding: true }}>This message was deleted</Text>
-                    </View>
-                  ) : albumMessages ? (
-                    <View>
-                      <AlbumBubble roomId={activeRoom.id} messages={albumMessages} onOpen={openFullImage} onLongPress={entry => { if (!entry.deleted) { void hapticTabSelect(); setActionFor(entry); } }} />
-                      {!!albumMessages[0]?.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={albumMessages[0].text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
-                    </View>
-                  ) : message.kind === 'image' ? (
-                    <View>
-                      <ImageBubble roomId={activeRoom.id} message={message} onOpen={openFullImage} onLongPress={item => { if (!item.deleted) { void hapticTabSelect(); setActionFor(item); } }} />
-                      {!!message.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
-                    </View>
-                  ) : message.kind === 'video' ? (
-                    <View>
-                      <VideoBubble roomId={activeRoom.id} message={message} colors={colors} onOpen={openFullVideo} />
-                      {!!message.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
-                    </View>
-                  ) : message.kind === 'voice' ? (
-                    <VoiceBubble roomId={activeRoom.id} message={message} own={own} colors={colors} localPhotoUri={own ? n.profile.profilePhotoDataUri : undefined} />
-                  ) : message.kind === 'steps' && message.steps ? (
-                    <StepsChatCard snapshot={message.steps} messageId={message.id} senderName={message.senderName} maxWidthRatio={hasReply ? 0.74 : 0.82} />
-                  ) : message.kind === 'document' ? (
-                    <View>
-                      <DocumentBubble roomId={activeRoom.id} message={message} own={own} colors={colors} onLongPress={() => { if (!message.deleted) { void hapticTabSelect(); setActionFor(message); } }} />
-                      {!!message.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={message.text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
-                    </View>
-                  ) : (
-                    <View style={hasReply ? { paddingHorizontal: 6, paddingBottom: 3 } : undefined}>
-                      <RichMessageText text={message.text} own={own} memberNames={memberNames} big={!hasReply && isEmojiOnly(message.text)} fontSize={chatFontSize} />
-                      <LinkPreviewCard roomId={activeRoom.id} message={message} own={own} onLongPress={message.deleted ? undefined : () => { void hapticTabSelect(); setActionFor(message); }} />
-                    </View>
-                  )}
-                  {(message.reactions ?? []).length > 0 && (() => {
-                    const anchor = reactionChipAnchor(own);
-                    const summary = reactionChipSummary(message.reactions ?? []);
-                    return (
-                      <PopValue
-                        trigger={summary.label}
-                        fromScale={0.55}
-                        style={{ position: 'absolute', bottom: anchor.bottom, zIndex: 3, elevation: 4, transformOrigin: anchor.transformOrigin, ...(anchor.side === 'right' ? { right: anchor.inset } : { left: anchor.inset }) }}
-                      >
-                        <Pressable
-                          accessibilityLabel="Message reactions"
-                          accessibilityRole="button"
-                          hitSlop={10}
-                          onPress={() => { if (!message.deleted) setReactionFor(message); }}
-                          style={[styles.reactionChip, { backgroundColor: dm.surface, borderColor: dm.line }]}
-                        >
-                          <Text style={{ fontSize: 13, lineHeight: 16, color: dm.text }}>{summary.label}</Text>
-                        </Pressable>
-                      </PopValue>
-                    );
-                  })()}
-                  </Pressable>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, alignSelf: own ? 'flex-end' : 'flex-start', marginTop: hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3, minHeight: showWallpaperPhoto ? 22 : 15, paddingHorizontal: showWallpaperPhoto ? 9 : 4, paddingVertical: showWallpaperPhoto ? 3 : 0, borderRadius: 999, backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : 'transparent' }}>
-                    {pinnedIds.includes(message.id) && <Text style={{ fontSize: 10 }}>📌</Text>}
-                    {!!message.editedAt && !message.deleted && <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.muted, fontSize: 10 }}>edited</Text>}
-                    <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.muted, fontSize: 10, lineHeight: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{timeLabel(message.createdAt)}</Text>
-                    {own && (() => {
-                      const tick = roomTickState(message);
-                      const tickColor = showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.muted;
-                      if (tick === 'queued') return <Check size={15} color={tickColor} accessibilityLabel="Queued. It will send when you are back online" />;
-                      if (tick === 'sent') return <Check size={15} color={tickColor} accessibilityLabel="Sent" />;
-                      if (tick === 'read') return <CheckCheck size={15} color={showWallpaperPhoto ? '#C4B5FD' : dm.accent} accessibilityLabel="Read" />;
-                      return <CheckCheck size={15} color={tickColor} accessibilityLabel="Delivered" />;
-                    })()}
-                </View>
-                </View>
-              </View>
-              </MessageSwipe>
-              </>
-              )}
-            </View>
-            </SlideInMessage>
-          );
-        }}
+        renderItem={renderChatItem}
       />
       {(replyTo || editing) && (
         <ReplyComposerCard

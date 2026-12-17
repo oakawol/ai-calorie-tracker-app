@@ -284,6 +284,18 @@ const CoachPlanHeader = memo(function CoachPlanHeader({ themeMode, coachSummary,
   );
 });
 
+type CoachMessageItem = { message: ChatMessage; day: string; showDay: boolean };
+/**
+ * Memoised coach row. Composer and voice state rerenders of the screen do
+ * not rerender visible bubbles while the item and renderer stay stable.
+ */
+const MemoCoachRow = React.memo(function MemoCoachRow({ item, renderRow }: {
+  item: CoachMessageItem;
+  renderRow: (item: CoachMessageItem) => React.ReactNode;
+}) {
+  return <>{renderRow(item)}</>;
+});
+
 export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   const { mode: themeMode } = useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutrition();
@@ -1268,7 +1280,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
     });
   }, [messages]);
 
-  const renderMessage = useCallback(({ item }: { item: { message: ChatMessage; day: string; showDay: boolean } }) => {
+  const renderMessageRow = useCallback((item: CoachMessageItem) => {
     const { message, day, showDay } = item;
     return (
       <View style={{ gap: 8 }}>
@@ -1311,6 +1323,10 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   // renderActionCard reads the current action card state.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [actionCards, compactChat, n.profile.displayName, n.profile.profilePhotoDataUri, n.profile.profilePhotoUpdatedAt, n.user?.id, owner, spriteId, themeMode]);
+  const renderMessage = useCallback(
+    ({ item }: { item: CoachMessageItem }) => <MemoCoachRow item={item} renderRow={renderMessageRow} />,
+    [renderMessageRow],
+  );
 
   const handleCoachScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     edgeScroll(event);
