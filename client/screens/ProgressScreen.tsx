@@ -461,7 +461,7 @@ export default function ProgressScreen() {
         waterLitres={n.waterLogs.filter((log) => log.date >= shiftDate(today, -6)).reduce((sum, log) => sum + log.amountMl, 0) / 1000}
       />
 
-      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+      <Modal visible={open} transparent statusBarTranslucent animationType="fade" onRequestClose={() => setOpen(false)}>
         <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.56)', justifyContent: 'center', paddingHorizontal: compact ? 14 : 24, paddingTop: insets.top + 14, paddingBottom: insets.bottom + 14 }}>
           <Card style={{ width: '100%', maxWidth: 440, alignSelf: 'center' }}>
             <Text style={s.label}>A moment to check in</Text>

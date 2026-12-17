@@ -8,6 +8,7 @@ import { useNutritionActions, useNutritionSession } from '../src/store';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import { isTabletLandscape } from '../shared/tabletLayout';
 import { C, s } from './ui';
+import { useAppTheme } from '../src/theme/ThemeContext';
 import { FeedbackPressable } from './Motion';
 
 const ACTIONS = [
@@ -18,6 +19,7 @@ const ACTIONS = [
 ] as const;
 
 export default function FloatingAdd({ variant = 'floating' }: { variant?: 'floating' | 'navbar' }) {
+  useAppTheme();
   const [open, setOpen] = useState(false);
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
@@ -51,7 +53,7 @@ export default function FloatingAdd({ variant = 'floating' }: { variant?: 'float
         <Plus color={C.onAccent} size={30} strokeWidth={2.8} />
       </FeedbackPressable>
     )}
-    <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
+    <Modal visible={open} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setOpen(false)}>
       <FeedbackPressable accessibilityLabel="Close add food sheet" onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'flex-end' }}>
         <FeedbackPressable accessible={false} onPress={() => undefined} style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: C.line, maxHeight: '92%', padding: compact ? 16 : 22, paddingBottom: Math.max(22, insets.bottom + 14), gap: 14 }}>
           <View style={s.row}>

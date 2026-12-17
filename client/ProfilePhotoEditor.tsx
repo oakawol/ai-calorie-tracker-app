@@ -9,9 +9,11 @@ import { hapticStrongSelection } from '../src/utils/haptics';
 import ProfileAvatar from './ProfileAvatar';
 import { prepareOrientedPhoto } from '../src/services/preparePhoto';
 import { C, Card, s } from './ui';
+import { useAppTheme } from '../src/theme/ThemeContext';
 import { FeedbackPressable } from './Motion';
 
 export default function ProfilePhotoEditor({ compact = false, embedded = false }: { compact?: boolean; embedded?: boolean }) {
+  useAppTheme();
   const n = useNutrition();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');

@@ -442,7 +442,7 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
   const overlayBottom = insets.bottom + 116;
 
   return (
-    <Modal visible={!!message} animationType="fade" transparent onRequestClose={close} presentationStyle="overFullScreen">
+    <Modal visible={!!message} animationType="fade" transparent statusBarTranslucent onRequestClose={close} presentationStyle="overFullScreen">
       <Animated.View
         {...dismissPan.panHandlers}
         style={{

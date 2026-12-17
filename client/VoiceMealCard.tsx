@@ -18,6 +18,7 @@ import {
 } from '../shared/coachVoice';
 import type { Food, MealType, ScannerEstimate } from '../shared/types';
 import { Card, Button, s, C } from './ui';
+import { useAppTheme } from '../src/theme/ThemeContext';
 import IngredientBreakdown from './IngredientBreakdown';
 import { hapticStrongSelection } from '../src/utils/haptics';
 import { FeedbackPressable } from './Motion';
@@ -79,6 +80,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   onAdd: (food: Food, meal: MealType) => void;
   onPreview: (food: Food) => void;
 }) {
+  useAppTheme();
   const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true });
   const recorderState = useAudioRecorderState(recorder, 100);
   const [stage, setStage] = useState<Stage>('idle');

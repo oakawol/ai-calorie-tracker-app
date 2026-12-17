@@ -1568,7 +1568,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       />
 
 
-      <Modal visible={memoryOpen} transparent animationType="slide" onRequestClose={() => setMemoryOpen(false)}>
+      <Modal visible={memoryOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setMemoryOpen(false)}>
         <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' }} behavior={chatKeyboardBehavior(Platform.OS)}>
           <FeedbackPressable feedback={false} accessibilityLabel="Close coach memory" onPress={() => setMemoryOpen(false)} style={{ flex: 1 }} />
           <View style={{ backgroundColor: C.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '92%', paddingHorizontal: 18, paddingTop: 20, gap: 13, paddingBottom: Math.max(24, insets.bottom + 16) }}>
@@ -1608,7 +1608,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         </KeyboardAvoidingView>
       </Modal>
 
-      <Modal visible={drawer} transparent animationType="none" onRequestClose={() => setDrawer(false)}>
+      <Modal visible={drawer} transparent statusBarTranslucent animationType="none" onRequestClose={() => setDrawer(false)}>
         <View style={{ flex: 1, flexDirection: 'row' }}>
           <Animated.View style={{ width: '86%', maxWidth: 340, paddingTop: insets.top + 18, paddingBottom: insets.bottom + 16, backgroundColor: C.bg, borderRightColor: '#A855F7', borderRightWidth: 2, paddingHorizontal: 18, gap: 14, transform: [{ translateX: drawerAnim.interpolate({ inputRange: [0, 1], outputRange: [-350, 0] }) }] }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11 }}>
@@ -1719,7 +1719,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         </View>
       </Modal>
 
-      <Modal visible={!!menuFor} transparent animationType="slide" onRequestClose={() => setMenuFor(null)}>
+      <Modal visible={!!menuFor} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setMenuFor(null)}>
         <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.52)' }} behavior={chatKeyboardBehavior(Platform.OS)}>
           <FeedbackPressable feedback={false} accessibilityLabel="Close chat options" onPress={() => setMenuFor(null)} style={{ flex: 1 }} />
           <View style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '92%', paddingHorizontal: 18, paddingTop: 20, gap: 13, paddingBottom: Math.max(24, insets.bottom + 16) }}>

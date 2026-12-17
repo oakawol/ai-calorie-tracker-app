@@ -3,6 +3,7 @@ import { Animated, Modal, Share, Text, View } from 'react-native';
 import { ChevronLeft, ChevronRight, Flame, Share2, X } from 'lucide-react-native';
 import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 import { C, s } from './ui';
+import { useAppTheme } from '../src/theme/ThemeContext';
 import PixelAvatar from './PixelAvatar';
 import { useNutrition } from '../src/store';
 import { formatWaterMl, formatWeightKg } from '../shared/appSettingsLogic';
@@ -22,6 +23,7 @@ interface WeeklyWrappedModalProps {
 }
 
 export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
+  useAppTheme();
   const { visible, onClose, streakDays, avgProteinG, mealsLogged, weightDeltaKg } = props;
   const n = useNutrition();
   const [slide, setSlide] = useState(0);
@@ -51,7 +53,7 @@ export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
     void hapticGoalCelebration();
     await Share.share({ message: `My Oakawol Weekly Wrapped: ${personality}. ${mealsLogged} meals, ${Math.round(avgProteinG)} g protein a day, ${streakDays} day streak${props.topFood ? `, top food ${props.topFood}` : ''}.` });
   };
-  return <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+  return <Modal visible={visible} transparent statusBarTranslucent animationType="fade" onRequestClose={onClose}>
     <View style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 24 }}>
       <View style={{ backgroundColor: C.card, borderColor: current.color, borderWidth: 2, borderRadius: 28, width: '100%', maxWidth: 520, alignSelf: 'center', maxHeight: '100%', padding: 20, gap: 16, minHeight: 460 }}>
         <View style={{ flexDirection: 'row', gap: 6 }}>

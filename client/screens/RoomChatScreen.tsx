@@ -934,7 +934,7 @@ function DocumentBubble({ roomId, message, own, colors, onLongPress }: { roomId:
         </View>
         {!!error && <Text style={{ color: own ? '#FFD2C4' : colors.danger, fontSize: 11, lineHeight: 15, marginTop: 5 }}>{error}</Text>}
       </FeedbackPressable>
-      <Modal visible={previewOpen} transparent animationType="fade" onRequestClose={() => setPreviewOpen(false)}>
+      <Modal visible={previewOpen} transparent statusBarTranslucent animationType="fade" onRequestClose={() => setPreviewOpen(false)}>
         <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.58)', justifyContent: 'flex-end' }}>
           <View style={{ maxHeight: '88%', backgroundColor: colors.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 20, paddingTop: 20, paddingBottom: 26, gap: 12 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -1226,7 +1226,7 @@ function SheetModal({ visible, onClose, children }: { visible: boolean; onClose:
     },
   })).current;
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent statusBarTranslucent animationType="slide" onRequestClose={onClose}>
       <Animated.View style={[styles.modalWrap, { paddingBottom: keyboardPadding, backgroundColor: colors.bg }]}>
         <FeedbackPressable feedback={false} accessibilityLabel="Close sheet" onPress={onClose} style={StyleSheet.absoluteFill} />
         <Animated.View style={{ transform: [{ translateY }] }}>

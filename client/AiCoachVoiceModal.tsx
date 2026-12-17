@@ -917,7 +917,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
           )}
         </View>
 
-        <Modal visible={plusOpen} transparent animationType="slide" onRequestClose={() => setPlusOpen(false)}>
+        <Modal visible={plusOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setPlusOpen(false)}>
           <FeedbackPressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.42)', justifyContent: 'flex-end' }} onPress={() => setPlusOpen(false)}>
             <View style={{ backgroundColor: dark ? '#111111' : '#FFFFFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, paddingBottom: Math.max(24, insets.bottom + 14), gap: 10 }}>
               {[
@@ -940,7 +940,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
           </FeedbackPressable>
         </Modal>
 
-        <Modal visible={settingsOpen} transparent animationType="slide" onRequestClose={() => setSettingsOpen(false)}>
+        <Modal visible={settingsOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setSettingsOpen(false)}>
           <FeedbackPressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.42)', justifyContent: 'flex-end' }} onPress={() => setSettingsOpen(false)}>
             <FeedbackPressable style={{ backgroundColor: dark ? '#111111' : '#FFFFFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, paddingBottom: Math.max(24, insets.bottom + 14), gap: 16 }}>
               <Text style={{ color: surfaceText, fontSize: 20, fontWeight: '900' }}>Voice settings</Text>

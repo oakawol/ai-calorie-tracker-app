@@ -21,6 +21,7 @@ import { bulkPlan, snapPace } from '../../shared/pace';
 import { TdeeBreakdown } from '../../src/components/TdeeBreakdown';
 import type { Profile } from '../../shared/types';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
+import { useAppTheme } from '../../src/theme/ThemeContext';
 import { usePullRefresh } from '../usePullRefresh';
 import { formatHeightCm, formatWaterMl, formatWeightKg, heightCmFromInput, heightValueCm, waterMlFromInput, waterValueMl, weightKgFromInput, weightValueKg, weeklyRateKgFromInput, weeklyRateValueKg } from '../../shared/appSettingsLogic';
 import { FeedbackPressable } from '../Motion';
@@ -29,6 +30,7 @@ const GOAL_FIELDS = ['displayName', 'age', 'height', 'weight', 'targetWeight', '
 const sameGoalProfile = (a: Profile, b: Profile) => GOAL_FIELDS.every((field) => (a[field] ?? null) === (b[field] ?? null));
 
 export default function ProfileScreen() {
+  useAppTheme();
   const n = useNutrition();
   const pullRefresh = usePullRefresh();
   const [p, setP] = useState<Profile>(n.profile);

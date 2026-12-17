@@ -1450,7 +1450,7 @@ export default function LogScreen() {
           <Text style={{ color: C.coral, fontSize: 12.5, lineHeight: 17, fontWeight: '800', includeFontPadding: true }}>{'+ Add'}</Text>
         </FeedbackPressable>
       </View>
-      {foods.map(entry => <FeedbackPressable key={entry.id} onLongPress={() => void toggleLike(entry)} style={[s.row, tabletLandscape && { alignItems: 'flex-start' }, n.mealAddStatus?.logId === entry.id && n.mealAddStatus.state !== 'failed' && { backgroundColor: C.cardInner, borderColor: C.green, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 8, paddingVertical: 7 }]}>
+      {foods.map(entry => <FeedbackPressable key={entry.id} accessibilityLabel={'Preview ' + entry.name} accessibilityHint='Long press to save or unsave' onPress={() => openPreview(entry)} onLongPress={() => void toggleLike(entry)} style={[s.row, tabletLandscape && { alignItems: 'flex-start' }, n.mealAddStatus?.logId === entry.id && n.mealAddStatus.state !== 'failed' && { backgroundColor: C.cardInner, borderColor: C.green, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 8, paddingVertical: 7 }]}>
         <PrivateMealPhoto food={entry} size={48} />
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <Text style={s.label}>{entry.name}</Text>
@@ -1640,7 +1640,7 @@ export default function LogScreen() {
         analyzePhoto(base64, dataUri);
       }}
     />}
-    <Modal visible={!!food && !foodCamera.open} transparent animationType="fade" onRequestClose={closePreview}>
+    <Modal visible={!!food && !foodCamera.open} transparent statusBarTranslucent animationType="fade" onRequestClose={closePreview}>
       <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.56)', justifyContent: 'center', paddingHorizontal: tiny ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 10 }}>
         <ScrollView style={{ maxHeight: '100%', width: '100%' }} contentContainerStyle={{ alignItems: 'center', paddingVertical: 4 }} showsVerticalScrollIndicator={false}>
           <Card style={{ maxWidth: 500, width: '100%', gap: 13 }}>

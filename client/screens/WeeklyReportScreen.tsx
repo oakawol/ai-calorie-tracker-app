@@ -426,7 +426,7 @@ export default function WeeklyReportScreen() {
         </>
       )}
 
-      <Modal visible={reportOpen} transparent animationType="slide" onRequestClose={() => setReportOpen(false)}>
+      <Modal visible={reportOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setReportOpen(false)}>
         <View style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'flex-end', padding: 14 }}>
           <Card style={{ maxHeight: '90%' }}>
             <View style={s.row}>

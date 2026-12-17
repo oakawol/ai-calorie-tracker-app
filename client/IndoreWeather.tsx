@@ -184,7 +184,7 @@ export default React.memo(function IndoreWeather() {
       </>}
     </FeedbackPressable>
 
-    <Modal visible={open} transparent animationType="none" onRequestClose={closeDetail}>
+    <Modal visible={open} transparent statusBarTranslucent animationType="none" onRequestClose={closeDetail}>
       <FeedbackPressable accessibilityLabel="Close weather detail" onPress={closeDetail} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'flex-start', paddingHorizontal: 16, paddingTop: Math.max(insets.top + 54, 76), paddingBottom: Math.max(insets.bottom + 18, 24) }}>
         <Animated.View style={{ opacity, transform: [{ scale }], width: '100%', maxWidth: 560, alignSelf: 'center', borderRadius: 28, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, padding: width < 350 ? 18 : 22, gap: 16 }}>
           <FeedbackPressable accessible={false} onPress={() => undefined} style={{ gap: 16 }}>

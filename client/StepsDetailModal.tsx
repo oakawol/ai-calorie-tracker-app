@@ -8,6 +8,7 @@ import {
 import { localDate, shiftDate } from '../shared/dates';
 import { hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import { Button, C, Progress, s } from './ui';
+import { useAppTheme } from '../src/theme/ThemeContext';
 import { useNutrition } from '../src/store';
 import { formatDistanceKm } from '../shared/appSettingsLogic';
 import { FeedbackPressable } from './Motion';
@@ -112,6 +113,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
   owner?: string;
   stepsGoal: number;
 }) {
+  useAppTheme();
   const n = useNutrition();
   const unitSystem = n.appSettings.unitSystem;
   const [range, setRange] = useState<StepsRange>('day');
@@ -148,7 +150,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
   const selectedBucket = detail && selected !== null ? detail.buckets[selected] : undefined;
   const days = range === 'day' ? 1 : range === 'week' ? 7 : 30;
 
-  return <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+  return <Modal visible={visible} transparent statusBarTranslucent animationType="slide" onRequestClose={onClose}>
     <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: C.bg }}>
       <View style={{ backgroundColor: C.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderTopWidth: 1.5, borderColor: C.line, maxHeight: '92%', paddingTop: 14, overflow: 'hidden' }}><View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 999, backgroundColor: C.line, marginBottom: 12 }} />
         <View style={[s.row, { paddingHorizontal: 22, paddingBottom: 12 }]}>

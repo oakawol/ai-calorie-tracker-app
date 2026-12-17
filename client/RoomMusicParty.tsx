@@ -406,7 +406,7 @@ function RoomMusicPartyInner({
         </View>
       )}
 
-      <Modal visible={expanded} transparent animationType="slide" onRequestClose={() => onExpandedChange(false)}>
+      <Modal visible={expanded} transparent statusBarTranslucent animationType="slide" onRequestClose={() => onExpandedChange(false)}>
         <KeyboardAvoidingView style={styles.modalBackdrop} behavior={chatKeyboardBehavior(Platform.OS)}>
           <FeedbackPressable feedback={false} accessibilityLabel="Close music player" onPress={() => onExpandedChange(false)} style={{ flex: 1 }} />
           <View style={[styles.sheet, { backgroundColor: colors.card, maxHeight: Math.round(windowHeight * 0.88) }]}>
