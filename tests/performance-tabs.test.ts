@@ -4,10 +4,10 @@ import { describe, expect, it } from 'vitest';
 const tabLayout = readFileSync('app/(tabs)/_layout.tsx', 'utf8');
 const rootLayout = readFileSync('app/_layout.tsx', 'utf8');
 
-describe('mounted frozen tabs', () => {
-  it('keeps visited tab screens mounted and frozen while blurred', () => {
-    expect(rootLayout).toContain('enableFreeze(true)');
-    expect(tabLayout).toContain('freezeOnBlur: true');
+describe('mounted unfrozen tabs', () => {
+  it('keeps visited tab screens mounted without freezing touches', () => {
+    expect(rootLayout).toContain('enableFreeze(false)');
+    expect(tabLayout).toContain('freezeOnBlur: false');
     expect(tabLayout).toContain('lazy: true');
     expect(tabLayout).toContain('detachInactiveScreens');
     expect(tabLayout).toContain('tabBar={() => null}');
