@@ -57,7 +57,7 @@ describe('more animations', () => {
   it('flows shimmer inside the orange steps bar only', () => {
     const today = read('client/screens/TodayScreen.tsx');
     expect(today).toContain('shimmerAnim');
-    expect(today).toContain("backgroundColor: '#F97316'");
+    expect(today).toContain("backgroundColor: C.orange");
     expect(today).toContain('overflow: \'hidden\'');
   });
 
