@@ -1657,7 +1657,7 @@ test('AI chat photo and transcribe honest errors without Gemini and bad input', 
   assert.equal(missingAudio.status, 400);
   const tooBig = await fetch(`${base}/chat/transcribe`, {
     method: 'POST', headers: h1,
-    body: JSON.stringify({ mimeType: 'audio/m4a', audioBase64: Buffer.alloc(2 * 1024 * 1024 + 300, 5).toString('base64') }),
+    body: JSON.stringify({ mimeType: 'audio/m4a', audioBase64: Buffer.alloc(8 * 1024 * 1024 + 300, 5).toString('base64') }),
   });
   assert.equal(tooBig.status, 413);
   assert.equal((await tooBig.json()).code, 'chat_transcribe_too_large');
