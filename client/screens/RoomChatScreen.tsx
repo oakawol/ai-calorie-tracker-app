@@ -6,14 +6,14 @@ import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
-import { Ban, Bell, BellOff, Camera, Globe, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreHorizontal, Copy, Pause, Play, Square, Video, Plus, Search, Send, Trash2, Users, X, Footprints, Sticker, Gamepad2, Dices, Coins } from 'lucide-react-native';
+import { Ban, Bell, BellOff, Camera, Globe, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreHorizontal, Copy, Pause, Play, Square, Video, Plus, Search, Send, Trash2, Users, X, Footprints, Sticker, Gamepad2 } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import FastImage from '../FastImage';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
-  connectRoomSocket, createRoom, deleteRoomMessage, deleteRoomMessageForMe, undoDeleteRoomMessageForMe, downloadRoomDocument, downloadRoomOriginal, roomDocumentPreview, uploadRoomAudio, roomImagePreviewFileUri, roomImageUsesSafePreview, type RoomDocumentPreview, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, copyClipboardText, roomLinkPreviewImageUri, listRooms,
+  actOnRoomGame, connectRoomSocket, createRoom, createRoomGame, deleteRoomMessage, deleteRoomMessageForMe, undoDeleteRoomMessageForMe, downloadRoomDocument, downloadRoomOriginal, roomDocumentPreview, uploadRoomAudio, roomImagePreviewFileUri, roomImageUsesSafePreview, type RoomDocumentPreview, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, copyClipboardText, roomLinkPreviewImageUri, listRooms,
   markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, removeRoomIcon, pinChatRoom, pinRoomMessage, reactToMessage, roomIconBytes, roomImageBase64, roomImageDataUri, roomImageFileInfo, roomImageFileUri, roomImageLocalBase64, roomImageLocalInfo, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, primeRoomMediaCache, primeRoomMediaCacheFromLibrary, removeCachedRoomMedia, removeCachedRoomMediaById, roomMediaCachedUriSync, roomMediaThumbCachedUriSync, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
-  updateRoomProfile, type ChatRoom, type RoomMediaFilter, type RoomMessage, type RoomMusicState, type RoomSocket, type RoomWallpaperPresetId,
+  updateRoomProfile, type ChatGameAction, type ChatGameType, type ChatRoom, type RoomMediaFilter, type RoomMessage, type RoomMusicState, type RoomSocket, type RoomWallpaperPresetId,
 } from '../../src/lib/roomChat';
 import { consumePendingChatRoom, registerChatNotifications, setActiveChatRoom } from '../../src/services/chatNotifications';
 import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
@@ -54,6 +54,8 @@ import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } 
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
 import { formatFileSize, isHdRoomImage, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, type QueuedRoomEntry } from '../../shared/roomChatLogic';
 import StepsChatCard from '../StepsChatCard';
+import ChatGameCard from '../ChatGameCard';
+import { CHAT_GAME_HINTS, CHAT_GAME_LABELS, CHAT_GAME_TYPES } from '../../shared/chatGames';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { orientedPhotoDisplayUri, preparePhotoBase64 } from '../../src/services/preparePhoto';
 import { localDate } from '../../shared/dates';
@@ -135,6 +137,7 @@ function previewText(message: RoomMessage | null, me: string, memberCount = 2): 
   if (message.kind === 'video') return `${who}🎬 ${message.text || 'Video'}`;
   if (message.kind === 'document') return `${who}📄 ${message.fileName || 'Document'}`;
   if (message.kind === 'steps') return `${who}👣 ${message.text || 'Steps today'}`;
+  if (message.kind === 'game') return `${who}${message.text || '🎮 Game invite'}`;
   return `${who}${message.text}`;
 }
 function RecordingMicPulse({ color = '#E5484D', size = 14 }: { color?: string; size?: number }) {
@@ -1655,6 +1658,7 @@ export default function RoomChatScreen() {
   const [showAttach, setShowAttach] = useState(false);
   const [attachMounted, setAttachMounted] = useState(false);
   const [attachPanel, setAttachPanel] = useState<'main' | 'games'>('main');
+  const [gameBusyId, setGameBusyId] = useState<string | null>(null);
   const attachAnim = useRef(new Animated.Value(0)).current;
   const reducedMotion = useReducedMotion();
   useEffect(() => {
@@ -2649,15 +2653,32 @@ export default function RoomChatScreen() {
     setShowEmoji(false);
   });
 
-  const sendGameResult = (text: string) => act(async () => {
+  const startChatGame = (gameType: ChatGameType) => act(async () => {
     if (!activeRoom) return;
-    await enqueueMessage({
-      clientId: newClientMessageId(), roomId: activeRoom.id, kind: 'text',
-      text, replyTo: replyTo?.id, createdAt: Date.now(), attempts: 0,
-    });
+    const message = await createRoomGame(activeRoom.id, gameType, newClientMessageId());
+    setMessages(current => current.some(item => item.id === message.id) ? current : [...current, message]);
+    applyRooms(applyMessageToRooms(roomsRef.current, message, me, activeRoom.id));
     setReplyTo(null);
     setShowAttach(false);
   });
+
+  const handleGameAction = useCallback(async (message: RoomMessage, action: ChatGameAction) => {
+    if (!message.game || gameBusyId) return;
+    setGameBusyId(message.id);
+    setError('');
+    try {
+      const updated = await actOnRoomGame(message.roomId, message.id, action, message.game.version);
+      setMessages(current => current.map(item => item.id === updated.id ? mergeRoomMessageReceiptState(item, updated) : item));
+    } catch (e) {
+      const fresh = (e as Error & { gameMessage?: RoomMessage }).gameMessage;
+      if (fresh) {
+        setMessages(current => current.map(item => item.id === fresh.id ? mergeRoomMessageReceiptState(item, fresh) : item));
+      }
+      setError(e instanceof Error ? e.message : 'That move did not work. Please try again.');
+    } finally {
+      setGameBusyId(null);
+    }
+  }, [gameBusyId]);
 
   const sendStickerEmoji = (emoji: string) => act(async () => {
     if (!activeRoom) return;
@@ -3637,7 +3658,7 @@ export default function RoomChatScreen() {
   const showGroupName = !own && room.memberCount > 2 && firstOfRun && message.kind !== 'voice';
   const hasReply = !!message.replyTo && !message.deleted;
   const albumMessages = item.kind === 'album' ? item.messages : null;
-  const bareMedia = !hasReply && (message.kind === 'image' || message.kind === 'video' || message.kind === 'steps');
+  const bareMedia = !hasReply && (message.kind === 'image' || message.kind === 'video' || message.kind === 'steps' || message.kind === 'game');
   const hasReactions = (message.reactions ?? []).length > 0;
   const day = item.day;
   const showDay = item.showDay;
@@ -3716,6 +3737,13 @@ export default function RoomChatScreen() {
             <VoiceBubble roomId={room.id} message={message} own={own} colors={colors} localPhotoUri={own ? n.profile.profilePhotoDataUri : undefined} />
           ) : message.kind === 'steps' && message.steps ? (
             <StepsChatCard snapshot={message.steps} messageId={message.id} senderName={message.senderName} maxWidthRatio={hasReply ? 0.74 : 0.82} />
+          ) : message.kind === 'game' && message.game ? (
+            <ChatGameCard
+              game={message.game}
+              me={me}
+              busy={gameBusyId === message.id}
+              onAction={action => void handleGameAction(message, action)}
+            />
           ) : message.kind === 'document' ? (
             <View>
               <DocumentBubble roomId={room.id} message={message} own={own} colors={colors} onLongPress={() => { if (!message.deleted) { void hapticTabSelect(); setActionFor(message); } }} />
@@ -3770,7 +3798,7 @@ export default function RoomChatScreen() {
     </View>
     </SlideInMessage>
   );
-  }, [activeRoom, colors, dm, showWallpaperPhoto, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIds, memberNames, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri]);
+  }, [activeRoom, colors, dm, showWallpaperPhoto, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIds, memberNames, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyId, handleGameAction]);
   const renderChatItem = useCallback(
     ({ item }: { item: ChatDisplayItem }) => <MemoChatRow item={item} renderRow={renderChatRow} />,
     [renderChatRow],
@@ -4534,21 +4562,35 @@ export default function RoomChatScreen() {
             )}
             {attachPanel === 'games' && (
               <View style={{ gap: 8 }}>
-                {([
-                  { label: 'Roll dice', hint: 'Send a dice roll to the chat', color: '#F97316', Icon: Dices, onPress: () => void sendGameResult(`Dice roll: ${1 + Math.floor(Math.random() * 6)}`) },
-                  { label: 'Flip coin', hint: 'Heads or tails in the chat', color: '#EAB308', Icon: Coins, onPress: () => void sendGameResult(`Coin flip: ${Math.random() < 0.5 ? 'Heads' : 'Tails'}`) },
-                  { label: 'Rock paper scissors', hint: 'Your throw lands in the chat', color: '#6366F1', Icon: Gamepad2, onPress: () => void sendGameResult(`Rock paper scissors: ${['Rock', 'Paper', 'Scissors'][Math.floor(Math.random() * 3)]}`) },
-                ] as const).map(({ label, hint, color, Icon, onPress }) => (
-                  <FeedbackPressable key={label} accessibilityLabel={label} onPress={() => { void hapticStrongSelection(); onPress(); }} style={[styles.attachRow, { backgroundColor: colorScheme === 'light' ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: colorScheme === 'light' ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.12)' }]}>
-                    <View style={{ width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: `${color}2E`, borderWidth: 1, borderColor: `${color}55` }}>
-                      <Icon size={23} color={color} strokeWidth={2.1} />
-                    </View>
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={{ color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '800' }}>{label}</Text>
-                      <Text style={{ color: colors.muted, fontSize: 12.5, lineHeight: 17 }}>{hint}</Text>
-                    </View>
-                  </FeedbackPressable>
-                ))}
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  {CHAT_GAME_TYPES.map(gameType => (
+                    <FeedbackPressable
+                      key={gameType}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Start ${CHAT_GAME_LABELS[gameType]}`}
+                      onPress={() => { void hapticStrongSelection(); void startChatGame(gameType); }}
+                      style={{
+                        flexBasis: '30%', flexGrow: 1, alignItems: 'center', gap: 5,
+                        paddingVertical: 13, paddingHorizontal: 4, borderRadius: 20, borderWidth: 1,
+                        borderColor: colorScheme === 'light' ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.12)',
+                        backgroundColor: colorScheme === 'light' ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.06)',
+                      }}
+                    >
+                      <Text style={{ fontSize: 30, lineHeight: 36 }}>
+                        {gameType === 'tic-tac-toe' ? '❌' : gameType === 'connect-four' ? '🔴' : gameType === 'rock-paper-scissors' ? '✊' : gameType === 'dice' ? '🎲' : gameType === 'number-guess' ? '🔢' : '🃏'}
+                      </Text>
+                      <Text numberOfLines={2} style={{ color: colors.text, fontSize: 12.5, lineHeight: 16, fontWeight: '900', textAlign: 'center' }}>
+                        {CHAT_GAME_LABELS[gameType]}
+                      </Text>
+                      <Text numberOfLines={2} style={{ color: colors.muted, fontSize: 10.5, lineHeight: 14, textAlign: 'center' }}>
+                        {CHAT_GAME_HINTS[gameType]}
+                      </Text>
+                    </FeedbackPressable>
+                  ))}
+                </View>
+                <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 17, textAlign: 'center' }}>
+                  Invite opens in chat. First player to accept joins the game
+                </Text>
                 <FeedbackPressable accessibilityLabel="Back to all attachments" onPress={() => setAttachPanel('main')} style={{ alignItems: 'center', paddingVertical: 11, borderRadius: 999, backgroundColor: colorScheme === 'light' ? 'rgba(15,15,25,0.06)' : 'rgba(255,255,255,0.08)' }}>
                   <Text style={{ color: colors.text, fontWeight: '900', fontSize: 14 }}>Back</Text>
                 </FeedbackPressable>

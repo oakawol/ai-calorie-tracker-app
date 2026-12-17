@@ -39,10 +39,11 @@ describe('chat composer plus and mic', () => {
     expect(roomChat).not.toContain('Send something');
   });
 
-  it('games and stickers send real messages', () => {
-    expect(roomChat).toContain('Dice roll:');
-    expect(roomChat).toContain('Coin flip:');
-    expect(roomChat).toContain('Rock paper scissors:');
+  it('games start real synced invites and stickers send real messages', () => {
+    expect(roomChat).toContain('CHAT_GAME_TYPES.map');
+    expect(roomChat).toContain('startChatGame(gameType)');
+    expect(roomChat).toContain('createRoomGame(activeRoom.id, gameType');
+    expect(roomChat).not.toContain('Dice roll:');
     expect(roomChat).toContain('sendStickerEmoji');
   });
 });

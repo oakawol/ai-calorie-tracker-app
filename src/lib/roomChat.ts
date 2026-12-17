@@ -15,9 +15,11 @@ import { sanitizeRoomMusicState } from '../../shared/roomMusic';
 import type { StepsSnapshot } from '../../shared/stepsCard';
 import { parseVideoStorageStatus, trustedVideoSourceUrl, type VideoStorageStatus } from '../../shared/videoStorage';
 import type { ChatLinkPreview } from '../../shared/linkPreview';
+import type { ChatGameAction, ChatGameState, ChatGameType } from '../../shared/chatGames';
 
 export type { FaceLensSpec, FaceLensTrack };
 export type { StepsSnapshot };
+export type { ChatGameAction, ChatGameState, ChatGameType };
 
 export { ROOM_IMAGE_MAX_BYTES } from '../../shared/roomImage';
 
@@ -64,7 +66,7 @@ export interface RoomMessage {
   userId: string;
   senderName: string;
   senderAvatar?: string;
-  kind: 'text' | 'image' | 'voice' | 'video' | 'document' | 'steps' | 'deleted' | 'system';
+  kind: 'text' | 'image' | 'voice' | 'video' | 'document' | 'steps' | 'game' | 'deleted' | 'system';
   text: string;
   replyTo: { id: string; userId?: string; senderName: string; kind: string; text: string; deleted: boolean } | null;
   mimeType?: string;
@@ -98,6 +100,7 @@ export interface RoomMessage {
   linkPreview?: RoomLinkPreview;
   waveform?: number[];
   steps?: StepsSnapshot;
+  game?: ChatGameState;
   queued?: boolean;
   localUri?: string;
 }
@@ -331,6 +334,44 @@ export async function sendRoomMessage(
   return body.message as RoomMessage;
 }
 
+
+
+export async function createRoomGame(
+  roomId: string,
+  gameType: ChatGameType,
+  clientMessageId?: string,
+): Promise<RoomMessage> {
+  const body = await post(`/rooms/${roomId}/games`, { gameType, clientMessageId });
+  return body.message as RoomMessage;
+}
+
+export async function actOnRoomGame(
+  roomId: string,
+  messageId: string,
+  action: ChatGameAction,
+  expectedVersion: number,
+): Promise<RoomMessage> {
+  const token = await oracleSessionToken();
+  if (!token) throw new Error('Sign in with your Oakawol email account to use chat rooms.');
+  let response: Response;
+  try {
+    response = await fetch(`${CALORIE_API_URL}/rooms/${roomId}/messages/${messageId}/game`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ ...action, expectedVersion }),
+    });
+  } catch {
+    throw new Error('Your move could not reach the Oakawol server. Check your internet connection.');
+  }
+  let body: Record<string, unknown> = {};
+  try { body = await response.json() as Record<string, unknown>; } catch { /* empty */ }
+  if (!response.ok) {
+    const error = new Error(typeof body.error === 'string' ? body.error : 'That move did not work. Please try again.') as Error & { gameMessage?: RoomMessage };
+    if (body.message) error.gameMessage = body.message as RoomMessage;
+    throw error;
+  }
+  return body.message as RoomMessage;
+}
 
 export async function forwardRoomMessage(
   roomId: string,

@@ -1,0 +1,399 @@
+import React, { useState } from 'react';
+import { Text, TextInput, useColorScheme, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Gamepad2, RotateCcw, Trophy } from 'lucide-react-native';
+import { useAppTheme } from '../src/theme/ThemeContext';
+import { FeedbackPressable } from './Motion';
+import { hapticStrongSelection } from '../src/utils/haptics';
+import {
+  CHAT_GAME_LABELS, chatGameSide,
+  type ChatGameAction, type ChatGameSide, type ChatGameState,
+} from '../shared/chatGames';
+
+const GAME_EMOJI: Record<ChatGameState['gameType'], string> = {
+  'tic-tac-toe': '❌',
+  'connect-four': '🔴',
+  'rock-paper-scissors': '✊',
+  dice: '🎲',
+  'number-guess': '🔢',
+  'memory-match': '🃏',
+};
+const HOST_COLOR = '#F97316';
+const GUEST_COLOR = '#8B5CF6';
+
+function DiceFace({ value, color, size = 54 }: { value: number | null; color: string; size?: number }) {
+  const pips: Record<number, number[]> = {
+    1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8],
+  };
+  return (
+    <View style={{ width: size, height: size, borderRadius: size * 0.24, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: 'rgba(15,15,25,0.14)', padding: size * 0.14, flexDirection: 'row', flexWrap: 'wrap' }}>
+      {Array.from({ length: 9 }, (_, index) => (
+        <View key={index} style={{ width: '33.33%', height: '33.33%', alignItems: 'center', justifyContent: 'center' }}>
+          {!!value && pips[value]?.includes(index) && (
+            <View style={{ width: size * 0.16, height: size * 0.16, borderRadius: size * 0.08, backgroundColor: color }} />
+          )}
+          {!value && index === 4 && <Text style={{ color: '#9CA3AF', fontWeight: '900', fontSize: size * 0.34 }}>?</Text>}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+export default function ChatGameCard({ game, me, busy, onAction }: {
+  game: ChatGameState;
+  me: string;
+  busy: boolean;
+  onAction: (action: ChatGameAction) => void;
+}) {
+  const { colors } = useAppTheme();
+  const dark = useColorScheme() !== 'light';
+  const [guess, setGuess] = useState('');
+  const side = chatGameSide(game, me);
+  const board = game.board;
+  const label = CHAT_GAME_LABELS[game.gameType];
+  const nameOf = (value: ChatGameSide | null | undefined) => (value === 'host' ? game.hostName : value === 'guest' ? game.guestName || 'Player two' : '');
+  const myTurn = game.status === 'active' && !!side && board.turn === side;
+  const glass = dark ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.62)';
+  const line = dark ? 'rgba(255,255,255,0.14)' : 'rgba(15,15,25,0.10)';
+  const cellBg = dark ? 'rgba(255,255,255,0.08)' : 'rgba(15,15,25,0.06)';
+
+  const act = (action: ChatGameAction) => {
+    if (busy) return;
+    void hapticStrongSelection();
+    onAction(action);
+  };
+
+  const statusText = (() => {
+    if (game.status === 'invited') {
+      if (side === 'host') return 'Waiting for a player to accept';
+      if (game.declinedBy.includes(me)) return 'You declined this invite';
+      return `${game.hostName} invited you to play`;
+    }
+    if (game.status === 'declined') return 'Invite declined';
+    if (game.status === 'expired') return 'Invite expired';
+    if (game.status === 'abandoned') return `${nameOf(game.leftBy)} left. No winner`;
+    if (game.status === 'finished') {
+      if (game.winner === 'draw') return 'Round drawn';
+      return `${nameOf(game.winner)} won this round`;
+    }
+    if (game.gameType === 'rock-paper-scissors') {
+      if (!side) return 'Both players choose in secret';
+      if (board.myChoice) return 'Choice locked. Waiting for the reveal';
+      return 'Choose in secret';
+    }
+    if (game.gameType === 'dice') {
+      if (!side) return 'Both players roll';
+      const rolled = side === 'host' ? board.rolled?.host : board.rolled?.guest;
+      return rolled ? 'Rolled. Waiting for the other player' : 'Tap roll when ready';
+    }
+    if (!side) return `${nameOf(board.turn)} to move`;
+    return myTurn ? 'Your turn' : `Waiting for ${nameOf(board.turn)}`;
+  })();
+
+  const button = (text: string, action: ChatGameAction, primary = false, disabled = false) => (
+    <FeedbackPressable
+      accessibilityRole="button"
+      accessibilityLabel={text}
+      disabled={busy || disabled}
+      onPress={() => act(action)}
+      style={{
+        flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 44,
+        borderRadius: 999, paddingHorizontal: 14, paddingVertical: 10,
+        backgroundColor: primary ? HOST_COLOR : cellBg,
+        borderWidth: 1, borderColor: primary ? HOST_COLOR : line,
+        opacity: busy || disabled ? 0.45 : 1,
+      }}
+    >
+      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: primary ? '#FFFFFF' : colors.text, fontSize: 14, fontWeight: '900' }}>{text}</Text>
+    </FeedbackPressable>
+  );
+
+  const renderBoard = () => {
+    if (game.status === 'invited' || game.status === 'declined' || game.status === 'expired') {
+      return (
+        <View style={{ alignItems: 'center', paddingVertical: 14, gap: 6 }}>
+          <Text style={{ fontSize: 52, lineHeight: 60 }}>{GAME_EMOJI[game.gameType]}</Text>
+          <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 18, textAlign: 'center' }}>
+            {game.status === 'invited' ? 'The board opens here after accept' : 'Start a fresh invite from the plus menu'}
+          </Text>
+        </View>
+      );
+    }
+    if (game.gameType === 'tic-tac-toe') {
+      return (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
+          {(board.cells || []).map((cell, index) => {
+            const won = board.winLine?.includes(index);
+            return (
+              <FeedbackPressable
+                key={index}
+                accessibilityRole="button"
+                accessibilityLabel={`Square ${index + 1}${cell ? ` taken by ${nameOf(cell)}` : ''}`}
+                disabled={busy || !myTurn || !!cell}
+                onPress={() => act({ type: 'move', cell: index })}
+                style={{
+                  flexBasis: '31%', flexGrow: 1, aspectRatio: 1, borderRadius: 18,
+                  alignItems: 'center', justifyContent: 'center',
+                  backgroundColor: won ? 'rgba(249,115,22,0.30)' : cellBg,
+                  borderWidth: won ? 2 : 1, borderColor: won ? HOST_COLOR : line,
+                }}
+              >
+                <Text style={{ fontSize: 34, lineHeight: 40, fontWeight: '900', color: cell === 'host' ? HOST_COLOR : GUEST_COLOR }}>
+                  {cell === 'host' ? '✕' : cell === 'guest' ? '○' : ''}
+                </Text>
+              </FeedbackPressable>
+            );
+          })}
+        </View>
+      );
+    }
+    if (game.gameType === 'connect-four') {
+      return (
+        <View style={{ gap: 5, padding: 9, borderRadius: 20, backgroundColor: dark ? 'rgba(37,99,235,0.22)' : 'rgba(37,99,235,0.14)', borderWidth: 1, borderColor: line }}>
+          {Array.from({ length: 6 }, (_, row) => (
+            <View key={row} style={{ flexDirection: 'row', gap: 5 }}>
+              {Array.from({ length: 7 }, (_, column) => {
+                const index = row * 7 + column;
+                const cell = board.cells?.[index];
+                const won = board.winLine?.includes(index);
+                return (
+                  <FeedbackPressable
+                    key={column}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Drop in column ${column + 1}`}
+                    disabled={busy || !myTurn}
+                    onPress={() => act({ type: 'move', column })}
+                    style={{
+                      flex: 1, aspectRatio: 1, borderRadius: 999, alignItems: 'center', justifyContent: 'center',
+                      backgroundColor: cell === 'host' ? HOST_COLOR : cell === 'guest' ? '#EAB308' : dark ? 'rgba(0,0,0,0.45)' : '#FFFFFF',
+                      borderWidth: won ? 3 : 1, borderColor: won ? '#FFFFFF' : line,
+                    }}
+                  >
+                    {!!cell && <View style={{ width: '46%', height: '46%', borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.28)' }} />}
+                  </FeedbackPressable>
+                );
+              })}
+            </View>
+          ))}
+        </View>
+      );
+    }
+    if (game.gameType === 'rock-paper-scissors') {
+      const reveal = board.lastReveal;
+      const emojiOf = (value?: string | null) => (value === 'rock' ? '✊' : value === 'paper' ? '✋' : value === 'scissors' ? '✌️' : '❔');
+      return (
+        <View style={{ gap: 12 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around' }}>
+            {(['host', 'guest'] as const).map(value => (
+              <View key={value} style={{ alignItems: 'center', gap: 5 }}>
+                <View style={{ width: 72, height: 72, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: cellBg, borderWidth: 1, borderColor: line }}>
+                  <Text style={{ fontSize: 38, lineHeight: 46 }}>
+                    {game.status === 'finished' || reveal && !board.chosen?.host && !board.chosen?.guest
+                      ? emojiOf(reveal?.[value])
+                      : board.chosen?.[value] ? '🔒' : '❔'}
+                  </Text>
+                </View>
+                <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12, fontWeight: '800', maxWidth: 96 }}>{nameOf(value)}</Text>
+              </View>
+            ))}
+          </View>
+          {game.status === 'active' && !!side && !board.myChoice && (
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {(['rock', 'paper', 'scissors'] as const).map(choice => (
+                <FeedbackPressable
+                  key={choice}
+                  accessibilityRole="button"
+                  accessibilityLabel={choice}
+                  disabled={busy}
+                  onPress={() => act({ type: 'move', choice })}
+                  style={{ flex: 1, alignItems: 'center', gap: 3, paddingVertical: 10, borderRadius: 18, backgroundColor: cellBg, borderWidth: 1, borderColor: line }}
+                >
+                  <Text style={{ fontSize: 30, lineHeight: 36 }}>{emojiOf(choice)}</Text>
+                  <Text style={{ color: colors.text, fontSize: 12, fontWeight: '900', textTransform: 'capitalize' }}>{choice}</Text>
+                </FeedbackPressable>
+              ))}
+            </View>
+          )}
+          {!!reveal && game.status === 'active' && (
+            <Text style={{ color: colors.muted, fontSize: 12.5, textAlign: 'center' }}>Draw. Choose again</Text>
+          )}
+        </View>
+      );
+    }
+    if (game.gameType === 'dice') {
+      const rolls = board.lastRolls;
+      const rolledMine = side ? (side === 'host' ? board.rolled?.host : board.rolled?.guest) : false;
+      return (
+        <View style={{ gap: 12 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around' }}>
+            {(['host', 'guest'] as const).map(value => (
+              <View key={value} style={{ alignItems: 'center', gap: 6 }}>
+                <DiceFace value={rolls?.[value] ?? null} color={value === 'host' ? HOST_COLOR : GUEST_COLOR} size={66} />
+                <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12, fontWeight: '800', maxWidth: 96 }}>
+                  {nameOf(value)}{board.rolled?.[value] ? ' · rolled' : ''}
+                </Text>
+              </View>
+            ))}
+          </View>
+          {!!rolls && game.status === 'active' && (
+            <Text style={{ color: colors.muted, fontSize: 12.5, textAlign: 'center' }}>Tie. Roll again</Text>
+          )}
+          {game.status === 'active' && !!side && !rolledMine && (
+            <View style={{ flexDirection: 'row' }}>{button('Roll dice', { type: 'move' }, true)}</View>
+          )}
+        </View>
+      );
+    }
+    if (game.gameType === 'number-guess') {
+      const guesses = board.guesses || [];
+      return (
+        <View style={{ gap: 11 }}>
+          <View style={{ alignItems: 'center', gap: 3 }}>
+            <Text style={{ fontSize: 40, lineHeight: 48 }}>{game.status === 'finished' ? '🎯' : '🔢'}</Text>
+            <Text style={{ color: colors.text, fontSize: 15, fontWeight: '900' }}>
+              {game.status === 'finished' ? `The number was ${board.target}` : 'I picked a number from 1 to 100'}
+            </Text>
+            <Text style={{ color: colors.muted, fontSize: 12.5 }}>{guesses.length} guesses so far</Text>
+          </View>
+          {!!guesses.length && (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'center' }}>
+              {guesses.slice(-8).map((entry, index) => (
+                <View key={`${entry.value}-${index}`} style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: cellBg, borderWidth: 1, borderColor: line }}>
+                  <Text style={{ color: entry.side === 'host' ? HOST_COLOR : GUEST_COLOR, fontSize: 12.5, fontWeight: '900' }}>
+                    {entry.value} {entry.hint === 'correct' ? '🎯' : entry.hint === 'higher' ? '↑ higher' : '↓ lower'}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          )}
+          {game.status === 'active' && myTurn && (
+            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'stretch' }}>
+              <TextInput
+                value={guess}
+                onChangeText={value => setGuess(value.replace(/[^0-9]/g, '').slice(0, 3))}
+                keyboardType="number-pad"
+                placeholder="1 to 100"
+                placeholderTextColor={colors.muted}
+                accessibilityLabel="Your number guess"
+                style={{
+                  flex: 1, minHeight: 48, borderRadius: 999, paddingHorizontal: 16,
+                  color: colors.text, fontSize: 16, fontWeight: '800', textAlign: 'center',
+                  backgroundColor: cellBg, borderWidth: 1, borderColor: line,
+                }}
+              />
+              <View style={{ flex: 1, flexDirection: 'row' }}>
+                {button('Guess', { type: 'move', value: Number(guess) }, true, !guess || Number(guess) < 1 || Number(guess) > 100)}
+              </View>
+            </View>
+          )}
+        </View>
+      );
+    }
+    return (
+      <View style={{ gap: 10 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
+          {(board.deck || []).map((face, index) => {
+            const matched = !!board.matched?.[index];
+            const flipped = !!board.flipped?.includes(index);
+            return (
+              <FeedbackPressable
+                key={index}
+                accessibilityRole="button"
+                accessibilityLabel={face ? `Card ${face}` : `Face down card ${index + 1}`}
+                disabled={busy || !myTurn || matched || flipped}
+                onPress={() => act({ type: 'move', card: index })}
+                style={{
+                  flexBasis: '22%', flexGrow: 1, aspectRatio: 0.82, borderRadius: 16,
+                  alignItems: 'center', justifyContent: 'center',
+                  backgroundColor: matched ? 'rgba(34,197,94,0.22)' : face ? cellBg : HOST_COLOR,
+                  borderWidth: 1, borderColor: matched ? '#22C55E' : line,
+                  opacity: matched ? 0.75 : 1,
+                }}
+              >
+                <Text style={{ fontSize: face ? 30 : 22, lineHeight: 38 }}>{face || '✦'}</Text>
+              </FeedbackPressable>
+            );
+          })}
+        </View>
+        <Text style={{ color: colors.muted, fontSize: 12.5, textAlign: 'center' }}>
+          Pairs {game.hostName} {board.pairs?.host ?? 0} · {game.guestName || 'Player two'} {board.pairs?.guest ?? 0}
+        </Text>
+      </View>
+    );
+  };
+
+  return (
+    <View style={{
+      width: 302, maxWidth: '100%', borderRadius: 26, overflow: 'hidden',
+      backgroundColor: glass, borderWidth: 1, borderColor: line,
+      shadowColor: '#000000', shadowOpacity: dark ? 0.35 : 0.14, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 5,
+    }}>
+      <LinearGradient
+        pointerEvents="none"
+        colors={dark ? ['rgba(255,255,255,0.16)', 'rgba(255,255,255,0.02)', 'rgba(249,115,22,0.10)'] : ['rgba(255,255,255,0.85)', 'rgba(255,255,255,0.10)', 'rgba(249,115,22,0.08)']}
+        locations={[0, 0.45, 1]}
+        style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+      />
+      <View style={{ padding: 15, gap: 12 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <View style={{ width: 42, height: 42, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(249,115,22,0.18)', borderWidth: 1, borderColor: 'rgba(249,115,22,0.38)' }}>
+            <Gamepad2 size={23} color={HOST_COLOR} strokeWidth={2.2} />
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text numberOfLines={1} style={{ color: colors.text, fontSize: 16.5, lineHeight: 21, fontWeight: '900' }}>{label}</Text>
+            <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12, lineHeight: 16 }}>
+              Round {game.round} · {statusText}
+            </Text>
+          </View>
+          {game.status === 'finished' && game.winner && game.winner !== 'draw' && (
+            <Trophy size={22} color="#EAB308" strokeWidth={2.2} />
+          )}
+        </View>
+
+        {!!game.guestId && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, backgroundColor: cellBg, borderWidth: 1, borderColor: line }}>
+            <Text numberOfLines={1} style={{ flex: 1, color: HOST_COLOR, fontSize: 12.5, fontWeight: '900' }}>{game.hostName}</Text>
+            <Text style={{ color: colors.text, fontSize: 15, fontWeight: '900', fontVariant: ['tabular-nums'] }}>
+              {game.score.host} : {game.score.guest}
+            </Text>
+            <Text numberOfLines={1} style={{ flex: 1, textAlign: 'right', color: GUEST_COLOR, fontSize: 12.5, fontWeight: '900' }}>{game.guestName}</Text>
+          </View>
+        )}
+
+        {renderBoard()}
+
+        {game.status === 'invited' && side !== 'host' && !game.declinedBy.includes(me) && (
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            {button('Decline', { type: 'decline' })}
+            {button('Accept', { type: 'accept' }, true)}
+          </View>
+        )}
+        {game.status === 'invited' && side === 'host' && (
+          <View style={{ flexDirection: 'row' }}>{button('Cancel invite', { type: 'cancel' })}</View>
+        )}
+        {game.status === 'finished' && !!side && (
+          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+            <RotateCcw size={18} color={colors.muted} strokeWidth={2.2} />
+            {game.rematchRequestedBy === side
+              ? button('Waiting for rematch', { type: 'rematch' }, false, true)
+              : button(game.rematchRequestedBy ? 'Accept rematch' : 'Rematch', { type: 'rematch' }, true)}
+          </View>
+        )}
+        {game.status === 'active' && !!side && (
+          <FeedbackPressable
+            accessibilityRole="button"
+            accessibilityLabel="Leave game"
+            disabled={busy}
+            onPress={() => act({ type: 'leave' })}
+            style={{ alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 5 }}
+          >
+            <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '800' }}>Leave game</Text>
+          </FeedbackPressable>
+        )}
+        {!side && game.status === 'active' && (
+          <Text style={{ color: colors.muted, fontSize: 12, textAlign: 'center' }}>You are watching this game</Text>
+        )}
+      </View>
+    </View>
+  );
+}
