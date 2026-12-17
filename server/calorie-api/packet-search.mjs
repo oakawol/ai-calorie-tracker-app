@@ -5,7 +5,7 @@ const NUTRIENTS = [
   ['fat_g', 'fat_g', 100, round1],
   ['fiber_g', 'fiber_g', 100, round1],
   ['sugar_g', 'sugar_g', 100, round1],
-  ['sodium_mg', 'sodium_mg', 100000, Math.round],
+  ['sodium_mg', 'sodium_mg', 40000, Math.round],
   ['saturated_fat_g', 'saturated_fat_g', 100, round1],
 ];
 
@@ -137,12 +137,14 @@ export function packetIdentityMatches(estimate, candidate) {
   const brandMatches = tokenOverlap(estimateBrand, candidate.brand) >= 0.99 ||
     normalizePacketText(estimateName).includes(normalizePacketText(candidate.brand));
   const productMatches = tokenOverlap(estimateName, candidateName) >= 0.6;
-  const variantMatches = !candidate.variant || !estimate.product_variant ||
-    tokenOverlap(estimate.product_variant, candidate.variant) >= 0.5 ||
-    normalizePacketText(estimateName).includes(normalizePacketText(candidate.variant));
-  const priceMatches = estimate.price_inr === undefined || candidate.price_inr === undefined ||
-    Math.abs(Number(estimate.price_inr) - candidate.price_inr) <= 0.01;
-  return brandMatches && productMatches && variantMatches && priceMatches;
+  const variantMatches = !estimate.product_variant ||
+    (Boolean(candidate.variant) && tokenOverlap(estimate.product_variant, candidate.variant) >= 0.5) ||
+    normalizePacketText(candidateName).includes(normalizePacketText(estimate.product_variant));
+  const priceMatches = estimate.price_inr === undefined ||
+    (candidate.price_inr !== undefined && Math.abs(Number(estimate.price_inr) - candidate.price_inr) <= 0.01) ||
+    (candidate.source_kind === 'open_food_facts' && productMatches && tokenOverlap(estimateName, candidateName) >= 0.85);
+  const identityEvidence = Boolean(estimate.product_variant || estimate.price_inr !== undefined || candidate.variant || candidate.price_inr !== undefined);
+  return brandMatches && productMatches && variantMatches && priceMatches && (identityEvidence || tokenOverlap(estimateName, candidateName) >= 0.85);
 }
 
 export function mergePacketSearchEstimate(estimate, candidate, kind = 'photo') {

@@ -23,7 +23,7 @@ const NUTRIENTS: Array<[string, string, number, (value: number) => number]> = [
   ['fat_g', 'fat_g', 100, round1],
   ['fiber_g', 'fiber_g', 100, round1],
   ['sugar_g', 'sugar_g', 100, round1],
-  ['sodium_mg', 'sodium_mg', 100000, Math.round],
+  ['sodium_mg', 'sodium_mg', 40000, Math.round],
   ['saturated_fat_g', 'saturated_fat_g', 100, round1],
 ];
 
@@ -123,6 +123,10 @@ export function cleanPacketSearchCandidate(value: unknown, groundingSources: Arr
   if (nutrition.fiber_g !== undefined && nutrition.fiber_g > (nutrition.carbs_g ?? 0) + 0.2) return null;
   if (nutrition.sugar_g !== undefined && nutrition.sugar_g > (nutrition.carbs_g ?? 0) + 0.2) return null;
   if (nutrition.saturated_fat_g !== undefined && nutrition.saturated_fat_g > (nutrition.fat_g ?? 0) + 0.2) return null;
+  if ((nutrition.protein_g ?? 0) + (nutrition.carbs_g ?? 0) + (nutrition.fat_g ?? 0) > 105) return null;
+  const atwater = (nutrition.protein_g ?? 0) * 4 + (nutrition.carbs_g ?? 0) * 4 + (nutrition.fat_g ?? 0) * 9;
+  if (atwater > 50 && Math.abs(atwater - (nutrition.calories_kcal ?? 0)) / Math.max(atwater, nutrition.calories_kcal ?? 0) > 0.4) return null;
+  if (servingSize && servingSize > packWeight + 0.5) return null;
   const candidate: PacketSearchCandidate = {
     exact_match: true,
     brand,
@@ -158,12 +162,14 @@ export function packetIdentityMatches(estimate: ScannerEstimate, candidate: Pack
   const brandMatches = tokenOverlap(estimateBrand, candidate.brand) >= 0.99 ||
     normalizePacketText(estimateName).includes(normalizePacketText(candidate.brand));
   const productMatches = tokenOverlap(estimateName, candidateName) >= 0.6;
-  const variantMatches = !candidate.variant || !estimate.product_variant ||
-    tokenOverlap(estimate.product_variant, candidate.variant) >= 0.5 ||
-    normalizePacketText(estimateName).includes(normalizePacketText(candidate.variant));
-  const priceMatches = estimate.price_inr === undefined || candidate.price_inr === undefined ||
-    Math.abs(Number(estimate.price_inr) - candidate.price_inr) <= 0.01;
-  return brandMatches && productMatches && variantMatches && priceMatches;
+  const variantMatches = !estimate.product_variant ||
+    (Boolean(candidate.variant) && tokenOverlap(estimate.product_variant, candidate.variant) >= 0.5) ||
+    normalizePacketText(candidateName).includes(normalizePacketText(estimate.product_variant));
+  const priceMatches = estimate.price_inr === undefined ||
+    (candidate.price_inr !== undefined && Math.abs(Number(estimate.price_inr) - candidate.price_inr) <= 0.01) ||
+    (candidate.source_kind === 'open_food_facts' && productMatches && tokenOverlap(estimateName, candidateName) >= 0.85);
+  const identityEvidence = Boolean(estimate.product_variant || estimate.price_inr !== undefined || candidate.variant || candidate.price_inr !== undefined);
+  return brandMatches && productMatches && variantMatches && priceMatches && (identityEvidence || tokenOverlap(estimateName, candidateName) >= 0.85);
 }
 
 export function mergePacketSearchEstimate(estimate: ScannerEstimate, candidate: PacketSearchCandidate, kind = 'photo'): ScannerEstimate | null {

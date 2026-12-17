@@ -136,13 +136,13 @@ function autoMeal(): MealType {
   return 'snack';
 }
 
-function baseGrams(serving: string): number {
+function baseGrams(serving: string): number | null {
   const match = serving.match(/(\d+(?:\.\d+)?)\s*g\b/i);
-  const value = match ? Number(match[1]) : 100;
-  return Number.isFinite(value) && value >= 10 && value <= 2000 ? value : 100;
+  const value = match ? Number(match[1]) : null;
+  return value !== null && Number.isFinite(value) && value >= 1 && value <= 5000 ? value : null;
 }
 
-function foodBaseGrams(food: Food): number {
+function foodBaseGrams(food: Food): number | null {
   const value = food.servingGrams;
   return value !== undefined && Number.isFinite(value) && value >= 1 && value <= 5000 ? value : baseGrams(food.serving);
 }
@@ -575,7 +575,8 @@ export default function LogScreen() {
   const yesterday = shiftDate(n.selectedDate, -1);
   const yesterdayEntries = useMemo(() => n.logs.filter(l => l.date === yesterday), [n.logs, yesterday]);
 
-  const multiplier = food ? (unit === 'gram' ? qty / foodBaseGrams(food) : qty) : 1;
+  const knownBaseGrams = food ? foodBaseGrams(food) : null;
+  const multiplier = food ? (unit === 'gram' && knownBaseGrams ? qty / knownBaseGrams : qty) : 1;
   const effectiveCookingStyle: CookingStyle = isPackagedFood(food) ? 'normal' : cookingStyle;
   const scaled = food ? applyCookingStyle(scaleMacros(baseMacros, Math.max(0.01, multiplier)), effectiveCookingStyle, Math.max(0.01, multiplier)) : null;
 
@@ -611,16 +612,17 @@ export default function LogScreen() {
   };
   const changeQty = (next: number) => {
     setQty(next);
-    if (food) syncInputs(baseMacros, unit === 'gram' ? next / foodBaseGrams(food) : next, effectiveCookingStyle);
+    if (food) syncInputs(baseMacros, unit === 'gram' && knownBaseGrams ? next / knownBaseGrams : next, effectiveCookingStyle);
   };
   const changeUnit = (next: Unit) => {
     if (!food || next === unit) return;
-    const nextQty = next === 'gram'
-      ? Math.max(10, Math.round(foodBaseGrams(food) * multiplier / 10) * 10)
+    if (next === 'gram' && !knownBaseGrams) return;
+    const nextQty = next === 'gram' && knownBaseGrams
+      ? Math.max(10, Math.round(knownBaseGrams * multiplier / 10) * 10)
       : Math.max(0.25, Math.round(multiplier * 4) / 4);
     setUnit(next);
     setQty(nextQty);
-    syncInputs(baseMacros, next === 'gram' ? nextQty / foodBaseGrams(food) : nextQty, effectiveCookingStyle);
+    syncInputs(baseMacros, next === 'gram' && knownBaseGrams ? nextQty / knownBaseGrams : nextQty, effectiveCookingStyle);
   };
   const changeStyle = (next: CookingStyle) => {
     setCookingStyle(next);
@@ -722,8 +724,8 @@ export default function LogScreen() {
     const baseGrams = foodBaseGrams(food);
     const per100 = corrected?.nutritionPer100g ?? (food.nutritionPer100g ? {
       ...food.nutritionPer100g,
-      ...(baseExtras.fiber !== undefined && baseGrams > 0 ? { fiber: Math.round(baseExtras.fiber * 100 / baseGrams * 10) / 10 } : {}),
-      ...(baseExtras.sugar !== undefined && baseGrams > 0 ? { sugar: Math.round(baseExtras.sugar * 100 / baseGrams * 10) / 10 } : {}),
+      ...(baseExtras.fiber !== undefined && baseGrams ? { fiber: Math.round(baseExtras.fiber * 100 / baseGrams * 10) / 10 } : {}),
+      ...(baseExtras.sugar !== undefined && baseGrams ? { sugar: Math.round(baseExtras.sugar * 100 / baseGrams * 10) / 10 } : {}),
     } : undefined);
     if (per100) {
       if (baseExtras.fiber === undefined) delete per100.fiber;
@@ -736,7 +738,7 @@ export default function LogScreen() {
       ...(per100 ? { nutritionPer100g: per100 } : {}),
       name: editName.trim(),
       serving: Math.round(multiplier * 100) / 100 + ' × ' + food.serving + ' (' + unitText + ')',
-      servingGrams: Math.round(baseGrams * multiplier * 10) / 10,
+      ...(baseGrams ? { servingGrams: Math.round(baseGrams * multiplier * 10) / 10 } : { servingGrams: undefined }),
       macros: scaled,
       ingredients: scaleIngredientEstimates(food.ingredients, multiplier),
       fiber,
@@ -1723,10 +1725,11 @@ export default function LogScreen() {
             <View style={{ gap: 8 }}>
               <Text style={s.sub}>Quantity unit</Text>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                {([['serving', 'Serving'], ['gram', 'Gram'], ['piece', 'Piece'], ['katori', 'Katori / plate']] as const).map(([id, label]) =>
+                {([['serving', 'Serving'], ...(knownBaseGrams ? [['gram', 'Gram']] as const : []), ['piece', 'Piece'], ['katori', 'Katori / plate']] as const).map(([id, label]) =>
                   <StampChip key={id} label={label} selected={unit === id} onPress={() => changeUnit(id)} />)}
               </View>
-              {unit === 'gram' && food && <Text style={[s.sub, { fontSize: 12 }]}>One serving is about {foodBaseGrams(food)} g for this food.</Text>}
+              {unit === 'gram' && food && knownBaseGrams && <Text style={[s.sub, { fontSize: 12 }]}>One serving is {knownBaseGrams} g for this food.</Text>}
+              {!knownBaseGrams && <Text style={[s.sub, { fontSize: 12 }]}>Gram weight is unknown for this serving, so gram scaling is off.</Text>}
               <View style={s.row}>
                 <FeedbackPressable accessibilityRole="button" accessibilityLabel="Decrease quantity"
                   onPress={() => changeQty(Math.max(sliderRange.min, Math.round((qty - sliderRange.step) * 100) / 100))}

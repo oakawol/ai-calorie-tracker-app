@@ -89,3 +89,12 @@ describe('account privacy', () => {
     expect(read('server/calorie-api/server.mjs')).toContain('room_message_hidden WHERE user_id');
   });
 });
+
+describe('food unknown safety', () => {
+  it('does not invent serving grams or weak packet identity', () => {
+    expect(read('client/screens/LogScreen.tsx')).toContain('Gram weight is unknown');
+    expect(read('shared/normalizeFood.ts')).toContain('28.349523125');
+    expect(read('shared/packetSearch.ts')).toContain('identityEvidence');
+    expect(read('server/calorie-api/packet-search.mjs')).toContain('identityEvidence');
+  });
+});

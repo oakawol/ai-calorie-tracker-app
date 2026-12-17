@@ -41,7 +41,7 @@ function extraFor(nutrients: ProductRecord, basis: '100g' | 'serving') {
     ...(fiber !== null && fiber <= cap ? { fiber: round1(fiber) } : {}),
     ...(sugar !== null && sugar <= cap ? { sugar: round1(sugar) } : {}),
     ...(saturatedFat !== null && saturatedFat <= cap ? { saturatedFat: round1(saturatedFat) } : {}),
-    ...(sodiumMg !== null && sodiumMg <= 80000 ? { sodiumMg: Math.round(sodiumMg) } : {}),
+    ...(sodiumMg !== null && sodiumMg <= 40000 ? { sodiumMg: Math.round(sodiumMg) } : {}),
   };
 }
 /**
@@ -88,7 +88,8 @@ export function normalizeProduct(value: unknown): Food | null {
     text(product.image_front_url) || text(product.image_url);
   const brand = text(product.brands).replace(/^xx:/, '');
   const completeness = nutrient(product.completeness);
-  const servingGrams = useServing ? servingQuantity ?? undefined : 100;
+  const servingUnitKey = servingUnit.toLowerCase().replace(/[^a-z]/g, '');
+  const servingGrams = !useServing ? 100 : !servingQuantity ? undefined : servingUnitKey === 'g' || servingUnitKey === 'gram' || servingUnitKey === 'grams' ? servingQuantity : servingUnitKey === 'kg' ? servingQuantity * 1000 : servingUnitKey === 'oz' ? servingQuantity * 28.349523125 : servingUnitKey === 'lb' || servingUnitKey === 'lbs' ? servingQuantity * 453.59237 : undefined;
   return {
     id: code ? `off-${code}` : `off-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
     name,
