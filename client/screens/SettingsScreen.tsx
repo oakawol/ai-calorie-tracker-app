@@ -47,10 +47,10 @@ const ToggleRow = React.memo(function ToggleRow({ label, detail, value, onChange
           accessibilityLabel={label}
           value={value}
           onValueChange={(next) => { void hapticStrongSelection(); onChange(next); }}
-          trackColor={{ true: '#2E7D32', false: C.cardInner }}
+          trackColor={{ true: C.green, false: C.cardInner }}
           thumbColor={C.text}
         />
-        <Text style={{ color: value ? '#2E7D32' : C.muted, fontSize: 12, fontWeight: '900' }}>{value ? 'On' : 'Off'}</Text>
+        <Text style={{ color: value ? C.green : C.muted, fontSize: 12, fontWeight: '800' }}>{value ? 'On' : 'Off'}</Text>
       </View>
     </View>
   );
@@ -62,7 +62,7 @@ const ChoiceRow = React.memo(function ChoiceRow({ label, options, value, onChang
       <Text style={s.sub}>{label}</Text>
       <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
         {options.map((option) => (
-          <FeedbackPressable key={option} accessibilityLabel={`${label} ${option}`} onPress={() => { void hapticTabSelect(); onChange(option); }} style={[s.pill, value === option && { backgroundColor: C.coral }]}>
+          <FeedbackPressable key={option} accessibilityLabel={`${label} ${option}`} onPress={() => { void hapticTabSelect(); onChange(option); }} style={[s.pill, value === option && { backgroundColor: C.coral, borderColor: C.coral }]}>
             <Text style={[s.pillText, value === option && { color: C.onAccent }]}>{option}</Text>
           </FeedbackPressable>
         ))}
@@ -278,7 +278,7 @@ export default function SettingsScreen() {
                             : [...settings.homeNutrients, nutrient];
                         void n.updateAppSettings({ homeNutrients: next });
                       }}
-                      style={[s.pill, { flexDirection: 'row', alignItems: 'center', gap: 5 }, active && { backgroundColor: C.coral }]}
+                      style={[s.pill, { flexDirection: 'row', alignItems: 'center', gap: 5 }, active && { backgroundColor: C.coral, borderColor: C.coral }]}
                     >
                       {active && <Check color={C.onAccent} size={13} />}
                       <Text style={[s.pillText, active && { color: C.onAccent }]}>{nutrient}</Text>
@@ -297,7 +297,7 @@ export default function SettingsScreen() {
               <Text style={s.sub}>Glass size</Text>
               <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                 {[100, 150, 200, 250, 300].map((ml) => (
-                  <FeedbackPressable key={ml} accessibilityLabel={`Glass size ${glassLabel(ml)}`} onPress={() => { void hapticWheelTick(); void n.updateAppSettings({ glassSizeMl: ml }); }} style={[s.pill, settings.glassSizeMl === ml && { backgroundColor: C.coral }]}>
+                  <FeedbackPressable key={ml} accessibilityLabel={`Glass size ${glassLabel(ml)}`} onPress={() => { void hapticWheelTick(); void n.updateAppSettings({ glassSizeMl: ml }); }} style={[s.pill, settings.glassSizeMl === ml && { backgroundColor: C.coral, borderColor: C.coral }]}>
                     <Text style={[s.pillText, settings.glassSizeMl === ml && { color: C.onAccent }]}>{glassLabel(ml)}</Text>
                   </FeedbackPressable>
                 ))}

@@ -1218,7 +1218,7 @@ export default function LogScreen() {
   </>;
 
   const nutrientCard = (label: string, value: string, target: string, fraction: number, color: string, big = false) =>
-    <View key={label} style={{ flexGrow: 1, flexBasis: tabletLandscape ? (label === 'Calories' ? '100%' : '47%') : big ? (compact ? '47%' : '30%') : '47%', minWidth: 0, minHeight: tabletLandscape ? (label === 'Calories' ? 76 : 68) : undefined, justifyContent: tabletLandscape ? 'center' : undefined, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 20, padding: tabletLandscape ? 13 : 14, gap: tabletLandscape ? 4 : 7 }}>
+    <View key={label} style={{ flexGrow: 1, flexBasis: tabletLandscape ? (label === 'Calories' ? '100%' : '47%') : big ? (compact ? '47%' : '30%') : '47%', minWidth: 0, minHeight: tabletLandscape ? (label === 'Calories' ? 76 : 68) : undefined, justifyContent: tabletLandscape ? 'center' : undefined, backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 20, padding: tabletLandscape ? 13 : 14, gap: tabletLandscape ? 4 : 7 }}>
       <Text style={[s.sub, { fontSize: 12, fontWeight: '800' }]}>{label}</Text>
       <Text style={{ color, fontSize: big ? 24 : 22, lineHeight: 30, includeFontPadding: true, fontWeight: '900' }}>{value}</Text>
       <Text style={[s.sub, { fontSize: 12 }]}>{target}</Text>
@@ -1416,20 +1416,18 @@ export default function LogScreen() {
         <Text style={{ color: C.green, fontSize: 16, fontWeight: '900' }}>Both photos go together</Text>
         <Text style={{ color: C.text, fontSize: 12.5, fontWeight: '700' }}>One AI request · More context</Text>
       </View>
-      <View style={{ borderWidth: 2, borderColor: C.coral, borderRadius: 24, padding: 4 }}>
-        <FeedbackPressable accessibilityRole="button" accessibilityLabel="Analyze both photos" onPress={analyzePacketPhotos}
-          style={({ pressed }) => ({
-            minHeight: 58,
-            borderRadius: 20,
-            backgroundColor: C.coral,
-            alignItems: 'center',
-            justifyContent: 'center',
-            opacity: pressed ? 0.84 : 1,
-            transform: [{ scale: pressed ? 0.985 : 1 }],
-          })}>
-          <Text style={{ color: C.onAccent, fontSize: 17, fontWeight: '900' }}>Analyze both photos</Text>
-        </FeedbackPressable>
-      </View>
+      <FeedbackPressable accessibilityRole="button" accessibilityLabel="Analyze both photos" onPress={analyzePacketPhotos}
+        style={({ pressed }) => ({
+          minHeight: 54,
+          borderRadius: 16,
+          backgroundColor: C.coral,
+          alignItems: 'center',
+          justifyContent: 'center',
+          opacity: pressed ? 0.84 : 1,
+          transform: [{ scale: pressed ? 0.985 : 1 }],
+        })}>
+        <Text style={{ color: C.onAccent, fontSize: 16, fontWeight: '800' }}>Analyze both photos</Text>
+      </FeedbackPressable>
     </>}
   </View> : null;
   const packetSecondaryButton = (title: string, onPress: () => void, disabled = false) => <FeedbackPressable
@@ -1486,7 +1484,7 @@ export default function LogScreen() {
       }}
     />
     <Modal visible={!!food && !foodCamera.open} transparent animationType="fade" onRequestClose={closePreview}>
-      <View style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'center', paddingHorizontal: tiny ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 10 }}>
+      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.56)', justifyContent: 'center', paddingHorizontal: tiny ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 10 }}>
         <ScrollView style={{ maxHeight: '100%', width: '100%' }} contentContainerStyle={{ alignItems: 'center', paddingVertical: 4 }} showsVerticalScrollIndicator={false}>
           <Card style={{ maxWidth: 500, width: '100%', gap: 13 }}>
             <View style={s.row}>
@@ -1504,8 +1502,8 @@ export default function LogScreen() {
               </View>
               <FeedbackPressable accessibilityRole="button" accessibilityLabel={favorite ? 'Remove favourite' : 'Save as favourite'} accessibilityState={{ selected: favorite }}
                 onPress={() => { void hapticTabSelect(); setFavorite(v => !v); }}
-                style={{ width: 42, height: 42, flexShrink: 0, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: favorite ? C.coral : C.cardInner, borderColor: favorite ? C.coral : C.line, borderWidth: 1 }}>
-                <Heart color={favorite ? '#B94727' : C.muted} fill={favorite ? '#B94727' : 'transparent'} size={21} />
+                style={{ width: 42, height: 42, flexShrink: 0, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: favorite ? 'rgba(255,77,109,0.16)' : C.cardInner, borderColor: favorite ? '#FF4D6D' : C.line, borderWidth: 1 }}>
+                <Heart color={favorite ? '#FF4D6D' : C.muted} fill={favorite ? '#FF4D6D' : 'transparent'} size={21} />
               </FeedbackPressable>
             </View>}
             {packetPhotoSection}

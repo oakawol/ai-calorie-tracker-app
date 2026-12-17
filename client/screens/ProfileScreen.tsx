@@ -320,13 +320,13 @@ export default function ProfileScreen() {
         <View style={{ gap: 10 }}>
           {([[1.2, 'Mostly sitting', 'Desk job or study all day', 'sitting'], [1.375, 'Lightly active', 'College, home work, some walking', 'standing'], [1.45, 'Moderately active', 'Walking daily or gym 3 to 5 days', 'walking'], [1.625, 'Very active', 'Field work or hard training most days', 'running']] as const).map(([activity, label, note, pose]) => (
             <FeedbackPressable key={activity} accessibilityRole="radio" accessibilityState={{ checked: p.activity === activity }} accessibilityLabel={label} onPress={() => { void hapticTabSelect(); setP({ ...p, activity }); }}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 16, borderWidth: 1, borderColor: p.activity === activity ? C.coral : C.line, backgroundColor: p.activity === activity ? C.coral : C.cardInner }}>
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 18, borderWidth: p.activity === activity ? 2 : 1, borderColor: p.activity === activity ? C.coral : C.line, backgroundColor: p.activity === activity ? (C.bg === '#000000' ? 'rgba(255,138,61,0.14)' : 'rgba(232,93,4,0.08)') : C.cardInner }}>
               <View style={{ width: 72, height: 72, borderRadius: 16, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
                 <PixelAvatar spriteId={COMPANION_SPRITE_ID} size={64} pose={pose} selected={p.activity === activity} bare interactive={false} />
               </View>
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                <Text style={{ color: p.activity === activity ? C.onAccent : C.text, fontSize: 15, fontWeight: '900' }}>{label}</Text>
-                <Text style={{ color: p.activity === activity ? C.onAccent : C.muted, fontSize: 12 }}>{note}</Text>
+                <Text style={{ color: C.text, fontSize: 15, fontWeight: '800' }}>{label}</Text>
+                <Text style={{ color: C.muted, fontSize: 12 }}>{note}</Text>
               </View>
               {p.activity === activity && (
                 <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: C.onAccent, borderWidth: 1, borderColor: C.onAccent, alignItems: 'center', justifyContent: 'center', shadowOpacity: 0, elevation: 0 }}>
@@ -399,7 +399,7 @@ export default function ProfileScreen() {
           <Text style={[s.sub, { color: C.text }]}>This permanently deletes your Oakawol account, diary and private meal photos from the live server. Private backups expire within 14 days. This cannot be undone.</Text>
           {!confirmDelete ? (
             <FeedbackPressable accessibilityRole="button" accessibilityLabel="Delete my account" disabled={busy} onPress={() => setConfirmDelete(true)}
-              style={{ backgroundColor: C.danger, borderRadius: 12, paddingVertical: 14, alignItems: 'center' }}>
+              style={{ backgroundColor: C.danger, borderRadius: 14, paddingVertical: 14, alignItems: 'center' }}>
               <Text style={{ color: C.onDanger, fontSize: 14, fontWeight: '900' }}>Delete my account</Text>
             </FeedbackPressable>
           ) : (
@@ -409,7 +409,7 @@ export default function ProfileScreen() {
                 placeholder="DELETE" placeholderTextColor={C.muted} style={[s.input, { borderColor: C.danger, color: C.text, backgroundColor: C.dangerSurfaceInner }]} selectionColor={C.danger} cursorColor={C.danger} />
               <FeedbackPressable accessibilityRole="button" accessibilityLabel="Permanently delete my account" disabled={busy || deleteText !== 'DELETE'}
                 onPress={() => void act(async () => { await n.deleteAccount(); setConfirmDelete(false); setDeleteText(''); }, 'Your account and private photos were deleted.')}
-                style={{ backgroundColor: deleteText === 'DELETE' ? C.danger : C.dangerSurfaceInner, borderWidth: 1, borderColor: C.danger, borderRadius: 12, paddingVertical: 14, alignItems: 'center' }}>
+                style={{ backgroundColor: deleteText === 'DELETE' ? C.danger : C.dangerSurfaceInner, borderWidth: 1, borderColor: C.danger, borderRadius: 14, paddingVertical: 14, alignItems: 'center' }}>
                 <Text style={{ color: deleteText === 'DELETE' ? C.onDanger : C.muted, fontSize: 14, fontWeight: '900' }}>Permanently delete my account</Text>
               </FeedbackPressable>
               <Button title="Keep my account" secondary disabled={busy} onPress={() => { setConfirmDelete(false); setDeleteText(''); }} />

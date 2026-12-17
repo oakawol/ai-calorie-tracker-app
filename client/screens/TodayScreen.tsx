@@ -120,15 +120,15 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
             {steps === null ? 'Steps' : steps.toLocaleString()}<Text style={{ color: C.muted, fontSize: compact ? 11.5 : 13, fontWeight: '800' }}> / {goal.toLocaleString()} goal</Text>
           </Text>
         </View>
-        <View style={{ minWidth: compact ? 50 : 58, paddingHorizontal: compact ? 7 : 10, paddingVertical: 7, borderRadius: 16, backgroundColor: C.coral, borderWidth: 1, borderColor: C.line, alignItems: 'center' }}>
-          <Text style={{ color: C.onAccent, fontSize: compact ? 17 : 19, lineHeight: 21, includeFontPadding: true, fontWeight: '900' }}>{percent}%</Text>
-          <Text style={{ color: C.onAccent, fontSize: 9, fontWeight: '900', letterSpacing: 1 }}>GOAL</Text>
+        <View style={{ minWidth: compact ? 50 : 58, paddingHorizontal: compact ? 7 : 10, paddingVertical: 7, borderRadius: 16, backgroundColor: C.bg === '#000000' ? 'rgba(255,138,61,0.15)' : 'rgba(232,93,4,0.10)', borderWidth: 1, borderColor: C.bg === '#000000' ? 'rgba(255,138,61,0.38)' : 'rgba(232,93,4,0.28)', alignItems: 'center' }}>
+          <Text style={{ color: C.coral, fontSize: compact ? 17 : 19, lineHeight: 21, includeFontPadding: true, fontWeight: '800' }}>{percent}%</Text>
+          <Text style={{ color: C.coral, fontSize: 9, fontWeight: '800', letterSpacing: 1 }}>GOAL</Text>
         </View>
       </View>
 
       <View>
         <View onLayout={event => setTrackWidth(event.nativeEvent.layout.width)} style={{ height: 18, borderRadius: 999, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, overflow: 'hidden' }}>
-          <Animated.View style={{ width: '100%', height: '100%', borderRadius: 999, backgroundColor: '#F97316', overflow: 'hidden', transformOrigin: 'left center', transform: [{ scaleX: fillAnim.interpolate({ inputRange: [0, 6, 100], outputRange: fill ? [0, 0.06, 1] : [0, 0, 0], extrapolate: 'clamp' }) }] }}>
+          <Animated.View style={{ width: '100%', height: '100%', borderRadius: 999, backgroundColor: C.orange, overflow: 'hidden', transformOrigin: 'left center', transform: [{ scaleX: fillAnim.interpolate({ inputRange: [0, 6, 100], outputRange: fill ? [0, 0.06, 1] : [0, 0, 0], extrapolate: 'clamp' }) }] }}>
             <Animated.View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, width: 72, backgroundColor: 'rgba(255,214,120,0.55)', transform: [{ translateX: shimmerAnim.interpolate({ inputRange: [0, 1], outputRange: [-80, Math.max(80, trackWidth)] }) }, { skewX: '-18deg' }] }} />
           </Animated.View>
           {[25, 50, 75].map(mark => <View key={mark} style={{ position: 'absolute', left: (mark + '%') as `${number}%`, top: 2, bottom: 2, width: 2, marginLeft: -1, borderRadius: 2, backgroundColor: C.line }} />)}
@@ -324,8 +324,8 @@ export default function TodayScreen() {
       <Card>
         <View style={s.row}>
           <Text style={s.label}>Today’s Targets</Text>
-          <View style={{ backgroundColor: C.coral, borderColor: C.coral, borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5 }}>
-            <Text style={{ color: C.onAccent, fontSize: 12, fontWeight: '900' }}>{doneCount} / 4 done</Text>
+          <View style={{ backgroundColor: C.bg === '#000000' ? 'rgba(255,138,61,0.15)' : 'rgba(232,93,4,0.10)', borderColor: C.bg === '#000000' ? 'rgba(255,138,61,0.38)' : 'rgba(232,93,4,0.28)', borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5 }}>
+            <Text style={{ color: C.coral, fontSize: 12, fontWeight: '800' }}>{doneCount} / 4 done</Text>
           </View>
         </View>
         <View style={{ flexDirection: 'row', gap: 2 }}>
@@ -446,9 +446,9 @@ export default function TodayScreen() {
       <View style={{ flexDirection: 'row', gap: 12 }}>
         {([['resources', 'Resources', BookOpen, C.blue], ['rewards', 'Rewards', Gift, C.yellow]] as const).map(([id, label, Icon, color]) => <FeedbackPressable key={id}
           accessibilityRole="button" accessibilityLabel={'Open ' + label} onPress={() => { void hapticTabSelect(); setSheet(id); }}
-          style={{ flex: 1, minWidth: 0, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 20, padding: compact ? 14 : 18, gap: 8 }}>
+          style={{ flex: 1, minWidth: 0, backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 22, padding: compact ? 14 : 18, gap: 8 }}>
           <Icon color={color} size={23} />
-          <Text style={{ color: C.text, fontSize: 16, fontWeight: '900' }}>{label}</Text>
+          <Text style={{ color: C.text, fontSize: 16, fontWeight: '800' }}>{label}</Text>
           <Text style={[s.sub, { fontSize: 12 }]}>{id === 'resources' ? 'Simple honest tips' : 'Streak and freezes'}</Text>
         </FeedbackPressable>)}
       </View>
@@ -487,8 +487,8 @@ export default function TodayScreen() {
     <FloatingAdd />
     <StepsDetailModal visible={stepsOpen} onClose={() => setStepsOpen(false)} owner={owner} stepsGoal={stepsGoal} />
     <Modal visible={sheet !== null} transparent animationType="slide" onRequestClose={() => setSheet(null)}>
-      <FeedbackPressable accessibilityLabel="Close sheet" onPress={() => setSheet(null)} style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'flex-end' }}>
-        <FeedbackPressable accessible={false} onPress={() => undefined} style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 2, borderColor: C.line, maxHeight: '90%', paddingHorizontal: compact ? 16 : 24, paddingTop: 20, paddingBottom: Math.max(24, insets.bottom + 16), gap: 14 }}>
+      <FeedbackPressable accessibilityLabel="Close sheet" onPress={() => setSheet(null)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'flex-end' }}>
+        <FeedbackPressable accessible={false} onPress={() => undefined} style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: C.line, maxHeight: '90%', paddingHorizontal: compact ? 16 : 24, paddingTop: 20, paddingBottom: Math.max(24, insets.bottom + 16), gap: 14 }}>
           {sheet === 'resources' ? <>
             <Text style={{ color: C.text, fontSize: 22, fontWeight: '900' }}>Resources</Text>
             {[
