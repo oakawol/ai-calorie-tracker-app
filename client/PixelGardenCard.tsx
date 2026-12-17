@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Text, useWindowDimensions, View } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import Svg, { Rect } from 'react-native-svg';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { computeDailyQuests, type CropStage, type DailyQuest } from '../src/utils/dailyQuests';
@@ -19,8 +20,20 @@ const PixelCrop = React.memo(function PixelCrop({ stage, color }: { stage: CropS
   const leaf = '#22C55E';
   const soil = '#5C4033';
   const soilTop = '#7C5846';
+  const pulse = useSharedValue(1);
+
+  useEffect(() => {
+    if (stage === 3) {
+      pulse.value = withRepeat(withSequence(withTiming(1.08, { duration: 900 }), withTiming(1, { duration: 900 })), -1, true);
+    } else {
+      pulse.value = 1;
+    }
+  }, [pulse, stage]);
+
+  const animStyle = useAnimatedStyle(() => ({ transform: [{ scale: pulse.value }] }));
 
   return (
+    <Animated.View style={animStyle}>
     <Svg width={44} height={44} viewBox="0 0 12 12">
       {/* Soil bed */}
       <Rect x={1} y={9} width={10} height={2} fill={soil} />
@@ -61,6 +74,7 @@ const PixelCrop = React.memo(function PixelCrop({ stage, color }: { stage: CropS
         </>
       )}
     </Svg>
+    </Animated.View>
   );
 });
 
