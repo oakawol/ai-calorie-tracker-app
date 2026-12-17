@@ -134,17 +134,17 @@ export function AnimatedBell({ active, color, size = 21 }: { active: boolean; co
   return <Animated.View style={{ transform: [{ rotate: swing.interpolate({ inputRange: [-1, 1], outputRange: ['-14deg', '14deg'] }) }] }}><Bell size={size} color={color} /></Animated.View>;
 }
 
-export function PopValue({ children, trigger }: { children: React.ReactNode; trigger: string | number }) {
+export function PopValue({ children, trigger, style, fromScale = 0.72 }: { children: React.ReactNode; trigger: string | number; style?: object; fromScale?: number }) {
   const scale = useRef(new Animated.Value(1)).current;
   const reduced = useReducedMotion();
   const first = useRef(true);
   useEffect(() => {
     if (first.current) { first.current = false; return; }
     if (reduced) return;
-    scale.setValue(0.72);
+    scale.setValue(fromScale);
     Animated.spring(scale, { toValue: 1, speed: 28, bounciness: 9, useNativeDriver: true }).start();
-  }, [reduced, scale, trigger]);
-  return <Animated.View style={{ transform: [{ scale }] }}>{children}</Animated.View>;
+  }, [fromScale, reduced, scale, trigger]);
+  return <Animated.View style={[style, { transform: [{ scale }] }]}>{children}</Animated.View>;
 }
 
 

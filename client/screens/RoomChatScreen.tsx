@@ -19,6 +19,7 @@ import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
 import { chatComposerBottomMargin } from '../../shared/chatKeyboard';
 import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { dmChatTheme } from '../../shared/chatContrast';
+import { REACTION_CHIP_RESERVED_SPACE, reactionChipAnchor, reactionChipSummary } from '../../shared/chatReactions';
 import { liveRecordingBars, LIVE_RECORDING_BAR_COUNT, smoothVoiceAmplitude, smoothVoiceProgress } from '../../shared/voiceWaveform';
 import { applyVoicePlaybackRate, getSessionVoicePlaybackRate, loadVoicePlaybackRateForMessage, nextVoicePlaybackRate, saveVoicePlaybackRateForMessage, setSessionVoicePlaybackRate, voicePlaybackProgress, type VoicePlaybackRate } from '../../shared/voicePlaybackRate';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
@@ -4124,7 +4125,7 @@ export default function RoomChatScreen() {
               <MessageSwipe disabled={message.deleted} iconColor={dm.text} iconBackground={dm.surfaceStrong} onLockChange={locked => { listRef.current?.setNativeProps({ scrollEnabled: !locked }); }} onReply={() => { if (!message.deleted) { setReplyTo(message); setEditing(null); } }} onReact={() => { if (!message.deleted) setReactionFor(message); }}>
               <View style={[styles.bubbleRow, own ? styles.bubbleRowOwn : styles.bubbleRowOther, hasReactions ? { marginBottom: 8 } : null]}>
                 {!own && message.kind !== 'voice' && (
-                  <View style={{ width: 28, height: 28, flexShrink: 0, marginBottom: (hasReactions ? 17 : 3) + (showWallpaperPhoto ? 22 : 15) }}>
+                  <View style={{ width: 28, height: 28, flexShrink: 0, marginBottom: (hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3) + (showWallpaperPhoto ? 22 : 15) }}>
                     {lastOfRun && <ProfileAvatar name={message.senderName} userId={message.userId} avatarRef={message.senderAvatar} size={28} />}
                   </View>
                 )}
@@ -4187,13 +4188,29 @@ export default function RoomChatScreen() {
                       <LinkPreviewCard roomId={activeRoom.id} message={message} own={own} onLongPress={message.deleted ? undefined : () => { void hapticTabSelect(); setActionFor(message); }} />
                     </View>
                   )}
-                  {(message.reactions ?? []).length > 0 && (
-                    <PopValue trigger={(message.reactions ?? []).map(r => r.emoji).join('')}><View style={[styles.reactionChip, { backgroundColor: dm.surface, borderColor: dm.line, left: 16 }]}>
-                      <Text style={{ fontSize: 12.5, color: dm.text }}>{(message.reactions ?? []).map(r => r.emoji).join(' ')}{(message.reactions ?? []).length > 1 ? ` ${(message.reactions ?? []).length}` : ''}</Text>
-                    </View></PopValue>
-                  )}
+                  {(message.reactions ?? []).length > 0 && (() => {
+                    const anchor = reactionChipAnchor(own);
+                    const summary = reactionChipSummary(message.reactions ?? []);
+                    return (
+                      <PopValue
+                        trigger={summary.label}
+                        fromScale={0.55}
+                        style={{ position: 'absolute', bottom: anchor.bottom, zIndex: 3, elevation: 4, transformOrigin: anchor.transformOrigin, ...(anchor.side === 'right' ? { right: anchor.inset } : { left: anchor.inset }) }}
+                      >
+                        <Pressable
+                          accessibilityLabel="Message reactions"
+                          accessibilityRole="button"
+                          hitSlop={10}
+                          onPress={() => { if (!message.deleted) setReactionFor(message); }}
+                          style={[styles.reactionChip, { backgroundColor: dm.surface, borderColor: dm.line }]}
+                        >
+                          <Text style={{ fontSize: 13, lineHeight: 16, color: dm.text }}>{summary.label}</Text>
+                        </Pressable>
+                      </PopValue>
+                    );
+                  })()}
                   </Pressable>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, alignSelf: own ? 'flex-end' : 'flex-start', marginTop: hasReactions ? 17 : 3, minHeight: showWallpaperPhoto ? 22 : 15, paddingHorizontal: showWallpaperPhoto ? 9 : 4, paddingVertical: showWallpaperPhoto ? 3 : 0, borderRadius: 999, backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : 'transparent' }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, alignSelf: own ? 'flex-end' : 'flex-start', marginTop: hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3, minHeight: showWallpaperPhoto ? 22 : 15, paddingHorizontal: showWallpaperPhoto ? 9 : 4, paddingVertical: showWallpaperPhoto ? 3 : 0, borderRadius: 999, backgroundColor: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillBackground : 'transparent' }}>
                     {pinnedIds.includes(message.id) && <Text style={{ fontSize: 10 }}>📌</Text>}
                     {!!message.editedAt && !message.deleted && <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.muted, fontSize: 10 }}>edited</Text>}
                     <Text style={{ color: showWallpaperPhoto ? WALLPAPER_CONTRAST.pillText : dm.muted, fontSize: 10, lineHeight: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{timeLabel(message.createdAt)}</Text>
@@ -4916,7 +4933,7 @@ const styles = StyleSheet.create({
   bubbleRowOther: { justifyContent: 'flex-start' },
   bubble: { maxWidth: '100%', minWidth: 0, flexShrink: 1, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 9 },
   quote: { flexDirection: 'row', gap: 8, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8, marginBottom: 6 },
-  reactionChip: { position: 'absolute', bottom: -13, zIndex: 3, elevation: 4, borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8 },
+  reactionChip: { minHeight: 24, minWidth: 24, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.25, shadowRadius: 8 },
   imageBox: { width: 236, maxWidth: '100%', aspectRatio: 1, borderRadius: 22, backgroundColor: '#111111' },
   voicePlay: { width: 34, height: 34, borderRadius: 17, flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
   speedChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 7, paddingVertical: 3, minWidth: 36, alignItems: 'center', flexShrink: 0 },

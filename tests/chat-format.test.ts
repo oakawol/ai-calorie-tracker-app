@@ -27,8 +27,8 @@ describe('approved chat formatting', () => {
   });
 
   it('keeps reaction avatar and timestamp clear', () => {
-    expect(room).toContain('marginTop: hasReactions ? 17 : 3');
-    expect(room).toContain('bottom: -13');
-    expect(room).toContain('left: 16');
+    expect(room).toContain('marginTop: hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3');
+    expect(room).toContain('reactionChipAnchor(own)');
+    expect(room).toContain("anchor.side === 'right' ? { right: anchor.inset } : { left: anchor.inset }");
   });
 });
