@@ -146,19 +146,19 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const userRef = useRef<AppUser | null>(null);
   const authKind = useRef<'guest' | 'oracle'>('guest');
   const [authKindState, setAuthKindState] = useState<'guest' | 'oracle'>('guest');
-  const setAuthKind = (kind: 'guest' | 'oracle') => { authKind.current = kind; setAuthKindState(kind); };
+  const setAuthKind = useCallback((kind: 'guest' | 'oracle') => { authKind.current = kind; setAuthKindState(kind); }, []);
   const oracleSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const oracleSyncSeq = useRef(0);
   const diaryLoadedRef = useRef(false);
   const diaryUpdatedAtRef = useRef<number | null>(null);
   const [syncStatus, setSyncStatusState] = useState<NutritionContext['syncStatus']>('local');
   const syncStatusRef = useRef<NutritionContext['syncStatus']>('local');
-  const setSyncStatus = (status: NutritionContext['syncStatus']) => { syncStatusRef.current = status; setSyncStatusState(status); };
+  const setSyncStatus = useCallback((status: NutritionContext['syncStatus']) => { syncStatusRef.current = status; setSyncStatusState(status); }, []);
   const [mealAddStatus, setMealAddStatusState] = useState<MealAddStatus | null>(null);
   const mealAddStatusRef = useRef<MealAddStatus | null>(null);
   const recentMealAddsRef = useRef(new Map<string, RecentMealAdd & { log: FoodLog; pending: Promise<unknown> }>());
   const mealAddLocalSavedRef = useRef(new Set<string>());
-  const setMealAddStatus = (status: MealAddStatus | null) => { mealAddStatusRef.current = status; setMealAddStatusState(status); };
+  const setMealAddStatus = useCallback((status: MealAddStatus | null) => { mealAddStatusRef.current = status; setMealAddStatusState(status); }, []);
   const [error, setError] = useState<string | null>(null);
   const [healthSyncMessage, setHealthSyncMessage] = useState<string | null>(null);
   const [healthSteps, setHealthSteps] = useState<number | null>(null);
@@ -168,12 +168,12 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const revision = useRef(0);
   const persistQueue = useRef(Promise.resolve());
   const mutationQueue = useRef<Promise<unknown>>(Promise.resolve());
-  const apply = (next: AccountData) => { dataRef.current = next; setData(next); };
-  const persist = async (next: AccountData, key = userRef.current ? accountKey(userRef.current.id) : GUEST_KEY) => {
+  const apply = useCallback((next: AccountData) => { dataRef.current = next; setData(next); }, []);
+  const persist = useCallback(async (next: AccountData, key = userRef.current ? accountKey(userRef.current.id) : GUEST_KEY) => {
     const payload = JSON.stringify(next);
     const pending = persistQueue.current.catch(() => {}).then(() => AsyncStorage.setItem(key, payload));
     persistQueue.current = pending; await pending;
-  };
+  }, []);
   const oracleSyncRunning = useRef(false);
   const oracleSyncPending = useRef(false);
   const mergeMigratedPhotos = (current: AccountData, migrated: AccountData): AccountData => {
@@ -253,13 +253,13 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       })();
     }, delay);
   };
-  const cancelOracleSync = () => {
+  const cancelOracleSync = useCallback(() => {
     oracleSyncSeq.current += 1;
     oracleSyncPending.current = false;
     if (oracleSyncTimer.current) clearTimeout(oracleSyncTimer.current);
     oracleSyncTimer.current = null;
-  };
-  async function migrateInlinePhotos(data: AccountData): Promise<{ data: AccountData; failures: number }> {
+  }, []);
+  const migrateInlinePhotos = useCallback(async (data: AccountData): Promise<{ data: AccountData; failures: number }> => {
     if (!hasInlineMealPhoto(data) && !data.profile.profilePhotoDataUri) return { data, failures: 0 };
     const cache = new Map<string, string>();
     let failures = 0;
@@ -293,8 +293,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       } catch { failures += 1; }
     }
     return { data: { ...data, profile, logs, foodHistory, savedFoods, progressPhotos }, failures };
-  }
-  async function loadOracleAccount(oracleUser: AppUser) {
+  }, []);
+  const loadOracleAccount = useCallback(async (oracleUser: AppUser) => {
     cancelOracleSync();
     setMealAddStatus(null); recentMealAddsRef.current.clear(); mealAddLocalSavedRef.current.clear();
     if (userRef.current && userRef.current.id !== oracleUser.id) {
@@ -346,8 +346,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     } catch {
       if (turn === revision.current) { setSyncStatus('error'); setError('Your diary is on this device. Oakawol cloud sync could not load right now.'); }
     } finally { if (turn === revision.current) setReady(true); }
-  }
-  async function loadGuestAccount() {
+  }, [apply, cancelOracleSync, migrateInlinePhotos, persist, setAuthKind, setMealAddStatus, setSyncStatus]);
+  const loadGuestAccount = useCallback(async () => {
     cancelOracleSync();
     setMealAddStatus(null); recentMealAddsRef.current.clear(); mealAddLocalSavedRef.current.clear();
     if (userRef.current) {
@@ -367,7 +367,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       void activateReminderAccount(undefined, dataRef.current.appSettings).catch(() => {});
       setSyncStatus('local');
     } finally { if (turn === revision.current) setReady(true); }
-  }
+  }, [apply, cancelOracleSync, persist, setAuthKind, setMealAddStatus, setSyncStatus]);
   useEffect(() => {
     let active = true;
     void (async () => {
@@ -394,7 +394,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     });
     const calendarTimer = setInterval(rollDate, 30000);
     return () => { active = false; listener.remove(); clearInterval(calendarTimer); };
-  }, []);
+  }, [loadGuestAccount, loadOracleAccount]);
   useEffect(() => {
     setSoundSettings(data.appSettings.soundEffects, data.appSettings.soundVolume);
   }, [data.appSettings.soundEffects, data.appSettings.soundVolume]);
@@ -414,7 +414,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     } else if (status.state === 'saving' && syncStatus === 'error') {
       setMealAddStatus(makeMealAddStatus('offline', status.logId, status.meal, status.date, status.foodName));
     }
-  }, [syncStatus, mealAddStatus]);
+  }, [syncStatus, mealAddStatus, setMealAddStatus]);
   useEffect(() => {
     if (!mealAddStatus || (mealAddStatus.state !== 'saved' && mealAddStatus.state !== 'failed')) return;
     const logId = mealAddStatus.logId;
@@ -422,7 +422,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (mealAddStatusRef.current?.logId === logId) setMealAddStatus(null);
     }, mealAddStatus.state === 'saved' ? 4500 : 7000);
     return () => clearTimeout(timer);
-  }, [mealAddStatus]);
+  }, [mealAddStatus, setMealAddStatus]);
   useEffect(() => {
     if (!foregroundTick || authKind.current !== 'oracle' || !userRef.current || syncStatus !== 'error') return;
     scheduleOracleSync(dataRef.current, 0);
