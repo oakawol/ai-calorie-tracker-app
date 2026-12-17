@@ -7,7 +7,7 @@ import ProfileAvatar from '../../client/ProfileAvatar';
 import ThemeLogo from '../../client/ThemeLogo';
 import PhaseOneAnimation from '../../client/PhaseOneAnimation';
 import { AnimatedBell, FeedbackBanner, FeedbackPressable, MotionPressable, PopValue } from '../../client/Motion';
-import { useNutrition } from '../../src/store';
+import { useNutritionActions, useNutritionData, useNutritionSession } from '../../src/store';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { hapticRingTick, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { subscribeChatFullBleed, subscribeChatImmersive } from '../../shared/chatImmersive';
@@ -22,7 +22,7 @@ const TABS = [
 ] as const;
 export default function TabLayout() {
   const { width, height } = useWindowDimensions(); const tabletLandscape = isTabletLandscape(width, height, Platform.OS); const desktop = width >= 900 && !tabletLandscape; const tabletNavbar = { left: tabletNavbarLeft(width), width: tabletNavbarWidth(width) };
-  const insets = useSafeAreaInsets(); const pathname = usePathname(); const n = useNutrition(); const { colors } = useAppTheme(); const navLayout = navigationBarLayout(n.appSettings.navigationStyle, insets.bottom);
+  const insets = useSafeAreaInsets(); const pathname = usePathname(); const nutritionData = useNutritionData(); const nutritionSession = useNutritionSession(); const nutritionActions = useNutritionActions(); const n = { ...nutritionData, ...nutritionSession, ...nutritionActions }; const { colors } = useAppTheme(); const navLayout = navigationBarLayout(n.appSettings.navigationStyle, insets.bottom);
   const cleanPath = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
   const activeIndex = Math.max(0, TABS.findIndex(tab => tab.path === cleanPath));
   const [barWidth, setBarWidth] = useState(0);

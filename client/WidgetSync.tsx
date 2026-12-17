@@ -2,13 +2,13 @@ import { useEffect } from 'react';
 import { AppState } from 'react-native';
 import { buildWidgetSnapshot } from '../shared/widgetData';
 import { localDate } from '../shared/dates';
-import { useNutrition } from '../src/store';
+import { useNutritionData, useNutritionSession } from '../src/store';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { syncWidgetSnapshot } from '../src/services/widgetSync';
 import { microSummary } from './MicronutrientsCard';
 
 export default function WidgetSync() {
-  const n = useNutrition();
+  const data = useNutritionData(); const session = useNutritionSession(); const n = { ...data, ...session };
   const { mode } = useAppTheme();
 
   useEffect(() => {

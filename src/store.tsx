@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, Platform } from 'react-native';
 
@@ -69,6 +69,43 @@ interface NutritionContext extends AccountData {
   setWeeklyReportEmail(enabled: boolean): Promise<boolean>;
 }
 const Context = createContext<NutritionContext | null>(null);
+/**
+ * Split contexts keep shell and bridge components from rerendering on every
+ * diary change. Screens that need most fields keep useNutrition. Narrow
+ * consumers subscribe only to the slice they read. Actions keep one stable
+ * identity for the whole session and always call the latest implementation.
+ */
+export type NutritionData = Omit<AccountData, 'goals'> & Pick<NutritionContext,
+  'goals' | 'baseGoals' | 'dynamicExtraCalories' | 'dynamicBaselineSteps' | 'dynamicSteps' |
+  'dynamicCaloriesEnabled' | 'goalsForDate' | 'recentFoods' | 'frequentFoods' | 'streak'>;
+export type NutritionSession = Pick<NutritionContext,
+  'ready' | 'selectedDate' | 'todayDate' | 'user' | 'syncStatus' | 'error' | 'healthSyncMessage' | 'authKind'>;
+export type NutritionMealStatus = Pick<NutritionContext, 'mealAddStatus'>;
+export type NutritionActions = Pick<NutritionContext,
+  'setSelectedDate' | 'dismissError' | 'dismissMealAddStatus' | 'addFood' | 'deleteFood' |
+  'updateFoodLog' | 'attachGeneratedFoodImage' | 'addWeight' | 'deleteWeight' | 'updateGoals' |
+  'resetDemo' | 'setDayComplete' | 'signOut' | 'requestOtp' | 'verifyOtp' | 'saveRoutine' |
+  'removeSavedFood' | 'addSavedFood' | 'completeOnboarding' | 'addWater' | 'deleteWater' |
+  'runWeeklyCoach' | 'syncHealth' | 'refreshData' | 'uploadMealPhoto' | 'deleteAccount' |
+  'addSleep' | 'addRoutine' | 'toggleRoutine' | 'deleteRoutine' | 'addMilestone' |
+  'toggleMilestoneLike' | 'commentMilestone' | 'addBodyLog' | 'addBiomarker' |
+  'addProgressPhoto' | 'updateAppSettings' | 'updateProfile' | 'weeklyReportEmail' |
+  'setWeeklyReportEmail'>;
+const ACTION_KEYS = [
+  'setSelectedDate', 'dismissError', 'dismissMealAddStatus', 'addFood', 'deleteFood',
+  'updateFoodLog', 'attachGeneratedFoodImage', 'addWeight', 'deleteWeight', 'updateGoals',
+  'resetDemo', 'setDayComplete', 'signOut', 'requestOtp', 'verifyOtp', 'saveRoutine',
+  'removeSavedFood', 'addSavedFood', 'completeOnboarding', 'addWater', 'deleteWater',
+  'runWeeklyCoach', 'syncHealth', 'refreshData', 'uploadMealPhoto', 'deleteAccount',
+  'addSleep', 'addRoutine', 'toggleRoutine', 'deleteRoutine', 'addMilestone',
+  'toggleMilestoneLike', 'commentMilestone', 'addBodyLog', 'addBiomarker',
+  'addProgressPhoto', 'updateAppSettings', 'updateProfile', 'weeklyReportEmail',
+  'setWeeklyReportEmail',
+] as const satisfies readonly (keyof NutritionActions)[];
+const DataContext = createContext<NutritionData | null>(null);
+const SessionContext = createContext<NutritionSession | null>(null);
+const MealStatusContext = createContext<NutritionMealStatus | null>(null);
+const ActionsContext = createContext<NutritionActions | null>(null);
 const GUEST_KEY = '@reshape/guest/v1';
 const accountKey = (id: string) => `@reshape/account/${id}/v1`;
 const LAST_ORACLE_USER_KEY = '@reshape/lastOracleUser/v1';
@@ -534,8 +571,15 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const frequent = useMemo(() => frequentFoods(data.foodHistory), [data.foodHistory]);
   const streak = useMemo(() => calculateStreak(data.logs, today, data.appSettings.dayCutoffHour), [data.logs, today, data.appSettings.dayCutoffHour]);
   const dynamicCaloriesEnabled = resolveDynamicCalories(data.profile, data.appSettings);
-  const dynamic = dynamicCalorieGoals({ enabled: dynamicCaloriesEnabled, profile: data.profile, baseGoals: data.goals, steps: healthSteps });
-  const value: NutritionContext = { ...data, goals: dynamic.goals, baseGoals: data.goals, dynamicExtraCalories: dynamic.extraCalories, dynamicBaselineSteps: dynamic.baselineSteps, dynamicSteps: healthSteps, dynamicCaloriesEnabled, goalsForDate: (date: string) => date === today ? dynamic.goals : data.goals, ready, user, selectedDate, todayDate: today, authKind: authKindState,
+  const dynamic = useMemo(
+    () => dynamicCalorieGoals({ enabled: dynamicCaloriesEnabled, profile: data.profile, baseGoals: data.goals, steps: healthSteps }),
+    [dynamicCaloriesEnabled, data.profile, data.goals, healthSteps],
+  );
+  const goalsForDate = useCallback(
+    (date: string) => date === today ? dynamic.goals : data.goals,
+    [today, dynamic, data.goals],
+  );
+  const rawValue: NutritionContext = { ...data, goals: dynamic.goals, baseGoals: data.goals, dynamicExtraCalories: dynamic.extraCalories, dynamicBaselineSteps: dynamic.baselineSteps, dynamicSteps: healthSteps, dynamicCaloriesEnabled, goalsForDate, ready, user, selectedDate, todayDate: today, authKind: authKindState,
     async addSleep(log) { await mutate(current => ({ ...current, sleepLogs: [...current.sleepLogs.filter(x => x.date !== log.date), { ...log, id: id() }] })); },
     async addRoutine(name, time) { await mutate(current => ({ ...current, routines: [...current.routines, { id: id(), name, time, doneDates: [] }] })); },
     async toggleRoutine(routineId, date) { await mutate(current => ({ ...current, routines: current.routines.map(r => r.id === routineId ? { ...r, doneDates: r.doneDates.includes(date) ? r.doneDates.filter(d => d !== date) : [...r.doneDates, date] } : r) })); },
@@ -686,7 +730,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (!routine) throw new Error('This routine is no longer saved.');
       const meal = options?.meal ?? routine.meal;
       if (!['breakfast','lunch','dinner','snack'].includes(meal)) throw new Error('Choose a meal for this saved food.');
-      return value.addFood(combineFoods(routine.name, routine.foods), meal, date, { waitForSave: options?.waitForSave ?? true });
+      return rawValue.addFood(combineFoods(routine.name, routine.foods), meal, date, { waitForSave: options?.waitForSave ?? true });
     },
     async updateFoodLog(logId, patch) {
       let updated: FoodLog | undefined;
@@ -752,8 +796,58 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       await loadGuestAccount();
     },
   };
-  return <Context.Provider value={value}>{children}</Context.Provider>;
+  const dataValue = useMemo<NutritionData>(() => ({
+    ...data,
+    goals: dynamic.goals,
+    baseGoals: data.goals,
+    dynamicExtraCalories: dynamic.extraCalories,
+    dynamicBaselineSteps: dynamic.baselineSteps,
+    dynamicSteps: healthSteps,
+    dynamicCaloriesEnabled,
+    goalsForDate,
+    recentFoods: data.foodHistory,
+    frequentFoods: frequent,
+    streak,
+  }), [data, dynamic, healthSteps, dynamicCaloriesEnabled, goalsForDate, frequent, streak]);
+  const sessionValue = useMemo<NutritionSession>(() => ({
+    ready, selectedDate, todayDate: today, user, syncStatus, error, healthSyncMessage, authKind: authKindState,
+  }), [ready, selectedDate, today, user, syncStatus, error, healthSyncMessage, authKindState]);
+  const mealStatusValue = useMemo<NutritionMealStatus>(() => ({ mealAddStatus }), [mealAddStatus]);
+  const actionsRef = useRef<NutritionActions | null>(null);
+  actionsRef.current = Object.fromEntries(
+    ACTION_KEYS.map(key => [key, rawValue[key]]),
+  ) as NutritionActions;
+  const stableActions = useMemo<NutritionActions>(() => Object.fromEntries(
+    ACTION_KEYS.map(key => [key, (...args: unknown[]) =>
+      (actionsRef.current![key] as (...inner: unknown[]) => unknown)(...args)]),
+  ) as NutritionActions, []);
+  const value = useMemo<NutritionContext>(() => ({
+    ...dataValue, ...sessionValue, ...mealStatusValue, ...stableActions,
+  }), [dataValue, sessionValue, mealStatusValue, stableActions]);
+  return (
+    <DataContext.Provider value={dataValue}>
+      <SessionContext.Provider value={sessionValue}>
+        <MealStatusContext.Provider value={mealStatusValue}>
+          <ActionsContext.Provider value={stableActions}>
+            <Context.Provider value={value}>{children}</Context.Provider>
+          </ActionsContext.Provider>
+        </MealStatusContext.Provider>
+      </SessionContext.Provider>
+    </DataContext.Provider>
+  );
 }
 export function useNutrition(): NutritionContext {
   const value = useContext(Context); if (!value) throw new Error('useNutrition must be used inside NutritionProvider'); return value;
+}
+export function useNutritionData(): NutritionData {
+  const value = useContext(DataContext); if (!value) throw new Error('useNutritionData must be used inside NutritionProvider'); return value;
+}
+export function useNutritionSession(): NutritionSession {
+  const value = useContext(SessionContext); if (!value) throw new Error('useNutritionSession must be used inside NutritionProvider'); return value;
+}
+export function useNutritionMealStatus(): NutritionMealStatus {
+  const value = useContext(MealStatusContext); if (!value) throw new Error('useNutritionMealStatus must be used inside NutritionProvider'); return value;
+}
+export function useNutritionActions(): NutritionActions {
+  const value = useContext(ActionsContext); if (!value) throw new Error('useNutritionActions must be used inside NutritionProvider'); return value;
 }

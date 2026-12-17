@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { AppState, Platform } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import * as Linking from 'expo-linking';
-import { useNutrition } from '../src/store';
+import { useNutritionData, useNutritionSession } from '../src/store';
 import { connectRoomSocket, listRooms, queueRoomDelivered, syncRoomDeliveryReceipts } from '../src/lib/roomChat';
 import { syncBackgroundSteps } from '../src/services/backgroundSteps';
 import { registerFestivalIconBackgroundTask, syncFestivalAppIcon } from '../src/services/appIcon';
@@ -20,7 +20,7 @@ import { localDate } from '../shared/dates';
  * defined at module load in backgroundSteps.
  */
 export default function ChatNotificationBridge() {
-  const n = useNutrition();
+  const data = useNutritionData(); const session = useNutritionSession(); const n = { ...data, ...session };
   const pathname = usePathname();
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;

@@ -3,7 +3,7 @@ import { AccessibilityInfo, ActivityIndicator, Animated, Modal, Pressable, Scrol
 import { usePathname } from 'expo-router';
 import { BellRing, Coffee, Droplets, Moon, Sun, X } from 'lucide-react-native';
 import PixelAvatar from './PixelAvatar';
-import { useNutrition } from '../src/store';
+import { useNutritionActions, useNutritionData, useNutritionSession } from '../src/store';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import {
   getReminderPromptState,
@@ -23,7 +23,7 @@ import { reminderPlan } from '../shared/appSettingsLogic';
 const APP_LAUNCHED_AT = Date.now();
 
 export default function ReminderPrompt() {
-  const n = useNutrition();
+  const data = useNutritionData(); const session = useNutritionSession(); const actions = useNutritionActions(); const n = { ...data, ...session, ...actions };
   const pathname = usePathname();
   const { colors } = useAppTheme();
   const { width } = useWindowDimensions();

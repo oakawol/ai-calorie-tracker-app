@@ -3,7 +3,7 @@ import { Image, Text, useWindowDimensions, View } from 'react-native';
 import { festivalForDate } from '../src/data/appIcons';
 import { localDate } from '../shared/dates';
 import { useAppTheme } from '../src/theme/ThemeContext';
-import { useNutrition } from '../src/store';
+import { useNutritionData, useNutritionSession } from '../src/store';
 import { useUserPixelSprite } from './PixelAvatarPicker';
 import { festivalSpriteSource } from './FestivalSprite';
 const THUMBS: Record<string, number> = {
@@ -23,7 +23,7 @@ const THUMBS: Record<string, number> = {
 export default function FestivalHomeDecoration({ date = localDate() }: { date?: string }) {
   const { colors } = useAppTheme();
   const { width } = useWindowDimensions();
-  const n = useNutrition();
+  const data = useNutritionData(); const session = useNutritionSession(); const n = { ...data, ...session };
   const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
   const festival = festivalForDate(date);
   const dress = festival ? festivalSpriteSource(festival.slug, spriteId) : null;

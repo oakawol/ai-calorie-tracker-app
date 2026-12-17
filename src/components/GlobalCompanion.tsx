@@ -4,7 +4,7 @@ import { AccessibilityInfo, Animated, Easing, Text, useWindowDimensions } from '
 import { usePathname } from 'expo-router';
 import PixelAvatar from '../../client/PixelAvatar';
 import { useUserPixelSprite } from '../../client/PixelAvatarPicker';
-import { useNutrition } from '../store';
+import { useNutritionData, useNutritionSession } from '../store';
 import { firstNameFrom } from '../../shared/name';
 import { pickCompanionLine, type CompanionCategory } from '../../shared/companionLines';
 import {
@@ -28,7 +28,7 @@ const VISIBLE_X = 8;
 // nothing is rendered at all while hidden so content stays untouched.
 export function GlobalCompanion() {
   const pathname = usePathname();
-  const n = useNutrition();
+  const data = useNutritionData(); const session = useNutritionSession(); const n = { ...data, ...session };
   const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
   const { width } = useWindowDimensions();
   const speechWidth = companionSpeechMaxWidth(width);

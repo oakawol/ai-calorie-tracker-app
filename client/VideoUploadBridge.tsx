@@ -1,10 +1,10 @@
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
-import { useNutrition } from '../src/store';
+import { useNutritionSession } from '../src/store';
 import { reconcileVideoUploads } from '../src/lib/videoUploadQueue';
 
 export default function VideoUploadBridge() {
-  const nutrition = useNutrition();
+  const nutrition = useNutritionSession();
   const accountId = nutrition.user?.id ?? '';
 
   useEffect(() => {

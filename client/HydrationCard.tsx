@@ -4,7 +4,7 @@ import { FeedbackPressable } from './Motion';
 import { Droplets, Plus, Undo2 } from 'lucide-react-native';
 import { foodWaterEstimateMl, waterGoalMl } from '../shared/nutrition';
 import { useIsFocused } from 'expo-router';
-import { useNutrition } from '../src/store';
+import { useNutritionActions, useNutritionData, useNutritionSession } from '../src/store';
 import { hapticStrongSelection, hapticWaterDrop } from '../src/utils/haptics';
 import HydrationLiquid from './HydrationLiquid';
 import PhaseOneAnimation from './PhaseOneAnimation';
@@ -22,7 +22,7 @@ export function waterTotalMl(
 }
 
 export default function HydrationCard({ date }: { date?: string }) {
-  const n = useNutrition();
+  const data = useNutritionData(); const session = useNutritionSession(); const actions = useNutritionActions(); const n = { ...data, ...session, ...actions };
   const focused = useIsFocused();
   const day = date ?? n.selectedDate;
   const [busy, setBusy] = useState(false);
