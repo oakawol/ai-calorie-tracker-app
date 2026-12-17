@@ -507,7 +507,18 @@ export default function LogScreen() {
   const [barcode, setBarcode] = useState('');
   const [aiHint, setAiHint] = useState('');
   const [facing, setFacing] = useState<'back' | 'front'>('back');
-  const [foodCamera, setFoodCamera] = useState<{ open: boolean; gallery: boolean }>({ open: false, gallery: false });
+  const [foodCamera, setFoodCamera] = useState<{ open: boolean; gallery: boolean; session: number }>({ open: false, gallery: false, session: 0 });
+  const foodCameraTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openFoodCamera = React.useCallback((gallery: boolean) => {
+    if (foodCameraTimer.current) clearTimeout(foodCameraTimer.current);
+    setFoodCamera(current => ({ open: false, gallery, session: current.session + 1 }));
+    foodCameraTimer.current = setTimeout(() => {
+      setFoodCamera(current => ({ open: true, gallery, session: current.session + 1 }));
+    }, 90);
+  }, []);
+  useEffect(() => () => {
+    if (foodCameraTimer.current) clearTimeout(foodCameraTimer.current);
+  }, []);
   const [pendingPhoto, setPendingPhoto] = useState<PacketPhotoState | null>(null);
   const [packetPhotos, setPacketPhotos] = useState<{ front?: PacketPhotoState; back?: PacketPhotoState }>({});
   const [packetPhotoTarget, setPacketPhotoTarget] = useState<PacketPhotoTarget | null>(null);
@@ -527,13 +538,13 @@ export default function LogScreen() {
       const mapped: AddMode = params.mode === 'AI Photo' ? 'Photo' : params.mode === 'Describe' ? 'Voice' : params.mode === 'Quick Add' ? 'QuickAdd' : (params.mode as AddMode);
       if (['Photo', 'Voice', 'Search', 'Barcode', 'QuickAdd'].includes(mapped)) {
         setMode(mapped);
-        if (mapped === 'Photo') setFoodCamera({ open: true, gallery: false });
+        if (mapped === 'Photo') openFoodCamera(false);
         setMeal(['breakfast', 'lunch', 'dinner', 'snack'].includes(params.meal ?? '') ? params.meal as MealType : autoMeal());
       }
     } else if (['breakfast', 'lunch', 'dinner', 'snack'].includes(params.meal ?? '')) {
       setMeal(params.meal as MealType);
     }
-  }, [params.mode, params.meal, params.t]);
+  }, [openFoodCamera, params.mode, params.meal, params.t]);
   useFocusEffect(React.useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
 
   const run = async (fn: () => Promise<void>) => {
@@ -888,7 +899,7 @@ export default function LogScreen() {
     void hapticStrongSelection();
     setPacketPhotoTarget(target);
     setLabelScan(false);
-    setFoodCamera({ open: true, gallery });
+    openFoodCamera(gallery);
     setMessage(target === 'back'
       ? 'Take a clear photo of the nutrition table and pack weight on the back label.'
       : 'Take a clear photo of the front of the pack.');
@@ -1091,7 +1102,7 @@ export default function LogScreen() {
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
       {([['Photo', Camera], ['Voice', Sparkles], ['Search', Search], ['Barcode', ScanBarcode]] as const).map(([id, Icon]) =>
         <FeedbackPressable key={id} accessibilityRole="tab" accessibilityLabel={id} accessibilityState={{ selected: mode === id }}
-          onPress={() => { void hapticTabSelect(); setMode(id); latch.current = false; setMessage(''); if (id === 'Photo') setFoodCamera({ open: true, gallery: false }); }}
+          onPress={() => { void hapticTabSelect(); setMode(id); latch.current = false; setMessage(''); if (id === 'Photo') openFoodCamera(false); }}
           style={{ flexGrow: 1, flexBasis: compact ? '47%' : '22%', minWidth: 0, minHeight: 48, flexDirection: 'row', gap: 6, justifyContent: 'center', alignItems: 'center', paddingVertical: 12, borderRadius: 14, backgroundColor: mode === id ? C.coral : C.card, borderColor: mode === id ? C.coral : C.line, borderWidth: 1 }}>
           <Icon size={16} color={mode === id ? C.onAccent : C.muted} />
           <Text style={{ fontSize: 12, color: mode === id ? C.onAccent : C.muted, fontWeight: '800' }}>{id}</Text>
@@ -1260,7 +1271,7 @@ export default function LogScreen() {
       {mode === 'Photo' && <View style={{ flexDirection: 'row', gap: 12 }}>
         {([['Gallery', Images, 'Pick a meal photo'], ['Camera', Camera, 'Take a fresh photo']] as const).map(([label, Icon, note]) =>
           <FeedbackPressable key={label} accessibilityRole="button" accessibilityLabel={'Choose ' + label.toLowerCase()}
-            onPress={() => { void hapticTabSelect(); setFoodCamera({ open: true, gallery: label === 'Gallery' }); }}
+            onPress={() => { void hapticTabSelect(); openFoodCamera(label === 'Gallery'); }}
             style={{ flex: 1, minWidth: 0, minHeight: 112, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 20, padding: 14, gap: 8 }}>
             <Icon color={C.text} size={27} />
             <Text style={{ color: C.text, fontSize: 18, fontWeight: '900' }}>{label}</Text>
@@ -1288,7 +1299,7 @@ export default function LogScreen() {
           <Button title="AI read nutrition label photo" onPress={() => {
             setAiHint('');
             setMode('Photo');
-            setFoodCamera({ open: true, gallery: false });
+            openFoodCamera(false);
             setMessage('Take a clear photo of the nutrition table on the packet. AI will read the printed numbers.');
           }} />
           <Button title="Enter label numbers manually" secondary onPress={() => setMode('QuickAdd')} />
@@ -1601,18 +1612,19 @@ export default function LogScreen() {
       {addFlow}
       <View style={{ height: 18 }} />
     </Page>
-    <FoodCamera
-      visible={foodCamera.open}
+    {foodCamera.open && <FoodCamera
+      key={foodCamera.session}
+      visible
       initialGallery={foodCamera.gallery}
       chipLabel={packetPhotoTarget === 'front' ? '1 · Front' : packetPhotoTarget === 'back' ? '2 · Back label' : missingBarcode || labelScan ? 'Nutrition label' : mealLabel(meal) + ' · ' + (n.selectedDate === today ? 'Today' : n.selectedDate)}
       hint={aiHint}
       onHintChange={setAiHint}
       actionLabel={packetPhotoTarget === 'front' ? 'Add front photo' : packetPhotoTarget === 'back' ? 'Add back label' : 'Analyze meal'}
       showHint={!packetPhotoTarget}
-      onClose={() => { setFoodCamera({ open: false, gallery: false }); setPacketPhotoTarget(null); }}
+      onClose={() => { setFoodCamera(current => ({ open: false, gallery: false, session: current.session + 1 })); setPacketPhotoTarget(null); }}
       onAnalyze={(base64, dataUri) => {
         const target = packetPhotoTarget;
-        setFoodCamera({ open: false, gallery: false });
+        setFoodCamera(current => ({ open: false, gallery: false, session: current.session + 1 }));
         if (target) {
           void hapticStrongSelection();
           setPacketPhotos(current => ({ ...current, [target]: { base64, dataUri } }));
@@ -1625,7 +1637,7 @@ export default function LogScreen() {
         }
         analyzePhoto(base64, dataUri);
       }}
-    />
+    />}
     <Modal visible={!!food && !foodCamera.open} transparent animationType="fade" onRequestClose={closePreview}>
       <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.56)', justifyContent: 'center', paddingHorizontal: tiny ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 10 }}>
         <ScrollView style={{ maxHeight: '100%', width: '100%' }} contentContainerStyle={{ alignItems: 'center', paddingVertical: 4 }} showsVerticalScrollIndicator={false}>

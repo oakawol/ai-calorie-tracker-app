@@ -53,3 +53,14 @@ describe('full screen food camera', () => {
     expect(log).not.toContain('configured server scanner');
   });
 });
+
+
+describe('food camera reopening', () => {
+  it('mounts a fresh camera session for every Gallery and Camera tap', () => {
+    expect(log).toContain('openFoodCamera(label === \'Gallery\')');
+    expect(log).toContain('foodCamera.open && <FoodCamera');
+    expect(log).toContain('key={foodCamera.session}');
+    expect(log).toContain('session: current.session + 1');
+    expect(log).not.toContain('setFoodCamera({ open: true');
+  });
+});
