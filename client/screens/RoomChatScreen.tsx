@@ -16,7 +16,7 @@ import {
 } from '../../src/lib/roomChat';
 import { consumePendingChatRoom, registerChatNotifications, setActiveChatRoom } from '../../src/services/chatNotifications';
 import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
-import { chatComposerBottomMargin } from '../../shared/chatKeyboard';
+import { chatComposerBottomMargin, chatKeyboardAnimationDuration } from '../../shared/chatKeyboard';
 import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { dmChatTheme } from '../../shared/chatContrast';
 import { REACTION_CHIP_RESERVED_SPACE, reactionChipAnchor, reactionChipSummary } from '../../shared/chatReactions';
@@ -1190,6 +1190,7 @@ function VideoBubble({ roomId, message, colors, onOpen }: { roomId: string; mess
 function SheetModal({ visible, onClose, children }: { visible: boolean; onClose: () => void; children: React.ReactNode }) {
   const { colors } = useAppTheme();
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const keyboardPadding = useRef(new Animated.Value(0)).current;
   const translateY = useRef(new Animated.Value(0)).current;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -1200,6 +1201,16 @@ function SheetModal({ visible, onClose, children }: { visible: boolean; onClose:
     const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardHeight(0));
     return () => { show.remove(); frame.remove(); hide.remove(); };
   }, [visible, translateY]);
+  useEffect(() => {
+    const animation = Animated.timing(keyboardPadding, {
+      toValue: keyboardHeight,
+      duration: chatKeyboardAnimationDuration(Platform.OS),
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [keyboardHeight, keyboardPadding]);
   const pan = useRef(PanResponder.create({
     onMoveShouldSetPanResponder: (_event, gesture) => gesture.dy > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
     onPanResponderMove: (_event, gesture) => { if (gesture.dy > 0) translateY.setValue(gesture.dy); },
@@ -1219,7 +1230,7 @@ function SheetModal({ visible, onClose, children }: { visible: boolean; onClose:
   })).current;
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={[styles.modalWrap, { paddingBottom: keyboardHeight, backgroundColor: colors.bg }]}>
+      <Animated.View style={[styles.modalWrap, { paddingBottom: keyboardPadding, backgroundColor: colors.bg }]}>
         <FeedbackPressable feedback={false} accessibilityLabel="Close sheet" onPress={onClose} style={StyleSheet.absoluteFill} />
         <Animated.View style={{ transform: [{ translateY }] }}>
           <View {...pan.panHandlers} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 30, zIndex: 5, alignItems: 'center', paddingTop: 9 }}>
@@ -1227,7 +1238,7 @@ function SheetModal({ visible, onClose, children }: { visible: boolean; onClose:
           </View>
           {children}
         </Animated.View>
-      </View>
+      </Animated.View>
     </Modal>
   );
 }
@@ -1424,7 +1435,7 @@ function mentionQueryForDraft(value: string): string | null {
 const RoomComposer = forwardRef<RoomComposerHandle, {
   initialValue: string;
   busy: boolean;
-  composerBottom: number;
+  composerBottom: Animated.Value;
   dm: ReturnType<typeof dmChatTheme>;
   floatingGlass: ReturnType<typeof floatingChatGlass>;
   onChangeText: (value: string) => void;
@@ -1444,7 +1455,7 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
   }), []);
   const hasText = text.trim().length > 0;
   return (
-    <View style={[styles.composer, styles.floatingGlass, { backgroundColor: floatingGlass.composer, borderColor: floatingGlass.border, marginBottom: composerBottom }]}>
+    <Animated.View style={[styles.composer, styles.floatingGlass, { backgroundColor: floatingGlass.composer, borderColor: floatingGlass.border, marginBottom: composerBottom }]}>
       <FeedbackPressable accessibilityLabel="Camera" onPress={onCamera} style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: dm.accent, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
         <Camera size={23} color="#FFFFFF" fill="#FFFFFF" />
       </FeedbackPressable>
@@ -1482,7 +1493,7 @@ const RoomComposer = forwardRef<RoomComposerHandle, {
           </FeedbackPressable>
         </>
       )}
-    </View>
+    </Animated.View>
   );
 });
 
@@ -1490,7 +1501,7 @@ function RecordingComposer({ recorder, paused, busy, composerBottom, dm, dataRef
   recorder: ReturnType<typeof useAudioRecorder>;
   paused: boolean;
   busy: boolean;
-  composerBottom: number;
+  composerBottom: Animated.Value;
   dm: ReturnType<typeof dmChatTheme>;
   dataRef: React.MutableRefObject<{ durationMs: number; samples: number[] }>;
   onStopPreview: () => void;
@@ -1526,7 +1537,7 @@ function RecordingComposer({ recorder, paused, busy, composerBottom, dm, dataRef
   }, [onAutoStop, recordElapsedMs]);
 
   return (
-    <View style={{ marginHorizontal: 10, marginBottom: composerBottom }}>
+    <Animated.View style={{ marginHorizontal: 10, marginBottom: composerBottom }}>
       <LinearGradient
         colors={['#5B21D6', '#7C3AED', '#9333EA']}
         start={{ x: 0, y: 0.5 }}
@@ -1554,7 +1565,7 @@ function RecordingComposer({ recorder, paused, busy, composerBottom, dm, dataRef
           </FeedbackPressable>
         </View>
       </View>
-    </View>
+    </Animated.View>
   );
 }
 
@@ -1789,10 +1800,23 @@ export default function RoomChatScreen() {
   const insets = useSafeAreaInsets();
   const floatingHeader = floatingChatHeaderLayout(windowWidth);
   const floatingHeaderClearance = floatingChatHeaderClearance(windowWidth, insets.top);
-  const composerBottom = keyboardOpen ? keyboardHeight + 12 : Math.max(14, insets.bottom + 8);
+  const composerBottomTarget = keyboardOpen ? keyboardHeight + 12 : Math.max(14, insets.bottom + 8);
+  const composerBottom = useRef(new Animated.Value(Math.max(14, insets.bottom + 8))).current;
+  const keyboardDurationRef = useRef(240);
+  useEffect(() => {
+    const animation = Animated.timing(composerBottom, {
+      toValue: composerBottomTarget,
+      duration: keyboardDurationRef.current,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [composerBottom, composerBottomTarget]);
 
   useEffect(() => {
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', event => {
+      keyboardDurationRef.current = chatKeyboardAnimationDuration(Platform.OS, event.duration);
       setKeyboardOpen(true);
       const nextHeight = event.endCoordinates?.height ?? 0;
       setKeyboardHeight(current => Math.abs(current - nextHeight) > 0.5 ? nextHeight : current);
@@ -1801,7 +1825,8 @@ export default function RoomChatScreen() {
       const nextHeight = event.endCoordinates?.height ?? 0;
       setKeyboardHeight(current => Math.abs(current - nextHeight) > 0.5 ? nextHeight : current);
     });
-    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => {
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', event => {
+      keyboardDurationRef.current = chatKeyboardAnimationDuration(Platform.OS, event.duration);
       setKeyboardOpen(false);
       setKeyboardHeight(0);
     });
@@ -4432,7 +4457,7 @@ export default function RoomChatScreen() {
         colors={colors}
       />
       {voicePreview ? (
-        <View style={{ marginBottom: composerBottom }}>
+        <Animated.View style={{ marginBottom: composerBottom }}>
           <VoicePreviewBar
             uri={voicePreview.uri}
             durationMs={voicePreview.durationMs}
@@ -4442,7 +4467,7 @@ export default function RoomChatScreen() {
             onDelete={deleteVoicePreview}
             onSend={sendVoicePreview}
           />
-        </View>
+        </Animated.View>
       ) : recording ? (
         <RecordingComposer
           recorder={recorder}

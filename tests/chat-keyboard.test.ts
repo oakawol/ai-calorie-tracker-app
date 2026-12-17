@@ -4,6 +4,7 @@ import {
   CHAT_KEYBOARD_GAP,
   chatComposerBottomMargin,
   chatComposerBottomPadding,
+  chatKeyboardAnimationDuration,
   chatKeyboardBehavior,
 } from '../shared/chatKeyboard';
 
@@ -21,6 +22,13 @@ describe('chat keyboard handling', () => {
     expect(chatComposerBottomMargin(true, true)).toBe(24);
     expect(chatComposerBottomPadding(true)).toBe(24);
     expect(chatComposerBottomPadding(false)).toBe(18);
+  });
+
+  it('glides the composer on Android and follows iOS timing', () => {
+    expect(chatKeyboardAnimationDuration('android')).toBe(240);
+    expect(chatKeyboardAnimationDuration('android', 0)).toBe(240);
+    expect(chatKeyboardAnimationDuration('ios', 250)).toBe(250);
+    expect(chatKeyboardAnimationDuration('ios')).toBe(240);
   });
 
   it('shares one baseline for placeholder cursor and typed text', () => {

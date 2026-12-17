@@ -1,6 +1,6 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Text, TextInput, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Text, TextInput, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
@@ -10,7 +10,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { parseChatAction, scaleChatFood, waterTotalMlForDay, type ChatAction } from '../../shared/chatActions';
 import { buildChatContext } from '../../shared/chatContext';
 import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
-import { chatComposerBottomPadding, chatKeyboardBehavior } from '../../shared/chatKeyboard';
+import { chatComposerBottomPadding, chatKeyboardAnimationDuration, chatKeyboardBehavior } from '../../shared/chatKeyboard';
 import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { mergeChatMessages, parseChatMarkdown } from '../../shared/chatText';
 import { localDate } from '../../shared/dates';
@@ -331,6 +331,8 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   const [recording, setRecording] = useState(false);
   const [voiceNote, setVoiceNote] = useState('');
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const keyboardDurationRef = useRef(240);
+  const composerPadding = useRef(new Animated.Value(18)).current;
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [actionCards, setActionCards] = useState<Record<string, ActionCardState>>({});
   const [memories, setMemories] = useState<CoachMemory[]>([]);
@@ -367,10 +369,27 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   }, [aiProcessing]));
 
   useEffect(() => {
-    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setKeyboardOpen(true));
-    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardOpen(false));
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', event => {
+      keyboardDurationRef.current = chatKeyboardAnimationDuration(Platform.OS, event.duration);
+      setKeyboardOpen(true);
+    });
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', event => {
+      keyboardDurationRef.current = chatKeyboardAnimationDuration(Platform.OS, event.duration);
+      setKeyboardOpen(false);
+    });
     return () => { show.remove(); hide.remove(); };
   }, []);
+
+  useEffect(() => {
+    const animation = Animated.timing(composerPadding, {
+      toValue: keyboardOpen ? chatComposerBottomPadding(true) : Math.max(14, insets.bottom + 8),
+      duration: keyboardDurationRef.current,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [composerPadding, insets.bottom, keyboardOpen]);
 
   useEffect(() => {
     Animated.spring(drawerAnim, { toValue: drawer ? 1 : 0, damping: 22, stiffness: 210, mass: 0.9, useNativeDriver: true }).start();
@@ -1443,7 +1462,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         )}
       />
       {signedIn && (
-        <View style={{ paddingHorizontal: compactChat ? 8 : 12, paddingTop: 8, paddingBottom: keyboardOpen ? chatComposerBottomPadding(true) : Math.max(14, insets.bottom + 8), backgroundColor: C.bg }}>
+        <Animated.View style={{ paddingHorizontal: compactChat ? 8 : 12, paddingTop: 8, paddingBottom: composerPadding, backgroundColor: C.bg }}>
           {!!voiceNote && <Text style={{ color: C.muted, fontSize: 11, textAlign: 'center', marginBottom: 6 }}>{voiceNote}</Text>}
           {!!photo && (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
@@ -1465,7 +1484,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
             onToggleDictation={handleToggleDictation}
             onVoicePress={handleVoicePress}
           />
-        </View>
+        </Animated.View>
       )}
 
       <AiCoachVoiceModal
