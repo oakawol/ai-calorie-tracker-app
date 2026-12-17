@@ -115,7 +115,7 @@ async function assertVersionIsNewerThanLive() {
 await assertVersionIsNewerThanLive();
 
 function run(command, commandArgs, options = {}) {
-  const result = spawnSync(command, commandArgs, { cwd: root, stdio: options.capture ? 'pipe' : 'inherit', encoding: 'utf8' });
+  const result = spawnSync(command, commandArgs, { cwd: root, stdio: options.capture ? 'pipe' : 'inherit', encoding: 'utf8', shell: process.platform === 'win32' });
   if (result.status !== 0) {
     if (options.capture) process.stderr.write(result.stderr || '');
     console.error(`Command failed: ${command} ${commandArgs.join(' ')}`);
