@@ -44,6 +44,10 @@ import {
   mp4HasFastStart, parseVideoProbe, videoCompressionPlan, videoScaleFilter,
 } from './video-compression.mjs';
 import { cleanChatVoiceNote, voiceNoisePlan } from './voice-noise.mjs';
+import {
+  CHAT_GAME_TYPES, ChatGameError, applyChatGameAction, chatGameNotice, chatGameText,
+  createChatGame, publicChatGame,
+} from './chat-games.mjs';
 import { createIndoreWeatherCache } from './weather.mjs';
 import {
   extractFirstLinkUrl, fallbackLinkPreview, fetchLinkPreviewData,
@@ -252,7 +256,7 @@ for (const [column, type] of [
   ['media_name', 'TEXT'], ['media_width', 'INTEGER'], ['media_height', 'INTEGER'],
   ['media_original', 'INTEGER NOT NULL DEFAULT 0'], ['forwarded', 'INTEGER NOT NULL DEFAULT 0'],
   ['client_message_id', 'TEXT'], ['mentions_json', 'TEXT'],
-  ['link_preview_json', 'TEXT'], ['link_preview_url_hash', 'TEXT'], ['waveform_json', 'TEXT'], ['steps_json', 'TEXT'],
+  ['link_preview_json', 'TEXT'], ['link_preview_url_hash', 'TEXT'], ['waveform_json', 'TEXT'], ['steps_json', 'TEXT'], ['game_json', 'TEXT'],
   ['album_id', 'TEXT'], ['album_index', 'INTEGER'], ['album_count', 'INTEGER'],
   ['media_original_mime', 'TEXT'], ['media_original_bytes', 'INTEGER'],
   ['media_preview_mime', 'TEXT'], ['media_preview_bytes', 'INTEGER'],
@@ -2889,7 +2893,7 @@ function cleanStepsSnapshot(value) {
 function stepsSnapshotText(snapshot) {
   return `My steps today: ${snapshot.steps.toLocaleString('en-IN')} of ${snapshot.goal.toLocaleString('en-IN')} steps`;
 }
-function serializeRoomMessage(row, members) {
+function serializeRoomMessage(row, members, viewerId = null) {
   const others = members.filter(member => member.user_id !== row.user_id && (member.joined_at || 0) <= row.created_at);
   const read = others.length > 0 && others.every(member => member.last_read_at >= row.created_at);
   const delivered = read || (others.length > 0 && others.every(member => Math.max(member.last_delivered_at || 0, member.last_read_at || 0) >= row.created_at));
@@ -2924,6 +2928,7 @@ function serializeRoomMessage(row, members) {
     linkPreview: publicLinkPreview(row),
     waveform: parseJsonColumn(row.waveform_json),
     steps: row.deleted ? undefined : cleanStepsSnapshot(parseJsonColumn(row.steps_json)) || undefined,
+    game: row.deleted || row.kind !== 'game' ? undefined : publicChatGame(parseJsonColumn(row.game_json), viewerId, now()) || undefined,
   };
 }
 function serializeWallpaper(room) {
@@ -2997,7 +3002,7 @@ function roomSummary(room, userId, onlineIds) {
     id: room.id, name: room.name, inviteCode: room.invite_code, ownerId: room.owner_id,
     createdAt: room.created_at, memberCount: members.length,
     members: members.map(member => serializeMember(member, onlineIds)),
-    unread, mentionUnread, lastMessage: last ? serializeRoomMessage(last, members) : null,
+    unread, mentionUnread, lastMessage: last ? serializeRoomMessage(last, members, userId) : null,
     firstUnreadId: unread > 0 ? unreadInfo(room.id, userId).firstUnreadId : null,
     firstUnreadAt: unread > 0 ? unreadInfo(room.id, userId).firstUnreadAt : null,
     lastReadAt: me?.last_read_at ?? 0,
@@ -3009,7 +3014,7 @@ function roomSummary(room, userId, onlineIds) {
     pinnedMessageIds: pinnedMessageIds(room.id, userId),
     pinnedMessages: pinnedMessageIds(room.id, userId).slice(-10).map(id => {
       const row = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(id, room.id);
-      return row ? serializeRoomMessage(row, members) : null;
+      return row ? serializeRoomMessage(row, members, userId) : null;
     }).filter(Boolean),
   };
 }
@@ -3048,6 +3053,27 @@ function broadcastToRoom(roomId, payload, exceptUserId = null) {
     payload.message.read = others.length > 0 && others.every(member => member.last_read_at >= payload.message.createdAt);
     payload.message.delivered = payload.message.read || (others.length > 0
       && others.every(member => Math.max(member.last_delivered_at || 0, member.last_read_at || 0) >= payload.message.createdAt));
+  }
+  return reached;
+}
+// Game messages are serialized per viewer. A shared payload would leak
+// a locked rock paper scissors choice or a face down memory card.
+function broadcastGameMessage(roomId, row, type = 'message_update', exceptUserId = null) {
+  const members = roomMembers(roomId);
+  const reached = [];
+  for (const member of members) {
+    if (member.user_id === exceptUserId) continue;
+    const message = serializeRoomMessage(row, members, member.user_id);
+    let sent = false;
+    for (const socket of roomSockets.get(member.user_id) || []) {
+      sent = wsSend(socket, { type, roomId, message }) || sent;
+    }
+    if (sent) reached.push(member.user_id);
+  }
+  if (type === 'message') {
+    for (const userId of reached) {
+      if (userId !== row.user_id) markRoomDelivered(roomId, userId, row.created_at);
+    }
   }
   return reached;
 }
@@ -4804,15 +4830,45 @@ function handleRoomSocket(req, socket) {
     }
   });
 }
+// Targeted game push for the player whose turn or result changed.
+// Muted rooms stay silent and an open room needs no banner.
+async function sendGamePush(room, notice, messageId) {
+  if (!notice?.userIds?.length) return;
+  const targets = roomMembers(room.id).filter(member => notice.userIds.includes(member.user_id) && member.muted !== 1);
+  if (!targets.length) return;
+  const messages = [];
+  for (const member of targets) {
+    if (isRoomOpenInForeground(member.user_id, room.id)) continue;
+    for (const row of db.prepare('SELECT token, platform, token_type FROM push_tokens WHERE user_id = ?').all(member.user_id)) {
+      messages.push({
+        to: row.token, platform: row.platform, tokenType: row.token_type || 'expo',
+        title: `🎮 ${room.name}`,
+        body: notice.text,
+        sound: 'default', priority: 'high', ttl: 86400, categoryId: 'oakawol-chat',
+        channelId: 'oakawol-chat', badge: unreadBadgeFor(member.user_id), mutableContent: true,
+        data: { url: '/chat', roomId: room.id, messageId, createdAt: now() },
+      });
+    }
+  }
+  await Promise.all([
+    sendPush(messages),
+    ...targets.map(member => sendNtfyCompanion(member.user_id, {
+      title: `🎮 ${room.name}`,
+      body: notice.text,
+      click: ntfyChatClickUrl(room.id),
+    }, { roomId: room.id })),
+  ]);
+}
 async function sendRoomPush(room, message) {
   const senderId = message.userId || message.user_id;
   const mentioned = new Set(message.mentions || []);
   const members = roomMembers(room.id).filter(member => member.user_id !== senderId);
   if (!members.length) return;
   const alertAllowed = member => member.muted !== 1 || (mentioned.has(member.user_id) && member.mention_notifications !== 0);
-  const preview = message.kind === 'image' ? '📷 Photo sent' : message.kind === 'video' ? '🎬 Video sent' : message.kind === 'voice' ? '🎤 Voice note received' : message.kind === 'document' ? `📄 ${message.fileName || 'Document'} sent` : message.kind === 'steps' ? `👣 ${message.text}` : String(message.text || '').slice(0, 120);
+  const preview = message.kind === 'image' ? '📷 Photo sent' : message.kind === 'video' ? '🎬 Video sent' : message.kind === 'voice' ? '🎤 Voice note received' : message.kind === 'document' ? `📄 ${message.fileName || 'Document'} sent` : message.kind === 'steps' ? `👣 ${message.text}` : message.kind === 'game' ? String(message.text || '🎮 Game invite') : String(message.text || '').slice(0, 120);
   const companionPreview = message.kind === 'document' ? '📄 Document sent'
     : message.kind === 'steps' ? '👣 Steps shared'
+    : message.kind === 'game' ? '🎮 Game invite'
     : preview;
   const messages = [];
   for (const member of members) {
@@ -5330,7 +5386,7 @@ const server = http.createServer(async (req, res) => {
       return res.end(html);
     }
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackConfigured: Boolean(GEMINI_API_KEY), scannerMultiImage: true, scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: SCANNER_CLOUDFLARE_MODEL, voiceLoggingParserFallbackModel: GEMINI_MODEL, cohereConfigured: false, chatModel: GEMINI_MODEL, chatFallbackModel: CHAT_MODEL, typedLoggingModel: SCANNER_CLOUDFLARE_MODEL, typedLoggingFallbackModel: GEMINI_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicPlayerPageConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive } });
+      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackConfigured: Boolean(GEMINI_API_KEY), scannerMultiImage: true, scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: SCANNER_CLOUDFLARE_MODEL, voiceLoggingParserFallbackModel: GEMINI_MODEL, cohereConfigured: false, chatModel: GEMINI_MODEL, chatFallbackModel: CHAT_MODEL, typedLoggingModel: SCANNER_CLOUDFLARE_MODEL, typedLoggingFallbackModel: GEMINI_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicPlayerPageConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive } });
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/updates/assets/')) return serveUpdateAsset(req, res, url);
@@ -6325,7 +6381,7 @@ const server = http.createServer(async (req, res) => {
         }
         return json(res, 404, { error: 'Music route not found.' });
       }
-      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|leave|read|delivered|wallpaper|icon|pin-room|mute-room|library|nicknames))?(?:\/((?!(?:media|original|preview|video-url|react|thumb|pin|forward|delete-for-me|undo-delete-for-me)(?:\/|$))[A-Za-z0-9_-]{1,80}))?(?:\/(media|original|preview|video-url|react|thumb|pin|forward|delete-for-me|undo-delete-for-me))?$/i);
+      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|games|leave|read|delivered|wallpaper|icon|pin-room|mute-room|library|nicknames))?(?:\/((?!(?:media|original|preview|video-url|react|thumb|pin|forward|delete-for-me|undo-delete-for-me|game)(?:\/|$))[A-Za-z0-9_-]{1,80}))?(?:\/(media|original|preview|video-url|react|thumb|pin|forward|delete-for-me|undo-delete-for-me|game))?$/i);
       if (!roomMatch) return json(res, 404, { error: 'Room not found.' });
       const [, roomId, section, messageId, action] = roomMatch;
       const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
@@ -6522,6 +6578,37 @@ const server = http.createServer(async (req, res) => {
         broadcastToRoom(roomId, { type: 'read', roomId, userId: user.id, at, receipts: roomReceipts(roomId) }, user.id);
         return json(res, 200, { ok: true, at, receipts: roomReceipts(roomId), ...unreadInfo(roomId, user.id) });
       }
+      if (section === 'games' && !messageId && req.method === 'POST') {
+        if (!rateLimit(`room-game-create:${user.id}`, 30, 60000)) return json(res, 429, { error: 'Too many game invites too quickly. Please wait a minute.' });
+        const body = await readBody(req);
+        const clientMessageId = cleanClientMessageId(body.clientMessageId);
+        if (clientMessageId) {
+          const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
+          if (existing) return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId), user.id), deduped: true });
+        }
+        let game;
+        try {
+          game = createChatGame({ gameType: String(body.gameType || ''), hostId: user.id, hostName: memberName(member), at: now() });
+        } catch (error) {
+          if (error instanceof ChatGameError) return json(res, error.status, { error: error.message });
+          throw error;
+        }
+        const row = {
+          id: crypto.randomUUID(), room_id: roomId, user_id: user.id,
+          sender_name: memberName(member), sender_avatar: member.avatar_id,
+          kind: 'game', text: chatGameText(game), reply_to: null, mime_type: null,
+          bytes: 0, duration_ms: 0, created_at: now(), edited_at: null, deleted: 0,
+          media_status: 'ready', client_message_id: clientMessageId,
+          game_json: JSON.stringify(game),
+        };
+        db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, client_message_id, game_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.client_message_id, row.game_json);
+        db.prepare('UPDATE room_members SET last_read_at = ?, last_delivered_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, row.created_at, roomId, user.id);
+        const message = serializeRoomMessage(row, roomMembers(roomId), user.id);
+        broadcastGameMessage(roomId, row, 'message', user.id);
+        void sendRoomPush(room, message);
+        return json(res, 201, { message });
+      }
       if (section === 'messages' && !messageId && req.method === 'GET') {
         const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 50)));
         const before = Number(url.searchParams.get('before') || 0);
@@ -6533,7 +6620,7 @@ const server = http.createServer(async (req, res) => {
           const afterRows = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) AND (created_at > ? OR (created_at = ? AND rowid > ?)) ORDER BY created_at ASC, rowid ASC LIMIT 20').all(roomId, user.id, target.created_at, target.created_at, target.rowid);
           const membersAround = roomMembers(roomId);
           return json(res, 200, {
-            messages: [...beforeRows.reverse(), ...afterRows].map(row => serializeRoomMessage(row, membersAround)),
+            messages: [...beforeRows.reverse(), ...afterRows].map(row => serializeRoomMessage(row, membersAround, user.id)),
             hasMore: beforeRows.length === 50,
             pinnedMessageIds: pinnedMessageIds(roomId, user.id),
           });
@@ -6546,7 +6633,7 @@ const server = http.createServer(async (req, res) => {
             ? db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?').all(roomId, user.id, before, limit)
             : db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) ORDER BY created_at DESC, rowid DESC LIMIT ?').all(roomId, user.id, limit);
         const members = roomMembers(roomId);
-        return json(res, 200, { messages: rows.reverse().map(row => serializeRoomMessage(row, members)), hasMore: rows.length === limit, pinnedMessageIds: pinnedMessageIds(roomId, user.id), ...unreadInfo(roomId, user.id) });
+        return json(res, 200, { messages: rows.reverse().map(row => serializeRoomMessage(row, members, user.id)), hasMore: rows.length === limit, pinnedMessageIds: pinnedMessageIds(roomId, user.id), ...unreadInfo(roomId, user.id) });
       }
       if (section === 'messages' && !messageId && req.method === 'POST') {
         if (!rateLimit(`room-message:${user.id}`, 120, 60000)) return json(res, 429, { error: 'Too many messages too quickly. Please wait a minute.' });
@@ -6662,6 +6749,42 @@ const server = http.createServer(async (req, res) => {
       if (section === 'messages' && messageId) {
         const row = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(messageId, roomId);
         if (!row) return json(res, 404, { error: 'Message not found.' });
+        if (req.method === 'POST' && action === 'game') {
+          if (row.deleted || row.kind !== 'game') return json(res, 400, { error: 'This message is not a game.' });
+          if (!rateLimit(`room-game-move:${user.id}`, 240, 60000)) return json(res, 429, { error: 'Too many game moves too quickly. Please wait a minute.' });
+          const body = await readBody(req);
+          const before = parseJsonColumn(row.game_json);
+          let after;
+          try {
+            after = applyChatGameAction(before, {
+              userId: user.id,
+              userName: memberName(member),
+              action: body,
+              at: now(),
+              memberIds: roomMembers(roomId).map(entry => entry.user_id),
+            });
+          } catch (error) {
+            if (error instanceof ChatGameError) {
+              if (error.game) {
+                const expiredRow = { ...row, text: chatGameText(error.game), game_json: JSON.stringify(error.game) };
+                db.prepare('UPDATE room_messages SET text = ?, game_json = ? WHERE id = ? AND room_id = ?')
+                  .run(expiredRow.text, expiredRow.game_json, messageId, roomId);
+                broadcastGameMessage(roomId, expiredRow);
+                return json(res, error.status, { error: error.message, message: serializeRoomMessage(expiredRow, roomMembers(roomId), user.id) });
+              }
+              return json(res, error.status, { error: error.message, message: serializeRoomMessage(row, roomMembers(roomId), user.id) });
+            }
+            throw error;
+          }
+          const updatedRow = { ...row, text: chatGameText(after), game_json: JSON.stringify(after) };
+          db.prepare('UPDATE room_messages SET text = ?, game_json = ? WHERE id = ? AND room_id = ?')
+            .run(updatedRow.text, updatedRow.game_json, messageId, roomId);
+          broadcastGameMessage(roomId, updatedRow);
+          const notice = chatGameNotice(before, after, user.id);
+          if (notice) void sendGamePush(room, notice, messageId);
+          return json(res, 200, { message: serializeRoomMessage(updatedRow, roomMembers(roomId), user.id) });
+        }
+
         if (req.method === 'GET' && (action === 'link-image' || action === 'link-favicon')) {
           if (row.deleted) return json(res, 404, { error: 'Link preview image not found.' });
           if (!rateLimit(`room-link-image:${user.id}`, 1200, 3600000)) return json(res, 429, { error: 'Too many link preview requests.' });
@@ -6826,7 +6949,7 @@ const server = http.createServer(async (req, res) => {
         }
 
         if (req.method === 'POST' && action === 'forward') {
-          if (row.deleted || row.kind === 'system') return json(res, 400, { error: 'This message cannot be forwarded.' });
+          if (row.deleted || row.kind === 'system' || row.kind === 'game') return json(res, 400, { error: 'This message cannot be forwarded.' });
           if (row.media_status === 'processing') return json(res, 409, { error: 'That video is still being prepared. Forward it again shortly.' });
           if (!rateLimit(`room-forward:${user.id}`, 60, 3600000)) return json(res, 429, { error: 'Too many forwards. Please wait a moment.' });
           const body = await readBody(req);
@@ -6892,7 +7015,7 @@ const server = http.createServer(async (req, res) => {
             db.prepare('DELETE FROM room_pins WHERE room_id = ? AND message_id = ?').run(roomId, messageId);
           }
           const pins = pinnedMessageIds(roomId);
-          const message = serializeRoomMessage(row, roomMembers(roomId));
+          const message = serializeRoomMessage(row, roomMembers(roomId), user.id);
           broadcastToRoom(roomId, { type: 'pins', roomId, pinnedMessageIds: pins });
           return json(res, 200, { ok: true, pinned: body.pinned, pinnedMessageIds: pins, message });
         }
@@ -6903,8 +7026,9 @@ const server = http.createServer(async (req, res) => {
           if (emoji && !ROOM_REACTIONS.has(emoji)) return json(res, 400, { error: 'That reaction is not valid.' });
           if (!emoji) db.prepare('DELETE FROM room_reactions WHERE message_id = ? AND user_id = ?').run(messageId, user.id);
           else db.prepare('INSERT INTO room_reactions (message_id, user_id, emoji) VALUES (?, ?, ?) ON CONFLICT(message_id, user_id) DO UPDATE SET emoji = excluded.emoji').run(messageId, user.id, emoji);
-          const message = serializeRoomMessage(row, roomMembers(roomId));
-          broadcastToRoom(roomId, { type: 'message_update', roomId, message });
+          const message = serializeRoomMessage(row, roomMembers(roomId), user.id);
+          if (row.kind === 'game') broadcastGameMessage(roomId, row);
+          else broadcastToRoom(roomId, { type: 'message_update', roomId, message });
           return json(res, 200, { message });
         }
         if (req.method === 'POST' && (action === 'delete-for-me' || action === 'undo-delete-for-me')) {
@@ -6927,10 +7051,10 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'DELETE' && !action) {
           const wasPinned = db.prepare('SELECT message_id FROM room_pins WHERE room_id = ? AND message_id = ?').get(roomId, messageId);
           if (wasPinned) db.prepare('DELETE FROM room_pins WHERE room_id = ? AND message_id = ?').run(roomId, messageId);
-          db.prepare('UPDATE room_messages SET deleted = 1, text = ?, mentions_json = NULL, link_preview_json = NULL, link_preview_url_hash = NULL, steps_json = NULL WHERE id = ?').run('', messageId);
+          db.prepare('UPDATE room_messages SET deleted = 1, text = ?, mentions_json = NULL, link_preview_json = NULL, link_preview_url_hash = NULL, steps_json = NULL, game_json = NULL WHERE id = ?').run('', messageId);
           deleteRoomMediaFiles(row);
           if (row.media_r2_key) void deleteR2VideoIfUnreferenced(row.media_r2_key, row.id);
-          const message = serializeRoomMessage({ ...row, deleted: 1, text: '', steps_json: null }, roomMembers(roomId));
+          const message = serializeRoomMessage({ ...row, deleted: 1, text: '', steps_json: null, game_json: null }, roomMembers(roomId), user.id);
           if (wasPinned) broadcastToRoom(roomId, { type: 'pins', roomId, pinnedMessageIds: pinnedMessageIds(roomId) });
           broadcastToRoom(roomId, { type: 'message_update', roomId, message });
           return json(res, 200, { message });
