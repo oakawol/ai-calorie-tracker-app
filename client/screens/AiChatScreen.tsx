@@ -1375,8 +1375,8 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
           </View>
         ) : (
           <View style={{ flexDirection: 'row', gap: 9, alignItems: 'flex-end', maxWidth: '98%', minWidth: 0 }}>
-            <View style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 14, padding: 3 }}>
-              <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={38} pose="idle" />
+            <View style={{ backgroundColor: activeAiTheme ? activeAiTheme.rxBg : C.cardInner, borderColor: activeAiTheme ? activeAiTheme.rxBorder : C.line, borderWidth: 1, borderRadius: 14, padding: 3 }}>
+              <OrbitCoachBot state="listening" volume={thinkingVolume} reducedMotion={reducedMotion} size={38} />
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <View style={{ backgroundColor: activeAiTheme ? activeAiTheme.rxBg : C.card, borderColor: activeAiTheme ? activeAiTheme.rxBorder : C.line, borderWidth: 1.5, borderRadius: 21, borderBottomLeftRadius: 7, paddingHorizontal: 16, paddingVertical: 12 }}>
@@ -1423,8 +1423,8 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         <FeedbackPressable accessibilityLabel="Back to Social" onPress={() => onBack ? onBack() : router.navigate('/chat' as never)} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}>
           <ArrowLeft size={21} color={C.text} />
         </FeedbackPressable>
-        <View style={{ width: 44, height: 44, flexShrink: 0, borderRadius: 22, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: C.cardInner }}>
-          <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={36} pose="standing" />
+        <View style={{ width: 44, height: 44, flexShrink: 0, borderRadius: 22, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+          <OrbitCoachBot state={busy ? 'thinking' : 'listening'} volume={thinkingVolume} reducedMotion={reducedMotion} size={38} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ color: C.text, fontSize: 19, lineHeight: 22, fontWeight: '900' }}>AI Coach</Text>
@@ -1476,7 +1476,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         ListHeaderComponent={!signedIn ? (
           <Card>
             <View style={{ alignItems: 'center', gap: 12, paddingVertical: 8 }}>
-              <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={76} pose="standing" />
+              <OrbitCoachBot state="listening" volume={thinkingVolume} reducedMotion={reducedMotion} size={74} />
               <Text style={[s.label, { textAlign: 'center' }]}>Please sign in first</Text>
               <Text style={[s.sub, { textAlign: 'center' }]}>AI Coach uses a summary of your private diary, so you need to sign in with your Oakawol email account.</Text>
             </View>
@@ -1593,8 +1593,8 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         <View style={{ flex: 1, flexDirection: 'row' }}>
           <Animated.View style={{ width: '86%', maxWidth: 340, paddingTop: insets.top + 18, paddingBottom: insets.bottom + 16, backgroundColor: C.bg, borderRightColor: '#A855F7', borderRightWidth: 2, paddingHorizontal: 18, gap: 14, transform: [{ translateX: drawerAnim.interpolate({ inputRange: [0, 1], outputRange: [-350, 0] }) }] }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11 }}>
-              <View style={{ width: 52, height: 52, borderRadius: 26, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: C.cardInner }}>
-                <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={44} pose="standing" />
+              <View style={{ width: 52, height: 52, borderRadius: 26, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+                <OrbitCoachBot state="listening" volume={thinkingVolume} reducedMotion={reducedMotion} size={46} />
                 <View style={{ position: 'absolute', right: -1, bottom: 1, width: 14, height: 14, borderRadius: 7, backgroundColor: '#7C3AED', borderWidth: 2, borderColor: C.bg, alignItems: 'center', justifyContent: 'center' }}>
                   <Sparkles size={8} color="#FFFFFF" />
                 </View>

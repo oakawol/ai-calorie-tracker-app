@@ -399,9 +399,14 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
       if (type === 'turn_complete') {
         assistantTurnClosedRef.current = true;
         assistantCompleteRef.current = true;
-        speakingUntilRef.current = Math.max(speakingUntilRef.current, playbackEndRef.current + 700);
+        suppressAssistantAudioUntilRef.current = 0;
+        const nowMs = Date.now();
+        playbackEndRef.current = Math.min(playbackEndRef.current, nowMs + 450);
+        speakingUntilRef.current = Math.max(nowMs + 350, playbackEndRef.current + 250);
         echoTailUntilRef.current = speakingUntilRef.current;
-        lastAssistantAtRef.current = Date.now();
+        micBufferRef.current = [];
+        micBytesRef.current = 0;
+        lastAssistantAtRef.current = nowMs;
         rememberTranscript('assistant', assistantCaptionRef.current);
         releasePendingUserCaption();
         setState('listening');
@@ -548,11 +553,17 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
         const cleaned = echoWindow && reference.length
           ? subtractEchoReference(bytes, reference)
           : { bytes, echoRemoved: false, correlation: 0, residualLevel: originalLevel, delaySamples: 0 };
+        const bargeIn = actualPlayback && shouldLocalBargeIn(cleaned, originalLevel);
+        if (echoWindow && !bargeIn) {
+          micBufferRef.current = [];
+          micBytesRef.current = 0;
+          return;
+        }
         micBufferRef.current.push(cleaned.bytes);
         micBytesRef.current += cleaned.bytes.length;
-        if (actualPlayback && shouldLocalBargeIn(cleaned, originalLevel)) {
+        if (bargeIn) {
           playbackEndRef.current = nowMs;
-          echoTailUntilRef.current = nowMs + 900;
+          echoTailUntilRef.current = nowMs + 350;
           speakingUntilRef.current = echoTailUntilRef.current;
           suppressAssistantAudioUntilRef.current = nowMs + 1500;
           assistantTurnClosedRef.current = true;
@@ -752,7 +763,10 @@ export default function AiCoachVoiceModal({ visible, context, conversationId, on
                 if (state === 'speaking') {
                   assistantTurnClosedRef.current = true;
                   assistantCompleteRef.current = true;
+                  playbackEndRef.current = 0;
+                  echoTailUntilRef.current = 0;
                   speakingUntilRef.current = 0;
+                  suppressAssistantAudioUntilRef.current = 0;
                   setState('listening');
                 }
                 void hapticStrongSelection();

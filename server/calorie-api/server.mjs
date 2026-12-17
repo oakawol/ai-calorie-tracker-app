@@ -4655,9 +4655,13 @@ function handleCoachVoiceSocket(req, socket) {
         chunk.startMs <= micNow + 250 && chunk.endMs >= micNow - 2400);
       echoReferenceChunks = echoReferenceChunks.filter(chunk => chunk.endMs >= micNow - 5000);
       const echoReference = Buffer.concat(referenceChunks.map(chunk => chunk.buffer));
-      const cleaned = micNow < assistantSpeakingUntil && echoReference.length
-        ? subtractEchoReference(pcm, echoReference).buffer
-        : pcm;
+      const echoResult = micNow < assistantSpeakingUntil && echoReference.length
+        ? subtractEchoReference(pcm, echoReference)
+        : null;
+      if (micNow < assistantSpeakingUntil && (!echoResult || echoResult.echoRemoved)) {
+        return;
+      }
+      const cleaned = echoResult ? echoResult.buffer : pcm;
       upstream.sendJson({ realtimeInput: { audio: { data: cleaned.toString('base64'), mimeType: 'audio/pcm;rate=16000' } } });
       return;
     }
