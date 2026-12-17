@@ -6,10 +6,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect, useIsFocused } from 'expo-router';
 import Svg, { Circle, G } from 'react-native-svg';
 import {
-  Activity, Apple, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp,
-  Flame, Footprints, MoonStar, Gift, ListChecks, Plus, Sparkles,
+  Activity, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp,
+  Flame, Footprints, Gift, ListChecks, MoonStar, Plus, Sparkles,
 } from 'lucide-react-native';
-import BalanceBoard, { ScoreRing } from '../BalanceBoard';
 import FloatingAdd from '../FloatingAdd';
 import HydrationCard, { waterTotalMl } from '../HydrationCard';
 import { LowChips, microSummary, useFoodCatalogueReady } from '../MicronutrientsCard';
@@ -25,7 +24,7 @@ import { useNutrition } from '../../src/store';
 import { hapticGoalCelebration, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { localDate } from '../../shared/dates';
 import { homeGreeting, nightLine } from '../../shared/greeting';
-import { balanceScores, stepsDistanceKm } from '../../shared/insights';
+import { stepsDistanceKm } from '../../shared/insights';
 import { firstNameFrom } from '../../shared/name';
 import { calculateMinBurnToday, fiberGoalG, sumMacros, waterGoalMl } from '../../shared/nutrition';
 import { dailyQuote } from '../../shared/quotes';
@@ -33,7 +32,7 @@ import type { MealType } from '../../shared/types';
 import { Button, C, Card, Page, Progress, s } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
 import { AnimatedRing, EmptyState, FeedbackBanner, FeedbackPressable, MotionPressable, PopValue } from '../Motion';
-import { chooseByHealthPriority, formatDistanceKm, formatWaterPairMl, homeNutrientValues } from '../../shared/appSettingsLogic';
+import { formatDistanceKm, formatWaterPairMl, homeNutrientValues } from '../../shared/appSettingsLogic';
 import { playCelebrationChime } from '../../src/utils/sounds';
 
 const MEALS: { id: MealType; label: string }[] = [
@@ -222,13 +221,6 @@ export default function TodayScreen() {
   const extraNutrients = useMemo(() => homeNutrientValues(n.appSettings.homeNutrients, entries, goal, micros.rows), [entries, goal, micros.rows, n.appSettings.homeNutrients]);
   const stepsGoal = n.profile.dailyStepsGoal ?? 10000;
   const steps = health?.steps ?? null;
-  const sleepLog = useMemo(() => n.sleepLogs.find(l => l.date === today), [n.sleepLogs, today]);
-  const sleepHours = chooseByHealthPriority({ priority: n.appSettings.healthSourcePriority, platform: Platform.OS, providerValue: health?.sleepMinutes != null ? Math.round(health.sleepMinutes / 6) / 10 : null, phoneValue: sleepLog?.hours ?? null });
-  const scores = useMemo(() => balanceScores({
-    entries, goals: goal, waterMl: waterTotal, waterTargetMl: waterGoal, fiberG: micros.fiberG,
-    steps, stepsGoal,
-    sleepMinutes: sleepHours === null ? null : Math.round(sleepHours * 60),
-  }), [entries, goal, micros.fiberG, sleepHours, steps, stepsGoal, waterGoal, waterTotal]);
   const burn = useMemo(() => {
     try {
       return calculateMinBurnToday(n.profile, { steps: steps ?? 0, eaten: { calories: total.calories, protein: total.protein, carbs: total.carbs, fat: total.fat } });
@@ -292,6 +284,9 @@ export default function TodayScreen() {
         <IndoreWeather />
       </View>
       <FestivalHomeDecoration />
+      <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={health?.activeCalories ?? burn?.steps ?? null}
+        distanceKm={steps === null ? null : stepsDistanceKm(steps, n.profile.height)} spriteId={avatarId} onPress={openSteps} unitSystem={n.appSettings.unitSystem} />
+
       <Card style={{ alignItems: 'center', gap: 12, paddingTop: 20 }}>
         <Text style={[s.eyebrow, { alignSelf: 'flex-start', color: C.blue, lineHeight: 18 }]}>TODAY CALORIES</Text>
         <CalorieRing consumed={total.calories} goal={goal.calories} dateKey={today} />
@@ -325,9 +320,6 @@ export default function TodayScreen() {
         </View>
         {n.dynamicExtraCalories > 0 && <Text style={[s.sub, { textAlign: 'center' }]}>Dynamic Calories added {n.dynamicExtraCalories.toLocaleString()} kcal from real extra steps.</Text>}
       </Card>
-
-      <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={health?.activeCalories ?? burn?.steps ?? null}
-        distanceKm={steps === null ? null : stepsDistanceKm(steps, n.profile.height)} spriteId={avatarId} onPress={openSteps} unitSystem={n.appSettings.unitSystem} />
 
       <HydrationCard date={today} />
 
@@ -393,29 +385,13 @@ export default function TodayScreen() {
           onPress={() => { void hapticStrongSelection(); setInsightsOpen(v => !v); }} style={s.row}>
           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
             <Text style={s.label}>More insights</Text>
-            <Text style={s.sub}>Today score · Balance · Fat loss zone · Burn · Vitamins</Text>
+            <Text style={s.sub}>Fat loss zone · Burn · Vitamins</Text>
           </View>
           {insightsOpen ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
         </FeedbackPressable>
       </Card>
 
       {insightsOpen && <>
-        <Card>
-          <View style={s.row}>
-            <Text style={s.label}>Today score</Text>
-            <Sparkles color={C.yellow} size={19} />
-          </View>
-          <View style={{ flexDirection: 'row', gap: 6 }}>
-            <ScoreRing label="Nutrition" score={scores.nutrition} color={C.orange} icon={<Apple color={C.orange} size={16} />} note={entries.length ? 'Food quality and targets' : 'Log food to start'} />
-            <ScoreRing label="Activity" score={scores.activity} color={C.red} icon={<Activity color={C.red} size={16} />} note={steps === null ? 'Connect health for steps' : 'Real steps today'} />
-            <ScoreRing label="Recovery" score={scores.recovery} color={C.purple} icon={<MoonStar color={C.purple} size={16} />} note={sleepHours === null ? 'Water so far' : 'Health and water'} />
-          </View>
-        </Card>
-
-        <BalanceBoard nutrition={scores.nutrition} activity={scores.activity}
-          nutritionNote={Math.round(total.protein) + ' / ' + goal.protein + ' g protein'}
-          activityNote={steps === null ? 'Steps not connected yet' : steps.toLocaleString() + ' steps today'} />
-
         <Card>
           <View style={[s.row, { alignItems: 'flex-end', flexWrap: 'wrap' }]}>
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>

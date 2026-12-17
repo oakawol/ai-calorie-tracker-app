@@ -859,6 +859,43 @@ async function geminiJson(parts, schema, model = GEMINI_MODEL) {
   }
   return estimate;
 }
+async function geminiGroundedResearch(parts) {
+  if (!GEMINI_API_KEY) return null;
+  const models = [...new Set([GEMINI_MODEL, GEMINI_FALLBACK_MODEL].filter(Boolean))];
+  for (const model of models) {
+    try {
+      const response = await fetch(`${GEMINI_API_BASE}/v1beta/models/${model}:generateContent`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(SCANNER_ATTEMPT_TIMEOUT_MS),
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
+        body: JSON.stringify({
+          contents: [{
+            role: 'user',
+            parts: [
+              ...parts,
+              {
+                text: 'Identify the exact brand, product, variant, and pack weight from the photos. Read every printed nutrition value on the label (calories, protein, carbs, fat, fiber, sugar, sodium in mg, saturated fat). If any nutrient (like sodium, fiber, sugar, saturated fat, or pack weight) is missing, cut off, or blurry on the packet, use Google Search to look up the official nutrition facts for this exact product and include the complete per-pack and per-100g numbers in your notes.',
+              },
+            ],
+          }],
+          tools: [{ google_search: {} }],
+          generationConfig: { maxOutputTokens: 1500 },
+        }),
+      });
+      if (!response.ok) continue;
+      const payload = await response.json();
+      const candidate = Array.isArray(payload?.candidates) ? payload.candidates[0] : null;
+      const text = (candidate?.content?.parts || [])
+        .filter(p => p && p.thought !== true && typeof p.text === 'string')
+        .map(p => p.text)
+        .join('\n')
+        .trim();
+      if (text) return text;
+    } catch { /* fallback to next model or ungrounded */ }
+  }
+  return null;
+}
+
 async function geminiEstimate(parts, allowNull = false, schemaOverride = null, options = {}) {
   const schema = schemaOverride ?? (allowNull ? { ...SCANNER_SCHEMA, type: ['object', 'null'], additionalProperties: false } : SCANNER_SCHEMA);
   const models = [...new Set([GEMINI_MODEL, GEMINI_FALLBACK_MODEL].filter(Boolean))];
@@ -1054,14 +1091,11 @@ function cleanPhotoEstimate(estimate, kind) {
       estimate.sodium_mg === undefined || estimate.saturated_fat_g === undefined;
     const badges = new Set(['front', 'back_label', ...(estimate.source_badges || [])]);
     if (estimate.needs_pack_weight || missingOptional) badges.add('unknown');
-    if (!estimate.needs_pack_weight) { const { ingredients, unknown_nutrients, ...clean } = estimate; return { ...clean, source_badges: [...badges] }; }
-    const {
-      fiber_g, sugar_g, sodium_mg, saturated_fat_g,
-      quantity, serving_grams, pack_weight_grams, ingredients, unknown_nutrients,
-      ...clean
-    } = estimate;
-    clean.serving_description = '1 pack';
-    if (clean.confidence === 'high') clean.confidence = 'medium';
+    const { ingredients, unknown_nutrients, ...clean } = estimate;
+    if (clean.needs_pack_weight && !clean.pack_weight_grams) {
+      clean.serving_description = clean.serving_description || '1 pack';
+      if (clean.confidence === 'high') clean.confidence = 'medium';
+    }
     clean.source_badges = [...badges];
     return clean;
   }
@@ -1094,6 +1128,18 @@ async function photoEstimate(prompt, images, kind = 'photo') {
   ];
   const errors = [];
   const options = { requireIngredients: kind === 'photo', stripIngredients: kind !== 'photo' };
+  if ((kind === 'packet' || kind === 'label') && GEMINI_API_KEY) {
+    try {
+      const research = await geminiGroundedResearch(parts);
+      const groundedParts = research
+        ? [...parts, { text: `Verified Google Search + label context:\n${research}\nUse the printed label and this verified product context to fill all fields including sodium_mg, fiber_g, sugar_g, saturated_fat_g, and pack_weight_grams.` }]
+        : parts;
+      const grounded = await geminiEstimate(groundedParts, false, null, options);
+      return cleanPhotoEstimate(grounded, kind);
+    } catch (error) {
+      errors.push(error);
+    }
+  }
   const attempts = [
     () => cloudflareVisionEstimate(prompt, images, options),
     () => geminiEstimate(parts, false, null, options),

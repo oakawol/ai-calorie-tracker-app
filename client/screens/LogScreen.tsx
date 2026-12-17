@@ -849,15 +849,17 @@ export default function LogScreen() {
     if (!front || !back) return;
     void hapticStrongSelection();
     const hint = aiHint;
+    const previousFood = food;
+    setFood(null);
     setMessage('');
     aiProcessing.startAiJob({
       key: aiJobKey('packet-photo', `${front.base64.length}:${back.base64.length}:${front.base64.slice(0, 16)}:${back.base64.slice(0, 16)}`),
-      title: 'Reading front and back label',
-      detail: 'Both photos go together in one AI request.',
+      title: 'Reading front & back + Google',
+      detail: 'Matching label numbers with product nutrition.',
       statuses: [
         'Hang tight. Reading the front pack.',
-        'Matching the back label weight and nutrition.',
-        'Almost there. Bringing you the printed numbers.',
+        'Searching Google & reading back nutrition label.',
+        'Checking sodium, fiber, sugar and pack weight.',
       ],
       readyLabel: 'Packet result is ready',
       resultRoute: '/log',
@@ -873,10 +875,16 @@ export default function LogScreen() {
         openPreview(foodFromEstimate(estimate, { packet: true, dataUri: front.dataUri }));
         setMessage(estimate.needs_pack_weight
           ? 'Pack weight or exact nutrition is still not readable. Replace the back label with a clearer photo or check the printed numbers before saving.'
-          : 'AI read both photos · ' + estimate.confidence + ' confidence. Check every number against the packet, then save.');
+          : 'AI read both photos + product context · ' + estimate.confidence + ' confidence.');
       },
-      onError: error => setMessage(error.message),
-      onCancel: () => setMessage('Two photo packet check cancelled.'),
+      onError: error => {
+        if (previousFood) setFood(previousFood);
+        setMessage(error.message);
+      },
+      onCancel: () => {
+        if (previousFood) setFood(previousFood);
+        setMessage('Two photo packet check cancelled.');
+      },
     });
   };
 
@@ -1217,11 +1225,14 @@ export default function LogScreen() {
     {busy && <ActivityIndicator color={C.coral} />}
   </>;
 
-  const nutrientCard = (label: string, value: string, target: string, fraction: number, color: string, big = false) =>
-    <View key={label} style={{ flexGrow: 1, flexBasis: tabletLandscape ? (label === 'Calories' ? '100%' : '47%') : big ? (compact ? '47%' : '30%') : '47%', minWidth: 0, minHeight: tabletLandscape ? (label === 'Calories' ? 76 : 68) : undefined, justifyContent: tabletLandscape ? 'center' : undefined, backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 20, padding: tabletLandscape ? 13 : 14, gap: tabletLandscape ? 4 : 7 }}>
-      <Text style={[s.sub, { fontSize: 12, fontWeight: '800' }]}>{label}</Text>
-      <Text style={{ color, fontSize: big ? 24 : 22, lineHeight: 30, includeFontPadding: true, fontWeight: '900' }}>{value}</Text>
-      <Text style={[s.sub, { fontSize: 12 }]}>{target}</Text>
+  const nutrientCard = (label: string, value: string, target: string, fraction: number, color: string, hero = false) =>
+    <View key={label} style={{ flexGrow: 1, flexBasis: hero ? '100%' : '47%', minWidth: 0, backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 18, padding: hero ? 16 : 13, gap: hero ? 8 : 6 }}>
+      <View style={hero ? s.row : undefined}>
+        <Text style={[s.sub, { fontSize: 12, fontWeight: '700' }]}>{label}</Text>
+        {hero && <Text style={[s.sub, { fontSize: 12 }]}>{target}</Text>}
+      </View>
+      <Text style={{ color, fontSize: hero ? 28 : 21, lineHeight: hero ? 33 : 27, includeFontPadding: true, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{value}</Text>
+      {!hero && <Text numberOfLines={1} style={[s.sub, { fontSize: 11.5 }]}>{target}</Text>}
       <Progress value={fraction} color={color} />
     </View>;
 
@@ -1272,23 +1283,21 @@ export default function LogScreen() {
       const day = parseLocalDate(date);
       return <FeedbackPressable key={date} accessibilityRole="button" accessibilityLabel={'Select ' + date} accessibilityState={{ selected }}
         onPress={() => { void (tabletLandscape ? hapticStrongSelection() : hapticRingTick()); n.setSelectedDate(date); setMessage(''); }}
-        style={{ flex: tabletLandscape ? 1 : undefined, width: tabletLandscape ? undefined : 56, minWidth: tabletLandscape ? 64 : undefined, alignItems: 'center', gap: 3, paddingVertical: tabletLandscape ? 8 : 11, borderRadius: 16, backgroundColor: selected ? C.coral : C.card, borderColor: selected ? C.coral : C.line, borderWidth: 1 }}>
-        <Text style={{ color: selected ? C.onAccent : C.muted, fontSize: 10, fontWeight: '800' }}>{date === today ? 'Today' : day.toLocaleDateString('en-US', { weekday: 'short' })}</Text>
-        <Text style={{ color: selected ? C.onAccent : C.text, fontSize: 17, fontWeight: '900' }}>{day.getDate()}</Text>
-        <Text style={{ color: selected ? C.onAccent : C.muted, fontSize: 10, fontWeight: '700' }}>{day.toLocaleDateString('en-US', { month: 'short' })}</Text>
-        {selected && <Check color={C.onAccent} size={13} strokeWidth={3.4} />}
+        style={{ flex: tabletLandscape ? 1 : undefined, width: tabletLandscape ? undefined : 54, minWidth: tabletLandscape ? 64 : undefined, alignItems: 'center', gap: 2, paddingVertical: tabletLandscape ? 8 : 10, borderRadius: 14, backgroundColor: selected ? (C.bg === '#000000' ? 'rgba(255,138,61,0.16)' : 'rgba(232,93,4,0.11)') : C.card, borderColor: selected ? C.coral : C.line, borderWidth: selected ? 1.5 : 1 }}>
+        <Text style={{ color: selected ? C.coral : C.muted, fontSize: 10, fontWeight: '700' }}>{date === today ? 'Today' : day.toLocaleDateString('en-US', { weekday: 'short' })}</Text>
+        <Text style={{ color: selected ? C.text : C.text, fontSize: 16, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{day.getDate()}</Text>
+        <Text style={{ color: selected ? C.coral : C.muted, fontSize: 10, fontWeight: '600' }}>{day.toLocaleDateString('en-US', { month: 'short' })}</Text>
       </FeedbackPressable>;
     })}
   </ScrollView>;
 
-  const nutritionSummaryCards = <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: tabletLandscape ? 12 : 12, alignItems: 'flex-start' }}>
-    {nutrientCard('Calories', Math.round(total.calories).toLocaleString(), 'of ' + selectedGoals.calories.toLocaleString() + ' kcal · ' + Math.max(0, Math.round(selectedGoals.calories - total.calories)).toLocaleString() + ' left', selectedGoals.calories ? total.calories / selectedGoals.calories : 0, C.blue, true)}
-    {nutrientCard('Protein', Math.round(total.protein) + ' g', 'of ' + selectedGoals.protein + ' g', selectedGoals.protein ? total.protein / selectedGoals.protein : 0, C.peach, true)}
-    {nutrientCard('Fiber', Math.round(micros.fiberG) + ' g', 'of ' + fiberGoal + ' g', fiberGoal ? micros.fiberG / fiberGoal : 0, C.green, true)}
+  const nutritionSummaryCards = <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' }}>
+    {nutrientCard('Calories', Math.round(total.calories).toLocaleString() + ' kcal', 'of ' + selectedGoals.calories.toLocaleString() + ' kcal · ' + Math.max(0, Math.round(selectedGoals.calories - total.calories)).toLocaleString() + ' left', selectedGoals.calories ? total.calories / selectedGoals.calories : 0, C.blue, true)}
+    {nutrientCard('Protein', Math.round(total.protein) + ' g', 'of ' + selectedGoals.protein + ' g', selectedGoals.protein ? total.protein / selectedGoals.protein : 0, C.peach)}
+    {nutrientCard('Fiber', Math.round(micros.fiberG) + ' g', 'of ' + fiberGoal + ' g', fiberGoal ? micros.fiberG / fiberGoal : 0, C.green)}
     {nutrientCard('Carbs', Math.round(total.carbs) + ' g', 'of ' + selectedGoals.carbs + ' g', selectedGoals.carbs ? total.carbs / selectedGoals.carbs : 0, C.blue)}
-    {tabletLandscape && nutrientCard('Fats', Math.round(total.fat) + ' g', 'of ' + selectedGoals.fat + ' g', selectedGoals.fat ? total.fat / selectedGoals.fat : 0, C.yellow)}
-    {nutrientCard('Sugar', micros.rows.find(row => row.key === 'sugar_g')?.known ? Math.round(micros.sugarG) + ' g' : 'Unknown', micros.rows.find(row => row.key === 'sugar_g')?.known ? 'estimate of 50 g guide · ' + micros.rows.find(row => row.key === 'sugar_g')!.coveragePct + '% known' : 'not enough ingredient data', micros.sugarG / 50, C.pink)}
-    {!tabletLandscape && nutrientCard('Fats', Math.round(total.fat) + ' g', 'of ' + selectedGoals.fat + ' g', selectedGoals.fat ? total.fat / selectedGoals.fat : 0, C.yellow)}
+    {nutrientCard('Fats', Math.round(total.fat) + ' g', 'of ' + selectedGoals.fat + ' g', selectedGoals.fat ? total.fat / selectedGoals.fat : 0, C.yellow)}
+    {nutrientCard('Sugar', micros.rows.find(row => row.key === 'sugar_g')?.known ? Math.round(micros.sugarG) + ' g' : 'Unknown', micros.rows.find(row => row.key === 'sugar_g')?.known ? 'of 50 g guide · ' + micros.rows.find(row => row.key === 'sugar_g')!.coveragePct + '% known' : 'not enough data', micros.sugarG / 50, C.pink)}
     {nutrientCard('Water', formatWaterMl(waterTotal, n.appSettings.waterUnit, 'compact'), 'of ' + formatWaterMl(waterGoal, n.appSettings.waterUnit, 'compact') + ' total', waterGoal ? waterTotal / waterGoal : 0, C.blue)}
   </View>;
 
@@ -1299,8 +1308,8 @@ export default function LogScreen() {
         <Text style={s.label}>{m.label} · {Math.round(sumMacros(foods).calories).toLocaleString()} kcal</Text>
         <FeedbackPressable accessibilityRole="button" accessibilityLabel={'Add ' + m.label}
           onPress={() => { void hapticStrongSelection(); setMeal(m.id); setMode('Search'); setMessage(''); }}
-          style={({ pressed }) => ({ minHeight: 38, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.coral, borderWidth: 1, borderColor: C.coral, paddingHorizontal: 14, opacity: pressed ? 0.82 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
-          <Text style={{ color: C.onAccent, fontSize: 13, lineHeight: 18, fontWeight: '900', includeFontPadding: true }}>{'+ Add one'}</Text>
+          style={({ pressed }) => ({ minHeight: 34, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.bg === '#000000' ? 'rgba(255,138,61,0.14)' : 'rgba(232,93,4,0.10)', borderWidth: 1, borderColor: C.bg === '#000000' ? 'rgba(255,138,61,0.34)' : 'rgba(232,93,4,0.26)', paddingHorizontal: 13, opacity: pressed ? 0.82 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
+          <Text style={{ color: C.coral, fontSize: 12.5, lineHeight: 17, fontWeight: '800', includeFontPadding: true }}>{'+ Add'}</Text>
         </FeedbackPressable>
       </View>
       {foods.map(entry => <FeedbackPressable key={entry.id} onLongPress={() => void toggleLike(entry)} style={[s.row, tabletLandscape && { alignItems: 'flex-start' }, n.mealAddStatus?.logId === entry.id && n.mealAddStatus.state !== 'failed' && { backgroundColor: C.cardInner, borderColor: C.green, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 8, paddingVertical: 7 }]}>
