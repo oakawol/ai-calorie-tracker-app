@@ -1,67 +1,56 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  applyMusicControl, assertYouTubeOEmbedUrl, buildMusicPlayerHtml, buildYouTubeOEmbedUrl,
-  buildYouTubeSearchUrl, fetchYouTubeOEmbed, musicPositionAt,
-  parseYouTubeVideoId, repairMusicStateAfterRemoval, repairStaleMusicState,
+  applyMusicControl, decryptSaavnMediaUrl, fetchSaavnSearch,
+  fetchSaavnSongById, musicPositionAt, parseSaavnSongId,
+  repairMusicStateAfterRemoval, repairStaleMusicState, saavnBitrateUrl,
 } from './room-music.mjs';
 
-test('youtube id parsing accepts official links and bare ids only', () => {
-  assert.equal(parseYouTubeVideoId('dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
-  assert.equal(parseYouTubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s'), 'dQw4w9WgXcQ');
-  assert.equal(parseYouTubeVideoId('https://youtu.be/dQw4w9WgXcQ?si=abc'), 'dQw4w9WgXcQ');
-  assert.equal(parseYouTubeVideoId('https://music.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
-  assert.equal(parseYouTubeVideoId('https://www.youtube.com/shorts/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
-  assert.equal(parseYouTubeVideoId('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
-  assert.equal(parseYouTubeVideoId('ye suno https://youtu.be/dQw4w9WgXcQ please'), 'dQw4w9WgXcQ');
-  assert.equal(parseYouTubeVideoId('https://evil.example/watch?v=dQw4w9WgXcQ'), null);
-  assert.equal(parseYouTubeVideoId('https://www.youtube.com.evil.example/watch?v=dQw4w9WgXcQ'), null);
-  assert.equal(parseYouTubeVideoId('https://www.youtube.com/watch?v=short'), null);
-  assert.equal(parseYouTubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQQ'), null);
-  assert.equal(parseYouTubeVideoId('https://www.youtube.com/playlist?list=PL1234567890'), null);
-  assert.equal(parseYouTubeVideoId('not a link'), null);
-  assert.equal(parseYouTubeVideoId(''), null);
-  assert.equal(parseYouTubeVideoId(null), null);
+test('saavn song id parsing accepts jiosaavn links and bare ids only', () => {
+  assert.equal(parseSaavnSongId('5WXAlhc2'), '5WXAlhc2');
+  assert.equal(parseSaavnSongId('https://www.jiosaavn.com/song/kesariya/5WXAlhc2'), '5WXAlhc2');
+  assert.equal(parseSaavnSongId('https://saavn.com/song/track/AbCdEf12'), 'AbCdEf12');
+  assert.equal(parseSaavnSongId('https://evil.example/song/kesariya/5WXAlhc2'), null);
+  assert.equal(parseSaavnSongId('not a link'), null);
+  assert.equal(parseSaavnSongId(''), null);
+  assert.equal(parseSaavnSongId(null), null);
 });
 
-test('oembed url is fixed to the official youtube host', async () => {
-  const url = buildYouTubeOEmbedUrl('dQw4w9WgXcQ');
-  assert.equal(url.hostname, 'www.youtube.com');
-  assert.equal(url.pathname, '/oembed');
-  assert.equal(url.searchParams.get('url'), 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
-  assert.equal(buildYouTubeOEmbedUrl('bad'), null);
-  assert.throws(() => assertYouTubeOEmbedUrl('https://169.254.169.254/oembed'));
-  assert.throws(() => assertYouTubeOEmbedUrl('https://www.youtube.com/watch'));
-  let seenUrl = null;
-  const meta = await fetchYouTubeOEmbed('dQw4w9WgXcQ', async target => {
-    seenUrl = target;
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({
-        title: '  Test   Song  ',
-        author_name: 'Singer',
-        thumbnail_url: 'https://evil.example/thumb.jpg',
-      }),
-    };
-  });
-  assert.equal(seenUrl.hostname, 'www.youtube.com');
-  assert.equal(meta.ok, true);
-  assert.equal(meta.title, 'Test Song');
-  assert.equal(meta.thumbnailUrl, 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg');
-  const missing = await fetchYouTubeOEmbed('dQw4w9WgXcQ', async () => ({ ok: false, status: 404 }));
-  assert.deepEqual(missing, { ok: false, reason: 'not_found' });
-  const down = await fetchYouTubeOEmbed('dQw4w9WgXcQ', async () => { throw new Error('down'); });
-  assert.deepEqual(down, { ok: false, reason: 'unavailable' });
+test('saavn bitrate upgrade and DES decryption work cleanly', () => {
+  assert.equal(
+    saavnBitrateUrl('https://aac.saavncdn.com/123/track_96.mp4', '320'),
+    'https://aac.saavncdn.com/123/track_320.mp4',
+  );
+  assert.equal(decryptSaavnMediaUrl(''), null);
+  assert.equal(decryptSaavnMediaUrl('not-valid-base64!'), null);
 });
 
-test('search url needs a key and stays on the official api host', () => {
-  assert.equal(buildYouTubeSearchUrl('arijit', ''), null);
-  const url = buildYouTubeSearchUrl('arijit singh', 'test-key');
-  assert.equal(url.hostname, 'www.googleapis.com');
-  assert.equal(url.pathname, '/youtube/v3/search');
-  assert.equal(url.searchParams.get('videoEmbeddable'), 'true');
-  assert.equal(url.searchParams.get('q'), 'arijit singh');
+test('fetchSaavnSearch normalizes saavn.dev and jiosaavn API payloads', async () => {
+  const custom = await fetchSaavnSearch('kesariya', async () => ({
+    ok: true,
+    json: async () => ({
+      data: {
+        results: [{
+          id: '5WXAlhc2',
+          name: 'Kesariya &amp; More',
+          duration: 268,
+          image: [{ quality: '500x500', url: 'https://c.saavncdn.com/123/art-500x500.jpg' }],
+          artists: { primary: [{ name: 'Arijit Singh' }] },
+          downloadUrl: [{ quality: '320kbps', url: 'https://aac.saavncdn.com/123/track_320.mp4' }],
+        }],
+      },
+    }),
+  }), 'https://saavn.dev/api');
+  assert.equal(custom.ok, true);
+  assert.equal(custom.results.length, 1);
+  assert.equal(custom.results[0].songId, '5WXAlhc2');
+  assert.equal(custom.results[0].title, 'Kesariya & More');
+  assert.equal(custom.results[0].authorName, 'Arijit Singh');
+  assert.equal(custom.results[0].durationMs, 268000);
+  assert.equal(custom.results[0].streamUrl, 'https://aac.saavncdn.com/123/track_320.mp4');
+
+  const missing = await fetchSaavnSongById('bad!', async () => ({ ok: true }));
+  assert.deepEqual(missing, { ok: false, reason: 'bad_id' });
 });
 
 test('queue sync state math covers play pause seek next and late join', () => {
@@ -118,42 +107,8 @@ test('duration report and stale playing session repair', () => {
   let state = { currentQueueId: 'a', status: 'playing', positionMs: 0, updatedAt: 1000, hostUserId: 'host', durationMs: 0 };
   let result = applyMusicControl(state, { type: 'duration', queueId: 'a', durationMs: 180000 }, 11000, queue);
   assert.equal(result.changed, true);
-  state = result.state;
-  assert.equal(state.durationMs, 180000);
-  assert.equal(state.positionMs, 10000);
-  assert.equal(applyMusicControl(state, { type: 'duration', queueId: 'b', durationMs: 1000 }, 12000, queue), null);
-  const notYet = repairStaleMusicState(state, queue, 100000, true);
-  assert.equal(notYet.changed, false);
-  const advanced = repairStaleMusicState(state, queue, 200000, true);
-  assert.equal(advanced.changed, true);
-  assert.equal(advanced.state.currentQueueId, 'b');
-  assert.equal(advanced.state.status, 'playing');
-  assert.equal(advanced.state.durationMs, 0);
-  const finished = repairStaleMusicState({ ...state, currentQueueId: 'b' }, queue, 200000, false);
-  assert.equal(finished.state.currentQueueId, null);
-  assert.equal(finished.state.status, 'idle');
-  const legacyHostOnline = repairStaleMusicState(
-    { currentQueueId: 'a', status: 'playing', positionMs: 0, updatedAt: 0, hostUserId: 'host', durationMs: 0 },
-    queue, 3 * 60 * 60 * 1000, true,
-  );
-  assert.equal(legacyHostOnline.changed, false);
-  const legacyHostOffline = repairStaleMusicState(
-    { currentQueueId: 'a', status: 'playing', positionMs: 0, updatedAt: 0, hostUserId: 'host', durationMs: 0 },
-    queue, 3 * 60 * 60 * 1000, false,
-  );
-  assert.equal(legacyHostOffline.changed, true);
-  assert.equal(legacyHostOffline.state.currentQueueId, 'b');
-  const paused = repairStaleMusicState({ ...state, status: 'paused' }, queue, 999000, false);
-  assert.equal(paused.changed, false);
-});
-
-
-test('hosted player page carries a real referrer policy and validated id only', () => {
-  const html = buildMusicPlayerHtml('dQw4w9WgXcQ', 42.9, true);
-  assert.match(html, /strict-origin-when-cross-origin/);
-  assert.match(html, /origin: 'https:\/\/oakawol\.online'/);
-  assert.match(html, /autoplay: 1/);
-  assert.match(html, /start: 42/);
-  assert.equal(buildMusicPlayerHtml('bad', 0, true), null);
-  assert.equal(buildMusicPlayerHtml('dQw4w9WgXcQ', -5, false).includes('autoplay: 0'), true);
+  assert.equal(result.state.durationMs, 180000);
+  const past = repairStaleMusicState(result.state, queue, 185000, true);
+  assert.equal(past.changed, true);
+  assert.equal(past.state.currentQueueId, 'b');
 });

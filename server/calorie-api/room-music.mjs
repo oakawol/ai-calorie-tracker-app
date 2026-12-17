@@ -1,169 +1,235 @@
 // Room music party helpers.
-// Playback uses only the official YouTube embed player.
-// This module never extracts audio and never touches protected streams.
-// The server only stores queue rows plus playback state with timestamps.
+// Playback uses JioSaavn audio streams via expo-audio on clients.
+// The server stores queue rows plus playback state with timestamps.
 
-export const YOUTUBE_VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
+export const SAAVN_SONG_ID_PATTERN = /^[A-Za-z0-9_-]{4,32}$/;
 export const MUSIC_REACTIONS = new Set(['❤️', '🔥', '😂', '👍', '😮', '🎉']);
 export const MUSIC_QUEUE_MAX = 50;
 export const MUSIC_POSITION_MAX_MS = 12 * 60 * 60 * 1000;
 
-const YOUTUBE_HOSTS = new Set([
-  'youtube.com',
-  'www.youtube.com',
-  'm.youtube.com',
-  'music.youtube.com',
-  'youtube-nocookie.com',
-  'www.youtube-nocookie.com',
-]);
+const SAAVN_DES_KEY = '38346591';
 
-function cleanVideoId(value) {
-  return typeof value === 'string' && YOUTUBE_VIDEO_ID_PATTERN.test(value) ? value : null;
+// Pure-JS DES-ECB decryption (no OpenSSL legacy provider needed on Node 22+).
+// Standard DES tables for decrypting JioSaavn's encrypted_media_url.
+const IP = [58,50,42,34,26,18,10,2,60,52,44,36,28,20,12,4,62,54,46,38,30,22,14,6,64,56,48,40,32,24,16,8,57,49,41,33,25,17,9,1,59,51,43,35,27,19,11,3,61,53,45,37,29,21,13,5,63,55,47,39,31,23,15,7];
+const FP = [40,8,48,16,56,24,64,32,39,7,47,15,55,23,63,31,38,6,46,14,54,22,62,30,37,5,45,13,53,21,61,29,36,4,44,12,52,20,60,28,35,3,43,11,51,19,59,27,34,2,42,10,50,18,58,26,33,1,41,9,49,17,57,25];
+const E = [32,1,2,3,4,5,4,5,6,7,8,9,8,9,10,11,12,13,12,13,14,15,16,17,16,17,18,19,20,21,20,21,22,23,24,25,24,25,26,27,28,29,28,29,30,31,32,1];
+const P = [16,7,20,21,29,12,28,17,1,15,23,26,5,18,31,10,2,8,24,14,32,27,3,9,19,13,30,6,22,11,4,25];
+const PC1 = [57,49,41,33,25,17,9,1,58,50,42,34,26,18,10,2,59,51,43,35,27,19,11,3,60,52,44,36,63,55,47,39,31,23,15,7,62,54,46,38,30,22,14,6,61,53,45,37,29,21,13,5,28,20,12,4];
+const PC2 = [14,17,11,24,1,5,3,28,15,6,21,10,23,19,12,4,26,8,16,7,27,20,13,2,41,52,31,37,47,55,30,40,51,45,33,48,44,49,39,56,34,53,46,42,50,36,29,32];
+const SHIFTS = [1,1,2,2,2,2,2,2,1,2,2,2,2,2,2,1];
+const SBOX = [
+  [14,4,13,1,2,15,11,8,3,10,6,12,5,9,0,7,0,15,7,4,14,2,13,1,10,6,12,11,9,5,3,8,4,1,14,8,13,6,2,11,15,12,9,7,3,10,5,0,15,12,8,2,4,9,1,7,5,11,3,14,10,0,6,13],
+  [15,1,8,14,6,11,3,4,9,7,2,13,12,0,5,10,3,13,4,7,15,2,8,14,12,0,1,10,6,9,11,5,0,14,7,11,10,4,13,1,5,8,12,6,9,3,2,15,13,8,10,1,3,15,4,2,11,6,7,12,0,5,14,9],
+  [10,0,9,14,6,3,15,5,1,13,12,7,11,4,2,8,13,7,0,9,3,4,6,10,2,8,5,14,12,11,15,1,13,6,4,9,8,15,3,0,11,1,2,12,5,10,14,7,1,10,13,0,6,9,8,7,4,15,14,3,11,5,2,12],
+  [7,13,14,3,0,6,9,10,1,2,8,5,11,12,4,15,13,8,11,5,6,15,0,3,4,7,2,12,1,10,14,9,10,6,9,0,12,11,7,13,15,1,3,14,5,2,8,4,3,15,0,6,10,1,13,8,9,4,5,11,12,7,2,14],
+  [2,12,4,1,7,10,11,6,8,5,3,15,13,0,14,9,14,11,2,12,4,7,13,1,5,0,15,10,3,9,8,6,4,2,1,11,10,13,7,8,15,9,12,5,6,3,0,14,11,8,12,7,1,14,2,13,6,15,0,9,10,4,5,3],
+  [12,1,10,15,9,2,6,8,0,13,3,4,14,7,5,11,10,15,4,2,7,12,9,5,6,1,13,14,0,11,3,8,9,14,15,5,2,8,12,3,7,0,4,10,1,13,11,6,4,3,2,12,9,5,15,10,11,14,1,7,6,0,8,13],
+  [4,11,2,14,15,0,8,13,3,12,9,7,5,10,6,1,13,0,11,7,4,9,1,10,14,3,5,12,2,15,8,6,1,4,11,13,12,3,7,14,10,15,6,8,0,5,9,2,6,11,13,8,1,4,10,7,9,5,0,15,14,2,3,12],
+  [13,2,8,4,6,15,11,1,10,9,3,14,5,0,12,7,1,15,13,8,10,3,7,4,12,5,6,11,0,14,9,2,7,11,4,1,9,12,14,2,0,6,10,13,15,3,5,8,2,1,14,7,4,10,8,13,15,12,9,0,3,5,6,11],
+];
+
+function bytesToBits(bytes) {
+  const bits = new Array(bytes.length * 8);
+  for (let i = 0; i < bytes.length; i += 1) {
+    for (let b = 0; b < 8; b += 1) bits[i * 8 + b] = (bytes[i] >> (7 - b)) & 1;
+  }
+  return bits;
 }
 
-function parseYouTubeUrl(text) {
-  let url;
+function bitsToBytes(bits) {
+  const out = new Uint8Array(bits.length / 8);
+  for (let i = 0; i < out.length; i += 1) {
+    let val = 0;
+    for (let b = 0; b < 8; b += 1) val = (val << 1) | bits[i * 8 + b];
+    out[i] = val;
+  }
+  return out;
+}
+
+function permute(bits, table) {
+  return table.map(pos => bits[pos - 1]);
+}
+
+function desSubkeys(keyStr) {
+  const keyBytes = Buffer.from(keyStr, 'utf8').subarray(0, 8);
+  const kBits = permute(bytesToBits(keyBytes), PC1);
+  let left = kBits.slice(0, 28);
+  let right = kBits.slice(28);
+  const keys = [];
+  for (let round = 0; round < 16; round += 1) {
+    const s = SHIFTS[round];
+    left = left.slice(s).concat(left.slice(0, s));
+    right = right.slice(s).concat(right.slice(0, s));
+    keys.push(permute(left.concat(right), PC2));
+  }
+  return keys;
+}
+
+const SAAVN_SUBKEYS = desSubkeys(SAAVN_DES_KEY);
+
+function desFeistel(right, subkey) {
+  const expanded = permute(right, E);
+  const xored = expanded.map((bit, i) => bit ^ subkey[i]);
+  const out = [];
+  for (let box = 0; box < 8; box += 1) {
+    const chunk = xored.slice(box * 6, box * 6 + 6);
+    const row = (chunk[0] << 1) | chunk[5];
+    const col = (chunk[1] << 3) | (chunk[2] << 2) | (chunk[3] << 1) | chunk[4];
+    const val = SBOX[box][row * 16 + col];
+    out.push((val >> 3) & 1, (val >> 2) & 1, (val >> 1) & 1, val & 1);
+  }
+  return permute(out, P);
+}
+
+export function decryptSaavnMediaUrl(encryptedUrl) {
+  if (typeof encryptedUrl !== 'string' || !encryptedUrl.trim()) return null;
+  let raw;
   try {
-    url = new URL(text);
+    raw = Buffer.from(encryptedUrl.trim(), 'base64');
   } catch {
-    try {
-      url = new URL(`https://${text}`);
-    } catch {
-      return null;
+    return null;
+  }
+  if (!raw.length || raw.length % 8 !== 0) return null;
+  const plainChunks = [];
+  for (let offset = 0; offset < raw.length; offset += 8) {
+    const block = permute(bytesToBits(raw.subarray(offset, offset + 8)), IP);
+    let left = block.slice(0, 32);
+    let right = block.slice(32);
+    for (let round = 15; round >= 0; round -= 1) {
+      const nextRight = left;
+      const f = desFeistel(left, SAAVN_SUBKEYS[round]);
+      left = right.map((bit, i) => bit ^ f[i]);
+      right = nextRight;
     }
+    plainChunks.push(Buffer.from(bitsToBytes(permute(left.concat(right), FP))));
   }
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
-  const host = url.hostname.toLowerCase();
-  const segments = url.pathname.split('/').filter(Boolean);
-  if (host === 'youtu.be') return cleanVideoId(segments[0] || '');
-  if (!YOUTUBE_HOSTS.has(host)) return null;
-  if (segments[0] === 'watch') return cleanVideoId(url.searchParams.get('v') || '');
-  if (['shorts', 'embed', 'live', 'v'].includes(segments[0])) {
-    return cleanVideoId(segments[1] || '');
+  const combined = Buffer.concat(plainChunks);
+  const pad = combined[combined.length - 1];
+  const unpadded = pad >= 1 && pad <= 8 ? combined.subarray(0, combined.length - pad) : combined;
+  const url = unpadded.toString('utf8').trim();
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return parsed.toString().replace(/^http:\/\//i, 'https://');
+  } catch {
+    return null;
   }
-  return null;
 }
 
-// Accepts a bare video id or a pasted official YouTube link.
-// Anything else returns null so callers can show a clear error.
-export function parseYouTubeVideoId(input) {
+export function saavnBitrateUrl(url, bitrate = '320') {
+  if (typeof url !== 'string' || !url) return null;
+  return url.replace(/_(96|160|320)\.mp4(\?.*)?$/i, `_${bitrate}.mp4$2`);
+}
+
+function cleanText(value, max = 200) {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;|&apos;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+}
+
+function cleanThumbnailUrl(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    return url.toString().replace(/^http:\/\//i, 'https://').replace(/-(?:50x50|150x150)\./i, '-500x500.');
+  } catch {
+    return null;
+  }
+}
+
+export function parseSaavnSongId(input) {
   if (typeof input !== 'string') return null;
   const text = input.trim().slice(0, 500);
   if (!text) return null;
-  const bare = cleanVideoId(text);
-  if (bare) return bare;
-  const direct = parseYouTubeUrl(text);
-  if (direct) return direct;
-  for (const token of text.split(/\s+/)) {
-    if (!token.toLowerCase().includes('youtu')) continue;
-    const found = parseYouTubeUrl(token.replace(/[),.;]+$/, ''));
-    if (found) return found;
-  }
-  return null;
-}
-
-export function youtubeWatchUrl(videoId) {
-  return cleanVideoId(videoId) ? `https://www.youtube.com/watch?v=${videoId}` : null;
-}
-
-export function youtubeThumbnailUrl(videoId) {
-  return cleanVideoId(videoId) ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : null;
-}
-
-function cleanThumbnailUrl(value, videoId) {
+  if (SAAVN_SONG_ID_PATTERN.test(text)) return text;
   try {
-    const url = new URL(String(value || ''));
-    if (url.protocol === 'https:' && url.hostname === 'i.ytimg.com') return url.toString();
+    const url = new URL(text.startsWith('http') ? text : `https://${text}`);
+    const host = url.hostname.toLowerCase();
+    if (!host.endsWith('jiosaavn.com') && !host.endsWith('saavn.com')) return null;
+    const segments = url.pathname.split('/').filter(Boolean);
+    const last = segments[segments.length - 1] || '';
+    return SAAVN_SONG_ID_PATTERN.test(last) ? last : null;
   } catch {
-    // Fall through to the derived official thumbnail below.
+    return null;
   }
-  return youtubeThumbnailUrl(videoId);
 }
 
-// The oEmbed target is built here from a validated id only.
-// No caller supplied URL ever reaches fetch so there is no SSRF surface.
-export function buildYouTubeOEmbedUrl(videoId) {
-  if (!cleanVideoId(videoId)) return null;
-  const url = new URL('https://www.youtube.com/oembed');
-  url.searchParams.set('url', youtubeWatchUrl(videoId));
-  url.searchParams.set('format', 'json');
-  return url;
-}
-
-export function assertYouTubeOEmbedUrl(url) {
-  const parsed = url instanceof URL ? url : new URL(String(url));
-  if (parsed.protocol !== 'https:' || parsed.hostname !== 'www.youtube.com' || parsed.pathname !== '/oembed') {
-    throw new Error('oembed host not allowed');
-  }
-  return parsed;
-}
-
-// Returns title plus thumbnail from the official oEmbed endpoint.
-// A missing or private video reports notFound so the queue can refuse it.
-// A network or upstream failure reports unavailable so callers may still
-// queue the validated id with a plain fallback title.
-export async function fetchYouTubeOEmbed(videoId, fetchImpl = fetch) {
-  const url = buildYouTubeOEmbedUrl(videoId);
-  if (!url) return { ok: false, reason: 'bad_id' };
-  assertYouTubeOEmbedUrl(url);
-  let response;
-  try {
-    response = await fetchImpl(url, {
-      method: 'GET',
-      redirect: 'error',
-      signal: AbortSignal.timeout(6000),
-      headers: { Accept: 'application/json' },
-    });
-  } catch {
-    return { ok: false, reason: 'unavailable' };
-  }
-  if (response.status === 401 || response.status === 404) return { ok: false, reason: 'not_found' };
-  if (!response.ok) return { ok: false, reason: 'unavailable' };
-  let body;
-  try {
-    body = await response.json();
-  } catch {
-    return { ok: false, reason: 'unavailable' };
-  }
-  const title = typeof body?.title === 'string' ? body.title.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
-  if (!title) return { ok: false, reason: 'unavailable' };
+function normalizeSaavnApiSong(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const songId = typeof raw.id === 'string' && SAAVN_SONG_ID_PATTERN.test(raw.id) ? raw.id : null;
+  if (!songId) return null;
+  const title = cleanText(raw.title || raw.song || raw.name, 200);
+  if (!title) return null;
+  const more = raw.more_info && typeof raw.more_info === 'object' ? raw.more_info : {};
+  const artist = cleanText(
+    more.primary_artists || raw.primary_artists || more.singers || raw.singers || more.music || '',
+    120,
+  ) || 'JioSaavn';
+  const durationSec = Number(more.duration || raw.duration || 0);
+  const durationMs = Number.isFinite(durationSec) && durationSec > 0 ? Math.round(durationSec * 1000) : 0;
+  const encrypted = more.encrypted_media_url || raw.encrypted_media_url;
+  const decrypted = decryptSaavnMediaUrl(encrypted);
+  const is320 = more['320kbps'] === 'true' || more['320kbps'] === true || raw['320kbps'] === 'true';
+  const streamUrl = decrypted ? saavnBitrateUrl(decrypted, is320 ? '320' : '160') : null;
+  if (!streamUrl) return null;
   return {
-    ok: true,
+    songId,
     title,
-    authorName: typeof body?.author_name === 'string' ? body.author_name.trim().slice(0, 120) : '',
-    thumbnailUrl: cleanThumbnailUrl(body?.thumbnail_url, videoId),
+    authorName: artist,
+    album: cleanText(more.album || raw.album || '', 120),
+    durationMs,
+    thumbnailUrl: cleanThumbnailUrl(raw.image),
+    streamUrl,
   };
 }
 
-// Search runs only when the operator configured a lawful Data API key.
-// The host and path are fixed here and the key stays on the server.
-export function buildYouTubeSearchUrl(query, apiKey) {
-  const text = typeof query === 'string' ? query.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
-  if (!text || !apiKey) return null;
-  const url = new URL('https://www.googleapis.com/youtube/v3/search');
-  url.searchParams.set('part', 'snippet');
-  url.searchParams.set('type', 'video');
-  url.searchParams.set('videoEmbeddable', 'true');
-  url.searchParams.set('safeSearch', 'moderate');
-  url.searchParams.set('maxResults', '10');
-  url.searchParams.set('q', text);
-  url.searchParams.set('key', apiKey);
-  return url;
+function normalizeSaavnDevSong(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const songId = typeof raw.id === 'string' && SAAVN_SONG_ID_PATTERN.test(raw.id) ? raw.id : null;
+  if (!songId) return null;
+  const title = cleanText(raw.name || raw.title, 200);
+  if (!title) return null;
+  const downloads = Array.isArray(raw.downloadUrl) ? raw.downloadUrl : [];
+  const pick = (q) => downloads.find(entry => entry?.quality === q)?.url;
+  const streamUrl = pick('320kbps') || pick('160kbps') || pick('96kbps') || downloads[downloads.length - 1]?.url || null;
+  if (!streamUrl) return null;
+  const images = Array.isArray(raw.image) ? raw.image : [];
+  const thumb = images.find(entry => entry?.quality === '500x500')?.url || images[images.length - 1]?.url || (typeof raw.image === 'string' ? raw.image : null);
+  const artists = Array.isArray(raw.artists?.primary)
+    ? raw.artists.primary.map(a => a?.name).filter(Boolean).join(', ')
+    : raw.primaryArtists || '';
+  const durationSec = Number(raw.duration || 0);
+  return {
+    songId,
+    title,
+    authorName: cleanText(artists, 120) || 'JioSaavn',
+    album: cleanText(raw.album?.name || '', 120),
+    durationMs: Number.isFinite(durationSec) && durationSec > 0 ? Math.round(durationSec * 1000) : 0,
+    thumbnailUrl: cleanThumbnailUrl(thumb),
+    streamUrl: String(streamUrl).replace(/^http:\/\//i, 'https://'),
+  };
 }
 
-export async function fetchYouTubeSearch(query, apiKey, fetchImpl = fetch) {
-  const url = buildYouTubeSearchUrl(query, apiKey);
-  if (!url) return { ok: false, reason: 'not_configured', results: [] };
-  if (url.protocol !== 'https:' || url.hostname !== 'www.googleapis.com' || url.pathname !== '/youtube/v3/search') {
-    throw new Error('search host not allowed');
-  }
+export async function fetchSaavnSearch(query, fetchImpl = fetch, baseUrl = process.env.SAAVN_API_BASE_URL || '') {
+  const text = typeof query === 'string' ? query.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+  if (!text) return { ok: true, results: [] };
+  const customBase = String(baseUrl || '').trim().replace(/\/+$/, '');
+  const url = customBase
+    ? `${customBase}/search/songs?query=${encodeURIComponent(text)}&limit=12`
+    : `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&p=1&n=12&q=${encodeURIComponent(text)}`;
   let response;
   try {
     response = await fetchImpl(url, {
       method: 'GET',
-      redirect: 'error',
       signal: AbortSignal.timeout(8000),
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
     });
   } catch {
     return { ok: false, reason: 'unavailable', results: [] };
@@ -175,19 +241,48 @@ export async function fetchYouTubeSearch(query, apiKey, fetchImpl = fetch) {
   } catch {
     return { ok: false, reason: 'unavailable', results: [] };
   }
+  const list = customBase
+    ? (Array.isArray(body?.data?.results) ? body.data.results : Array.isArray(body?.results) ? body.results : [])
+    : (Array.isArray(body?.results) ? body.results : []);
   const results = [];
-  for (const item of Array.isArray(body?.items) ? body.items : []) {
-    const videoId = cleanVideoId(item?.id?.videoId || '');
-    if (!videoId) continue;
-    const snippet = item.snippet || {};
-    results.push({
-      videoId,
-      title: typeof snippet.title === 'string' ? snippet.title.replace(/\s+/g, ' ').trim().slice(0, 200) : 'YouTube video',
-      authorName: typeof snippet.channelTitle === 'string' ? snippet.channelTitle.trim().slice(0, 120) : '',
-      thumbnailUrl: cleanThumbnailUrl(snippet.thumbnails?.medium?.url || snippet.thumbnails?.high?.url, videoId),
-    });
+  for (const raw of list) {
+    const item = customBase ? normalizeSaavnDevSong(raw) : normalizeSaavnApiSong(raw);
+    if (item) results.push(item);
   }
   return { ok: true, results };
+}
+
+export async function fetchSaavnSongById(songId, fetchImpl = fetch, baseUrl = process.env.SAAVN_API_BASE_URL || '') {
+  const cleanId = parseSaavnSongId(songId);
+  if (!cleanId) return { ok: false, reason: 'bad_id' };
+  const customBase = String(baseUrl || '').trim().replace(/\/+$/, '');
+  const url = customBase
+    ? `${customBase}/songs?ids=${encodeURIComponent(cleanId)}`
+    : `https://www.jiosaavn.com/api.php?__call=song.getDetails&_format=json&_marker=0&api_version=4&ctx=web6dot0&pids=${encodeURIComponent(cleanId)}`;
+  let response;
+  try {
+    response = await fetchImpl(url, {
+      method: 'GET',
+      signal: AbortSignal.timeout(8000),
+      headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+    });
+  } catch {
+    return { ok: false, reason: 'unavailable' };
+  }
+  if (response.status === 404) return { ok: false, reason: 'not_found' };
+  if (!response.ok) return { ok: false, reason: 'unavailable' };
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    return { ok: false, reason: 'unavailable' };
+  }
+  const raw = customBase
+    ? (Array.isArray(body?.data) ? body.data[0] : body?.data)
+    : (Array.isArray(body?.songs) ? body.songs[0] : body?.[cleanId]);
+  const song = customBase ? normalizeSaavnDevSong(raw) : normalizeSaavnApiSong(raw);
+  if (!song) return { ok: false, reason: 'not_found' };
+  return { ok: true, ...song };
 }
 
 // Position the room should be at right now given the server clock.
@@ -331,12 +426,6 @@ export function repairMusicStateAfterRemoval(state, removedQueueId, queueIdsBefo
 
 export const MUSIC_STALE_PLAYING_MS = 2 * 60 * 60 * 1000;
 
-// A playing session is finished when its shared position is past the known
-// song length. That is the stuck state left behind when every player was
-// closed or backgrounded before the ended event could be sent. Legacy
-// sessions without a known length only expire when the host is offline and
-// the position has been growing for hours. Advancing here means the next
-// payload any member fetches is already unstuck.
 export function repairStaleMusicState(state, queueIds, serverNowMs, hostOnline) {
   const current = {
     currentQueueId: state?.currentQueueId || null,
@@ -367,51 +456,4 @@ export function repairStaleMusicState(state, queueIds, serverNowMs, hostOnline) 
     },
     changed: true,
   };
-}
-
-
-// The embedded player page is served from our own HTTPS origin. YouTube
-// requires a real HTTP Referer from embedded players and a local HTML
-// string inside a mobile WebView cannot reliably provide one. Only a
-// validated video id plus bounded numbers reach this template.
-export function buildMusicPlayerHtml(videoId, startSeconds = 0, autoplay = true) {
-  if (!cleanVideoId(videoId)) return null;
-  const start = Math.min(43200, Math.max(0, Math.floor(Number(startSeconds) || 0)));
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="strict-origin-when-cross-origin">
-<style>html,body{margin:0;padding:0;background:#000;height:100%;overflow:hidden}#player{width:100%;height:100%}</style></head>
-<body><div id="player"></div>
-<script>
-var player = null; var pending = []; var ready = false;
-function post(payload){ if(window.ReactNativeWebView){ window.ReactNativeWebView.postMessage(JSON.stringify(payload)); } }
-window.__musicCmd = function(cmd){
-  if(!player || !ready){ pending.push(cmd); return; }
-  if(cmd.type === 'play'){ player.playVideo(); }
-  if(cmd.type === 'pause'){ player.pauseVideo(); }
-  if(cmd.type === 'seek'){ player.seekTo(cmd.seconds, true); }
-  if(cmd.type === 'load'){ player.loadVideoById({ videoId: cmd.videoId, startSeconds: cmd.seconds }); }
-  if(cmd.type === 'cue'){ player.cueVideoById({ videoId: cmd.videoId, startSeconds: cmd.seconds }); }
-};
-post({ kind: 'booting' });
-var bootTimer = setInterval(function(){ if(!ready){ post({ kind: 'booting' }); } else { clearInterval(bootTimer); } }, 2000);
-</script>
-<script src="https://www.youtube.com/iframe_api" onerror="post({kind:'script_error'})"></script>
-<script>
-function onYouTubeIframeAPIReady(){
-  player = new YT.Player('player', {
-    videoId: ${JSON.stringify(videoId)},
-    playerVars: { autoplay: ${autoplay ? 1 : 0}, controls: 1, enablejsapi: 1, playsinline: 1, rel: 0, start: ${start}, origin: 'https://oakawol.online' },
-    events: {
-      onReady: function(){ ready = true; post({ kind: 'ready' }); var queued = pending; pending = []; queued.forEach(function(cmd){ window.__musicCmd(cmd); }); },
-      onStateChange: function(event){ var data = player.getVideoData ? player.getVideoData() : null; post({ kind: 'state', state: event.data, videoId: data ? data.video_id : null }); },
-      onError: function(event){ post({ kind: 'error', code: event.data }); }
-    }
-  });
-  setInterval(function(){
-    if(player && player.getCurrentTime){
-      var data = player.getVideoData ? player.getVideoData() : null;
-      post({ kind: 'time', seconds: player.getCurrentTime(), duration: player.getDuration ? player.getDuration() : 0, state: player.getPlayerState ? player.getPlayerState() : -1, videoId: data ? data.video_id : null });
-    }
-  }, 1000);
-}
-</script></body></html>`;
 }

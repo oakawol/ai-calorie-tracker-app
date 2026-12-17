@@ -132,10 +132,13 @@ export interface RoomMusicReaction { userId: string; emoji: string }
 
 export interface RoomMusicSong {
   id: string;
+  songId: string;
   videoId: string;
   title: string;
   thumbnailUrl: string | null;
   authorName: string;
+  streamUrl: string | null;
+  durationMs: number;
   addedBy: string;
   addedByName: string;
   createdAt: number;
@@ -152,7 +155,7 @@ export interface RoomMusicInvite {
   createdAt: number;
   title: string;
   thumbnailUrl: string | null;
-  videoId: string | null;
+  songId: string | null;
   accepted: RoomMusicInvitePerson[];
   declined: RoomMusicInvitePerson[];
   waiting: RoomMusicInvitePerson[];
@@ -181,10 +184,13 @@ export interface RoomMusicState {
 }
 
 export interface RoomMusicSearchResult {
-  videoId: string;
+  songId: string;
   title: string;
   authorName: string;
+  album?: string;
+  durationMs: number;
   thumbnailUrl: string | null;
+  streamUrl: string;
 }
 
 export type RoomSocketEvent =
@@ -679,14 +685,18 @@ export async function roomMusicState(roomId: string): Promise<RoomMusicState> {
   return safeMusic(body.music, roomId);
 }
 
-export async function addRoomMusicSong(roomId: string, input: string): Promise<RoomMusicState> {
-  const body = await post(`/rooms/${roomId}/music/queue`, { input }, 20000);
+export async function addRoomMusicSong(
+  roomId: string,
+  input: string,
+  song?: RoomMusicSearchResult,
+): Promise<RoomMusicState> {
+  const body = await post(`/rooms/${roomId}/music/queue`, { input, song }, 20000);
   return safeMusic(body.music, roomId);
 }
 
 export async function requestRoomMusic(
   roomId: string,
-  payload: { input?: string; queueId?: string },
+  payload: { input?: string; queueId?: string; song?: RoomMusicSearchResult },
 ): Promise<{ music: RoomMusicState; pushAttempted: boolean; recipientCount: number; notice: string | null }> {
   const body = await post(`/rooms/${roomId}/music/request`, payload, 20000);
   const music = safeMusic(body.music, roomId);

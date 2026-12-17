@@ -31,9 +31,9 @@ import {
   provisionNtfyUser, publishNtfyMessage, repairNtfyUser,
 } from './ntfy.mjs';
 import {
-  MUSIC_QUEUE_MAX, MUSIC_REACTIONS, applyMusicControl, buildMusicPlayerHtml, fetchYouTubeOEmbed,
-  fetchYouTubeSearch, musicPositionAt, parseYouTubeVideoId,
-  repairMusicStateAfterRemoval, repairStaleMusicState, youtubeThumbnailUrl,
+  MUSIC_QUEUE_MAX, MUSIC_REACTIONS, applyMusicControl, fetchSaavnSearch,
+  fetchSaavnSongById, musicPositionAt, parseSaavnSongId,
+  repairMusicStateAfterRemoval, repairStaleMusicState,
 } from './room-music.mjs';
 import {
   R2_FREE_BYTES, R2_STOP_BYTES, R2VideoStorage, makeR2VideoKey,
@@ -153,7 +153,7 @@ const VIDEO_R2_LOCAL_GRACE_MS = Math.max(0, Number(process.env.VIDEO_R2_LOCAL_GR
 const VIDEO_R2_MIGRATION_GRACE_MS = Math.max(0, Number(process.env.VIDEO_R2_MIGRATION_GRACE_MS || 24 * 60 * 60 * 1000));
 // Optional lawful YouTube Data API key for song search. Server only.
 // Without it the app offers paste link only and says so in the UI.
-const YOUTUBE_API_KEY = process.env.YOUTUBE_API_KEY || process.env.YOUTUBE_DATA_API_KEY || '';
+const SAAVN_API_BASE_URL = process.env.SAAVN_API_BASE_URL || '';
 const UPDATES_DIR = process.env.UPDATES_DIR || './data/updates';
 const UPDATES_CHANNEL = process.env.UPDATES_CHANNEL || 'production';
 const SPRITE_ANIMATIONS_DIR = process.env.SPRITE_ANIMATIONS_DIR || './data/sprite-animations';
@@ -220,6 +220,9 @@ const videoUploadColumns = db.prepare('PRAGMA table_info(room_video_uploads)').a
 if (videoUploadColumns.length && !videoUploadColumns.includes('part_hashes_json')) db.exec("ALTER TABLE room_video_uploads ADD COLUMN part_hashes_json TEXT NOT NULL DEFAULT '{}'");
 const musicStateColumns = db.prepare('PRAGMA table_info(room_music_state)').all().map(row => row.name);
 if (musicStateColumns.length && !musicStateColumns.includes('duration_ms')) db.exec('ALTER TABLE room_music_state ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0');
+const musicQueueColumns = db.prepare('PRAGMA table_info(room_music_queue)').all().map(row => row.name);
+if (musicQueueColumns.length && !musicQueueColumns.includes('stream_url')) db.exec('ALTER TABLE room_music_queue ADD COLUMN stream_url TEXT');
+if (musicQueueColumns.length && !musicQueueColumns.includes('duration_ms')) db.exec('ALTER TABLE room_music_queue ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0');
 const chatColumns = db.prepare('PRAGMA table_info(chat_history)').all().map(row => row.name);
 if (!chatColumns.includes('client_message_id')) db.exec('ALTER TABLE chat_history ADD COLUMN client_message_id TEXT');
 if (!chatColumns.includes('conversation_id')) db.exec('ALTER TABLE chat_history ADD COLUMN conversation_id TEXT');
@@ -3205,8 +3208,9 @@ function latestMusicInvite(roomId, currentQueueId) {
     hostUserId: invite.host_user_id,
     hostName: invite.host_name,
     createdAt: invite.created_at,
-    title: song?.title || 'YouTube song',
+    title: song?.title || 'JioSaavn song',
     thumbnailUrl: song?.thumbnail_url || null,
+    songId: song?.video_id || null,
     videoId: song?.video_id || null,
     accepted: responses.filter(row => row.status === 'accepted').map(row => ({ userId: row.user_id, displayName: row.display_name })),
     declined: responses.filter(row => row.status === 'declined').map(row => ({ userId: row.user_id, displayName: row.display_name })),
@@ -3272,10 +3276,13 @@ function musicPayload(room) {
   const state = musicStateShape(row);
   const queue = musicQueueRows(room.id).map(item => ({
     id: item.id,
+    songId: item.video_id,
     videoId: item.video_id,
     title: item.title,
-    thumbnailUrl: item.thumbnail_url || youtubeThumbnailUrl(item.video_id),
+    thumbnailUrl: item.thumbnail_url || null,
     authorName: item.author_name || '',
+    streamUrl: item.stream_url || null,
+    durationMs: item.duration_ms || 0,
     addedBy: item.added_by,
     addedByName: item.added_by_name,
     createdAt: item.created_at,
@@ -3298,7 +3305,7 @@ function musicPayload(room) {
     durationMs: state.durationMs || 0,
     ownerId: room.owner_id,
     version: row.version || 0,
-    searchConfigured: Boolean(YOUTUBE_API_KEY),
+    searchConfigured: true,
     durationReportConfigured: true,
     recipientCount: Math.max(0, roomMembers(room.id).length - 1),
     notice: null,
@@ -3313,28 +3320,40 @@ function broadcastMusic(room) {
 function canControlMusic(room, state, userId) {
   return userId === room.owner_id || (state.hostUserId && userId === state.hostUserId);
 }
-async function addMusicSong(room, member, input) {
-  const videoId = parseYouTubeVideoId(typeof input === 'string' ? input : '');
-  if (!videoId) return { error: 'Paste a valid YouTube link or video id.' };
+async function addMusicSong(room, member, input, songOverride = null) {
+  const songId = parseSaavnSongId(typeof input === 'string' ? input : (songOverride?.songId || ''));
+  if (!songId) return { error: 'Search for a song or paste a valid JioSaavn link.' };
   const existing = musicQueueRows(room.id);
   if (existing.length >= MUSIC_QUEUE_MAX) return { error: 'The queue is full. Remove some songs first.' };
-  const meta = await fetchYouTubeOEmbed(videoId);
-  if (!meta.ok && meta.reason === 'not_found') {
-    return { error: 'That video was not found or is private. Try another YouTube link.' };
+  const hasInlineStream = songOverride && typeof songOverride.streamUrl === 'string' && songOverride.streamUrl.startsWith('https://') && typeof songOverride.title === 'string' && songOverride.title.trim();
+  const meta = hasInlineStream
+    ? {
+        ok: true,
+        title: String(songOverride.title).trim().slice(0, 200),
+        authorName: typeof songOverride.authorName === 'string' ? songOverride.authorName.trim().slice(0, 120) : 'JioSaavn',
+        thumbnailUrl: typeof songOverride.thumbnailUrl === 'string' ? songOverride.thumbnailUrl : null,
+        streamUrl: songOverride.streamUrl,
+        durationMs: Number(songOverride.durationMs) > 0 ? Math.round(Number(songOverride.durationMs)) : 0,
+      }
+    : await fetchSaavnSongById(songId, fetch, SAAVN_API_BASE_URL);
+  if (!meta.ok) {
+    return { error: meta.reason === 'not_found' ? 'That song was not found on JioSaavn.' : 'JioSaavn is temporarily unavailable. Please try again.' };
   }
   const item = {
     id: crypto.randomUUID(),
     room_id: room.id,
-    video_id: videoId,
-    title: meta.ok ? meta.title : `YouTube video ${videoId}`,
-    thumbnail_url: meta.ok ? meta.thumbnailUrl : youtubeThumbnailUrl(videoId),
-    author_name: meta.ok ? meta.authorName : '',
+    video_id: songId,
+    title: meta.title,
+    thumbnail_url: meta.thumbnailUrl || null,
+    author_name: meta.authorName || '',
+    stream_url: meta.streamUrl,
+    duration_ms: meta.durationMs || 0,
     added_by: member.user_id,
     added_by_name: memberName(member),
     created_at: now(),
   };
-  db.prepare('INSERT INTO room_music_queue (id, room_id, video_id, title, thumbnail_url, author_name, added_by, added_by_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(item.id, item.room_id, item.video_id, item.title, item.thumbnail_url, item.author_name, item.added_by, item.added_by_name, item.created_at);
+  db.prepare('INSERT INTO room_music_queue (id, room_id, video_id, title, thumbnail_url, author_name, stream_url, duration_ms, added_by, added_by_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(item.id, item.room_id, item.video_id, item.title, item.thumbnail_url, item.author_name, item.stream_url, item.duration_ms, item.added_by, item.added_by_name, item.created_at);
   const state = musicStateShape(musicStateRow(room.id));
   if (!state.hostUserId) state.hostUserId = member.user_id;
   if (!state.currentQueueId) {
@@ -3342,7 +3361,7 @@ async function addMusicSong(room, member, input) {
     state.status = 'playing';
     state.positionMs = 0;
     state.updatedAt = now();
-    state.durationMs = 0;
+    state.durationMs = item.duration_ms || 0;
   }
   saveMusicState(room.id, state);
   return { item };
@@ -5369,24 +5388,8 @@ const server = http.createServer(async (req, res) => {
         return json(res, 503, { error: 'Indore weather is unavailable right now.' });
       }
     }
-    if (req.method === 'GET' && url.pathname === '/music-player') {
-      const html = buildMusicPlayerHtml(
-        url.searchParams.get('videoId') || '',
-        Number(url.searchParams.get('start') || 0),
-        url.searchParams.get('autoplay') !== '0',
-      );
-      if (!html) return json(res, 400, { error: 'That video is not valid.' });
-      res.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'public, max-age=300',
-        'X-Content-Type-Options': 'nosniff',
-        'Referrer-Policy': 'strict-origin-when-cross-origin',
-        'Content-Security-Policy': "default-src 'none'; script-src https://www.youtube.com 'unsafe-inline'; frame-src https://www.youtube.com https://www.youtube-nocookie.com; img-src https://i.ytimg.com data:; style-src 'unsafe-inline'; connect-src https://www.youtube.com",
-      });
-      return res.end(html);
-    }
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackConfigured: Boolean(GEMINI_API_KEY), scannerMultiImage: true, scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: SCANNER_CLOUDFLARE_MODEL, voiceLoggingParserFallbackModel: GEMINI_MODEL, cohereConfigured: false, chatModel: GEMINI_MODEL, chatFallbackModel: CHAT_MODEL, typedLoggingModel: SCANNER_CLOUDFLARE_MODEL, typedLoggingFallbackModel: GEMINI_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicPlayerPageConfigured: true, musicSearchConfigured: Boolean(YOUTUBE_API_KEY), spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive } });
+      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackConfigured: Boolean(GEMINI_API_KEY), scannerMultiImage: true, scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: SCANNER_CLOUDFLARE_MODEL, voiceLoggingParserFallbackModel: GEMINI_MODEL, cohereConfigured: false, chatModel: GEMINI_MODEL, chatFallbackModel: CHAT_MODEL, typedLoggingModel: SCANNER_CLOUDFLARE_MODEL, typedLoggingFallbackModel: GEMINI_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: true, spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive } });
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/updates/assets/')) return serveUpdateAsset(req, res, url);
@@ -6240,17 +6243,14 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, { music: musicPayload(room) });
         }
         if (musicSection === 'search' && req.method === 'GET') {
-          if (!YOUTUBE_API_KEY) {
-            return json(res, 200, { searchConfigured: false, results: [], message: 'Search is not switched on yet. Paste a YouTube link.' });
-          }
-          if (!rateLimit(`room-music-search:${user.id}`, 30, 3600000)) return json(res, 429, { error: 'Too many searches. Please wait a moment.' });
-          const found = await fetchYouTubeSearch(url.searchParams.get('q') || '', YOUTUBE_API_KEY);
+          if (!rateLimit(`room-music-search:${user.id}`, 60, 3600000)) return json(res, 429, { error: 'Too many searches. Please wait a moment.' });
+          const found = await fetchSaavnSearch(url.searchParams.get('q') || '', fetch, SAAVN_API_BASE_URL);
           return json(res, 200, { searchConfigured: true, results: found.results });
         }
         if (musicSection === 'queue' && !musicQueueId && req.method === 'POST') {
           if (!rateLimit(`room-music-add:${user.id}`, 60, 3600000)) return json(res, 429, { error: 'Too many songs added. Please wait a moment.' });
           const body = await readBody(req);
-          const added = await addMusicSong(room, member, body.input ?? body.videoId ?? body.url);
+          const added = await addMusicSong(room, member, body.input ?? body.songId ?? body.videoId ?? body.url, body.song ?? null);
           if (added.error) return json(res, 400, { error: added.error });
           return json(res, 201, { music: broadcastMusic(room) });
         }
@@ -6277,7 +6277,7 @@ const server = http.createServer(async (req, res) => {
             song = db.prepare('SELECT * FROM room_music_queue WHERE id = ? AND room_id = ?').get(body.queueId, musicRoomId) || null;
             if (!song) return json(res, 404, { error: 'That song was not found in the queue.' });
           } else {
-            const added = await addMusicSong(room, member, body.input ?? body.videoId ?? body.url);
+            const added = await addMusicSong(room, member, body.input ?? body.songId ?? body.videoId ?? body.url, body.song ?? null);
             if (added.error) return json(res, 400, { error: added.error });
             song = added.item;
           }
