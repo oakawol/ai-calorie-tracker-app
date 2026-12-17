@@ -323,7 +323,13 @@ if (pushTokenColumns.length && !pushTokenColumns.includes('token_type')) {
 const hmac = value => crypto.createHmac('sha256', SECRET).update(value).digest('hex');
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 const now = () => Date.now();
+let lastRateCleanupAt = 0;
 function rateLimit(key, limit, windowMs) {
+  const cleanupAt = now();
+  if (cleanupAt - lastRateCleanupAt > 3600000) {
+    lastRateCleanupAt = cleanupAt;
+    try { db.prepare('DELETE FROM rate WHERE window_start < ?').run(cleanupAt - 86400000); } catch {}
+  }
   const row = db.prepare('SELECT count, window_start FROM rate WHERE key = ?').get(key);
   const t = now();
   if (!row || t - row.window_start > windowMs) {
@@ -3331,6 +3337,15 @@ function stepsSnapshotText(snapshot) {
   return `My steps today: ${snapshot.steps.toLocaleString('en-IN')} of ${snapshot.goal.toLocaleString('en-IN')} steps`;
 }
 function serializeRoomMessage(row, members, viewerId = null) {
+  if (row.deleted) {
+    return {
+      id: row.id, roomId: row.room_id, userId: row.user_id,
+      senderName: members.some(member => member.user_id === row.user_id) ? memberName(members.find(member => member.user_id === row.user_id)) : row.sender_name,
+      senderAvatar: profilePhotoRef(row.user_id), kind: 'deleted', text: '', replyTo: null,
+      bytes: 0, durationMs: 0, createdAt: row.created_at, deleted: true,
+      reactions: [], delivered: true, read: true, mediaStatus: 'ready', mentions: [],
+    };
+  }
   const others = members.filter(member => member.user_id !== row.user_id && (member.joined_at || 0) <= row.created_at);
   const read = others.length > 0 && others.every(member => member.last_read_at >= row.created_at);
   const delivered = read || (others.length > 0 && others.every(member => Math.max(member.last_delivered_at || 0, member.last_read_at || 0) >= row.created_at));
@@ -7171,7 +7186,7 @@ const server = http.createServer(async (req, res) => {
         const wanted = Number(body.at);
         const at = Number.isFinite(wanted) && wanted > 0
           ? Math.max(member?.last_read_at || 0, Math.min(Math.floor(wanted), latest || Math.floor(wanted)))
-          : now();
+          : Math.max(member?.last_read_at || 0, latest);
         db.prepare('UPDATE room_members SET last_read_at = ?, last_delivered_at = MAX(last_delivered_at, ?), last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(at, at, now(), roomId, user.id);
         broadcastToRoom(roomId, { type: 'read', roomId, userId: user.id, at, receipts: roomReceipts(roomId) }, user.id);
         return json(res, 200, { ok: true, at, receipts: roomReceipts(roomId), ...unreadInfo(roomId, user.id) });
@@ -7347,6 +7362,8 @@ const server = http.createServer(async (req, res) => {
       if (section === 'messages' && messageId) {
         const row = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(messageId, roomId);
         if (!row) return json(res, 404, { error: 'Message not found.' });
+        const hiddenForMe = db.prepare('SELECT 1 FROM room_message_hidden WHERE room_id = ? AND message_id = ? AND user_id = ?').get(roomId, messageId, user.id);
+        if (hiddenForMe && action !== 'unhide' && action !== 'undo-delete-for-me') return json(res, 404, { error: 'Message not found.' });
         if (req.method === 'POST' && action === 'game') {
           if (row.deleted || row.kind !== 'game') return json(res, 400, { error: 'This message is not a game.' });
           if (!rateLimit(`room-game-move:${user.id}`, 240, 60000)) return json(res, 429, { error: 'Too many game moves too quickly. Please wait a minute.' });
@@ -7675,7 +7692,9 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'DELETE' && !action) {
           const wasPinned = db.prepare('SELECT message_id FROM room_pins WHERE room_id = ? AND message_id = ?').get(roomId, messageId);
           if (wasPinned) db.prepare('DELETE FROM room_pins WHERE room_id = ? AND message_id = ?').run(roomId, messageId);
-          db.prepare('UPDATE room_messages SET deleted = 1, text = ?, mentions_json = NULL, link_preview_json = NULL, link_preview_url_hash = NULL, steps_json = NULL, game_json = NULL WHERE id = ?').run('', messageId);
+          db.prepare('DELETE FROM room_reactions WHERE message_id = ?').run(messageId);
+          db.prepare('DELETE FROM room_message_hidden WHERE message_id = ?').run(messageId);
+          db.prepare('UPDATE room_messages SET deleted = 1, text = ?, mentions_json = NULL, link_preview_json = NULL, link_preview_url_hash = NULL, steps_json = NULL, game_json = NULL, waveform_json = NULL, media_name = NULL, client_message_id = NULL, album_id = NULL, album_index = NULL, album_count = NULL WHERE id = ?').run('', messageId);
           deleteRoomMediaFiles(row);
           if (row.media_r2_key) void deleteR2VideoIfUnreferenced(row.media_r2_key, row.id);
           if (row.kind === 'image') void deleteR2ImageObjectsIfUnreferenced(row, row.id);
