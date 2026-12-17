@@ -971,7 +971,7 @@ async function openFoodFactsPacketSearch(estimate) {
     try {
       const response = await fetch(url, {
         signal: AbortSignal.timeout(10000),
-        headers: { Accept: 'application/json', 'User-Agent': 'OakawolCalorieTracker/1.6.14 (https://oakawol.online)' },
+        headers: { Accept: 'application/json', 'User-Agent': 'OakawolCalorieTracker/1.6.15 (https://oakawol.online)' },
       });
       if (!response.ok) continue;
       const payload = await response.json();
