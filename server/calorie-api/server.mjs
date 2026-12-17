@@ -36,8 +36,8 @@ import {
   repairMusicStateAfterRemoval, repairStaleMusicState,
 } from './room-music.mjs';
 import {
-  R2_FREE_BYTES, R2_STOP_BYTES, R2VideoStorage, makeR2VideoKey,
-  r2AlertLevel, r2CanStore, r2ConfigFromEnv, validR2VideoKey,
+  R2_FREE_BYTES, R2_STOP_BYTES, R2VideoStorage, makeR2ImageKey, makeR2VideoKey,
+  r2AlertLevel, r2CanStore, r2ConfigFromEnv, validR2ImageKey, validR2ObjectKey, validR2VideoKey,
 } from './video-storage.mjs';
 import {
   VideoEncodeQueue, buildVideoEncodeArgs, buildVideoRemuxArgs,
@@ -122,10 +122,10 @@ const FCM_SERVICE_ACCOUNT_TARGET = process.env.FCM_SERVICE_ACCOUNT_FILE || './da
 // Self hosted Expo Updates. Layout under UPDATES_DIR:
 //   production/<runtimeVersion>/<ios|android>/manifest.json
 //   assets/<updateId>/<file>   (immutable, content addressed by update id)
-// Chat rooms live on this private server. Photos, thumbnails, database
-// rows and chat logic stay here. Final chat videos move to a private
-// Cloudflare R2 bucket when its server values are installed. Until then
-// videos stay on this server and nothing breaks.
+// Chat rooms live on this private server. Database rows and chat logic stay
+// here. Final chat videos and chat images move to a private Cloudflare R2
+// bucket when its server values are installed. Until then media stays on
+// this server and nothing breaks.
 const CHAT_MEDIA_DIR = process.env.CHAT_MEDIA_DIR || './data/chat-media';
 // Room message photos keep original bytes up to this limit.
 // Wallpaper and group icon photos keep the smaller asset limit below.
@@ -151,6 +151,7 @@ const VIDEO_ENCODE_QUEUE = new VideoEncodeQueue({
 });
 const VIDEO_R2_LOCAL_GRACE_MS = Math.max(0, Number(process.env.VIDEO_R2_LOCAL_GRACE_MS || 60 * 60 * 1000));
 const VIDEO_R2_MIGRATION_GRACE_MS = Math.max(0, Number(process.env.VIDEO_R2_MIGRATION_GRACE_MS || 24 * 60 * 60 * 1000));
+const IMAGE_R2_LOCAL_GRACE_MS = Math.max(0, Number(process.env.IMAGE_R2_LOCAL_GRACE_MS || 60 * 60 * 1000));
 // Optional lawful YouTube Data API key for song search. Server only.
 // Without it the app offers paste link only and says so in the UI.
 const SAAVN_API_BASE_URL = process.env.SAAVN_API_BASE_URL || '';
@@ -270,7 +271,7 @@ for (const [column, type] of [
   ['media_r2_next_attempt', 'INTEGER NOT NULL DEFAULT 0'],
   ['media_voice_note', 'INTEGER NOT NULL DEFAULT 0'],
   ['media_cleaned', 'INTEGER NOT NULL DEFAULT 0'], ['media_clean_engine', 'TEXT'],
-  ['media_source_temporary', 'INTEGER NOT NULL DEFAULT 0'],
+  ['media_source_temporary', 'INTEGER NOT NULL DEFAULT 0'], ['media_r2_image_json', 'TEXT'],
 ]) {
   if (roomMessageColumns.length && !roomMessageColumns.includes(column)) db.exec(`ALTER TABLE room_messages ADD COLUMN ${column} ${type}`);
 }
@@ -2778,15 +2779,58 @@ function r2ReservedTotal() {
   for (const bytes of r2ReservedBytes.values()) total += bytes;
   return total;
 }
+function parseR2ImageObjects(row) {
+  if (!row?.media_r2_image_json) return null;
+  try {
+    const parsed = JSON.parse(row.media_r2_image_json);
+    const objects = {};
+    for (const variant of ['original', 'preview', 'thumb']) {
+      const item = parsed?.[variant];
+      if (!item || !validR2ImageKey(item.key || '') || !(Number(item.bytes) > 0) || !/^[a-f0-9]{64}$/.test(item.sha256 || '')) return null;
+      objects[variant] = { key: item.key, bytes: Number(item.bytes), sha256: item.sha256, mimeType: String(item.mimeType || 'image/jpeg') };
+    }
+    return objects;
+  } catch { return null; }
+}
+function r2ImageObjectEntries() {
+  const entries = [];
+  for (const row of db.prepare("SELECT media_r2_image_json FROM room_messages WHERE kind = 'image' AND media_r2_image_json IS NOT NULL").all()) {
+    const objects = parseR2ImageObjects(row);
+    if (objects) entries.push(...Object.values(objects));
+  }
+  return entries;
+}
 function r2UsedBytes() {
-  const row = db.prepare(`
-    SELECT COALESCE(SUM(bytes), 0) AS bytes FROM (
-      SELECT media_r2_key, MAX(bytes) AS bytes
-      FROM room_messages
-      WHERE kind = 'video' AND media_r2_key IS NOT NULL
-      GROUP BY media_r2_key
-    )`).get();
-  return Math.max(0, Number(row?.bytes) || 0);
+  const objects = new Map();
+  for (const row of db.prepare(`
+    SELECT media_r2_key AS key, MAX(bytes) AS bytes
+    FROM room_messages
+    WHERE kind = 'video' AND media_r2_key IS NOT NULL
+    GROUP BY media_r2_key`).all()) {
+    if (validR2VideoKey(row.key || '')) objects.set(row.key, Math.max(objects.get(row.key) || 0, Number(row.bytes) || 0));
+  }
+  for (const item of r2ImageObjectEntries()) {
+    objects.set(item.key, Math.max(objects.get(item.key) || 0, item.bytes));
+  }
+  return [...objects.values()].reduce((sum, bytes) => sum + bytes, 0);
+}
+function imageStorageStatus() {
+  const counts = db.prepare(`
+    SELECT
+      SUM(CASE WHEN media_storage = 'r2' AND media_r2_image_json IS NOT NULL AND deleted = 0 THEN 1 ELSE 0 END) AS cloud_images,
+      SUM(CASE WHEN (media_storage != 'r2' OR media_r2_image_json IS NULL) AND deleted = 0 AND media_status = 'ready' THEN 1 ELSE 0 END) AS server_images
+    FROM room_messages WHERE kind = 'image'`).get();
+  const distinct = new Map();
+  for (const item of r2ImageObjectEntries()) distinct.set(item.key, Math.max(distinct.get(item.key) || 0, item.bytes));
+  return {
+    configured: R2_CONFIG.configured,
+    cloudImages: Math.max(0, Number(counts?.cloud_images) || 0),
+    serverImages: Math.max(0, Number(counts?.server_images) || 0),
+    cloudObjects: distinct.size,
+    usedBytes: [...distinct.values()].reduce((sum, bytes) => sum + bytes, 0),
+    totalR2UsedBytes: r2UsedBytes(),
+    migrationEnabled: R2_CONFIG.migrationEnabled,
+  };
 }
 function videoStorageStatus() {
   const usedBytes = r2UsedBytes();
@@ -2818,7 +2862,7 @@ function noteR2StorageAlert() {
   if (serverStateValue('r2_alert_level') === level) return status;
   setServerStateValue('r2_alert_level', level);
   if (status.alertLevel) {
-    console.log(`video storage alert level=${status.alertLevel} used=${status.usedBytes} stop=${R2_STOP_BYTES}`);
+    console.log(`R2 storage alert level=${status.alertLevel} used=${status.usedBytes} stop=${R2_STOP_BYTES}`);
   }
   return status;
 }
@@ -2887,6 +2931,44 @@ function signedVideoUrl(row) {
   if (!R2_CONFIG.configured || row.kind !== 'video' || row.media_storage !== 'r2' || !validR2VideoKey(row.media_r2_key || '')) return null;
   try { return r2VideoStorage.presignGet(row.media_r2_key, R2_CONFIG.signedUrlTtlSeconds); }
   catch { return null; }
+}
+function signedImageUrl(row, variant) {
+  if (!R2_CONFIG.configured || row.kind !== 'image' || row.media_storage !== 'r2') return null;
+  const object = parseR2ImageObjects(row)?.[variant];
+  if (!object) return null;
+  try { return r2VideoStorage.presignGet(object.key, R2_CONFIG.signedUrlTtlSeconds); }
+  catch { return null; }
+}
+function r2ObjectReferenced(key, exceptMessageId = null) {
+  const videoRefs = db.prepare(`
+    SELECT COUNT(*) AS count FROM room_messages
+    WHERE media_r2_key = ? AND deleted = 0 AND (? IS NULL OR id != ?)`).get(key, exceptMessageId, exceptMessageId).count;
+  if (videoRefs > 0) return true;
+  for (const row of db.prepare("SELECT id, media_r2_image_json FROM room_messages WHERE kind = 'image' AND deleted = 0 AND media_r2_image_json IS NOT NULL").all()) {
+    if (exceptMessageId && row.id === exceptMessageId) continue;
+    const objects = parseR2ImageObjects(row);
+    if (objects && Object.values(objects).some(item => item.key === key)) return true;
+  }
+  return false;
+}
+async function deleteR2ObjectIfUnreferenced(key, exceptMessageId = null) {
+  if (!key || !validR2ObjectKey(key) || !R2_CONFIG.configured) return false;
+  if (r2ObjectReferenced(key, exceptMessageId)) return false;
+  try {
+    await r2VideoStorage.delete(key);
+    noteR2StorageAlert();
+    return true;
+  } catch {
+    console.log('R2 storage delete will retry from cleanup');
+    return false;
+  }
+}
+async function deleteR2ImageObjectsIfUnreferenced(row, exceptMessageId = row?.id || null) {
+  const objects = parseR2ImageObjects(row);
+  if (!objects) return;
+  for (const key of new Set(Object.values(objects).map(item => item.key))) {
+    await deleteR2ObjectIfUnreferenced(key, exceptMessageId);
+  }
 }
 function cleanRoomName(value) {
   return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 60) : '';
@@ -2967,7 +3049,7 @@ function serializeRoomMessage(row, members, viewerId = null) {
     formatLabel: row.media_format || roomMediaFormatForMime(row.media_original_mime || row.mime_type)?.label || undefined,
     createdAt: row.created_at, editedAt: row.edited_at || undefined, deleted: row.deleted === 1,
     reactions: messageReactions(row.id), delivered, read, mediaStatus: row.media_status || 'ready',
-    mediaStorage: row.kind === 'video' ? (row.media_storage === 'r2' ? 'cloud' : 'server') : undefined,
+    mediaStorage: ['video', 'image'].includes(row.kind) ? (row.media_storage === 'r2' ? 'cloud' : 'server') : undefined,
     voiceNote: row.kind === 'voice' && row.media_voice_note === 1 ? true : undefined,
     voiceCleaned: row.kind === 'voice' && row.media_cleaned === 1 ? true : undefined,
     fileName: row.media_name || undefined,
@@ -4249,6 +4331,142 @@ async function runVideoStorageJobs() {
     videoStorageJobRunning = false;
   }
 }
+async function storeImageVariantInR2(variant, filePath, mimeType, createdKeys) {
+  const stat = fs.statSync(filePath);
+  if (!stat.isFile() || stat.size <= 0) throw new Error('Chat image file is missing.');
+  const sha256 = await fileSha256(filePath);
+  for (const row of db.prepare("SELECT media_r2_image_json FROM room_messages WHERE kind = 'image' AND deleted = 0 AND media_storage = 'r2' AND media_r2_image_json IS NOT NULL").all()) {
+    const existing = parseR2ImageObjects(row)?.[variant];
+    if (existing?.sha256 === sha256 && existing.bytes === stat.size) {
+      const head = await r2VideoStorage.head(existing.key).catch(() => null);
+      if (head && head.bytes === stat.size && (!head.sha256 || head.sha256 === sha256)) return existing;
+    }
+  }
+  if (!r2CanStore(r2UsedBytes(), r2ReservedTotal(), stat.size)) return null;
+  const key = makeR2ImageKey(variant, roomMediaExtensionForMime(mimeType));
+  r2ReservedBytes.set(key, stat.size);
+  try {
+    await r2VideoStorage.putFile(key, filePath, { bytes: stat.size, mimeType, sha256 });
+    const head = await r2VideoStorage.head(key);
+    if (!head || head.bytes !== stat.size || (head.sha256 && head.sha256 !== sha256)) {
+      await r2VideoStorage.delete(key).catch(() => false);
+      throw new Error('R2 image verification failed.');
+    }
+    createdKeys.push(key);
+    return { key, bytes: stat.size, sha256, mimeType };
+  } finally {
+    r2ReservedBytes.delete(key);
+  }
+}
+async function migrateOneImageToR2(row) {
+  const originalPath = roomMediaImagePath(row);
+  if (!fs.existsSync(originalPath)) return false;
+  const originalMime = roomMediaServedMimeType(row, originalPath) || row.media_original_mime || row.mime_type || 'image/jpeg';
+  let previewPath = roomPreviewMediaPath(row);
+  let previewMime = row.media_preview_mime || null;
+  if (!fs.existsSync(previewPath)) {
+    const made = await makeRoomImagePreview(row.id, originalPath, originalMime);
+    if (made) {
+      previewPath = made.outputPath;
+      previewMime = made.mimeType;
+      db.prepare('UPDATE room_messages SET media_preview_mime = ?, media_preview_bytes = ? WHERE id = ?')
+        .run(made.mimeType, made.bytes, row.id);
+    } else {
+      previewPath = originalPath;
+      previewMime = originalMime;
+    }
+  }
+  if (!previewMime) previewMime = originalMime;
+  let thumbPath = path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`);
+  if (!fs.existsSync(thumbPath)) thumbPath = await makeRoomImageThumbnail(row.id, originalPath);
+  if (!thumbPath || !fs.existsSync(thumbPath)) throw new Error('Chat image thumbnail could not be made.');
+  const createdKeys = [];
+  try {
+    const original = await storeImageVariantInR2('original', originalPath, originalMime, createdKeys);
+    if (!original) return false;
+    const preview = previewPath === originalPath
+      ? { ...original }
+      : await storeImageVariantInR2('preview', previewPath, previewMime, createdKeys);
+    if (!preview) throw new Error('R2 image storage limit reached.');
+    const thumb = await storeImageVariantInR2('thumb', thumbPath, 'image/jpeg', createdKeys);
+    if (!thumb) throw new Error('R2 image storage limit reached.');
+    const objects = { original, preview, thumb };
+    const result = db.prepare(`
+      UPDATE room_messages
+      SET media_storage = 'r2', media_r2_image_json = ?, media_sha256 = ?,
+          media_local_until = ?, media_r2_attempts = 0, media_r2_next_attempt = 0
+      WHERE id = ? AND deleted = 0 AND kind = 'image'`)
+      .run(JSON.stringify(objects), original.sha256, now() + IMAGE_R2_LOCAL_GRACE_MS, row.id);
+    if (!result.changes) {
+      for (const key of createdKeys) await deleteR2ObjectIfUnreferenced(key);
+      return false;
+    }
+  } catch (error) {
+    for (const key of createdKeys) await deleteR2ObjectIfUnreferenced(key).catch(() => false);
+    throw error;
+  }
+  noteR2StorageAlert();
+  const updated = db.prepare('SELECT * FROM room_messages WHERE id = ?').get(row.id);
+  if (updated) broadcastToRoom(row.room_id, { type: 'message_update', roomId: row.room_id, message: serializeRoomMessage(updated, roomMembers(row.room_id)) });
+  return true;
+}
+let imageStorageJobRunning = false;
+async function runImageStorageJobs() {
+  if (imageStorageJobRunning) return;
+  imageStorageJobRunning = true;
+  try {
+    const graceRows = db.prepare(`
+      SELECT * FROM room_messages
+      WHERE kind = 'image' AND media_storage = 'r2' AND media_r2_image_json IS NOT NULL
+        AND media_local_until IS NOT NULL AND media_local_until <= ?
+      ORDER BY media_local_until ASC LIMIT 50`).all(now());
+    for (const row of graceRows) {
+      const objects = parseR2ImageObjects(row);
+      let verified = Boolean(objects && R2_CONFIG.configured);
+      let missing = false;
+      if (verified) {
+        for (const item of Object.values(objects)) {
+          try {
+            const head = await r2VideoStorage.head(item.key);
+            if (!head) missing = true;
+            if (!head || head.bytes !== item.bytes || (head.sha256 && head.sha256 !== item.sha256)) verified = false;
+          } catch { verified = false; }
+        }
+      }
+      if (verified) {
+        deleteRoomMediaFiles(row);
+        db.prepare('UPDATE room_messages SET media_local_until = NULL WHERE id = ?').run(row.id);
+      } else if (missing && fs.existsSync(roomMediaImagePath(row))) {
+        db.prepare(`UPDATE room_messages
+          SET media_storage = 'local', media_r2_image_json = NULL, media_local_until = NULL,
+              media_r2_attempts = 0, media_r2_next_attempt = ?
+          WHERE id = ?`).run(now(), row.id);
+      } else {
+        db.prepare('UPDATE room_messages SET media_local_until = ? WHERE id = ?')
+          .run(now() + 60 * 60 * 1000, row.id);
+      }
+    }
+    if (!R2_CONFIG.configured || !R2_CONFIG.migrationEnabled) return;
+    const rows = db.prepare(`
+      SELECT * FROM room_messages
+      WHERE kind = 'image' AND deleted = 0 AND media_status = 'ready'
+        AND (media_storage != 'r2' OR media_r2_image_json IS NULL)
+        AND media_r2_next_attempt <= ?
+      ORDER BY created_at ASC, rowid ASC LIMIT 10`).all(now());
+    for (const row of rows) {
+      await migrateOneImageToR2(row).catch(error => {
+        const attempts = Math.max(0, Number(row.media_r2_attempts) || 0) + 1;
+        const delay = Math.min(6 * 60 * 60 * 1000, 60 * 1000 * 2 ** Math.min(6, attempts - 1));
+        db.prepare('UPDATE room_messages SET media_r2_attempts = ?, media_r2_next_attempt = ? WHERE id = ?')
+          .run(attempts, now() + delay, row.id);
+        console.log(`room image migration deferred id=${row.id} reason=${error?.message || 'unknown'}`);
+      });
+    }
+    noteR2StorageAlert();
+  } finally {
+    imageStorageJobRunning = false;
+  }
+}
 async function runR2OrphanCleanup() {
   if (!R2_CONFIG.configured || !R2_CONFIG.orphanCleanupEnabled) return;
   const lastRun = Number(serverStateValue('r2_orphan_cleanup_at') || 0);
@@ -4256,6 +4474,10 @@ async function runR2OrphanCleanup() {
   const referenced = new Set(db.prepare(`
     SELECT DISTINCT media_r2_key FROM room_messages WHERE media_r2_key IS NOT NULL AND deleted = 0`)
     .all().map(row => row.media_r2_key));
+  for (const row of db.prepare("SELECT media_r2_image_json FROM room_messages WHERE kind = 'image' AND deleted = 0 AND media_r2_image_json IS NOT NULL").all()) {
+    const objects = parseR2ImageObjects(row);
+    if (objects) for (const item of Object.values(objects)) referenced.add(item.key);
+  }
   let token = null;
   let removed = 0;
   do {
@@ -4269,7 +4491,7 @@ async function runR2OrphanCleanup() {
     token = page.truncated && removed < 100 ? page.nextContinuationToken : null;
   } while (token);
   setServerStateValue('r2_orphan_cleanup_at', now());
-  if (removed) console.log(`video storage orphan cleanup removed=${removed}`);
+  if (removed) console.log(`R2 storage orphan cleanup removed=${removed}`);
   noteR2StorageAlert();
 }
 // AI Coach live voice. The phone talks only to this private server. The
@@ -5447,7 +5669,7 @@ const server = http.createServer(async (req, res) => {
       }
     }
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackConfigured: Boolean(GEMINI_API_KEY), scannerMultiImage: true, scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: SCANNER_CLOUDFLARE_MODEL, voiceLoggingParserFallbackModel: GEMINI_MODEL, cohereConfigured: false, chatModel: GEMINI_MODEL, chatFallbackModel: CHAT_MODEL, typedLoggingModel: SCANNER_CLOUDFLARE_MODEL, typedLoggingFallbackModel: GEMINI_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: true, spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive } });
+      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackConfigured: Boolean(GEMINI_API_KEY), scannerMultiImage: true, scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: SCANNER_CLOUDFLARE_MODEL, voiceLoggingParserFallbackModel: GEMINI_MODEL, cohereConfigured: false, chatModel: GEMINI_MODEL, chatFallbackModel: CHAT_MODEL, typedLoggingModel: SCANNER_CLOUDFLARE_MODEL, typedLoggingFallbackModel: GEMINI_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: true, spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), imageStorage: imageStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive } });
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/updates/assets/')) return serveUpdateAsset(req, res, url);
@@ -6869,6 +7091,11 @@ const server = http.createServer(async (req, res) => {
         }
         if (req.method === 'GET' && action === 'thumb') {
           if (row.deleted) return json(res, 404, { error: 'Thumbnail not found.' });
+          const signedThumb = signedImageUrl(row, 'thumb');
+          if (signedThumb) {
+            res.writeHead(307, { Location: signedThumb.url, 'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff' });
+            return res.end();
+          }
           let buffer;
           try { buffer = fs.readFileSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`)); }
           catch {
@@ -6938,6 +7165,19 @@ const server = http.createServer(async (req, res) => {
                 Location: signed.url,
                 'Cache-Control': 'private, no-store, max-age=0',
                 'X-Content-Type-Options': 'nosniff',
+              });
+              return res.end();
+            }
+          }
+          if (row.kind === 'image') {
+            const variant = action === 'preview' ? 'preview' : 'original';
+            const signed = signedImageUrl(row, variant);
+            if (signed) {
+              res.writeHead(307, {
+                Location: signed.url,
+                'Cache-Control': 'private, no-store, max-age=0',
+                'X-Content-Type-Options': 'nosniff',
+                'Content-Security-Policy': "sandbox; default-src 'none'",
               });
               return res.end();
             }
@@ -7033,27 +7273,29 @@ const server = http.createServer(async (req, res) => {
             mentions_json: JSON.stringify(roomMentions(row.text, roomMembers(targetRoomId), user.id)),
           };
           const cloudVideo = row.kind === 'video' && row.media_storage === 'r2' && validR2VideoKey(row.media_r2_key || '');
-          if (row.kind === 'image' && row.mime_type) {
+          const cloudImageObjects = row.kind === 'image' && row.media_storage === 'r2' ? parseR2ImageObjects(row) : null;
+          if (row.kind === 'image' && row.mime_type && !cloudImageObjects) {
             const servedMimeType = roomMediaServedMimeType(row, roomMediaImagePath(row));
             if (servedMimeType) {
               copy.mime_type = servedMimeType;
               copy.media_original_mime = servedMimeType;
             }
           }
-          const copiedMedia = row.mime_type ? copyRoomMediaFiles(row, copy) : true;
-          if (row.mime_type && !copiedMedia && !cloudVideo) {
+          const copiedMedia = cloudImageObjects ? true : row.mime_type ? copyRoomMediaFiles(row, copy) : true;
+          if (row.mime_type && !copiedMedia && !cloudVideo && !cloudImageObjects) {
             deleteRoomMediaFiles(copy);
             return json(res, 404, { error: 'That media is no longer available.' });
           }
-          copy.media_storage = cloudVideo ? 'r2' : 'local';
+          copy.media_storage = cloudVideo || cloudImageObjects ? 'r2' : 'local';
           copy.media_r2_key = cloudVideo ? row.media_r2_key : null;
           copy.media_sha256 = row.media_sha256 || null;
           copy.media_local_until = cloudVideo && fs.existsSync(roomPreviewMediaPath(copy)) ? now() + VIDEO_R2_LOCAL_GRACE_MS : null;
+          copy.media_r2_image_json = cloudImageObjects ? row.media_r2_image_json : null;
           copy.media_r2_attempts = 0;
-          copy.media_r2_next_attempt = cloudVideo ? 0 : now() + 5 * 60 * 1000;
+          copy.media_r2_next_attempt = cloudVideo || cloudImageObjects ? 0 : now() + 60 * 1000;
           try {
-            db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, link_preview_url_hash, waveform_json, steps_json, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format, media_storage, media_r2_key, media_sha256, media_local_until, media_r2_attempts, media_r2_next_attempt, media_voice_note, media_cleaned, media_clean_engine) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-              .run(copy.id, copy.room_id, copy.user_id, copy.sender_name, copy.sender_avatar, copy.kind, copy.text, copy.reply_to, copy.mime_type, copy.bytes, copy.duration_ms, copy.created_at, copy.edited_at, copy.deleted, copy.media_status || 'ready', copy.media_name || null, copy.media_width || null, copy.media_height || null, copy.media_original || 0, copy.forwarded, copy.client_message_id, copy.mentions_json, copy.link_preview_json || null, copy.link_preview_url_hash || null, copy.waveform_json || null, copy.steps_json || null, copy.media_original_mime || null, copy.media_original_bytes || null, copy.media_preview_mime || null, copy.media_preview_bytes || null, copy.media_format || null, copy.media_storage, copy.media_r2_key, copy.media_sha256, copy.media_local_until, copy.media_r2_attempts, copy.media_r2_next_attempt, copy.media_voice_note || 0, copy.media_cleaned || 0, copy.media_clean_engine || null);
+            db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, link_preview_url_hash, waveform_json, steps_json, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format, media_storage, media_r2_key, media_sha256, media_local_until, media_r2_attempts, media_r2_next_attempt, media_voice_note, media_cleaned, media_clean_engine, media_r2_image_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+              .run(copy.id, copy.room_id, copy.user_id, copy.sender_name, copy.sender_avatar, copy.kind, copy.text, copy.reply_to, copy.mime_type, copy.bytes, copy.duration_ms, copy.created_at, copy.edited_at, copy.deleted, copy.media_status || 'ready', copy.media_name || null, copy.media_width || null, copy.media_height || null, copy.media_original || 0, copy.forwarded, copy.client_message_id, copy.mentions_json, copy.link_preview_json || null, copy.link_preview_url_hash || null, copy.waveform_json || null, copy.steps_json || null, copy.media_original_mime || null, copy.media_original_bytes || null, copy.media_preview_mime || null, copy.media_preview_bytes || null, copy.media_format || null, copy.media_storage, copy.media_r2_key, copy.media_sha256, copy.media_local_until, copy.media_r2_attempts, copy.media_r2_next_attempt, copy.media_voice_note || 0, copy.media_cleaned || 0, copy.media_clean_engine || null, copy.media_r2_image_json || null);
           } catch (error) {
             deleteRoomMediaFiles(copy);
             throw error;
@@ -7115,6 +7357,7 @@ const server = http.createServer(async (req, res) => {
           db.prepare('UPDATE room_messages SET deleted = 1, text = ?, mentions_json = NULL, link_preview_json = NULL, link_preview_url_hash = NULL, steps_json = NULL, game_json = NULL WHERE id = ?').run('', messageId);
           deleteRoomMediaFiles(row);
           if (row.media_r2_key) void deleteR2VideoIfUnreferenced(row.media_r2_key, row.id);
+          if (row.kind === 'image') void deleteR2ImageObjectsIfUnreferenced(row, row.id);
           const message = serializeRoomMessage({ ...row, deleted: 1, text: '', steps_json: null, game_json: null }, roomMembers(roomId), user.id);
           if (wasPinned) broadcastToRoom(roomId, { type: 'pins', roomId, pinnedMessageIds: pinnedMessageIds(roomId) });
           broadcastToRoom(roomId, { type: 'message_update', roomId, message });
@@ -7798,6 +8041,7 @@ const server = http.createServer(async (req, res) => {
         try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`)); } catch {}
             try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
         if (row.media_r2_key) void deleteR2VideoIfUnreferenced(row.media_r2_key);
+        if (row.kind === 'image') void deleteR2ImageObjectsIfUnreferenced(row, row.id);
       }
       for (const row of photoRows) {
         try { fs.unlinkSync(photoPathFor(user.id, row.id)); } catch {}
@@ -7827,6 +8071,8 @@ try { db.prepare("UPDATE room_messages SET media_status = 'failed' WHERE media_s
 noteR2StorageAlert();
 setTimeout(() => { void runVideoStorageJobs().catch(() => {}); }, 15000).unref?.();
 setInterval(() => { void runVideoStorageJobs().catch(() => {}); }, 60000).unref?.();
+setTimeout(() => { void runImageStorageJobs().catch(() => {}); }, 10000).unref?.();
+setInterval(() => { void runImageStorageJobs().catch(() => {}); }, 15000).unref?.();
 setTimeout(() => { try { cleanupExpiredVideoUploads(); } catch {} }, 20000).unref?.();
 setInterval(() => { try { cleanupExpiredVideoUploads(); } catch {} }, 3600000).unref?.();
 setTimeout(() => { void runR2OrphanCleanup().catch(() => {}); }, 5 * 60 * 1000).unref?.();

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   R2VideoStorage,
+  makeR2ImageKey,
   makeR2VideoKey,
   parseR2ListXml,
   presignR2Get,
@@ -12,6 +13,8 @@ import {
   r2CanStore,
   r2ConfigFromEnv,
   signR2Request,
+  validR2ImageKey,
+  validR2ObjectKey,
   validR2VideoKey,
 } from './video-storage.mjs';
 import {
@@ -59,6 +62,15 @@ test('R2 video keys are random and contain no user or room data', () => {
   assert.equal(key, 'videos/2026/12/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.mp4');
   assert.equal(validR2VideoKey(key), true);
   assert.equal(validR2VideoKey('videos/2026/12/user-room.mp4'), false);
+});
+
+test('R2 image keys are random and contain no user or room data', () => {
+  const key = makeR2ImageKey('original', 'png', new Date('2026-12-17T12:00:00Z'), 'b'.repeat(32));
+  assert.equal(key, 'images/original/2026/12/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.png');
+  assert.equal(validR2ImageKey(key), true);
+  assert.equal(validR2ObjectKey(key), true);
+  assert.equal(validR2ImageKey('images/original/2026/12/user-room.png'), false);
+  assert.match(presignR2Get(config, key, 600, new Date('2026-12-17T12:00:00Z')).url, /images%2Foriginal|images\/original/);
 });
 
 test('SigV4 request signing is deterministic and does not expose the secret', () => {

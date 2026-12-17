@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 
-// Private Cloudflare R2 storage for chat videos only. Photos, thumbnails,
-// database rows and chat logic stay on the private server. This module uses
+// Private Cloudflare R2 storage for chat videos and chat images. Database
+// rows and chat logic stay on the private server. This module uses
 // the S3 compatible R2 API with SigV4 so the server needs no AWS SDK.
 // Credentials are read from the server environment only and are never logged
 // or returned by any helper here.
@@ -89,6 +89,24 @@ export function makeR2VideoKey(date = new Date(), randomHex = crypto.randomBytes
 
 export function validR2VideoKey(key) {
   return typeof key === 'string' && /^videos\/\d{4}\/\d{2}\/[a-f0-9]{32}\.mp4$/.test(key);
+}
+
+const R2_IMAGE_EXTENSIONS = new Set(['jpg', 'png', 'webp', 'heic', 'heif', 'avif', 'gif', 'tif', 'bmp', 'svg']);
+export function makeR2ImageKey(variant = 'original', extension = 'jpg', date = new Date(), randomHex = crypto.randomBytes(16).toString('hex')) {
+  const safeVariant = ['original', 'preview', 'thumb'].includes(variant) ? variant : 'original';
+  const safeExtension = R2_IMAGE_EXTENSIONS.has(String(extension).toLowerCase()) ? String(extension).toLowerCase() : 'jpg';
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const random = String(randomHex).toLowerCase().replace(/[^a-f0-9]/g, '').slice(0, 32).padEnd(32, '0');
+  return `images/${safeVariant}/${year}/${month}/${random}.${safeExtension}`;
+}
+
+export function validR2ImageKey(key) {
+  return typeof key === 'string' && /^images\/(original|preview|thumb)\/\d{4}\/\d{2}\/[a-f0-9]{32}\.(jpg|png|webp|heic|heif|avif|gif|tif|bmp|svg)$/.test(key);
+}
+
+export function validR2ObjectKey(key) {
+  return validR2VideoKey(key) || validR2ImageKey(key);
 }
 
 function encodeS3Component(value) {
@@ -185,7 +203,7 @@ export function signR2Request(config, {
 
 export function presignR2Get(config, key, expiresSeconds = config?.signedUrlTtlSeconds || 600, date = new Date()) {
   if (!config?.configured) throw new Error('R2 storage is not configured.');
-  if (!validR2VideoKey(key)) throw new Error('R2 video key is not valid.');
+  if (!validR2ObjectKey(key)) throw new Error('R2 object key is not valid.');
   const expires = Math.min(604800, Math.max(1, Math.floor(Number(expiresSeconds) || 600)));
   const url = new URL(objectUrl(config, key));
   const stamp = amzDate(date);
@@ -310,7 +328,7 @@ export class R2VideoStorage {
   }
 
   async putFile(key, filePath, { bytes, mimeType = 'video/mp4', sha256 = '' } = {}) {
-    if (!validR2VideoKey(key)) throw new R2StorageError('R2 video key is not valid.');
+    if (!validR2ObjectKey(key)) throw new R2StorageError('R2 object key is not valid.');
     const size = Number(bytes) || fs.statSync(filePath).size;
     const headers = {
       'content-length': String(size),
@@ -330,7 +348,7 @@ export class R2VideoStorage {
   }
 
   async head(key) {
-    if (!validR2VideoKey(key)) throw new R2StorageError('R2 video key is not valid.');
+    if (!validR2ObjectKey(key)) throw new R2StorageError('R2 object key is not valid.');
     const response = await this.request({ method: 'HEAD', key, timeoutMs: 30000 });
     if (response.status === 404) return null;
     return {
@@ -343,7 +361,7 @@ export class R2VideoStorage {
   }
 
   async delete(key) {
-    if (!validR2VideoKey(key)) throw new R2StorageError('R2 video key is not valid.');
+    if (!validR2ObjectKey(key)) throw new R2StorageError('R2 object key is not valid.');
     const response = await this.request({ method: 'DELETE', key, timeoutMs: 30000 });
     await response.arrayBuffer().catch(() => null);
     return true;
@@ -365,3 +383,5 @@ export class R2VideoStorage {
     return presignR2Get(this.config, key, expiresSeconds);
   }
 }
+
+export const R2ObjectStorage = R2VideoStorage;

@@ -2852,6 +2852,83 @@ test('cloud video signed range forward and delete reference checks', async t => 
   assert.equal(objects.has(key), false);
 });
 
+test('cloud image signed variants forward and delete reference checks', async t => {
+  const objects = new Map();
+  const r2 = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const key = decodeURIComponent(url.pathname.replace(/^\/oakawol-videos\//, ''));
+    const object = objects.get(key);
+    if (!object) { res.writeHead(404); return res.end(); }
+    if (req.method === 'HEAD') {
+      res.writeHead(200, { 'Content-Length': object.bytes.length, 'Content-Type': object.mimeType, 'x-amz-meta-sha256': object.sha256 });
+      return res.end();
+    }
+    if (req.method === 'DELETE') { objects.delete(key); res.writeHead(204); return res.end(); }
+    res.writeHead(200, { 'Content-Type': object.mimeType, 'Content-Length': object.bytes.length });
+    return res.end(object.bytes);
+  });
+  await new Promise(resolve => r2.listen(0, '127.0.0.1', resolve));
+  t.after(() => r2.close());
+  const endpoint = `http://127.0.0.1:${r2.address().port}`;
+  const { base, dbPath } = await startServer(t, {
+    R2_ACCOUNT_ID: '123456789abcdef0123456789abcdef0', R2_BUCKET: 'oakawol-videos',
+    R2_ACCESS_KEY_ID: 'test-access-key', R2_SECRET_ACCESS_KEY: 'test-secret-key',
+    R2_ENDPOINT: endpoint, R2_ALLOW_LOCAL_ENDPOINT: '1',
+    R2_MIGRATION_ENABLED: '0', R2_ORPHAN_CLEANUP_ENABLED: '0',
+  });
+  const roomId = '44444444-4444-4444-8444-444444444444';
+  const targetRoomId = '55555555-5555-4555-8555-555555555555';
+  const messageId = '66666666-6666-4666-8666-666666666666';
+  const variants = {
+    original: { key: `images/original/2026/12/${'a'.repeat(32)}.png`, bytes: Buffer.from('original-image'), mimeType: 'image/png' },
+    preview: { key: `images/preview/2026/12/${'b'.repeat(32)}.png`, bytes: Buffer.from('preview-image'), mimeType: 'image/png' },
+    thumb: { key: `images/thumb/2026/12/${'c'.repeat(32)}.jpg`, bytes: Buffer.from('thumb-image'), mimeType: 'image/jpeg' },
+  };
+  const stored = {};
+  for (const [variant, item] of Object.entries(variants)) {
+    const sha256 = crypto.createHash('sha256').update(item.bytes).digest('hex');
+    objects.set(item.key, { ...item, sha256 });
+    stored[variant] = { key: item.key, bytes: item.bytes.length, sha256, mimeType: item.mimeType };
+  }
+  const db = new DatabaseSync(dbPath);
+  const now = Date.now();
+  db.prepare('INSERT INTO rooms (id, name, invite_code, owner_id, created_at) VALUES (?, ?, ?, ?, ?)').run(roomId, 'Image room', 'IMAGEONE', 'user-1', now);
+  db.prepare('INSERT INTO rooms (id, name, invite_code, owner_id, created_at) VALUES (?, ?, ?, ?, ?)').run(targetRoomId, 'Target room', 'IMAGETWO', 'user-1', now);
+  db.prepare('INSERT INTO room_members (room_id, user_id, display_name, joined_at) VALUES (?, ?, ?, ?)').run(roomId, 'user-1', 'Aviral', now);
+  db.prepare('INSERT INTO room_members (room_id, user_id, display_name, joined_at) VALUES (?, ?, ?, ?)').run(targetRoomId, 'user-1', 'Aviral', now);
+  db.prepare(`INSERT INTO room_messages
+    (id, room_id, user_id, sender_name, kind, text, mime_type, bytes, created_at, media_status, media_storage, media_sha256, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_r2_image_json)
+    VALUES (?, ?, ?, ?, 'image', '', 'image/png', ?, ?, 'ready', 'r2', ?, 'image/png', ?, 'image/png', ?, ?)`)
+    .run(messageId, roomId, 'user-1', 'Aviral', variants.original.bytes.length, now, stored.original.sha256, variants.original.bytes.length, variants.preview.bytes.length, JSON.stringify(stored));
+  db.close();
+  const headers = { Authorization: `Bearer ${TOKEN}` };
+  for (const [action, variant] of [['original', 'original'], ['preview', 'preview'], ['thumb', 'thumb'], ['media', 'original']]) {
+    const response = await fetch(`${base}/rooms/${roomId}/messages/${messageId}/${action}`, { headers, redirect: 'manual' });
+    assert.equal(response.status, 307);
+    assert.match(response.headers.get('location'), /X-Amz-Signature=[a-f0-9]{64}/);
+    assert.ok(decodeURIComponent(response.headers.get('location')).includes(variants[variant].key));
+  }
+  const outsider = await fetch(`${base}/rooms/${roomId}/messages/${messageId}/original`, { headers: { Authorization: `Bearer ${TOKEN2}` }, redirect: 'manual' });
+  assert.equal(outsider.status, 404);
+  const health = await (await fetch(`${base}/health`)).json();
+  assert.equal(health.imageStorage.cloudImages, 1);
+  assert.equal(health.imageStorage.cloudObjects, 3);
+  assert.equal(health.imageStorage.usedBytes, Object.values(variants).reduce((sum, item) => sum + item.bytes.length, 0));
+  const forwardedResponse = await fetch(`${base}/rooms/${roomId}/messages/${messageId}/forward`, {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ targetRoomId, clientMessageId: 'forward-cloud-image-one' }),
+  });
+  assert.equal(forwardedResponse.status, 201);
+  const forwarded = (await forwardedResponse.json()).message;
+  assert.equal(forwarded.mediaStorage, 'cloud');
+  assert.equal((await fetch(`${base}/rooms/${roomId}/messages/${messageId}`, { method: 'DELETE', headers })).status, 200);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(objects.size, 3);
+  assert.equal((await fetch(`${base}/rooms/${targetRoomId}/messages/${forwarded.id}`, { method: 'DELETE', headers })).status, 200);
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(objects.size, 0);
+});
+
 test('resumable video upload accepts parts and complete is idempotent', async t => {
   const { execFileSync } = await import('node:child_process');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'room-video-upload-fixture-'));
