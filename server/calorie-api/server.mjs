@@ -2468,7 +2468,12 @@ async function linkPreviewAsset(row, kind) {
   return linkPreviewFilePath(stored);
 }
 const ROOM_REACTIONS = new Set(['❤️', '😂', '😮', '😢', '😡', '👍', '🙏', '🔥', '👏', '🎉', '💪', '🥗', '🍎', '☕', '🤔', '😴', '🥹', '🫶']);
-const ROOM_WALLPAPER_PRESETS = new Set(['farm-night', 'parchment', 'matcha', 'midnight', 'sunset']);
+const ROOM_WALLPAPER_PRESETS = new Set([
+  'oled-void', 'oled-rain', 'oled-carbon', 'oled-terminal', 'oled-eclipse',
+  'pets', 'anime', 'movies', 'songs',
+  'love', 'cosmic', 'aurora', 'sunset', 'cyberpunk', 'candy',
+  'farm-night', 'parchment', 'matcha', 'midnight',
+]);
 // Photo and video filter bake. Only these ids may reach ffmpeg. Each entry
 // is the full strength look. Intensity 0..1 interpolates every value back
 // toward neutral (saturation 1, brightness 0, contrast 1, gamma 1, hue 0,
@@ -6413,7 +6418,10 @@ const server = http.createServer(async (req, res) => {
         }
         const updatedRoom = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
         const wallpaper = serializeWallpaper(updatedRoom);
-        const message = insertSystemMessage(roomId, member, `${memberName(member)} changed the background`);
+        const wallpaperLabel = body.kind === 'preset' && typeof body.id === 'string'
+          ? ` to ${body.id.replace(/^oled-/, 'OLED ').replace(/-/g, ' ')}`
+          : '';
+        const message = insertSystemMessage(roomId, member, `${memberName(member)} changed the chat wallpaper${wallpaperLabel}`);
         broadcastToRoom(roomId, { type: 'wallpaper', roomId, wallpaper });
         broadcastToRoom(roomId, { type: 'message', roomId, message });
         return json(res, 200, { ok: true, wallpaper, message, room: roomSummary(updatedRoom, user.id, onlineUserIds()) });

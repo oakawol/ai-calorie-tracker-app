@@ -9,8 +9,10 @@ import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, use
 import { Ban, Bell, BellOff, Camera, Globe, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreHorizontal, Copy, Pause, Play, Square, Video, Plus, Search, Send, Trash2, Users, X, Footprints, Sticker, Gamepad2 } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import FastImage from '../FastImage';
+import AnimatedChatWallpaper from '../AnimatedChatWallpaper';
 import GuardedBlurView from '../GuardedBlurView';
 import WaveformScrub from '../WaveformScrub';
+import { ANIMATED_CHAT_THEMES, findChatTheme } from '../../shared/chatThemes';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
   actOnRoomGame, connectRoomSocket, createRoom, createRoomGame, deleteRoomMessage, deleteRoomMessageForMe, undoDeleteRoomMessageForMe, downloadRoomDocument, downloadRoomOriginal, roomDocumentPreview, uploadRoomAudio, roomImagePreviewFileUri, roomImageUsesSafePreview, type RoomDocumentPreview, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, copyClipboardText, roomLinkPreviewImageUri, listRooms,
@@ -2945,10 +2947,36 @@ export default function RoomChatScreen() {
 
   const applyWallpaperPreset = (id: string) => act(async () => {
     if (!activeRoom) return;
-    const result = await setRoomWallpaperPreset(activeRoom.id, id as RoomWallpaperPresetId);
-    setRooms(current => current.map(room => room.id === activeRoom.id ? result.room : room));
-    setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, result.message]);
-    setShowWallpaper(false);
+    const theme = findChatTheme(id);
+    try {
+      const result = await setRoomWallpaperPreset(activeRoom.id, id as RoomWallpaperPresetId);
+      setRooms(current => current.map(room => room.id === activeRoom.id ? result.room : room));
+      setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, result.message]);
+      saveWallpaper({ kind: 'preset', id });
+      setShowWallpaper(false);
+    } catch {
+      saveWallpaper({ kind: 'preset', id });
+      const label = theme?.label || id;
+      const localSystem: RoomMessage = {
+        id: `local-wp-${Date.now()}`,
+        roomId: activeRoom.id,
+        userId: me,
+        senderName: n.profile.displayName || 'You',
+        kind: 'system',
+        text: `${n.profile.displayName || 'You'} changed the chat wallpaper to ${label}`,
+        replyTo: null,
+        bytes: 0,
+        durationMs: 0,
+        deleted: false,
+        delivered: true,
+        read: true,
+        createdAt: Date.now(),
+        reactions: [],
+      };
+      setRooms(current => current.map(room => room.id === activeRoom.id ? { ...room, wallpaper: { kind: 'preset', id: id as RoomWallpaperPresetId, updatedAt: Date.now() } } : room));
+      setMessages(current => [...current, localSystem]);
+      setShowWallpaper(false);
+    }
   });
 
   const pickWallpaperPhoto = () => act(async () => {
@@ -3568,12 +3596,18 @@ export default function RoomChatScreen() {
   displayItemsRef.current = displayItems;
   const sharedWallpaper = activeRoom?.wallpaper ?? null;
   const showWallpaperPhoto = sharedWallpaper?.kind === 'photo' && !!wallpaperPhotoUri;
+  const activeThemeId = sharedWallpaper?.kind === 'preset'
+    ? sharedWallpaper.id
+    : wallpaper.kind === 'preset' && wallpaper.id !== 'farm-night'
+      ? wallpaper.id
+      : null;
+  const activeTheme = !showWallpaperPhoto ? findChatTheme(activeThemeId) : null;
   const presetWallpaper = sharedWallpaper?.kind === 'preset' ? WALLPAPERS.find(entry => entry.id === sharedWallpaper.id) : undefined;
-  const presetWallpaperDark = !!presetWallpaper && presetWallpaper.id !== 'parchment';
+  const presetWallpaperDark = activeTheme ? !activeTheme.isLight : (!!presetWallpaper && presetWallpaper.id !== 'parchment');
   const wallpaperContrast = showWallpaperPhoto || presetWallpaperDark;
   const floatingGlass = useMemo(
-    () => floatingChatGlass(presetWallpaper ? presetWallpaperDark : colorScheme !== 'light', wallpaperContrast),
-    [colorScheme, presetWallpaper, presetWallpaperDark, wallpaperContrast],
+    () => floatingChatGlass(activeTheme || presetWallpaper ? presetWallpaperDark : colorScheme !== 'light', wallpaperContrast),
+    [activeTheme, colorScheme, presetWallpaper, presetWallpaperDark, wallpaperContrast],
   );
 
   const renderChatRow = useCallback((item: ChatDisplayItem) => {
@@ -3671,8 +3705,8 @@ export default function RoomChatScreen() {
             own
               ? { borderTopRightRadius: firstOfRun ? 20 : 7, borderBottomRightRadius: lastOfRun ? 7 : 7 }
               : { borderTopLeftRadius: firstOfRun ? 20 : 7, borderBottomLeftRadius: lastOfRun ? 7 : 7 }, bareMedia ? { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: 'transparent' } : hasReply ? { paddingHorizontal: 7, paddingVertical: 7 } : message.kind === 'voice' ? { paddingHorizontal: 10, paddingVertical: 8 } : isEmojiOnly(message.text) && !message.deleted ? { paddingHorizontal: 2, paddingVertical: 2, backgroundColor: 'transparent' } : null, unreadHighlight.has(message.id) ? { borderColor: UNREAD_ACCENT, borderWidth: 2 } : highlightId === message.id || message.mentions?.includes(me) ? { borderColor: dm.accent, borderWidth: 2 } : null, own
-            ? { backgroundColor: bareMedia || (!hasReply && isEmojiOnly(message.text) && !message.deleted) ? 'transparent' : dm.own, borderColor: 'transparent', borderWidth: 0 }
-            : { backgroundColor: bareMedia || (!hasReply && isEmojiOnly(message.text) && !message.deleted) ? 'transparent' : dm.other, borderColor: 'transparent', borderWidth: 0 }]}>
+            ? { backgroundColor: bareMedia || (!hasReply && isEmojiOnly(message.text) && !message.deleted) ? 'transparent' : activeTheme ? activeTheme.txGrad[0] : dm.own, borderColor: 'transparent', borderWidth: 0 }
+            : { backgroundColor: bareMedia || (!hasReply && isEmojiOnly(message.text) && !message.deleted) ? 'transparent' : activeTheme ? activeTheme.rxBg : dm.other, borderColor: activeTheme && !bareMedia ? activeTheme.rxBorder : 'transparent', borderWidth: activeTheme && !bareMedia ? 1 : 0 }]}>
           {!!message.forwarded && !message.deleted && (
             <Text style={{ color: own ? dm.ownMeta : dm.otherMeta, fontSize: 11, fontStyle: 'italic', fontWeight: '700', marginBottom: 3 }}>↪ Forwarded</Text>
           )}
@@ -3775,7 +3809,7 @@ export default function RoomChatScreen() {
     </View>
     </SlideInMessage>
   );
-  }, [activeRoom, colors, dm, showWallpaperPhoto, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIds, memberNames, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyId, handleGameAction]);
+  }, [activeRoom, activeTheme, colors, dm, showWallpaperPhoto, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIds, memberNames, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyId, handleGameAction]);
   const renderChatItem = useCallback(
     ({ item }: { item: ChatDisplayItem }) => <MemoChatRow item={item} renderRow={renderChatRow} />,
     [renderChatRow],
@@ -4162,7 +4196,8 @@ export default function RoomChatScreen() {
   const headerBlurTint = wallpaperContrast || (!presetWallpaper && colorScheme !== 'light') ? 'dark' : 'light';
   return (
     <ChatTransition leaving={leavingChat} onExited={() => { setActiveRoomId(null); setLeavingChat(false); setNewBelowCount(0); setUnreadAnchor(null); anchorRef.current = null; void refreshRooms().catch(() => undefined); }}>
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: presetWallpaper?.bg ?? dm.bg }} behavior={undefined}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg }} behavior={undefined}>
+      {!showWallpaperPhoto && activeTheme && <AnimatedChatWallpaper theme={activeTheme} />}
       {showWallpaperPhoto && <FastImage uri={wallpaperPhotoUri ?? ''} style={StyleSheet.absoluteFill} resizeMode="cover" />}
       <LinearGradient
         pointerEvents="none"
@@ -4887,19 +4922,28 @@ export default function RoomChatScreen() {
             </View>
             <Text style={{ color: colors.text, fontSize: 15, fontWeight: '800' }}>Chat background</Text>
             <Text style={{ color: colors.muted, fontSize: 13 }}>The background will change for the whole group, and everyone will see the same one.</Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-              {WALLPAPERS.map(item => (
-                <FeedbackPressable key={item.id} accessibilityLabel={`Wallpaper ${item.label}`} onPress={() => void applyWallpaperPreset(item.id)}
-                  style={[styles.wallpaperSwatch, { backgroundColor: item.bg, borderColor: sharedWallpaper?.kind === 'preset' && sharedWallpaper.id === item.id ? colors.green : colors.line }]}>
-                  <Text style={{ color: '#FFF8EC', fontSize: 11, fontWeight: '700' }}>{item.label}</Text>
+            <ScrollView style={{ maxHeight: 260 }} showsVerticalScrollIndicator={false}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingBottom: 6 }}>
+                {ANIMATED_CHAT_THEMES.map(item => {
+                  const selected = activeTheme?.id === item.id;
+                  return (
+                    <FeedbackPressable key={item.id} accessibilityLabel={`Wallpaper ${item.label}`} onPress={() => void applyWallpaperPreset(item.id)}
+                      style={[styles.wallpaperSwatch, { overflow: 'hidden', borderColor: selected ? colors.green : colors.line }]}>
+                      <LinearGradient colors={item.bgColors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+                      <View style={{ width: 28, height: 10, borderRadius: 5, overflow: 'hidden' }}>
+                        <LinearGradient colors={item.txGrad} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ flex: 1 }} />
+                      </View>
+                      <Text style={{ color: item.isLight ? '#1E1B4B' : '#FFF8EC', fontSize: 11, fontWeight: '800', textAlign: 'center' }}>{item.label}</Text>
+                    </FeedbackPressable>
+                  );
+                })}
+                <FeedbackPressable accessibilityLabel="Wallpaper from gallery photo" onPress={() => void pickWallpaperPhoto()}
+                  style={[styles.wallpaperSwatch, { backgroundColor: colors.cardInner, borderColor: sharedWallpaper?.kind === 'photo' ? colors.green : colors.line }]}>
+                  <ImageIcon size={20} color={dm.accent} />
+                  <Text style={{ color: colors.text, fontSize: 11, fontWeight: '700' }}>My photo</Text>
                 </FeedbackPressable>
-              ))}
-              <FeedbackPressable accessibilityLabel="Wallpaper from gallery photo" onPress={() => void pickWallpaperPhoto()}
-                style={[styles.wallpaperSwatch, { backgroundColor: colors.cardInner, borderColor: sharedWallpaper?.kind === 'photo' ? colors.green : colors.line }]}>
-                <ImageIcon size={20} color={dm.accent} />
-                <Text style={{ color: colors.text, fontSize: 11, fontWeight: '700' }}>My photo</Text>
-              </FeedbackPressable>
-            </View>
+              </View>
+            </ScrollView>
             <CloseSheetButton onPress={() => setShowWallpaper(false)} colors={colors} />
           </View>
       </SheetModal>

@@ -1,7 +1,9 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAppTheme } from '../../src/theme/ThemeContext';
+import AnimatedChatWallpaper from '../AnimatedChatWallpaper';
 import FastImage from '../FastImage';
 import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Text, TextInput, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, TextInput, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
@@ -14,6 +16,7 @@ import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
 import { chatComposerBottomPadding, chatKeyboardAnimationDuration, chatKeyboardBehavior } from '../../shared/chatKeyboard';
 import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { mergeChatMessages, parseChatMarkdown } from '../../shared/chatText';
+import { ANIMATED_CHAT_THEMES, findChatTheme } from '../../shared/chatThemes';
 import { localDate } from '../../shared/dates';
 import { fiberGoalG, sumMacros, waterGoalMl } from '../../shared/nutrition';
 import { AI_COACH_QUICK_ACTIONS, buildAiCoachDaySummary } from '../../shared/aiCoach';
@@ -336,6 +339,19 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [mode, setMode] = useState<'fast' | 'smart'>('fast');
+  const [aiThemeId, setAiThemeId] = useState<string | null>(null);
+  const activeAiTheme = useMemo(() => findChatTheme(aiThemeId), [aiThemeId]);
+  useEffect(() => {
+    void AsyncStorage.getItem('oakawol.aiChatTheme').then(saved => {
+      if (saved && findChatTheme(saved)) setAiThemeId(saved);
+    }).catch(() => undefined);
+  }, []);
+  const selectAiTheme = useCallback((id: string | null) => {
+    setAiThemeId(id);
+    if (id) void AsyncStorage.setItem('oakawol.aiChatTheme', id).catch(() => undefined);
+    else void AsyncStorage.removeItem('oakawol.aiChatTheme').catch(() => undefined);
+    void hapticTabSelect();
+  }, []);
   const [smartAvailable, setSmartAvailable] = useState<boolean | null>(null);
   const [drawer, setDrawer] = useState(false);
   const [drawerSearch, setDrawerSearch] = useState('');
@@ -1342,7 +1358,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         {message.role === 'user' ? (
           <View style={{ alignSelf: 'flex-end', maxWidth: compactChat ? '94%' : '90%', minWidth: 0, flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
             <View style={{ flexShrink: 1, minWidth: 0 }}>
-              <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 21, borderBottomRightRadius: 7, paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}>
+              <LinearGradient colors={activeAiTheme ? [...activeAiTheme.txGrad] : ['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 21, borderBottomRightRadius: 7, paddingHorizontal: 16, paddingVertical: 12, gap: 8 }}>
                 {!!(message.clientMessageId && messagePhotoThumbsRef.current.get(message.clientMessageId)) && (
                   <Image
                     accessibilityLabel="Attached photo"
@@ -1363,8 +1379,8 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
               <PixelAvatar spriteId={spriteId} seed={owner ?? n.profile.displayName} size={38} pose="idle" />
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 21, borderBottomLeftRadius: 7, paddingHorizontal: 16, paddingVertical: 12 }}>
-                <Text style={{ color: C.text, fontSize: 14, lineHeight: 21 }}>
+              <View style={{ backgroundColor: activeAiTheme ? activeAiTheme.rxBg : C.card, borderColor: activeAiTheme ? activeAiTheme.rxBorder : C.line, borderWidth: 1.5, borderRadius: 21, borderBottomLeftRadius: 7, paddingHorizontal: 16, paddingVertical: 12 }}>
+                <Text style={{ color: activeAiTheme ? activeAiTheme.rxText : C.text, fontSize: 14, lineHeight: 21 }}>
                   {parseChatMarkdown(message.content).map((segment, index) => (
                     <Text
                       key={`${message.id}-${index}`}
@@ -1388,7 +1404,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
     );
   // renderActionCard reads the current action card state.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [actionCards, compactChat, n.profile.displayName, n.profile.profilePhotoDataUri, n.profile.profilePhotoUpdatedAt, n.user?.id, owner, spriteId, themeMode]);
+  }, [actionCards, activeAiTheme, compactChat, n.profile.displayName, n.profile.profilePhotoDataUri, n.profile.profilePhotoUpdatedAt, n.user?.id, owner, spriteId, themeMode]);
   const renderMessage = useCallback(
     ({ item }: { item: CoachMessageItem }) => <MemoCoachRow item={item} renderRow={renderMessageRow} />,
     [renderMessageRow],
@@ -1401,8 +1417,9 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
   }, [edgeScroll]);
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: C.bg }} behavior={chatKeyboardBehavior(Platform.OS)}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: compactChat ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: 10, gap: compactChat ? 8 : 10, backgroundColor: C.bg }}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeAiTheme ? activeAiTheme.bgColors[0] : C.bg }} behavior={chatKeyboardBehavior(Platform.OS)}>
+      {activeAiTheme && <AnimatedChatWallpaper theme={activeAiTheme} />}
+      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: compactChat ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: 10, gap: compactChat ? 8 : 10, backgroundColor: activeAiTheme ? 'transparent' : C.bg }}>
         <FeedbackPressable accessibilityLabel="Back to Social" onPress={() => onBack ? onBack() : router.navigate('/chat' as never)} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}>
           <ArrowLeft size={21} color={C.text} />
         </FeedbackPressable>
@@ -1443,7 +1460,7 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
         data={signedIn ? messageItems : []}
         keyExtractor={item => item.message.id}
         renderItem={renderMessage}
-        style={{ flex: 1, backgroundColor: C.bg }}
+        style={{ flex: 1, backgroundColor: activeAiTheme ? 'transparent' : C.bg }}
         contentContainerStyle={{ paddingHorizontal: compactChat ? 12 : 16, paddingTop: 14, paddingBottom: 20, gap: 12 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
@@ -1601,6 +1618,29 @@ export default function AiChatScreen({ onBack }: { onBack?: () => void } = {}) {
               <Text style={{ color: C.text, fontSize: 14, fontWeight: '900' }}>Coach memory</Text>
               <Text style={{ color: C.muted, fontSize: 12, fontWeight: '800' }}>{memories.length}</Text>
             </FeedbackPressable>
+            <View style={{ gap: 6 }}>
+              <Text style={{ color: C.muted, fontSize: 11, fontWeight: '800', letterSpacing: 0.4 }}>CHAT WALLPAPER</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 2 }}>
+                <FeedbackPressable
+                  accessibilityLabel="Wallpaper Default"
+                  onPress={() => selectAiTheme(null)}
+                  style={{ width: 64, height: 50, borderRadius: 12, borderWidth: 1.5, borderColor: !aiThemeId ? '#22C55E' : C.line, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <Text style={{ color: C.text, fontSize: 11, fontWeight: '800' }}>Default</Text>
+                </FeedbackPressable>
+                {ANIMATED_CHAT_THEMES.map(item => (
+                  <FeedbackPressable
+                    key={item.id}
+                    accessibilityLabel={`AI Wallpaper ${item.label}`}
+                    onPress={() => selectAiTheme(item.id)}
+                    style={{ width: 72, height: 50, borderRadius: 12, overflow: 'hidden', borderWidth: 1.5, borderColor: aiThemeId === item.id ? '#22C55E' : C.line, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 }}
+                  >
+                    <LinearGradient colors={item.bgColors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }} />
+                    <Text numberOfLines={1} style={{ color: item.isLight ? '#1E1B4B' : '#FFFFFF', fontSize: 10.5, fontWeight: '800' }}>{item.label}</Text>
+                  </FeedbackPressable>
+                ))}
+              </ScrollView>
+            </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 10 }}>
               <Search size={16} color={C.muted} />
               <TextInput accessibilityLabel="Search coach history" value={drawerSearch} onChangeText={setDrawerSearch} placeholder="Search history"

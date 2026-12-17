@@ -1,4 +1,5 @@
 import { CALORIE_API_URL, oracleSessionToken } from './oracleAuth';
+import type { ChatThemeId } from '../../shared/chatThemes';
 import type { FaceLensSpec, FaceLensTrack } from '../../shared/faceLenses';
 import { detectRoomImageMimeType, normalizeRoomImageMimeType, resolveRoomImageMimeType, roomImageExtension, roomImageUsesOrientedPreview } from '../../shared/roomImage';
 import { classifyRoomMediaFile } from '../../shared/roomMediaFormats';
@@ -35,7 +36,7 @@ export interface RoomMember {
 
 export interface RoomReaction { userId: string; emoji: string }
 
-export type RoomWallpaperPresetId = 'farm-night' | 'parchment' | 'matcha' | 'midnight' | 'sunset';
+export type RoomWallpaperPresetId = ChatThemeId;
 
 export interface RoomWallpaper {
   kind: 'preset' | 'photo';
