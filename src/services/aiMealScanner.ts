@@ -404,9 +404,12 @@ async function enrichWithOwnKeyPacketSearch(
           title: typeof chunk.web.title === 'string' ? chunk.web.title : undefined,
         }];
       });
-      if (!sources.length) continue;
+      const searchQueries = metadata && Array.isArray(metadata.webSearchQueries) ? metadata.webSearchQueries : [];
+      const searchEntryPoint = metadata && isRecord(metadata.searchEntryPoint) ? metadata.searchEntryPoint : null;
+      const searchEvidence = sources.length > 0 || searchQueries.length > 0 || typeof searchEntryPoint?.renderedContent === 'string';
+      if (!searchEvidence) continue;
       const clean = cleanPacketSearchCandidate(parsed, sources);
-      if (!clean || !packetIdentityMatches(estimate, clean)) continue;
+      if (!clean || (sources.length === 0 && clean.confidence !== 'high') || !packetIdentityMatches(estimate, clean)) continue;
       if (estimate.pack_weight_grams && Math.abs(estimate.pack_weight_grams - clean.pack_weight_g) > 0.11) return estimate;
       return mergePacketSearchEstimate(estimate, clean, kind) ?? estimate;
     } catch {

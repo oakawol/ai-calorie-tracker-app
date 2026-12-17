@@ -724,10 +724,10 @@ test('front only Kurkure uses Google grounding for exact weight sodium and nutri
         return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({
           exact_match: true, brand: 'Kurkure', product_name: 'Jowar Puffs', variant: 'Chatpata Masala', price_inr: 20,
           claims: ['Power of Millet', 'Baked Not Fried', 'Made with No Palm Oil'], pack_weight_g: 56.2, serving_size_g: 20,
-          candidate_weights_g: [56.2],
+          candidate_weights_g: [56, 56.2],
           nutrition_per_100g: { calories_kcal: 519, protein_g: 6.7, carbs_g: 59.2, fat_g: 28.4, sugar_g: 3.4, sodium_mg: 645, saturated_fat_g: 6.3 },
           source_name: 'Blinkit', source_url: 'https://blinkit.com/prn/kurkure-chatpata-masala-jowar-puffs/prid/751634', confidence: 'high'
-        }) }] }, groundingMetadata: { groundingChunks: [{ web: { uri: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/test', title: 'blinkit.com' } }] } }] }));
+        }) }] }, groundingMetadata: { webSearchQueries: ['Kurkure Jowar Puffs Chatpata Masala 20 INR pack weight'], searchEntryPoint: { renderedContent: '<a href="https://vertexaisearch.cloud.google.com/grounding-api-redirect/test">Search</a>' } } }] }));
       }
       assert.match(req.url, /gemini-3.5-flash-lite/);
       return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({
@@ -754,6 +754,62 @@ test('front only Kurkure uses Google grounding for exact weight sodium and nutri
   assert.equal(result.sodium_mg, 362);
   assert.equal(result.fiber_g, undefined);
   assert.equal(result.source_name, 'Blinkit');
+  assert.deepEqual(result.source_badges, ['front', 'google_search', 'unknown']);
+});
+
+
+test('configured Google Search API runs before Gemini built in search', async t => {
+  const calls = [];
+  const upstream = http.createServer((req, res) => {
+    let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
+      calls.push(req.url);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (String(req.url).startsWith('/customsearch?')) {
+        const url = new URL(req.url, 'http://127.0.0.1');
+        assert.equal(url.searchParams.get('key'), 'test-google-search-key');
+        assert.equal(url.searchParams.get('cx'), 'test-search-engine');
+        assert.match(url.searchParams.get('q'), /Kurkure/);
+        return res.end(JSON.stringify({ items: [{
+          title: 'Kurkure Chatpata Masala Jowar Puffs 56.2 g',
+          link: 'https://blinkit.com/prn/kurkure-chatpata-masala-jowar-puffs/prid/751634',
+          snippet: 'Rs 20. Per 100 g: 519 kcal, protein 6.7 g, carbs 59.2 g, fat 28.4 g, sugar 3.4 g, sodium 645 mg, saturated fat 6.3 g.',
+        }] }));
+      }
+      const parsed = JSON.parse(body);
+      assert.equal(parsed.tools, undefined);
+      const prompt = parsed.contents[0].parts.map(part => part.text || '').join('\n');
+      if (prompt.includes('Google Programmable Search results')) {
+        return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+          exact_match: true, brand: 'Kurkure', product_name: 'Jowar Puffs', variant: 'Chatpata Masala', price_inr: 20,
+          claims: ['Power of Millet', 'Baked Not Fried', 'Made with No Palm Oil'], pack_weight_g: 56.2, serving_size_g: 20,
+          candidate_weights_g: [56.2],
+          nutrition_per_100g: { calories_kcal: 519, protein_g: 6.7, carbs_g: 59.2, fat_g: 28.4, sugar_g: 3.4, sodium_mg: 645, saturated_fat_g: 6.3 },
+          source_name: 'Blinkit', source_url: 'https://blinkit.com/prn/kurkure-chatpata-masala-jowar-puffs/prid/751634', confidence: 'high'
+        }) }] } }] }));
+      }
+      return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+        food_name: 'Kurkure Jowar Puffs Chatpata Masala', brand: 'Kurkure', product_variant: 'Chatpata Masala', price_inr: 20,
+        claims: ['Power of Millet', 'Baked Not Fried', 'Made with No Palm Oil'], printed_per_serve_calories: 104,
+        serving_description: '1 pack', needs_pack_weight: true, estimated_calories: 104, protein_g: 1, carbs_g: 12, fat_g: 6, confidence: 'medium'
+      }) }] } }] }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
+  const { base } = await startServer(t, {
+    GEMINI_API_KEY: 'test-gemini-key', GEMINI_API_BASE: upstreamBase,
+    GOOGLE_SEARCH_API_KEY: 'test-google-search-key', GOOGLE_SEARCH_CX: 'test-search-engine',
+    GOOGLE_SEARCH_API_BASE: `${upstreamBase}/customsearch`, OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
+  });
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const result = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.alloc(300, 7).toString('base64') }) })).json();
+  assert.equal(calls.length, 3);
+  assert.match(calls[0], /gemini-3.5-flash-lite/);
+  assert.match(calls[1], /^\/customsearch\?/);
+  assert.match(calls[2], /gemini-3.5-flash-lite/);
+  assert.equal(result.pack_weight_grams, 56.2);
+  assert.equal(result.estimated_calories, 292);
   assert.deepEqual(result.source_badges, ['front', 'google_search', 'unknown']);
 });
 

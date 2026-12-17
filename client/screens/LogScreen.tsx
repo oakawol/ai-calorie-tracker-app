@@ -946,7 +946,7 @@ export default function LogScreen() {
         openPreview(foodFromEstimate(estimate, { packet: true, dataUri: front.dataUri }));
         setMessage(estimate.needs_pack_weight
           ? 'Pack weight or exact nutrition is still not readable. Replace the back label with a clearer photo or check the printed numbers before saving.'
-          : 'AI read both photos + product context · ' + estimate.confidence + ' confidence.');
+          : '');
       },
       onError: error => {
         if (previousFood) setFood(previousFood);
@@ -1844,7 +1844,6 @@ export default function LogScreen() {
               closePreview();
               setMessage('Food bookmarked in Saved.');
             })} />
-            <Text style={[s.sub, { fontSize: 12 }]}>Corrected foods enter your food history, so they appear in Recent next time. Favourite also saves to Saved meals.</Text>
             <Button title="Cancel" secondary onPress={() => { closePreview(); setMessage(''); }} />
             {busy && <ActivityIndicator color={C.coral} />}
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
