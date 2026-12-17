@@ -80,7 +80,7 @@ export function foodSnapshot(food: Food): Food {
     nutritionWarnings: food.nutritionWarnings ? [...food.nutritionWarnings] : undefined,
     transcript: food.transcript,
     needsPackWeight: food.needsPackWeight,
-    scanSourceBadges: food.scanSourceBadges ? [...food.scanSourceBadges] : undefined,
+    scanSourceBadges: food.scanSourceBadges ? [...food.scanSourceBadges] : undefined, scanSourceConfidence: food.scanSourceConfidence,
     ingredients: food.ingredients ? food.ingredients.map(item => ({ ...item })) : undefined,
     macros: { ...food.macros },
   };

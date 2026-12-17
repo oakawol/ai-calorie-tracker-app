@@ -580,7 +580,7 @@ export default function LogScreen() {
     });
   };
   const openPreview = (item: Food) => {
-    if (!item.needsPackWeight && !item.scanSourceBadges?.includes('back_label')) setPacketPhotos({});
+    if (!item.needsPackWeight && !item.scanSourceBadges?.some(badge => badge === 'back_label' || badge === 'google_search' || badge === 'open_food_facts')) setPacketPhotos({});
     setFood(item);
     setEditName(item.name);
     setBaseMacros(item.macros);
@@ -788,7 +788,8 @@ export default function LogScreen() {
         : undefined;
     const per100 = servingGrams ? 100 / servingGrams : undefined;
     const round1 = (value: number) => Math.round(value * 10) / 10;
-    const missingNutrients = options.readingLabel || options.packet || needsPackWeight ? [
+    const searchedPacket = estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'open_food_facts');
+    const missingNutrients = options.readingLabel || options.packet || needsPackWeight || searchedPacket ? [
       ...(estimate.fiber_g === undefined ? ['fiber'] : []),
       ...(estimate.sugar_g === undefined ? ['sugar'] : []),
       ...(estimate.sodium_mg === undefined ? ['sodium'] : []),
@@ -814,7 +815,7 @@ export default function LogScreen() {
       source: options.barcodeCode ? 'barcode' : 'ai_scan',
       ...(options.dataUri ? { image: options.dataUri } : {}),
       ...(estimate.transcript ? { transcript: estimate.transcript } : {}),
-      ...(!needsPackWeight && !options.packet && !options.readingLabel && estimate.ingredients?.length
+      ...(!needsPackWeight && !searchedPacket && !options.packet && !options.readingLabel && estimate.ingredients?.length
         ? { ingredients: estimate.ingredients.map(item => ({ ...item })) }
         : {}),
       ...(estimate.brand ? { brand: estimate.brand } : {}),
@@ -825,10 +826,14 @@ export default function LogScreen() {
       ...(!needsPackWeight && estimate.sodium_mg !== undefined ? { sodiumMg: estimate.sodium_mg } : {}),
       ...(!needsPackWeight && estimate.saturated_fat_g !== undefined ? { saturatedFat: estimate.saturated_fat_g } : {}),
       ...(options.packet
-        ? { category: 'Packaged food', sourceName: 'AI read front and back label' }
+        ? { category: 'Packaged food', sourceName: estimate.source_name ? 'Printed label plus ' + estimate.source_name : 'AI read front and back label' }
         : options.readingLabel
-          ? { category: 'Packaged food', sourceName: 'AI read your packet label' }
-          : {}),
+          ? { category: 'Packaged food', sourceName: estimate.source_name ? 'Printed label plus ' + estimate.source_name : 'AI read your packet label' }
+          : searchedPacket
+            ? { category: 'Packaged food', sourceName: estimate.source_name || 'Exact product search' }
+            : {}),
+      ...(estimate.source_url ? { sourceUrl: estimate.source_url } : {}),
+      ...(estimate.source_confidence ? { scanSourceConfidence: estimate.source_confidence } : {}),
       ...(options.barcodeCode ? { barcode: options.barcodeCode } : {}),
       ...(needsPackWeight ? {
         needsPackWeight: true,
@@ -865,6 +870,8 @@ export default function LogScreen() {
       category: snapshot.category,
       sourceName: snapshot.sourceName,
       scanSourceBadges: snapshot.scanSourceBadges,
+      scanSourceConfidence: snapshot.scanSourceConfidence,
+      sourceUrl: snapshot.sourceUrl,
       transcript: estimate.transcript ?? snapshot.transcript,
       fiber: estimate.fiber_g,
       sugar: estimate.sugar_g,
@@ -980,7 +987,7 @@ export default function LogScreen() {
         : scanMealPhoto(base64, 'image/jpeg', hint, signal),
       onResult: estimate => {
         setPendingPhoto({ base64, dataUri });
-        if (estimate.needs_pack_weight && !readingLabel) {
+        if ((estimate.needs_pack_weight || estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'open_food_facts')) && !readingLabel) {
           setPacketPhotos({ front: { base64, dataUri } });
         } else {
           setPacketPhotos({});
@@ -994,8 +1001,10 @@ export default function LogScreen() {
         setMessage(readingLabel
           ? 'AI read the packet label · ' + estimate.confidence + ' confidence. Check every number against the packet, then save.' + (barcodeCode ? ' This barcode will be remembered on this phone.' : '')
           : estimate.needs_pack_weight
-            ? 'Pack weight is not visible. Scan the back label or check the pack weight and label numbers before saving.'
-            : 'AI estimate · ' + estimate.confidence + ' confidence. Check quantity before saving.');
+            ? 'Exact pack could not be matched safely. Scan the back label or check the pack weight and label numbers before saving.'
+            : estimate.source_name
+              ? 'Exact pack matched from ' + estimate.source_name + ' · ' + (estimate.source_confidence || estimate.confidence) + ' confidence. Check quantity before saving.'
+              : 'AI estimate · ' + estimate.confidence + ' confidence. Check quantity before saving.');
       },
       onError: error => setMessage(error.message),
       onCancel: () => setMessage('AI photo check cancelled.'),
@@ -1490,7 +1499,7 @@ export default function LogScreen() {
 
 
   const packetPhotoCount = Number(Boolean(packetPhotos.front)) + Number(Boolean(packetPhotos.back));
-  const showPacketPhotos = Boolean(food && (packetPhotoCount > 0 || food.needsPackWeight || food.scanSourceBadges?.includes('back_label')));
+  const showPacketPhotos = Boolean(food && (packetPhotoCount > 0 || food.needsPackWeight || food.scanSourceBadges?.some(badge => badge === 'back_label' || badge === 'google_search' || badge === 'open_food_facts')));
   const packetSourceBadges = food?.scanSourceBadges ?? [];
   const packetPhotoSection = showPacketPhotos && food ? <View style={{ gap: 12 }}>
     <View style={s.row}>
@@ -1525,7 +1534,7 @@ export default function LogScreen() {
         paddingVertical: 6,
       }}>
         <Text style={{ color: badge === 'unknown' ? C.coral : C.green, fontSize: 11, fontWeight: '900' }}>
-          {badge === 'front' ? 'Front' : badge === 'back_label' ? 'Back label' : 'Unknown · Not invented'}
+          {badge === 'front' ? 'Front' : badge === 'back_label' ? 'Back label' : badge === 'google_search' ? 'Google matched' : badge === 'open_food_facts' ? 'Open Food Facts' : 'Unknown · Not invented'}
         </Text>
       </View>)}
     </View>}
@@ -1685,7 +1694,7 @@ export default function LogScreen() {
             {!!food && (food.nutritionPer100g || food.fiber !== undefined || food.sugar !== undefined || food.sodiumMg !== undefined || food.saturatedFat !== undefined || food.sourceName) && <View style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 16, padding: 13, gap: 7 }}>
               {!!food.nutritionPer100g && <Text style={[s.sub, { color: C.text, fontWeight: '700', fontSize: 12.5, lineHeight: 19 }]}>Per 100 g: {food.nutritionPer100g.calories} kcal · Protein {food.nutritionPer100g.protein} g · Carbs {food.nutritionPer100g.carbs} g · Fat {food.nutritionPer100g.fat} g{food.nutritionPer100g.fiber !== undefined ? ' · Fiber ' + food.nutritionPer100g.fiber + ' g' : ''}{food.nutritionPer100g.sugar !== undefined ? ' · Sugar ' + food.nutritionPer100g.sugar + ' g' : ''}{food.nutritionPer100g.sodiumMg !== undefined ? ' · Sodium ' + food.nutritionPer100g.sodiumMg + ' mg' : ''}{food.nutritionPer100g.saturatedFat !== undefined ? ' · Saturated fat ' + food.nutritionPer100g.saturatedFat + ' g' : ''}</Text>}
               {(food.sodiumMg !== undefined || food.saturatedFat !== undefined) && <Text style={s.sub}>This serving:{food.sodiumMg !== undefined ? ' Sodium ' + Math.round(food.sodiumMg * multiplier) + ' mg' : ''}{food.sodiumMg !== undefined && food.saturatedFat !== undefined ? ' ·' : ''}{food.saturatedFat !== undefined ? ' Saturated fat ' + Math.round(food.saturatedFat * multiplier * 10) / 10 + ' g' : ''}</Text>}
-              {!!food.sourceName && <Text style={[s.sub, { fontSize: 12 }]}>Source: {food.sourceName}{food.completeness !== undefined ? ' · Label completeness ' + Math.round(food.completeness * 100) + '%' : ''}</Text>}
+              {!!food.sourceName && <Text style={[s.sub, { fontSize: 12 }]}>Source: {food.sourceName}{food.scanSourceConfidence ? ' · ' + food.scanSourceConfidence + ' confidence' : ''}{food.completeness !== undefined ? ' · Label completeness ' + Math.round(food.completeness * 100) + '%' : ''}</Text>}
               {!!food.sourceUrl && <Text style={[s.sub, { fontSize: 11 }]}>{food.sourceUrl}</Text>}
               {!!food.missingNutrients?.length && <Text style={[s.sub, { fontSize: 12 }]}>Unknown: {food.missingNutrients.join(', ')}. These stay blank, not zero.</Text>}
               {food.nutritionWarnings?.map(warning => <Text key={warning} style={[s.sub, { color: C.coral, fontSize: 12, fontWeight: '700' }]}>{warning}</Text>)}

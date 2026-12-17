@@ -675,6 +675,7 @@ test('meal photo starts with Cloudflare Gemma then Gemini Flash Lite models', as
 
 test('front pack photo keeps exact product and asks for unknown pack weight', async t => {
   const upstream = http.createServer((req, res) => {
+    if (String(req.url).startsWith('/search?')) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ hits: [] })); }
     let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
       const parsed = JSON.parse(body);
       assert.match(parsed.messages[0].content[0].text, /exact brand and exact product/);
@@ -689,6 +690,7 @@ test('front pack photo keeps exact product and asks for unknown pack weight', as
     CLOUDFLARE_API_TOKEN: 'test-cloudflare-token',
     CLOUDFLARE_ACCOUNT_ID: 'test-account',
     CLOUDFLARE_AI_BASE_URL: upstreamBase,
+    OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
   const imageBase64 = Buffer.alloc(300, 7).toString('base64');
@@ -701,6 +703,50 @@ test('front pack photo keeps exact product and asks for unknown pack weight', as
   assert.equal(result.sodium_mg, undefined);
   assert.equal(result.saturated_fat_g, undefined);
   assert.equal(result.confidence, 'medium');
+});
+
+
+test('front only Kurkure uses Google grounding for exact weight sodium and nutrition', async t => {
+  const calls = [];
+  const upstream = http.createServer((req, res) => {
+    let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
+      calls.push(req.url);
+      const parsed = JSON.parse(body);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (parsed.tools?.[0]?.google_search) {
+        assert.match(parsed.contents[0].parts[0].text, /Rs20|₹20|price_inr/);
+        return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+          exact_match: true, brand: 'Kurkure', product_name: 'Jowar Puffs', variant: 'Chatpata Masala', price_inr: 20,
+          claims: ['Power of Millet', 'Baked Not Fried', 'Made with No Palm Oil'], pack_weight_g: 56.2, serving_size_g: 20,
+          candidate_weights_g: [56.2],
+          nutrition_per_100g: { calories_kcal: 519, protein_g: 6.7, carbs_g: 59.2, fat_g: 28.4, sugar_g: 3.4, sodium_mg: 645, saturated_fat_g: 6.3 },
+          source_name: 'Blinkit', source_url: 'https://blinkit.com/prn/kurkure-chatpata-masala-jowar-puffs/prid/751634', confidence: 'high'
+        }) }] }, groundingMetadata: { groundingChunks: [{ web: { uri: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/test', title: 'blinkit.com' } }] } }] }));
+      }
+      return res.end(JSON.stringify({ success: true, result: { choices: [{ message: { content: JSON.stringify({
+        food_name: 'Kurkure Jowar Puffs Chatpata Masala', brand: 'Kurkure', product_variant: 'Chatpata Masala', price_inr: 20,
+        claims: ['Power of Millet', 'Baked Not Fried', 'Made with No Palm Oil'], printed_per_serve_calories: 104,
+        serving_description: '1 pack', needs_pack_weight: true, estimated_calories: 104, protein_g: 1, carbs_g: 12, fat_g: 6, confidence: 'medium'
+      }) } }] } }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
+  const { base } = await startServer(t, {
+    CLOUDFLARE_API_TOKEN: 'test-token', CLOUDFLARE_ACCOUNT_ID: 'test-account', CLOUDFLARE_AI_BASE_URL: upstreamBase,
+    GEMINI_API_KEY: 'test-gemini-key', GEMINI_API_BASE: upstreamBase, OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
+  });
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const result = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.alloc(300, 7).toString('base64') }) })).json();
+  assert.equal(calls.length, 2);
+  assert.equal(result.pack_weight_grams, 56.2);
+  assert.equal(result.label_serving_grams, 20);
+  assert.equal(result.estimated_calories, 292);
+  assert.equal(result.sodium_mg, 362);
+  assert.equal(result.fiber_g, undefined);
+  assert.equal(result.source_name, 'Blinkit');
+  assert.deepEqual(result.source_badges, ['front', 'google_search', 'unknown']);
 });
 
 
@@ -787,14 +833,16 @@ test('packet scan fallback sends both photos to Gemini and unknown values stay u
   const upstream = http.createServer((req, res) => {
     let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
       calls.push(req.url);
+      if (String(req.url).startsWith('/search?')) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ hits: [] })); }
       if (String(req.url).includes('gemma-4-26b-a4b-it')) {
         const parsed = JSON.parse(body);
         assert.equal(parsed.messages[0].content.filter(part => part.type === 'image_url').length, 2);
         res.writeHead(429, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ success: false, errors: [{ code: 10000, message: 'quota' }] }));
       }
-      assert.match(req.url, /gemini-3.5-flash-lite/);
+      assert.match(req.url, /gemini-3\.[51]-flash-lite/);
       const parsed = JSON.parse(body);
+      if (parsed.tools?.[0]?.google_search) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ exact_match: false, confidence: 'low', ambiguity: 'multiple weights' }) }] }, groundingMetadata: { groundingChunks: [] } }] })); }
       const parts = parsed.contents[0].parts;
       assert.equal(parts.filter(part => part.inlineData).length, 2);
       assert.ok(parts.some(part => part.text === 'Image 1 is the front of the pack.'));
@@ -827,6 +875,7 @@ test('packet scan fallback sends both photos to Gemini and unknown values stay u
     CLOUDFLARE_API_TOKEN: 'test-cloudflare-token',
     CLOUDFLARE_ACCOUNT_ID: 'test-account',
     CLOUDFLARE_AI_BASE_URL: upstreamBase,
+    OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
   const result = await (await fetch(`${base}/scanner/photo`, {
@@ -840,7 +889,7 @@ test('packet scan fallback sends both photos to Gemini and unknown values stay u
       ],
     }),
   })).json();
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 5);
   assert.equal(result.needs_pack_weight, true);
   assert.equal(result.serving_description, '1 pack');
   assert.equal(result.quantity, undefined);

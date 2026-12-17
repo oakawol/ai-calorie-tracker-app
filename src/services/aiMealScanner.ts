@@ -1,10 +1,11 @@
 import type { ScanSourceBadge, ScannerEstimate } from '../../shared/types';
 import { cleanIngredientEstimates, normalizeEstimateIngredients } from '../../shared/ingredientEstimate';
+import { cleanPacketSearchCandidate, mergePacketSearchEstimate, packetIdentityMatches, packetSearchPrompt } from '../../shared/packetSearch';
 import { oracleScannerRequest } from '../lib/oracleAuth';
 import { getScannerCredentials } from '../lib/scannerSettings';
 
 export const AI_MEAL_PROMPT = `You are a precision nutritionist AI. Analyze the meal in this image and estimate its nutritional content.
-Read all visible packaging text before estimating. If a branded packaged food is visible, food_name must include the exact brand and exact product and variant printed on the pack, never a generic food name. Include visible claims such as No Palm Oil in food_name when printed. Set brand to the exact printed brand.
+Read all visible packaging text before estimating. If a branded packaged food is visible, food_name must include the exact brand and exact product and variant printed on the pack, never a generic food name. Include visible claims such as No Palm Oil in food_name when printed. Set brand to the exact printed brand. Set product_variant to the exact printed flavour or variant. Set price_inr only when a printed Indian price is clearly visible. Set claims to clearly printed claims. Set printed_per_serve_calories only when front of pack energy per serve is clearly printed.
 Do not invent pack weight or exact nutrition when pack weight or the nutrition label is not visible. If pack weight is unknown, set needs_pack_weight true, serving_description to "1 pack", and confidence to low or medium. Still give a nonzero typical single pack estimate. Never return zero calories for visible food. The app will ask the user to confirm pack weight from the back label.
 For an ordinary unpackaged meal, return one ingredient object for every distinct visible food. Never drop a visible ingredient and never combine two foods into one ingredient object. Each ingredient needs its visible quantity, a short honest source such as USDA or typical recipe estimate or label unknown, and calories, protein, carbs and fat for that exact quantity. Always estimate fiber_g and sugar_g for every ingredient from typical nutrition values. Omit an ingredient fiber_g or sugar_g only when that value is truly unknown from the available source. Use 0 only when the food truly has no fiber or no sugar. Never use fake zero for unknown. Fiber and sugar each cannot exceed that ingredient carbs. The total calories, protein, carbs and fat must equal the sum of all ingredient values. Include total fiber_g only when every ingredient fiber is known. Include total sugar_g only when every ingredient sugar is known. Omit sodium_mg and saturated_fat_g unless they can be estimated reliably or a nutrition label is clearly visible.
 For a front pack photo with unknown pack weight, never invent fiber, sugar, sodium, saturated fat or an ingredient breakdown. Omit those fields and set needs_pack_weight true unless a nutrition label is clearly visible and printed.
@@ -12,6 +13,10 @@ Return ONLY valid JSON with no markdown or extra text, matching this exact schem
 {
   "food_name": "string (exact brand and product for packaged food, otherwise concise meal name)",
   "brand": "string (exact printed brand, omit if none)",
+  "product_variant": "string (exact printed variant, omit if none)",
+  "price_inr": number,
+  "claims": ["printed claim"],
+  "printed_per_serve_calories": number,
   "serving_description": "string (e.g., '1 bowl (~350g)' or '1 pack')",
   "needs_pack_weight": false,
   "pack_weight_grams": number,
@@ -53,16 +58,20 @@ export function buildLabelPrompt(barcode: string): string {
 
 export const AI_PACKET_PROMPT = `You read one packaged food from exactly two photos sent together.
 Image 1 is the front of the pack. Image 2 is the back nutrition label.
-Use Image 1 for the exact printed brand, exact product and variant, and visible claims such as No Palm Oil. The brand is the maker logo or maker name printed on the pack. Product category words such as chips, biscuits, noodles or tapioca are never the brand. food_name must start with the exact brand and then include the exact product and variant, never a generic food name. Set brand to the exact printed maker logo or maker name.
+Use Image 1 for the exact printed brand, exact product and variant, and visible claims such as No Palm Oil. The brand is the maker logo or maker name printed on the pack. Product category words such as chips, biscuits, noodles or tapioca are never the brand. food_name must start with the exact brand and then include the exact product and variant, never a generic food name. Set brand to the exact printed maker logo or maker name. Set product_variant, price_inr, claims and printed_per_serve_calories only from clearly printed front text.
 Use Image 2 for printed pack weight and printed nutrition only. If the two photos disagree, trust Image 1 for product identity and Image 2 for weight and nutrition.
 Return nutrition for one whole pack when the printed net pack weight is readable. Scale printed per 100 g or per serving values to the whole pack. Set serving_description to "1 pack (50 g)" using the printed weight, serving_grams and pack_weight_grams to that weight, and quantity to the printed pack quantity.
-Copy printed numbers accurately. When Image 2 prints fiber, sugar, sodium or saturated fat, include fiber_g, sugar_g, sodium_mg and saturated_fat_g scaled to one whole pack. If any printed nutrient (such as sodium_mg, fiber_g, sugar_g, saturated_fat_g or pack_weight_grams) is blurry, cut off, or missing from the photo, use verified product nutrition facts for that exact brand and variant (or Google Search context when available) instead of leaving it blank. Convert sodium to milligrams (e.g. 0.5 g salt ≈ 200 mg sodium) and kilojoules to kilocalories when needed.
-If pack weight or exact nutrition is still unavailable after checking both photos, set needs_pack_weight true, serving_description to "1 pack", confidence to low or medium, and still provide your best nonzero single-pack estimate for calories, protein, carbs, fat, fiber_g, sugar_g and sodium_mg. Never return zero calories for visible food.
+Copy printed numbers accurately. When Image 2 prints fiber, sugar, sodium or saturated fat, include fiber_g, sugar_g, sodium_mg and saturated_fat_g scaled to one whole pack. Copy only printed values in this step. Exact product search may fill missing values later. Convert sodium to milligrams and kilojoules to kilocalories when needed.
+If pack weight or exact nutrition is still unavailable after checking both photos, set needs_pack_weight true, serving_description to "1 pack", confidence to low or medium, and still provide a nonzero typical single-pack estimate for calories, protein, carbs and fat only. Omit fiber_g, sugar_g, sodium_mg and saturated_fat_g when not printed. Never return zero calories for visible food.
 Do not invent an ingredient breakdown for a packaged product. Unknown printed values stay unknown. Set source_badges to ["front", "back_label"] when both photos were used. Add "unknown" when pack weight, exact nutrition or any optional printed nutrient is unreadable or missing.
 Return ONLY valid JSON with no markdown or extra text, matching this exact schema:
 {
   "food_name": "string (exact brand and product from Image 1)",
   "brand": "string (exact printed brand, omit if none)",
+  "product_variant": "string (exact printed variant, omit if none)",
+  "price_inr": number,
+  "claims": ["printed claim"],
+  "printed_per_serve_calories": number,
   "quantity": "string (printed pack quantity, omit if unreadable)",
   "serving_description": "string (1 pack with printed grams, or 1 pack when unknown)",
   "serving_grams": number,
@@ -122,20 +131,25 @@ export function validateEstimate(value: unknown, options: { requireIngredients?:
     return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max
       ? { [field]: round(value) } : {};
   };
-  const optionalText = (field: 'brand' | 'quantity' | 'transcript') => {
+  const optionalText = (field: 'brand' | 'product_variant' | 'quantity' | 'transcript' | 'source_name' | 'source_url') => {
     const value = data[field];
-    return typeof value === 'string' && value.trim() && value.length <= (field === 'transcript' ? 2000 : 200) ? { [field]: value.trim() } : {};
+    return typeof value === 'string' && value.trim() && value.length <= (field === 'transcript' ? 2000 : field === 'source_url' ? 1000 : 200) ? { [field]: value.trim() } : {};
   };
   const round1 = (n: number) => Math.round(n * 10) / 10;
   const sourceBadges = Array.isArray(data.source_badges)
-    ? [...new Set(data.source_badges.filter((badge): badge is ScanSourceBadge => badge === 'front' || badge === 'back_label' || badge === 'unknown'))]
+    ? [...new Set(data.source_badges.filter((badge): badge is ScanSourceBadge => badge === 'front' || badge === 'back_label' || badge === 'google_search' || badge === 'open_food_facts' || badge === 'unknown'))]
     : [];
   const ingredients = options.stripIngredients ? undefined : cleanIngredientEstimates(data.ingredients);
   return normalizeEstimateIngredients({ food_name: data.food_name.trim(), serving_description: data.serving_description.trim(),
     estimated_calories: Math.round(data.estimated_calories as number), protein_g: round1(data.protein_g as number),
     carbs_g: round1(data.carbs_g as number), fat_g: round1(data.fat_g as number), confidence: data.confidence as ScannerEstimate['confidence'],
-    ...optionalText('brand'), ...optionalText('quantity'), ...optionalText('transcript'),
+    ...optionalText('brand'), ...optionalText('product_variant'), ...optionalText('quantity'), ...optionalText('transcript'),
+    ...optionalText('source_name'), ...optionalText('source_url'),
+    ...(['high', 'medium', 'low'].includes(String(data.source_confidence)) ? { source_confidence: data.source_confidence as ScannerEstimate['source_confidence'] } : {}),
+    ...(Array.isArray(data.claims) ? { claims: data.claims.filter((claim): claim is string => typeof claim === 'string' && Boolean(claim.trim())).map(claim => claim.trim().slice(0, 120)).slice(0, 8) } : {}),
     ...(data.needs_pack_weight === true ? { needs_pack_weight: true } : {}),
+    ...optionalNumber('price_inr', 100000, round1), ...optionalNumber('printed_per_serve_calories', 20000, Math.round),
+    ...optionalNumber('label_serving_grams', 5000, round1),
     ...optionalNumber('serving_grams', 5000, round1), ...optionalNumber('pack_weight_grams', 5000, round1), ...optionalNumber('fiber_g', 1000, round1),
     ...optionalNumber('sugar_g', 1000, round1), ...optionalNumber('sodium_mg', 100000, Math.round),
     ...optionalNumber('saturated_fat_g', 1000, round1),
@@ -175,14 +189,14 @@ function cleanPhotoEstimate(estimate: ScannerEstimate, kind: string): ScannerEst
     ...clean,
     serving_description: '1 pack',
     confidence: estimate.confidence === 'high' ? 'medium' : estimate.confidence,
-    source_badges: ['front', 'unknown'],
+    source_badges: [...new Set<ScanSourceBadge>(['front', ...(estimate.source_badges ?? []).filter(badge => badge !== 'unknown'), 'unknown'])],
   };
 }
 
 function cleanPacketEstimate(estimate: ScannerEstimate): ScannerEstimate {
   const missingOptional = estimate.fiber_g === undefined || estimate.sugar_g === undefined ||
     estimate.sodium_mg === undefined || estimate.saturated_fat_g === undefined;
-  const badges = new Set<ScanSourceBadge>(['front', 'back_label', ...(estimate.source_badges ?? [])]);
+  const badges = new Set<ScanSourceBadge>(['front', 'back_label', ...(estimate.source_badges ?? []).filter(badge => badge !== 'unknown')]);
   if (estimate.needs_pack_weight || missingOptional) badges.add('unknown');
   if (!estimate.needs_pack_weight) {
     const { ingredients: _ingredients, unknown_nutrients: _unknown, ...clean } = estimate;
@@ -219,11 +233,14 @@ const RESPONSE_SCHEMA = {
     food_name: { type: 'string' }, serving_description: { type: 'string' },
     estimated_calories: { type: 'number' }, protein_g: { type: 'number' },
     carbs_g: { type: 'number' }, fat_g: { type: 'number' },
-    brand: { type: 'string' }, quantity: { type: 'string' },
+    brand: { type: 'string' }, product_variant: { type: 'string' }, price_inr: { type: 'number' },
+    claims: { type: 'array', items: { type: 'string' } }, printed_per_serve_calories: { type: 'number' },
+    label_serving_grams: { type: 'number' }, source_name: { type: 'string' }, source_url: { type: 'string' },
+    source_confidence: { type: 'string', enum: ['high', 'medium', 'low'] }, quantity: { type: 'string' },
     serving_grams: { type: 'number' }, fiber_g: { type: 'number' },
     sugar_g: { type: 'number' }, sodium_mg: { type: 'number' },
     saturated_fat_g: { type: 'number' }, needs_pack_weight: { type: 'boolean' }, pack_weight_grams: { type: 'number' },
-    source_badges: { type: 'array', items: { type: 'string', enum: ['front', 'back_label', 'unknown'] } },
+    source_badges: { type: 'array', items: { type: 'string', enum: ['front', 'back_label', 'google_search', 'open_food_facts', 'unknown'] } },
     ingredients: {
       type: 'array',
       items: {
@@ -324,6 +341,73 @@ async function scanWithOwnKeyModel(images: ScanPhotoInput[], apiKey: string, sig
   return validateEstimate(estimate, { requireIngredients, stripIngredients: !requireIngredients });
 }
 
+
+async function enrichWithOwnKeyPacketSearch(
+  estimate: ScannerEstimate,
+  images: ScanPhotoInput[],
+  apiKey: string,
+  signal: AbortSignal,
+  kind: string,
+): Promise<ScannerEstimate> {
+  const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g']
+    .some(field => estimate[field as keyof ScannerEstimate] === undefined);
+  const needsSearch = kind === 'photo'
+    ? Boolean(estimate.brand && (estimate.needs_pack_weight || estimate.pack_weight_grams || /\bpack\b/i.test(estimate.serving_description)))
+    : estimate.needs_pack_weight === true || !estimate.pack_weight_grams || missingOptional;
+  if (!needsSearch || !estimate.brand) return estimate;
+  for (const model of GEMINI_MODELS) {
+    try {
+      const body = JSON.stringify({
+        contents: [{ role: 'user', parts: [
+          ...images.flatMap((image, index) => [
+            { text: imageRoleLabel(image, index) },
+            { inlineData: { mimeType: image.mimeType, data: image.base64 } },
+          ]),
+          { text: packetSearchPrompt(estimate, kind) },
+        ] }],
+        tools: [{ google_search: {} }],
+        generationConfig: { temperature: 0, maxOutputTokens: 2000 },
+      });
+      if (body.length > MAX_BODY_BYTES) return estimate;
+      const response = await fetch(geminiEndpoint(model), {
+        method: 'POST', signal,
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        body,
+      });
+      if (!response.ok) continue;
+      const payload: unknown = await response.json();
+      const candidates = isRecord(payload) && Array.isArray(payload.candidates) ? payload.candidates : [];
+      const candidate: unknown = candidates[0];
+      const content = isRecord(candidate) && isRecord(candidate.content) ? candidate.content : null;
+      const parts: unknown[] = content && Array.isArray(content.parts) ? content.parts : [];
+      const answer = parts.filter(part => isRecord(part) && part.thought !== true)
+        .map(part => isRecord(part) && typeof part.text === 'string' ? part.text : '').join('')
+        .trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+      let parsed: unknown;
+      try { parsed = JSON.parse(answer); } catch {
+        const match = answer.match(/\{[\s\S]*\}/);
+        parsed = match ? JSON.parse(match[0]) : null;
+      }
+      const metadata = isRecord(candidate) && isRecord(candidate.groundingMetadata) ? candidate.groundingMetadata : null;
+      const chunks: unknown[] = metadata && Array.isArray(metadata.groundingChunks) ? metadata.groundingChunks : [];
+      const sources = chunks.flatMap(chunk => {
+        if (!isRecord(chunk) || !isRecord(chunk.web)) return [];
+        return [{
+          uri: typeof chunk.web.uri === 'string' ? chunk.web.uri : undefined,
+          title: typeof chunk.web.title === 'string' ? chunk.web.title : undefined,
+        }];
+      });
+      const clean = cleanPacketSearchCandidate(parsed, sources);
+      if (!clean || !packetIdentityMatches(estimate, clean)) continue;
+      if (estimate.pack_weight_grams && Math.abs(estimate.pack_weight_grams - clean.pack_weight_g) > 0.11) return estimate;
+      return mergePacketSearchEstimate(estimate, clean, kind) ?? estimate;
+    } catch {
+      if (signal.aborted) throw new Error('Meal scanning timed out. Please try again.');
+    }
+  }
+  return estimate;
+}
+
 async function scanWithOwnKey(images: ScanPhotoInput[], apiKey: string, signal: AbortSignal, prompt: string, retryLabel: string, requireIngredients: boolean): Promise<ScannerEstimate> {
   let lastError: unknown;
   for (const model of GEMINI_MODELS) {
@@ -391,7 +475,9 @@ async function scanPhotos(images: ScanPhotoInput[], prompt: string, serverBody: 
     }
     if (mode === 'byok') {
       if (!apiKey) throw new Error('Add your Google AI Studio key in Profile to use your own meal scanner.');
-      return cleanPhotoEstimate(await scanWithOwnKey(images, apiKey, controller.signal, prompt, retryLabel, String(serverBody.kind ?? 'photo') === 'photo'), String(serverBody.kind ?? 'photo'));
+      const kind = String(serverBody.kind ?? 'photo');
+      const estimate = await scanWithOwnKey(images, apiKey, controller.signal, prompt, retryLabel, kind === 'photo');
+      return cleanPhotoEstimate(await enrichWithOwnKeyPacketSearch(estimate, images, apiKey, controller.signal, kind), kind);
     }
     // Server scanner mode goes to the private calorie API. Provider keys stay
     // server side and the Oakawol email session is required.

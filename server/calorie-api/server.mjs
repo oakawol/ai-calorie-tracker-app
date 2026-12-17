@@ -50,6 +50,10 @@ import {
 } from './chat-games.mjs';
 import { createIndoreWeatherCache } from './weather.mjs';
 import {
+  cleanPacketSearchCandidate, mergePacketSearchEstimate, openFoodFactsCandidate,
+  packetIdentityMatches, packetSearchPrompt,
+} from './packet-search.mjs';
+import {
   extractFirstLinkUrl, fallbackLinkPreview, fetchLinkPreviewData,
   fetchLinkPreviewImage, linkUrlMayBePublic, loadingLinkPreview,
   normalizeLinkUrl,
@@ -75,6 +79,7 @@ const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.1-f
 const SCANNER_CLOUDFLARE_MODEL = process.env.SCANNER_CLOUDFLARE_MODEL || '@cf/google/gemma-4-26b-a4b-it';
 const SCANNER_ATTEMPT_TIMEOUT_MS = Number(process.env.SCANNER_ATTEMPT_TIMEOUT_MS || 20000);
 const SCANNER_CLOUDFLARE_TIMEOUT_MS = Number(process.env.SCANNER_CLOUDFLARE_TIMEOUT_MS || 25000);
+const OPEN_FOOD_FACTS_SEARCH_BASE = (process.env.OPEN_FOOD_FACTS_SEARCH_BASE || 'https://search.openfoodfacts.org').replace(/\/+$/, '');
 const GEMINI_API_BASE = (process.env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
 // Food photo and label photo try Cloudflare Gemma vision first. Gemini
 // 3.5 Flash Lite is next. Gemini 3.1 Flash Lite is last. The user never chooses.
@@ -373,12 +378,16 @@ const SCANNER_SCHEMA = {
     food_name: { type: 'string' }, serving_description: { type: 'string' },
     estimated_calories: { type: 'number' }, protein_g: { type: 'number' },
     carbs_g: { type: 'number' }, fat_g: { type: 'number' },
-    brand: { type: 'string' }, quantity: { type: 'string' },
+    brand: { type: 'string' }, product_variant: { type: 'string' }, price_inr: { type: 'number' },
+    claims: { type: 'array', items: { type: 'string' } }, quantity: { type: 'string' },
+    printed_per_serve_calories: { type: 'number' }, label_serving_grams: { type: 'number' },
+    source_name: { type: 'string' }, source_url: { type: 'string' },
+    source_confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
     serving_grams: { type: 'number' }, fiber_g: { type: 'number' },
     sugar_g: { type: 'number' }, sodium_mg: { type: 'number' },
     saturated_fat_g: { type: 'number' }, transcript: { type: 'string' },
     needs_pack_weight: { type: 'boolean' }, pack_weight_grams: { type: 'number' },
-    source_badges: { type: 'array', items: { type: 'string', enum: ['front', 'back_label', 'unknown'] } },
+    source_badges: { type: 'array', items: { type: 'string', enum: ['front', 'back_label', 'google_search', 'open_food_facts', 'unknown'] } },
     ingredients: {
       type: 'array',
       items: {
@@ -398,12 +407,12 @@ const SCANNER_SCHEMA = {
   required: ['food_name', 'serving_description', 'estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'confidence'],
 };
 const PHOTO_PROMPT = `You are a precision nutritionist AI. Analyze the meal in this image and estimate its nutritional content.
-Read all visible packaging text before estimating. If a branded packaged food is visible, food_name must include the exact brand and exact product and variant printed on the pack, never a generic food name. Include visible claims such as No Palm Oil in food_name when printed. Set brand to the exact printed brand.
+Read all visible packaging text before estimating. If a branded packaged food is visible, food_name must include the exact brand and exact product and variant printed on the pack, never a generic food name. Include visible claims such as No Palm Oil in food_name when printed. Set brand to the exact printed brand. Set product_variant to the exact printed flavour or variant. Set price_inr only when a printed Indian price is clearly visible. Set claims to clearly printed claims. Set printed_per_serve_calories only when front of pack energy per serve is clearly printed.
 Do not invent pack weight or exact nutrition when pack weight or the nutrition label is not visible. If pack weight is unknown, set needs_pack_weight true, serving_description to "1 pack", confidence to low or medium, and still give a nonzero typical single pack estimate. Never return zero calories for visible food. The app will ask the user to confirm pack weight from the back label.
 For an ordinary unpackaged meal, return one ingredient object for every distinct visible food. Never drop a visible ingredient and never combine two foods into one ingredient object. Each ingredient needs its visible quantity, a short honest source such as USDA or typical recipe estimate or label unknown, and calories, protein, carbs and fat for that exact quantity. Always estimate fiber_g and sugar_g for every ingredient from typical nutrition values. Omit an ingredient fiber_g or sugar_g only when that value is truly unknown from the available source. Use 0 only when the food truly has no fiber or no sugar. Never use fake zero for unknown. Fiber and sugar each cannot exceed that ingredient carbs. The total calories, protein, carbs and fat must equal the sum of all ingredient values. Include total fiber_g only when every ingredient fiber is known. Include total sugar_g only when every ingredient sugar is known. Omit sodium_mg and saturated_fat_g unless they can be estimated reliably or a nutrition label is clearly visible.
 For a front pack photo with unknown pack weight, never invent fiber, sugar, sodium, saturated fat or an ingredient breakdown. Omit those fields and set needs_pack_weight true unless a nutrition label is clearly visible and printed.
 Return ONLY valid JSON with no markdown or extra text:
-{"food_name":"concise meal name or exact brand exact product variant","brand":"exact brand","serving_description":"visible portion or 1 pack","needs_pack_weight":false,"estimated_calories":0,"protein_g":0,"carbs_g":0,"fat_g":0,"fiber_g":0,"sugar_g":0,"ingredients":[{"name":"food name","quantity":"visible quantity","source":"short honest source","estimated_calories":0,"protein_g":0,"carbs_g":0,"fat_g":0,"fiber_g":0,"sugar_g":0}],"confidence":"medium"}
+{"food_name":"concise meal name or exact brand exact product variant","brand":"exact brand","product_variant":"exact variant","price_inr":20,"claims":["printed claim"],"printed_per_serve_calories":104,"serving_description":"visible portion or 1 pack","needs_pack_weight":false,"estimated_calories":0,"protein_g":0,"carbs_g":0,"fat_g":0,"fiber_g":0,"sugar_g":0,"ingredients":[{"name":"food name","quantity":"visible quantity","source":"short honest source","estimated_calories":0,"protein_g":0,"carbs_g":0,"fat_g":0,"fiber_g":0,"sugar_g":0}],"confidence":"medium"}
 Omit brand and needs_pack_weight when not packaged. Omit fiber_g, sugar_g and ingredients only for a front pack photo with unknown pack weight. Omit pack_weight_grams when weight is not visible. Round calories to the nearest integer and macros to one decimal. Confidence must be high, medium, or low.`;
 const LABEL_PROMPT = `You read packaged food nutrition labels exactly as printed. This is the last fallback after barcode databases had no usable record.
 Return ONLY valid JSON with no markdown or extra text:
@@ -411,14 +420,14 @@ Return ONLY valid JSON with no markdown or extra text:
 Nutrition values are for ONE serving. If the label only shows per 100 g and a serving size in grams, scale to one serving. If no serving size is printed, use 100 g as the serving. Copy numbers from the label, never estimate or invent. Omit brand, quantity, fiber_g, sugar_g, sodium_mg and saturated_fat_g when not printed. Convert sodium to milligrams and kilojoules to kilocalories when needed. Round calories to the nearest integer and grams to one decimal. Confidence must be high, medium, or low.`;
 const PACKET_PROMPT = `You read one packaged food from exactly two photos sent together.
 Image 1 is the front of the pack. Image 2 is the back nutrition label.
-Use Image 1 for the exact printed brand, exact product and variant, and visible claims such as No Palm Oil. The brand is the maker logo or maker name printed on the pack. Product category words such as chips, biscuits, noodles or tapioca are never the brand. food_name must start with the exact brand and then include the exact product and variant, never a generic food name. Set brand to the exact printed maker logo or maker name.
+Use Image 1 for the exact printed brand, exact product and variant, and visible claims such as No Palm Oil. The brand is the maker logo or maker name printed on the pack. Product category words such as chips, biscuits, noodles or tapioca are never the brand. food_name must start with the exact brand and then include the exact product and variant, never a generic food name. Set brand to the exact printed maker logo or maker name. Set product_variant, price_inr, claims and printed_per_serve_calories only from clearly printed front text.
 Use Image 2 for printed pack weight and printed nutrition only. If the two photos disagree, trust Image 1 for product identity and Image 2 for weight and nutrition.
 Return nutrition for one whole pack when the printed net pack weight is readable. Scale printed per 100 g or per serving values to the whole pack. Set serving_description to "1 pack (50 g)" using the printed weight, serving_grams and pack_weight_grams to that weight, and quantity to the printed pack quantity.
 Copy printed numbers. Never estimate or invent pack weight, calories, protein, carbs, fat, fiber, sugar, sodium or saturated fat. When Image 2 clearly prints fiber, sugar, sodium or saturated fat, include fiber_g, sugar_g, sodium_mg and saturated_fat_g scaled to one whole pack. Omit each optional field only when Image 2 does not print it clearly. Convert sodium to milligrams and kilojoules to kilocalories when needed.
 If pack weight or exact nutrition is not readable in Image 2, set needs_pack_weight true, serving_description to "1 pack", confidence to low or medium, omit pack_weight_grams, serving_grams, quantity, fiber_g, sugar_g, sodium_mg and saturated_fat_g, and still give a nonzero typical single pack estimate for calories, protein, carbs and fat. Never return zero calories for visible food.
 Do not invent an ingredient breakdown for a packaged product. Unknown printed values stay unknown. Set source_badges to ["front", "back_label"] when both photos were used. Add "unknown" when pack weight, exact nutrition or any optional printed nutrient is unreadable or missing.
 Return ONLY valid JSON with no markdown or extra text:
-{"food_name":"exact brand exact product variant","brand":"exact brand","quantity":"50 g","serving_description":"1 pack (50 g)","serving_grams":50,"pack_weight_grams":50,"needs_pack_weight":false,"estimated_calories":0,"protein_g":0,"carbs_g":0,"fat_g":0,"fiber_g":0,"sugar_g":0,"sodium_mg":0,"saturated_fat_g":0,"source_badges":["front","back_label"],"confidence":"high"}
+{"food_name":"exact brand exact product variant","brand":"exact brand","product_variant":"exact variant","price_inr":20,"claims":["printed claim"],"printed_per_serve_calories":104,"quantity":"50 g","serving_description":"1 pack (50 g)","serving_grams":50,"pack_weight_grams":50,"needs_pack_weight":false,"estimated_calories":0,"protein_g":0,"carbs_g":0,"fat_g":0,"fiber_g":0,"sugar_g":0,"sodium_mg":0,"saturated_fat_g":0,"source_badges":["front","back_label"],"confidence":"high"}
 Round calories to the nearest integer and grams to one decimal. Confidence must be high, medium, or low.`;
 const VOICE_SCHEMA = {
   ...SCANNER_SCHEMA,
@@ -788,18 +797,23 @@ function validateScannerEstimate(value, allowNull = false, options = {}) {
   }
   const optionalNumber = (field, max, round) => typeof value[field] === 'number' && Number.isFinite(value[field]) && value[field] >= 0 && value[field] <= max
     ? { [field]: round(value[field]) } : {};
-  const optionalText = field => typeof value[field] === 'string' && value[field].trim() && value[field].length <= (field === 'transcript' ? 2000 : 200)
+  const optionalText = field => typeof value[field] === 'string' && value[field].trim() && value[field].length <= (field === 'transcript' ? 2000 : field === 'source_url' ? 1000 : 200)
     ? { [field]: value[field].trim() } : {};
   const sourceBadges = Array.isArray(value.source_badges)
-    ? [...new Set(value.source_badges.filter(badge => ['front', 'back_label', 'unknown'].includes(badge)))]
+    ? [...new Set(value.source_badges.filter(badge => ['front', 'back_label', 'google_search', 'open_food_facts', 'unknown'].includes(badge)))]
     : [];
   const ingredients = options.stripIngredients ? undefined : cleanIngredientEstimates(value.ingredients);
   return normalizeEstimateIngredients({
     food_name: value.food_name.trim(), serving_description: value.serving_description.trim(),
     estimated_calories: Math.round(value.estimated_calories), protein_g: round1(value.protein_g),
     carbs_g: round1(value.carbs_g), fat_g: round1(value.fat_g), confidence: value.confidence,
-    ...optionalText('brand'), ...optionalText('quantity'), ...optionalText('transcript'),
+    ...optionalText('brand'), ...optionalText('product_variant'), ...optionalText('quantity'), ...optionalText('transcript'),
+    ...optionalText('source_name'), ...optionalText('source_url'),
+    ...(['high', 'medium', 'low'].includes(value.source_confidence) ? { source_confidence: value.source_confidence } : {}),
+    ...(Array.isArray(value.claims) ? { claims: value.claims.filter(claim => typeof claim === 'string' && claim.trim()).map(claim => claim.trim().slice(0, 120)).slice(0, 8) } : {}),
     ...(value.needs_pack_weight === true ? { needs_pack_weight: true } : {}),
+    ...optionalNumber('price_inr', 100000, round1), ...optionalNumber('printed_per_serve_calories', 20000, Math.round),
+    ...optionalNumber('label_serving_grams', 5000, round1),
     ...optionalNumber('serving_grams', 5000, round1), ...optionalNumber('pack_weight_grams', 5000, round1), ...optionalNumber('fiber_g', 1000, round1),
     ...optionalNumber('sugar_g', 1000, round1), ...optionalNumber('sodium_mg', 100000, Math.round),
     ...optionalNumber('saturated_fat_g', 1000, round1),
@@ -860,7 +874,7 @@ async function geminiJson(parts, schema, model = GEMINI_MODEL) {
   }
   return estimate;
 }
-async function geminiGroundedResearch(parts) {
+async function geminiGroundedPacketSearch(estimate, parts, kind) {
   if (!GEMINI_API_KEY) return null;
   const models = [...new Set([GEMINI_MODEL, GEMINI_FALLBACK_MODEL].filter(Boolean))];
   for (const model of models) {
@@ -870,31 +884,77 @@ async function geminiGroundedResearch(parts) {
         signal: AbortSignal.timeout(SCANNER_ATTEMPT_TIMEOUT_MS),
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
         body: JSON.stringify({
-          contents: [{
-            role: 'user',
-            parts: [
-              ...parts,
-              {
-                text: 'Identify the exact brand, product, variant, and pack weight from the photos. Read every printed nutrition value on the label (calories, protein, carbs, fat, fiber, sugar, sodium in mg, saturated fat). If any nutrient (like sodium, fiber, sugar, saturated fat, or pack weight) is missing, cut off, or blurry on the packet, use Google Search to look up the official nutrition facts for this exact product and include the complete per-pack and per-100g numbers in your notes.',
-              },
-            ],
-          }],
+          contents: [{ role: 'user', parts: [...parts, { text: packetSearchPrompt(estimate, kind) }] }],
           tools: [{ google_search: {} }],
-          generationConfig: { maxOutputTokens: 1500 },
+          generationConfig: { temperature: 0, maxOutputTokens: 2000 },
         }),
       });
       if (!response.ok) continue;
-      const payload = await response.json();
+      const text = await response.text();
+      if (text.length > 262144) continue;
+      const payload = JSON.parse(text);
       const candidate = Array.isArray(payload?.candidates) ? payload.candidates[0] : null;
-      const text = (candidate?.content?.parts || [])
-        .filter(p => p && p.thought !== true && typeof p.text === 'string')
-        .map(p => p.text)
-        .join('\n')
-        .trim();
-      if (text) return text;
-    } catch { /* fallback to next model or ungrounded */ }
+      const answer = (candidate?.content?.parts || [])
+        .filter(part => part && part.thought !== true && typeof part.text === 'string')
+        .map(part => part.text).join('').trim()
+        .replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+      let parsed;
+      try { parsed = JSON.parse(answer); } catch {
+        const match = answer.match(/\{[\s\S]*\}/);
+        parsed = match ? JSON.parse(match[0]) : null;
+      }
+      const chunks = candidate?.groundingMetadata?.groundingChunks || [];
+      const sources = chunks.map(chunk => chunk?.web).filter(Boolean);
+      const clean = cleanPacketSearchCandidate(parsed, sources);
+      if (clean && packetIdentityMatches(estimate, clean)) {
+        console.log(`packet search provider=google model=${model} confidence=${clean.confidence}`);
+        return clean;
+      }
+    } catch { /* exact search is optional and unknown stays unknown */ }
   }
   return null;
+}
+
+async function openFoodFactsPacketSearch(estimate) {
+  const query = [estimate.brand, estimate.food_name, estimate.product_variant].filter(Boolean).join(' ').trim();
+  if (!query) return null;
+  const params = new URLSearchParams({
+    q: query,
+    page_size: '20',
+    fields: 'code,product_name,brands,quantity,product_quantity,product_quantity_unit,serving_size,nutriments,url,countries_tags',
+  });
+  try {
+    const response = await fetch(`${OPEN_FOOD_FACTS_SEARCH_BASE}/search?${params}`, {
+      signal: AbortSignal.timeout(10000),
+      headers: { Accept: 'application/json', 'User-Agent': 'OakawolCalorieTracker/1.6.13 (https://oakawol.online)' },
+    });
+    if (!response.ok) return null;
+    const payload = await response.json();
+    const candidates = (Array.isArray(payload?.hits) ? payload.hits : [])
+      .map(openFoodFactsCandidate)
+      .filter(candidate => candidate && packetIdentityMatches(estimate, candidate));
+    const weights = [...new Set(candidates.map(candidate => candidate.pack_weight_g))];
+    if (weights.length !== 1) return null;
+    const candidate = candidates.find(item => item.nutrition_per_100g.sodium_mg !== undefined) || candidates[0];
+    console.log('packet search provider=open_food_facts confidence=medium');
+    return candidate;
+  } catch {
+    return null;
+  }
+}
+
+async function enrichPacketEstimate(estimate, parts, kind) {
+  const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g']
+    .some(field => estimate[field] === undefined);
+  const needsSearch = kind === 'photo'
+    ? Boolean(estimate.brand && (estimate.needs_pack_weight === true || estimate.pack_weight_grams || /\bpack\b/i.test(estimate.serving_description)))
+    : estimate.needs_pack_weight === true || !estimate.pack_weight_grams || missingOptional;
+  if (!needsSearch || !estimate.brand) return estimate;
+  const candidate = await geminiGroundedPacketSearch(estimate, parts, kind) ||
+    await openFoodFactsPacketSearch(estimate);
+  if (!candidate) return estimate;
+  if (estimate.pack_weight_grams && Math.abs(estimate.pack_weight_grams - candidate.pack_weight_g) > 0.11) return estimate;
+  return mergePacketSearchEstimate(estimate, candidate, kind) || estimate;
 }
 
 async function geminiEstimate(parts, allowNull = false, schemaOverride = null, options = {}) {
@@ -1090,11 +1150,18 @@ function cleanPhotoEstimate(estimate, kind) {
   if (kind === 'packet') {
     const missingOptional = estimate.fiber_g === undefined || estimate.sugar_g === undefined ||
       estimate.sodium_mg === undefined || estimate.saturated_fat_g === undefined;
-    const badges = new Set(['front', 'back_label', ...(estimate.source_badges || [])]);
+    const badges = new Set(['front', 'back_label', ...(estimate.source_badges || []).filter(badge => badge !== 'unknown')]);
     if (estimate.needs_pack_weight || missingOptional) badges.add('unknown');
     const { ingredients, unknown_nutrients, ...clean } = estimate;
-    if (clean.needs_pack_weight && !clean.pack_weight_grams) {
-      clean.serving_description = clean.serving_description || '1 pack';
+    if (clean.needs_pack_weight) {
+      clean.serving_description = '1 pack';
+      delete clean.quantity;
+      delete clean.pack_weight_grams;
+      delete clean.serving_grams;
+      delete clean.fiber_g;
+      delete clean.sugar_g;
+      delete clean.sodium_mg;
+      delete clean.saturated_fat_g;
       if (clean.confidence === 'high') clean.confidence = 'medium';
     }
     clean.source_badges = [...badges];
@@ -1103,11 +1170,15 @@ function cleanPhotoEstimate(estimate, kind) {
   if (kind === 'label') {
     const missingOptional = estimate.fiber_g === undefined || estimate.sugar_g === undefined ||
       estimate.sodium_mg === undefined || estimate.saturated_fat_g === undefined;
-    const badges = new Set(['back_label', ...(estimate.source_badges || [])]);
+    const badges = new Set(['back_label', ...(estimate.source_badges || []).filter(badge => badge !== 'unknown')]);
     if (missingOptional) badges.add('unknown');
     const { ingredients, unknown_nutrients, ...clean } = estimate; return { ...clean, source_badges: [...badges] };
   }
-  if (!estimate.needs_pack_weight) { if (!estimate.ingredients?.length) throw new ScannerError(502, 'The ingredient breakdown was missing. Please try again.', 'scanner_bad_estimate'); return estimate; }
+  if (!estimate.needs_pack_weight) {
+    const searchedPacket = estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'open_food_facts');
+    if (!estimate.ingredients?.length && !searchedPacket) throw new ScannerError(502, 'The ingredient breakdown was missing. Please try again.', 'scanner_bad_estimate');
+    return estimate;
+  }
   const { fiber_g, sugar_g, sodium_mg, saturated_fat_g, ingredients, unknown_nutrients, ...clean } = estimate;
   if (clean.needs_pack_weight) {
     clean.serving_description = '1 pack';
@@ -1115,7 +1186,7 @@ function cleanPhotoEstimate(estimate, kind) {
     delete clean.serving_grams;
     delete clean.quantity;
     if (clean.confidence === 'high') clean.confidence = 'medium';
-    clean.source_badges = ['front', 'unknown'];
+    clean.source_badges = [...new Set(['front', ...(estimate.source_badges || []).filter(badge => badge !== 'unknown'), 'unknown'])];
   }
   return clean;
 }
@@ -1129,29 +1200,21 @@ async function photoEstimate(prompt, images, kind = 'photo') {
   ];
   const errors = [];
   const options = { requireIngredients: kind === 'photo', stripIngredients: kind !== 'photo' };
-  if ((kind === 'packet' || kind === 'label') && GEMINI_API_KEY) {
-    try {
-      const research = await geminiGroundedResearch(parts);
-      const groundedParts = research
-        ? [...parts, { text: `Verified Google Search + label context:\n${research}\nUse the printed label and this verified product context to fill all fields including sodium_mg, fiber_g, sugar_g, saturated_fat_g, and pack_weight_grams.` }]
-        : parts;
-      const grounded = await geminiEstimate(groundedParts, false, null, options);
-      return cleanPhotoEstimate(grounded, kind);
-    } catch (error) {
-      errors.push(error);
-    }
-  }
   const attempts = [
     () => cloudflareVisionEstimate(prompt, images, options),
     () => geminiEstimate(parts, false, null, options),
   ];
   for (const attempt of attempts) {
-    try { return cleanPhotoEstimate(await attempt(), kind); }
-    catch (error) { errors.push(error); }
+    try {
+      const estimate = await attempt();
+      const enriched = await enrichPacketEstimate(estimate, parts, kind);
+      return cleanPhotoEstimate(enriched, kind);
+    } catch (error) { errors.push(error); }
   }
   console.log(`meal scan failed code=${errors.at(-1)?.code || 'unknown'}`);
   throw new ScannerError(502, 'Meal scanning could not finish. Please tap Analyze meal again. If it still fails, try a clearer photo.', 'scanner_retry');
 }
+
 function scannerGate(req, res, user, ip) {
   if (!user) { json(res, 401, { error: 'Sign in with your Oakawol email account to use the server scanner, or add your own Gemini key in Settings.', code: 'scanner_sign_in_required' }); return false; }
   if (!GEMINI_API_KEY && !(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)) {
@@ -5669,7 +5732,7 @@ const server = http.createServer(async (req, res) => {
       }
     }
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackConfigured: Boolean(GEMINI_API_KEY), scannerMultiImage: true, scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: SCANNER_CLOUDFLARE_MODEL, voiceLoggingParserFallbackModel: GEMINI_MODEL, cohereConfigured: false, chatModel: GEMINI_MODEL, chatFallbackModel: CHAT_MODEL, typedLoggingModel: SCANNER_CLOUDFLARE_MODEL, typedLoggingFallbackModel: GEMINI_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: true, spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), imageStorage: imageStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive } });
+      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), scannerModel: SCANNER_CLOUDFLARE_MODEL, scannerFallbackModel: GEMINI_MODEL, scannerSecondFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackModel: GEMINI_FALLBACK_MODEL, scannerVisionFallbackConfigured: Boolean(GEMINI_API_KEY), scannerMultiImage: true, scannerFrontPacketSearch: Boolean(GEMINI_API_KEY), scannerPacketSearchSources: ['google_search', 'open_food_facts'], scannerProvider: 'cloudflare-workers-ai', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: SCANNER_CLOUDFLARE_MODEL, voiceLoggingParserFallbackModel: GEMINI_MODEL, cohereConfigured: false, chatModel: GEMINI_MODEL, chatFallbackModel: CHAT_MODEL, typedLoggingModel: SCANNER_CLOUDFLARE_MODEL, typedLoggingFallbackModel: GEMINI_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: true, spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), imageStorage: imageStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive } });
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/updates/assets/')) return serveUpdateAsset(req, res, url);

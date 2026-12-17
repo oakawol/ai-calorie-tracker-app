@@ -6,7 +6,7 @@ export type GenderOption = 'male' | 'female' | 'transgender' | 'attackHelicopter
 export type CalculationBasis = 'male' | 'female' | 'average';
 export interface Macros { calories: number; protein: number; carbs: number; fat: number }
 export interface Goals extends Macros { fiber?: number; waterMl?: number }
-export type ScanSourceBadge = 'front' | 'back_label' | 'unknown';
+export type ScanSourceBadge = 'front' | 'back_label' | 'google_search' | 'open_food_facts' | 'unknown';
 export type UnknownNutrient = 'fiber' | 'sugar';
 export interface IngredientEstimate {
   name: string;
@@ -29,6 +29,7 @@ export interface Food {
   sourceName?: string; sourceUrl?: string; completeness?: number; missingNutrients?: string[];
   nutritionWarnings?: string[]; transcript?: string; needsPackWeight?: boolean;
   scanSourceBadges?: ScanSourceBadge[];
+  scanSourceConfidence?: 'high' | 'medium' | 'low';
   ingredients?: IngredientEstimate[];
 }
 export interface FoodLog extends Food { date: string; meal: MealType; createdAt: string }
@@ -79,7 +80,10 @@ export interface Profile {
 export interface ScannerEstimate {
   food_name: string; serving_description: string; estimated_calories: number;
   protein_g: number; carbs_g: number; fat_g: number; confidence: 'high' | 'medium' | 'low';
-  brand?: string; quantity?: string; serving_grams?: number;
+  brand?: string; product_variant?: string; price_inr?: number; claims?: string[];
+  printed_per_serve_calories?: number; label_serving_grams?: number;
+  source_name?: string; source_url?: string; source_confidence?: 'high' | 'medium' | 'low';
+  quantity?: string; serving_grams?: number;
   fiber_g?: number; sugar_g?: number; sodium_mg?: number; saturated_fat_g?: number; transcript?: string;
   needs_pack_weight?: boolean; pack_weight_grams?: number;
   source_badges?: ScanSourceBadge[];

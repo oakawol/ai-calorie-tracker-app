@@ -1,0 +1,242 @@
+const NUTRIENTS = [
+  ['calories_kcal', 'estimated_calories', 2000, Math.round],
+  ['protein_g', 'protein_g', 100, round1],
+  ['carbs_g', 'carbs_g', 100, round1],
+  ['fat_g', 'fat_g', 100, round1],
+  ['fiber_g', 'fiber_g', 100, round1],
+  ['sugar_g', 'sugar_g', 100, round1],
+  ['sodium_mg', 'sodium_mg', 100000, Math.round],
+  ['saturated_fat_g', 'saturated_fat_g', 100, round1],
+];
+
+function round1(value) {
+  return Math.round(value * 10) / 10;
+}
+
+function cleanText(value, max = 200) {
+  if (typeof value !== 'string') return undefined;
+  const cleaned = value.replace(/\s+/g, ' ').trim();
+  return cleaned && cleaned.length <= max ? cleaned : undefined;
+}
+
+function cleanNumber(value, max) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max ? value : undefined;
+}
+
+export function normalizePacketText(value) {
+  return String(value || '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[!|]/g, 'i')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function tokens(value) {
+  return new Set(normalizePacketText(value).split(' ').filter(token => token.length > 1));
+}
+
+function tokenOverlap(left, right) {
+  const a = tokens(left);
+  const b = tokens(right);
+  if (!a.size || !b.size) return 0;
+  let matches = 0;
+  for (const token of a) if (b.has(token)) matches += 1;
+  return matches / Math.min(a.size, b.size);
+}
+
+function sourceHost(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:') return null;
+    return url.hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return null;
+  }
+}
+
+const RETAIL_HOSTS = [
+  'blinkit.com', 'zepto.com', 'zeptonow.com', 'swiggy.com', 'instamart.in',
+  'bigbasket.com', 'amazon.in', 'flipkart.com', 'jiomart.com', 'dmart.in',
+  'w2rmart.in', 'openfoodfacts.org', 'in.openfoodfacts.org', 'world.openfoodfacts.org',
+];
+
+function reliableSource(candidate, groundingSources = []) {
+  const host = sourceHost(candidate.source_url);
+  if (!host) return false;
+  const grounded = groundingSources.some(source => {
+    const groundedHost = sourceHost(source?.uri || source?.url);
+    const title = normalizePacketText(source?.title);
+    return groundedHost === host || title === normalizePacketText(host) || title.endsWith(` ${normalizePacketText(host)}`);
+  });
+  if (groundingSources.length && !grounded) return false;
+  if (RETAIL_HOSTS.some(retail => host === retail || host.endsWith(`.${retail}`))) return true;
+  const brandToken = normalizePacketText(candidate.brand).replace(/ /g, '');
+  return Boolean(brandToken && host.replace(/[^a-z0-9]/g, '').includes(brandToken));
+}
+
+export function cleanPacketSearchCandidate(value, groundingSources = []) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (value.exact_match !== true) return null;
+  if (!['high', 'medium'].includes(value.confidence)) return null;
+  const candidateWeights = Array.isArray(value.candidate_weights_g)
+    ? [...new Set(value.candidate_weights_g.map(weight => cleanNumber(weight, 5000)).filter(weight => weight > 0))]
+    : [];
+  if (candidateWeights.length > 1) return null;
+  const brand = cleanText(value.brand, 120);
+  const productName = cleanText(value.product_name, 200);
+  const variant = cleanText(value.variant, 160);
+  const packWeight = cleanNumber(value.pack_weight_g, 5000);
+  const servingSize = cleanNumber(value.serving_size_g, 5000);
+  const price = cleanNumber(value.price_inr, 100000);
+  const sourceName = cleanText(value.source_name, 160);
+  const sourceUrl = cleanText(value.source_url, 1000);
+  if (!brand || !productName || !packWeight || packWeight <= 0 || !sourceName || !sourceUrl) return null;
+  if (candidateWeights.length === 1 && Math.abs(candidateWeights[0] - packWeight) > 0.11) return null;
+  const nutrition = {};
+  const per100 = value.nutrition_per_100g && typeof value.nutrition_per_100g === 'object' ? value.nutrition_per_100g : {};
+  for (const [key, , max] of NUTRIENTS) {
+    const number = cleanNumber(per100[key], max);
+    if (number !== undefined) nutrition[key] = number;
+  }
+  if (!['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key => nutrition[key] !== undefined)) return null;
+  if (nutrition.fiber_g !== undefined && nutrition.fiber_g > nutrition.carbs_g + 0.2) return null;
+  if (nutrition.sugar_g !== undefined && nutrition.sugar_g > nutrition.carbs_g + 0.2) return null;
+  if (nutrition.saturated_fat_g !== undefined && nutrition.saturated_fat_g > nutrition.fat_g + 0.2) return null;
+  const candidate = {
+    exact_match: true,
+    brand,
+    product_name: productName,
+    ...(variant ? { variant } : {}),
+    ...(price !== undefined ? { price_inr: price } : {}),
+    claims: Array.isArray(value.claims) ? value.claims.map(claim => cleanText(claim, 120)).filter(Boolean).slice(0, 8) : [],
+    pack_weight_g: round1(packWeight),
+    ...(servingSize ? { serving_size_g: round1(servingSize) } : {}),
+    nutrition_per_100g: nutrition,
+    source_name: sourceName,
+    source_url: sourceUrl,
+    source_kind: sourceHost(sourceUrl)?.includes('openfoodfacts.org') ? 'open_food_facts' : 'google_search',
+    confidence: value.confidence,
+  };
+  return reliableSource(candidate, groundingSources) ? candidate : null;
+}
+
+export function packetIdentityMatches(estimate, candidate) {
+  if (!estimate || !candidate) return false;
+  const estimateBrand = estimate.brand || '';
+  const estimateName = estimate.food_name || '';
+  const candidateName = `${candidate.brand} ${candidate.product_name} ${candidate.variant || ''}`;
+  const brandMatches = tokenOverlap(estimateBrand, candidate.brand) >= 0.99 ||
+    normalizePacketText(estimateName).includes(normalizePacketText(candidate.brand));
+  const productMatches = tokenOverlap(estimateName, candidateName) >= 0.6;
+  const variantMatches = !candidate.variant || !estimate.product_variant ||
+    tokenOverlap(estimate.product_variant, candidate.variant) >= 0.5 ||
+    normalizePacketText(estimateName).includes(normalizePacketText(candidate.variant));
+  const priceMatches = estimate.price_inr === undefined || candidate.price_inr === undefined ||
+    Math.abs(Number(estimate.price_inr) - candidate.price_inr) <= 0.01;
+  return brandMatches && productMatches && variantMatches && priceMatches;
+}
+
+export function mergePacketSearchEstimate(estimate, candidate, kind = 'photo') {
+  if (!packetIdentityMatches(estimate, candidate)) return null;
+  const scale = candidate.pack_weight_g / 100;
+  const searched = {};
+  for (const [key, field, , round] of NUTRIENTS) {
+    const value = candidate.nutrition_per_100g[key];
+    if (value !== undefined) searched[field] = round(value * scale);
+  }
+  const printedCore = (kind === 'packet' || kind === 'label') && estimate.needs_pack_weight !== true;
+  const merged = { ...estimate };
+  for (const [, field] of NUTRIENTS) {
+    if (searched[field] === undefined) continue;
+    if (!printedCore || merged[field] === undefined) merged[field] = searched[field];
+  }
+  if (!printedCore || !merged.pack_weight_grams) {
+    merged.pack_weight_grams = candidate.pack_weight_g;
+    merged.serving_grams = candidate.pack_weight_g;
+    merged.quantity = `${candidate.pack_weight_g} g`;
+    merged.serving_description = `1 pack (${candidate.pack_weight_g} g)`;
+  }
+  delete merged.needs_pack_weight;
+  delete merged.ingredients;
+  delete merged.unknown_nutrients;
+  merged.brand = estimate.brand || candidate.brand;
+  merged.product_variant = estimate.product_variant || candidate.variant;
+  merged.price_inr = estimate.price_inr ?? candidate.price_inr;
+  merged.claims = estimate.claims?.length ? estimate.claims : candidate.claims;
+  if (candidate.serving_size_g) merged.label_serving_grams = candidate.serving_size_g;
+  merged.source_name = candidate.source_name;
+  merged.source_url = candidate.source_url;
+  merged.source_confidence = candidate.confidence;
+  const badges = new Set((estimate.source_badges || []).filter(badge => badge !== 'unknown'));
+  badges.add(candidate.source_kind);
+  if (kind === 'photo') badges.add('front');
+  if (kind === 'packet') {
+    badges.add('front');
+    badges.add('back_label');
+  }
+  if (kind === 'label') badges.add('back_label');
+  const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g'].some(field => merged[field] === undefined);
+  if (missingOptional) badges.add('unknown');
+  else badges.delete('unknown');
+  merged.source_badges = ['front', 'back_label', 'google_search', 'open_food_facts', 'unknown'].filter(badge => badges.has(badge));
+  merged.confidence = candidate.confidence === 'high' && estimate.confidence !== 'low' ? 'high' : 'medium';
+  return merged;
+}
+
+export function packetSearchPrompt(estimate, kind = 'photo') {
+  const identity = {
+    brand: estimate.brand || null,
+    food_name: estimate.food_name,
+    variant: estimate.product_variant || null,
+    price_inr: estimate.price_inr ?? null,
+    claims: estimate.claims || [],
+    printed_pack_weight_g: estimate.pack_weight_grams ?? null,
+    printed_per_serve_calories: estimate.printed_per_serve_calories ?? null,
+  };
+  return `Use Google Search to identify one exact packaged food SKU sold in India.
+Identity read from the packet photo as JSON data: ${JSON.stringify(identity)}
+Search manufacturer pages first, then major Indian retailers such as Blinkit, Zepto, Swiggy Instamart, BigBasket, Amazon India, Flipkart and JioMart, then Open Food Facts.
+Match brand, product, variant, claims and printed price exactly. Price is a strong SKU signal. If the same identity and price can mean more than one pack weight, exact_match must be false. If sources conflict on weight or nutrition, exact_match must be false. Never use a combo pack, multipack, export pack, another flavour, another price or a similar product.
+Return JSON only with keys exact_match, brand, product_name, variant, price_inr, claims, pack_weight_g, serving_size_g, candidate_weights_g, nutrition_per_100g, source_name, source_url, confidence, ambiguity.
+nutrition_per_100g keys are calories_kcal, protein_g, carbs_g, fat_g, fiber_g, sugar_g, sodium_mg, saturated_fat_g, trans_fat_g, added_sugar_g.
+Copy nutrition only from a reliable source for the exact SKU. Omit unknown nutrients. Never estimate fiber or sodium. Convert salt grams to sodium milligrams only when the source clearly gives salt and no sodium, using sodium mg equals salt g multiplied by 400, and keep confidence medium.
+source_url must be the exact grounded manufacturer, retailer or Open Food Facts page used. confidence is high only when exact identity, price and weight agree across the source. Use medium when one reliable exact source is clear. Use low or exact_match false when ambiguous.
+${kind === 'packet' || kind === 'label' ? 'Printed back label values already read by the app win over search. Search only fills missing values.' : 'The user gave only the front photo. Find the exact SKU weight and full nutrition from search.'}`;
+}
+
+export function openFoodFactsCandidate(product) {
+  if (!product || typeof product !== 'object') return null;
+  const nutriments = product.nutriments || {};
+  const quantityText = String(product.quantity || (product.product_quantity ? `${product.product_quantity} ${product.product_quantity_unit || 'g'}` : ''));
+  const quantityMatch = quantityText.match(/(\d+(?:\.\d+)?)\s*(kg|g)\b/i);
+  const packWeight = quantityMatch
+    ? Number(quantityMatch[1]) * (quantityMatch[2].toLowerCase() === 'kg' ? 1000 : 1)
+    : undefined;
+  const servingMatch = String(product.serving_size || '').match(/(\d+(?:\.\d+)?)\s*g\b/i);
+  const sodium = typeof nutriments.sodium_100g === 'number'
+    ? nutriments.sodium_100g * 1000
+    : typeof nutriments.salt_100g === 'number' ? nutriments.salt_100g * 400 : undefined;
+  return cleanPacketSearchCandidate({
+    exact_match: true,
+    brand: Array.isArray(product.brands) ? String(product.brands[0] || '').replace(/^..:/, '') : String(product.brands || '').split(',')[0],
+    product_name: product.product_name,
+    pack_weight_g: packWeight,
+    serving_size_g: servingMatch ? Number(servingMatch[1]) : undefined,
+    nutrition_per_100g: {
+      calories_kcal: nutriments['energy-kcal_100g'],
+      protein_g: nutriments.proteins_100g,
+      carbs_g: nutriments.carbohydrates_100g,
+      fat_g: nutriments.fat_100g,
+      fiber_g: nutriments.fiber_100g,
+      sugar_g: nutriments.sugars_100g,
+      sodium_mg: sodium,
+      saturated_fat_g: nutriments['saturated-fat_100g'],
+      trans_fat_g: nutriments['trans-fat_100g'],
+      added_sugar_g: nutriments['added-sugars_100g'],
+    },
+    source_name: 'Open Food Facts',
+    source_url: product.url || `https://world.openfoodfacts.org/product/${product.code}`,
+    confidence: 'medium',
+  });
+}
