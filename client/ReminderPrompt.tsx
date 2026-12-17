@@ -69,6 +69,8 @@ export default function ReminderPrompt() {
         const delay = pathname === '/onboarding'
           ? 180
           : Math.max(220, 1750 - (Date.now() - APP_LAUNCHED_AT));
+        const safeRoute = ['/', '/log', '/chat', '/progress', '/profile'].includes(pathname);
+        if (!safeRoute) { checkedFor.current = ''; return; }
         timer = setTimeout(() => {
           if (!cancelled) setVisible(true);
         }, delay);
@@ -151,7 +153,7 @@ export default function ReminderPrompt() {
   }));
 
   return (
-    <Modal transparent visible animationType="fade" onRequestClose={() => { void close(); }}>
+    <Modal transparent visible statusBarTranslucent animationType="fade" onRequestClose={() => { void close(); }}>
       <View
         accessibilityViewIsModal
         style={{

@@ -20,6 +20,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { preparePhotoBase64 } from '../src/services/preparePhoto';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import { C } from './ui';
+import { useAppTheme } from '../src/theme/ThemeContext';
 import { FeedbackPressable } from './Motion';
 
 type CapturedPhoto = { uri: string; base64: string; dataUri: string; width?: number; height?: number };
@@ -35,6 +36,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
   actionLabel?: string;
   showHint?: boolean;
 }) {
+  useAppTheme();
   const insets = useSafeAreaInsets();
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
@@ -550,7 +552,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={close}>
-      {captured ? capturePreview : permission?.granted ? cameraScreen : permissionScreen}
+      {captured ? capturePreview : permission === null ? <View style={{ flex: 1, backgroundColor: '#000000', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#FFFFFF', fontWeight: '800' }}>Checking camera permission</Text></View> : permission.granted ? cameraScreen : permissionScreen}
     </Modal>
   );
 }

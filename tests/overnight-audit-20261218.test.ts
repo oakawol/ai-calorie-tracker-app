@@ -70,3 +70,13 @@ describe('voice recording length', () => {
     expect(read('src/services/voiceMealLogger.ts')).not.toContain('60 seconds');
   });
 });
+
+describe('touch safety', () => {
+  it('splash has a hard timeout and chat camera gets a fresh session', () => {
+    expect(read('app/_layout.tsx')).toContain('5500');
+    expect(read('client/screens/RoomChatScreen.tsx')).toContain('key={cameraSession}');
+    expect(read('client/FoodCamera.tsx')).toContain('Checking camera permission');
+    expect(read('client/Motion.tsx')).toContain("accessibilityRole={props.accessibilityRole ?? 'button'}");
+    expect(read('client/AiProcessing.tsx')).toContain('hardwareBackPress');
+  });
+});

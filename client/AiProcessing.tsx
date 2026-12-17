@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, BackHandler, Easing, Platform, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 import Reanimated, {
@@ -193,6 +193,15 @@ function AiSheet({
   const entrance = useRef(new Animated.Value(0)).current;
   const compact = width < 360;
   const blobSize = Math.min(compact ? 196 : 228, Math.max(168, height * 0.3));
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return undefined;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (job.status === 'processing') onBackground(); else onClose();
+      return true;
+    });
+    return () => sub.remove();
+  }, [job.status, onBackground, onClose]);
 
   useEffect(() => {
     entrance.setValue(0);

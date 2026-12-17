@@ -70,6 +70,7 @@ function SplashOverlay() {
     let cancelled = false;
     const timers: ReturnType<typeof setTimeout>[] = [];
     const loops: Animated.CompositeAnimation[] = [];
+    timers.push(setTimeout(() => { if (!cancelled) { setFading(true); setVisible(false); } }, 5500));
 
     const run = async () => {
       let firstLaunch = false;

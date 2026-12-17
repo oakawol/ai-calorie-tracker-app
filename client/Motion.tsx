@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { AccessibilityInfo, Animated, AppState, Easing, Pressable, Text, View, type PressableProps, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, Animated, AppState, Easing, Pressable, StyleSheet, Text, View, type PressableProps, type ViewStyle } from 'react-native';
 import { Bell, CheckCircle2, XCircle } from 'lucide-react-native';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import PhaseOneAnimation from './PhaseOneAnimation';
@@ -52,6 +52,8 @@ export const MotionPressable = React.memo(function MotionPressable({ children, s
       Animated.timing(opacity, { toValue: toOpacity, duration, easing: Easing.out(Easing.quad), useNativeDriver: true }),
     ]).start();
   };
+  const flatStyle = (StyleSheet.flatten(style) ?? {}) as ViewStyle;
+  const baseOpacity = typeof flatStyle.opacity === 'number' ? flatStyle.opacity : 1;
   return (
     <Pressable
       {...props}
@@ -62,7 +64,7 @@ export const MotionPressable = React.memo(function MotionPressable({ children, s
       onPressIn={event => { if (!disabled) animate(0.965, 0.86, 70); onPressIn?.(event); }}
       onPressOut={event => { animate(1, 1, 110); onPressOut?.(event); }}
     >
-      <Animated.View style={[style, { opacity, transform: [{ scale }] }]}>{children}</Animated.View>
+      <Animated.View style={[style, { opacity: Animated.multiply(opacity, baseOpacity), transform: [...(Array.isArray(flatStyle.transform) ? flatStyle.transform : []), { scale }] }]}>{children}</Animated.View>
     </Pressable>
   );
 });
@@ -207,14 +209,18 @@ export const FeedbackPressable = React.memo(function FeedbackPressable({ childre
     ]).start();
   };
   const resolvedStyle = typeof style === 'function' ? style({ pressed }) : style;
+  const flatStyle = (StyleSheet.flatten(resolvedStyle) ?? {}) as ViewStyle;
+  const baseOpacity = typeof flatStyle.opacity === 'number' ? flatStyle.opacity : 1;
   return (
     <AnimatedPressable
       {...props}
       disabled={disabled}
+      accessibilityRole={props.accessibilityRole ?? 'button'}
+      hitSlop={props.hitSlop ?? 6}
       android_ripple={props.android_ripple ?? (feedback ? { color: 'rgba(127,127,127,0.16)', borderless: false } : null)}
       onPressIn={event => { if (typeof style === 'function') setPressed(true); if (feedback && !disabled) animate(0.97, 0.88, 70); onPressIn?.(event); }}
       onPressOut={event => { if (typeof style === 'function') setPressed(false); animate(1, 1, 110); onPressOut?.(event); }}
-      style={[resolvedStyle, { opacity, transform: [{ scale }] }]}
+      style={[resolvedStyle, { opacity: Animated.multiply(opacity, baseOpacity), transform: [...(Array.isArray(flatStyle.transform) ? flatStyle.transform : []), { scale }] }]}
     >
       {children}
     </AnimatedPressable>

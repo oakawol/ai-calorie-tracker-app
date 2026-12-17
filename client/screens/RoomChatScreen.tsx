@@ -1681,6 +1681,7 @@ export default function RoomChatScreen() {
   const [showWallpaper, setShowWallpaper] = useState(false);
   const [showIcon, setShowIcon] = useState(false);
   const [showCamera, setShowCamera] = useState(false);
+  const [cameraSession, setCameraSession] = useState(0);
   const [pinnedIds, setPinnedIds] = useState<string[]>([]);
   const [wallpaperPhotoUri, setWallpaperPhotoUri] = useState<string | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
@@ -4778,7 +4779,7 @@ export default function RoomChatScreen() {
                   { label: 'Photos', color: '#3B82F6', Icon: ImageIcon, onPress: () => void sendGalleryMedia(['images']) },
                   { label: 'Videos', color: '#A855F7', Icon: Video, onPress: () => void sendGalleryMedia(['videos']) },
                   { label: 'Documents', color: '#F59E0B', Icon: FileText, onPress: () => void sendDocument() },
-                  { label: 'Camera', color: '#EC4899', Icon: Camera, onPress: () => { setShowAttach(false); setShowCamera(true); } },
+                  { label: 'Camera', color: '#EC4899', Icon: Camera, onPress: () => { setShowAttach(false); setCameraSession(value => value + 1); setTimeout(() => setShowCamera(true), 350); } },
                   { label: 'Stickers', color: '#14B8A6', Icon: Sticker, onPress: () => { setShowAttach(false); setStickerMode(true); setShowEmoji(true); } },
                   { label: 'Games', color: '#F97316', Icon: Gamepad2, onPress: () => setAttachPanel('games') },
                 ] as const).map(({ label, color, Icon, onPress }) => (
@@ -5195,7 +5196,8 @@ export default function RoomChatScreen() {
           <CloseSheetButton onPress={() => setShowIcon(false)} colors={colors} />
         </View>
       </SheetModal>
-      <ChatCamera
+      {showCamera && <ChatCamera
+        key={cameraSession}
         visible={showCamera}
         initialCaption={draftRef.current.trim()}
         roomName={activeRoom?.name ?? 'room'}
@@ -5203,7 +5205,7 @@ export default function RoomChatScreen() {
         onPhoto={sendCameraPhoto}
         onVideo={sendCameraVideo}
         colors={{ accent: colors.coral, onAccent: colors.onAccent, surface: colors.card, text: colors.text }}
-      />
+      />}
       <RoomVideoModal
         roomId={activeRoom.id}
         message={fullVideo?.message ?? null}
