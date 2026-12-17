@@ -1,5 +1,5 @@
 import { requireOptionalNativeModule } from 'expo-modules-core';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, Animated, AppState, Easing, UIManager, type LayoutChangeEvent } from 'react-native';
 
 export type LottieMotion = 'none' | 'bob' | 'drift' | 'sway' | 'pulse' | 'march' | 'burn' | 'spinPulse';
@@ -75,32 +75,65 @@ function loadLottie(): LottieComponent | null {
   return cachedLottie;
 }
 
-function useLowPowerMode(): boolean {
-  const [lowPower, setLowPower] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    let subscription: { remove: () => void } | undefined;
-    try {
-      if (!requireOptionalNativeModule('ExpoBattery')) return undefined;
-      const Battery = require('expo-battery') as {
-        getPowerStateAsync: () => Promise<{ lowPowerMode: boolean }>;
-        addPowerStateListener: (listener: (state: { lowPowerMode: boolean }) => void) => { remove: () => void };
-      };
-      void Battery.getPowerStateAsync()
-        .then(state => { if (alive) setLowPower(Boolean(state.lowPowerMode)); })
-        .catch(() => undefined);
-      subscription = Battery.addPowerStateListener(state => {
-        if (alive) setLowPower(Boolean(state.lowPowerMode));
-      });
-    } catch {
-      return undefined;
-    }
-    return () => {
-      alive = false;
-      subscription?.remove();
+/**
+ * One shared environment subscription for every Lottie player.
+ * Reduced motion, app state and low power used to subscribe per icon.
+ * A screen with many animations now pays for one listener set only.
+ */
+type LottieEnvironment = { reducedMotion: boolean; appState: string; lowPower: boolean };
+let environment: LottieEnvironment = {
+  reducedMotion: false,
+  appState: AppState.currentState ?? 'unknown',
+  lowPower: false,
+};
+const environmentListeners = new Set<() => void>();
+let environmentStarted = false;
+function updateEnvironment(patch: Partial<LottieEnvironment>): void {
+  const next = { ...environment, ...patch };
+  if (
+    next.reducedMotion === environment.reducedMotion &&
+    next.appState === environment.appState &&
+    next.lowPower === environment.lowPower
+  ) return;
+  environment = next;
+  environmentListeners.forEach(listener => listener());
+}
+function startEnvironment(): void {
+  if (environmentStarted) return;
+  environmentStarted = true;
+  void AccessibilityInfo.isReduceMotionEnabled()
+    .then(value => updateEnvironment({ reducedMotion: value }))
+    .catch(() => undefined);
+  AccessibilityInfo.addEventListener('reduceMotionChanged', value => {
+    updateEnvironment({ reducedMotion: value });
+  });
+  AppState.addEventListener('change', value => updateEnvironment({ appState: value }));
+  try {
+    if (!requireOptionalNativeModule('ExpoBattery')) return;
+    const Battery = require('expo-battery') as {
+      getPowerStateAsync: () => Promise<{ lowPowerMode: boolean }>;
+      addPowerStateListener: (listener: (state: { lowPowerMode: boolean }) => void) => { remove: () => void };
     };
-  }, []);
-  return lowPower;
+    void Battery.getPowerStateAsync()
+      .then(state => updateEnvironment({ lowPower: Boolean(state.lowPowerMode) }))
+      .catch(() => undefined);
+    Battery.addPowerStateListener(state => {
+      updateEnvironment({ lowPower: Boolean(state.lowPowerMode) });
+    });
+  } catch {
+    // Low power is diagnostic only. Playback never depends on it.
+  }
+}
+function subscribeEnvironment(listener: () => void): () => void {
+  startEnvironment();
+  environmentListeners.add(listener);
+  return () => { environmentListeners.delete(listener); };
+}
+function environmentSnapshot(): LottieEnvironment {
+  return environment;
+}
+function useLottieEnvironment(): LottieEnvironment {
+  return useSyncExternalStore(subscribeEnvironment, environmentSnapshot, environmentSnapshot);
 }
 
 export default React.memo(function LottiePlayer({
@@ -143,11 +176,9 @@ export default React.memo(function LottiePlayer({
   const playCallsRef = useRef(0);
   const finishCallsRef = useRef(0);
   const cancelledFinishesRef = useRef(0);
-  const [reducedMotion, setReducedMotion] = useState(false);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const [appState, setAppState] = useState(AppState.currentState ?? 'unknown');
-  const lowPower = useLowPowerMode();
+  const { reducedMotion, appState, lowPower } = useLottieEnvironment();
   const appActive = appState === 'active' || appState === 'unknown';
   const playing = progressValue === undefined && (forcePlay || (active && appActive && !reducedMotion));
   const style = useMemo(() => ({ width, height }), [width, height]);
@@ -211,20 +242,6 @@ export default React.memo(function LottiePlayer({
     return () => clearTimeout(timer);
   }, [LottieView, nativeRetry]);
 
-  useEffect(() => {
-    let alive = true;
-    void AccessibilityInfo.isReduceMotionEnabled()
-      .then(value => { if (alive) setReducedMotion(value); })
-      .catch(() => undefined);
-    const motionSub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReducedMotion);
-    const appSub = AppState.addEventListener('change', setAppState);
-    return () => {
-      alive = false;
-      motionSub.remove();
-      appSub.remove();
-    };
-  }, []);
-
   const clearTimers = useCallback(() => {
     timers.current.forEach(clearTimeout);
     timers.current = [];
@@ -241,9 +258,10 @@ export default React.memo(function LottiePlayer({
   const schedulePlay = useCallback(() => {
     clearTimers();
     if (!playing) return;
-    [0, 80, 300].forEach((delay, index) => {
-      timers.current.push(setTimeout(() => playNow(index === 2), delay));
-    });
+    // One immediate play plus one gentle retry. The old triple play with a
+    // reset made small icons jump and cost native calls on every layout.
+    timers.current.push(setTimeout(() => playNow(false), 0));
+    timers.current.push(setTimeout(() => playNow(false), 180));
   }, [clearTimers, playNow, playing]);
 
   useEffect(() => {
@@ -267,7 +285,7 @@ export default React.memo(function LottiePlayer({
   return (
     <Animated.View style={motionStyle} pointerEvents="none">
       <LottieView
-        key={`${sourceKey}:${playing ? 'playing' : 'still'}`}
+        key={sourceKey}
         ref={ref}
         source={source}
         autoPlay={playing}
