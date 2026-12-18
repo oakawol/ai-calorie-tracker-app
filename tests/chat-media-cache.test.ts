@@ -92,7 +92,7 @@ describe('chat media phone cache', () => {
     expect(screen).toContain('primeRoomMediaCache(event.roomId, [event.message], { media: false })');
     expect(screen).not.toContain('.catch(() => roomImageFileUri(roomId, message))');
     expect(screen).toContain('cachePolicy="disk"');
-    expect(roomChat).toContain('THUMB_DOWNLOAD_LIMIT = 3');
+    expect(roomChat).toContain('THUMB_DOWNLOAD_LIMIT = 2');
     expect(roomChat).toContain("queued.phase === 'media' && !keep.has(queued.message.id)");
     expect(screen).toContain('Reply to this photo');
     expect(screen).toContain('text, replyTo: messageId');
@@ -115,7 +115,7 @@ describe('chat media phone cache', () => {
   it('shows Settings count size and clear with strong haptic', () => {
     const settings = read('client/screens/SettingsScreen.tsx').replace(/\r\n/g, '\n');
     expect(settings).toContain('Chat media on phone');
-    expect(settings).toContain('Last 10 photos and last 10 videos from every chat stay ready offline.');
+    expect(settings).toContain('Recent chat photos and videos stay ready offline. Large originals download once when you open them.');
     expect(settings).toContain('chatMediaStats.photos');
     expect(settings).toContain('chatMediaStats.videos');
     expect(settings).toContain('chatMediaCacheSizeLabel(chatMediaStats.bytes)');

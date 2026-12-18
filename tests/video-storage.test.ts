@@ -59,7 +59,7 @@ describe('private cloud video storage', () => {
     expect(settings).toContain('videoStorageFraction(cloudVideoStorage)');
     expect(settings).toContain('Chat photos stay on the private server.');
     expect(settings).toContain('short signed video link');
-    expect(settings).toContain('Last 10 photos and last 10 videos');
+    expect(settings).toContain('Recent chat photos and videos');
   });
 
   it('server keeps photos local and stops cloud uploads before the free limit', () => {

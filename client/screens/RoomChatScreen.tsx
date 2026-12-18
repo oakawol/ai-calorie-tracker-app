@@ -1063,7 +1063,7 @@ function ImageBubble({ roomId, message, onOpen, onLongPress }: { roomId: string;
   );
   return (
     <FeedbackPressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)}>
-      <EnterMotion><FastImage uri={uri} recyclingKey={message.id} cachePolicy="disk" style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }]} resizeMode={sticker ? 'contain' : 'cover'} /></EnterMotion>
+      <FastImage uri={uri} recyclingKey={message.id} cachePolicy="disk" style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }]} resizeMode={sticker ? 'contain' : 'cover'} />
       {isHdRoomImage(message) && !sticker && (
         <View style={{ position: 'absolute', right: 8, bottom: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
           <Text style={{ color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '900', letterSpacing: 0.6, includeFontPadding: true }}>HD</Text>
@@ -4699,10 +4699,10 @@ export default function RoomChatScreen() {
         viewabilityConfig={viewabilityConfig}
         scrollEventThrottle={16}
         bounces
-        initialNumToRender={12}
-        maxToRenderPerBatch={6}
-        windowSize={5}
-        removeClippedSubviews={Platform.OS === 'ios'}
+        initialNumToRender={8}
+        maxToRenderPerBatch={4}
+        windowSize={3}
+        removeClippedSubviews={false}
         ref={listRef}
         data={displayItems}
         keyExtractor={item => item.kind === 'message' ? item.message.id : item.key}

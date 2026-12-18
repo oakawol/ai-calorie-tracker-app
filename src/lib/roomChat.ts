@@ -929,7 +929,7 @@ function roomImageCacheFormat(
 // Reopening a chat shows saved media from the first frame offline.
 const thumbCache = new Map<string, Promise<string>>();
 const THUMB_CACHE_MAX = 140;
-const THUMB_DOWNLOAD_LIMIT = 3;
+const THUMB_DOWNLOAD_LIMIT = 2;
 let thumbDownloadsActive = 0;
 const thumbDownloadWaiters: (() => void)[] = [];
 async function withThumbDownloadLimit<T>(work: () => Promise<T>): Promise<T> {
@@ -1299,8 +1299,11 @@ async function runRoomMediaPrimeQueue(): Promise<void> {
   }
 }
 
-// Save the last ten photos and last ten videos from known chat messages.
-// Work runs one file at a time so chat opening stays smooth.
+// Save recent chat media without blocking chat opening. Thumbnails start
+// first. Original files wait, stay one at a time, and large originals only
+// download when the person opens them.
+const mediaPrimeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const AUTO_MEDIA_PRIME_MAX_BYTES = 3 * 1024 * 1024;
 export function primeRoomMediaCache(roomId: string, messages: RoomMessage[], options?: { media?: boolean }): void {
   const accountId = activeChatMediaCacheAccount();
   if (!accountId) return;
@@ -1315,11 +1318,16 @@ export function primeRoomMediaCache(roomId: string, messages: RoomMessage[], opt
       }
     }
   }
-  const phases = options?.media === false ? ['thumb'] as const : ['thumb', 'media'] as const;
-  for (const phase of phases) {
+  const enqueue = (phase: 'thumb' | 'media') => {
     for (const message of window) {
       const kind = chatMediaCacheKind(message.kind);
       if (!kind) continue;
+      if (phase === 'media') {
+        const bytes = kind === 'photo'
+          ? roomImageUsesSafePreview(message) ? message.previewBytes || 0 : message.originalBytes || message.bytes
+          : message.previewBytes || message.bytes;
+        if (bytes > AUTO_MEDIA_PRIME_MAX_BYTES) continue;
+      }
       const mediaCacheId = kind === 'photo' ? roomImageDisplayCacheId(message) : message.id;
       const saved = phase === 'thumb'
         ? cachedChatMediaThumbUriSync(roomId, message.id, kind, accountId)
@@ -1330,13 +1338,23 @@ export function primeRoomMediaCache(roomId: string, messages: RoomMessage[], opt
       mediaPrimeKeys.add(key);
       mediaPrimeQueue.push({ accountId, roomId, message, phase });
     }
-  }
-  void runRoomMediaPrimeQueue();
+    void runRoomMediaPrimeQueue();
+  };
+  enqueue('thumb');
+  if (options?.media === false) return;
+  const timerKey = `${accountId}:${roomId}`;
+  const oldTimer = mediaPrimeTimers.get(timerKey);
+  if (oldTimer) clearTimeout(oldTimer);
+  mediaPrimeTimers.set(timerKey, setTimeout(() => {
+    mediaPrimeTimers.delete(timerKey);
+    if (activeChatMediaCacheAccount() === accountId) enqueue('media');
+  }, 12000));
 }
 
-// Library pages find the true last ten photos and last ten videos even
-// when many newer text messages fill the first chat page.
+// Library pages find recent media even when many newer text messages fill
+// the first chat page. This waits so opening a heavy chat stays light.
 export async function primeRoomMediaCacheFromLibrary(roomId: string): Promise<void> {
+  await new Promise(resolve => setTimeout(resolve, 8000));
   const found: RoomMessage[] = [];
   let cursor: string | null = null;
   for (let page = 0; page < 8; page += 1) {

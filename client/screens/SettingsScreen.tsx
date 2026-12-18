@@ -431,7 +431,7 @@ export default function SettingsScreen() {
           {openSection === 'Chat Media' && (
             <>
               <Text style={{ color: C.text, fontWeight: '900', fontSize: 18, lineHeight: 23, includeFontPadding: true }}>Chat media on phone</Text>
-              <Text style={s.sub}>Last 10 photos and last 10 videos from every chat stay ready offline. Older media downloads once when you open it.</Text>
+              <Text style={s.sub}>Recent chat photos and videos stay ready offline. Large originals download once when you open them.</Text>
               {n.user ? (
                 <>
                   <View style={{ backgroundColor: C.cardInner, borderRadius: 16, padding: 16, gap: 5 }}>
