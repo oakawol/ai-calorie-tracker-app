@@ -747,11 +747,12 @@ test('front pack photo keeps exact product and asks for unknown pack weight', as
 });
 
 
-test('front only Kurkure uses Google grounding for exact weight sodium and nutrition', async t => {
+test('front only Kurkure returns unknown pack without Google grounding', async t => {
   const calls = [];
   const upstream = http.createServer((req, res) => {
     let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
       calls.push(req.url);
+      if (String(req.url).startsWith('/search?') || String(req.url).startsWith('/cgi/search.pl')) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ hits: [], products: [] })); }
       const parsed = JSON.parse(body);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       if (parsed.tools?.[0]?.google_search) {
@@ -776,20 +777,14 @@ test('front only Kurkure uses Google grounding for exact weight sodium and nutri
   t.after(() => upstream.close());
   const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
   const { base } = await startServer(t, {
-    GEMINI_API_KEY: 'test-gemini-key', GEMINI_API_BASE: upstreamBase, OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
+    GEMINI_API_KEY: 'test-gemini-key', GEMINI_API_BASE: upstreamBase,
+    OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
   const result = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.alloc(300, 7).toString('base64') }) })).json();
-  assert.equal(calls.length, 2);
-  assert.match(calls[0], /gemini-3.5-flash-lite/);
-  assert.match(calls[1], /gemini-3.5-flash-lite/);
-  assert.equal(result.pack_weight_grams, 56.2);
-  assert.equal(result.label_serving_grams, 20);
-  assert.equal(result.estimated_calories, 292);
-  assert.equal(result.sodium_mg, 362);
+  assert.equal(result.needs_pack_weight, true);
+  assert.equal(result.pack_weight_grams, undefined);
   assert.equal(result.fiber_g, undefined);
-  assert.equal(result.source_name, 'Blinkit');
-  assert.deepEqual(result.source_badges, ['front', 'google_search', 'unknown']);
 });
 
 
