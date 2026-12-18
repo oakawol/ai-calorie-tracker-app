@@ -142,3 +142,50 @@ test('Noice Open Food Facts candidate keeps exact nutrition and salt conversion'
   assert.equal(merged.fiber_g, 0.3);
   assert.equal(merged.source_badges.includes('open_food_facts'), true);
 });
+
+test('retailer exact per pack nutrition wins over rounded per 100g values', () => {
+  const candidate = cleanPacketSearchCandidate({
+    exact_match: true,
+    brand: 'SuperYou',
+    product_name: 'Multigrain Protein Chips',
+    variant: 'Noodle Masala',
+    price_inr: 40,
+    claims: ['10g Protein', 'Baked Not Fried', '3g Fiber'],
+    pack_weight_g: 40,
+    serving_size_g: 40,
+    candidate_weights_g: [40],
+    nutrition_per_100g: {
+      calories_kcal: 422, protein_g: 25, carbs_g: 62.5, fat_g: 7.275,
+      fiber_g: 7.5, sugar_g: 0.1, sodium_mg: 700, saturated_fat_g: 0.45,
+    },
+    nutrition_per_pack: {
+      calories_kcal: 167, protein_g: 10, carbs_g: 25.8, fat_g: 2.61,
+      fiber_g: 3, sugar_g: 0.04, sodium_mg: 280, saturated_fat_g: 0.18,
+    },
+    source_name: 'Zepto',
+    source_url: 'https://www.zepto.com/pn/superyou-multigrain-masala-chips/pvid/example',
+    confidence: 'high',
+  });
+  const merged = mergePacketSearchEstimate({
+    food_name: 'SuperYou Multigrain Protein Chips Noodle Masala',
+    brand: 'SuperYou',
+    product_variant: 'Noodle Masala',
+    price_inr: 40,
+    serving_description: '1 pack',
+    needs_pack_weight: true,
+    estimated_calories: 170,
+    protein_g: 10,
+    carbs_g: 25,
+    fat_g: 3,
+    confidence: 'medium',
+    source_badges: ['front', 'unknown'],
+  }, candidate, 'photo');
+  assert.equal(merged.estimated_calories, 167);
+  assert.equal(merged.protein_g, 10);
+  assert.equal(merged.carbs_g, 25.8);
+  assert.equal(merged.fat_g, 2.61);
+  assert.equal(merged.fiber_g, 3);
+  assert.equal(merged.sugar_g, 0.04);
+  assert.equal(merged.sodium_mg, 280);
+  assert.equal(merged.source_name, 'Zepto');
+});

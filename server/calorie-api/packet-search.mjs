@@ -99,6 +99,18 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
     const number = cleanNumber(per100[key], max);
     if (number !== undefined) nutrition[key] = number;
   }
+  const exactPack = {};
+  const perPack = value.nutrition_per_pack && typeof value.nutrition_per_pack === 'object' ? value.nutrition_per_pack : {};
+  for (const [key, , max] of NUTRIENTS) {
+    const number = cleanNumber(perPack[key], max);
+    if (number !== undefined) exactPack[key] = number;
+  }
+  const hasExactPackCore = ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key => exactPack[key] !== undefined);
+  if (hasExactPackCore && packWeight > 0) {
+    for (const [key] of NUTRIENTS) {
+      if (exactPack[key] !== undefined) nutrition[key] = exactPack[key] * 100 / packWeight;
+    }
+  }
   if (!['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key => nutrition[key] !== undefined)) return null;
   if (nutrition.fiber_g !== undefined && nutrition.fiber_g > nutrition.carbs_g + 0.2) return null;
   if (nutrition.sugar_g !== undefined && nutrition.sugar_g > nutrition.carbs_g + 0.2) return null;
@@ -113,6 +125,7 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
     pack_weight_g: round1(packWeight),
     ...(servingSize ? { serving_size_g: round1(servingSize) } : {}),
     nutrition_per_100g: nutrition,
+    ...(hasExactPackCore ? { nutrition_per_pack: exactPack } : {}),
     source_name: sourceName,
     source_url: sourceUrl,
     source_kind: sourceHost(sourceUrl)?.includes('openfoodfacts.org') ? 'open_food_facts' : sourceKind,
@@ -152,8 +165,10 @@ export function mergePacketSearchEstimate(estimate, candidate, kind = 'photo') {
   const scale = candidate.pack_weight_g / 100;
   const searched = {};
   for (const [key, field, , round] of NUTRIENTS) {
+    const exact = candidate.nutrition_per_pack?.[key];
     const value = candidate.nutrition_per_100g[key];
-    if (value !== undefined) searched[field] = round(value * scale);
+    if (exact !== undefined) searched[field] = field === 'estimated_calories' || field === 'sodium_mg' ? Math.round(exact) : exact;
+    else if (value !== undefined) searched[field] = round(value * scale);
   }
   const printedCore = (kind === 'packet' || kind === 'label') && estimate.needs_pack_weight !== true;
   const merged = { ...estimate };
@@ -206,10 +221,10 @@ export function packetSearchPrompt(estimate, kind = 'photo') {
   };
   return `Use Google Search to identify one exact packaged food SKU sold in India.
 Identity read from the packet photo as JSON data: ${JSON.stringify(identity)}
-Search manufacturer pages first, then major Indian retailers such as Blinkit, Zepto, Swiggy Instamart, BigBasket, Amazon India, Flipkart and JioMart, then Open Food Facts.
+Search manufacturer pages first, then major Indian retailers such as Blinkit, Zepto, Swiggy Instamart, BigBasket, Amazon India, Flipkart and JioMart. Open Food Facts is last choice only when no manufacturer or retailer source gives exact nutrition. Prefer a retailer or manufacturer page that prints exact nutrition per pack or per serve over rounded per 100 g database values.
 Match brand, product, variant, claims and printed price exactly. Price is a strong SKU signal. candidate_weights_g must contain exactly one number when exact_match is true. That number is the one weight sold for this exact identity at this exact printed price. Do not list weights for other prices, multipacks, combos, export packs or older listings. Rounded listings such as 56 g and 56.2 g are the same SKU weight and only the precise weight goes in candidate_weights_g. If the same identity and exact price can mean more than one real pack weight, exact_match must be false and candidate_weights_g lists those same price weights. If sources conflict on weight or nutrition, exact_match must be false. Never use a combo pack, multipack, export pack, another flavour, another price or a similar product.
-Return JSON only with keys exact_match, brand, product_name, variant, price_inr, claims, pack_weight_g, serving_size_g, candidate_weights_g, nutrition_per_100g, source_name, source_url, confidence, ambiguity.
-nutrition_per_100g keys are calories_kcal, protein_g, carbs_g, fat_g, fiber_g, sugar_g, sodium_mg, saturated_fat_g, trans_fat_g, added_sugar_g.
+Return JSON only with keys exact_match, brand, product_name, variant, price_inr, claims, pack_weight_g, serving_size_g, candidate_weights_g, nutrition_per_100g, nutrition_per_pack, source_name, source_url, confidence, ambiguity.
+nutrition_per_100g and nutrition_per_pack keys are calories_kcal, protein_g, carbs_g, fat_g, fiber_g, sugar_g, sodium_mg, saturated_fat_g, trans_fat_g, added_sugar_g. When the chosen source prints nutrition per pack, copy those exact numbers into nutrition_per_pack. When it prints nutrition per serve and serving size equals pack weight, copy those exact numbers into nutrition_per_pack. Do not convert exact per pack values through rounded per 100 g values. Also fill nutrition_per_100g from the same source when printed, or calculate it from exact per pack values and pack weight.
 Copy nutrition only from a reliable source for the exact SKU. Omit unknown nutrients. Never estimate fiber or sodium. Convert salt grams to sodium milligrams only when the source clearly gives salt and no sodium, using sodium mg equals salt g multiplied by 400, and keep confidence medium.
 source_url must be copied from a grounded result. Never invent a product path or product id. If only the grounded domain is visible, return that retailer homepage URL and the app will keep the grounded source link. confidence is high only when exact identity, price and weight agree across the source. Use medium when one reliable exact source is clear. Use low or exact_match false when ambiguous.
 ${kind === 'packet' || kind === 'label' ? 'Printed back label values already read by the app win over search. Search only fills missing values.' : 'The user gave only the front photo. Find the exact SKU weight and full nutrition from search.'}`;
