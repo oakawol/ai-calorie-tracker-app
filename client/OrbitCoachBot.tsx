@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react';
-import { Animated, Easing, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, AppState, Easing, View } from 'react-native';
 import Svg, { Circle, Ellipse, G, Path, Text as SvgText } from 'react-native-svg';
 import type { CoachVoiceState } from '../shared/coachVoice';
 
@@ -43,8 +43,14 @@ export default function OrbitCoachBot({ state, volume, reducedMotion = false, si
     }).start();
   }, [reducedMotion, stage, state]);
 
+  const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
   useEffect(() => {
-    if (reducedMotion) {
+    const sub = AppState.addEventListener('change', next => setAppActive(next === 'active'));
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
+    if (reducedMotion || !appActive) {
       ring.setValue(0.5);
       sparkle.setValue(0.7);
       gaze.setValue(state === 'thinking' ? 1 : 0);
@@ -61,7 +67,7 @@ export default function OrbitCoachBot({ state, volume, reducedMotion = false, si
     ringLoop.start();
     sparkleLoop.start();
     return () => { ringLoop.stop(); sparkleLoop.stop(); };
-  }, [gaze, reducedMotion, ring, sparkle, state]);
+  }, [appActive, gaze, reducedMotion, ring, sparkle, state]);
 
   useEffect(() => {
     Animated.timing(gaze, {

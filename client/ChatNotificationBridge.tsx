@@ -24,6 +24,7 @@ export default function ChatNotificationBridge() {
   const pathname = usePathname();
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;
+  const socketRef = useRef<ReturnType<typeof connectRoomSocket> | null>(null);
   const signedIn = n.authKind === 'oracle' && !!n.user;
   const owner = n.user?.id;
   const stepsGoal = n.profile.dailyStepsGoal ?? 10000;
@@ -78,6 +79,7 @@ export default function ChatNotificationBridge() {
         })
         .catch(() => notifyChatMessage('Chat', event.message));
     }, live => { if (live) void syncRoomDeliveryReceipts().catch(() => undefined); });
+    socketRef.current = socket;
     const sendPresenceState = () => {
       const foreground = AppState.currentState === 'active';
       socket.sendPresenceState(
@@ -86,7 +88,6 @@ export default function ChatNotificationBridge() {
       );
     };
     sendPresenceState();
-    const presenceTimer = setInterval(sendPresenceState, 5000);
     const subscription = AppState.addEventListener('change', state => {
       sendPresenceState();
       if (state === 'active') {
@@ -96,12 +97,21 @@ export default function ChatNotificationBridge() {
       }
     });
     return () => {
-      clearInterval(presenceTimer);
       subscription.remove();
+      socketRef.current = null;
       socket.sendPresenceState(false, null);
       socket.close();
     };
   }, [signedIn, owner]);
+
+  useEffect(() => {
+    if (!signedIn || !socketRef.current) return;
+    const foreground = AppState.currentState === 'active';
+    socketRef.current.sendPresenceState(
+      foreground,
+      foreground && pathname === '/chat' ? getActiveChatRoom() : null,
+    );
+  }, [pathname, signedIn]);
 
   // Re-register closed-app step checks once the real account and goal
   // are known. No prompts here; enabling stays an explicit Settings tap.

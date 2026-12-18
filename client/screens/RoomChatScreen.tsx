@@ -1912,10 +1912,12 @@ export default function RoomChatScreen() {
   const typingActiveRef = useRef(false);
   const lastTypingSentAtRef = useRef(0);
 
+  const hasLivePresence = Object.keys(voiceRecorders).length > 0 || Object.keys(typersByRoom).length > 0;
   useEffect(() => {
+    if (!hasLivePresence) return undefined;
     const timer = setInterval(() => { setVoiceRecorders(current => pruneVoiceRecorders(current)); setTypersByRoom(current => pruneTypers(current)); }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [hasLivePresence]);
   useEffect(() => {
     if (!recording || !activeRoomId) return;
     const roomId = activeRoomId;

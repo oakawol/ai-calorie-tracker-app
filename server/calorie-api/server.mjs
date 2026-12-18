@@ -4100,7 +4100,7 @@ function hasDeliverableIosPush(userId) {
     || (configured.expoFallback && row.token_type !== 'native'));
 }
 function isRoomOpenInForeground(userId, roomId) {
-  const cutoff = now() - 15000;
+  const cutoff = now() - 45000;
   for (const socket of roomSockets.get(userId) || []) {
     const state = socket.oakawolPresenceState;
     if (state?.foreground && state.activeRoomId === roomId && state.updatedAt >= cutoff) return true;
@@ -5626,6 +5626,7 @@ function handleRoomSocket(req, socket) {
         markRoomDelivered(event.roomId, user.id, Number(event.at));
       }
       if (event?.type === 'ping') {
+        if (socket.oakawolPresenceState) socket.oakawolPresenceState.updatedAt = lastActivityAt;
         if (lastActivityAt - lastSeenWrittenAt >= 20000) {
           lastSeenWrittenAt = lastActivityAt;
           touchLastSeen(user.id, lastActivityAt);
@@ -5677,13 +5678,14 @@ async function sendRoomPush(room, message) {
     : preview;
   const messages = [];
   for (const member of members) {
+    const inForeground = isRoomOpenInForeground(member.user_id, room.id);
     for (const row of db.prepare('SELECT token, platform, token_type FROM push_tokens WHERE user_id = ?').all(member.user_id)) {
       const nativePush = (row.platform === 'android' || row.platform === 'ios') && (row.token_type || 'expo') === 'native';
       // Muted native devices still get a silent delivered wake with no
       // banner. Other muted routes stay silent as before.
-      if (!alertAllowed(member) && !nativePush) continue;
+      if ((!alertAllowed(member) || inForeground) && !nativePush) continue;
       messages.push({
-        ackOnly: !alertAllowed(member),
+        ackOnly: !alertAllowed(member) || inForeground,
         to: row.token, platform: row.platform, tokenType: row.token_type || 'expo',
         title: mentioned.has(member.user_id) ? `💬 You were mentioned in ${room.name}` : `💬 ${room.name}`,
         body: `${message.senderName || message.sender_name || 'Friend'}: ${preview}`,

@@ -1,6 +1,7 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, Modal, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, AppState, Easing, Modal, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useIsFocused } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import FastImage from '../FastImage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,9 +28,15 @@ const AnimatedChartCircle = Reanimated.createAnimatedComponent(Circle);
 
 function ProgressBreathingAura({ children }: { children: React.ReactNode }) {
   const reduced = useReducedMotion();
+  const focused = useIsFocused();
+  const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
   const pulse = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    if (reduced) { pulse.setValue(0.4); return; }
+    const sub = AppState.addEventListener('change', next => setAppActive(next === 'active'));
+    return () => sub.remove();
+  }, []);
+  useEffect(() => {
+    if (reduced || !focused || !appActive) { pulse.setValue(0.4); return; }
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(pulse, { toValue: 1, duration: 2100, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
@@ -38,7 +45,7 @@ function ProgressBreathingAura({ children }: { children: React.ReactNode }) {
     );
     loop.start();
     return () => loop.stop();
-  }, [pulse, reduced]);
+  }, [appActive, focused, pulse, reduced]);
   return (
     <View style={{ position: 'relative', width: '100%' }}>
       <Animated.View

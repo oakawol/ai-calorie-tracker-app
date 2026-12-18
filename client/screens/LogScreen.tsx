@@ -1,9 +1,9 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Easing, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
+import { ActivityIndicator, Alert, Animated, AppState, Easing, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
 import {
   Camera, Check, ChevronLeft, Clock, Heart, Images, Minus, Plus, ScanBarcode, Search, Sparkles, Timer, Trash2, X, Zap,
 } from 'lucide-react-native';
@@ -52,9 +52,15 @@ const mealLabel = (meal: MealType) => MEALS.find(m => m.id === meal)?.label ?? m
 
 function NutritionBreathingAura({ children }: { children: React.ReactNode }) {
   const reduced = useReducedMotion();
+  const focused = useIsFocused();
+  const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
   const pulse = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    if (reduced) { pulse.setValue(0.4); return; }
+    const sub = AppState.addEventListener('change', next => setAppActive(next === 'active'));
+    return () => sub.remove();
+  }, []);
+  useEffect(() => {
+    if (reduced || !focused || !appActive) { pulse.setValue(0.4); return; }
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(pulse, { toValue: 1, duration: 2100, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
@@ -63,7 +69,7 @@ function NutritionBreathingAura({ children }: { children: React.ReactNode }) {
     );
     loop.start();
     return () => loop.stop();
-  }, [pulse, reduced]);
+  }, [appActive, focused, pulse, reduced]);
   return (
     <View style={{ position: 'relative', width: '100%' }}>
       <Animated.View

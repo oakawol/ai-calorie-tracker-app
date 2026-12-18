@@ -1,5 +1,5 @@
-import React, { memo, useEffect, useRef } from 'react';
-import { Animated, Easing, StyleSheet, View } from 'react-native';
+import React, { memo, useEffect, useRef, useState } from 'react';
+import { Animated, AppState, Easing, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, Defs, Line, Path, Pattern, Polygon, Rect, Text as SvgText } from 'react-native-svg';
 import type { ChatThemePatternKind, ChatThemeSpec } from '../shared/chatThemes';
@@ -103,11 +103,17 @@ function PatternLayer({ pattern, opacity }: { pattern: ChatThemePatternKind; opa
 
 export default memo(function AnimatedChatWallpaper({ theme }: { theme: ChatThemeSpec }) {
   const reducedMotion = useReducedMotion();
+  const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
   const drift = useRef(new Animated.Value(0)).current;
   const pulse = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    if (reducedMotion || (theme.pattern === 'none' && !theme.glowColor)) {
+    const sub = AppState.addEventListener('change', next => setAppActive(next === 'active'));
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
+    if (reducedMotion || !appActive || (theme.pattern === 'none' && !theme.glowColor)) {
       drift.setValue(0);
       pulse.setValue(0);
       return;
@@ -140,7 +146,7 @@ export default memo(function AnimatedChatWallpaper({ theme }: { theme: ChatTheme
       driftLoop?.stop();
       pulseLoop?.stop();
     };
-  }, [drift, pulse, reducedMotion, theme.glowColor, theme.id, theme.pattern]);
+  }, [appActive, drift, pulse, reducedMotion, theme.glowColor, theme.id, theme.pattern]);
 
   const tileRange = theme.pattern === 'rain' ? 180 : theme.pattern === 'carbon' ? 44 : 160;
   const translateY = drift.interpolate({
