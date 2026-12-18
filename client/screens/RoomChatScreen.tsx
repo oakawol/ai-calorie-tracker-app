@@ -3498,6 +3498,29 @@ export default function RoomChatScreen() {
     loadFullImage(message, sortedAlbum);
   };
 
+  const openReplyTarget = (target: { id: string; kind: string; deleted?: boolean }) => {
+    if (target.deleted) return;
+    if (target.kind !== 'image') { jumpToMessage(target.id); return; }
+    const openFrom = (list: RoomMessage[]) => {
+      const found = list.find(item => item.id === target.id);
+      if (!found || found.deleted) return false;
+      const album = found.albumId ? list.filter(item => item.albumId === found.albumId && item.kind === 'image' && !item.deleted) : undefined;
+      openFullImage(found, album && album.length > 1 ? album : undefined);
+      return true;
+    };
+    if (openFrom(messagesRef.current)) return;
+    const roomId = activeRoomRef.current;
+    if (!roomId) return;
+    void roomMessagesAround(roomId, target.id).then(result => {
+      if (activeRoomRef.current !== roomId) return;
+      const merged = [...messagesRef.current];
+      for (const item of result.messages) if (!merged.some(old => old.id === item.id)) merged.push(item);
+      merged.sort((a, b) => a.createdAt - b.createdAt);
+      setMessages(merged);
+      if (!openFrom(merged)) setError('That photo could not be opened.');
+    }).catch(() => setError('That photo could not be opened.'));
+  };
+
   const retryFullImage = () => {
     if (!fullImage) return;
     void hapticButtonPress();
@@ -3962,7 +3985,7 @@ export default function RoomChatScreen() {
           {hasReply && message.replyTo && (
             <FeedbackPressable
               accessibilityLabel="Go to original message"
-              onPress={() => message.replyTo && jumpToMessage(message.replyTo.id)}
+              onPress={() => message.replyTo && openReplyTarget(message.replyTo)}
               style={{ borderLeftWidth: 4, borderLeftColor: '#A855F7', backgroundColor: own ? 'rgba(255,255,255,0.14)' : dm.surface, borderRadius: 13, paddingHorizontal: 10, paddingVertical: 7, marginBottom: 7, minWidth: 180 }}
             >
               <Text numberOfLines={1} style={{ color: own ? '#E9D5FF' : '#A855F7', fontSize: 12.5, lineHeight: 17, fontWeight: '800' }}>
