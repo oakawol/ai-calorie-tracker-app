@@ -13,7 +13,8 @@ describe('smooth 120 fps work', () => {
     expect(fastImage).toContain("requireOptionalNativeModule('ExpoImage')");
     expect(fastImage).toContain("hasViewManagerConfig('ExpoImage')");
     expect(fastImage.indexOf('hasExpoImageNativeView()')).toBeLessThan(fastImage.indexOf("require('expo-image')"));
-    expect(fastImage).toContain('cachePolicy="memory-disk"');
+    expect(fastImage).toContain("cachePolicy = 'memory-disk'");
+    expect(fastImage).toContain('cachePolicy={cachePolicy}');
     expect(fastImage).toContain('recyclingKey');
   });
 

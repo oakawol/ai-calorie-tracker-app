@@ -54,7 +54,7 @@ describe('scanner key storage and transports',()=>{
     state.oracle.mockResolvedValue(estimate);expect(await scanner.scanMealPhoto(image,'image/jpeg','  less oil ')).toEqual(estimate);
     expect(state.oracle).toHaveBeenCalledWith('/scanner/photo',{imageBase64:image,mimeType:'image/jpeg',hint:'less oil'},expect.any(AbortSignal));
   });
-  it('rejects negative, nonfinite and excessive estimates',async()=>{const {validateEstimate}=await import('../src/services/aiMealScanner');for(const value of [-1,Infinity,20001])expect(()=>validateEstimate({...estimate,estimated_calories:value})).toThrow();expect(()=>validateEstimate({...estimate,food_name:''})).toThrow();});
+  it('repairs invalid calories from ingredients and rejects truly incomplete estimates',async()=>{const {validateEstimate}=await import('../src/services/aiMealScanner');for(const value of [-1,Infinity,20001])expect(validateEstimate({...estimate,estimated_calories:value}).estimated_calories).toBe(450);expect(validateEstimate({...estimate,food_name:''}).food_name).toBe('Dal and Rice');expect(()=>validateEstimate({food_name:'',estimated_calories:0,protein_g:0,carbs_g:0,fat_g:0,confidence:'low'})).toThrow();});
 });
 
 describe('optional meal hint', () => {

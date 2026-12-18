@@ -39,8 +39,8 @@ describe('food confirm fiber and sugar fields', () => {
 
   it('carries fiber and sugar from AI voice text and correction estimates', () => {
     expect(screen).toContain('openPreview(foodFromEstimate(estimate, {}))');
-    expect(screen).toContain('fiber: estimate.fiber_g,');
-    expect(screen).toContain('sugar: estimate.sugar_g,');
+    expect(screen).toContain('estimate.fiber_g !== undefined ? { fiber: estimate.fiber_g }');
+    expect(screen).toContain('estimate.sugar_g !== undefined ? { sugar: estimate.sugar_g }');
     expect(screen).toContain('ingredients: next.ingredients');
   });
 });

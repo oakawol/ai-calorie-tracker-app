@@ -28,7 +28,7 @@ describe('message long press and swipe actions', () => {
     expect(swipe).toContain('callbacks.current.onReply()');
     expect(swipe).toContain('else if (gesture.dx <= -MESSAGE_SWIPE_TRIGGER) callbacks.current.onReact();');
     expect(swipe).toContain('callbacks.current.onReact()');
-    expect(roomChat).toContain('disabled={message.deleted}');
+    expect(roomChat).toContain('disabled={heavyChat || message.deleted}');
   });
 
   it('persists delete for me per user without a system message', () => {

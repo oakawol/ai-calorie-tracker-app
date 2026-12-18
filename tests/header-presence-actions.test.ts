@@ -24,7 +24,7 @@ describe('header presence actions', () => {
     expect(roomChat).toContain("'Search in chat'");
     expect(roomChat).toContain("'Close search'");
     expect(roomChat).toContain('accessibilityLabel="Back to Social list"');
-    expect(roomChat).toContain('accessibilityLabel="Change group icon"');
+    expect(roomChat).toContain('accessibilityLabel="View profile photo" onLongPress={() => setShowIcon(true)}');
     expect(roomChat.match(/accessibilityLabel="Open chat profile"/g)).toHaveLength(2);
     expect(roomChat).toContain("pointerEvents={hidden ? 'none' : 'auto'}");
   });

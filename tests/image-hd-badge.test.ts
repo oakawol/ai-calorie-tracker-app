@@ -17,9 +17,12 @@ describe('chat image HD badge', () => {
     expect(roomChat).not.toContain('sizeMb');
   });
 
-  it('shows original details and save only in full screen', () => {
+  it('shows reply box arrows and save only in full screen', () => {
     expect(roomChat.slice(roomChat.indexOf('<Modal visible={!!fullImage}'))).not.toContain('Original quality');
-    expect(roomChat).toContain('roomImageFullLabel(fullImage.message)');
+    expect(roomChat).not.toContain('roomImageFullLabel(fullImage.message)');
+    expect(roomChat).toContain("'Reply to this photo'");
+    expect(roomChat).toContain('accessibilityLabel="Previous photo"');
+    expect(roomChat).toContain('accessibilityLabel="Next photo"');
     expect(roomChat).toContain('Save photo to Gallery');
     expect(roomChat).toContain('onPress={saveFullImage}');
     expect(roomChat).toContain('Close full screen photo');

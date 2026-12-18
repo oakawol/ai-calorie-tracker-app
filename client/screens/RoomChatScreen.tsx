@@ -1129,21 +1129,9 @@ function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { 
 
 function AlbumBubble({ roomId, messages, onOpen, onLongPress, safeMode = false }: { roomId: string; messages: RoomMessage[]; onOpen: (message: RoomMessage, album: RoomMessage[]) => void; onLongPress: (message: RoomMessage) => void; safeMode?: boolean }) {
   const sorted = useMemo(() => [...messages].sort((a, b) => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt), [messages]);
-  const shown = sorted.slice(0, 5);
+  // Safe mode shows only the first 4 thumbnails, same premium grid as normal.
+  const shown = sorted.slice(0, safeMode ? 4 : 5);
   const extra = sorted.length - shown.length;
-  if (safeMode) {
-    const preview = sorted.slice(0, 4);
-    const rest = sorted.length - preview.length;
-    return (
-      <View style={{ width: 264, maxWidth: '100%', borderRadius: 18, overflow: 'hidden', backgroundColor: '#1F2937' }}>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 3 }}>
-          {preview.map((message, index) => (
-            <AlbumTile key={message.id} roomId={roomId} message={message} overlay={index === preview.length - 1 && rest > 0 ? `+${rest}` : undefined} onPress={() => onOpen(message, sorted)} onLongPress={() => onLongPress(message)} style={{ width: preview.length === 1 ? 264 : 130, height: preview.length <= 2 ? 190 : 94 }} />
-          ))}
-        </View>
-      </View>
-    );
-  }
   const width = 264;
   const gap = 3;
   const tile = (index: number) => {

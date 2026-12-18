@@ -5,8 +5,10 @@ const ui = readFileSync('client/ui.tsx', 'utf8');
 const log = readFileSync('client/screens/LogScreen.tsx', 'utf8');
 
 describe('nutrition and home list rendering', () => {
-  it('clips offscreen page content on Android', () => {
-    expect(ui).toContain("removeClippedSubviews={Platform.OS === 'android'}");
+  it('does not clip page content on Android', () => {
+    // Clipping clipped Android cards and lists, so it stays off on every platform.
+    expect(ui).toContain('removeClippedSubviews={false}');
+    expect(ui).not.toContain("removeClippedSubviews={Platform.OS === 'android'}");
   });
 
   it('memoises food search rows with stable callbacks', () => {

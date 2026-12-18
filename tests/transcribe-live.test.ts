@@ -39,8 +39,7 @@ describe('Gemini Transcribe Live voice logging', () => {
       'Breakfast', 'Lunch', 'Snacks', 'Dinner', '+ Add to',
       'Live transcription paused', 'No need to speak again.',
       'Voice logging needs internet.', 'Nothing fake is added.',
-      'Free tier content may be used by Google to improve products.',
-      'We store no raw voice.', '/scanner/voice/live/socket',
+      '/scanner/voice/live/socket',
       'pcm16ChunksToWavBase64', 'transcribeVoiceMeal',
     ]) expect(card).toContain(text);
     const breakdown = readFileSync('client/IngredientBreakdown.tsx', 'utf8');
@@ -50,6 +49,8 @@ describe('Gemini Transcribe Live voice logging', () => {
     expect(settings).toContain('Gemini Transcribe Live 1');
     expect(settings).toContain('Gemini Transcribe 1');
     expect(settings).toContain('Typed food logging and voice food logging use GPT-6 Luna to find each food and quantity');
+    expect(settings).toContain('Free tier content may be used by Google to improve products.');
+    expect(settings).toContain('Raw voice is not stored by Oakawol.');
   });
 
   it('keeps the server chain live first and recorded second', () => {
