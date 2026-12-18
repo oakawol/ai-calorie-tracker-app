@@ -510,19 +510,60 @@ function cleanTranscript(value) {
   return transcript;
 }
 const FOOD_ALIASES = {
-  roti: ['roti', 'rotis', 'chapati', 'chapatis', 'phulka', 'phulkas'], rice: ['chawal', 'rice', 'bhaat'],
-  dal: ['dal', 'daal', 'lentil', 'lentils'], sabzi: ['sabzi', 'sabji', 'sabazi', 'sabjee', 'sabjii', 'vegetable', 'vegetables'],
-  paneer: ['paneer'], chicken: ['chicken', 'murga', 'murg'], egg: ['egg', 'eggs', 'anda', 'ande'],
-  paratha: ['paratha', 'parathe'], dosa: ['dosa', 'dosas'], idli: ['idli', 'idlis'], biryani: ['biryani'],
-  khichdi: ['khichdi'], poha: ['poha'], upma: ['upma'], banana: ['banana', 'bananas', 'kela', 'kele'],
-  apple: ['apple', 'apples', 'seb'], milk: ['milk', 'doodh'], curd: ['curd', 'dahi', 'yogurt', 'yoghurt'],
-  chai: ['chai', 'tea'], coffee: ['coffee'], samosa: ['samosa', 'samosas'],
-  pakoda: ['pakoda', 'pakode', 'pakora', 'pakoras'], fish: ['fish', 'machli', 'machhli'], mutton: ['mutton'],
-  bread: ['bread'], butter: ['butter', 'makhan'], ghee: ['ghee'], salad: ['salad'], soup: ['soup'],
-  pizza: ['pizza'], burger: ['burger', 'burgers'], pasta: ['pasta'], noodles: ['noodle', 'noodles', 'maggi'],
-  rajma: ['rajma'], chole: ['chole', 'chana', 'chickpea', 'chickpeas'],
-  oats: ['oats', 'oat'], chia: ['chia'], whey: ['whey'],
-  almond: ['almond', 'almonds', 'badam'], cashew: ['cashew', 'cashews', 'kaju'],
+  roti: ['roti', 'rotis', 'rotti', 'chapati', 'chapatis', 'chapathi', 'phulka', 'phulkas', 'fulka'],
+  rice: ['chawal', 'chaawal', 'rice', 'bhaat', 'bhat'],
+  dal: ['dal', 'daal', 'dall', 'lentil', 'lentils', 'arhar', 'toor', 'tuvar', 'moong', 'mung', 'masoor', 'masur', 'urad', 'chana dal'],
+  sabzi: ['sabzi', 'sabji', 'sabazi', 'sabjee', 'sabjii', 'sabji', 'vegetable', 'vegetables', 'veggie', 'veggies'],
+  paneer: ['paneer', 'panir', 'panner', 'cottage cheese'],
+  chicken: ['chicken', 'chiken', 'murga', 'murg', 'murgh'],
+  egg: ['egg', 'eggs', 'anda', 'ande', 'anday'],
+  paratha: ['paratha', 'parathe', 'parantha', 'paranthe', 'pratha'],
+  dosa: ['dosa', 'dosas', 'dosai'],
+  idli: ['idli', 'idlis', 'idly'],
+  biryani: ['biryani', 'biriyani', 'briyani'],
+  khichdi: ['khichdi', 'khichri', 'khichadi'],
+  poha: ['poha', 'pohe'],
+  upma: ['upma', 'uppma'],
+  banana: ['banana', 'bananas', 'kela', 'kele', 'kelay'],
+  apple: ['apple', 'apples', 'seb', 'saib'],
+  milk: ['milk', 'doodh', 'dudh'],
+  curd: ['curd', 'dahi', 'yogurt', 'yoghurt', 'yogourt'],
+  chai: ['chai', 'chaai', 'tea'],
+  coffee: ['coffee', 'cofee', 'kaafi'],
+  samosa: ['samosa', 'samosas', 'samoosa'],
+  pakoda: ['pakoda', 'pakode', 'pakora', 'pakoras', 'pakodi'],
+  fish: ['fish', 'machli', 'machhli', 'machhi'],
+  mutton: ['mutton', 'bakra'],
+  bread: ['bread', 'double roti'],
+  butter: ['butter', 'makhan', 'makkhan'],
+  ghee: ['ghee', 'ghi'],
+  salad: ['salad', 'salaad'],
+  soup: ['soup', 'shorba'],
+  pizza: ['pizza', 'piza'],
+  burger: ['burger', 'burgers'],
+  pasta: ['pasta', 'paasta'],
+  noodles: ['noodle', 'noodles', 'maggi', 'maggie'],
+  rajma: ['rajma', 'rajmah'],
+  chole: ['chole', 'chana', 'chickpea', 'chickpeas', 'choley', 'chholay'],
+  oats: ['oats', 'oat'],
+  chia: ['chia'],
+  whey: ['whey'],
+  almond: ['almond', 'almonds', 'badam', 'badaam'],
+  cashew: ['cashew', 'cashews', 'kaju', 'kaaju'],
+  momo: ['momo', 'momos', 'momoz'],
+  aloo: ['aloo', 'alu', 'potato', 'potatoes'],
+  bhindi: ['bhindi', 'bindi', 'okra'],
+  gobhi: ['gobhi', 'gobi', 'cauliflower'],
+  palak: ['palak', 'spinach'],
+  matar: ['matar', 'mutter', 'peas', 'pea'],
+  dahi: ['dahi', 'curd'],
+  lassi: ['lassi', 'lasi'],
+  juice: ['juice', 'joos'],
+  mango: ['mango', 'aam', 'aamb'],
+  orange: ['orange', 'santra', 'santara'],
+  grapes: ['grapes', 'angoor', 'angur'],
+  papaya: ['papaya', 'papita', 'papeeta'],
+  watermelon: ['watermelon', 'tarbooz', 'tarbuz'],
 };
 const QUANTITIES = { ek: 1, one: 1, do: 2, two: 2, teen: 3, three: 3, char: 4, chaar: 4, four: 4, paanch: 5, panch: 5, five: 5, chhe: 6, chhah: 6, six: 6, saat: 7, seven: 7, aath: 8, eight: 8, nau: 9, nine: 9, das: 10, ten: 10, aadha: 0.5, aadhi: 0.5, half: 0.5 };
 const MASS_UNITS = { g: 1, gm: 1, gms: 1, gram: 1, grams: 1, kg: 1000, kilo: 1000, kilogram: 1000, kilograms: 1000 };
@@ -1260,6 +1301,11 @@ async function enrichPacketEstimate(estimate, parts, kind) {
     estimate.claims?.length || estimate.needs_pack_weight === true ||
     estimate.pack_weight_grams || /\bpack\b/i.test(estimate.serving_description || '')
   );
+  const genericHomeMeal = kind === 'photo' && !estimate.brand && estimate.price_inr === undefined && !estimate.claims?.length;
+  if (genericHomeMeal) {
+    const { needs_pack_weight, pack_weight_grams, ...homeMeal } = estimate;
+    return homeMeal;
+  }
   const needsSearch = packaged && (
     kind === 'photo' || estimate.needs_pack_weight === true ||
     !estimate.pack_weight_grams || missingOptional
