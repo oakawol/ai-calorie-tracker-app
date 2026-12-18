@@ -62,7 +62,7 @@ export interface GuardedBlurViewProps {
 }
 
 function GuardedBlurView({ intensity = 65, tint = 'dark', fallbackColor, tier = 'chrome' }: GuardedBlurViewProps) {
-  if (tier === 'card' && Platform.OS === 'android') {
+  if (tier === 'card') {
     return null;
   }
   const BlurView = loadBlurView();

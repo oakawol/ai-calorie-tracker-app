@@ -3,7 +3,7 @@ import { ActivityIndicator, AppState, Linking, Platform, Text, TextInput, View }
 import { useFocusEffect } from 'expo-router';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import { requireOptionalNativeModule } from 'expo-modules-core';
-import { Check, Mic, Pencil, RotateCcw, Square, X } from 'lucide-react-native';
+import { Check, Mic, Pencil } from 'lucide-react-native';
 import { audioUriToPayload, estimateVoiceMeal, transcribeVoiceMeal, type VoiceAudioPayload } from '../src/services/voiceMealLogger';
 import { CALORIE_API_URL, oracleSessionToken } from '../src/lib/oracleAuth';
 import { getScannerSettings } from '../src/lib/scannerSettings';
@@ -559,12 +559,6 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       </View>
     </View>
   );
-  const privacy = (
-    <View style={{ borderRadius: 18, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner, padding: 14, gap: 5 }}>
-      <Text style={{ color: C.green, fontSize: 14, fontWeight: '900' }}>Privacy</Text>
-      <Text style={s.sub}>Voice goes for transcription only. Free tier content may be used by Google to improve products. We store no raw voice.</Text>
-    </View>
-  );
   const waveform = (
     <View accessibilityLabel="Voice waveform" style={{ height: 82, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
       {levels.map((level, index) => (
@@ -597,7 +591,6 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
         <Button title="✕  Cancel" secondary style={{ flex: 1 }} onPress={reset} />
         <Button title="■  Stop" disabled={recordingState !== 'recording'} style={{ flex: 1.25 }} onPress={() => void stopListening()} />
       </View>
-      {privacy}
       <Text style={[s.sub, { textAlign: 'center' }]}>{recordingState === 'starting' ? 'Recording will start in a moment. Cancel anytime.' : 'Recording confirmed. Tap Stop when you finish speaking.'}</Text>
     </Card>;
   }
@@ -620,7 +613,6 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
         <Button title="✕  Cancel" secondary style={{ flex: 1 }} onPress={reset} />
         <Button title="↺  Retry" disabled={busy} style={{ flex: 1.25 }} onPress={retry} />
       </View>
-      {privacy}
     </Card>;
   }
 
@@ -747,12 +739,5 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
         {permissionBlocked && <Button title="Open Settings" secondary style={{ flex: 1 }} onPress={() => void Linking.openSettings()} />}
       </View>
     </View>}
-    {privacy}
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 }}>
-      <RotateCcw color={C.muted} size={14} />
-      <Text style={[s.sub, { textAlign: 'center' }]}>Live pause uses the same recording. No need to speak again.</Text>
-      <Square color={C.muted} size={10} />
-      <X color={C.muted} size={13} />
-    </View>
   </Card>;
 }

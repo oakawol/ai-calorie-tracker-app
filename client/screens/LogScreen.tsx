@@ -571,6 +571,13 @@ export default function LogScreen() {
   const [facing, setFacing] = useState<'back' | 'front'>('back');
   const [foodCamera, setFoodCamera] = useState<{ open: boolean; gallery: boolean; session: number }>({ open: false, gallery: false, session: 0 });
   const foodCameraTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const modeTransitionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [modeTransitioning, setModeTransitioning] = useState(false);
+  const closeFoodCamera = React.useCallback(() => {
+    if (foodCameraTimer.current) clearTimeout(foodCameraTimer.current);
+    foodCameraTimer.current = null;
+    setFoodCamera(current => current.open ? { open: false, gallery: false, session: current.session + 1 } : current);
+  }, []);
   const openFoodCamera = React.useCallback((gallery: boolean) => {
     if (foodCameraTimer.current) clearTimeout(foodCameraTimer.current);
     setFoodCamera(current => ({ open: false, gallery, session: current.session + 1 }));
@@ -580,7 +587,21 @@ export default function LogScreen() {
   }, []);
   useEffect(() => () => {
     if (foodCameraTimer.current) clearTimeout(foodCameraTimer.current);
+    if (modeTransitionTimer.current) clearTimeout(modeTransitionTimer.current);
   }, []);
+  const switchAddMode = React.useCallback((nextMode: AddMode) => {
+    closeFoodCamera();
+    if (modeTransitionTimer.current) clearTimeout(modeTransitionTimer.current);
+    const leavingCamera = mode === 'Barcode' || mode === 'Photo';
+    setMode(nextMode);
+    if (leavingCamera && nextMode !== mode) {
+      setModeTransitioning(true);
+      modeTransitionTimer.current = setTimeout(() => setModeTransitioning(false), 240);
+    } else {
+      setModeTransitioning(false);
+    }
+    if (nextMode === 'Photo') openFoodCamera(false);
+  }, [closeFoodCamera, mode, openFoodCamera]);
   const [pendingPhoto, setPendingPhoto] = useState<PacketPhotoState | null>(null);
   const [packetPhotos, setPacketPhotos] = useState<{ front?: PacketPhotoState; back?: PacketPhotoState }>({});
   const [packetPhotoTarget, setPacketPhotoTarget] = useState<PacketPhotoTarget | null>(null);
@@ -1134,7 +1155,7 @@ export default function LogScreen() {
 
   const addFlow = mode !== null && <>
     <View style={[s.row, { flexWrap: 'wrap' }]}>
-      <FeedbackPressable accessibilityRole="button" accessibilityLabel="Back to Nutrition" onPress={() => { void hapticTabSelect(); setMode(null); setMissingBarcode(''); setMessage(''); }}
+      <FeedbackPressable accessibilityRole="button" accessibilityLabel="Back to Nutrition" onPress={() => { void hapticTabSelect(); closeFoodCamera(); setMode(null); setMissingBarcode(''); setMessage(''); }}
         style={{ maxWidth: '100%', minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9 }}>
         <ChevronLeft color={C.text} size={17} />
         <Text style={{ color: C.text, fontSize: 13, fontWeight: '800' }}>Nutrition</Text>
@@ -1144,7 +1165,7 @@ export default function LogScreen() {
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
       {([['Photo', Camera], ['Voice', Sparkles], ['Search', Search], ['Barcode', ScanBarcode]] as const).map(([id, Icon]) =>
         <FeedbackPressable key={id} accessibilityRole="tab" accessibilityLabel={id} accessibilityState={{ selected: mode === id }}
-          onPress={() => { void hapticTabSelect(); setMode(id); setMissingBarcode(''); latch.current = false; setMessage(''); if (id === 'Photo') openFoodCamera(false); }}
+          onPress={() => { void hapticTabSelect(); switchAddMode(id); setMissingBarcode(''); latch.current = false; setMessage(''); }}
           style={{ flexGrow: 1, flexBasis: compact ? '47%' : '22%', minWidth: 0, minHeight: 48, flexDirection: 'row', gap: 6, justifyContent: 'center', alignItems: 'center', paddingVertical: 12, borderRadius: 14, backgroundColor: mode === id ? C.coral : C.card, borderColor: mode === id ? C.coral : C.line, borderWidth: 1 }}>
           <Icon size={16} color={mode === id ? C.onAccent : C.muted} />
           <Text style={{ fontSize: 12, color: mode === id ? C.onAccent : C.muted, fontWeight: '800' }}>{id}</Text>
@@ -1154,7 +1175,8 @@ export default function LogScreen() {
     {!!message && <FeedbackBanner kind={(message.startsWith('Added') || message.startsWith('AI') || message.startsWith('Food') || message.includes('repeated') || message.includes('added.')) ? 'success' : 'error'} message={message} />}
     <MealAddStatusPill status={n.mealAddStatus} onDismiss={n.dismissMealAddStatus} />
 
-    {mode === 'Search' && <FoodSearchPanel
+    {modeTransitioning && <View style={{ minHeight: 240 }} />}
+    {!modeTransitioning && mode === 'Search' && <FoodSearchPanel
       indianFoods={indianFoods}
       logs={n.logs}
       recentFoods={n.recentFoods}
@@ -1226,7 +1248,7 @@ export default function LogScreen() {
       </>}
     />}
 
-    {mode === 'Voice' && <VoiceMealCard
+    {!modeTransitioning && mode === 'Voice' && <VoiceMealCard
       key={n.user?.id ?? 'guest'}
       meal={meal}
       onMealChange={setMeal}
@@ -1306,7 +1328,7 @@ export default function LogScreen() {
       }} />
     </Card>}
 
-    {(mode === 'Photo' || mode === 'Barcode') && <Card>
+    {!modeTransitioning && (mode === 'Photo' || mode === 'Barcode') && <Card>
       <Text style={s.label}>{mode === 'Barcode' ? 'Scan. Check. Enjoy.' : 'Photo meal'}</Text>
       <Text style={s.sub}>{mode === 'Barcode' ? 'Point your camera at a product barcode.' : 'Take a photo or pick one from your gallery. AI recognizes the food, then you confirm quantity.'}</Text>
       {mode === 'Photo' && <View style={{ flexDirection: 'row', gap: 12 }}>
