@@ -3940,6 +3940,7 @@ function roomSummary(room, userId, onlineIds) {
     .get(room.id, userId, me?.last_read_at ?? 0, `%"${userId}"%`, userId).count;
   const firstUnread = unread > 0 ? unreadInfo(room.id, userId) : null;
   const pinIds = pinnedMessageIds(room.id, userId);
+  const mediaLoad = db.prepare("SELECT COUNT(*) AS imageCount, MAX(COALESCE(album_count, 0)) AS largestAlbum FROM room_messages WHERE room_id = ? AND kind = 'image' AND deleted = 0").get(room.id);
   return {
     id: room.id, name: room.name, inviteCode: room.invite_code, ownerId: room.owner_id,
     createdAt: room.created_at, memberCount: members.length,
@@ -3954,6 +3955,8 @@ function roomSummary(room, userId, onlineIds) {
     muted: me?.muted === 1,
     mentionNotifications: me?.mention_notifications !== 0,
     silentSend: me?.send_silently === 1,
+    imageCount: mediaLoad?.imageCount ?? 0,
+    largeAlbum: (mediaLoad?.largestAlbum ?? 0) >= 10,
     pinnedMessageIds: pinIds,
     pinnedMessages: pinIds.slice(-10).map(id => {
       const row = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(id, room.id);

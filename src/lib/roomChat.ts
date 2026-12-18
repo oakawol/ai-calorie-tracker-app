@@ -126,6 +126,8 @@ export interface ChatRoom {
   muted?: boolean;
   mentionNotifications?: boolean;
   silentSend?: boolean;
+  imageCount?: number;
+  largeAlbum?: boolean;
   pinnedMessageIds: string[];
   pinnedMessages?: RoomMessage[];
 }
