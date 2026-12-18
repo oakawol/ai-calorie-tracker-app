@@ -996,7 +996,7 @@ test('GPT-6 Luna reads photo first and extracts Exa packet nutrition first', asy
       const parsed = JSON.parse(body);
       models.push(parsed.model);
       assert.equal(parsed.model, 'openai/gpt-6-luna');
-      assert.equal(parsed.reasoning_effort, 'medium');
+      assert.ok(['low', 'medium'].includes(parsed.reasoning_effort));
       assert.ok(parsed.max_tokens >= 2000);
       const prompt = typeof parsed.messages[0].content === 'string'
         ? parsed.messages[0].content
