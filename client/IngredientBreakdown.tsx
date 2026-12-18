@@ -22,7 +22,7 @@ function close(actual: number | undefined, expected: number, tolerance: number):
   return actual !== undefined && Number.isFinite(actual) && Math.abs(actual - expected) <= tolerance;
 }
 
-export default function IngredientBreakdown({
+function IngredientBreakdown({
   food,
   multiplier,
   draft,
@@ -216,3 +216,5 @@ export default function IngredientBreakdown({
     </View>
   );
 }
+
+export default React.memo(IngredientBreakdown);

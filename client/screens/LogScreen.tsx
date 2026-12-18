@@ -22,6 +22,7 @@ import { aiJobKey } from '../../shared/aiProcessing';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
 import { combineFoods } from '../../shared/foodHistory';
 import { scaleIngredientEstimates } from '../../shared/ingredientEstimate';
+import { approxQuantityGrams, quantityBase, quantityForMultiplier, quantityMultiplier, type QuantityUnit } from '../../shared/quantityUnits';
 import { fiberGoalG, foodWaterEstimateMl, scaleMacros, sumMacros, waterGoalMl } from '../../shared/nutrition';
 import type { Food, FoodHistoryEntry, FoodLog, IndianFood, Macros, MealType, SavedFood, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
 import { scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
@@ -218,34 +219,79 @@ function StampChip({ label, selected, onPress }: { label: string; selected: bool
 
 function QuantitySlider({ value, min, max, step, onChange }: { value: number; min: number; max: number; step: number; onChange: (v: number) => void }) {
   const [width, setWidth] = useState(0);
+  const fraction = max > min ? (value - min) / (max - min) : 0;
+  const animatedFraction = useRef(new Animated.Value(fraction)).current;
   const stateRef = useRef({ value, min, max, step, onChange, width });
   stateRef.current = { value, min, max, step, onChange, width };
+  const draggingRef = useRef(false);
+  const pendingRef = useRef<number | null>(null);
+  const lastCommitRef = useRef(0);
+  const commitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!draggingRef.current) animatedFraction.setValue(fraction);
+  }, [animatedFraction, fraction]);
+  useEffect(() => () => {
+    if (commitTimerRef.current) clearTimeout(commitTimerRef.current);
+  }, []);
+
+  const commit = (next: number, force = false) => {
+    const st = stateRef.current;
+    pendingRef.current = next;
+    const now = Date.now();
+    if (!force && now - lastCommitRef.current < 90) {
+      if (!commitTimerRef.current) {
+        commitTimerRef.current = setTimeout(() => {
+          commitTimerRef.current = null;
+          if (pendingRef.current !== null) commit(pendingRef.current, true);
+        }, 90);
+      }
+      return;
+    }
+    if (commitTimerRef.current) {
+      clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+    }
+    lastCommitRef.current = now;
+    if (next !== st.value) {
+      void hapticRingTick();
+      st.onChange(next);
+    }
+  };
+
   const setFromX = (x: number) => {
     const st = stateRef.current;
     if (!st.width) return;
     const ratio = Math.max(0, Math.min(1, x / st.width));
+    animatedFraction.setValue(ratio);
     const raw = st.min + ratio * (st.max - st.min);
     const stepped = Math.round(raw / st.step) * st.step;
     const next = Math.round(Math.max(st.min, Math.min(st.max, stepped)) * 100) / 100;
-    if (next !== st.value) { void hapticRingTick(); st.onChange(next); }
+    commit(next);
+  };
+  const finish = () => {
+    draggingRef.current = false;
+    if (pendingRef.current !== null) commit(pendingRef.current, true);
   };
   const pan = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
-    onPanResponderGrant: event => setFromX(event.nativeEvent.locationX),
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderGrant: event => { draggingRef.current = true; setFromX(event.nativeEvent.locationX); },
     onPanResponderMove: event => setFromX(event.nativeEvent.locationX),
+    onPanResponderRelease: finish,
+    onPanResponderTerminate: finish,
   }), []);
-  const fraction = max > min ? (value - min) / (max - min) : 0;
   return <View {...pan.panHandlers} accessibilityRole="adjustable" accessibilityLabel="Quantity slider"
     accessibilityValue={{ min, max, now: value }}
     onLayout={event => setWidth(event.nativeEvent.layout.width)}
-    style={{ height: 44, justifyContent: 'center' }}>
+    style={{ height: 48, justifyContent: 'center' }}>
     <View pointerEvents="none" style={{ height: 10, borderRadius: 999, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, overflow: 'hidden' }}>
-      <View style={{ width: (Math.max(0, Math.min(100, fraction * 100)) + '%') as `${number}%`, height: 10, backgroundColor: C.coral }} />
+      <Animated.View style={{ width: animatedFraction.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }), height: 10, backgroundColor: C.coral }} />
     </View>
-    <View pointerEvents="none" style={{ position: 'absolute', left: width ? Math.max(0, Math.min(width - 30, fraction * width - 15)) : 0, width: 30, height: 30, borderRadius: 10, backgroundColor: C.coral, borderColor: C.line, borderWidth: 1, alignItems: 'center', justifyContent: 'center' }}>
+    <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, width: 32, height: 32, borderRadius: 11, backgroundColor: C.coral, borderColor: C.line, borderWidth: 1, alignItems: 'center', justifyContent: 'center', transform: [{ translateX: animatedFraction.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(0, width - 32)] }) }] }}>
       <Check color={C.onAccent} size={15} strokeWidth={3.4} />
-    </View>
+    </Animated.View>
   </View>;
 }
 
@@ -378,7 +424,7 @@ function PacketPhotoCard({ photo, number, label, onAdd, onReplace, onRemove }: {
 }
 
 type AddMode = 'Photo' | 'Voice' | 'Search' | 'Barcode' | 'QuickAdd';
-type Unit = 'serving' | 'gram' | 'piece' | 'katori';
+type Unit = QuantityUnit;
 
 
 /**
@@ -551,7 +597,7 @@ export default function LogScreen() {
   const [food, setFood] = useState<Food | null>(null);
   const [editName, setEditName] = useState('');
   const [baseMacros, setBaseMacros] = useState<Macros>({ calories: 0, protein: 0, carbs: 0, fat: 0 });
-  const [unit, setUnit] = useState<Unit>('serving');
+  const [unit, setUnit] = useState<Unit>('gram');
   const [qty, setQty] = useState(1);
   const [macroInputs, setMacroInputs] = useState({ calories: '', protein: '', carbs: '', fat: '', fiber: '', sugar: '' });
   const [baseExtras, setBaseExtras] = useState<{ fiber?: number; sugar?: number }>({});
@@ -658,8 +704,9 @@ export default function LogScreen() {
   const yesterday = shiftDate(n.selectedDate, -1);
   const yesterdayEntries = useMemo(() => n.logs.filter(l => l.date === yesterday), [n.logs, yesterday]);
 
-  const knownBaseGrams = food ? foodBaseGrams(food) : null;
-  const multiplier = food ? (unit === 'gram' && knownBaseGrams ? qty / knownBaseGrams : qty) : 1;
+  const baseQuantity = food ? quantityBase(food) : { grams: null, pieces: null, plates: 1, plateLabel: 'Plate' as const };
+  const knownBaseGrams = baseQuantity.grams;
+  const multiplier = food ? quantityMultiplier(unit, qty, baseQuantity) : 1;
   const effectiveCookingStyle: CookingStyle = isPackagedFood(food) ? 'normal' : cookingStyle;
   const scaled = food ? applyCookingStyle(scaleMacros(baseMacros, Math.max(0.01, multiplier)), effectiveCookingStyle, Math.max(0.01, multiplier)) : null;
 
@@ -679,8 +726,9 @@ export default function LogScreen() {
     setFood(item);
     setEditName(item.name);
     setBaseMacros(item.macros);
-    setUnit('serving');
-    setQty(1);
+    const itemBaseQuantity = quantityBase(item);
+    setUnit(itemBaseQuantity.grams ? 'gram' : 'plate');
+    setQty(quantityForMultiplier(itemBaseQuantity.grams ? 'gram' : 'plate', 1, itemBaseQuantity));
     setCookingStyle('normal');
     setFavorite(Boolean(item.favorite));
     setPackWeightChecked(!item.needsPackWeight);
@@ -695,17 +743,16 @@ export default function LogScreen() {
   };
   const changeQty = (next: number) => {
     setQty(next);
-    if (food) syncInputs(baseMacros, unit === 'gram' && knownBaseGrams ? next / knownBaseGrams : next, effectiveCookingStyle);
+    if (food) syncInputs(baseMacros, quantityMultiplier(unit, next, baseQuantity), effectiveCookingStyle);
   };
   const changeUnit = (next: Unit) => {
     if (!food || next === unit) return;
     if (next === 'gram' && !knownBaseGrams) return;
-    const nextQty = next === 'gram' && knownBaseGrams
-      ? Math.max(10, Math.round(knownBaseGrams * multiplier / 10) * 10)
-      : Math.max(0.25, Math.round(multiplier * 4) / 4);
+    if (next === 'piece' && !baseQuantity.pieces) return;
+    const nextQty = quantityForMultiplier(next, multiplier, baseQuantity);
     setUnit(next);
     setQty(nextQty);
-    syncInputs(baseMacros, next === 'gram' && knownBaseGrams ? nextQty / knownBaseGrams : nextQty, effectiveCookingStyle);
+    syncInputs(baseMacros, quantityMultiplier(next, nextQty, baseQuantity), effectiveCookingStyle);
   };
   const changeStyle = (next: CookingStyle) => {
     setCookingStyle(next);
@@ -795,7 +842,7 @@ export default function LogScreen() {
   };
   const finalFood = (): Food | null => {
     if (!food || !scaled || !editName.trim()) return null;
-    const unitText = unit === 'gram' ? qty + ' gram' : unit === 'piece' ? qty + ' piece' : unit === 'katori' ? qty + ' katori or plate' : qty + ' serving';
+    const unitText = unit === 'gram' ? qty + ' gram' : unit === 'piece' ? qty + (qty === 1 ? ' piece' : ' pieces') : qty + ' ' + baseQuantity.plateLabel.toLowerCase() + (qty === 1 ? '' : 's');
     const corrected = correctedBarcodeFood();
     const fiber = baseExtras.fiber === undefined ? undefined : Math.round(baseExtras.fiber * multiplier * 10) / 10;
     const sugar = baseExtras.sugar === undefined ? undefined : Math.round(baseExtras.sugar * multiplier * 10) / 10;
@@ -804,7 +851,7 @@ export default function LogScreen() {
       .map(([key, value]) => [key, Math.round(value * multiplier * 1000) / 1000]));
     if (fiber !== undefined) micronutrients.fiber_g = fiber;
     if (sugar !== undefined) micronutrients.sugar_g = sugar;
-    const baseGrams = foodBaseGrams(food);
+    const baseGrams = baseQuantity.grams;
     const per100 = corrected?.nutritionPer100g ?? (food.nutritionPer100g ? {
       ...food.nutritionPer100g,
       ...(baseExtras.fiber !== undefined && baseGrams ? { fiber: Math.round(baseExtras.fiber * 100 / baseGrams * 10) / 10 } : {}),
@@ -1567,7 +1614,12 @@ export default function LogScreen() {
     <Text style={[s.sub, { fontSize: 12 }]}>Fiber, sugar and micronutrients use entered values and ingredient quantities. Unknown nutrients stay blank.</Text>
   </>;
 
-  const sliderRange = unit === 'gram' ? { min: 10, max: 500, step: 10 } : { min: 0.25, max: 4, step: 0.25 };
+  const sliderRange = unit === 'gram'
+    ? { min: 10, max: Math.max(500, Math.ceil((knownBaseGrams ?? 250) * 2 / 50) * 50), step: 5 }
+    : unit === 'piece'
+      ? { min: 1, max: Math.max(20, (baseQuantity.pieces ?? 8) * 3), step: 1 }
+      : { min: 0.25, max: 4, step: 0.25 };
+  const approxGrams = approxQuantityGrams(multiplier, baseQuantity);
 
 
   const packetPhotoCount = Number(Boolean(packetPhotos.front)) + Number(Boolean(packetPhotos.back));
@@ -1766,7 +1818,7 @@ export default function LogScreen() {
             </View>}
             {!!food && (food.nutritionPer100g || food.fiber !== undefined || food.sugar !== undefined || food.sodiumMg !== undefined || food.saturatedFat !== undefined || food.sourceName) && <View style={{ backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 16, padding: 13, gap: 7 }}>
               {!!food.nutritionPer100g && <Text style={[s.sub, { color: C.text, fontWeight: '700', fontSize: 12.5, lineHeight: 19 }]}>Per 100 g: {food.nutritionPer100g.calories} kcal · Protein {food.nutritionPer100g.protein} g · Carbs {food.nutritionPer100g.carbs} g · Fat {food.nutritionPer100g.fat} g{food.nutritionPer100g.fiber !== undefined ? ' · Fiber ' + food.nutritionPer100g.fiber + ' g' : ''}{food.nutritionPer100g.sugar !== undefined ? ' · Sugar ' + food.nutritionPer100g.sugar + ' g' : ''}{food.nutritionPer100g.sodiumMg !== undefined ? ' · Sodium ' + food.nutritionPer100g.sodiumMg + ' mg' : ''}{food.nutritionPer100g.saturatedFat !== undefined ? ' · Saturated fat ' + food.nutritionPer100g.saturatedFat + ' g' : ''}</Text>}
-              {(food.sodiumMg !== undefined || food.saturatedFat !== undefined) && <Text style={s.sub}>This serving:{food.sodiumMg !== undefined ? ' Sodium ' + Math.round(food.sodiumMg * multiplier) + ' mg' : ''}{food.sodiumMg !== undefined && food.saturatedFat !== undefined ? ' ·' : ''}{food.saturatedFat !== undefined ? ' Saturated fat ' + Math.round(food.saturatedFat * multiplier * 10) / 10 + ' g' : ''}</Text>}
+              {(food.sodiumMg !== undefined || food.saturatedFat !== undefined) && <Text style={s.sub}>This quantity:{food.sodiumMg !== undefined ? ' Sodium ' + Math.round(food.sodiumMg * multiplier) + ' mg' : ''}{food.sodiumMg !== undefined && food.saturatedFat !== undefined ? ' ·' : ''}{food.saturatedFat !== undefined ? ' Saturated fat ' + Math.round(food.saturatedFat * multiplier * 10) / 10 + ' g' : ''}</Text>}
               {!!food.sourceName && <Text style={[s.sub, { fontSize: 12 }]}>Source: {food.sourceName}{food.scanSourceConfidence ? ' · ' + food.scanSourceConfidence + ' confidence' : ''}{food.completeness !== undefined ? ' · Label completeness ' + Math.round(food.completeness * 100) + '%' : ''}</Text>}
               {!!food.sourceUrl && <Text style={[s.sub, { fontSize: 11 }]}>{food.sourceUrl}</Text>}
               {!!food.missingNutrients?.length && <Text style={[s.sub, { fontSize: 12 }]}>Unknown: {food.missingNutrients.join(', ')}. These stay blank, not zero.</Text>}
@@ -1782,23 +1834,34 @@ export default function LogScreen() {
               {packetSecondaryButton(packWeightChecked ? 'Back label checked' : 'I checked the back label', () => setPackWeightChecked(true), packWeightChecked)}
             </View>}
             <View style={{ gap: 8 }}>
-              <Text style={s.sub}>Quantity unit</Text>
+              <Text style={s.sub}>Quantity</Text>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                {([['serving', 'Serving'], ...(knownBaseGrams ? [['gram', 'Gram']] as const : []), ['piece', 'Piece'], ['katori', 'Katori / plate']] as const).map(([id, label]) =>
+                {([
+                  ...(knownBaseGrams ? [['gram', 'Gram']] as const : []),
+                  ...(baseQuantity.pieces ? [['piece', 'Piece']] as const : []),
+                  ['plate', baseQuantity.plateLabel],
+                ] as const).map(([id, label]) =>
                   <StampChip key={id} label={label} selected={unit === id} onPress={() => changeUnit(id)} />)}
               </View>
-              {unit === 'gram' && food && knownBaseGrams && <Text style={[s.sub, { fontSize: 12 }]}>One serving is {knownBaseGrams} g for this food.</Text>}
-              {!knownBaseGrams && <Text style={[s.sub, { fontSize: 12 }]}>Gram weight is unknown for this serving, so gram scaling is off.</Text>}
               <View style={s.row}>
                 <FeedbackPressable accessibilityRole="button" accessibilityLabel="Decrease quantity"
                   onPress={() => changeQty(Math.max(sliderRange.min, Math.round((qty - sliderRange.step) * 100) / 100))}
-                  style={{ width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
+                  style={{ width: 44, height: 44, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
                   <Minus color={C.text} size={18} />
                 </FeedbackPressable>
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ flex: 1, minWidth: 0, textAlign: 'center', color: C.text, fontSize: 21, lineHeight: 28, fontWeight: '900', includeFontPadding: true }}>{qty} <Text style={{ color: C.muted, fontSize: 13, fontWeight: '700' }}>{unit === 'gram' ? 'gram' : unit === 'katori' ? 'katori / plate' : unit}</Text></Text>
+                <View style={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 1 }}>
+                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ textAlign: 'center', color: C.text, fontSize: 24, lineHeight: 30, fontWeight: '900', includeFontPadding: true }}>{qty} <Text style={{ color: C.muted, fontSize: 13, fontWeight: '700' }}>{unit === 'gram' ? 'gram' : unit === 'piece' ? (qty === 1 ? 'piece' : 'pieces') : baseQuantity.plateLabel.toLowerCase() + (qty === 1 ? '' : 's')}</Text></Text>
+                  <Text style={[s.sub, { fontSize: 12 }]}>
+                    {unit === 'gram'
+                      ? `${Math.round(multiplier * 100) / 100} ${baseQuantity.plateLabel.toLowerCase()}${multiplier === 1 ? '' : 's'}`
+                      : approxGrams
+                        ? `approx ${approxGrams} g`
+                        : 'Approx gram weight unknown'}
+                  </Text>
+                </View>
                 <FeedbackPressable accessibilityRole="button" accessibilityLabel="Increase quantity"
                   onPress={() => changeQty(Math.min(sliderRange.max, Math.round((qty + sliderRange.step) * 100) / 100))}
-                  style={{ width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
+                  style={{ width: 44, height: 44, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
                   <Plus color={C.text} size={18} />
                 </FeedbackPressable>
               </View>

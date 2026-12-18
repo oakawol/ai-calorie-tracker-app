@@ -24,7 +24,7 @@ const AUDIO_MIME_TYPES = new Set([
 const RESPONSE_SCHEMA = {
   type: ['object', 'null'], additionalProperties: false,
   properties: {
-    food_name: { type: 'string' }, serving_description: { type: 'string' },
+    food_name: { type: 'string' }, serving_description: { type: 'string' }, serving_grams: { type: 'number' },
     estimated_calories: { type: 'integer' }, protein_g: { type: 'number' },
     carbs_g: { type: 'number' }, fat_g: { type: 'number' },
     fiber_g: { type: 'number' }, sugar_g: { type: 'number' },
