@@ -62,9 +62,6 @@ export interface GuardedBlurViewProps {
 }
 
 function GuardedBlurView({ intensity = 65, tint = 'dark', fallbackColor, tier = 'chrome' }: GuardedBlurViewProps) {
-  if (tier === 'card') {
-    return null;
-  }
   if (Platform.OS === 'android') {
     return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: fallbackColor, opacity: fallbackColor.startsWith('rgba') ? 1 : 0.72 }]} />;
   }

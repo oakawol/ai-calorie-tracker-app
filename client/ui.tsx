@@ -14,20 +14,20 @@ export function glassTokens(colors: AppPalette = getCurrentPalette()) {
   return dark
     ? {
         dark: true,
-        surface: 'rgba(20, 20, 28, 0.62)',
-        surfaceStrong: 'rgba(20, 20, 28, 0.84)',
+        surface: 'rgba(16, 18, 26, 0.46)',
+        surfaceStrong: 'rgba(16, 18, 26, 0.68)',
         inner: 'rgba(255, 255, 255, 0.065)',
-        border: 'rgba(255, 255, 255, 0.12)',
-        blur: 55,
+        border: 'rgba(255, 255, 255, 0.18)',
+        blur: 72,
         chromeBlur: 65,
       }
     : {
         dark: false,
-        surface: 'rgba(255, 255, 255, 0.74)',
-        surfaceStrong: 'rgba(255, 255, 255, 0.90)',
+        surface: 'rgba(255, 255, 255, 0.58)',
+        surfaceStrong: 'rgba(255, 255, 255, 0.78)',
         inner: 'rgba(15, 23, 42, 0.045)',
         border: 'rgba(15, 23, 42, 0.09)',
-        blur: 55,
+        blur: 72,
         chromeBlur: 65,
       };
 }
