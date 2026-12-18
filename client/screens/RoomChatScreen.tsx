@@ -4630,9 +4630,9 @@ export default function RoomChatScreen() {
       {!heavyChat && showWallpaperPhoto && <FastImage uri={wallpaperPhotoUri ?? ''} style={StyleSheet.absoluteFill} resizeMode="cover" />}
       <LinearGradient
         pointerEvents="none"
-        colors={[...floatingGlass.gradient]}
-        locations={[0, 0.55, 1]}
-        style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top + 150, zIndex: 30, elevation: 9 }}
+        colors={[activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg, activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg, 'transparent']}
+        locations={[0, 0.78, 1]}
+        style={{ position: 'absolute', top: 0, left: 0, right: 0, height: floatingHeaderClearance + 26, zIndex: 30, elevation: 9 }}
       />
       <View style={[styles.roomHeader, { paddingTop: insets.top + 8, paddingHorizontal: floatingHeader.paddingHorizontal }]}>
         <FeedbackPressable accessibilityLabel="Back to Social list" onPress={leaveChat} style={[styles.headerCircle, { overflow: 'hidden', width: floatingHeader.backSize, height: floatingHeader.backSize, borderRadius: floatingHeader.backSize / 2, backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }]}>
