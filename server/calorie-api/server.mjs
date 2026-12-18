@@ -89,7 +89,7 @@ const COHERE_API_KEY = process.env.COHERE_API_KEY || '';
 const COHERE_VISION_MODEL = process.env.COHERE_VISION_MODEL || 'command-a-vision-07-2025';
 const COHERE_API_BASE = (process.env.COHERE_API_BASE || 'https://api.cohere.com').replace(/\/+$/, '');
 const AI_GATEWAY_API_KEY = process.env.AI_GATEWAY_API_KEY || '';
-const AI_GATEWAY_MODEL = process.env.AI_GATEWAY_MODEL || 'deepseek/deepseek-v4.1-flash-1017';
+const AI_GATEWAY_MODEL = process.env.AI_GATEWAY_MODEL || 'meituan/longcat-2.5';
 const AI_GATEWAY_API_BASE = (process.env.AI_GATEWAY_API_BASE || 'https://ai-gateway.vercel.sh/v1').replace(/\/+$/, '');
 const GEMINI_API_BASE = (process.env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
 // Food photo and label photo try Cloudflare Gemma vision first. Gemini
@@ -1492,7 +1492,7 @@ async function cohereVisionEstimate(prompt, images, options = {}) {
   return validated;
 }
 async function vercelVisionJson(prompt, images) {
-  if (!AI_GATEWAY_API_KEY) throw new ScannerError(503, 'DeepSeek V4.1 Flash 1017 is not configured on the server.', 'scanner_not_configured');
+  if (!AI_GATEWAY_API_KEY) throw new ScannerError(503, 'LongCat 2.5 is not configured on the server.', 'scanner_not_configured');
   let response;
   try {
     response = await fetch(`${AI_GATEWAY_API_BASE}/chat/completions`, {
@@ -1508,19 +1508,16 @@ async function vercelVisionJson(prompt, images) {
             { type: 'image_url', image_url: { url: `data:${image.mimeType};base64,${image.imageBase64}`, detail: 'high' } },
           ]),
         ] }],
-        temperature: 0.1,
-        max_completion_tokens: 1600,
-        reasoning: { effort: 'low' },
-        response_format: { type: 'json_object' },
+        max_completion_tokens: 2400,
       }),
     });
   } catch (error) {
     if (error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new ScannerError(504, 'Meal scanning timed out. Please try again.', 'scanner_timeout');
-    throw new ScannerError(502, 'DeepSeek V4.1 Flash 1017 could not be reached.', 'scanner_unreachable');
+    throw new ScannerError(502, 'LongCat 2.5 could not be reached.', 'scanner_unreachable');
   }
   if (!response.ok) {
-    if (response.status === 429) throw new ScannerError(429, 'DeepSeek V4.1 Flash 1017 is busy right now.', 'scanner_quota');
-    throw new ScannerError(502, 'DeepSeek V4.1 Flash 1017 is temporarily unavailable.', 'scanner_upstream');
+    if (response.status === 429) throw new ScannerError(429, 'LongCat 2.5 is busy right now.', 'scanner_quota');
+    throw new ScannerError(502, 'LongCat 2.5 is temporarily unavailable.', 'scanner_upstream');
   }
   const payload = await response.json().catch(() => null);
   const answer = payload?.choices?.[0]?.message?.content;
