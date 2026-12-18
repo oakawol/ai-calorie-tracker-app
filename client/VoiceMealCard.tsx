@@ -94,6 +94,9 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   const [levels, setLevels] = useState<number[]>(Array.from({ length: 28 }, () => 0.08));
   const [liveMode, setLiveMode] = useState(true);
   const [recordingState, setRecordingState] = useState<'starting' | 'recording' | 'analyzing'>('starting');
+  const recordingStateRef = useRef(recordingState);
+  recordingStateRef.current = recordingState;
+  const rerecordTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [permissionBlocked, setPermissionBlocked] = useState(false);
   const focusedRef = useRef(false);
   const generationRef = useRef(0);
@@ -118,6 +121,9 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   const audioModeSetRef = useRef(false);
   const recorderRef = useRef(recorder);
   recorderRef.current = recorder;
+  useEffect(() => () => {
+    if (rerecordTimerRef.current) clearTimeout(rerecordTimerRef.current);
+  }, []);
 
   const liveText = useMemo(() => liveTranscriptText(finalRef.current, interimRef.current), [transcript, stage]);
   const displayText = stage === 'listening' ? (liveText || transcript) : transcript;
@@ -339,6 +345,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     subscriptionsRef.current = [micSub, inputSub, interruptionSub].filter(Boolean) as Array<{ remove?: () => void }>;
     if (native.toggleRecording(true) !== true) { stopNative(); return false; }
     setRecordingState('recording');
+    recordingStateRef.current = 'recording';
     setBusy(false);
     void hapticStrongSelection();
     const socket = new WebSocket(`${CALORIE_API_URL.replace(/^http/, 'ws')}/scanner/voice/live/socket`);
@@ -361,7 +368,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
         return;
       }
       if (type === 'final' && typeof payload.text === 'string') {
-        finalRef.current = appendFinalTranscript('', payload.text);
+        finalRef.current = appendFinalTranscript(finalRef.current, payload.text);
         interimRef.current = '';
         setTranscript(finalRef.current);
         return;
@@ -393,6 +400,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     if (generation !== generationRef.current) return;
     recorder.recordForDuration(180);
     setRecordingState('recording');
+    recordingStateRef.current = 'recording';
     setBusy(false);
     void hapticStrongSelection();
   }, [recorder]);
@@ -414,6 +422,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     setBusy(true);
     setPermissionBlocked(false);
     setRecordingState('starting');
+    recordingStateRef.current = 'starting';
     setStage('listening');
     setLevels(Array.from({ length: 28 }, () => 0.08));
     startTimer(generation);
@@ -437,12 +446,13 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       closeSocket();
       setStage('idle');
       setRecordingState('starting');
+      recordingStateRef.current = 'starting';
       setPermissionBlocked(caught instanceof Error && caught.message.includes('Microphone access'));
       setError(caught instanceof Error ? caught.message : 'Voice logging could not start. Type your meal below.');
     } finally {
-      if (generation === generationRef.current && recordingState !== 'recording') setBusy(false);
+      if (generation === generationRef.current && (recordingStateRef.current as string) !== 'recording') setBusy(false);
     }
-  }, [clearAudio, clearTimer, closeSocket, recordingState, startLive, startRecorded, startTimer, stopNative]);
+  }, [clearAudio, clearTimer, closeSocket, startLive, startRecorded, startTimer, stopNative]);
 
   const stopListening = useCallback(async () => {
     if (stage !== 'listening' || stoppingRef.current) return;
@@ -470,6 +480,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       await transcribeRecorded(generation);
     } catch (caught) {
       if (generation !== generationRef.current) return;
+      setBusy(false);
       setStage('offline');
       setError(caught instanceof Error ? caught.message : 'The recording could not be read. Tap Retry.');
     }
@@ -637,7 +648,14 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       </View>
       {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
       <View style={{ flexDirection: 'row', gap: 12 }}>
-        <Button title="↺  Re-record" secondary disabled={busy} style={{ flex: 1 }} onPress={() => { reset(); setTimeout(() => void startListening(), 80); }} />
+        <Button title="↺  Re-record" secondary disabled={busy} style={{ flex: 1 }} onPress={() => {
+          reset();
+          if (rerecordTimerRef.current) clearTimeout(rerecordTimerRef.current);
+          rerecordTimerRef.current = setTimeout(() => {
+            rerecordTimerRef.current = null;
+            if (focusedRef.current) void startListening();
+          }, 80);
+        }} />
         <Button title="Use this  →" disabled={busy || !transcript.trim()} style={{ flex: 1.25 }} onPress={() => void parseTranscript()} />
       </View>
       <Text style={[s.sub, { textAlign: 'center' }]}>Same parser as text and photo.{'\n'}No ingredient dropped or counted once.</Text>

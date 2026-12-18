@@ -5,7 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
 import {
-  Camera, Check, ChevronLeft, Clock, Heart, Images, Minus, Plus, ScanBarcode, Search, Sparkles, Timer, Trash2, X, Zap,
+  Camera, Check, ChevronLeft, Heart, Images, Minus, Plus, ScanBarcode, Search, Sparkles, Timer, Trash2, UtensilsCrossed, X, Zap,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import FoodCamera from '../FoodCamera';
@@ -87,6 +87,55 @@ function NutritionBreathingAura({ children }: { children: React.ReactNode }) {
       />
       {children}
     </View>
+  );
+}
+
+function MealEmptyVisual() {
+  useAppTheme();
+  const reduced = useReducedMotion();
+  const focused = useIsFocused();
+  const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
+  const bob = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', next => setAppActive(next === 'active'));
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
+    if (reduced || !focused || !appActive) {
+      bob.setValue(0);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(bob, { toValue: 1, duration: 1500, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        Animated.timing(bob, { toValue: 0, duration: 1500, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [appActive, bob, focused, reduced]);
+
+  return (
+    <Animated.View
+      style={{
+        width: 52,
+        height: 52,
+        borderRadius: 26,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: C.bg === '#000000' ? 'rgba(255,138,61,0.14)' : 'rgba(232,93,4,0.10)',
+        borderWidth: 1,
+        borderColor: C.bg === '#000000' ? 'rgba(255,138,61,0.32)' : 'rgba(232,93,4,0.24)',
+        transform: [
+          { translateY: bob.interpolate({ inputRange: [0, 1], outputRange: [0, -4] }) },
+          { scale: bob.interpolate({ inputRange: [0, 1], outputRange: [1, 1.05] }) },
+        ],
+      }}
+    >
+      <UtensilsCrossed color={C.coral} size={22} strokeWidth={2.2} />
+    </Animated.View>
   );
 }
 
@@ -238,12 +287,19 @@ function PacketPhotoCard({ photo, number, label, onAdd, onReplace, onRemove }: {
       if (first && second) {
         pinchDistance.current = Math.hypot(first.pageX - second.pageX, first.pageY - second.pageY);
         pinchScale.current = scaleValue.current;
+      } else {
+        pinchDistance.current = null;
       }
     },
     onPanResponderMove: (event: GestureResponderEvent, gesture) => {
       const [first, second] = event.nativeEvent.touches;
-      if (first && second && pinchDistance.current) {
+      if (first && second) {
         const distance = Math.hypot(first.pageX - second.pageX, first.pageY - second.pageY);
+        if (!pinchDistance.current) {
+          pinchDistance.current = distance;
+          pinchScale.current = scaleValue.current;
+          return;
+        }
         const next = Math.max(1, Math.min(3, pinchScale.current * (distance / pinchDistance.current)));
         scaleValue.current = next;
         scale.setValue(next);
@@ -757,7 +813,7 @@ export default function LogScreen() {
       favorite,
     };
   };
-  const closePreview = () => { setFood(null); setPendingPhoto(null); setPacketPhotos({}); setPacketPhotoTarget(null); latch.current = false; };
+  const closePreview = () => { setFood(null); setPendingPhoto(null); setPacketPhotos({}); setPacketPhotoTarget(null); setMissingBarcode(''); latch.current = false; };
 
   const lookup = (code: string) => {
     if (latch.current) return;
@@ -892,8 +948,12 @@ export default function LogScreen() {
       scanSourceConfidence: snapshot.scanSourceConfidence,
       sourceUrl: snapshot.sourceUrl,
       transcript: estimate.transcript ?? snapshot.transcript,
-      fiber: estimate.fiber_g,
-      sugar: estimate.sugar_g,
+      fiber: next.fiber,
+      sugar: next.sugar,
+      sodiumMg: next.sodiumMg,
+      saturatedFat: next.saturatedFat,
+      needsPackWeight: next.needsPackWeight,
+      nutritionWarnings: next.nutritionWarnings,
       ingredients: next.ingredients,
       missingNutrients: next.missingNutrients,
       nutritionPer100g: next.nutritionPer100g,
@@ -1029,16 +1089,6 @@ export default function LogScreen() {
       onCancel: () => setMessage('AI photo check cancelled.'),
     });
   };
-  const repeatYesterday = (onlyMeal?: MealType) => {
-    const foods = yesterdayEntries.filter(e => !onlyMeal || e.meal === onlyMeal);
-    if (!foods.length) return;
-    void hapticStrongSelection();
-    for (const entry of foods) {
-      const { date: _date, meal: entryMeal, createdAt: _createdAt, ...rest } = entry;
-      void n.addFood(rest, entryMeal, n.selectedDate).catch(error => setMessage(error instanceof Error ? error.message : 'Could not save. Food removed. Totals restored.'));
-    }
-    setMessage('Yesterday ' + (onlyMeal ? mealLabel(onlyMeal).toLowerCase() : 'food') + ' repeated. ' + foods.length + ' foods added.');
-  };
 
   const mealSelector = <View style={{ gap: 8 }}>
     <Text style={s.sub}>Meal picked by time of day. Tap to change.</Text>
@@ -1082,25 +1132,9 @@ export default function LogScreen() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   ), [n.savedFoods, stablePreview, stableToggleLike]);
 
-  const yesterdayCard = yesterdayEntries.length > 0 && <Card style={{ backgroundColor: C.bg === '#000000' ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.72)', borderColor: C.bg === '#000000' ? 'rgba(255,255,255,0.13)' : 'rgba(15,23,42,0.10)' }}>
-    <GuardedBlurView intensity={48} tint={C.bg === '#000000' ? 'dark' : 'light'} fallbackColor={C.card} />
-    <View style={s.row}>
-      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-        <Text style={s.label}>Repeat yesterday</Text>
-        <Text style={s.sub}>{yesterdayEntries.length} foods · {Math.round(sumMacros(yesterdayEntries).calories).toLocaleString()} kcal. One tap adds them to {n.selectedDate === today ? 'today' : 'this day'}.</Text>
-      </View>
-      <Clock color={C.blue} size={21} />
-    </View>
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-      <StampChip label="Repeat all yesterday" selected={false} onPress={() => void repeatYesterday()} />
-      {MEALS.filter(m => yesterdayEntries.some(e => e.meal === m.id)).map(m =>
-        <StampChip key={m.id} label={'Repeat ' + m.label.toLowerCase()} selected={false} onPress={() => void repeatYesterday(m.id)} />)}
-    </View>
-  </Card>;
-
   const addFlow = mode !== null && <>
     <View style={[s.row, { flexWrap: 'wrap' }]}>
-      <FeedbackPressable accessibilityRole="button" accessibilityLabel="Back to Nutrition" onPress={() => { void hapticTabSelect(); setMode(null); setMessage(''); }}
+      <FeedbackPressable accessibilityRole="button" accessibilityLabel="Back to Nutrition" onPress={() => { void hapticTabSelect(); setMode(null); setMissingBarcode(''); setMessage(''); }}
         style={{ maxWidth: '100%', minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9 }}>
         <ChevronLeft color={C.text} size={17} />
         <Text style={{ color: C.text, fontSize: 13, fontWeight: '800' }}>Nutrition</Text>
@@ -1110,7 +1144,7 @@ export default function LogScreen() {
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
       {([['Photo', Camera], ['Voice', Sparkles], ['Search', Search], ['Barcode', ScanBarcode]] as const).map(([id, Icon]) =>
         <FeedbackPressable key={id} accessibilityRole="tab" accessibilityLabel={id} accessibilityState={{ selected: mode === id }}
-          onPress={() => { void hapticTabSelect(); setMode(id); latch.current = false; setMessage(''); if (id === 'Photo') openFoodCamera(false); }}
+          onPress={() => { void hapticTabSelect(); setMode(id); setMissingBarcode(''); latch.current = false; setMessage(''); if (id === 'Photo') openFoodCamera(false); }}
           style={{ flexGrow: 1, flexBasis: compact ? '47%' : '22%', minWidth: 0, minHeight: 48, flexDirection: 'row', gap: 6, justifyContent: 'center', alignItems: 'center', paddingVertical: 12, borderRadius: 14, backgroundColor: mode === id ? C.coral : C.card, borderColor: mode === id ? C.coral : C.line, borderWidth: 1 }}>
           <Icon size={16} color={mode === id ? C.onAccent : C.muted} />
           <Text style={{ fontSize: 12, color: mode === id ? C.onAccent : C.muted, fontWeight: '800' }}>{id}</Text>
@@ -1165,7 +1199,6 @@ export default function LogScreen() {
         });
       }}
       emptyContent={<>
-        {yesterdayCard}
         {!!n.savedFoods.length && <><Text style={s.label}>Saved meals</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingRight: 8 }}>
             {n.savedFoods.slice(0, 10).map(routine => <FeedbackPressable key={routine.id} accessibilityRole="button" accessibilityLabel={'Preview saved ' + routine.name}
@@ -1471,7 +1504,7 @@ export default function LogScreen() {
           <Trash2 size={17} color={C.muted} />
         </FeedbackPressable>
       </FeedbackPressable>)}
-      {!foods.length && <EmptyState title={`Nothing logged for ${m.label.toLowerCase()} yet`} message="Tap Add one to start this meal." />}
+      {!foods.length && <EmptyState visual={<MealEmptyVisual />} title={`Nothing logged for ${m.label.toLowerCase()} yet`} message="Tap Add one to start this meal." />}
     </Card>
     </StaggeredGlassBlock>;
   });
@@ -1496,7 +1529,6 @@ export default function LogScreen() {
             <Text style={{ color: C.text, fontSize: 21, lineHeight: 28, fontWeight: '900' }}>Nutrition summary</Text>
             {nutritionSummaryCards}
             {fasting}
-            {n.selectedDate === today && yesterdayCard}
             <MicronutrientsCard entries={entries} />
           </View>
           <View style={{ flex: 0.92, minWidth: 0, gap: 12 }}>
@@ -1507,7 +1539,6 @@ export default function LogScreen() {
       : <>
           {nutritionSummaryCards}
           {fasting}
-          {n.selectedDate === today && yesterdayCard}
           {nutritionMealCards}
           <MicronutrientsCard entries={entries} />
         </>}

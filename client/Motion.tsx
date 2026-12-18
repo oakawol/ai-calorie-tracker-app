@@ -81,11 +81,11 @@ export function EnterMotion({ children, delay = 0, style }: { children: React.Re
   return <Animated.View style={[style, { opacity: value, transform: [{ translateY: value.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }, { scale: value.interpolate({ inputRange: [0, 1], outputRange: [0.985, 1] }) }] }]}>{children}</Animated.View>;
 }
 
-export function EmptyState({ title, message, action }: { title: string; message?: string; action?: React.ReactNode }) {
+export function EmptyState({ title, message, action, visual }: { title: string; message?: string; action?: React.ReactNode; visual?: React.ReactNode }) {
   const { colors } = useAppTheme();
   return (
     <EnterMotion style={{ alignItems: 'center', gap: 8, paddingVertical: 18, paddingHorizontal: 16 }}>
-      <PhaseOneAnimation kind="waterDrop" size={54} speed={0.72} fallback={<View style={{ width: 54, height: 54, borderRadius: 27, backgroundColor: colors.cardInner }} />} />
+      {visual ?? <PhaseOneAnimation kind="waterDrop" size={54} speed={0.72} fallback={<View style={{ width: 54, height: 54, borderRadius: 27, backgroundColor: colors.cardInner }} />} />}
       <Text style={{ color: colors.text, fontSize: 16, lineHeight: 22, fontWeight: '800', textAlign: 'center' }}>{title}</Text>
       {!!message && <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 19, textAlign: 'center' }}>{message}</Text>}
       {action}

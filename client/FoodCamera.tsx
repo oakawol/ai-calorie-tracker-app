@@ -88,22 +88,35 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
     ]).start();
   };
 
+  const prevVisibleRef = useRef(false);
+  const exposureRef = useRef(exposure);
+  exposureRef.current = exposure;
+  const pickingRef = useRef(false);
+
   useEffect(() => {
-    if (!visible) return;
-    setCaptured(null);
-    resetPreviewTransform(false);
-    setError('');
-    setExposure(0);
-    setFocusPoint(null);
+    if (!visible) {
+      prevVisibleRef.current = false;
+      return;
+    }
+    const justOpened = !prevVisibleRef.current;
+    prevVisibleRef.current = true;
+    if (justOpened) {
+      setCaptured(null);
+      resetPreviewTransform(false);
+      setError('');
+      setExposure(0);
+      setFocusPoint(null);
+      if (initialGallery) {
+        const timer = setTimeout(() => { void pickGallery(); }, 350);
+        return () => clearTimeout(timer);
+      }
+    }
     if (permission && !permission.granted && permission.canAskAgain) {
       void requestPermission();
     }
-    if (initialGallery) {
-      const timer = setTimeout(() => { void pickGallery(); }, 350);
-      return () => clearTimeout(timer);
-    }
+    return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible]);
+  }, [visible, permission?.granted, permission?.canAskAgain]);
 
   useEffect(() => () => {
     if (focusTimer.current) clearTimeout(focusTimer.current);
@@ -133,14 +146,21 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
       if (touches.length === 2 && first && second) {
         pinchDistance.current = Math.hypot(first.pageX - second.pageX, first.pageY - second.pageY);
         pinchZoom.current = zoomRef.current;
+      } else {
+        pinchDistance.current = null;
       }
     },
     onPanResponderMove: (event: GestureResponderEvent) => {
       const touches = event.nativeEvent.touches;
       const first = touches[0];
       const second = touches[1];
-      if (touches.length !== 2 || !pinchDistance.current || !first || !second) return;
+      if (touches.length !== 2 || !first || !second) return;
       const distance = Math.hypot(first.pageX - second.pageX, first.pageY - second.pageY);
+      if (!pinchDistance.current) {
+        pinchDistance.current = distance;
+        pinchZoom.current = zoomRef.current;
+        return;
+      }
       const next = pinchZoom.current + (distance / pinchDistance.current - 1) * 0.28;
       setZoom(Math.max(0, Math.min(0.85, next)));
     },
@@ -157,7 +177,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
   const exposureResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
-    onPanResponderGrant: () => { exposureStart.current = exposure; },
+    onPanResponderGrant: () => { exposureStart.current = exposureRef.current; },
     onPanResponderMove: (_event, gesture) => {
       setExposure(Math.max(-1, Math.min(1, exposureStart.current - gesture.dy / 110)));
       if (focusTimer.current) clearTimeout(focusTimer.current);
@@ -168,7 +188,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
       }, 2600);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [exposure]);
+  }), []);
 
   const previewResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
@@ -182,14 +202,22 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
         previewPinchDistance.current = Math.hypot(first.pageX - second.pageX, first.pageY - second.pageY);
         previewPinchScale.current = previewScaleValue.current;
         setPreviewPinching(true);
+      } else {
+        previewPinchDistance.current = null;
       }
     },
     onPanResponderMove: (event: GestureResponderEvent, gesture) => {
       const touches = event.nativeEvent.touches;
       const first = touches[0];
       const second = touches[1];
-      if (touches.length === 2 && previewPinchDistance.current && first && second) {
+      if (touches.length === 2 && first && second) {
         const distance = Math.hypot(first.pageX - second.pageX, first.pageY - second.pageY);
+        if (!previewPinchDistance.current) {
+          previewPinchDistance.current = distance;
+          previewPinchScale.current = previewScaleValue.current;
+          setPreviewPinching(true);
+          return;
+        }
         const next = Math.max(1, Math.min(3, previewPinchScale.current * (distance / previewPinchDistance.current)));
         previewScaleValue.current = next;
         previewScale.setValue(next);
@@ -239,6 +267,8 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
   }), [previewStage.height, previewStage.width]);
 
   const pickGallery = async () => {
+    if (pickingRef.current || busy) return;
+    pickingRef.current = true;
     void hapticButtonPress();
     setError('');
     try {
@@ -270,7 +300,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
               setCaptured(photo);
             } catch (e) {
               setError(e instanceof Error ? e.message : 'Could not read that photo.');
-            } finally { setBusy(false); }
+            } finally { pickingRef.current = false; setBusy(false); }
           })();
         };
         input.click();
@@ -298,7 +328,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
       setCaptured(photo);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not open that photo.');
-    } finally { setBusy(false); }
+    } finally { pickingRef.current = false; setBusy(false); }
   };
 
   const capture = async () => {
@@ -316,7 +346,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
       setCaptured(next);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to capture photo. Try again.');
-    } finally { setBusy(false); }
+    } finally { pickingRef.current = false; setBusy(false); }
   };
 
   const analyze = () => {
