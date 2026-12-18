@@ -33,6 +33,7 @@ import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
 import ChatTransition from '../ChatTransition';
 import ChatSearchLottieIcon from '../ChatSearchLottieIcon';
 import PixelAvatar from '../PixelAvatar';
+import OrbitCoachBot from '../OrbitCoachBot';
 import { ChatCamera } from '../ChatCamera';
 import AiChatScreen from './AiChatScreen';
 import RoomMusicParty from '../RoomMusicParty';
@@ -4033,7 +4034,7 @@ export default function RoomChatScreen() {
           >
           <LinearGradient colors={colors.bg === '#000000' ? ['#1B1033', '#111111', '#2A1408'] : ['#F3E8FF', '#FFFFFF', '#FFF1E6']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 23, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 13 }}>
               <View style={{ width: 64, height: 64, borderRadius: 32, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: colors.cardInner }}>
-                <PixelAvatar spriteId={spriteId} size={56} interactive={false} />
+                <OrbitCoachBot state="listening" volume={new Animated.Value(0)} reducedMotion={false} size={56} />
                 <View style={{ position: 'absolute', right: -1, bottom: 2, width: 15, height: 15, borderRadius: 8, backgroundColor: '#22C55E', borderWidth: 2, borderColor: colors.bg }} />
               </View>
               <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
@@ -4176,7 +4177,7 @@ export default function RoomChatScreen() {
                 >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                   <View style={{ width: 58, height: 58, borderRadius: 29, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: isOled ? 'rgba(0,0,0,0.45)' : colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
-                    <PixelAvatar spriteId={spriteId} size={50} interactive={false} />
+                    <OrbitCoachBot state="listening" volume={new Animated.Value(0)} reducedMotion={false} size={50} />
                     <View style={{ position: 'absolute', right: -1, bottom: 1, width: 14, height: 14, borderRadius: 7, backgroundColor: '#22C55E', borderWidth: 2, borderColor: colors.bg }} />
                   </View>
                   <View style={{ flex: 1, minWidth: 0, gap: 3 }}>

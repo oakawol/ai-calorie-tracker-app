@@ -36,3 +36,19 @@ describe('Android framing guards', () => {
     expect(layout).not.toContain('Open notification settings');
   });
 });
+
+describe('AI Coach avatar consistency', () => {
+  it('uses Orbit pfp on Social card like inside AI Coach', () => {
+    const social = readFileSync('client/screens/RoomChatScreen.tsx', 'utf8');
+    expect(social).toContain('<OrbitCoachBot state="listening" volume={new Animated.Value(0)} reducedMotion={false} size={50} />');
+    expect(social).not.toContain('<PixelAvatar spriteId={spriteId} size={50}');
+  });
+});
+
+describe('AI Coach quick options', () => {
+  it('keeps options in equal two column rows', () => {
+    const coach = readFileSync('client/screens/AiChatScreen.tsx', 'utf8');
+    expect(coach).toContain("flexBasis: '47%'");
+    expect(coach).not.toContain("width: '48.8%'");
+  });
+});

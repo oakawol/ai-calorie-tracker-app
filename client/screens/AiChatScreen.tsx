@@ -289,16 +289,16 @@ const CoachPlanHeader = memo(function CoachPlanHeader({ themeMode, coachSummary,
               return (
                 <FeedbackPressable key={action.id} accessibilityLabel={action.label} disabled={busy}
                   onPress={() => onQuickAction(action.prompt)}
-                  style={{ width: '48.8%', minHeight: 44, borderRadius: 999, overflow: 'hidden', opacity: busy ? 0.55 : 1 }}>
+                  style={{ flexBasis: '47%', flexGrow: 1, minWidth: 0, minHeight: 44, borderRadius: 999, overflow: 'hidden', opacity: busy ? 0.55 : 1 }}>
                   {primary ? (
                     <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 10 }}>
                       <Icon size={16} color="#FFFFFF" />
-                      <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900', flexShrink: 1 }}>{action.label}</Text>
+                      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900', flexShrink: 1, minWidth: 0 }}>{action.label}</Text>
                     </LinearGradient>
                   ) : (
                     <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 10, backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}>
                       <Icon size={16} color={C.muted} />
-                      <Text numberOfLines={1} style={{ color: C.text, fontSize: 12, fontWeight: '800', flexShrink: 1 }}>{action.label}</Text>
+                      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15} style={{ color: C.text, fontSize: 12, fontWeight: '800', flexShrink: 1, minWidth: 0 }}>{action.label}</Text>
                     </View>
                   )}
                 </FeedbackPressable>
