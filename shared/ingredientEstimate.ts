@@ -11,9 +11,10 @@ function cleanText(value: unknown, max: number): string | null {
 }
 
 function cleanNumber(value: unknown, max: number): number | null {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max
-    ? value
-    : null;
+  const number = typeof value === 'number' ? value
+    : typeof value === 'string' ? Number(value.replace(/[^0-9.]/g, ''))
+    : NaN;
+  return Number.isFinite(number) && number >= 0 && number <= max ? number : null;
 }
 
 /**
@@ -140,7 +141,21 @@ export function normalizeEstimateIngredients(
   if (!ingredients?.length) {
     const searchedPacket = estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts');
     if (options.requireIngredients && !estimate.needs_pack_weight && !searchedPacket) {
-      throw new Error('The ingredient breakdown was missing. Please try again.');
+      return normalizeEstimateIngredients({
+        ...estimate,
+        confidence: estimate.confidence === 'high' ? 'medium' : estimate.confidence,
+        ingredients: [{
+          name: estimate.food_name,
+          quantity: estimate.serving_description || '1 serving',
+          source: 'AI estimate',
+          estimated_calories: estimate.estimated_calories,
+          protein_g: estimate.protein_g,
+          carbs_g: estimate.carbs_g,
+          fat_g: estimate.fat_g,
+          ...(estimate.fiber_g !== undefined ? { fiber_g: estimate.fiber_g } : {}),
+          ...(estimate.sugar_g !== undefined ? { sugar_g: estimate.sugar_g } : {}),
+        }],
+      }, options);
     }
     if (!macroCaloriesPlausible(
       estimate.estimated_calories,
@@ -168,7 +183,10 @@ export function normalizeEstimateIngredients(
     totals.fat_g,
     totals.fiber_g,
   )) {
-    throw new Error('The nutrition total did not match the ingredient breakdown. Please try again.');
+    const knownFiber = totals.fiber_g ?? 0;
+    totals.estimated_calories = Math.round(
+      totals.protein_g * 4 + Math.max(0, totals.carbs_g - knownFiber) * 4 + knownFiber * 2 + totals.fat_g * 9,
+    );
   }
 
   const {

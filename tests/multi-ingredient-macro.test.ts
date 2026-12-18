@@ -91,9 +91,9 @@ describe('multi ingredient macro validation', () => {
     expect(result.ingredients).toBeUndefined();
   });
 
-  it('rejects missing cards and repairs gross calorie math errors', () => {
+  it('repairs missing cards and gross calorie math errors', () => {
     const { ingredients: _ingredients, ...withoutCards } = exact;
-    expect(() => validateEstimate(withoutCards, { requireIngredients: true })).toThrow('breakdown was missing');
+    expect(validateEstimate(withoutCards, { requireIngredients: true }).ingredients).toHaveLength(1);
     const repaired = validateEstimate({
       ...exact,
       ingredients: exact.ingredients!.map((item, index) => index === 0
@@ -188,5 +188,22 @@ describe('multi ingredient macro validation', () => {
     expect(voiceCard).toContain('<IngredientBreakdown');
     expect(voiceCard).toContain('fiber: result.fiber_g');
     expect(voiceCard).toContain('sugar: result.sugar_g');
+  });
+});
+
+
+describe('scanner field repair', () => {
+  it('accepts numeric strings and missing confidence serving and cards', () => {
+    const result = validateEstimate({
+      food_name: 'Dal and rice',
+      estimated_calories: '520 kcal',
+      protein_g: '18 g',
+      carbs_g: '82 g',
+      fat_g: '12 g',
+    }, { requireIngredients: true });
+    expect(result.estimated_calories).toBe(520);
+    expect(result.serving_description).toBe('1 serving');
+    expect(result.confidence).toBe('medium');
+    expect(result.ingredients).toHaveLength(1);
   });
 });

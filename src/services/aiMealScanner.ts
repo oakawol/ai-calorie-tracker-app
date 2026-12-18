@@ -1,5 +1,5 @@
 import type { ScanSourceBadge, ScannerEstimate } from '../../shared/types';
-import { cleanIngredientEstimates, normalizeEstimateIngredients } from '../../shared/ingredientEstimate';
+import { cleanIngredientEstimates, ingredientTotals, normalizeEstimateIngredients } from '../../shared/ingredientEstimate';
 import { cleanPacketSearchCandidate, mergePacketSearchEstimate, packetIdentityMatches, packetSearchPrompt } from '../../shared/packetSearch';
 import { oracleScannerRequest } from '../lib/oracleAuth';
 import { getScannerCredentials } from '../lib/scannerSettings';
@@ -116,20 +116,37 @@ export function validateEstimate(value: unknown, options: { requireIngredients?:
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('The scan returned an invalid estimate. Please try again.');
   const data = value as Record<string, unknown>;
   const badWord = (value: unknown) => typeof value === 'string' && ['null', 'undefined', 'unknown', 'none', 'nan'].includes(value.trim().toLowerCase());
-  if (typeof data.food_name !== 'string' || !data.food_name.trim() || badWord(data.food_name) || data.food_name.length > 300 ||
-      typeof data.serving_description !== 'string' || !data.serving_description.trim() || badWord(data.serving_description) || data.serving_description.length > 500 ||
-      typeof data.estimated_calories !== 'number' || !(data.estimated_calories > 0) ||
-      (data.protein_g === 0 && data.carbs_g === 0 && data.fat_g === 0) ||
-      !['high', 'medium', 'low'].includes(String(data.confidence)) ||
-      !['estimated_calories', 'protein_g', 'carbs_g', 'fat_g'].every(field =>
-        typeof data[field] === 'number' && Number.isFinite(data[field]) && Number(data[field]) >= 0 &&
-        Number(data[field]) <= (field === 'estimated_calories' ? 20000 : 3000))) {
+  const numberValue = (field: string, max: number): number | null => {
+    const raw = data[field];
+    const number = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw.replace(/[^0-9.]/g, '')) : NaN;
+    return Number.isFinite(number) && number >= 0 && number <= max ? number : null;
+  };
+  let ingredients: ReturnType<typeof cleanIngredientEstimates>;
+  try { ingredients = options.stripIngredients ? undefined : cleanIngredientEstimates(data.ingredients); }
+  catch { ingredients = undefined; }
+  const totals = ingredients?.length ? ingredientTotals(ingredients) : null;
+  const textValue = (field: string, max: number) => typeof data[field] === 'string' && data[field].trim() && !badWord(data[field])
+    ? String(data[field]).trim().slice(0, max) : '';
+  const foodName = textValue('food_name', 300) || [textValue('brand', 120), textValue('product_variant', 120)].filter(Boolean).join(' ') ||
+    ingredients?.map(item => item.name).join(' and ') || 'Meal';
+  const serving = textValue('serving_description', 500) || textValue('quantity', 200) ||
+    ingredients?.map(item => `${item.quantity} ${item.name}`).join(' and ') || '1 serving';
+  const protein = numberValue('protein_g', 3000) ?? totals?.protein_g ?? 0;
+  const carbs = numberValue('carbs_g', 3000) ?? totals?.carbs_g ?? 0;
+  const fat = numberValue('fat_g', 3000) ?? totals?.fat_g ?? 0;
+  const fiber = numberValue('fiber_g', 1000) ?? totals?.fiber_g;
+  let calories = numberValue('estimated_calories', 20000) ?? totals?.estimated_calories ?? 0;
+  if (!(calories > 0) && (protein > 0 || carbs > 0 || fat > 0)) {
+    const knownFiber = fiber ?? 0;
+    calories = Math.round(protein * 4 + Math.max(0, carbs - knownFiber) * 4 + knownFiber * 2 + fat * 9);
+  }
+  if (!(calories > 0) || (protein === 0 && carbs === 0 && fat === 0)) {
     throw new Error('The scan returned incomplete nutrition data. Please try another photo.');
   }
+  const confidence = (['high', 'medium', 'low'].includes(String(data.confidence)) ? data.confidence : 'medium') as ScannerEstimate['confidence'];
   const optionalNumber = (field: string, max: number, round: (n: number) => number) => {
-    const value = data[field];
-    return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max
-      ? { [field]: round(value) } : {};
+    const value = numberValue(field, max);
+    return value !== null ? { [field]: round(value) } : {};
   };
   const optionalText = (field: 'brand' | 'product_variant' | 'quantity' | 'transcript' | 'source_name' | 'source_url') => {
     const value = data[field];
@@ -139,10 +156,9 @@ export function validateEstimate(value: unknown, options: { requireIngredients?:
   const sourceBadges = Array.isArray(data.source_badges)
     ? [...new Set(data.source_badges.filter((badge): badge is ScanSourceBadge => badge === 'front' || badge === 'back_label' || badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts' || badge === 'unknown'))]
     : [];
-  const ingredients = options.stripIngredients ? undefined : cleanIngredientEstimates(data.ingredients);
-  return normalizeEstimateIngredients({ food_name: data.food_name.trim(), serving_description: data.serving_description.trim(),
-    estimated_calories: Math.round(data.estimated_calories as number), protein_g: round1(data.protein_g as number),
-    carbs_g: round1(data.carbs_g as number), fat_g: round1(data.fat_g as number), confidence: data.confidence as ScannerEstimate['confidence'],
+  return normalizeEstimateIngredients({ food_name: foodName, serving_description: serving,
+    estimated_calories: Math.round(calories), protein_g: round1(protein),
+    carbs_g: round1(carbs), fat_g: round1(fat), confidence,
     ...optionalText('brand'), ...optionalText('product_variant'), ...optionalText('quantity'), ...optionalText('transcript'),
     ...optionalText('source_name'), ...optionalText('source_url'),
     ...(['high', 'medium', 'low'].includes(String(data.source_confidence)) ? { source_confidence: data.source_confidence as ScannerEstimate['source_confidence'] } : {}),

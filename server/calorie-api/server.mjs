@@ -611,7 +611,7 @@ function cleanIngredientEstimates(value) {
     const cleaned = text.replace(/\s+/g, ' ').trim();
     return cleaned && cleaned.length <= max && !BAD_VOICE_WORDS.has(cleaned.toLowerCase()) ? cleaned : null;
   };
-  const cleanNumber = (number, max) => typeof number === 'number' && Number.isFinite(number) && number >= 0 && number <= max ? number : null;
+  const cleanNumber = (value, max) => { const number = typeof value === 'number' ? value : typeof value === 'string' ? Number(value.replace(/[^0-9.]/g, '')) : NaN; return Number.isFinite(number) && number >= 0 && number <= max ? number : null; };
   return value.map(item => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) bad();
     const name = cleanText(item.name, 120);
@@ -674,7 +674,24 @@ function normalizeEstimateIngredients(estimate, options = {}) {
   }
   const ingredients = estimate.ingredients;
   if (!ingredients?.length) {
-    if (options.requireIngredients && !estimate.needs_pack_weight) bad();
+    const searchedPacket = estimate.source_badges?.some(badge => ['google_search', 'web_search', 'open_food_facts'].includes(badge));
+    if (options.requireIngredients && !estimate.needs_pack_weight && !searchedPacket) {
+      return normalizeEstimateIngredients({
+        ...estimate,
+        confidence: estimate.confidence === 'high' ? 'medium' : estimate.confidence,
+        ingredients: [{
+          name: estimate.food_name,
+          quantity: estimate.serving_description || '1 serving',
+          source: 'AI estimate',
+          estimated_calories: estimate.estimated_calories,
+          protein_g: estimate.protein_g,
+          carbs_g: estimate.carbs_g,
+          fat_g: estimate.fat_g,
+          ...(estimate.fiber_g !== undefined ? { fiber_g: estimate.fiber_g } : {}),
+          ...(estimate.sugar_g !== undefined ? { sugar_g: estimate.sugar_g } : {}),
+        }],
+      }, options);
+    }
     if (!macroCaloriesPlausible(estimate.estimated_calories, estimate.protein_g, estimate.carbs_g, estimate.fat_g, estimate.fiber_g)) bad();
     return estimate;
   }
@@ -686,7 +703,10 @@ function normalizeEstimateIngredients(estimate, options = {}) {
     !close(estimate.protein_g, totals.protein_g, macroTolerance) ||
     !close(estimate.carbs_g, totals.carbs_g, macroTolerance) ||
     !close(estimate.fat_g, totals.fat_g, macroTolerance);
-  if (!macroCaloriesPlausible(totals.estimated_calories, totals.protein_g, totals.carbs_g, totals.fat_g, totals.fiber_g)) bad();
+  if (!macroCaloriesPlausible(totals.estimated_calories, totals.protein_g, totals.carbs_g, totals.fat_g, totals.fiber_g)) {
+    const knownFiber = totals.fiber_g ?? 0;
+    totals.estimated_calories = Math.round(totals.protein_g * 4 + Math.max(0, totals.carbs_g - knownFiber) * 4 + knownFiber * 2 + totals.fat_g * 9);
+  }
   const { fiber_g, sugar_g, unknown_nutrients, ...rest } = estimate;
   return {
     ...rest,
@@ -802,17 +822,46 @@ function assertFiberSugarKnownOrHonestlyUnknown(estimate) {
 }
 function validateScannerEstimate(value, allowNull = false, options = {}) {
   if (value === null && allowNull) return null;
-  if (!value || typeof value !== 'object' || Array.isArray(value) ||
-      typeof value.food_name !== 'string' || !value.food_name.trim() || BAD_VOICE_WORDS.has(value.food_name.trim().toLowerCase()) || value.food_name.length > 300 ||
-      typeof value.serving_description !== 'string' || !value.serving_description.trim() || BAD_VOICE_WORDS.has(value.serving_description.trim().toLowerCase()) || value.serving_description.length > 500 ||
-      typeof value.estimated_calories !== 'number' || !(value.estimated_calories > 0) ||
-      (value.protein_g === 0 && value.carbs_g === 0 && value.fat_g === 0) ||
-      !['high', 'medium', 'low'].includes(String(value.confidence)) ||
-      !['estimated_calories', 'protein_g', 'carbs_g', 'fat_g'].every(field =>
-        typeof value[field] === 'number' && Number.isFinite(value[field]) && value[field] >= 0 &&
-        value[field] <= (field === 'estimated_calories' ? 20000 : 3000))) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new ScannerError(502, 'The meal estimate was incomplete. Try again with a clearer photo or description.', 'scanner_bad_estimate');
   }
+  const numberValue = (field, max) => {
+    const raw = value[field];
+    const number = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw.replace(/[^0-9.]/g, '')) : NaN;
+    return Number.isFinite(number) && number >= 0 && number <= max ? number : null;
+  };
+  let ingredients;
+  try { ingredients = options.stripIngredients ? undefined : cleanIngredientEstimates(value.ingredients); }
+  catch { ingredients = undefined; }
+  const ingredientTotalsValue = ingredients?.length ? ingredientTotals(ingredients) : null;
+  const textValue = (field, max) => typeof value[field] === 'string' && value[field].trim() && !BAD_VOICE_WORDS.has(value[field].trim().toLowerCase())
+    ? value[field].trim().slice(0, max) : '';
+  const foodName = textValue('food_name', 300) || [textValue('brand', 120), textValue('product_variant', 120)].filter(Boolean).join(' ') ||
+    ingredients?.map(item => item.name).join(' and ') || 'Meal';
+  const serving = textValue('serving_description', 500) || textValue('quantity', 200) ||
+    ingredients?.map(item => `${item.quantity} ${item.name}`).join(' and ') || '1 serving';
+  const protein = numberValue('protein_g', 3000) ?? ingredientTotalsValue?.protein_g ?? 0;
+  const carbs = numberValue('carbs_g', 3000) ?? ingredientTotalsValue?.carbs_g ?? 0;
+  const fat = numberValue('fat_g', 3000) ?? ingredientTotalsValue?.fat_g ?? 0;
+  const fiber = numberValue('fiber_g', 1000) ?? ingredientTotalsValue?.fiber_g;
+  let calories = numberValue('estimated_calories', 20000) ?? ingredientTotalsValue?.estimated_calories ?? 0;
+  if (!(calories > 0) && (protein > 0 || carbs > 0 || fat > 0)) {
+    const knownFiber = fiber ?? 0;
+    calories = Math.round(protein * 4 + Math.max(0, carbs - knownFiber) * 4 + knownFiber * 2 + fat * 9);
+  }
+  if (!(calories > 0) || (protein === 0 && carbs === 0 && fat === 0)) {
+    throw new ScannerError(502, 'The meal estimate was incomplete. Try again with a clearer photo or description.', 'scanner_bad_estimate');
+  }
+  value = {
+    ...value,
+    food_name: foodName,
+    serving_description: serving,
+    estimated_calories: calories,
+    protein_g: protein,
+    carbs_g: carbs,
+    fat_g: fat,
+    confidence: ['high', 'medium', 'low'].includes(String(value.confidence)) ? value.confidence : 'medium',
+  };
   const optionalNumber = (field, max, round) => typeof value[field] === 'number' && Number.isFinite(value[field]) && value[field] >= 0 && value[field] <= max
     ? { [field]: round(value[field]) } : {};
   const optionalText = field => typeof value[field] === 'string' && value[field].trim() && value[field].length <= (field === 'transcript' ? 2000 : field === 'source_url' ? 1000 : 200)
@@ -820,7 +869,6 @@ function validateScannerEstimate(value, allowNull = false, options = {}) {
   const sourceBadges = Array.isArray(value.source_badges)
     ? [...new Set(value.source_badges.filter(badge => ['front', 'back_label', 'google_search', 'web_search', 'open_food_facts', 'unknown'].includes(badge)))]
     : [];
-  const ingredients = options.stripIngredients ? undefined : cleanIngredientEstimates(value.ingredients);
   return normalizeEstimateIngredients({
     food_name: value.food_name.trim(), serving_description: value.serving_description.trim(),
     estimated_calories: Math.round(value.estimated_calories), protein_g: round1(value.protein_g),
