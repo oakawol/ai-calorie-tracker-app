@@ -22,7 +22,7 @@ import {
 } from '../../src/lib/roomChat';
 import { consumePendingChatRoom, registerChatNotifications, setActiveChatRoom } from '../../src/services/chatNotifications';
 import { CHAT_INPUT_STYLE } from '../../shared/chatInput';
-import { chatComposerBottomMargin, chatKeyboardAnimationDuration } from '../../shared/chatKeyboard';
+import { chatComposerBottomMargin, chatKeyboardAnimationDuration, chatKeyboardBehavior } from '../../shared/chatKeyboard';
 import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { dmChatTheme } from '../../shared/chatContrast';
 import { REACTION_CHIP_RESERVED_SPACE, reactionChipAnchor, reactionChipSummary } from '../../shared/chatReactions';
@@ -1876,7 +1876,7 @@ export default function RoomChatScreen() {
   const insets = useSafeAreaInsets();
   const floatingHeader = floatingChatHeaderLayout(windowWidth);
   const floatingHeaderClearance = floatingChatHeaderClearance(windowWidth, insets.top);
-  const composerBottomTarget = keyboardOpen ? keyboardHeight + 12 : Math.max(14, insets.bottom + 8);
+  const composerBottomTarget = keyboardOpen ? (Platform.OS === 'android' ? 12 : keyboardHeight + 12) : Math.max(14, insets.bottom + 8);
   const composerBottom = useRef(new Animated.Value(Math.max(14, insets.bottom + 8))).current;
   const keyboardDurationRef = useRef(240);
   useEffect(() => {
@@ -4529,7 +4529,7 @@ export default function RoomChatScreen() {
       anchorRef.current = null;
       void refreshRooms().catch(() => undefined);
     }}>
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg }} behavior={undefined}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg }} behavior={Platform.OS === 'android' ? chatKeyboardBehavior(Platform.OS) : undefined}>
       {!showWallpaperPhoto && activeTheme && <AnimatedChatWallpaper theme={activeTheme} />}
       {showWallpaperPhoto && <FastImage uri={wallpaperPhotoUri ?? ''} style={StyleSheet.absoluteFill} resizeMode="cover" />}
       <LinearGradient
