@@ -118,9 +118,9 @@ test('health reports scanner not configured and published update', async t => {
   assert.equal(health.scannerConfigured, false);
   assert.equal(health.scannerModel, 'gemini-3.5-flash-lite');
   assert.equal(health.scannerFallbackModel, 'command-a-vision-07-2025');
-  assert.equal(health.scannerSecondFallbackModel, 'meituan/longcat-2.5');
+  assert.equal(health.scannerSecondFallbackModel, 'alibaba/qwen4-35b-a3b');
   assert.equal(health.vercelGatewayConfigured, false);
-  assert.equal(health.vercelGatewayModel, 'meituan/longcat-2.5');
+  assert.equal(health.vercelGatewayModel, 'alibaba/qwen4-35b-a3b');
   assert.equal(health.scannerProvider, 'google-gemini');
   assert.equal(health.scannerVisionFallbackConfigured, false);
   assert.equal(health.scannerMultiImage, true);
@@ -965,7 +965,7 @@ test('identity rescue searches Exa when full Gemini and Command estimates fail',
 });
 
 
-test('Vercel LongCat rescues photo after Gemini and Command fail', async t => {
+test('Vercel Qwen rescues photo after Gemini and Command fail', async t => {
   const calls = [];
   const upstream = http.createServer((req, res) => {
     let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
@@ -973,7 +973,7 @@ test('Vercel LongCat rescues photo after Gemini and Command fail', async t => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       if (String(req.url).startsWith('/chat/completions')) {
         const parsed = JSON.parse(body);
-        assert.equal(parsed.model, 'meituan/longcat-2.5');
+        assert.equal(parsed.model, 'alibaba/qwen4-35b-a3b');
         return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
           food_name: 'Dal and chapati', serving_description: '1 plate', quantity: '1 plate',
           estimated_calories: 520, protein_g: 18, carbs_g: 78, fat_g: 14, fiber_g: 9, sugar_g: 4,
