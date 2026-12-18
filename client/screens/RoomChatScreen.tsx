@@ -4032,7 +4032,7 @@ export default function RoomChatScreen() {
           >
           <LinearGradient colors={colors.bg === '#000000' ? ['#1B1033', '#111111', '#2A1408'] : ['#F3E8FF', '#FFFFFF', '#FFF1E6']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 23, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 13 }}>
               <View style={{ width: 64, height: 64, borderRadius: 32, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: colors.cardInner }}>
-                <PixelAvatar spriteId={spriteId} size={56} />
+                <PixelAvatar spriteId={spriteId} size={56} interactive={false} />
                 <View style={{ position: 'absolute', right: -1, bottom: 2, width: 15, height: 15, borderRadius: 8, backgroundColor: '#22C55E', borderWidth: 2, borderColor: colors.bg }} />
               </View>
               <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
@@ -4158,9 +4158,7 @@ export default function RoomChatScreen() {
         </View>
         <View style={{ marginHorizontal: 16, marginBottom: 12 }}>
           <SocialBreathingAura>
-            <FeedbackPressable
-              accessibilityLabel="Open AI Coach focus today"
-              onPress={() => openAiCoach()}
+            <View
               style={{ borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: isOled ? 'rgba(255,255,255,0.18)' : 'rgba(168,85,247,0.28)', backgroundColor: glassCardBg }}
             >
               <GuardedBlurView intensity={60} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.card} />
@@ -4170,9 +4168,14 @@ export default function RoomChatScreen() {
                 end={{ x: 1, y: 1 }}
                 style={{ padding: 14, gap: 10 }}
               >
+                <FeedbackPressable
+                  accessibilityLabel="Open AI Coach focus today"
+                  onPress={() => openAiCoach()}
+                  style={{ gap: 10 }}
+                >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                   <View style={{ width: 58, height: 58, borderRadius: 29, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: isOled ? 'rgba(0,0,0,0.45)' : colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
-                    <PixelAvatar spriteId={spriteId} size={50} />
+                    <PixelAvatar spriteId={spriteId} size={50} interactive={false} />
                     <View style={{ position: 'absolute', right: -1, bottom: 1, width: 14, height: 14, borderRadius: 7, backgroundColor: '#22C55E', borderWidth: 2, borderColor: colors.bg }} />
                   </View>
                   <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
@@ -4195,6 +4198,7 @@ export default function RoomChatScreen() {
                   <Text style={{ color: '#EC4899', fontWeight: '900' }}>● {coachSummary.focusLabel} · </Text>
                   <Text style={{ color: colors.muted }}>{coachSummary.insight}</Text>
                 </Text>
+                </FeedbackPressable>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
                   {[
                     { label: 'Protein', color: '#EC4899', prompt: 'Help me hit my remaining protein target today with quick meal ideas.' },
@@ -4217,7 +4221,7 @@ export default function RoomChatScreen() {
                   ))}
                 </View>
               </LinearGradient>
-            </FeedbackPressable>
+            </View>
           </SocialBreathingAura>
         </View>
         {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger }]}>{error}</Text>}
