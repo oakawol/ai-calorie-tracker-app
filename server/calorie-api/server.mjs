@@ -6778,6 +6778,12 @@ const server = http.createServer(async (req, res) => {
         if (declared > ROOM_IMAGE_MAX_BYTES) return json(res, 413, { error: 'That photo is over 25 MB. Send a smaller photo.' });
         const caption = String(url.searchParams.get('caption') || '').replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS);
         const clientMessageId = cleanClientMessageId(url.searchParams.get('clientMessageId'));
+        if (clientMessageId) {
+          const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
+          if (existing) {
+            return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
+          }
+        }
         const mediaWidth = Number(url.searchParams.get('width')) > 0 ? Math.min(20000, Math.round(Number(url.searchParams.get('width')))) : null;
         const mediaHeight = Number(url.searchParams.get('height')) > 0 ? Math.min(20000, Math.round(Number(url.searchParams.get('height')))) : null;
         const mediaOriginal = url.searchParams.get('original') === '1' ? 1 : 0;
@@ -6814,7 +6820,7 @@ const server = http.createServer(async (req, res) => {
             const out = fs.createWriteStream(tempPath, { mode: 0o600 });
             req.on('data', chunk => {
               received += chunk.length;
-              if (received > ROOM_IMAGE_MAX_BYTES) { req.destroy(); out.destroy(); reject(new Error('too large')); }
+              if (received > ROOM_IMAGE_MAX_BYTES) { req.unpipe(out); req.destroy(); out.destroy(); reject(new Error('too large')); }
             });
             req.pipe(out);
             out.on('finish', resolve);
@@ -6837,7 +6843,7 @@ const server = http.createServer(async (req, res) => {
         row.media_original_mime = mimeType;
         row.media_original_bytes = received;
         row.media_format = detectedImage.label;
-        const imageProbe = await probeRoomMedia(tempPath);
+        const imageProbe = (row.media_width && row.media_height) ? null : await probeRoomMedia(tempPath);
         if (imageProbe?.width && imageProbe?.height) {
           if (imageProbe.width > 20000 || imageProbe.height > 20000 || imageProbe.width * imageProbe.height > 100000000) {
             try { fs.unlinkSync(tempPath); } catch {}
@@ -6897,6 +6903,12 @@ const server = http.createServer(async (req, res) => {
         if (declared > ROOM_DOCUMENT_MAX_BYTES) return json(res, 413, { error: 'That document is over 25 MB. Send a smaller document.' });
         const caption = String(url.searchParams.get('caption') || '').replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS);
         const clientMessageId = cleanClientMessageId(url.searchParams.get('clientMessageId'));
+        if (clientMessageId) {
+          const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
+          if (existing) {
+            return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
+          }
+        }
         let replyTo = null;
         const replyParam = url.searchParams.get('replyTo') || '';
         if (/^[0-9a-f-]{36}$/i.test(replyParam)) {
@@ -7110,6 +7122,12 @@ const server = http.createServer(async (req, res) => {
         if (declared > ROOM_VIDEO_SOURCE_MAX_BYTES) return json(res, 413, { error: 'That video is over 500 MB. Send a smaller video.' });
         const caption = String(url.searchParams.get('caption') || '').replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS);
         const clientMessageId = cleanClientMessageId(url.searchParams.get('clientMessageId'));
+        if (clientMessageId) {
+          const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
+          if (existing) {
+            return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
+          }
+        }
         const durationMs = Math.min(ROOM_VIDEO_MAX_DURATION_MS, Math.max(0, Number(url.searchParams.get('durationMs') || 0)));
         const videoFilter = cleanRoomFilter(url.searchParams.get('filter') || 'original');
         const videoFilterIntensity = cleanFilterIntensity(url.searchParams.get('filterIntensity'));
@@ -7221,6 +7239,12 @@ const server = http.createServer(async (req, res) => {
         if (declared > ROOM_AUDIO_MAX_BYTES) return json(res, 413, { error: 'That audio file is over 50 MB. Send a smaller file.' });
         const caption = String(url.searchParams.get('caption') || '').replace(/\u0000/g, '').trim().slice(0, ROOM_TEXT_MAX_CHARS);
         const clientMessageId = cleanClientMessageId(url.searchParams.get('clientMessageId'));
+        if (clientMessageId) {
+          const existing = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND user_id = ? AND client_message_id = ?').get(roomId, user.id, clientMessageId);
+          if (existing) {
+            return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
+          }
+        }
         let replyTo = null;
         const replyParam = url.searchParams.get('replyTo') || '';
         if (/^[0-9a-f-]{36}$/i.test(replyParam)) {

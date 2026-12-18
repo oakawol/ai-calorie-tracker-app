@@ -421,6 +421,7 @@ export async function uploadRoomDocument(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${CALORIE_API_URL}/rooms/${roomId}/messages/document?${params.toString()}`);
+    xhr.timeout = 120000;
     xhr.setRequestHeader('Content-Type', mimeType || 'application/octet-stream');
     xhr.setRequestHeader('Authorization', `Bearer ${token}`);
     xhr.upload.onprogress = event => {
@@ -430,8 +431,8 @@ export async function uploadRoomDocument(
       try {
         const body = JSON.parse(xhr.responseText) as { message?: RoomMessage; error?: string };
         if (xhr.status >= 200 && xhr.status < 300 && body.message) resolve(body.message);
-        else reject(new Error(body.error || 'Document could not be uploaded.'));
-      } catch { reject(new Error('Document could not be uploaded.')); }
+        else reject(Object.assign(new Error(body.error || 'Document could not be uploaded.'), { status: xhr.status }));
+      } catch { reject(Object.assign(new Error('Document could not be uploaded.'), { status: xhr.status })); }
     };
     xhr.onerror = () => reject(new Error('Your document could not reach the Oakawol server. Check your internet connection.'));
     xhr.onabort = () => reject(new Error('Document upload was cancelled.'));
@@ -460,6 +461,7 @@ export async function uploadRoomAudio(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${CALORIE_API_URL}/rooms/${roomId}/messages/audio?${params.toString()}`);
+    xhr.timeout = 120000;
     xhr.setRequestHeader('Content-Type', mimeType || 'application/octet-stream');
     xhr.setRequestHeader('Authorization', `Bearer ${token}`);
     xhr.upload.onprogress = event => {
@@ -469,8 +471,8 @@ export async function uploadRoomAudio(
       try {
         const body = JSON.parse(xhr.responseText) as { message?: RoomMessage; error?: string };
         if (xhr.status >= 200 && xhr.status < 300 && body.message) resolve(body.message);
-        else reject(new Error(body.error || 'Audio could not be uploaded.'));
-      } catch { reject(new Error('Audio could not be uploaded.')); }
+        else reject(Object.assign(new Error(body.error || 'Audio could not be uploaded.'), { status: xhr.status }));
+      } catch { reject(Object.assign(new Error('Audio could not be uploaded.'), { status: xhr.status })); }
     };
     xhr.onerror = () => reject(new Error('Your audio could not reach the Oakawol server. Check your internet connection.'));
     xhr.onabort = () => reject(new Error('Audio upload was cancelled.'));
@@ -1593,6 +1595,7 @@ export async function uploadRoomImage(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${CALORIE_API_URL}/rooms/${roomId}/messages/image?${params.toString()}`);
+    xhr.timeout = 120000;
     xhr.setRequestHeader('Content-Type', detectedMimeType);
     xhr.setRequestHeader('Authorization', `Bearer ${token}`);
     xhr.upload.onprogress = event => {
@@ -1602,8 +1605,8 @@ export async function uploadRoomImage(
       try {
         const body = JSON.parse(xhr.responseText) as { message?: RoomMessage; error?: string };
         if (xhr.status >= 200 && xhr.status < 300 && body.message) resolve(body.message);
-        else reject(new Error(body.error || 'Photo could not be uploaded.'));
-      } catch { reject(new Error('Photo could not be uploaded.')); }
+        else reject(Object.assign(new Error(body.error || 'Photo could not be uploaded.'), { status: xhr.status }));
+      } catch { reject(Object.assign(new Error('Photo could not be uploaded.'), { status: xhr.status })); }
     };
     xhr.onerror = () => reject(new Error('Your photo could not reach the Oakawol server. Check your internet connection.'));
     xhr.onabort = () => reject(new Error('Photo upload was cancelled.'));
@@ -1653,6 +1656,7 @@ export async function uploadRoomVideo(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${CALORIE_API_URL}/rooms/${roomId}/messages/video?${params.toString()}`);
+    xhr.timeout = 300000;
     xhr.setRequestHeader('Content-Type', mimeType);
     xhr.setRequestHeader('Authorization', `Bearer ${token}`);
     xhr.upload.onprogress = event => {
@@ -1662,8 +1666,8 @@ export async function uploadRoomVideo(
       try {
         const body = JSON.parse(xhr.responseText) as { message?: RoomMessage; error?: string };
         if (xhr.status >= 200 && xhr.status < 300 && body.message) resolve(body.message);
-        else reject(new Error(body.error || 'Video could not be uploaded.'));
-      } catch { reject(new Error('Video could not be uploaded.')); }
+        else reject(Object.assign(new Error(body.error || 'Video could not be uploaded.'), { status: xhr.status }));
+      } catch { reject(Object.assign(new Error('Video could not be uploaded.'), { status: xhr.status })); }
     };
     xhr.onerror = () => reject(new Error('Your video could not reach the Oakawol server. Check your internet connection.'));
     xhr.onabort = () => reject(new Error('Video upload was cancelled.'));

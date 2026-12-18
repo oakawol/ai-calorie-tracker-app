@@ -58,20 +58,37 @@ export async function prepareOrientedPhoto(
   });
 }
 
+function orientedDimensions(width: number, height: number, orientation: number | null | undefined): { width: number; height: number } {
+  if (orientation && orientation >= 5 && orientation <= 8) return { width: height, height: width };
+  return { width, height };
+}
+
 export async function orientedPhotoDisplayUri(
   uri: string,
-  options: { exif?: unknown; maxSide?: number; quality?: number } = {},
+  options: { exif?: unknown; maxSide?: number; quality?: number; width?: number; height?: number } = {},
 ): Promise<string> {
-  const normalized = await prepareOrientedPhoto(uri, {
-    exif: options.exif,
-    quality: options.quality ?? 0.92,
-  });
+  const orientation = await readPhotoOrientation(uri, options.exif);
+  const actions = orientationActions(orientation);
   const maxSide = options.maxSide;
+  const compress = options.quality ?? 0.92;
+  if (maxSide && options.width && options.height && options.width > 0 && options.height > 0) {
+    const dim = orientedDimensions(options.width, options.height, orientation);
+    const resize = mealPhotoResize(dim.width, dim.height, maxSide);
+    const result = await manipulateAsync(uri, resize ? [...actions, { resize }] : actions, {
+      compress,
+      format: SaveFormat.JPEG,
+    });
+    return result.uri;
+  }
+  const normalized = await manipulateAsync(uri, actions, {
+    compress,
+    format: SaveFormat.JPEG,
+  });
   if (!maxSide) return normalized.uri;
   const resize = mealPhotoResize(normalized.width, normalized.height, maxSide);
   if (!resize) return normalized.uri;
   const resized = await manipulateAsync(normalized.uri, [{ resize }], {
-    compress: options.quality ?? 0.92,
+    compress,
     format: SaveFormat.JPEG,
   });
   return resized.uri;
@@ -91,10 +108,23 @@ export async function preparePhotoBase64(
   exif?: unknown,
 ): Promise<string> {
   try {
+    const orientation = await readPhotoOrientation(uri, exif);
+    const actions = orientationActions(orientation);
+    if (width && height && width > 0 && height > 0) {
+      const dim = orientedDimensions(width, height, orientation);
+      const resize = mealPhotoResize(dim.width, dim.height, maxSide);
+      const compressed = await manipulateAsync(uri, resize ? [...actions, { resize }] : actions, {
+        compress: MEAL_PHOTO_JPEG_QUALITY,
+        format: SaveFormat.JPEG,
+        base64: true,
+      });
+      if (!compressed.base64) throw new Error(PHOTO_FORMAT_ERROR);
+      return stripJpegMetadataBase64(compressed.base64);
+    }
     const normalized = await prepareOrientedPhoto(uri, { exif, quality: 1 });
     const resize = normalized.width > 0 && normalized.height > 0
       ? mealPhotoResize(normalized.width, normalized.height, maxSide)
-      : (width && height ? mealPhotoResize(width, height, maxSide) : { width: 1024 });
+      : { width: 1024 };
     const compressed = await manipulateAsync(normalized.uri, resize ? [{ resize }] : [], {
       compress: MEAL_PHOTO_JPEG_QUALITY,
       format: SaveFormat.JPEG,

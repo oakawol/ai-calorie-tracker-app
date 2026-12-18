@@ -6,7 +6,7 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
-import { Ban, Bell, BellOff, Camera, Globe, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreHorizontal, Copy, Pause, Pin, Play, Square, Video, Plus, Search, Send, Trash2, Users, X, Footprints, Sticker, Gamepad2 } from 'lucide-react-native';
+import { Ban, Bell, BellOff, Camera, Globe, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreHorizontal, Copy, Pause, Pin, Play, RotateCw, Square, Video, Plus, Search, Send, Trash2, Users, X, Footprints, Sticker, Gamepad2 } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import FastImage from '../FastImage';
 import AnimatedChatWallpaper from '../AnimatedChatWallpaper';
@@ -1838,6 +1838,7 @@ export default function RoomChatScreen() {
   const [videoUploads, setVideoUploads] = useState<VideoUploadRecord[]>([]);
   const [expandedStacks, setExpandedStacks] = useState<Set<string>>(new Set());
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [uploadFailed, setUploadFailed] = useState(false);
   const reportUploadProgress = useCallback((value: number) => {
     const next = Math.round(Math.min(1, Math.max(0, value)) * 100) / 100;
     setUploadProgress(current => current === next ? current : next);
@@ -2495,6 +2496,8 @@ export default function RoomChatScreen() {
   const flushQueue = useCallback(async () => {
     if (flushingRef.current) return;
     flushingRef.current = true;
+    let uploadedAny = false;
+    setUploadFailed(false);
     try {
       while (queueRef.current.length > 0) {
         const entry = queueRef.current[0]!;
@@ -2585,6 +2588,7 @@ export default function RoomChatScreen() {
               fileName: entry.fileName,
             });
           }
+          uploadedAny = true;
           persistQueue(queueRef.current.filter(item => item.clientId !== entry.clientId));
           void removeQueuedFile(entry.fileUri);
           void removeQueuedFile(entry.lensOverlayUri);
@@ -2600,19 +2604,11 @@ export default function RoomChatScreen() {
             next[localIndex] = mergeRoomMessageReceiptState(next[localIndex], message);
             return next;
           });
-          void refreshRooms().catch(() => undefined);
-          if (activeRoomRef.current === entry.roomId) {
-            void roomMessages(entry.roomId).then(result => {
-              if (activeRoomRef.current !== entry.roomId) return;
-              setMessages(current => current.map(item => {
-                const fetched = result.messages.find(next => next.id === item.id);
-                return fetched ? mergeRoomMessageReceiptState(item, fetched) : item;
-              }));
-            }).catch(() => undefined);
-          }
         } catch (e) {
           const text = e instanceof Error ? e.message : '';
-          const retryable = /server tak|Internet|pahuncha|pahunchi|Sign in|upload nahi hua|could not reach|could not be uploaded|did not respond|Network|fetch/i.test(text);
+          const status = (e as { status?: number } | null)?.status;
+          const isClientHttpError = typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429;
+          const retryable = !isClientHttpError && /server tak|Internet|pahuncha|pahunchi|Sign in|upload nahi hua|could not reach|could not be uploaded|did not respond|Network|fetch/i.test(text);
           const attempts = entry.attempts + 1;
           if (!retryable && attempts >= 2) {
             persistQueue(queueRef.current.filter(item => item.clientId !== entry.clientId));
@@ -2623,11 +2619,13 @@ export default function RoomChatScreen() {
             continue;
           }
           persistQueue(queueRef.current.map(item => item.clientId === entry.clientId ? { ...item, attempts } : item));
+          setUploadFailed(true);
           break;
         }
       }
     } finally {
       flushingRef.current = false;
+      if (uploadedAny) void refreshRooms().catch(() => undefined);
     }
   }, [persistQueue, refreshRooms]);
   flushQueueRef.current = flushQueue;
@@ -2648,10 +2646,9 @@ export default function RoomChatScreen() {
 
 
   const enqueueAlbum = useCallback(async (entries: QueuedRoomEntry[]) => {
-    const persisted: QueuedRoomEntry[] = [];
-    for (const entry of entries) {
-      persisted.push(entry.fileUri ? { ...entry, fileUri: await persistQueuedFile(entry.fileUri, entry.clientId, entry.fileName) } : entry);
-    }
+    const persisted = await Promise.all(entries.map(async entry => (
+      entry.fileUri ? { ...entry, fileUri: await persistQueuedFile(entry.fileUri, entry.clientId, entry.fileName) } : entry
+    )));
     persistQueue([...queueRef.current.filter(item => !persisted.some(next => next.clientId === item.clientId)), ...persisted]);
     if (persisted[0] && activeRoomRef.current === persisted[0].roomId) {
       setMessages(current => [...current, ...persisted.filter(entry => !current.some(item => item.clientMessageId === entry.clientId)).map(entry => queuedToMessage(entry))]);
@@ -2811,14 +2808,36 @@ export default function RoomChatScreen() {
     };
   };
 
-  const withAlbumDisplayUris = async (photos: PickedAlbumPhoto[]): Promise<PickedAlbumPhoto[]> => Promise.all(photos.map(async photo => {
-    if (!['image/jpeg', 'image/heic', 'image/heif'].includes(photo.mimeType)) return photo;
-    try {
-      return { ...photo, displayUri: await orientedPhotoDisplayUri(photo.uri, { exif: photo.exif, maxSide: 720, quality: 0.82 }) };
-    } catch {
-      return photo;
-    }
-  }));
+  const withAlbumDisplayUris = async (photos: PickedAlbumPhoto[]): Promise<PickedAlbumPhoto[]> => {
+    const results = new Array<PickedAlbumPhoto>(photos.length);
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(3, photos.length) }, async () => {
+      while (cursor < photos.length) {
+        const index = cursor++;
+        const photo = photos[index]!;
+        if (!['image/jpeg', 'image/heic', 'image/heif'].includes(photo.mimeType)) {
+          results[index] = photo;
+          continue;
+        }
+        try {
+          results[index] = {
+            ...photo,
+            displayUri: await orientedPhotoDisplayUri(photo.uri, {
+              exif: photo.exif,
+              maxSide: 720,
+              quality: 0.82,
+              width: photo.width,
+              height: photo.height,
+            }),
+          };
+        } catch {
+          results[index] = photo;
+        }
+      }
+    });
+    await Promise.all(workers);
+    return results;
+  };
 
   const sendGalleryMedia = async (mediaTypes: Array<'images' | 'videos'> = ['images', 'videos']) => {
     setShowAttach(false);
@@ -3125,7 +3144,6 @@ export default function RoomChatScreen() {
     const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, exif: true });
     const asset = picked.canceled ? null : picked.assets[0];
     if (!asset?.uri) return;
-    if ((asset.fileSize ?? 0) > 5 * 1024 * 1024) throw new Error('Please keep the photo under 5 MB.');
     const base64 = await preparePhotoBase64(asset.uri, asset.width, asset.height, 1600, asset.exif);
     const result = await setRoomWallpaperPhoto(activeRoom.id, 'image/jpeg', base64);
     setRooms(current => current.map(room => room.id === activeRoom.id ? result.room : room));
@@ -3151,7 +3169,6 @@ export default function RoomChatScreen() {
       : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, exif: true, allowsEditing: true, aspect: [1, 1] });
     const asset = picked.canceled ? null : picked.assets[0];
     if (!asset?.uri) return;
-    if ((asset.fileSize ?? 0) > 5 * 1024 * 1024) throw new Error('Please keep the photo under 5 MB.');
     const base64 = await preparePhotoBase64(asset.uri, asset.width, asset.height, 512, asset.exif);
     const result = await setRoomIconPhoto(activeRoom.id, 'image/jpeg', base64);
     setRooms(current => current.map(room => room.id === activeRoom.id ? result.room : room));
@@ -4625,6 +4642,7 @@ export default function RoomChatScreen() {
       {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger, position: 'absolute', top: floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? 52 : 0), left: 18, right: 18, zIndex: 35, elevation: 8 }]}>{error}</Text>}
       {updating && messages.length > 0 ? <UpdatingPill top={floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? 52 : 0)} /> : null}
       {loading && !messages.length ? <SkeletonBubbles topPadding={floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? 52 : 0)} /> : null}
+      <View style={{ flex: 1 }}>
       <FlatList
         onScroll={event => {
           messageScroll(event);
@@ -4648,7 +4666,6 @@ export default function RoomChatScreen() {
           }
         }}
         keyboardDismissMode="interactive"
-        maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
         onViewableItemsChanged={handleViewableItems}
         viewabilityConfig={viewabilityConfig}
         scrollEventThrottle={16}
@@ -4677,6 +4694,80 @@ export default function RoomChatScreen() {
         ) : null}
         renderItem={renderChatItem}
       />
+      {(!!activeAlbumUpload || uploadProgress !== null) && (() => {
+        const remaining = activeAlbumUpload ? queue.filter(entry => entry.albumId === activeAlbumUpload.albumId).length : 0;
+        const done = activeAlbumUpload ? Math.max(0, activeAlbumUpload.total - remaining) : 0;
+        const activeFraction = uploadProgress ?? 0;
+        const barFraction = activeAlbumUpload
+          ? (activeAlbumUpload.total ? Math.min(1, (done + (remaining ? activeFraction : 0)) / activeAlbumUpload.total) : 1)
+          : Math.min(1, Math.max(0, activeFraction));
+        const isPaused = !!activeAlbumUpload && remaining > 0 && uploadFailed;
+        const labelText = activeAlbumUpload
+          ? (remaining
+            ? (isPaused
+              ? `Upload paused · ${remaining} left`
+              : `Uploading ${Math.min(activeAlbumUpload.total, done + 1)} of ${activeAlbumUpload.total} · ${Math.round(activeFraction * 100)}%`)
+            : 'Album sent')
+          : `${uploadLabel} · ${Math.round(activeFraction * 100)}%`;
+        const pillDark = activeTheme || presetWallpaper ? presetWallpaperDark : colorScheme !== 'light';
+        const pillBg = isPaused ? (pillDark ? 'rgba(54, 34, 18, 0.86)' : 'rgba(255, 244, 230, 0.94)') : floatingGlass.pill;
+        const pillBorder = isPaused ? 'rgba(251, 191, 36, 0.45)' : floatingGlass.border;
+        const fillColor = isPaused ? '#F59E0B' : dm.accent;
+        return (
+          <View
+            pointerEvents="box-none"
+            style={{ position: 'absolute', left: 14, right: 14, bottom: 10, zIndex: 25 }}
+          >
+            <View
+              style={{
+                overflow: 'hidden',
+                borderRadius: 18,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: pillBorder,
+                backgroundColor: pillBg,
+                shadowColor: '#000',
+                shadowOffset: { width: 0, height: 6 },
+                shadowOpacity: 0.28,
+                shadowRadius: 14,
+                elevation: 8,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 11 }}>
+                {isPaused ? (
+                  <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#F59E0B' }} />
+                ) : (
+                  <ActivityIndicator size="small" color={dm.accent} style={{ transform: [{ scale: 0.82 }] }} />
+                )}
+                <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: floatingGlass.text, fontSize: 13, fontWeight: '700' }}>
+                  {labelText}
+                </Text>
+                {!!activeAlbumUpload && !!remaining && isPaused && (
+                  <FeedbackPressable
+                    accessibilityLabel="Retry failed album photos"
+                    onPress={() => { void hapticButtonPress(); setUploadFailed(false); void flushQueue(); }}
+                    style={{ width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: pillDark ? 'rgba(245, 158, 11, 0.22)' : 'rgba(245, 158, 11, 0.16)' }}
+                  >
+                    <RotateCw size={15} color="#F59E0B" />
+                  </FeedbackPressable>
+                )}
+                {!!activeAlbumUpload && !!remaining && (
+                  <FeedbackPressable
+                    accessibilityLabel="Cancel album upload"
+                    onPress={cancelAlbumUpload}
+                    style={{ width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: pillDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(15, 23, 42, 0.08)' }}
+                  >
+                    <X size={16} color={floatingGlass.text} />
+                  </FeedbackPressable>
+                )}
+              </View>
+              <View style={{ height: 3, backgroundColor: pillDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.08)' }}>
+                <View style={{ height: 3, width: `${Math.round(barFraction * 100)}%`, backgroundColor: fillColor, borderRadius: 2 }} />
+              </View>
+            </View>
+          </View>
+        );
+      })()}
+      </View>
       {(replyTo || editing) && (
         <ReplyComposerCard
           roomId={activeRoom.id}
@@ -4753,34 +4844,6 @@ export default function RoomChatScreen() {
           ))}
         </View>
       )}
-      {!!activeAlbumUpload && (() => {
-        const remaining = queue.filter(entry => entry.albumId === activeAlbumUpload.albumId).length;
-        const done = Math.max(0, activeAlbumUpload.total - remaining);
-        const fraction = activeAlbumUpload.total ? done / activeAlbumUpload.total : 1;
-        return (
-          <View style={{ ...styles.replyBar, backgroundColor: colors.card, borderColor: colors.line, alignItems: 'center' }}>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={{ color: colors.text, fontSize: 13, lineHeight: 17, fontWeight: '800' }}>
-                {remaining ? `Uploading album · ${done} of ${activeAlbumUpload.total} done` : 'Album sent'}
-              </Text>
-              <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.cardInner, marginTop: 6 }}>
-                <View style={{ height: 6, borderRadius: 3, backgroundColor: dm.accent, width: `${Math.round(fraction * 100)}%` }} />
-              </View>
-              {!!remaining && <Text style={{ color: colors.muted, fontSize: 11, lineHeight: 15, marginTop: 4 }}>Photos stay queued offline and send in order.</Text>}
-            </View>
-            {!!remaining && (
-              <>
-                <FeedbackPressable accessibilityLabel="Retry failed album photos" onPress={() => { void hapticButtonPress(); void flushQueue(); }} style={{ paddingHorizontal: 10, paddingVertical: 8 }}>
-                  <Text style={{ color: dm.accent, fontSize: 13, fontWeight: '900' }}>Retry failed</Text>
-                </FeedbackPressable>
-                <FeedbackPressable accessibilityLabel="Cancel album upload" onPress={cancelAlbumUpload} style={{ paddingHorizontal: 10, paddingVertical: 8 }}>
-                  <Text style={{ color: colors.danger, fontSize: 13, fontWeight: '900' }}>Cancel upload</Text>
-                </FeedbackPressable>
-              </>
-            )}
-          </View>
-        );
-      })()}
       {videoUploads.filter(record => record.roomId === activeRoom.id && record.state !== 'done').map(record => {
         const fraction = videoUploadProgress(record);
         const label = record.state === 'paused'
@@ -4822,16 +4885,6 @@ export default function RoomChatScreen() {
           </View>
         );
       })}
-      {uploadProgress !== null && (
-        <View style={{ ...styles.replyBar, backgroundColor: colors.card, borderColor: colors.line }}>
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: colors.text, fontSize: 13, fontWeight: '700' }}>{uploadLabel} {Math.round(uploadProgress * 100)}%</Text>
-            <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.cardInner, marginTop: 6 }}>
-              <View style={{ height: 6, borderRadius: 3, backgroundColor: dm.accent, width: `${Math.round(uploadProgress * 100)}%` }} />
-            </View>
-          </View>
-        </View>
-      )}
       {newBelowCount > 0 && (
         <FeedbackPressable
           accessibilityRole="button"
