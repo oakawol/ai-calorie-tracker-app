@@ -116,6 +116,7 @@ function RoomMusicPartyInner({
   const { height: windowHeight } = useWindowDimensions();
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<RoomMusicSearchResult[]>([]);
+  const busyRef = useRef(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const busy = busyAction !== null;
   const [error, setError] = useState('');
@@ -123,13 +124,29 @@ function RoomMusicPartyInner({
   const [joinedOpen, setJoinedOpen] = useState(false);
   const [seekWidth, setSeekWidth] = useState(0);
   const [dismissed, setDismissed] = useState(false);
-  const clockOffsetRef = useRef(0);
   const lastSyncRef = useRef(0);
   const lastCorrectionRef = useRef(0);
   const reportedDurationRef = useRef('');
   const endedSentRef = useRef('');
+  const endedArmedRef = useRef(false);
   const lastInviteIdRef = useRef('');
   const activeSongKeyRef = useRef('');
+
+  useEffect(() => {
+    setSearchQuery('');
+    setSearchResults([]);
+    setError('');
+    setNotice('');
+    setJoinedOpen(false);
+    setDismissed(false);
+    lastSyncRef.current = 0;
+    lastCorrectionRef.current = 0;
+    reportedDurationRef.current = '';
+    endedSentRef.current = '';
+    endedArmedRef.current = false;
+    lastInviteIdRef.current = '';
+    activeSongKeyRef.current = '';
+  }, [roomId]);
 
   const queue = music?.queue ?? [];
   const currentSong = useMemo(
@@ -152,10 +169,10 @@ function RoomMusicPartyInner({
   const player = useAudioPlayer(joined && currentSong?.streamUrl ? currentSong.streamUrl : null);
   const playerStatus = useAudioPlayerStatus(player);
 
-  useEffect(() => {
-    if (!music) return;
-    clockOffsetRef.current = musicClockOffsetMs(music.serverNow, Date.now());
-  }, [music]);
+  const clockOffsetMs = useMemo(
+    () => (music ? musicClockOffsetMs(music.serverNow, Date.now()) : 0),
+    [music],
+  );
 
   useEffect(() => {
     if (!invite || invite.id === lastInviteIdRef.current) return;
@@ -175,6 +192,10 @@ function RoomMusicPartyInner({
   // Synchronize expo-audio player state with room clock & server state.
   useEffect(() => {
     if (!music || !currentSong?.streamUrl || !joined) {
+      activeSongKeyRef.current = '';
+      lastSyncRef.current = 0;
+      lastCorrectionRef.current = 0;
+      endedArmedRef.current = false;
       if (playerStatus.playing) {
         try { player.pause(); } catch { /* ignore */ }
       }
@@ -188,6 +209,10 @@ function RoomMusicPartyInner({
       lastSyncRef.current = 0;
       lastCorrectionRef.current = 0;
       endedSentRef.current = '';
+      endedArmedRef.current = false;
+    }
+    if (playerStatus.isLoaded && !playerStatus.didJustFinish) {
+      endedArmedRef.current = true;
     }
 
     const now = Date.now();
@@ -205,7 +230,7 @@ function RoomMusicPartyInner({
     const action = musicDriftDecision({
       state: music,
       deviceNow: now,
-      clockOffsetMs: clockOffsetRef.current,
+      clockOffsetMs,
       playerPositionMs: positionMs,
       playerState: transport,
       joined,
@@ -230,12 +255,14 @@ function RoomMusicPartyInner({
       }
     } catch { /* player loading */ }
   }, [
+    clockOffsetMs,
     currentSong?.id,
     currentSong?.streamUrl,
     joined,
     music,
     player,
     playerStatus.currentTime,
+    playerStatus.didJustFinish,
     playerStatus.isBuffering,
     playerStatus.isLoaded,
     playerStatus.playing,
@@ -256,16 +283,20 @@ function RoomMusicPartyInner({
 
   // Advance queue when song finishes.
   useEffect(() => {
-    if (!music || !currentSong || !canControl || !playerStatus.didJustFinish) return;
+    if (!music || !currentSong || !canControl || !playerStatus.isLoaded || !playerStatus.didJustFinish || !endedArmedRef.current) return;
     if (endedSentRef.current === currentSong.id) return;
-    endedSentRef.current = currentSong.id;
-    void controlRoomMusic(roomId, { type: 'ended', queueId: currentSong.id })
+    const finishingId = currentSong.id;
+    endedSentRef.current = finishingId;
+    void controlRoomMusic(roomId, { type: 'ended', queueId: finishingId })
       .then(onMusic)
-      .catch(() => undefined);
-  }, [canControl, currentSong, music, onMusic, playerStatus.didJustFinish, roomId]);
+      .catch(() => {
+        if (endedSentRef.current === finishingId) endedSentRef.current = '';
+      });
+  }, [canControl, currentSong, music, onMusic, playerStatus.didJustFinish, playerStatus.isLoaded, roomId]);
 
   const runAction = useCallback(async (key: string, fn: () => Promise<void>) => {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusyAction(key);
     setError('');
     try {
@@ -273,9 +304,10 @@ function RoomMusicPartyInner({
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Music action could not be completed.');
     } finally {
+      busyRef.current = false;
       setBusyAction(null);
     }
-  }, [busy]);
+  }, []);
 
   const handleSearch = useCallback(() => {
     const q = searchQuery.trim();
@@ -322,7 +354,7 @@ function RoomMusicPartyInner({
     ),
   );
   const pastEnd = Boolean(
-    music && currentSong && isMusicSessionPastEnd(music, effectiveDurationMs, Date.now(), clockOffsetRef.current),
+    music && currentSong && isMusicSessionPastEnd(music, effectiveDurationMs, Date.now(), clockOffsetMs),
   );
 
   return (
@@ -355,7 +387,7 @@ function RoomMusicPartyInner({
                   <MusicProgressBar
                     music={music}
                     durationMs={effectiveDurationMs}
-                    clockOffsetMs={clockOffsetRef.current}
+                    clockOffsetMs={clockOffsetMs}
                     active={clockActive}
                     color={colors.coral}
                   />
@@ -484,11 +516,11 @@ function RoomMusicPartyInner({
                         }}
                         style={{ height: 18, justifyContent: 'center' }}
                       >
-                        <View style={{ height: 5, borderRadius: 3, backgroundColor: colors.card, overflow: 'hidden' }}>
+                        <View pointerEvents="none" style={{ height: 5, borderRadius: 3, backgroundColor: colors.card, overflow: 'hidden' }}>
                           <MusicProgressBar
                             music={music}
                             durationMs={effectiveDurationMs}
-                            clockOffsetMs={clockOffsetRef.current}
+                            clockOffsetMs={clockOffsetMs}
                             active={clockActive}
                             color={colors.coral}
                           />
@@ -498,7 +530,7 @@ function RoomMusicPartyInner({
                         <MusicTimeLabel
                           music={music}
                           durationMs={effectiveDurationMs}
-                          clockOffsetMs={clockOffsetRef.current}
+                          clockOffsetMs={clockOffsetMs}
                           active={clockActive}
                           color={colors.muted}
                         />

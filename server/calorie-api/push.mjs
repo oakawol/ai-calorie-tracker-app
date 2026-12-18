@@ -186,6 +186,20 @@ function apnsAuthorization(config) {
   return token;
 }
 
+export function apnsDeliveredPayload(message) {
+  return {
+    aps: {
+      'content-available': 1,
+    },
+    ...stringData({
+      type: 'chat_delivered',
+      roomId: message.data?.roomId,
+      messageId: message.data?.messageId,
+      createdAt: message.data?.createdAt,
+    }),
+  };
+}
+
 export function apnsPayload(message) {
   return {
     aps: {
@@ -194,13 +208,14 @@ export function apnsPayload(message) {
       badge: Number(message.badge || 0),
       category: message.categoryId || 'oakawol-chat',
       'mutable-content': 1,
+      'content-available': 1,
       'thread-id': message.data?.roomId || 'oakawol-chat',
     },
     ...stringData(message.data),
   };
 }
 
-function sendApns(message, config) {
+function sendApns(message, config, payload = apnsPayload(message)) {
   return new Promise(resolve => {
     let settled = false;
     const finish = result => { if (!settled) { settled = true; resolve(result); } };
@@ -241,7 +256,7 @@ function sendApns(message, config) {
         invalidToken: status === 410 || ['BadDeviceToken', 'DeviceTokenNotForTopic', 'Unregistered'].includes(reason),
       });
     });
-    request.end(JSON.stringify(apnsPayload(message)));
+    request.end(JSON.stringify(payload));
   });
 }
 
@@ -255,7 +270,9 @@ async function sendExpo(messages, fetchImpl, deleteToken) {
         method: 'POST',
         signal: AbortSignal.timeout(10000),
         headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'Accept-Encoding': 'gzip, deflate' },
-        body: JSON.stringify(chunk.map(({ tokenType, platform, ackOnly, ...message }) => message)),
+        body: JSON.stringify(chunk.map(({ tokenType, platform, ackOnly, ...message }) => (
+          message.data?.roomId && message.data?.createdAt ? { ...message, _contentAvailable: true } : message
+        ))),
       });
       const payload = await response.json().catch(() => null);
       const tickets = Array.isArray(payload?.data) ? payload.data : [];
@@ -295,7 +312,11 @@ export async function sendPushMessages(messages, options = {}) {
         noteFailure('FCM_ACK_DATA_MISSING');
       }
     } else if (message.tokenType === 'native' && message.platform === 'ios' && config.apns) {
-      if (!message.ackOnly) queueDirect(message, 'visible', sendApns(message, config.apns));
+      if (!message.ackOnly) {
+        queueDirect(message, 'visible', sendApns(message, config.apns));
+      } else if (message.data?.roomId && message.data?.createdAt) {
+        queueDirect(message, 'delivered', sendApns(message, config.apns, apnsDeliveredPayload(message)));
+      }
     } else if (message.tokenType !== 'native' && config.expo && !message.ackOnly) {
       expoMessages.push(message);
     } else if (!message.ackOnly) {

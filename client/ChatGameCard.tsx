@@ -60,6 +60,7 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
   const act = (action: ChatGameAction) => {
     if (busy) return;
     void hapticStrongSelection();
+    if (game.gameType === 'number-guess' && action.type === 'move') setGuess('');
     onAction(action);
   };
 
@@ -130,6 +131,9 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
                 accessibilityRole="button"
                 accessibilityLabel={`Square ${index + 1}${cell ? ` taken by ${nameOf(cell)}` : ''}`}
                 disabled={busy || !myTurn || !!cell}
+                hitSlop={0}
+                pressRetentionOffset={24}
+                android_ripple={null}
                 onPress={() => act({ type: 'move', cell: index })}
                 style={{
                   flexBasis: '31%', flexGrow: 1, aspectRatio: 1, borderRadius: 18,
@@ -161,7 +165,10 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
                     key={column}
                     accessibilityRole="button"
                     accessibilityLabel={`Drop in column ${column + 1}`}
-                    disabled={busy || !myTurn}
+                    disabled={busy || !myTurn || !!board.cells?.[column]}
+                    hitSlop={0}
+                    pressRetentionOffset={24}
+                    android_ripple={null}
                     onPress={() => act({ type: 'move', column })}
                     style={{
                       flex: 1, aspectRatio: 1, borderRadius: 999, alignItems: 'center', justifyContent: 'center',

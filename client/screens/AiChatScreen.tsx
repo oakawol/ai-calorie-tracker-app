@@ -380,6 +380,9 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const [memoryBusy, setMemoryBusy] = useState(false);
   const [voiceActionMessageId, setVoiceActionMessageId] = useState<string | null>(null);
   const [weather, setWeather] = useState<IndoreWeather | null>(null);
+  const [hasMoreHistory, setHasMoreHistory] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const loadingMoreRef = useRef(false);
   const scrollRef = useRef<FlatList<{ message: ChatMessage; day: string; showDay: boolean }> | null>(null);
   const coachAtBottomRef = useRef(true);
   const edgeScroll = useScrollEdgeHaptics();
@@ -459,14 +462,39 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     setActiveId(id);
     setDrawer(false);
     setLoading(true);
+    setHasMoreHistory(false);
+    setLoadingMore(false);
+    loadingMoreRef.current = false;
     setError('');
     try {
-      const result = await oracleChatConversationMessages(id);
+      const result = await oracleChatConversationMessages(id, { limit: 20 });
+      setHasMoreHistory(result.hasMore);
       setMessages(mergeChatMessages(result.messages, localMessagesRef.current.get(id) ?? []));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'That chat could not be opened.');
     } finally { setLoading(false); }
   }, []);
+
+  const loadEarlierMessages = useCallback(async () => {
+    if (!signedIn || !activeId || !hasMoreHistory || loadingMoreRef.current || !messages.length) return;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    const targetId = activeId;
+    const before = messages[0]!.createdAt;
+    try {
+      const result = await oracleChatConversationMessages(targetId, { limit: 20, before });
+      if (activeId !== targetId) return;
+      setHasMoreHistory(result.hasMore);
+      if (result.messages.length) {
+        setMessages(current => mergeChatMessages(result.messages, current));
+      }
+    } catch {
+      // Keep hasMoreHistory so the user can retry scrolling up.
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+    }
+  }, [activeId, hasMoreHistory, messages, signedIn]);
 
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -536,8 +564,14 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   }, [n.goals, n.logs, n.profile, n.streak.current, n.waterLogs, n.weights, steps, today]);
 
   const scrollToEnd = useCallback(() => {
-    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
-  }, []);
+    setTimeout(() => {
+      if (signedIn && messages.length > 0) {
+        scrollRef.current?.scrollToOffset({ offset: 0, animated: true });
+      } else {
+        scrollRef.current?.scrollToEnd({ animated: true });
+      }
+    }, 80);
+  }, [messages.length, signedIn]);
 
   useEffect(() => {
     if (keyboardOpen) scrollToEnd();
@@ -1224,7 +1258,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       ]);
     }
     if (targetId && !targetId.startsWith('local-')) {
-      void oracleChatConversationMessages(targetId)
+      void oracleChatConversationMessages(targetId, { limit: 20 })
         .then(data => {
           if (data.messages.length) {
             setMessages(current => mergeChatMessages(current, data.messages));
@@ -1363,6 +1397,11 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       return { message, day, showDay };
     });
   }, [messages]);
+  const isInverted = signedIn && messageItems.length > 0;
+  const displayedMessageItems = useMemo(
+    () => (isInverted ? [...messageItems].reverse() : messageItems),
+    [isInverted, messageItems],
+  );
 
   const renderMessageRow = useCallback((item: CoachMessageItem) => {
     const { message, day, showDay } = item;
@@ -1431,8 +1470,10 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const handleCoachScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     edgeScroll(event);
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-    coachAtBottomRef.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 90;
-  }, [edgeScroll]);
+    coachAtBottomRef.current = isInverted
+      ? contentOffset.y < 90
+      : contentSize.height - layoutMeasurement.height - contentOffset.y < 90;
+  }, [edgeScroll, isInverted]);
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeAiTheme ? activeAiTheme.bgColors[0] : C.bg }} behavior={chatKeyboardBehavior(Platform.OS)}>
@@ -1475,7 +1516,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
 
       <FlatList
         ref={scrollRef}
-        data={signedIn ? messageItems : []}
+        data={signedIn ? displayedMessageItems : []}
+        inverted={isInverted}
         keyExtractor={item => item.message.id}
         renderItem={renderMessage}
         style={{ flex: 1, backgroundColor: activeAiTheme ? 'transparent' : C.bg }}
@@ -1485,12 +1527,13 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         onScroll={handleCoachScroll}
         scrollEventThrottle={16}
         bounces
-        initialNumToRender={12}
-        maxToRenderPerBatch={8}
+        initialNumToRender={20}
+        maxToRenderPerBatch={10}
         windowSize={7}
         updateCellsBatchingPeriod={16}
         removeClippedSubviews={Platform.OS === 'android'}
-        onContentSizeChange={() => { if (messages.length && coachAtBottomRef.current) scrollToEnd(); }}
+        onEndReached={isInverted && hasMoreHistory ? () => { void loadEarlierMessages(); } : undefined}
+        onEndReachedThreshold={0.2}
         ListHeaderComponent={!signedIn ? (
           <Card>
             <View style={{ alignItems: 'center', gap: 12, paddingVertical: 8 }}>
@@ -1499,6 +1542,24 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
               <Text style={[s.sub, { textAlign: 'center' }]}>AI Coach uses a summary of your private diary, so you need to sign in with your Oakawol email account.</Text>
             </View>
           </Card>
+        ) : isInverted ? (
+          <View style={{ gap: 12 }}>
+            {busy && (
+              <View style={{ flexDirection: 'row', gap: 9, alignItems: 'center' }}>
+                <OrbitCoachBot state="thinking" volume={thinkingVolume} reducedMotion={reducedMotion} size={62} />
+                <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9, flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                  <Text style={s.sub}>Thinking</Text>
+                  <ThinkingDots color={C.coral} />
+                </View>
+              </View>
+            )}
+            {!!error && (
+              <Card>
+                <FeedbackBanner kind="error" message={error} />
+                {!!failedSend && <Button title="Send again" secondary disabled={busy} onPress={() => void send(failedSend.content, failedSend)} />}
+              </Card>
+            )}
+          </View>
         ) : (
           <View style={{ gap: 12 }}>
             <CoachPlanHeader themeMode={themeMode} coachSummary={coachSummary} compactChat={compactChat} busy={busy} onQuickAction={handleQuickAction} />
@@ -1510,7 +1571,24 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
             )}
           </View>
         )}
-        ListFooterComponent={(
+        ListFooterComponent={isInverted ? (
+          <View style={{ gap: 12 }}>
+            {hasMoreHistory ? (
+              <FeedbackPressable
+                accessibilityRole="button"
+                accessibilityLabel="Load earlier messages"
+                disabled={loadingMore}
+                onPress={() => void loadEarlierMessages()}
+                style={{ alignSelf: 'center', backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7, flexDirection: 'row', alignItems: 'center', gap: 8 }}
+              >
+                {loadingMore && <ActivityIndicator size="small" color={C.coral} />}
+                <Text style={[s.sub, { fontSize: 12, fontWeight: '800' }]}>{loadingMore ? 'Loading earlier messages…' : 'Load earlier messages'}</Text>
+              </FeedbackPressable>
+            ) : (
+              <CoachPlanHeader themeMode={themeMode} coachSummary={coachSummary} compactChat={compactChat} busy={busy} onQuickAction={handleQuickAction} />
+            )}
+          </View>
+        ) : (
           <View style={{ gap: 12 }}>
             {signedIn && busy && (
               <View style={{ flexDirection: 'row', gap: 9, alignItems: 'center' }}>

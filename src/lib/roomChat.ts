@@ -434,6 +434,8 @@ export async function uploadRoomDocument(
       } catch { reject(new Error('Document could not be uploaded.')); }
     };
     xhr.onerror = () => reject(new Error('Your document could not reach the Oakawol server. Check your internet connection.'));
+    xhr.onabort = () => reject(new Error('Document upload was cancelled.'));
+    xhr.ontimeout = () => reject(new Error('Document upload timed out. Please try again.'));
     xhr.send(bytes);
   });
 }
@@ -471,6 +473,8 @@ export async function uploadRoomAudio(
       } catch { reject(new Error('Audio could not be uploaded.')); }
     };
     xhr.onerror = () => reject(new Error('Your audio could not reach the Oakawol server. Check your internet connection.'));
+    xhr.onabort = () => reject(new Error('Audio upload was cancelled.'));
+    xhr.ontimeout = () => reject(new Error('Audio upload timed out. Please try again.'));
     xhr.send(bytes);
   });
 }
@@ -1271,9 +1275,10 @@ export function primeRoomMediaCache(roomId: string, messages: RoomMessage[]): vo
     for (const message of window) {
       const kind = chatMediaCacheKind(message.kind);
       if (!kind) continue;
+      const mediaCacheId = kind === 'photo' ? roomImageDisplayCacheId(message) : message.id;
       const saved = phase === 'thumb'
         ? cachedChatMediaThumbUriSync(roomId, message.id, kind, accountId)
-        : cachedChatMediaUriSync(roomId, message.id, kind, accountId);
+        : cachedChatMediaUriSync(roomId, mediaCacheId, kind, accountId);
       if (saved) continue;
       const key = `${accountId}:${roomId}:${message.id}:${phase}`;
       if (mediaPrimeKeys.has(key)) continue;
@@ -1395,10 +1400,20 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
     // The server receipt is monotonic and idempotent.
   };
 
+  const scheduleRetry = () => {
+    if (closed) return;
+    if (retry) clearTimeout(retry);
+    attempts += 1;
+    const baseDelay = Math.min(15000, 1000 * 2 ** Math.min(attempts, 4));
+    const jitter = Math.round(baseDelay * (0.8 + Math.random() * 0.4));
+    retry = setTimeout(() => void connect(), jitter);
+  };
+
   const connect = async () => {
     if (closed) return;
     const token = await oracleSessionToken();
-    if (!token || closed) { onState(false); return; }
+    if (closed) return;
+    if (!token) { onState(false); scheduleRetry(); return; }
     const url = `${CALORIE_API_URL.replace(/^http/, 'ws')}/rooms/socket`;
     const current = new WebSocket(url);
     socket = current;
@@ -1430,6 +1445,12 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
             try { current.send(JSON.stringify({ type: 'ping' })); } catch { /* reconnect handles it */ }
           }, 25000);
         }
+        if (parsed.type === 'auth_error') {
+          closed = true;
+          onEvent(parsed);
+          try { current.close(); } catch { /* ignore */ }
+          return;
+        }
         if (parsed.type === 'music') {
           const music = sanitizeRoomMusicState(parsed.music, parsed.roomId);
           if (!music) return;
@@ -1449,11 +1470,7 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
       ready = false;
       if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
       onState(false);
-      if (closed) return;
-      attempts += 1;
-      const baseDelay = Math.min(15000, 1000 * 2 ** Math.min(attempts, 4));
-      const jitter = Math.round(baseDelay * (0.8 + Math.random() * 0.4));
-      retry = setTimeout(() => void connect(), jitter);
+      scheduleRetry();
     };
   };
   void connect();
@@ -1464,10 +1481,12 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
       flushPresenceState();
     },
     sendTyping(roomId, typing) {
-      try { socket?.send(JSON.stringify({ type: 'typing', roomId, typing })); } catch { /* offline */ }
+      if (!ready || !socket || socket.readyState !== WebSocket.OPEN) return;
+      try { socket.send(JSON.stringify({ type: 'typing', roomId, typing })); } catch { /* offline */ }
     },
     sendRecording(roomId, recording) {
-      try { socket?.send(JSON.stringify({ type: 'recording', roomId, recording })); } catch { /* offline */ }
+      if (!ready || !socket || socket.readyState !== WebSocket.OPEN) return;
+      try { socket.send(JSON.stringify({ type: 'recording', roomId, recording })); } catch { /* offline */ }
     },
     sendDelivered(roomId, at) {
       if (!Number.isFinite(at) || at <= 0) return;
@@ -1587,6 +1606,8 @@ export async function uploadRoomImage(
       } catch { reject(new Error('Photo could not be uploaded.')); }
     };
     xhr.onerror = () => reject(new Error('Your photo could not reach the Oakawol server. Check your internet connection.'));
+    xhr.onabort = () => reject(new Error('Photo upload was cancelled.'));
+    xhr.ontimeout = () => reject(new Error('Photo upload timed out. Please try again.'));
     xhr.send(bytes);
   });
 }
@@ -1645,6 +1666,8 @@ export async function uploadRoomVideo(
       } catch { reject(new Error('Video could not be uploaded.')); }
     };
     xhr.onerror = () => reject(new Error('Your video could not reach the Oakawol server. Check your internet connection.'));
+    xhr.onabort = () => reject(new Error('Video upload was cancelled.'));
+    xhr.ontimeout = () => reject(new Error('Video upload timed out. Please try again.'));
     xhr.send(bytes);
   });
 }

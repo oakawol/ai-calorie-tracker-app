@@ -2393,24 +2393,38 @@ function existingChatTurn(userId, clientMessageId) {
     conversation: conversationId ? chatConversationSummary(userId, conversationId) : null,
   };
 }
-function chatHistoryRows(userId, limit = 60, conversationId = null) {
-  const rows = (conversationId
-    ? db.prepare('SELECT id, role, content, created_at, client_message_id, conversation_id FROM chat_history WHERE user_id = ? AND conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?')
-      .all(userId, conversationId, limit)
-    : db.prepare('SELECT id, role, content, created_at, client_message_id, conversation_id FROM chat_history WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?')
-      .all(userId, limit))
+function chatHistoryPage(userId, { limit = 20, conversationId = null, before = 0 } = {}) {
+  const safeLimit = Math.min(100, Math.max(1, Math.floor(Number(limit) || 20)));
+  const safeBefore = Number.isFinite(Number(before)) && Number(before) > 0 ? Math.floor(Number(before)) : 0;
+  const raw = (conversationId
+    ? safeBefore > 0
+      ? db.prepare('SELECT id, role, content, created_at, client_message_id, conversation_id FROM chat_history WHERE user_id = ? AND conversation_id = ? AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?')
+          .all(userId, conversationId, safeBefore, safeLimit + 1)
+      : db.prepare('SELECT id, role, content, created_at, client_message_id, conversation_id FROM chat_history WHERE user_id = ? AND conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?')
+          .all(userId, conversationId, safeLimit + 1)
+    : safeBefore > 0
+      ? db.prepare('SELECT id, role, content, created_at, client_message_id, conversation_id FROM chat_history WHERE user_id = ? AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?')
+          .all(userId, safeBefore, safeLimit + 1)
+      : db.prepare('SELECT id, role, content, created_at, client_message_id, conversation_id FROM chat_history WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?')
+          .all(userId, safeLimit + 1));
+  const hasMore = raw.length > safeLimit;
+  const rows = raw.slice(0, safeLimit)
     .reverse()
     .map(row => ({
       id: row.id, role: row.role, content: row.content, createdAt: row.created_at,
       clientMessageId: row.client_message_id || undefined,
       conversationId: row.conversation_id || undefined,
     }));
-  return rows.filter((row, index) => {
+  const messages = rows.filter((row, index) => {
     const previous = rows[index - 1];
     const duplicateBug = previous && row.role === 'user' && previous.role === 'user' &&
       row.content === previous.content && Math.abs(row.createdAt - previous.createdAt) < 600000;
     return !duplicateBug;
   });
+  return { messages, hasMore };
+}
+function chatHistoryRows(userId, limit = 60, conversationId = null) {
+  return chatHistoryPage(userId, { limit, conversationId }).messages;
 }
 function saveChatTurn(userId, role, content, clientMessageId = null, conversationId = null) {
   const row = {
@@ -3708,10 +3722,19 @@ const voiceRecorders = new Map();
 function broadcastVoiceRecording(roomId, userId, displayName, recording, exceptUserId = null) {
   broadcastToRoom(roomId, { type: 'recording', roomId, userId, displayName, recording }, exceptUserId);
 }
+function broadcastPins(roomId) {
+  for (const member of roomMembers(roomId)) {
+    const pins = pinnedMessageIds(roomId, member.user_id);
+    for (const socket of roomSockets.get(member.user_id) || []) {
+      wsSend(socket, { type: 'pins', roomId, pinnedMessageIds: pins });
+    }
+  }
+}
+
 function setVoiceRecording(roomId, userId, displayName, recording, socket) {
   let room = voiceRecorders.get(roomId);
-  if (!room) { room = new Map(); voiceRecorders.set(roomId, room); }
   if (recording) {
+    if (!room) { room = new Map(); voiceRecorders.set(roomId, room); }
     const current = room.get(userId);
     const sockets = current?.sockets || new Set();
     sockets.add(socket);
@@ -3719,8 +3742,11 @@ function setVoiceRecording(roomId, userId, displayName, recording, socket) {
     broadcastVoiceRecording(roomId, userId, displayName, true, userId);
     return;
   }
+  if (!room) return;
   const current = room.get(userId);
   if (!current) return;
+  current.sockets.delete(socket);
+  if (current.sockets.size > 0) return;
   room.delete(userId);
   if (!room.size) voiceRecorders.delete(roomId);
   broadcastVoiceRecording(roomId, userId, current.displayName, false, userId);
@@ -3913,19 +3939,31 @@ async function addMusicSong(room, member, input, songOverride = null) {
   if (!songId) return { error: 'Search for a song or paste a valid JioSaavn link.' };
   const existing = musicQueueRows(room.id);
   if (existing.length >= MUSIC_QUEUE_MAX) return { error: 'The queue is full. Remove some songs first.' };
-  const hasInlineStream = songOverride && typeof songOverride.streamUrl === 'string' && songOverride.streamUrl.startsWith('https://') && typeof songOverride.title === 'string' && songOverride.title.trim();
+  const hasInlineStream = songOverride
+    && typeof songOverride.streamUrl === 'string'
+    && /^https:\/\/([a-z0-9-]+\.)?saavncdn\.com\//i.test(songOverride.streamUrl)
+    && typeof songOverride.title === 'string'
+    && songOverride.title.trim();
+  const safeThumb = typeof songOverride?.thumbnailUrl === 'string' && /^https:\/\//i.test(songOverride.thumbnailUrl)
+    ? songOverride.thumbnailUrl
+    : null;
+  const rawDuration = Number(songOverride?.durationMs);
+  const safeDuration = Number.isFinite(rawDuration) && rawDuration > 0 ? Math.min(3600000, Math.round(rawDuration)) : 0;
   const meta = hasInlineStream
     ? {
         ok: true,
         title: String(songOverride.title).trim().slice(0, 200),
         authorName: typeof songOverride.authorName === 'string' ? songOverride.authorName.trim().slice(0, 120) : 'JioSaavn',
-        thumbnailUrl: typeof songOverride.thumbnailUrl === 'string' ? songOverride.thumbnailUrl : null,
+        thumbnailUrl: safeThumb,
         streamUrl: songOverride.streamUrl,
-        durationMs: Number(songOverride.durationMs) > 0 ? Math.round(Number(songOverride.durationMs)) : 0,
+        durationMs: safeDuration,
       }
     : await fetchSaavnSongById(songId, fetch, SAAVN_API_BASE_URL);
   if (!meta.ok) {
     return { error: meta.reason === 'not_found' ? 'That song was not found on JioSaavn.' : 'JioSaavn is temporarily unavailable. Please try again.' };
+  }
+  if (musicQueueRows(room.id).length >= MUSIC_QUEUE_MAX) {
+    return { error: 'The queue is full. Remove some songs first.' };
   }
   const item = {
     id: crypto.randomUUID(),
@@ -5527,7 +5565,13 @@ function handleRoomSocket(req, socket) {
       buffer = buffer.subarray(offset + maskLength + length);
       if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
       if (opcode === 0x8) { try { socket.write(Buffer.from([0x88, 0])); } catch {} socket.end(); return; }
-      if (opcode === 0x9) { try { socket.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); } catch {} continue; }
+      if (opcode === 0x9) {
+        const pongHeader = payload.length <= 125
+          ? Buffer.from([0x8a, payload.length])
+          : Buffer.from([0x8a, 126, (payload.length >> 8) & 0xff, payload.length & 0xff]);
+        try { socket.write(Buffer.concat([pongHeader, payload])); } catch {}
+        continue;
+      }
       if (opcode === 0xa) { lastActivityAt = now(); continue; }
       if (opcode !== 0x1) continue;
       let event;
@@ -5634,10 +5678,10 @@ async function sendRoomPush(room, message) {
   const messages = [];
   for (const member of members) {
     for (const row of db.prepare('SELECT token, platform, token_type FROM push_tokens WHERE user_id = ?').all(member.user_id)) {
-      const androidNative = row.platform === 'android' && (row.token_type || 'expo') === 'native';
-      // Muted Android still gets a silent delivered wake with no
+      const nativePush = (row.platform === 'android' || row.platform === 'ios') && (row.token_type || 'expo') === 'native';
+      // Muted native devices still get a silent delivered wake with no
       // banner. Other muted routes stay silent as before.
-      if (!alertAllowed(member) && !androidNative) continue;
+      if (!alertAllowed(member) && !nativePush) continue;
       messages.push({
         ackOnly: !alertAllowed(member),
         to: row.token, platform: row.platform, tokenType: row.token_type || 'expo',
@@ -7006,6 +7050,7 @@ const server = http.createServer(async (req, res) => {
           }
           const repaired = repairMusicStateAfterRemoval(state, musicQueueId, rows.map(row => row.id), now());
           db.prepare('DELETE FROM room_music_reactions WHERE room_id = ? AND queue_id = ?').run(musicRoomId, musicQueueId);
+          db.prepare('DELETE FROM room_music_invite_responses WHERE invite_id IN (SELECT id FROM room_music_invites WHERE room_id = ? AND queue_id = ?)').run(musicRoomId, musicQueueId);
           db.prepare('DELETE FROM room_music_invites WHERE room_id = ? AND queue_id = ?').run(musicRoomId, musicQueueId);
           db.prepare('DELETE FROM room_music_queue WHERE id = ? AND room_id = ?').run(musicQueueId, musicRoomId);
           if (repaired.changed) saveMusicState(musicRoomId, repaired.state);
@@ -7029,7 +7074,7 @@ const server = http.createServer(async (req, res) => {
           state.status = 'playing';
           state.positionMs = 0;
           state.updatedAt = now();
-          state.durationMs = 0;
+          state.durationMs = Number(song.duration_ms) > 0 ? Number(song.duration_ms) : 0;
           saveMusicState(musicRoomId, state);
           db.prepare('UPDATE room_music_invites SET superseded = 1 WHERE room_id = ? AND superseded = 0').run(musicRoomId);
           const recipientCount = musicRecipientCount(musicRoomId, user.id);
@@ -7092,11 +7137,16 @@ const server = http.createServer(async (req, res) => {
           const state = musicStateShape(musicStateRow(musicRoomId));
           const type = typeof body.type === 'string' ? body.type : '';
           const hostOffline = !state.hostUserId || !onlineUserIds().has(state.hostUserId);
-          const allowed = canControlMusic(room, state, user.id) || type === 'ended' || type === 'duration';
+          const nearTrackEnd = state.durationMs > 0 && musicPositionAt(state, now()) >= state.durationMs - 2000;
+          const allowed = canControlMusic(room, state, user.id)
+            || (type === 'ended' && (hostOffline || nearTrackEnd))
+            || (type === 'duration' && hostOffline);
           if (!allowed) return json(res, 403, { error: 'Only the host can control playback.' });
           if (!rateLimit(`room-music-control:${user.id}`, 240, 60000)) return json(res, 429, { error: 'Too many playback controls too quickly.' });
-          const queueIds = musicQueueRows(musicRoomId).map(row => row.id);
-          const result = applyMusicControl(state, { type, positionMs: body.positionMs, queueId: body.queueId, durationMs: body.durationMs }, now(), queueIds);
+          const queueRows = musicQueueRows(musicRoomId);
+          const queueIds = queueRows.map(row => row.id);
+          const durationByQueueId = Object.fromEntries(queueRows.map(row => [row.id, row.duration_ms || 0]));
+          const result = applyMusicControl(state, { type, positionMs: body.positionMs, queueId: body.queueId, durationMs: body.durationMs }, now(), queueIds, durationByQueueId);
           if (!result) return json(res, 400, { error: 'That playback control is not valid.' });
           if (result.changed) {
             if (result.state.currentQueueId !== state.currentQueueId) {
@@ -7315,9 +7365,12 @@ const server = http.createServer(async (req, res) => {
         const body = await readBody(req).catch(() => ({}));
         const member = roomMember(roomId, user.id);
         const latest = db.prepare('SELECT MAX(created_at) AS at FROM room_messages WHERE room_id = ?').get(roomId)?.at || 0;
+        if (!latest) {
+          return json(res, 200, { ok: true, at: member?.last_read_at || 0, receipts: roomReceipts(roomId), ...unreadInfo(roomId, user.id) });
+        }
         const wanted = Number(body.at);
         const at = Number.isFinite(wanted) && wanted > 0
-          ? Math.max(member?.last_read_at || 0, Math.min(Math.floor(wanted), latest || Math.floor(wanted)))
+          ? Math.max(member?.last_read_at || 0, Math.min(Math.floor(wanted), latest))
           : Math.max(member?.last_read_at || 0, latest);
         db.prepare('UPDATE room_members SET last_read_at = ?, last_delivered_at = MAX(last_delivered_at, ?), last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(at, at, now(), roomId, user.id);
         broadcastToRoom(roomId, { type: 'read', roomId, userId: user.id, at, receipts: roomReceipts(roomId) }, user.id);
@@ -7500,7 +7553,9 @@ const server = http.createServer(async (req, res) => {
           if (row.deleted || row.kind !== 'game') return json(res, 400, { error: 'This message is not a game.' });
           if (!rateLimit(`room-game-move:${user.id}`, 240, 60000)) return json(res, 429, { error: 'Too many game moves too quickly. Please wait a minute.' });
           const body = await readBody(req);
-          const before = parseJsonColumn(row.game_json);
+          const freshRow = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(messageId, roomId);
+          if (!freshRow || freshRow.deleted || freshRow.kind !== 'game') return json(res, 404, { error: 'Message not found.' });
+          const before = parseJsonColumn(freshRow.game_json);
           let after;
           try {
             after = applyChatGameAction(before, {
@@ -7513,18 +7568,18 @@ const server = http.createServer(async (req, res) => {
           } catch (error) {
             if (error instanceof ChatGameError) {
               if (error.game) {
-                const expiredRow = { ...row, text: chatGameText(error.game), game_json: JSON.stringify(error.game) };
-                db.prepare('UPDATE room_messages SET text = ?, game_json = ? WHERE id = ? AND room_id = ?')
+                const expiredRow = { ...freshRow, text: chatGameText(error.game), game_json: JSON.stringify(error.game) };
+                db.prepare('UPDATE room_messages SET text = ?, game_json = ? WHERE id = ? AND room_id = ? AND deleted = 0')
                   .run(expiredRow.text, expiredRow.game_json, messageId, roomId);
                 broadcastGameMessage(roomId, expiredRow);
                 return json(res, error.status, { error: error.message, message: serializeRoomMessage(expiredRow, roomMembers(roomId), user.id) });
               }
-              return json(res, error.status, { error: error.message, message: serializeRoomMessage(row, roomMembers(roomId), user.id) });
+              return json(res, error.status, { error: error.message, message: serializeRoomMessage(freshRow, roomMembers(roomId), user.id) });
             }
             throw error;
           }
-          const updatedRow = { ...row, text: chatGameText(after), game_json: JSON.stringify(after) };
-          db.prepare('UPDATE room_messages SET text = ?, game_json = ? WHERE id = ? AND room_id = ?')
+          const updatedRow = { ...freshRow, text: chatGameText(after), game_json: JSON.stringify(after) };
+          db.prepare('UPDATE room_messages SET text = ?, game_json = ? WHERE id = ? AND room_id = ? AND deleted = 0')
             .run(updatedRow.text, updatedRow.game_json, messageId, roomId);
           broadcastGameMessage(roomId, updatedRow);
           const notice = chatGameNotice(before, after, user.id);
@@ -7781,9 +7836,9 @@ const server = http.createServer(async (req, res) => {
           } else {
             db.prepare('DELETE FROM room_pins WHERE room_id = ? AND message_id = ?').run(roomId, messageId);
           }
-          const pins = pinnedMessageIds(roomId);
+          const pins = pinnedMessageIds(roomId, user.id);
           const message = serializeRoomMessage(row, roomMembers(roomId), user.id);
-          broadcastToRoom(roomId, { type: 'pins', roomId, pinnedMessageIds: pins });
+          broadcastPins(roomId);
           return json(res, 200, { ok: true, pinned: body.pinned, pinnedMessageIds: pins, message });
         }
         if (req.method === 'POST' && action === 'react') {
@@ -7814,7 +7869,7 @@ const server = http.createServer(async (req, res) => {
               .run(roomId, messageId, user.id);
           }
           const hidden = action === 'delete-for-me';
-          const message = serializeRoomMessage(row, roomMembers(roomId));
+          const message = serializeRoomMessage(row, roomMembers(roomId), user.id);
           for (const socket of roomSockets.get(user.id) || []) {
             wsSend(socket, { type: 'message_hidden', roomId, messageId, hidden, message: hidden ? undefined : message });
           }
@@ -7831,7 +7886,7 @@ const server = http.createServer(async (req, res) => {
           if (row.media_r2_key) void deleteR2VideoIfUnreferenced(row.media_r2_key, row.id);
           if (row.kind === 'image') void deleteR2ImageObjectsIfUnreferenced(row, row.id);
           const message = serializeRoomMessage({ ...row, deleted: 1, text: '', steps_json: null, game_json: null }, roomMembers(roomId), user.id);
-          if (wasPinned) broadcastToRoom(roomId, { type: 'pins', roomId, pinnedMessageIds: pinnedMessageIds(roomId) });
+          if (wasPinned) broadcastPins(roomId);
           broadcastToRoom(roomId, { type: 'message_update', roomId, message });
           return json(res, 200, { message });
         }
@@ -7948,9 +8003,13 @@ const server = http.createServer(async (req, res) => {
       const conversation = getChatConversation(user.id, conversationId);
       if (!conversation) return json(res, 404, { error: 'That chat was not found.', code: 'chat_conversation_not_found' });
       if (req.method === 'GET') {
+        const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 20)));
+        const before = Number(url.searchParams.get('before') || 0);
+        const page = chatHistoryPage(user.id, { limit, conversationId: conversation.id, before });
         return json(res, 200, {
           conversation: chatConversationSummary(user.id, conversation.id),
-          messages: chatHistoryRows(user.id, 100, conversation.id),
+          messages: page.messages,
+          hasMore: page.hasMore,
           smartAvailable: Boolean(GEMINI_API_KEY),
         });
       }
@@ -7979,8 +8038,12 @@ const server = http.createServer(async (req, res) => {
       }
       const conversations = listChatConversations(user.id);
       const latest = conversations[0] || null;
+      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 20)));
+      const before = Number(url.searchParams.get('before') || 0);
+      const page = latest ? chatHistoryPage(user.id, { limit, conversationId: latest.id, before }) : { messages: [], hasMore: false };
       return json(res, 200, {
-        messages: latest ? chatHistoryRows(user.id, 100, latest.id) : [],
+        messages: page.messages,
+        hasMore: page.hasMore,
         conversations,
         conversationId: latest ? latest.id : null,
         conversation: latest,

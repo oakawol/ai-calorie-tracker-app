@@ -23,7 +23,7 @@ describe('AI Coach instant typing', () => {
     expect(screen).toContain('const CoachPlanHeader = memo(function CoachPlanHeader');
     expect(screen).toContain('const messageItems = useMemo(() => {');
     expect(screen).toContain('const renderMessage = useCallback');
-    expect(screen).toContain('data={signedIn ? messageItems : []}');
+    expect(screen).toContain('data={signedIn ? displayedMessageItems : []}');
     expect(screen).toContain('renderItem={renderMessage}');
   });
 

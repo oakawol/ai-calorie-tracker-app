@@ -84,3 +84,110 @@ export function chatGameSide(game: ChatGameState, userId: string): ChatGameSide 
   if (userId === game.guestId) return 'guest';
   return null;
 }
+
+const TTT_LINES: ReadonlyArray<readonly [number, number, number]> = [
+  [0, 1, 2], [3, 4, 5], [6, 7, 8],
+  [0, 3, 6], [1, 4, 7], [2, 5, 8],
+  [0, 4, 8], [2, 4, 6],
+];
+
+function connectFourWinLine(cells: Array<ChatGameSide | null>, row: number, col: number, side: ChatGameSide): number[] | null {
+  for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]] as const) {
+    const line: Array<[number, number]> = [[row, col]];
+    for (const sign of [1, -1] as const) {
+      let r = row + dr * sign;
+      let c = col + dc * sign;
+      while (r >= 0 && r < 6 && c >= 0 && c < 7 && cells[r * 7 + c] === side) {
+        line.push([r, c]);
+        r += dr * sign;
+        c += dc * sign;
+      }
+    }
+    if (line.length >= 4) return line.slice(0, 4).map(([r, c]) => r * 7 + c);
+  }
+  return null;
+}
+
+export function optimisticChatGameAction(
+  game: ChatGameState,
+  userId: string,
+  action: ChatGameAction,
+): ChatGameState | null {
+  if (game.status !== 'active' || action.type !== 'move') return null;
+  const side = chatGameSide(game, userId);
+  if (!side || game.board.turn !== side) return null;
+  const other: ChatGameSide = side === 'host' ? 'guest' : 'host';
+
+  if (game.gameType === 'tic-tac-toe') {
+    const cell = action.cell;
+    const cells = game.board.cells;
+    if (typeof cell !== 'number' || !Number.isInteger(cell) || cell < 0 || cell > 8 || !cells || cells.length !== 9 || cells[cell]) {
+      return null;
+    }
+    const nextCells = [...cells];
+    nextCells[cell] = side;
+    const winLine = TTT_LINES.find(([a, b, c]) => nextCells[a] === side && nextCells[b] === side && nextCells[c] === side);
+    if (winLine) {
+      return {
+        ...game,
+        status: 'finished',
+        winner: side,
+        score: { ...game.score, [side]: game.score[side] + 1 },
+        board: { ...game.board, cells: nextCells, winLine: [...winLine], turn: null },
+      };
+    }
+    if (nextCells.every(Boolean)) {
+      return {
+        ...game,
+        status: 'finished',
+        winner: 'draw',
+        score: { ...game.score, draws: game.score.draws + 1 },
+        board: { ...game.board, cells: nextCells, winLine: null, turn: null },
+      };
+    }
+    return {
+      ...game,
+      board: { ...game.board, cells: nextCells, turn: other },
+    };
+  }
+
+  if (game.gameType === 'connect-four') {
+    const column = action.column;
+    const cells = game.board.cells;
+    if (typeof column !== 'number' || !Number.isInteger(column) || column < 0 || column > 6 || !cells || cells.length !== 42) {
+      return null;
+    }
+    let row = -1;
+    for (let r = 5; r >= 0; r -= 1) {
+      if (!cells[r * 7 + column]) { row = r; break; }
+    }
+    if (row < 0) return null;
+    const nextCells = [...cells];
+    nextCells[row * 7 + column] = side;
+    const winLine = connectFourWinLine(nextCells, row, column, side);
+    if (winLine) {
+      return {
+        ...game,
+        status: 'finished',
+        winner: side,
+        score: { ...game.score, [side]: game.score[side] + 1 },
+        board: { ...game.board, cells: nextCells, winLine, lastColumn: column, turn: null },
+      };
+    }
+    if (nextCells.every(Boolean)) {
+      return {
+        ...game,
+        status: 'finished',
+        winner: 'draw',
+        score: { ...game.score, draws: game.score.draws + 1 },
+        board: { ...game.board, cells: nextCells, winLine: null, lastColumn: column, turn: null },
+      };
+    }
+    return {
+      ...game,
+      board: { ...game.board, cells: nextCells, lastColumn: column, turn: other },
+    };
+  }
+
+  return null;
+}

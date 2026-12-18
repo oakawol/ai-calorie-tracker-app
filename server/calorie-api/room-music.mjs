@@ -304,7 +304,7 @@ function clampPositionMs(value) {
 
 // Pure playback transition used by the server and covered by unit tests.
 // queueIds is the ordered queue. The caller persists and broadcasts.
-export function applyMusicControl(state, action, serverNowMs, queueIds) {
+export function applyMusicControl(state, action, serverNowMs, queueIds, durationByQueueId = null) {
   const current = {
     currentQueueId: state?.currentQueueId || null,
     status: ['playing', 'paused', 'idle'].includes(state?.status) ? state.status : 'idle',
@@ -350,8 +350,9 @@ export function applyMusicControl(state, action, serverNowMs, queueIds) {
   }
   if (type === 'play_item') {
     if (!queue.includes(action?.queueId)) return null;
+    const nextDuration = clampPositionMs(durationByQueueId?.[action.queueId]) ?? 0;
     return {
-      state: { ...current, currentQueueId: action.queueId, status: 'playing', positionMs: 0, updatedAt: serverNowMs, durationMs: 0 },
+      state: { ...current, currentQueueId: action.queueId, status: 'playing', positionMs: 0, updatedAt: serverNowMs, durationMs: nextDuration },
       changed: true,
     };
   }
@@ -361,6 +362,7 @@ export function applyMusicControl(state, action, serverNowMs, queueIds) {
     }
     const index = queue.indexOf(current.currentQueueId);
     const nextId = index >= 0 ? queue[index + 1] || null : queue[0] || null;
+    const nextDuration = nextId ? (clampPositionMs(durationByQueueId?.[nextId]) ?? 0) : 0;
     return {
       state: {
         ...current,
@@ -368,7 +370,7 @@ export function applyMusicControl(state, action, serverNowMs, queueIds) {
         status: nextId ? 'playing' : 'idle',
         positionMs: 0,
         updatedAt: serverNowMs,
-        durationMs: 0,
+        durationMs: nextDuration,
       },
       changed: true,
     };
@@ -381,8 +383,8 @@ export function applyMusicControl(state, action, serverNowMs, queueIds) {
   }
   if (type === 'duration') {
     const durationMs = clampPositionMs(action?.durationMs);
-    if (!current.currentQueueId || action?.queueId !== current.currentQueueId || !durationMs) return null;
-    if (durationMs === current.durationMs) return { state: current, changed: false };
+    if (!current.currentQueueId || action?.queueId !== current.currentQueueId || !durationMs || durationMs < 1000) return null;
+    if (current.durationMs > 0 || durationMs === current.durationMs) return { state: current, changed: false };
     return {
       state: {
         ...current,

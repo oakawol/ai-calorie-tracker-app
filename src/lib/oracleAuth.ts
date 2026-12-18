@@ -4,7 +4,11 @@ import { stripJpegMetadataBase64 } from '../../shared/mealPhoto';
 
 export const CALORIE_API_URL = (process.env.EXPO_PUBLIC_CALORIE_API_URL || 'https://oakawol.online/calorie-api').replace(/\/+$/, '');
 const TOKEN_KEY = 'reshape.oracle.session.v1';
-const OPTIONS: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
+const OPTIONS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: Object.prototype.hasOwnProperty.call(SecureStore, 'AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY')
+    ? SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY
+    : SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+};
 let webToken: string | null = null;
 
 export interface OracleUser { id: string; email: string }
@@ -246,11 +250,18 @@ export async function oracleCreateChatConversation(): Promise<ChatConversation> 
   if (!conversation?.id) throw new Error('A new chat could not be started. Please try again shortly.');
   return conversation;
 }
-export async function oracleChatConversationMessages(id: string): Promise<{ conversation: ChatConversation | null; messages: ChatMessage[]; smartAvailable: boolean }> {
-  const body = await call(`/chat/conversations/${encodeURIComponent(id)}`, {}, true);
+export async function oracleChatConversationMessages(
+  id: string,
+  options: { limit?: number; before?: number } = {},
+): Promise<{ conversation: ChatConversation | null; messages: ChatMessage[]; hasMore: boolean; smartAvailable: boolean }> {
+  const params = new URLSearchParams();
+  params.set('limit', String(options.limit ?? 20));
+  if (options.before && options.before > 0) params.set('before', String(Math.floor(options.before)));
+  const body = await call(`/chat/conversations/${encodeURIComponent(id)}?${params.toString()}`, {}, true);
   return {
     conversation: (body.conversation as ChatConversation | undefined) ?? null,
     messages: Array.isArray(body.messages) ? body.messages as ChatMessage[] : [],
+    hasMore: body.hasMore === true,
     smartAvailable: body.smartAvailable === true,
   };
 }

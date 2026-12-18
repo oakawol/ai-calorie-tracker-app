@@ -114,7 +114,10 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   const visible = !!message && !message.deleted;
 
   useEffect(() => {
-    if (!visible) { setShowMore(false); setChargingEmoji(null); progress.setValue(0); return; }
+    setShowMore(false);
+    setChargingEmoji(null);
+    progress.setValue(0);
+    if (!visible) return;
     Animated.spring(progress, { toValue: 1, damping: 18, stiffness: 260, mass: 0.78, useNativeDriver: true }).start();
   }, [progress, visible, message?.id]);
 
