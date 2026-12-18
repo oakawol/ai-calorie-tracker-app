@@ -128,7 +128,7 @@ describe('photo orientation', () => {
 
   it('bakes server preview thumbnail wallpaper icon profile and meal orientation', () => {
     const server = read('server/calorie-api/server.mjs');
-    expect(server).toContain("'-y', '-autorotate', '-i', sourcePath, '-frames:v', '1'");
+    expect(server).toContain("'-y', '-autorotate', '1', '-i', sourcePath, '-frames:v', '1'");
     expect(server).toContain("min(4096,iw)");
     expect(server).toContain('normalizeOrientedImageBuffer(rawBuffer, mimeType, 1600)');
     expect(server).toContain('normalizeOrientedImageBuffer(rawBuffer, mimeType, 512)');

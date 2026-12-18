@@ -959,8 +959,7 @@ export function roomMediaCachedUriSync(roomId: string, message: RoomMessage): st
 export function roomMediaThumbCachedUriSync(roomId: string, message: RoomMessage): string | null {
   const kind = chatMediaCacheKind(message.kind);
   if (!kind || message.deleted || message.queued) return null;
-  return cachedChatMediaThumbUriSync(roomId, message.id, kind)
-    ?? (kind === 'photo' ? cachedChatMediaUriSync(roomId, roomImageDisplayCacheId(message), kind) : null);
+  return cachedChatMediaThumbUriSync(roomId, message.id, kind);
 }
 
 export function removeCachedRoomMedia(roomId: string, message: RoomMessage): void {
@@ -1007,7 +1006,6 @@ function cachedThumb(
     const kind = chatMediaCacheKind(message.kind);
     const saved = kind
       ? cachedChatMediaThumbUriSync(roomId, message.id, kind, accountId)
-        ?? (kind === 'photo' ? cachedChatMediaUriSync(roomId, roomImageDisplayCacheId(message), kind, accountId) : null)
       : null;
     if (saved) return Promise.resolve(saved);
   }
