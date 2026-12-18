@@ -86,6 +86,20 @@ describe('chat media phone cache', () => {
     expect(modal).toContain('roomVideoSource(roomId, message.id, message)');
   });
 
+  it('keeps a photo burst light and replies to the open photo', () => {
+    const screen = read('client/screens/RoomChatScreen.tsx');
+    const roomChat = read('src/lib/roomChat.ts');
+    expect(screen).toContain('primeRoomMediaCache(event.roomId, [event.message], { media: false })');
+    expect(screen).not.toContain('.catch(() => roomImageFileUri(roomId, message))');
+    expect(screen).toContain('cachePolicy="disk"');
+    expect(roomChat).toContain('THUMB_DOWNLOAD_LIMIT = 3');
+    expect(roomChat).toContain("queued.phase === 'media' && !keep.has(queued.message.id)");
+    expect(screen).toContain('Reply to this photo');
+    expect(screen).toContain('text, replyTo: messageId');
+    expect(screen).toContain('bottom: composerBottom');
+    expect(screen).not.toContain('roomImageFullLabel(fullImage.message)');
+  });
+
   it('saves the original video instead of the phone preview', () => {
     const actions = read('src/lib/roomVideoActions.ts');
     expect(actions).toContain('roomOriginalSource(roomId, message.id)');

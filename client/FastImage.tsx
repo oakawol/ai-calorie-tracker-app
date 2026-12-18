@@ -68,10 +68,11 @@ export interface FastImageProps {
   resizeMode?: 'cover' | 'contain' | 'stretch' | 'center';
   accessibilityLabel?: string;
   recyclingKey?: string;
+  cachePolicy?: 'none' | 'disk' | 'memory' | 'memory-disk';
   onLoad?: () => void;
 }
 
-function FastImage({ uri, source, style, resizeMode = 'cover', accessibilityLabel, recyclingKey, onLoad }: FastImageProps) {
+function FastImage({ uri, source, style, resizeMode = 'cover', accessibilityLabel, recyclingKey, cachePolicy = 'memory-disk', onLoad }: FastImageProps) {
   const ExpoImage = loadExpoImage();
   if (ExpoImage) {
     return (
@@ -79,7 +80,7 @@ function FastImage({ uri, source, style, resizeMode = 'cover', accessibilityLabe
         source={source ?? { uri: uri ?? '' }}
         style={style}
         contentFit={resizeMode === 'stretch' ? 'fill' : resizeMode === 'center' ? 'none' : resizeMode}
-        cachePolicy="memory-disk"
+        cachePolicy={cachePolicy}
         recyclingKey={recyclingKey ?? uri ?? undefined}
         transition={0}
         accessibilityLabel={accessibilityLabel}

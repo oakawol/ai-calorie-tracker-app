@@ -40,7 +40,7 @@ import RoomMusicParty from '../RoomMusicParty';
 import { oracleChatConversations } from '../../src/lib/oracleAuth';
 import { copyRoomImage, copyRoomText, saveRoomImageToGallery, shareRoomImage } from '../../src/lib/roomImageActions';
 import { saveRoomPhotoWithProgress, type RoomPhotoSaveProgress } from '../../src/lib/roomPhotoActions';
-import { isRoomStickerImage, isSupportedRoomImageMimeType, resolveRoomImageMimeType, roomImageFullLabel, roomImageMimeType, roomImageNeedsSafePreview } from '../../shared/roomImage';
+import { isRoomStickerImage, isSupportedRoomImageMimeType, resolveRoomImageMimeType, roomImageMimeType, roomImageNeedsSafePreview } from '../../shared/roomImage';
 import { classifyRoomMediaFile, ROOM_MEDIA_LIMITS } from '../../shared/roomMediaFormats';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 import ProfileAvatar from '../ProfileAvatar';
@@ -1048,7 +1048,6 @@ function ImageBubble({ roomId, message, onOpen, onLongPress }: { roomId: string;
     setUri(null);
     // Bubble shows the saved quality 80 thumbnail. Tap opens the original.
     roomImageThumbDataUri(roomId, message.id, message)
-      .catch(() => roomImageFileUri(roomId, message))
       .then(value => { if (alive) setUri(value); })
       .catch(() => { if (alive) setFailed(true); });
     return () => { alive = false; };
@@ -1063,7 +1062,7 @@ function ImageBubble({ roomId, message, onOpen, onLongPress }: { roomId: string;
   );
   return (
     <FeedbackPressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)}>
-      <EnterMotion><FastImage uri={uri} recyclingKey={message.id} style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }]} resizeMode={sticker ? 'contain' : 'cover'} /></EnterMotion>
+      <EnterMotion><FastImage uri={uri} recyclingKey={message.id} cachePolicy="disk" style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }]} resizeMode={sticker ? 'contain' : 'cover'} /></EnterMotion>
       {isHdRoomImage(message) && !sticker && (
         <View style={{ position: 'absolute', right: 8, bottom: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
           <Text style={{ color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '900', letterSpacing: 0.6, includeFontPadding: true }}>HD</Text>
@@ -1094,14 +1093,13 @@ function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { 
     if (saved) { setUri(saved); return () => { alive = false; }; }
     setUri(null);
     roomImageThumbDataUri(roomId, message.id, message)
-      .catch(() => roomImageFileUri(roomId, message))
       .then(value => { if (alive) setUri(value); })
       .catch(() => undefined);
     return () => { alive = false; };
   }, [roomId, message.id, message.localUri]);
   return (
     <FeedbackPressable accessibilityLabel="Open album photo" onPress={onPress} onLongPress={onLongPress} style={[style, { overflow: 'hidden', backgroundColor: '#111111' }]}>
-      {!!uri && !(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) && <FastImage uri={uri} recyclingKey={message.id} style={{ width: '100%', height: '100%' }} resizeMode="cover" />}
+      {!!uri && !(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) && <FastImage uri={uri} recyclingKey={message.id} cachePolicy="disk" style={{ width: '100%', height: '100%' }} resizeMode="cover" />}
       {(!uri || (message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType))) && (
         <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
           <ActivityIndicator color="#FFFFFF" />
@@ -1202,7 +1200,7 @@ function VideoBubble({ roomId, message, colors, onOpen }: { roomId: string; mess
   return (
     <FeedbackPressable accessibilityLabel="Open video full screen" onPress={() => onOpen(message)} style={styles.imageBox}>
       {thumb
-        ? <FastImage uri={thumb} recyclingKey={message.id} style={[styles.imageBox, { position: 'absolute' }]} resizeMode="cover" />
+        ? <FastImage uri={thumb} recyclingKey={message.id} cachePolicy="disk" style={[styles.imageBox, { position: 'absolute' }]} resizeMode="cover" />
         : <View style={[styles.imageBox, { position: 'absolute', backgroundColor: 'rgba(0,0,0,0.35)' }]} />}
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
         <View style={[styles.voicePlay, { backgroundColor: 'rgba(0,0,0,0.55)', width: 52, height: 52, borderRadius: 26 }]}>
@@ -1772,6 +1770,9 @@ export default function RoomChatScreen() {
   const [fullImageSaveState, setFullImageSaveState] = useState<FullImageSaveState>('idle');
   const [fullImageSaveProgress, setFullImageSaveProgress] = useState<RoomPhotoSaveProgress>({ writtenBytes: 0, totalBytes: 0, fraction: 0 });
   const [fullImageSaveError, setFullImageSaveError] = useState('');
+  const [fullImageReply, setFullImageReply] = useState('');
+  const [fullImageReplySending, setFullImageReplySending] = useState(false);
+  const [fullImageReplySent, setFullImageReplySent] = useState(false);
   const fullImageSaveMessageRef = useRef('');
   const fullImageScale = useRef(new Animated.Value(1)).current;
   const fullImageTranslateX = useRef(new Animated.Value(0)).current;
@@ -2188,7 +2189,7 @@ export default function RoomChatScreen() {
     const socket = connectRoomSocket(event => {
       if (event.type === 'message') {
         socketRef.current?.sendDelivered(event.roomId, event.message.createdAt);
-        if (!event.message.deleted) primeRoomMediaCache(event.roomId, [event.message]);
+        if (!event.message.deleted) primeRoomMediaCache(event.roomId, [event.message], { media: false });
         if (activeRoomRef.current === event.roomId) {
           setMessages(current => {
             if (current.some(item => item.id === event.message.id)) {
@@ -3343,6 +3344,9 @@ export default function RoomChatScreen() {
     clearFullImageTap();
     resetFullImageZoom();
     resetFullImageSave();
+    setFullImageReply('');
+    setFullImageReplySent(false);
+    Keyboard.dismiss();
     setFullImageControls(true);
     setFullImage(null);
   };
@@ -3359,7 +3363,7 @@ export default function RoomChatScreen() {
     const request = fullImageRequestRef.current + 1;
     fullImageRequestRef.current = request;
     clearFullImageTap();
-    if (fullImage?.message.id !== message.id) resetFullImageSave(message);
+    if (fullImage?.message.id !== message.id) { resetFullImageSave(message); setFullImageReply(''); setFullImageReplySent(false); }
     setFullImageControls(true);
     resetFullImageZoom();
     const labelMimeType = resolveRoomImageMimeType({
@@ -3551,8 +3555,28 @@ export default function RoomChatScreen() {
     fullImageTapTimerRef.current = setTimeout(() => {
       fullImageTapTimerRef.current = null;
       fullImageLastTapRef.current = 0;
-      setFullImageControls(!fullImageControlsVisibleRef.current);
+      if (keyboardOpen) { Keyboard.dismiss(); setFullImageControls(true); }
+      else setFullImageControls(!fullImageControlsVisibleRef.current);
     }, 280);
+  };
+
+  const sendFullImageReply = () => {
+    const text = fullImageReply.trim();
+    if (!activeRoom || !fullImage || !text || fullImageReplySending || fullImage.message.deleted || fullImage.message.queued) return;
+    const roomId = activeRoom.id;
+    const messageId = fullImage.message.id;
+    setFullImageReplySending(true);
+    setFullImageReplySent(false);
+    void enqueueMessage({
+      clientId: newClientMessageId(), roomId, kind: 'text',
+      text, replyTo: messageId, createdAt: Date.now(), attempts: 0,
+    }).then(() => {
+      setFullImageReply('');
+      setFullImageReplySent(true);
+      void hapticStrongSelection();
+    }).catch(() => {
+      setError('Reply could not be sent. Please try again.');
+    }).finally(() => setFullImageReplySending(false));
   };
 
   const saveFullImage = () => {
@@ -4663,10 +4687,10 @@ export default function RoomChatScreen() {
         viewabilityConfig={viewabilityConfig}
         scrollEventThrottle={16}
         bounces
-        initialNumToRender={16}
-        maxToRenderPerBatch={10}
-        windowSize={9}
-        removeClippedSubviews={false}
+        initialNumToRender={12}
+        maxToRenderPerBatch={6}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS === 'ios'}
         ref={listRef}
         data={displayItems}
         keyExtractor={item => item.kind === 'message' ? item.message.id : item.key}
@@ -5372,6 +5396,7 @@ export default function RoomChatScreen() {
         onSaved={() => showToast('Saved to Gallery')}
       />
       <Modal visible={!!fullImage} animationType="fade" presentationStyle="fullScreen" onRequestClose={closeFullImage}>
+        <KeyboardAvoidingView behavior={chatKeyboardBehavior(Platform.OS)} style={{ flex: 1, backgroundColor: colors.bg }}>
         <View {...fullImagePan.panHandlers} style={[styles.fullImageWrap, { backgroundColor: colors.bg }]}>
           <FeedbackPressable
             accessibilityLabel="Full screen photo"
@@ -5455,19 +5480,37 @@ export default function RoomChatScreen() {
               >
                 <Download size={22} color="#FFFFFF" strokeWidth={2.4} />
               </FeedbackPressable>
-              <View
-                pointerEvents="none"
-                style={{ position: 'absolute', alignSelf: 'center', bottom: insets.bottom + 18, maxWidth: '92%', minHeight: 34, borderRadius: 17, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 7, shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}
+              <Animated.View
+                style={{ position: 'absolute', left: 12, right: 12, bottom: composerBottom, minHeight: 54, borderRadius: 27, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.62)', flexDirection: 'row', alignItems: 'flex-end', paddingLeft: 16, paddingRight: 5, paddingVertical: 5, shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}
               >
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={{ color: '#FFFFFF', fontSize: 14, lineHeight: 18, fontWeight: '900', fontVariant: ['tabular-nums'], textShadowColor: 'rgba(0,0,0,0.45)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3, includeFontPadding: true }}>
-                  {roomImageFullLabel(fullImage.message)}
-                </Text>
-              </View>
+                <TextInput
+                  value={fullImageReply}
+                  onChangeText={value => { setFullImageReply(value); setFullImageReplySent(false); }}
+                  onFocus={() => setFullImageControls(true)}
+                  placeholder={fullImageReplySent ? 'Reply sent. Write another reply' : 'Reply to this photo'}
+                  placeholderTextColor="rgba(255,255,255,0.72)"
+                  multiline
+                  maxLength={4000}
+                  returnKeyType="send"
+                  blurOnSubmit={false}
+                  onSubmitEditing={sendFullImageReply}
+                  accessibilityLabel="Reply to this photo"
+                  style={{ flex: 1, minWidth: 0, maxHeight: 104, color: '#FFFFFF', fontSize: 16, lineHeight: 21, paddingTop: 9, paddingBottom: 9, paddingRight: 8, includeFontPadding: true }}
+                />
+                <FeedbackPressable
+                  accessibilityLabel="Send photo reply"
+                  disabled={!fullImageReply.trim() || fullImageReplySending || !!fullImage.message.queued}
+                  onPress={sendFullImageReply}
+                  style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: fullImageReply.trim() ? dm.accent : 'rgba(255,255,255,0.18)', alignItems: 'center', justifyContent: 'center', opacity: fullImageReplySending ? 0.65 : 1 }}
+                >
+                  {fullImageReplySending ? <ActivityIndicator color="#FFFFFF" /> : fullImageReplySent && !fullImageReply.trim() ? <Check size={21} color="#FFFFFF" strokeWidth={3} /> : <Send size={20} color="#FFFFFF" strokeWidth={2.5} />}
+                </FeedbackPressable>
+              </Animated.View>
             </Animated.View>
           )}
 
           {!!fullImage && fullImageSaveState === 'saving' && (
-            <View style={{ position: 'absolute', left: 52, right: 52, bottom: insets.bottom + 72, borderRadius: 20, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.48)', paddingHorizontal: 16, paddingVertical: 14, gap: 10 }}>
+            <View style={{ position: 'absolute', left: 52, right: 52, bottom: insets.bottom + 84, borderRadius: 20, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.48)', paddingHorizontal: 16, paddingVertical: 14, gap: 10 }}>
               <Text style={{ color: '#FFFFFF', fontSize: 15, lineHeight: 20, fontWeight: '900', textAlign: 'center', fontVariant: ['tabular-nums'], includeFontPadding: true }}>
                 Saving · {Math.round(fullImageSaveProgress.fraction * 100)}%
               </Text>
@@ -5478,7 +5521,7 @@ export default function RoomChatScreen() {
           )}
 
           {!!fullImage && fullImageSaveState === 'saved' && (
-            <View pointerEvents="none" style={{ position: 'absolute', left: 52, right: 52, bottom: insets.bottom + 72, minHeight: 50, borderRadius: 25, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.48)', paddingHorizontal: 18, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 }}>
+            <View pointerEvents="none" style={{ position: 'absolute', left: 52, right: 52, bottom: insets.bottom + 84, minHeight: 50, borderRadius: 25, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.48)', paddingHorizontal: 18, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 }}>
               <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: '#2ECC71', alignItems: 'center', justifyContent: 'center' }}>
                 <Check size={16} color="#FFFFFF" strokeWidth={3} />
               </View>
@@ -5487,7 +5530,7 @@ export default function RoomChatScreen() {
           )}
 
           {!!fullImage && fullImageSaveState === 'permission' && (
-            <View style={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + 72, borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.72)', padding: 18, alignItems: 'center', gap: 12 }}>
+            <View style={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + 84, borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.72)', padding: 18, alignItems: 'center', gap: 12 }}>
               <Text style={{ color: '#FFFFFF', fontSize: 19, lineHeight: 24, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>Gallery permission is off</Text>
               <View style={{ alignSelf: 'stretch', flexDirection: 'row', gap: 10 }}>
                 <FeedbackPressable
@@ -5509,7 +5552,7 @@ export default function RoomChatScreen() {
           )}
 
           {!!fullImage && fullImageSaveState === 'error' && (
-            <View style={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + 72, borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.72)', padding: 18, gap: 12 }}>
+            <View style={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + 84, borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.72)', padding: 18, gap: 12 }}>
               <Text style={{ color: '#FFFFFF', fontSize: 16, lineHeight: 22, fontWeight: '800', textAlign: 'center', includeFontPadding: true }}>{fullImageSaveError}</Text>
               <View style={{ flexDirection: 'row', gap: 10 }}>
                 <FeedbackPressable
@@ -5530,6 +5573,7 @@ export default function RoomChatScreen() {
             </View>
           )}
         </View>
+        </KeyboardAvoidingView>
       </Modal>
     </KeyboardAvoidingView>
     </ChatTransition>

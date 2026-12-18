@@ -923,6 +923,23 @@ function roomImageCacheFormat(
 // Reopening a chat shows saved media from the first frame offline.
 const thumbCache = new Map<string, Promise<string>>();
 const THUMB_CACHE_MAX = 140;
+const THUMB_DOWNLOAD_LIMIT = 3;
+let thumbDownloadsActive = 0;
+const thumbDownloadWaiters: (() => void)[] = [];
+async function withThumbDownloadLimit<T>(work: () => Promise<T>): Promise<T> {
+  if (thumbDownloadsActive >= THUMB_DOWNLOAD_LIMIT) {
+    await new Promise<void>(resolve => thumbDownloadWaiters.push(resolve));
+  } else {
+    thumbDownloadsActive += 1;
+  }
+  try {
+    return await work();
+  } finally {
+    const next = thumbDownloadWaiters.shift();
+    if (next) next();
+    else thumbDownloadsActive = Math.max(0, thumbDownloadsActive - 1);
+  }
+}
 export function clearRoomThumbCache(): void {
   thumbCache.clear();
 }
@@ -995,7 +1012,7 @@ function cachedThumb(
     thumbCache.set(key, hit);
     return hit;
   }
-  const job = (async () => {
+  const job = withThumbDownloadLimit(async () => {
     const kind = message ? chatMediaCacheKind(message.kind) : null;
     if (message && kind) {
       let downloaded: { bytes: Uint8Array; mimeType: string } | null = null;
@@ -1020,7 +1037,7 @@ function cachedThumb(
     }
     const { bytes, mimeType } = await roomThumbBytes(roomId, messageId);
     return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
-  })();
+  });
   thumbCache.set(key, job);
   if (thumbCache.size > THUMB_CACHE_MAX) {
     const oldest = thumbCache.keys().next().value;
@@ -1278,11 +1295,22 @@ async function runRoomMediaPrimeQueue(): Promise<void> {
 
 // Save the last ten photos and last ten videos from known chat messages.
 // Work runs one file at a time so chat opening stays smooth.
-export function primeRoomMediaCache(roomId: string, messages: RoomMessage[]): void {
+export function primeRoomMediaCache(roomId: string, messages: RoomMessage[], options?: { media?: boolean }): void {
   const accountId = activeChatMediaCacheAccount();
   if (!accountId) return;
   const window = selectChatMediaCacheWindow(messages);
-  for (const phase of ['thumb', 'media'] as const) {
+  if (options?.media !== false) {
+    const keep = new Set(window.map(message => message.id));
+    for (let index = mediaPrimeQueue.length - 1; index >= 0; index -= 1) {
+      const queued = mediaPrimeQueue[index]!;
+      if (queued.accountId === accountId && queued.roomId === roomId && queued.phase === 'media' && !keep.has(queued.message.id)) {
+        mediaPrimeQueue.splice(index, 1);
+        mediaPrimeKeys.delete(`${queued.accountId}:${queued.roomId}:${queued.message.id}:media`);
+      }
+    }
+  }
+  const phases = options?.media === false ? ['thumb'] as const : ['thumb', 'media'] as const;
+  for (const phase of phases) {
     for (const message of window) {
       const kind = chatMediaCacheKind(message.kind);
       if (!kind) continue;
