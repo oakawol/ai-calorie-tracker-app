@@ -33,7 +33,7 @@ describe('Gemini Transcribe Live voice logging', () => {
     for (const text of [
       'Log food by voice', 'Hindi · English', 'Starting recording…', 'Recording · Listening… words appear live', 'Recording confirmed. Tap Stop when you finish speaking.', 'Analyzing recording…', 'Nothing is logged until you confirm the words and ingredients.', 'Try again', 'Open Settings', 'onPressIn',
       'What you said', 'Gemini Transcribe Live writes the words.',
-      'Qwen3.7 then finds food and quantity. Branded items are searched on Exa.', '✕  Cancel', '■  Stop',
+      'GPT-6 Luna then finds food and quantity. Branded items are searched on Exa.', '✕  Cancel', '■  Stop',
       'What AI heard', 'Edit transcript', 'Re-record', 'Use this',
       'IngredientBreakdown',
       'Breakfast', 'Lunch', 'Snacks', 'Dinner', '+ Add to',
@@ -49,7 +49,7 @@ describe('Gemini Transcribe Live voice logging', () => {
     const settings = readFileSync('client/screens/SettingsScreen.tsx', 'utf8');
     expect(settings).toContain('Gemini Transcribe Live 1');
     expect(settings).toContain('Gemini Transcribe 1');
-    expect(settings).toContain('Voice food logging uses Qwen3.7 Flash to find each food and quantity');
+    expect(settings).toContain('Typed food logging and voice food logging use GPT-6 Luna to find each food and quantity');
   });
 
   it('keeps the server chain live first and recorded second', () => {

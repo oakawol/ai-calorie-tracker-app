@@ -119,16 +119,16 @@ test('health reports scanner not configured and published update', async t => {
   const { base } = await startServer(t);
   const health = await (await fetch(`${base}/health`)).json();
   assert.equal(health.scannerConfigured, false);
-  assert.equal(health.scannerModel, 'alibaba/qwen3.7-flash');
-  assert.equal(health.scannerFallbackModel, 'tencent/hy4-flash');
+  assert.equal(health.scannerModel, 'openai/gpt-6-luna');
+  assert.equal(health.scannerFallbackModel, 'alibaba/qwen3.7-flash');
   assert.equal(health.scannerSecondFallbackModel, 'gemini-3.5-flash-lite');
   assert.equal(health.scannerThirdFallbackModel, 'command-a-vision-07-2025');
-  assert.deepEqual(health.scannerChain, ['alibaba/qwen3.7-flash', 'tencent/hy4-flash', 'gemini-3.5-flash-lite', 'command-a-vision-07-2025']);
-  assert.equal(health.scannerExtractionModel, 'alibaba/qwen3.7-flash');
+  assert.deepEqual(health.scannerChain, ['openai/gpt-6-luna', 'alibaba/qwen3.7-flash', 'gemini-3.5-flash-lite', 'command-a-vision-07-2025']);
+  assert.equal(health.scannerExtractionModel, 'openai/gpt-6-luna');
   assert.equal(health.pollinationsConfigured, false);
   assert.equal(health.vercelGatewayConfigured, false);
   assert.equal(health.vercelGatewayModel, 'alibaba/qwen3.7-flash');
-  assert.equal(health.scannerProvider, 'vercel-ai-gateway');
+  assert.equal(health.scannerProvider, 'pollinations');
   assert.equal(health.scannerVisionFallbackConfigured, false);
   assert.equal(health.scannerMultiImage, true);
   assert.equal(health.foodSpriteConfigured, false);
@@ -137,11 +137,12 @@ test('health reports scanner not configured and published update', async t => {
   assert.equal(health.foodImageStyleVersion, 'flux-food-v1');
   assert.equal(health.chatModel, 'gemini-3.5-flash-lite');
   assert.equal(health.chatFallbackModel, '@cf/google/gemma-4-26b-a4b-it');
-  assert.equal(health.typedLoggingModel, '@cf/google/gemma-4-26b-a4b-it');
-  assert.equal(health.typedLoggingFallbackModel, 'gemini-3.5-flash-lite');
+  assert.equal(health.typedLoggingModel, 'openai/gpt-6-luna');
+  assert.equal(health.typedLoggingFallbackModel, 'alibaba/qwen3.7-flash');
+  assert.equal(health.typedLoggingSecondFallbackModel, 'gemini-3.5-flash-lite');
   assert.equal(health.voiceLoggingLiveModel, 'gemini-transcribe-live-1');
-  assert.equal(health.voiceLoggingParserModel, 'alibaba/qwen3.7-flash');
-  assert.equal(health.voiceLoggingParserFallbackModel, 'tencent/hy4-flash');
+  assert.equal(health.voiceLoggingParserModel, 'openai/gpt-6-luna');
+  assert.equal(health.voiceLoggingParserFallbackModel, 'alibaba/qwen3.7-flash');
   assert.equal(health.voiceLoggingParserSecondFallbackModel, 'gemini-3.5-flash-lite');
   assert.equal(health.coachVoiceModel, 'gemini-4-live');
   assert.equal(health.coachVoiceFallbackModel, 'gemini-3.8-live');
@@ -985,7 +986,7 @@ test('identity rescue searches Exa when full Gemini and Command estimates fail',
 
 
 
-test('Qwen3.7 Flash reads photo first and extracts Exa packet nutrition first', async t => {
+test('GPT-6 Luna reads photo first and extracts Exa packet nutrition first', async t => {
   const models = [];
   const upstream = http.createServer((req, res) => {
     let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
@@ -999,14 +1000,14 @@ test('Qwen3.7 Flash reads photo first and extracts Exa packet nutrition first', 
       }
       const parsed = JSON.parse(body);
       models.push(parsed.model);
-      assert.equal(parsed.model, 'alibaba/qwen3.7-flash');
-      assert.equal(parsed.reasoning_effort, 'none');
-      assert.ok(parsed.max_completion_tokens >= 2000);
+      assert.equal(parsed.model, 'openai/gpt-6-luna');
+      assert.equal(parsed.reasoning_effort, 'medium');
+      assert.ok(parsed.max_tokens >= 2000);
       const prompt = typeof parsed.messages[0].content === 'string'
         ? parsed.messages[0].content
         : parsed.messages[0].content.map(part => part.text || '').join('\n');
       if (prompt.includes('exa search results')) {
-        assert.equal(typeof parsed.messages[0].content, 'string');
+        assert.equal(Array.isArray(parsed.messages[0].content), true);
         return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
           exact_match: true, brand: 'Kurkure', product_name: 'Jowar Puffs', variant: 'Chatpata Masala', price_inr: 20,
           claims: ['Power of Millet', 'Baked Not Fried', 'Made with No Palm Oil'], pack_weight_g: 56.2, serving_size_g: 20,
@@ -1037,14 +1038,14 @@ test('Qwen3.7 Flash reads photo first and extracts Exa packet nutrition first', 
   });
   const health = await (await fetch(`${base}/health`)).json();
   assert.equal(health.pollinationsConfigured, true);
-  assert.equal(health.scannerModel, 'alibaba/qwen3.7-flash');
-  assert.equal(health.scannerFallbackModel, 'tencent/hy4-flash');
+  assert.equal(health.scannerModel, 'openai/gpt-6-luna');
+  assert.equal(health.scannerFallbackModel, 'alibaba/qwen3.7-flash');
   assert.equal(health.scannerSecondFallbackModel, 'gemini-3.5-flash-lite');
   assert.equal(health.scannerThirdFallbackModel, 'command-a-vision-07-2025');
-  assert.deepEqual(health.scannerChain, ['alibaba/qwen3.7-flash', 'tencent/hy4-flash', 'gemini-3.5-flash-lite', 'command-a-vision-07-2025']);
-  assert.equal(health.scannerExtractionModel, 'alibaba/qwen3.7-flash');
-  assert.equal(health.scannerExtractionFallbackModel, 'tencent/hy4-flash');
-  assert.equal(health.scannerProvider, 'vercel-ai-gateway');
+  assert.deepEqual(health.scannerChain, ['openai/gpt-6-luna', 'alibaba/qwen3.7-flash', 'gemini-3.5-flash-lite', 'command-a-vision-07-2025']);
+  assert.equal(health.scannerExtractionModel, 'openai/gpt-6-luna');
+  assert.equal(health.scannerExtractionFallbackModel, 'alibaba/qwen3.7-flash');
+  assert.equal(health.scannerProvider, 'pollinations');
   const response = await fetch(`${base}/scanner/photo`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
     body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.alloc(300, 7).toString('base64') }),
@@ -1053,24 +1054,24 @@ test('Qwen3.7 Flash reads photo first and extracts Exa packet nutrition first', 
   const result = await response.json();
   assert.equal(result.pack_weight_grams, 56.2);
   assert.equal(result.estimated_calories, 292);
-  assert.deepEqual(models, ['alibaba/qwen3.7-flash', 'alibaba/qwen3.7-flash']);
+  assert.deepEqual(models, ['openai/gpt-6-luna', 'openai/gpt-6-luna']);
 });
 
-test('Qwen3.7 invalid JSON falls back to Hy4 Pollinations', async t => {
+test('GPT-6 Luna invalid JSON falls back to Qwen3.7 Vercel', async t => {
   const models = [];
   const upstream = http.createServer((req, res) => {
     let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
       const parsed = JSON.parse(body);
       models.push(parsed.model);
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      if (parsed.model === 'alibaba/qwen3.7-flash') {
-        assert.equal(parsed.reasoning_effort, 'none');
-        assert.ok(parsed.max_completion_tokens >= 2000);
+      if (parsed.model === 'openai/gpt-6-luna') {
+        assert.equal(parsed.reasoning_effort, 'medium');
+        assert.ok(parsed.max_tokens >= 2000);
         return res.end(JSON.stringify({ choices: [{ message: { content: 'not json' } }] }));
       }
-      assert.equal(parsed.model, 'tencent/hy4-flash');
+      assert.equal(parsed.model, 'alibaba/qwen3.7-flash');
       assert.equal(parsed.reasoning_effort, 'none');
-      assert.ok(parsed.max_tokens >= 2000);
+      assert.ok(parsed.max_completion_tokens >= 2000);
       return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
         food_name: 'Dal and chapati', serving_description: '1 plate', quantity: '1 plate',
         estimated_calories: 520, protein_g: 18, carbs_g: 78, fat_g: 14, fiber_g: 9, sugar_g: 4,
@@ -1098,7 +1099,7 @@ test('Qwen3.7 invalid JSON falls back to Hy4 Pollinations', async t => {
   });
   assert.equal(response.status, 200);
   assert.equal((await response.json()).food_name, 'Dal and chapati');
-  assert.deepEqual(models, ['alibaba/qwen3.7-flash', 'tencent/hy4-flash']);
+  assert.deepEqual(models, ['openai/gpt-6-luna', 'alibaba/qwen3.7-flash']);
 });
 
 test('Vercel Qwen3.7 reads photo first with reasoning none', async t => {
@@ -1153,7 +1154,7 @@ test('Vercel Qwen3.7 reads photo first with reasoning none', async t => {
 });
 
 
-test('Qwen3.7 packet not validated by Exa falls back to Hy4 identity and Exa', async t => {
+test('GPT-6 Luna packet not validated by Exa falls back to Qwen3.7 identity and Exa', async t => {
   const models = [];
   let exaCalls = 0;
   const upstream = http.createServer((req, res) => {
@@ -1183,7 +1184,7 @@ test('Qwen3.7 packet not validated by Exa falls back to Hy4 identity and Exa', a
           source_name: 'Blinkit', source_url: 'https://blinkit.com/prn/kurkure-chatpata-masala-jowar-puffs/prid/751634', confidence: 'high'
         }) } }] }));
       }
-      const variant = parsed.model === 'alibaba/qwen3.7-flash' ? 'Matpata Masala' : 'Chatpata Masala';
+      const variant = parsed.model === 'openai/gpt-6-luna' ? 'Matpata Masala' : 'Chatpata Masala';
       return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
         food_name: `Kurkure Jowar Puffs ${variant}`, brand: 'Kurkure', product_variant: variant, price_inr: 20,
         claims: ['Made with No Palm Oil'], printed_per_serve_calories: 104,
@@ -1210,8 +1211,8 @@ test('Qwen3.7 packet not validated by Exa falls back to Hy4 identity and Exa', a
   assert.equal(result.pack_weight_grams, 56.2);
   assert.equal(result.estimated_calories, 292);
   assert.deepEqual(result.source_badges, ['front', 'web_search', 'unknown']);
-  assert.equal(models[0], 'alibaba/qwen3.7-flash');
-  assert.ok(models.includes('tencent/hy4-flash'));
+  assert.equal(models[0], 'openai/gpt-6-luna');
+  assert.ok(models.includes('alibaba/qwen3.7-flash'));
   assert.ok(exaCalls >= 2);
 });
 

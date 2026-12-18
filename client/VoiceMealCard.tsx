@@ -583,7 +583,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
         <Text style={s.sub}>Mixed Hindi and English works too.</Text>
       </View>
       {waveform}
-      <Text style={[s.sub, { textAlign: 'center' }]}>Gemini Transcribe Live writes the words.{'\n'}Qwen3.7 then finds food and quantity. Branded items are searched on Exa.</Text>
+      <Text style={[s.sub, { textAlign: 'center' }]}>Gemini Transcribe Live writes the words.{'\n'}GPT-6 Luna then finds food and quantity. Branded items are searched on Exa.</Text>
       <View style={{ flexDirection: 'row', gap: 12 }}>
         <Button title="✕  Cancel" secondary style={{ flex: 1 }} onPress={reset} />
         <Button title="■  Stop" disabled={recordingState !== 'recording'} style={{ flex: 1.25 }} onPress={() => void stopListening()} />
