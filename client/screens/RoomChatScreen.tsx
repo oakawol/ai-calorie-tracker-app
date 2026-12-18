@@ -180,7 +180,7 @@ function SocialBreathingAura({ children }: { children: React.ReactNode }) {
   const reduced = useReducedMotion();
   const pulse = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    if (reduced) { pulse.setValue(0.4); return; }
+    if (reduced || Platform.OS === 'android') { pulse.setValue(0.35); return; }
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(pulse, { toValue: 1, duration: 2000, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
@@ -212,9 +212,9 @@ function SocialBreathingAura({ children }: { children: React.ReactNode }) {
 
 function StaggeredGlassRoom({ index, children }: { index: number; children: React.ReactNode }) {
   const reduced = useReducedMotion();
-  const anim = useRef(new Animated.Value(reduced || index >= 8 ? 1 : 0)).current;
+  const anim = useRef(new Animated.Value(reduced || Platform.OS === 'android' || index >= 8 ? 1 : 0)).current;
   useEffect(() => {
-    if (reduced || index >= 8) { anim.setValue(1); return; }
+    if (reduced || Platform.OS === 'android' || index >= 8) { anim.setValue(1); return; }
     Animated.timing(anim, {
       toValue: 1,
       duration: 280,

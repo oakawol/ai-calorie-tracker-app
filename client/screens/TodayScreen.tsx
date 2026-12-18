@@ -78,7 +78,7 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
     let loop: Animated.CompositeAnimation | null = null;
     let alive = true;
     void AccessibilityInfo.isReduceMotionEnabled().then(reduced => {
-      if (!alive || reduced) return;
+      if (!alive || reduced || Platform.OS === 'android') return;
       shimmerAnim.setValue(0);
       loop = Animated.loop(Animated.timing(shimmerAnim, { toValue: 1, duration: 1800, easing: Easing.inOut(Easing.quad), useNativeDriver: true }));
       loop.start();

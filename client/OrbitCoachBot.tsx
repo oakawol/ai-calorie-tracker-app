@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, AppState, Easing, View } from 'react-native';
+import { Animated, AppState, Easing, Platform, View } from 'react-native';
 import Svg, { Circle, Ellipse, G, Path, Text as SvgText } from 'react-native-svg';
 import type { CoachVoiceState } from '../shared/coachVoice';
 
@@ -65,7 +65,7 @@ export default function OrbitCoachBot({ state, volume, reducedMotion = false, si
       Animated.timing(sparkle, { toValue: 0, duration: 1150, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
     ]));
     ringLoop.start();
-    sparkleLoop.start();
+    if (Platform.OS !== 'android') sparkleLoop.start(); else sparkle.setValue(0.7);
     return () => { ringLoop.stop(); sparkleLoop.stop(); };
   }, [appActive, gaze, reducedMotion, ring, sparkle, state]);
 

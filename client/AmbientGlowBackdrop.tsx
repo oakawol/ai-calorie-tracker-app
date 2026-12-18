@@ -1,5 +1,5 @@
 import React, { useId } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 
 export default function AmbientGlowBackdrop({
@@ -14,8 +14,8 @@ export default function AmbientGlowBackdrop({
   isOled?: boolean;
 }) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
-  const peak = isOled ? 0.24 : 0.13;
-  const mid = isOled ? 0.08 : 0.04;
+  const peak = Platform.OS === 'android' ? (isOled ? 0.13 : 0.07) : (isOled ? 0.24 : 0.13);
+  const mid = Platform.OS === 'android' ? (isOled ? 0.04 : 0.02) : (isOled ? 0.08 : 0.04);
 
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
