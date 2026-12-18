@@ -118,7 +118,9 @@ test('health reports scanner not configured and published update', async t => {
   assert.equal(health.scannerConfigured, false);
   assert.equal(health.scannerModel, 'gemini-3.5-flash-lite');
   assert.equal(health.scannerFallbackModel, 'command-a-vision-07-2025');
-  assert.equal(health.scannerSecondFallbackModel, null);
+  assert.equal(health.scannerSecondFallbackModel, 'openai/gpt-5.4-mini');
+  assert.equal(health.vercelGatewayConfigured, false);
+  assert.equal(health.vercelGatewayModel, 'openai/gpt-5.4-mini');
   assert.equal(health.scannerProvider, 'google-gemini');
   assert.equal(health.scannerVisionFallbackConfigured, false);
   assert.equal(health.scannerMultiImage, true);
@@ -962,6 +964,56 @@ test('identity rescue searches Exa when full Gemini and Command estimates fail',
   assert.ok(calls.some(url => String(url).startsWith('/exa-search')));
 });
 
+
+test('Vercel GPT mini rescues photo after Gemini and Command fail', async t => {
+  const calls = [];
+  const upstream = http.createServer((req, res) => {
+    let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
+      calls.push(req.url);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (String(req.url).startsWith('/chat/completions')) {
+        const parsed = JSON.parse(body);
+        assert.equal(parsed.model, 'openai/gpt-5.4-mini');
+        assert.equal(parsed.reasoning_effort, 'low');
+        return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
+          food_name: 'Dal and chapati', serving_description: '1 plate', quantity: '1 plate',
+          estimated_calories: 520, protein_g: 18, carbs_g: 78, fat_g: 14, fiber_g: 9, sugar_g: 4,
+          sodium_mg: 620, saturated_fat_g: 3, confidence: 'medium',
+          ingredients: [
+            { name: 'Dal', quantity: '1 bowl', estimated_calories: 220, protein_g: 12, carbs_g: 30, fat_g: 6, fiber_g: 7, sugar_g: 3, sodium_mg: 420, saturated_fat_g: 1 },
+            { name: 'Chapati', quantity: '3 pieces', estimated_calories: 300, protein_g: 6, carbs_g: 48, fat_g: 8, fiber_g: 2, sugar_g: 1, sodium_mg: 200, saturated_fat_g: 2 },
+          ],
+        }) } }] }));
+      }
+      if (String(req.url).startsWith('/v2/chat')) {
+        return res.end(JSON.stringify({ message: { content: [{ type: 'text', text: JSON.stringify({ food_name: 'Unknown' }) }] } }));
+      }
+      return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+        food_name: 'Unknown', serving_description: '1 plate', estimated_calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0, confidence: 'low'
+      }) }] } }] }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
+  const { base } = await startServer(t, {
+    GEMINI_API_KEY: 'test-gemini-key', GEMINI_API_BASE: upstreamBase,
+    COHERE_API_KEY: 'test-cohere-key', COHERE_API_BASE: upstreamBase,
+    AI_GATEWAY_API_KEY: 'test-vercel-key', AI_GATEWAY_API_BASE: upstreamBase,
+    OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
+  });
+  const health = await (await fetch(`${base}/health`)).json();
+  assert.equal(health.vercelGatewayConfigured, true);
+  const response = await fetch(`${base}/scanner/photo`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.alloc(300, 7).toString('base64') }),
+  });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.food_name, 'Dal and chapati');
+  assert.equal(result.estimated_calories, 520);
+  assert.ok(calls.some(url => String(url).startsWith('/chat/completions')));
+});
 
 test('packet scan sends front and back label together to Gemini 3.5 Flash Lite', async t => {
   const upstream = http.createServer((req, res) => {

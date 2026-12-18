@@ -88,6 +88,9 @@ const EXA_SEARCH_API_BASE = (process.env.EXA_SEARCH_API_BASE || 'https://api.exa
 const COHERE_API_KEY = process.env.COHERE_API_KEY || '';
 const COHERE_VISION_MODEL = process.env.COHERE_VISION_MODEL || 'command-a-vision-07-2025';
 const COHERE_API_BASE = (process.env.COHERE_API_BASE || 'https://api.cohere.com').replace(/\/+$/, '');
+const AI_GATEWAY_API_KEY = process.env.AI_GATEWAY_API_KEY || '';
+const AI_GATEWAY_MODEL = process.env.AI_GATEWAY_MODEL || 'openai/gpt-5.4-mini';
+const AI_GATEWAY_API_BASE = (process.env.AI_GATEWAY_API_BASE || 'https://ai-gateway.vercel.sh/v1').replace(/\/+$/, '');
 const GEMINI_API_BASE = (process.env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
 // Food photo and label photo try Cloudflare Gemma vision first. Gemini
 // 3.5 Flash Lite is next. Gemini 3.1 Flash Lite is last. The user never chooses.
@@ -1488,6 +1491,49 @@ async function cohereVisionEstimate(prompt, images, options = {}) {
   console.log(`meal scan provider=cohere model=${COHERE_VISION_MODEL}`);
   return validated;
 }
+async function vercelVisionJson(prompt, images) {
+  if (!AI_GATEWAY_API_KEY) throw new ScannerError(503, 'GPT 5.4 Mini is not configured on the server.', 'scanner_not_configured');
+  let response;
+  try {
+    response = await fetch(`${AI_GATEWAY_API_BASE}/chat/completions`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(SCANNER_ATTEMPT_TIMEOUT_MS),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${AI_GATEWAY_API_KEY}` },
+      body: JSON.stringify({
+        model: AI_GATEWAY_MODEL,
+        messages: [{ role: 'user', content: [
+          { type: 'text', text: `${prompt}\nReturn only the JSON object. No markdown. No explanation.` },
+          ...images.flatMap((image, index) => [
+            { type: 'text', text: image.role === 'front' ? 'Image 1 is the front of the pack.' : image.role === 'back_label' ? 'Image 2 is the back nutrition label.' : `Image ${index + 1}.` },
+            { type: 'image_url', image_url: { url: `data:${image.mimeType};base64,${image.imageBase64}`, detail: 'high' } },
+          ]),
+        ] }],
+        temperature: 0.1,
+        max_completion_tokens: 1600,
+        reasoning_effort: 'low',
+        response_format: { type: 'json_object' },
+      }),
+    });
+  } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new ScannerError(504, 'Meal scanning timed out. Please try again.', 'scanner_timeout');
+    throw new ScannerError(502, 'GPT 5.4 Mini could not be reached.', 'scanner_unreachable');
+  }
+  if (!response.ok) {
+    if (response.status === 429) throw new ScannerError(429, 'GPT 5.4 Mini is busy right now.', 'scanner_quota');
+    throw new ScannerError(502, 'GPT 5.4 Mini is temporarily unavailable.', 'scanner_upstream');
+  }
+  const payload = await response.json().catch(() => null);
+  const answer = payload?.choices?.[0]?.message?.content;
+  if (typeof answer !== 'string' || !answer.trim()) throw new ScannerError(502, 'No meal estimate was returned. Try a clearer photo.', 'scanner_no_estimate');
+  try { return JSON.parse(answer.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim()); }
+  catch { throw new ScannerError(502, 'No meal estimate was returned. Try a clearer photo.', 'scanner_no_estimate'); }
+}
+async function vercelVisionEstimate(prompt, images, options = {}) {
+  const estimate = await vercelVisionJson(prompt, images);
+  const validated = validateScannerEstimate(estimate, false, options);
+  console.log(`meal scan provider=vercel model=${AI_GATEWAY_MODEL}`);
+  return validated;
+}
 const PACKET_IDENTITY_PROMPT = `Read only the packaged food identity from the photo. Do not estimate nutrition.
 Return only JSON with keys packaged, brand, food_name, product_variant, price_inr, claims, printed_per_serve_calories.
 packaged is true only when a branded packet or packaged product is visible. brand is the exact maker logo or maker name. food_name includes exact brand product and variant printed on the pack. product_variant is the exact flavour or variant. price_inr is only a clearly printed Indian price. claims are clearly printed claims. printed_per_serve_calories is only clearly printed front energy per serve.
@@ -1540,8 +1586,16 @@ async function packetIdentityRescue(images, kind) {
     console.log(`meal scan identity fallback code=${error?.code || 'unknown'} reason=${error?.message || 'unknown'}`);
   }
   if (!identity) {
-    identity = cleanPacketIdentity(await cohereVisionJson(PACKET_IDENTITY_PROMPT, images));
-    if (identity) console.log(`meal scan identity provider=cohere model=${COHERE_VISION_MODEL}`);
+    try {
+      identity = cleanPacketIdentity(await cohereVisionJson(PACKET_IDENTITY_PROMPT, images));
+      if (identity) console.log(`meal scan identity provider=cohere model=${COHERE_VISION_MODEL}`);
+    } catch (error) {
+      console.log(`meal scan identity fallback code=${error?.code || 'unknown'} reason=${error?.message || 'unknown'}`);
+    }
+  }
+  if (!identity && AI_GATEWAY_API_KEY) {
+    identity = cleanPacketIdentity(await vercelVisionJson(PACKET_IDENTITY_PROMPT, images));
+    if (identity) console.log(`meal scan identity provider=vercel model=${AI_GATEWAY_MODEL}`);
   }
   if (!identity) return null;
   const estimate = {
@@ -1573,6 +1627,7 @@ async function photoEstimate(prompt, images, kind = 'photo') {
   const attempts = [
     () => geminiEstimate(parts, false, null, { ...options, models: [GEMINI_MODEL] }),
     () => cohereVisionEstimate(prompt, images, options),
+    ...(AI_GATEWAY_API_KEY ? [() => vercelVisionEstimate(prompt, images, options)] : []),
   ];
   for (const attempt of attempts) {
     try {
@@ -1594,7 +1649,7 @@ async function photoEstimate(prompt, images, kind = 'photo') {
 
 function scannerGate(req, res, user, ip) {
   if (!user) { json(res, 401, { error: 'Sign in with your Oakawol email account to use the server scanner, or add your own Gemini key in Settings.', code: 'scanner_sign_in_required' }); return false; }
-  if (!GEMINI_API_KEY && !COHERE_API_KEY) {
+  if (!GEMINI_API_KEY && !COHERE_API_KEY && !AI_GATEWAY_API_KEY) {
     json(res, 503, { error: 'Server scanner is not configured yet. Use your own Gemini key in Settings for now.', code: 'scanner_not_configured' });
     return false;
   }
@@ -6177,7 +6232,7 @@ const server = http.createServer(async (req, res) => {
       }
     }
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || COHERE_API_KEY), scannerModel: GEMINI_MODEL, scannerFallbackModel: COHERE_VISION_MODEL, scannerSecondFallbackModel: null, scannerVisionFallbackModel: COHERE_VISION_MODEL, scannerVisionFallbackConfigured: Boolean(COHERE_API_KEY), scannerMultiImage: true, scannerFrontPacketSearch: Boolean(GEMINI_API_KEY), scannerPacketSearchModel: GEMINI_MODEL, scannerPacketSearchFallbackModel: GEMINI_FALLBACK_MODEL, scannerPacketSearchModels: [GEMINI_MODEL, GEMINI_FALLBACK_MODEL, 'gemini-2.5-flash-lite'], scannerPacketSearchSources: [EXA_API_KEY ? 'exa_search' : null, GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX ? 'google_programmable_search' : null, 'google_search', 'open_food_facts'].filter(Boolean), scannerProvider: 'google-gemini', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: SCANNER_CLOUDFLARE_MODEL, voiceLoggingParserFallbackModel: GEMINI_MODEL, cohereConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionModel: COHERE_VISION_MODEL, googleProgrammableSearchConfigured: Boolean(GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX), exaSearchConfigured: Boolean(EXA_API_KEY), chatModel: GEMINI_MODEL, chatFallbackModel: CHAT_MODEL, typedLoggingModel: SCANNER_CLOUDFLARE_MODEL, typedLoggingFallbackModel: GEMINI_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: true, spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), imageStorage: imageStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive } });
+      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || COHERE_API_KEY || AI_GATEWAY_API_KEY), scannerModel: GEMINI_MODEL, scannerFallbackModel: COHERE_VISION_MODEL, scannerSecondFallbackModel: AI_GATEWAY_MODEL, scannerVisionFallbackModel: COHERE_VISION_MODEL, scannerVisionFallbackConfigured: Boolean(COHERE_API_KEY), scannerMultiImage: true, scannerFrontPacketSearch: Boolean(GEMINI_API_KEY), scannerPacketSearchModel: GEMINI_MODEL, scannerPacketSearchFallbackModel: GEMINI_FALLBACK_MODEL, scannerPacketSearchModels: [GEMINI_MODEL, GEMINI_FALLBACK_MODEL, 'gemini-2.5-flash-lite'], scannerPacketSearchSources: [EXA_API_KEY ? 'exa_search' : null, GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX ? 'google_programmable_search' : null, 'google_search', 'open_food_facts'].filter(Boolean), scannerProvider: 'google-gemini', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: SCANNER_CLOUDFLARE_MODEL, voiceLoggingParserFallbackModel: GEMINI_MODEL, cohereConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionModel: COHERE_VISION_MODEL, googleProgrammableSearchConfigured: Boolean(GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX), exaSearchConfigured: Boolean(EXA_API_KEY), vercelGatewayConfigured: Boolean(AI_GATEWAY_API_KEY), vercelGatewayModel: AI_GATEWAY_MODEL, chatModel: GEMINI_MODEL, chatFallbackModel: CHAT_MODEL, typedLoggingModel: SCANNER_CLOUDFLARE_MODEL, typedLoggingFallbackModel: GEMINI_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: true, spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), imageStorage: imageStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive } });
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/updates/assets/')) return serveUpdateAsset(req, res, url);
