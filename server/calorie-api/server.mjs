@@ -1510,7 +1510,7 @@ async function vercelVisionJson(prompt, images) {
         ] }],
         temperature: 0.1,
         max_completion_tokens: 1600,
-        reasoning_effort: 'low',
+        reasoning: { effort: 'low' },
         response_format: { type: 'json_object' },
       }),
     });

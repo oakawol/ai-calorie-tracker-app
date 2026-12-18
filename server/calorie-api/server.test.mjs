@@ -974,7 +974,7 @@ test('Vercel GPT mini rescues photo after Gemini and Command fail', async t => {
       if (String(req.url).startsWith('/chat/completions')) {
         const parsed = JSON.parse(body);
         assert.equal(parsed.model, 'openai/gpt-5.4-mini');
-        assert.equal(parsed.reasoning_effort, 'low');
+        assert.deepEqual(parsed.reasoning, { effort: 'low' });
         return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
           food_name: 'Dal and chapati', serving_description: '1 plate', quantity: '1 plate',
           estimated_calories: 520, protein_g: 18, carbs_g: 78, fat_g: 14, fiber_g: 9, sugar_g: 4,
