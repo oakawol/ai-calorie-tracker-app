@@ -1739,6 +1739,7 @@ export default function RoomChatScreen() {
   const [notificationBusy, setNotificationBusy] = useState(false);
   const [showJoin, setShowJoin] = useState(false);
   const [showMembers, setShowMembers] = useState(false);
+  const [pfpView, setPfpView] = useState<{ name: string; userId?: string; avatarRef?: string; roomIcon?: boolean } | null>(null);
   const [chatFontSize, setChatFontSize] = useState(16);
   const [showWallpaper, setShowWallpaper] = useState(false);
   const [showIcon, setShowIcon] = useState(false);
@@ -3990,7 +3991,7 @@ export default function RoomChatScreen() {
       <View style={[styles.bubbleRow, own ? styles.bubbleRowOwn : styles.bubbleRowOther, { marginTop: firstOfRun ? 5 : 1.5, marginBottom: hasReactions ? 8 : lastOfRun ? 5 : 1.5 }]}>
         {!own && message.kind !== 'voice' && (
           <View style={{ width: 28, height: 28, flexShrink: 0, marginBottom: (hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3) + (showWallpaperPhoto ? 22 : 15) }}>
-            {lastOfRun && <ProfileAvatar name={message.senderName} userId={message.userId} avatarRef={message.senderAvatar} size={28} />}
+            {lastOfRun && <FeedbackPressable accessibilityLabel={`View ${message.senderName} profile photo`} hitSlop={8} onPress={() => setPfpView({ name: message.senderName, userId: message.userId, avatarRef: message.senderAvatar })}><ProfileAvatar name={message.senderName} userId={message.userId} avatarRef={message.senderAvatar} size={28} /></FeedbackPressable>}
           </View>
         )}
         <View style={{ maxWidth: '84%', minWidth: 0, alignItems: own ? 'flex-end' : 'flex-start' }}>
@@ -4650,7 +4651,7 @@ export default function RoomChatScreen() {
           {!heavyChat && <GuardedBlurView intensity={48} tint={headerBlurTint} fallbackColor={floatingGlass.circle} />}
           <ChevronLeft size={floatingHeader.backIconSize} color={floatingGlass.text} strokeWidth={2.2} />
         </FeedbackPressable>
-        <FeedbackPressable accessibilityLabel="Change group icon" onPress={() => setShowIcon(true)} style={{ width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, alignItems: 'center', justifyContent: 'center', flexShrink: 0, zIndex: 2 }}>
+        <FeedbackPressable accessibilityLabel="View profile photo" onLongPress={() => setShowIcon(true)} onPress={() => { const other = activeRoom.members.find(member => member.userId !== me); if (activeRoom.icon?.kind === 'photo') setPfpView({ name: roomDisplayTitle(activeRoom, me), roomIcon: true }); else if (other) setPfpView({ name: memberDisplayName(other) || other.displayName, userId: other.userId, avatarRef: other.avatarId }); }} style={{ width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, alignItems: 'center', justifyContent: 'center', flexShrink: 0, zIndex: 2 }}>
           <View style={[styles.floatingGlass, { width: floatingHeader.avatarSize, height: floatingHeader.avatarSize, borderRadius: floatingHeader.avatarSize / 2, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: floatingGlass.circle, borderColor: floatingGlass.border }]}>
             <RoomIconView room={activeRoom} accountId={me} fallbackName={memberDisplayName(activeRoom.members.find(member => member.userId !== me)) || activeRoom.name} fallbackUserId={activeRoom.members.find(member => member.userId !== me)?.userId} fallbackAvatarRef={activeRoom.members.find(member => member.userId !== me)?.avatarId} size={floatingHeader.avatarSize - 6} />
           </View>
@@ -5357,6 +5358,17 @@ export default function RoomChatScreen() {
           });
         }}
       />
+      <Modal visible={!!pfpView} transparent animationType="fade" onRequestClose={() => setPfpView(null)}>
+        <FeedbackPressable accessibilityLabel="Close profile photo" onPress={() => setPfpView(null)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.88)', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+          {pfpView?.roomIcon ? (
+            <RoomIconView room={activeRoom} accountId={me} fallbackName={pfpView.name} size={Math.min(windowWidth - 48, 340)} />
+          ) : pfpView ? (
+            <ProfileAvatar name={pfpView.name} userId={pfpView.userId} avatarRef={pfpView.avatarRef} localPhotoUri={pfpView.userId === me ? n.profile.profilePhotoDataUri : undefined} size={Math.min(windowWidth - 48, 340)} />
+          ) : null}
+          <Text style={{ color: '#FFFFFF', fontSize: 20, lineHeight: 26, fontWeight: '900', marginTop: 18 }}>{pfpView?.name}</Text>
+          <Text style={{ color: 'rgba(255,255,255,0.65)', fontSize: 13, lineHeight: 18, marginTop: 4 }}>Tap anywhere to close</Text>
+        </FeedbackPressable>
+      </Modal>
       <RoomProfile
         visible={showMembers}
         room={activeRoom}
