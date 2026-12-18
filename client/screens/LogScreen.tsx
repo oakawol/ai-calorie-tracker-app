@@ -1558,20 +1558,28 @@ export default function LogScreen() {
           <Text style={{ color: C.coral, fontSize: 12.5, lineHeight: 17, fontWeight: '800', includeFontPadding: true }}>{'+ Add'}</Text>
         </FeedbackPressable>
       </View>
-      {foods.map(entry => <FeedbackPressable key={entry.id} accessibilityLabel={'Preview ' + entry.name} accessibilityHint='Long press to save or unsave' onPress={() => openPreview(entry)} onLongPress={() => void toggleLike(entry)} style={[s.row, tabletLandscape && { alignItems: 'flex-start' }, n.mealAddStatus?.logId === entry.id && n.mealAddStatus.state !== 'failed' && { backgroundColor: C.cardInner, borderColor: C.green, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 8, paddingVertical: 7 }]}>
-        <PrivateMealPhoto food={entry} size={48} />
-        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-          <Text style={s.label}>{entry.name}</Text>
-          <Text style={s.sub}>{entry.serving} · P {entry.macros.protein} · C {entry.macros.carbs} · F {entry.macros.fat}</Text>
-          {!!entry.generatedImagePending && !entry.generatedSpriteKey && <Text style={{ color: C.coral, fontSize: 11, fontWeight: '800' }}>Creating food image…</Text>}
+      {foods.map(entry => <FeedbackPressable key={entry.id} accessibilityLabel={'Preview ' + entry.name} accessibilityHint='Long press to save or unsave' onPress={() => openPreview(entry)} onLongPress={() => void toggleLike(entry)} style={[{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 72, width: '100%', minWidth: 0 }, n.mealAddStatus?.logId === entry.id && n.mealAddStatus.state !== 'failed' && { backgroundColor: C.cardInner, borderColor: C.green, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 8, paddingVertical: 7 }]}>
+        <View style={{ width: 48, height: 48, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
+          <PrivateMealPhoto food={entry} size={48} />
         </View>
-        {n.mealAddStatus?.logId === entry.id && n.mealAddStatus.state === 'saved' && <PhaseOneAnimation kind="mealCheck" size={28} active loop={false} fallback={<Check color={C.green} size={16} strokeWidth={3} />} />}
-        <Text style={{ color: C.text, fontWeight: '800' }}>{Math.round(entry.macros.calories)} kcal</Text>
-        {heartButton(entry)}
-        <FeedbackPressable accessibilityRole="button" accessibilityLabel={'Delete ' + entry.name}
-          onPress={() => Alert.alert(`Remove ${entry.name}? 🐣`, 'This food will be removed from your diary.', [{ text: 'Keep it', style: 'cancel' }, { text: 'Yes, remove it', style: 'destructive', onPress: () => void run(() => n.deleteFood(entry.id)) }])} style={{ padding: 6 }}>
-          <Trash2 size={17} color={C.muted} />
-        </FeedbackPressable>
+        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+          <Text numberOfLines={2} style={s.label}>{entry.name}</Text>
+          <Text numberOfLines={2} style={s.sub}>{entry.serving} · P {entry.macros.protein} · C {entry.macros.carbs} · F {entry.macros.fat}</Text>
+          {!!entry.generatedImagePending && !entry.generatedSpriteKey && <Text numberOfLines={1} style={{ color: C.coral, fontSize: 11, fontWeight: '800' }}>Creating food image…</Text>}
+        </View>
+        <View style={{ width: 76, flexShrink: 0, alignItems: 'flex-end', gap: 2 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            {n.mealAddStatus?.logId === entry.id && n.mealAddStatus.state === 'saved' && <PhaseOneAnimation kind="mealCheck" size={24} active loop={false} fallback={<Check color={C.green} size={16} strokeWidth={3} />} />}
+            <Text numberOfLines={1} style={{ color: C.text, fontWeight: '800' }}>{Math.round(entry.macros.calories)} kcal</Text>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            {heartButton(entry)}
+            <FeedbackPressable accessibilityRole="button" accessibilityLabel={'Delete ' + entry.name}
+              onPress={() => Alert.alert(`Remove ${entry.name}? 🐣`, 'This food will be removed from your diary.', [{ text: 'Keep it', style: 'cancel' }, { text: 'Yes, remove it', style: 'destructive', onPress: () => void run(() => n.deleteFood(entry.id)) }])} style={{ padding: 6 }}>
+              <Trash2 size={17} color={C.muted} />
+            </FeedbackPressable>
+          </View>
+        </View>
       </FeedbackPressable>)}
       {!foods.length && <EmptyState visual={<MealEmptyVisual />} title={`Nothing logged for ${m.label.toLowerCase()} yet`} message="Tap Add one to start this meal." />}
     </Card>
