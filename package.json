@@ -1,6 +1,6 @@
 {
   "name": "reshape-nutrition",
-  "version": "1.6.36",
+  "version": "1.6.37",
   "private": true,
   "main": "expo-router/entry",
   "scripts": {
