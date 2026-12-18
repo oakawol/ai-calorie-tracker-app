@@ -4,6 +4,7 @@ import {
   cleanPacketSearchCandidate,
   mergePacketSearchEstimate,
   openFoodFactsCandidate,
+  packetCandidateWithSourceEvidence,
 } from './packet-search.mjs';
 
 const kurkure = {
@@ -188,4 +189,39 @@ test('retailer exact per pack nutrition wins over rounded per 100g values', () =
   assert.equal(merged.sugar_g, 0.04);
   assert.equal(merged.sodium_mg, 280);
   assert.equal(merged.source_name, 'Zepto');
+});
+
+
+test('impossible and inconsistent packet nutrition never cleans', () => {
+  assert.equal(cleanPacketSearchCandidate({
+    ...kurkure,
+    nutrition_per_100g: { calories_kcal: 767, protein_g: 17.1, carbs_g: 133.8, fat_g: 18.1 },
+  }), null);
+  assert.equal(cleanPacketSearchCandidate({
+    ...kurkure,
+    nutrition_per_100g: { calories_kcal: 431.1, protein_g: 9.6, carbs_g: 75.2, fat_g: 10.2 },
+    nutrition_per_pack: { calories_kcal: 431.1, protein_g: 9.6, carbs_g: 75.2, fat_g: 10.2 },
+  }), null);
+});
+
+test('search extraction needs core nutrition evidence in one source result', () => {
+  const invented = {
+    ...kurkure,
+    nutrition_per_100g: { calories_kcal: 431.1, protein_g: 9.6, carbs_g: 75.2, fat_g: 10.2, sodium_mg: 1152.6 },
+    source_name: 'BigBasket',
+    source_url: 'https://www.bigbasket.com/pd/example',
+  };
+  assert.equal(packetCandidateWithSourceEvidence(invented, [{
+    title: 'Kurkure Chatpata Masala Jowar Puffs 56.2 g',
+    link: invented.source_url,
+    snippet: 'Price Rs 20. Baked. No palm oil.',
+  }]), null);
+  const evidenced = packetCandidateWithSourceEvidence(kurkure, [{
+    title: 'Kurkure Chatpata Masala Jowar Puffs 56.2 g',
+    link: kurkure.source_url,
+    snippet: 'Rs 20. Per 100 g: 519 kcal, protein 6.7 g, carbs 59.2 g, fat 28.4 g, sugar 3.4 g.',
+  }]);
+  assert.equal(evidenced.nutrition_per_100g.calories_kcal, 519);
+  assert.equal(evidenced.nutrition_per_100g.sodium_mg, undefined);
+  assert.equal(evidenced.nutrition_per_100g.saturated_fat_g, undefined);
 });

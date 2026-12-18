@@ -112,6 +112,20 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
     }
   }
   if (!['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key => nutrition[key] !== undefined)) return null;
+  if (nutrition.calories_kcal > 950) return null;
+  if (nutrition.protein_g + nutrition.carbs_g + nutrition.fat_g > 102) return null;
+  const atwater = nutrition.protein_g * 4 + nutrition.carbs_g * 4 + nutrition.fat_g * 9;
+  if (atwater > 50 && Math.abs(atwater - nutrition.calories_kcal) / Math.max(atwater, nutrition.calories_kcal) > 0.35) return null;
+  if (servingSize && servingSize > packWeight + 0.5) return null;
+  if (hasExactPackCore) {
+    for (const key of ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g']) {
+      const printedPer100 = cleanNumber(per100[key], key === 'calories_kcal' ? 2000 : 100);
+      if (printedPer100 === undefined) continue;
+      const convertedPer100 = exactPack[key] * 100 / packWeight;
+      const tolerance = key === 'calories_kcal' ? Math.max(25, convertedPer100 * 0.15) : Math.max(2, convertedPer100 * 0.2);
+      if (Math.abs(printedPer100 - convertedPer100) > tolerance) return null;
+    }
+  }
   if (nutrition.fiber_g !== undefined && nutrition.fiber_g > nutrition.carbs_g + 0.2) return null;
   if (nutrition.sugar_g !== undefined && nutrition.sugar_g > nutrition.carbs_g + 0.2) return null;
   if (nutrition.saturated_fat_g !== undefined && nutrition.saturated_fat_g > nutrition.fat_g + 0.2) return null;
@@ -140,6 +154,53 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
   });
   if (groundedSource?.uri || groundedSource?.url) candidate.source_url = groundedSource.uri || groundedSource.url;
   return candidate;
+}
+
+function evidenceNumbers(item) {
+  const text = `${item?.title || ''} ${item?.snippet || ''}`.replace(/,/g, '');
+  return [...text.matchAll(/(?<![\d.])\d+(?:\.\d+)?(?!\d)(?!\.\d)/g)].map(match => Number(match[0]));
+}
+
+function hasEvidenceNumber(numbers, value, tolerance) {
+  return typeof value === 'number' && Number.isFinite(value) &&
+    numbers.some(number => Math.abs(number - value) <= tolerance);
+}
+
+function nutrientEvidenceTolerance(key, value) {
+  if (key === 'calories_kcal') return Math.max(1, value * 0.01);
+  if (key === 'sodium_mg') return Math.max(2, value * 0.02);
+  return Math.max(0.11, value * 0.02);
+}
+
+export function packetCandidateWithSourceEvidence(value, items = []) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !items.length) return null;
+  const sourceHostValue = sourceHost(value.source_url);
+  const matchingItems = items.filter(item => item?.link === value.source_url ||
+    (sourceHostValue && sourceHost(item?.link) === sourceHostValue));
+  const per100 = value.nutrition_per_100g && typeof value.nutrition_per_100g === 'object' ? value.nutrition_per_100g : {};
+  const perPack = value.nutrition_per_pack && typeof value.nutrition_per_pack === 'object' ? value.nutrition_per_pack : {};
+  for (const item of matchingItems) {
+    const numbers = evidenceNumbers(item);
+    if (!hasEvidenceNumber(numbers, value.pack_weight_g, 0.11)) continue;
+    if (value.price_inr !== undefined && !hasEvidenceNumber(numbers, value.price_inr, 0.01)) continue;
+    const coreSupported = ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key =>
+      hasEvidenceNumber(numbers, per100[key], nutrientEvidenceTolerance(key, per100[key] || 0)) ||
+      hasEvidenceNumber(numbers, perPack[key], nutrientEvidenceTolerance(key, perPack[key] || 0)));
+    if (!coreSupported) continue;
+    const supported = structuredClone(value);
+    for (const key of ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g']) {
+      const optionalSupported =
+        hasEvidenceNumber(numbers, per100[key], nutrientEvidenceTolerance(key, per100[key] || 0)) ||
+        hasEvidenceNumber(numbers, perPack[key], nutrientEvidenceTolerance(key, perPack[key] || 0));
+      if (!optionalSupported) {
+        if (supported.nutrition_per_100g) delete supported.nutrition_per_100g[key];
+        if (supported.nutrition_per_pack) delete supported.nutrition_per_pack[key];
+      }
+    }
+    supported.source_url = item.link;
+    return supported;
+  }
+  return null;
 }
 
 export function packetIdentityMatches(estimate, candidate) {
@@ -225,7 +286,7 @@ Search manufacturer pages first, then major Indian retailers such as Blinkit, Ze
 Match brand, product, variant, claims and printed price exactly. Price is a strong SKU signal. candidate_weights_g must contain exactly one number when exact_match is true. That number is the one weight sold for this exact identity at this exact printed price. Do not list weights for other prices, multipacks, combos, export packs or older listings. Rounded listings such as 56 g and 56.2 g are the same SKU weight and only the precise weight goes in candidate_weights_g. If the same identity and exact price can mean more than one real pack weight, exact_match must be false and candidate_weights_g lists those same price weights. If sources conflict on weight or nutrition, exact_match must be false. Never use a combo pack, multipack, export pack, another flavour, another price or a similar product.
 Return JSON only with keys exact_match, brand, product_name, variant, price_inr, claims, pack_weight_g, serving_size_g, candidate_weights_g, nutrition_per_100g, nutrition_per_pack, source_name, source_url, confidence, ambiguity.
 nutrition_per_100g and nutrition_per_pack keys are calories_kcal, protein_g, carbs_g, fat_g, fiber_g, sugar_g, sodium_mg, saturated_fat_g, trans_fat_g, added_sugar_g. When the chosen source prints nutrition per pack, copy those exact numbers into nutrition_per_pack. When it prints nutrition per serve and serving size equals pack weight, copy those exact numbers into nutrition_per_pack. Do not convert exact per pack values through rounded per 100 g values. Also fill nutrition_per_100g from the same source when printed, or calculate it from exact per pack values and pack weight.
-Copy nutrition only from a reliable source for the exact SKU. Omit unknown nutrients. Never estimate fiber or sodium. Convert salt grams to sodium milligrams only when the source clearly gives salt and no sodium, using sodium mg equals salt g multiplied by 400, and keep confidence medium.
+Copy nutrition only from a reliable source for the exact SKU. Every core nutrition number must be printed in the chosen source. If the chosen source confirms identity and weight but does not print core nutrition, exact_match must be false. Never use model memory or estimate nutrition from a similar product. Omit unknown nutrients. Never estimate fiber or sodium. Convert salt grams to sodium milligrams only when the source clearly gives salt and no sodium, using sodium mg equals salt g multiplied by 400, and keep confidence medium.
 source_url must be copied from a grounded result. Never invent a product path or product id. If only the grounded domain is visible, return that retailer homepage URL and the app will keep the grounded source link. confidence is high only when exact identity, price and weight agree across the source. Use medium when one reliable exact source is clear. Use low or exact_match false when ambiguous.
 ${kind === 'packet' || kind === 'label' ? 'Printed back label values already read by the app win over search. Search only fills missing values.' : 'The user gave only the front photo. Find the exact SKU weight and full nutrition from search.'}`;
 }
