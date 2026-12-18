@@ -49,7 +49,7 @@ const TargetRing = React.memo(function TargetRing({ label, value, fraction, done
   const safe = Math.max(0, Math.min(1, fraction));
   return <View style={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 4 }}>
     <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-      <AnimatedRing size={size} radius={radius} fraction={safe} color={color} trackColor={C.cardInner} strokeWidth={6} />
+      <AnimatedRing size={size} radius={radius} fraction={safe} color={color} trackColor={C.bg === '#000000' ? 'rgba(255,255,255,0.20)' : 'rgba(0,0,0,0.14)'} strokeWidth={6} />
       {done
         ? <PopValue trigger={done ? 1 : 0}><View style={{ width: 24, height: 24, borderRadius: 8, backgroundColor: C.coral, borderColor: C.line, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' }}>
             <Check color={C.onAccent} size={15} strokeWidth={3.4} />
@@ -172,10 +172,10 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
 
 function RoutineAddRow({ compact, busy, onAdd }: { compact: boolean; busy: boolean; onAdd: (name: string) => Promise<boolean> }) {
   const [routineInput, setRoutineInput] = useState('');
-  return <View style={{ flexDirection: compact ? 'column' : 'row', gap: 10, alignItems: compact ? 'stretch' : 'center' }}>
+  return <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
     <TextInput accessibilityLabel="New routine name" placeholder="New routine" placeholderTextColor={C.muted}
-      value={routineInput} onChangeText={setRoutineInput} style={[s.input, { flex: compact ? undefined : 1, minWidth: 0, backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
-    <Button title="Add routine" disabled={busy || !routineInput.trim()} onPress={() => void onAdd(routineInput.trim()).then(done => { if (done) setRoutineInput(''); })} />
+      value={routineInput} onChangeText={setRoutineInput} style={[s.input, { flex: 1, minWidth: 0, backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
+    <Button title="Add routine" style={{ width: compact ? 112 : 128, minHeight: 48, paddingHorizontal: 10 }} disabled={busy || !routineInput.trim()} onPress={() => void onAdd(routineInput.trim()).then(done => { if (done) setRoutineInput(''); })} />
   </View>;
 }
 

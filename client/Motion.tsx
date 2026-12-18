@@ -62,6 +62,9 @@ export const MotionPressable = React.memo(function MotionPressable({ children, s
     width: flatStyle.width,
     minWidth: flatStyle.minWidth,
     maxWidth: flatStyle.maxWidth,
+    height: flatStyle.height,
+    minHeight: flatStyle.minHeight,
+    maxHeight: flatStyle.maxHeight,
     alignSelf: flatStyle.alignSelf,
     margin: flatStyle.margin,
     marginHorizontal: flatStyle.marginHorizontal,
@@ -82,7 +85,7 @@ export const MotionPressable = React.memo(function MotionPressable({ children, s
       onPressIn={event => { if (!disabled) animate(0.965, 0.86, 70); onPressIn?.(event); }}
       onPressOut={event => { animate(1, 1, 110); onPressOut?.(event); }}
     >
-      <Animated.View style={[style, { width: '100%', height: '100%', opacity: Animated.multiply(opacity, baseOpacity), transform: [...(Array.isArray(flatStyle.transform) ? flatStyle.transform : []), { scale }] }]}>{children}</Animated.View>
+      <Animated.View style={[style, { width: '100%', ...(flatStyle.height !== undefined || flatStyle.flex !== undefined || flatStyle.flexGrow !== undefined ? { height: '100%' as const } : null), opacity: Animated.multiply(opacity, baseOpacity), transform: [...(Array.isArray(flatStyle.transform) ? flatStyle.transform : []), { scale }] }]}>{children}</Animated.View>
     </Pressable>
   );
 });

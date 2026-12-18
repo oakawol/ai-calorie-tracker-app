@@ -81,7 +81,7 @@ function sharedStyles(): SharedStyles {
       shadowOffset: { width: 0, height: 8 },
       shadowOpacity: glass.dark ? 0.24 : 0.06,
       shadowRadius: 16,
-      elevation: glass.dark ? 4 : 2,
+      elevation: Platform.OS === 'android' ? 0 : glass.dark ? 4 : 2,
     },
     row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
     label: { fontSize: 16, lineHeight: 23, fontWeight: '600', color: colors.text, includeFontPadding: true },
@@ -132,7 +132,7 @@ export function Page({ children, onScrollActivity, footer, safeArea = false, scr
         scrollEventThrottle={16}
         bounces
         alwaysBounceVertical
-        removeClippedSubviews={Platform.OS === 'android'}
+        removeClippedSubviews={false}
         refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.coral} colors={[colors.coral, colors.green]} progressBackgroundColor={colors.card} /> : undefined}
       >
         {children}
