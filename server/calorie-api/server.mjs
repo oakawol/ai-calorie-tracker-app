@@ -1326,10 +1326,6 @@ async function enrichPacketEstimate(estimate, parts, kind) {
     provider = 'google_programmable';
   }
   if (!candidate) {
-    candidate = await geminiGroundedPacketSearch(estimate, parts, kind);
-    provider = 'google_grounding';
-  }
-  if (!candidate) {
     candidate = await openFoodFactsPacketSearch(estimate);
     provider = 'open_food_facts';
   }
