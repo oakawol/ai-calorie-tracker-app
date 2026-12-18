@@ -15,12 +15,13 @@ export async function loadRoomQueue(userId: string): Promise<QueuedRoomEntry[]> 
   }
 }
 
-export async function saveRoomQueue(userId: string, entries: QueuedRoomEntry[]): Promise<void> {
-  try {
-    await AsyncStorage.setItem(queueKey(userId), JSON.stringify(entries.slice(-100)));
-  } catch {
-    // Queue storage is best effort when the device store is unavailable.
-  }
+let saveChain: Promise<void> = Promise.resolve();
+export function saveRoomQueue(userId: string, entries: QueuedRoomEntry[]): Promise<void> {
+  const snapshot = JSON.stringify(entries.slice(-500));
+  saveChain = saveChain.then(async () => {
+    try { await AsyncStorage.setItem(queueKey(userId), snapshot); } catch { /* best effort */ }
+  });
+  return saveChain;
 }
 
 export function newClientMessageId(): string {

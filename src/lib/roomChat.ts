@@ -79,6 +79,7 @@ export interface RoomMessage {
   formatLabel?: string;
   durationMs: number;
   createdAt: number;
+  seq?: number;
   editedAt?: number;
   deleted: boolean;
   reactions: RoomReaction[];
@@ -330,7 +331,7 @@ export interface RoomUnreadInfo {
   lastReadAt?: number;
 }
 
-export async function roomMessages(roomId: string, before?: number, search?: string, limit = 30): Promise<{ messages: RoomMessage[]; hasMore: boolean; pinnedMessageIds: string[] } & RoomUnreadInfo> {
+export async function roomMessages(roomId: string, before?: number | string, search?: string, limit = 30): Promise<{ messages: RoomMessage[]; hasMore: boolean; pinnedMessageIds: string[] } & RoomUnreadInfo> {
   const pageSize = search?.trim() ? 50 : before ? Math.max(limit, 50) : limit;
   const query = search?.trim()
     ? `?q=${encodeURIComponent(search.trim())}&limit=${pageSize}`
@@ -977,6 +978,7 @@ export function removeCachedRoomMedia(roomId: string, message: RoomMessage): voi
 
 export function removeCachedRoomMediaById(roomId: string, messageId: string): void {
   removeCachedChatMedia(roomId, messageId, 'photo');
+  removeCachedChatMedia(roomId, `${messageId}-preview`, 'photo');
   removeCachedChatMedia(roomId, messageId, 'video');
   for (const key of [...thumbCache.keys()]) {
     if (key.endsWith(`:${roomId}:${messageId}`)) thumbCache.delete(key);
@@ -1312,9 +1314,9 @@ export function primeRoomMediaCache(roomId: string, messages: RoomMessage[], opt
     const keep = new Set(window.map(message => message.id));
     for (let index = mediaPrimeQueue.length - 1; index >= 0; index -= 1) {
       const queued = mediaPrimeQueue[index]!;
-      if (queued.accountId === accountId && queued.roomId === roomId && queued.phase === 'media' && !keep.has(queued.message.id)) {
+      if (queued.accountId === accountId && queued.roomId === roomId && !keep.has(queued.message.id)) {
         mediaPrimeQueue.splice(index, 1);
-        mediaPrimeKeys.delete(`${queued.accountId}:${queued.roomId}:${queued.message.id}:media`);
+        mediaPrimeKeys.delete(`${queued.accountId}:${queued.roomId}:${queued.message.id}:${queued.phase}`);
       }
     }
   }
@@ -1594,7 +1596,7 @@ export async function roomVideoSource(
   if (message) {
     const saved = roomMediaCachedUriSync(roomId, message);
     if (saved) return { uri: saved, headers: {} };
-    if (options?.primeCache !== false) {
+    if (options?.primeCache !== false && (message.previewBytes || message.bytes || 0) <= 50 * 1024 * 1024) {
       // First open streams at once and saves the stored file in background.
       // Later opens play from the phone with no download.
       void roomVideoFileUri(roomId, message).catch(() => undefined);

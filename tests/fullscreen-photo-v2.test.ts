@@ -15,7 +15,7 @@ describe('fullscreen photo v2', () => {
     expect(viewer).toContain("borderColor: 'rgba(255,255,255,0.42)'");
     expect(viewer).toContain('of ${fullImage.album.length}');
     expect(viewer).toContain("'1 of 1'");
-    expect(viewer).toContain('roomImageFullLabel(fullImage.message)');
+    expect(viewer).toContain('Reply to this photo');
     expect(viewer).toContain('accessibilityLabel="Save photo to Gallery"');
     expect(viewer).toContain('right: 16, top: insets.top + 12');
   });
@@ -25,8 +25,8 @@ describe('fullscreen photo v2', () => {
     expect(viewer).not.toContain('Preview · loading original');
     expect(viewer).not.toContain('Original quality');
     expect(viewer).not.toContain('Save original to Gallery');
-    expect(viewer).not.toContain('Previous photo');
-    expect(viewer).not.toContain('Next photo');
+    expect(viewer).toContain('Previous photo');
+    expect(viewer).toContain('Next photo');
     expect(screen).toContain('detectedMimeType: info.mimeType');
     expect(screen).toContain('roomImageUsesSafePreview(message)');
   });

@@ -93,10 +93,10 @@ describe('chat media phone cache', () => {
     expect(screen).not.toContain('.catch(() => roomImageFileUri(roomId, message))');
     expect(screen).toContain('cachePolicy="disk"');
     expect(roomChat).toContain('THUMB_DOWNLOAD_LIMIT = 2');
-    expect(roomChat).toContain("queued.phase === 'media' && !keep.has(queued.message.id)");
+    expect(roomChat).toContain("!keep.has(queued.message.id)");
     expect(screen).toContain('Reply to this photo');
     expect(screen).toContain('text, replyTo: messageId');
-    expect(screen).toContain('bottom: composerBottom');
+    expect(screen).toContain('bottom: keyboardOpen ? 12');
     expect(screen).not.toContain('roomImageFullLabel(fullImage.message)');
     expect(screen).toContain('accessibilityLabel="Previous photo"');
     expect(screen).toContain('accessibilityLabel="Next photo"');

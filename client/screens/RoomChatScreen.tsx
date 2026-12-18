@@ -1030,6 +1030,7 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false }:
   const [uri, setUri] = useState<string | null>(() => localNeedsPreview || localNeedsOrientation ? null : message.localUri ?? roomMediaThumbCachedUriSync(roomId, message));
   const [failed, setFailed] = useState(false);
   useEffect(() => {
+    if (safeMode) return;
     let alive = true;
     setFailed(false);
     if (message.localUri) {
@@ -1052,7 +1053,7 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false }:
       .then(value => { if (alive) setUri(value); })
       .catch(() => { if (alive) setFailed(true); });
     return () => { alive = false; };
-  }, [roomId, message.id, message.localUri]);
+  }, [roomId, message.id, message.localUri, safeMode]);
   const sticker = isRoomStickerImage(message);
   if (safeMode) return (
     <FeedbackPressable accessibilityLabel="Open photo full screen" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} style={[styles.imageBox, { alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#1F2937' }]}>
@@ -1155,7 +1156,9 @@ function AlbumBubble({ roomId, messages, onOpen, onLongPress, safeMode = false }
     );
   };
   let grid: React.ReactNode;
-  if (sorted.length === 2) {
+  if (sorted.length <= 1) {
+    grid = <View style={{ height: 240 }}>{sorted[0] ? tile(0) : null}</View>;
+  } else if (sorted.length === 2) {
     grid = <View style={{ flexDirection: 'row', gap, height: 190 }}>{tile(0)}{tile(1)}</View>;
   } else if (sorted.length === 3) {
     grid = (
@@ -1666,6 +1669,7 @@ export default function RoomChatScreen() {
   const [heavyDisplayLimit, setHeavyDisplayLimit] = useState(25);
   const [hasMore, setHasMore] = useState(false);
   const draftRef = useRef('');
+  const draftsByRoomRef = useRef(new Map<string, string>());
   const composerRef = useRef<RoomComposerHandle | null>(null);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const mentionQueryRef = useRef<string | null>(null);
@@ -1798,6 +1802,7 @@ export default function RoomChatScreen() {
   const [wallpaper, setWallpaper] = useState<Wallpaper>({ kind: 'preset', id: 'farm-night' });
   const socketRef = useRef<RoomSocket | null>(null);
   const queueRef = useRef<QueuedRoomEntry[]>([]);
+  const queueOwnerRef = useRef<string>('');
   const flushingRef = useRef(false);
   const flushQueueRef = useRef<() => Promise<void>>(async () => undefined);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2077,9 +2082,11 @@ export default function RoomChatScreen() {
   }, [signedIn, applyRooms]);
 
   const openRoom = useCallback(async (room: ChatRoom) => {
+    if (activeRoomRef.current) draftsByRoomRef.current.set(activeRoomRef.current, draftRef.current);
     const token = ++openRoomTokenRef.current;
     activeRoomRef.current = room.id;
     setActiveRoomId(room.id);
+    setDraft(draftsByRoomRef.current.get(room.id) ?? '');
     setHeavyDisplayLimit(25);
     setReplyTo(null);
     setEditing(null);
@@ -2208,7 +2215,7 @@ export default function RoomChatScreen() {
     const socket = connectRoomSocket(event => {
       if (event.type === 'message') {
         socketRef.current?.sendDelivered(event.roomId, event.message.createdAt);
-        if (!event.message.deleted) primeRoomMediaCache(event.roomId, [event.message], { media: false });
+        if (!event.message.deleted && !roomsRef.current.find(room => room.id === event.roomId)?.largeAlbum) primeRoomMediaCache(event.roomId, [event.message], { media: false });
         if (activeRoomRef.current === event.roomId) {
           setMessages(current => {
             if (current.some(item => item.id === event.message.id)) {
@@ -2628,9 +2635,9 @@ export default function RoomChatScreen() {
           const text = e instanceof Error ? e.message : '';
           const status = (e as { status?: number } | null)?.status;
           const isClientHttpError = typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429;
-          const retryable = !isClientHttpError && /server tak|Internet|pahuncha|pahunchi|Sign in|upload nahi hua|could not reach|could not be uploaded|did not respond|Network|fetch/i.test(text);
+          const retryable = status === 429 || (!isClientHttpError && /Too many|wait a minute|server tak|Internet|pahuncha|pahunchi|Sign in|upload nahi hua|could not reach|could not be uploaded|did not respond|Network|fetch/i.test(text));
           const attempts = entry.attempts + 1;
-          if (!retryable && attempts >= 2) {
+          if ((!retryable && attempts >= 2) || attempts >= 12) {
             persistQueue(queueRef.current.filter(item => item.clientId !== entry.clientId));
             void removeQueuedFile(entry.fileUri);
             void removeQueuedFile(entry.lensOverlayUri);
@@ -2677,10 +2684,17 @@ export default function RoomChatScreen() {
   }, [flushQueue, persistQueue, queuedToMessage]);
 
   useEffect(() => {
+    const owner = n.user?.id ?? 'guest';
+    if (queueOwnerRef.current && queueOwnerRef.current !== owner) {
+      queueRef.current = [];
+      setQueue([]);
+      draftsByRoomRef.current.clear();
+    }
+    queueOwnerRef.current = owner;
     if (!signedIn) return;
     let alive = true;
-    void loadRoomQueue(n.user?.id ?? 'guest').then(entries => {
-      if (!alive || !entries.length) return;
+    void loadRoomQueue(owner).then(entries => {
+      if (!alive || queueOwnerRef.current !== owner || !entries.length) return;
       const mergedQueue = [...queueRef.current];
       for (const entry of entries) {
         if (!mergedQueue.some(existing => existing.clientId === entry.clientId)) mergedQueue.push(entry);
@@ -2735,12 +2749,15 @@ export default function RoomChatScreen() {
 
   const sendText = () => act(async () => {
     if (!activeRoom || !draftRef.current.trim()) return;
-    const silentCommand = editing ? null : silentChatCommand(draftRef.current);
+    const sentDraft = draftRef.current;
+    const sentRoomId = activeRoom.id;
+    const silentCommand = editing || replyTo ? null : silentChatCommand(draftRef.current);
     if (silentCommand !== null) {
       const result = await setChatSilentSend(activeRoom.id, silentCommand);
       applyRooms(roomsRef.current.map(room => room.id === activeRoom.id ? { ...result.room, members: room.members } : room));
       setReplyTo(null);
-      setDraft('');
+      if (activeRoomRef.current === sentRoomId && draftRef.current === sentDraft) setDraft('');
+      draftsByRoomRef.current.delete(sentRoomId);
       setShowEmoji(false);
       void hapticStrongSelection();
       showToast(silentCommand ? 'Silent on. They will not get notifications.' : 'Silent off. Notifications are on again.');
@@ -2757,7 +2774,8 @@ export default function RoomChatScreen() {
       });
       setReplyTo(null);
     }
-    setDraft('');
+    if (activeRoomRef.current === sentRoomId && draftRef.current === sentDraft) setDraft('');
+    draftsByRoomRef.current.delete(sentRoomId);
     setShowEmoji(false);
   });
 
@@ -3255,6 +3273,8 @@ export default function RoomChatScreen() {
       return true;
     };
     if (roomSearch) { setRoomSearch(''); setShowRoomSearch(false); }
+    const targetIndex = messages.findIndex(item => item.id === messageId);
+    if (targetIndex >= 0) setHeavyDisplayLimit(100000);
     if (scrollTo(messages)) return;
     const roomId = activeRoomRef.current;
     if (!roomId) return;
@@ -3267,7 +3287,8 @@ export default function RoomChatScreen() {
       merged.sort((a, b) => a.createdAt - b.createdAt);
       setMessages(merged);
       setHasMore(result.hasMore);
-      setTimeout(() => scrollTo(merged), 80);
+      setHeavyDisplayLimit(100000);
+      setTimeout(() => scrollTo(merged), 120);
     }).catch(() => setError('That message has not loaded yet.'));
   }, [me, messages, roomSearch, unreadAnchor]);
 
@@ -3493,6 +3514,7 @@ export default function RoomChatScreen() {
 
   const openFullImage = (message: RoomMessage, album?: RoomMessage[]) => {
     if (!activeRoom) return;
+    Keyboard.dismiss();
     void hapticButtonPress();
     const sortedAlbum = album ? [...album].sort((a, b) => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt) : undefined;
     loadFullImage(message, sortedAlbum);
@@ -3862,7 +3884,7 @@ export default function RoomChatScreen() {
       } as ChatDisplayItem;
     });
   }, [visibleMessages, unreadAnchor, activeRoomId, roomSearch, me]);
-  const heavyChat = Boolean(activeRoom?.largeAlbum) || messages.filter(message => message.kind === 'image' && !message.deleted).length >= 10;
+  const heavyChat = Boolean(activeRoom?.largeAlbum) || (activeRoom?.imageCount ?? 0) >= 50 || messages.filter(message => message.kind === 'image' && !message.deleted).length >= 10;
   const visibleDisplayItems = heavyChat && !roomSearch.trim() ? displayItems.slice(-heavyDisplayLimit) : displayItems;
   const hiddenHeavyItems = Math.max(0, displayItems.length - visibleDisplayItems.length);
   displayItemsRef.current = visibleDisplayItems;
@@ -4761,7 +4783,7 @@ export default function RoomChatScreen() {
             const first = messages[0];
             const roomId = activeRoom.id;
             if (!first || first.queued) return;
-            const result = await roomMessages(roomId, first.createdAt);
+            const result = await roomMessages(roomId, first.seq ? `${first.createdAt}:${first.seq}` : first.createdAt);
             if (activeRoomRef.current !== roomId) return;
             setMessages(current => [...result.messages.filter(item => !current.some(old => old.id === item.id)), ...current]);
             setHasMore(result.hasMore);
@@ -5577,7 +5599,7 @@ export default function RoomChatScreen() {
                   placeholder={fullImageReplySent ? 'Reply sent. Write another reply' : 'Reply to this photo'}
                   placeholderTextColor="rgba(255,255,255,0.72)"
                   multiline
-                  maxLength={4000}
+                  maxLength={2000}
                   returnKeyType="send"
                   blurOnSubmit={false}
                   onSubmitEditing={sendFullImageReply}
