@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { PanResponder, Share, Switch, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, PanResponder, Platform, Share, Switch, Text, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { Check, ChevronDown, ChevronUp, HeartHandshake, Search, Share2 } from 'lucide-react-native';
 import { useNutrition } from '../../src/store';
 import { hapticStrongSelection, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
-import { getReminderSettings, rescheduleReminders, setRemindersEnabled } from '../../src/services/notifications';
+import { getReminderSettings, setRemindersEnabled } from '../../src/services/notifications';
 import { formatWaterMl, heightCmFromInput, heightValueCm, isValidClockTime } from '../../shared/appSettingsLogic';
 import { playPopSound, setSoundSettings } from '../../src/utils/sounds';
 import PixelAvatar from '../PixelAvatar';
@@ -33,7 +33,7 @@ import { C, s, Page, Card, Heading, Button, Field } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
 import { FeedbackPressable } from '../Motion';
 
-const HOME_NUTRIENTS = ['Protein', 'Fiber', 'Carbs', 'Fat', 'Sugar', 'Sodium', 'Iron', 'Calcium', 'Vitamin C', 'Vitamin D', 'Potassium', 'Magnesium'];
+const HOME_NUTRIENTS = ['Carbs', 'Fat', 'Sugar', 'Sodium', 'Iron', 'Calcium', 'Vitamin C', 'Vitamin D', 'Potassium', 'Magnesium'];
 const OLD_LOCAL_KEY = 'oakawol.settings.local.v1';
 const localKey = (accountId?: string) => `oakawol.settings.local.v2.${sha256(accountId || 'guest').slice(0, 24)}`;
 
@@ -80,46 +80,52 @@ const SegmentSlider = React.memo(function SegmentSlider({ label, value, min, max
 }) {
   useAppTheme();
   const steps = Math.round((max - min) / step);
+  const safeValue = Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : min;
   const widthRef = useRef(0);
-  const valueRef = useRef(value);
-  valueRef.current = value;
-  const setFromX = (x: number) => {
+  const valueRef = useRef(safeValue);
+  valueRef.current = safeValue;
+  const setFromX = (x: number, force = false) => {
     if (!widthRef.current) return;
     const ratio = Math.max(0, Math.min(1, x / widthRef.current));
     const next = min + Math.round(ratio * steps) * step;
-    if (next !== valueRef.current) { void hapticWheelTick(); onChange(next); }
+    if (next !== valueRef.current || force) { void hapticWheelTick(); onChange(next); }
   };
   const pan = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
-    onPanResponderGrant: event => setFromX(event.nativeEvent.locationX),
-    onPanResponderMove: event => setFromX(event.nativeEvent.locationX),
+    onPanResponderTerminationRequest: () => true,
+    onPanResponderMove: (event, gesture) => {
+      if (Math.abs(gesture.dx) > 4 && Math.abs(gesture.dx) >= Math.abs(gesture.dy)) setFromX(event.nativeEvent.locationX);
+    },
+    onPanResponderRelease: (event, gesture) => {
+      if (Math.abs(gesture.dx) < 10 && Math.abs(gesture.dy) < 10) setFromX(event.nativeEvent.locationX, true);
+    },
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [max, min, step, steps]);
   return (
     <View style={{ gap: 8 }}>
       <View style={s.row}>
         <Text style={s.sub}>{label}</Text>
-        <Text style={{ color: C.coral, fontWeight: '800' }}>{format(value)}</Text>
+        <Text style={{ color: C.coral, fontWeight: '800' }}>{format(safeValue)}</Text>
       </View>
       <View
         {...pan.panHandlers}
         accessible
         accessibilityRole="adjustable"
         accessibilityLabel={label}
-        accessibilityValue={{ min, max, now: value, text: format(value) }}
+        accessibilityValue={{ min, max, now: safeValue, text: format(safeValue) }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={event => {
-          const next = event.nativeEvent.actionName === 'increment' ? Math.min(max, value + step) : Math.max(min, value - step);
-          if (next !== value) { void hapticWheelTick(); onChange(next); }
+          const next = event.nativeEvent.actionName === 'increment' ? Math.min(max, safeValue + step) : Math.max(min, safeValue - step);
+          if (next !== safeValue) { void hapticWheelTick(); onChange(next); }
         }}
         onLayout={event => { widthRef.current = event.nativeEvent.layout.width; }}
         style={{ height: 44, justifyContent: 'center' }}
       >
-        <View pointerEvents="none" style={{ flexDirection: 'row', gap: 3 }}>
+        <View pointerEvents="none" style={{ flexDirection: 'row', gap: steps > 20 ? 1 : 3 }}>
           {Array.from({ length: steps + 1 }, (_, index) => {
             const segmentValue = min + index * step;
-            const active = segmentValue <= value;
+            const active = segmentValue <= safeValue;
             return <View key={segmentValue} style={{ flex: 1, height: 26, borderRadius: 6, backgroundColor: active ? C.coral : C.cardInner }} />;
           })}
         </View>
@@ -145,7 +151,7 @@ export default function SettingsScreen() {
   const [pendingSex, setPendingSex] = useState(n.profile.sex);
   const [pendingBasis, setPendingBasis] = useState(n.profile.calculationBasis);
   const formAccountRef = useRef<string | undefined>(n.user?.id);
-  const [wakingTimeInput, setWakingTimeInput] = useState(n.appSettings.wakingTime);
+  const [wakingTimeInput, setWakingTimeInput] = useState(String(n.appSettings.wakingTime ?? '8:00 AM'));
   const [chatMediaStats, setChatMediaStats] = useState<ChatMediaCacheStats>({ photos: 0, videos: 0, bytes: 0, chats: 0 });
   const [cloudVideoStorage, setCloudVideoStorage] = useState<VideoStorageStatus | null>(null);
 
@@ -191,8 +197,8 @@ export default function SettingsScreen() {
     const tokens = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (!tokens.length) return sections;
     const keywords: Record<string, string> = {
-      'Personal Info': 'personal info name email phone date birth dob gender height profile photo',
-      'App Settings': 'app settings system unit navigation sound volume day cutoff home nutrients dynamic calories fasting hydration glass waking reminder reminders notifications integrations health icon',
+      'Personal Info': 'personal info name email phone date birth dob age gender height profile photo',
+      'App Settings': 'app settings system appearance theme dark light black white unit navigation sound volume day cutoff home nutrients dynamic calories fasting hydration glass waking reminder reminders notifications integrations health icon',
       'Chat Media': 'chat media cache storage photos videos phone offline clear cloud video',
       'App Updates': 'app updates update version ota download',
       'Body Fat Precision': 'body fat precision percent lean mass',
@@ -214,7 +220,14 @@ export default function SettingsScreen() {
     if (search.trim() && visibleSections.length) setOpenSection(visibleSections[0]!);
   }, [search, visibleSections]);
 
-  useEffect(() => { setWakingTimeInput(settings.wakingTime); }, [settings.wakingTime]);
+  useEffect(() => { setWakingTimeInput(String(settings.wakingTime ?? '8:00 AM')); }, [settings.wakingTime]);
+  const wakingDraftRef = useRef({ input: wakingTimeInput, saved: settings.wakingTime, update: n.updateAppSettings });
+  wakingDraftRef.current = { input: wakingTimeInput, saved: settings.wakingTime, update: n.updateAppSettings };
+  useEffect(() => () => {
+    const draft = wakingDraftRef.current;
+    const wakingTime = draft.input.trim();
+    if (isValidClockTime(wakingTime) && wakingTime !== draft.saved) void draft.update({ wakingTime }).catch(() => undefined);
+  }, []);
   useEffect(() => {
     let active = true;
     void getReminderSettings(n.user?.id, settings).then(reminder => {
@@ -250,6 +263,7 @@ export default function SettingsScreen() {
   const glassLabel = (ml: number) => formatWaterMl(ml, settings.waterUnit);
 
   return (
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     <Page safeArea refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh}>
       <Heading eyebrow="YOUR FARMHOUSE RULES" title="Settings" subtitle="Personal info, app choices, sources and account in one place." />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 14, paddingHorizontal: 14 }}>
@@ -274,8 +288,8 @@ export default function SettingsScreen() {
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
                 <ProfileAvatar name={n.profile.displayName} userId={n.user?.id} photoUpdatedAt={n.profile.profilePhotoUpdatedAt} localPhotoUri={n.profile.profilePhotoDataUri} size={64} />
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={{ color: C.text, fontWeight: '800', fontSize: 17 }}>{n.profile.displayName}</Text>
-                  <Text style={s.sub}>{n.user?.email ?? 'Guest on this device'}{n.user ? ' · email verified by sign in' : ''}</Text>
+                  <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: C.text, fontWeight: '800', fontSize: 17 }}>{n.profile.displayName}</Text>
+                  <Text numberOfLines={1} ellipsizeMode="tail" style={s.sub}>{n.user?.email ?? 'Guest on this device'}{n.user ? ' · email verified by sign in' : ''}</Text>
                 </View>
               </View>
               <ProfilePhotoEditor compact />
@@ -304,17 +318,21 @@ export default function SettingsScreen() {
               <Button title="Save personal info" onPress={() => {
                 const heightCm = Math.round(heightCmFromInput(Number(heightInput) || 0, heightUnit === 'ft' ? 'imperial' : 'metric'));
                 if (heightCm < 100 || heightCm > 250) { setMessage('Height should be between 100 and 250 cm.'); return; }
+                const cleanName = name.trim();
+                if (!cleanName || cleanName.length > 100) { setMessage('Enter your name, up to 100 characters.'); return; }
                 const cleanPhone = phone.trim();
-                if (cleanPhone && !/^\+?[0-9][0-9 ()-]{6,19}$/.test(cleanPhone)) { setMessage('Enter a valid phone number with country code, or leave it blank.'); return; }
+                const phoneDigits = cleanPhone.replace(/\D/g, '').length;
+                if (cleanPhone && (!/^\+?[0-9][0-9 ()-]{6,19}$/.test(cleanPhone) || phoneDigits < 7 || phoneDigits > 15)) { setMessage('Enter a valid phone number with country code, or leave it blank.'); return; }
                 const cleanDob = dob.trim();
-                const dobDate = cleanDob ? new Date(`${cleanDob}T00:00:00`) : null;
-                if (cleanDob && (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDob) || !dobDate || Number.isNaN(dobDate.getTime()) || dobDate.toISOString().slice(0, 10) !== cleanDob || dobDate.getTime() > Date.now())) {
-                  setMessage('Enter date of birth as YYYY-MM-DD, or leave it blank.'); return;
+                // Parse as UTC: local midnight in IST is the previous UTC day, which rejected every valid date.
+                const dobDate = cleanDob ? new Date(`${cleanDob}T00:00:00Z`) : null;
+                if (cleanDob && (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDob) || !dobDate || Number.isNaN(dobDate.getTime()) || dobDate.toISOString().slice(0, 10) !== cleanDob || dobDate.getTime() > Date.now() || dobDate.getUTCFullYear() < new Date().getUTCFullYear() - 120)) {
+                  setMessage('Enter a real date of birth as YYYY-MM-DD, or leave it blank.'); return;
                 }
                 void (async () => {
                   let profileSaved = false;
                   try {
-                    await n.updateProfile({ displayName: name.trim() || n.profile.displayName, height: heightCm, sex: pendingSex, calculationBasis: pendingBasis });
+                    await n.updateProfile({ displayName: cleanName, height: heightCm, sex: pendingSex, calculationBasis: pendingBasis });
                     profileSaved = true;
                     await saveLocal(cleanPhone, cleanDob);
                     setPhone(cleanPhone);
@@ -337,6 +355,7 @@ export default function SettingsScreen() {
           {openSection === 'App Settings' && (
             <>
               <Text style={[s.label, { color: C.coral }]}>System</Text>
+              <Text style={s.sub}>Appearance follows your phone. Pure Black in dark mode and Pure White in light mode.</Text>
               <AppIconPicker />
               <ChoiceRow label="Unit system" options={['Metric', 'Imperial']} value={settings.unitSystem === 'metric' ? 'Metric' : 'Imperial'} onChange={(value) => void n.updateAppSettings({ unitSystem: value === 'Metric' ? 'metric' : 'imperial' })} />
               <ChoiceRow label="Navigation bar style" options={['Floating', 'Classic']} value={settings.navigationStyle === 'floating' ? 'Floating' : 'Classic'} onChange={(value) => void n.updateAppSettings({ navigationStyle: value === 'Floating' ? 'floating' : 'classic' })} />
@@ -351,7 +370,8 @@ export default function SettingsScreen() {
               <Text style={s.sub}>Home nutrients. Pick up to 2 extra nutrients to show on Home. Already on Home: calories, protein, fiber and water.</Text>
               <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                 {HOME_NUTRIENTS.map((nutrient) => {
-                  const active = settings.homeNutrients.includes(nutrient);
+                  const selectedNutrients = (Array.isArray(settings.homeNutrients) ? settings.homeNutrients : []).filter((item) => HOME_NUTRIENTS.includes(item));
+                  const active = selectedNutrients.includes(nutrient);
                   return (
                     <FeedbackPressable
                       key={nutrient}
@@ -359,10 +379,10 @@ export default function SettingsScreen() {
                       onPress={() => {
                         void hapticTabSelect();
                         const next = active
-                          ? settings.homeNutrients.filter((item) => item !== nutrient)
-                          : settings.homeNutrients.length >= 2
-                            ? [...settings.homeNutrients.slice(1), nutrient]
-                            : [...settings.homeNutrients, nutrient];
+                          ? selectedNutrients.filter((item) => item !== nutrient)
+                          : selectedNutrients.length >= 2
+                            ? [...selectedNutrients.slice(1), nutrient]
+                            : [...selectedNutrients, nutrient];
                         void n.updateAppSettings({ homeNutrients: next });
                       }}
                       style={[s.pill, { flexDirection: 'row', alignItems: 'center', gap: 5 }, active && { backgroundColor: C.coral, borderColor: C.coral }]}
@@ -391,13 +411,13 @@ export default function SettingsScreen() {
               </View>
 
               <Text style={[s.label, { color: C.coral, marginTop: 8 }]}>Notifications and Reminders</Text>
-              <Field label="Waking time" value={wakingTimeInput} onChange={(wakingTime) => {
-                setWakingTimeInput(wakingTime);
-                if (!isValidClockTime(wakingTime)) return;
-                void n.updateAppSettings({ wakingTime }).then(() => settings.automaticReminders ? rescheduleReminders(n.user?.id, { ...settings, wakingTime }) : undefined);
+              <Field label="Waking time" value={wakingTimeInput} onChange={setWakingTimeInput} onBlur={() => {
+                const wakingTime = wakingTimeInput.trim();
+                if (!isValidClockTime(wakingTime) || wakingTime === settings.wakingTime) return;
+                void n.updateAppSettings({ wakingTime }).catch((error) => setMessage(error instanceof Error ? error.message : 'Waking time could not save.'));
               }} />
               {!isValidClockTime(wakingTimeInput) && <Text style={s.sub}>Use a full time like 8:00 AM. Your last valid reminder schedule stays active.</Text>}
-              <SegmentSlider label="Reminder frequency per day" value={settings.reminderFrequency} min={1} max={6} step={1} format={(value) => `${value} times`} onChange={(reminderFrequency) => { void n.updateAppSettings({ reminderFrequency }).then(() => settings.automaticReminders ? rescheduleReminders(n.user?.id, { ...settings, reminderFrequency }) : undefined); }} />
+              <SegmentSlider label="Reminder frequency per day" value={settings.reminderFrequency} min={1} max={6} step={1} format={(value) => `${value} times`} onChange={(reminderFrequency) => { void n.updateAppSettings({ reminderFrequency }).catch((error) => setMessage(error instanceof Error ? error.message : 'Reminder frequency could not save.')); }} />
               <ToggleRow
                 label="Automatic reminders"
                 detail="Meal and water reminders on this device. Permission is asked when you turn this on."
@@ -455,7 +475,7 @@ export default function SettingsScreen() {
                       <Text style={{ flex: 1, minWidth: 0, color: C.text, fontWeight: '900', fontSize: 17, lineHeight: 22, includeFontPadding: true }}>
                         Cloud video storage
                       </Text>
-                      <Text style={{ color: cloudVideoStorage?.alertLevel ? '#FF505A' : C.coral, fontWeight: '900', fontSize: 14, lineHeight: 19, fontVariant: ['tabular-nums'], includeFontPadding: true }}>
+                      <Text style={{ color: cloudVideoStorage?.alertLevel ? C.danger : C.coral, fontWeight: '900', fontSize: 14, lineHeight: 19, fontVariant: ['tabular-nums'], includeFontPadding: true }}>
                         {cloudVideoStorage
                           ? `${videoStorageSizeLabel(cloudVideoStorage.usedBytes)} of ${videoStorageSizeLabel(cloudVideoStorage.freeBytes)}`
                           : 'Checking'}
@@ -466,7 +486,7 @@ export default function SettingsScreen() {
                         width: `${cloudVideoStorage ? Math.round(videoStorageFraction(cloudVideoStorage) * 100) : 0}%`,
                         height: '100%',
                         borderRadius: 999,
-                        backgroundColor: cloudVideoStorage?.alertLevel ? '#FF505A' : '#23B469',
+                        backgroundColor: cloudVideoStorage?.alertLevel ? C.danger : C.green,
                       }} />
                     </View>
                     <Text style={s.sub}>{videoStorageDetail(cloudVideoStorage)}</Text>
@@ -501,8 +521,8 @@ export default function SettingsScreen() {
               <Text style={s.sub}>Slide in one percent steps. Each step gives a small haptic tick so you can feel the number.</Text>
               <SegmentSlider label="Body fat" value={bodyFat ?? 20} min={5} max={50} step={1} format={(value) => bodyFat === null ? 'Not set' : `${value}%`} onChange={setBodyFat} />
               <Text style={s.sub}>With body fat saved, resting burn uses Katch-McArdle from lean mass. Without it, resting burn uses Mifflin-St Jeor from weight, height, age and sex.</Text>
-              <Button title="Save body fat" onPress={() => { if (bodyFat === null) { setMessage('Move the body fat slider first, then save.'); return; } void n.updateProfile({ bodyFatPct: bodyFat }).then(() => setMessage(`Body fat saved at ${bodyFat}%. Katch-McArdle now guides your burn estimate.`)); }} />
-              <Button title="Clear body fat and use Mifflin-St Jeor" secondary onPress={() => void n.updateProfile({ bodyFatPct: undefined }).then(() => { setBodyFat(null); setMessage('Body fat cleared. Mifflin-St Jeor now guides your burn estimate.'); })} />
+              <Button title="Save body fat" onPress={() => { if (bodyFat === null) { setMessage('Move the body fat slider first, then save.'); return; } void n.updateProfile({ bodyFatPct: bodyFat }).then(() => setMessage(`Body fat saved at ${bodyFat}%. Katch-McArdle now guides your burn estimate.`)).catch((error) => setMessage(error instanceof Error ? error.message : 'Body fat could not save.')); }} />
+              <Button title="Clear body fat and use Mifflin-St Jeor" secondary onPress={() => void n.updateProfile({ bodyFatPct: undefined }).then(() => { setBodyFat(null); setMessage('Body fat cleared. Mifflin-St Jeor now guides your burn estimate.'); }).catch((error) => setMessage(error instanceof Error ? error.message : 'Body fat could not clear.'))} />
             </>
           )}
         </Card>
@@ -654,5 +674,6 @@ export default function SettingsScreen() {
         </Card>
       )}
     </Page>
+    </KeyboardAvoidingView>
   );
 }

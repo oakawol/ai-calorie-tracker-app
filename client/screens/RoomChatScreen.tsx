@@ -1149,18 +1149,18 @@ function AlbumBubble({ roomId, messages, onOpen, onLongPress, safeMode = false }
     );
   };
   let grid: React.ReactNode;
-  if (sorted.length <= 1) {
+  if (shown.length <= 1) {
     grid = <View style={{ height: 240 }}>{sorted[0] ? tile(0) : null}</View>;
-  } else if (sorted.length === 2) {
+  } else if (shown.length === 2) {
     grid = <View style={{ flexDirection: 'row', gap, height: 190 }}>{tile(0)}{tile(1)}</View>;
-  } else if (sorted.length === 3) {
+  } else if (shown.length === 3) {
     grid = (
       <View style={{ flexDirection: 'row', gap, height: 210 }}>
         <View style={{ flex: 1.25 }}>{tile(0)}</View>
         <View style={{ flex: 1, gap }}><View style={{ flex: 1 }}>{tile(1)}</View><View style={{ flex: 1 }}>{tile(2)}</View></View>
       </View>
     );
-  } else if (sorted.length === 4) {
+  } else if (shown.length === 4) {
     grid = (
       <View style={{ gap, height: 250 }}>
         <View style={{ flex: 1, flexDirection: 'row', gap }}>{tile(0)}{tile(1)}</View>
@@ -2084,6 +2084,17 @@ export default function RoomChatScreen() {
     setHeavyDisplayLimit(25);
     setReplyTo(null);
     setEditing(null);
+    setPinnedIds(room.pinnedMessageIds ?? []);
+    setHasMore(false);
+    setSearchResults(null);
+    setShowRoomSearch(false);
+    setShowAttach(false);
+    setShowEmoji(false);
+    setStickerMode(false);
+    setActionFor(null);
+    setReactionFor(null);
+    setExpandedStacks(new Set());
+    setHighlightId(null);
     setRoomSearch('');
     setError('');
     setFreshIds(new Set());
@@ -3268,7 +3279,7 @@ export default function RoomChatScreen() {
     };
     if (roomSearch) { setRoomSearch(''); setShowRoomSearch(false); }
     const targetIndex = messages.findIndex(item => item.id === messageId);
-    if (targetIndex >= 0) setHeavyDisplayLimit(100000);
+    if (targetIndex >= 0) setHeavyDisplayLimit(current => Math.max(current, messages.length - targetIndex + 30));
     if (scrollTo(messages)) return;
     const roomId = activeRoomRef.current;
     if (!roomId) return;
@@ -3281,7 +3292,8 @@ export default function RoomChatScreen() {
       merged.sort((a, b) => a.createdAt - b.createdAt);
       setMessages(merged);
       setHasMore(result.hasMore);
-      setHeavyDisplayLimit(100000);
+      const mergedIndex = merged.findIndex(item => item.id === messageId);
+      if (mergedIndex >= 0) setHeavyDisplayLimit(current => Math.max(current, merged.length - mergedIndex + 30));
       setTimeout(() => scrollTo(merged), 120);
     }).catch(() => setError('That message has not loaded yet.'));
   }, [me, messages, roomSearch, unreadAnchor]);
@@ -3850,7 +3862,7 @@ export default function RoomChatScreen() {
           last.messages.push(message);
           last.message = message;
         } else {
-          items.push({ kind: 'album', key: `album-${message.albumId}`, message, messages: [message] } as ChatDisplayItem);
+          items.push({ kind: 'album', key: `album-${message.albumId}-${message.id}`, message, messages: [message] } as ChatDisplayItem);
         }
       } else if (message.kind === 'system') {
         const last = items[items.length - 1];
@@ -3879,7 +3891,7 @@ export default function RoomChatScreen() {
     });
   }, [visibleMessages, unreadAnchor, activeRoomId, roomSearch, me]);
   const heavyChat = Boolean(activeRoom?.largeAlbum) || (activeRoom?.imageCount ?? 0) >= 50 || messages.filter(message => message.kind === 'image' && !message.deleted).length >= 10;
-  const visibleDisplayItems = heavyChat && !roomSearch.trim() ? displayItems.slice(-heavyDisplayLimit) : displayItems;
+  const visibleDisplayItems = heavyChat ? displayItems.slice(-heavyDisplayLimit) : displayItems;
   const hiddenHeavyItems = Math.max(0, displayItems.length - visibleDisplayItems.length);
   displayItemsRef.current = visibleDisplayItems;
   const sharedWallpaper = activeRoom?.wallpaper ?? null;
@@ -4097,7 +4109,7 @@ export default function RoomChatScreen() {
     </View>
     </SlideInMessage>
   );
-  }, [activeRoom, activeTheme, colors, dm, showWallpaperPhoto, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIds, memberNames, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyId, handleGameAction, heavyChat]);
+  }, [activeRoom, activeTheme, colors, dm, showWallpaperPhoto, wallpaperContrast, presetWallpaper, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIds, memberNames, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyId, handleGameAction, heavyChat]);
   const renderChatItem = useCallback(
     ({ item }: { item: ChatDisplayItem }) => <MemoChatRow item={item} renderRow={renderChatRow} />,
     [renderChatRow],
@@ -4331,7 +4343,7 @@ export default function RoomChatScreen() {
           bounces
           initialNumToRender={12}
           maxToRenderPerBatch={8}
-          windowSize={7}
+          windowSize={3}
           updateCellsBatchingPeriod={16}
           removeClippedSubviews={false}
           data={visibleRooms}
@@ -5017,7 +5029,7 @@ export default function RoomChatScreen() {
             ],
           }}
         >
-          <GuardedBlurView intensity={56} tint={colorScheme === 'light' ? 'light' : 'dark'} fallbackColor={colorScheme === 'light' ? 'rgba(255,255,255,0.78)' : 'rgba(26,26,34,0.72)'} />
+          {!heavyChat && <GuardedBlurView intensity={56} tint={colorScheme === 'light' ? 'light' : 'dark'} fallbackColor={colorScheme === 'light' ? 'rgba(255,255,255,0.78)' : 'rgba(26,26,34,0.72)'} />}
           <LinearGradient
             pointerEvents="none"
             colors={colorScheme === 'light' ? ['rgba(255,255,255,0.85)', 'rgba(255,255,255,0.12)', 'rgba(249,115,22,0.08)'] : ['rgba(255,255,255,0.20)', 'rgba(255,255,255,0.03)', 'rgba(249,115,22,0.10)']}
@@ -5175,7 +5187,7 @@ export default function RoomChatScreen() {
           attachOpen={showAttach}
           onSend={() => { void hapticButtonPress(); void sendText(); }}
           onRecord={() => void startRecording()}
-          onAttach={() => { void hapticStrongSelection(); setShowAttach(current => !current); }}
+          onAttach={() => { void hapticStrongSelection(); if (!showAttach) Keyboard.dismiss(); setShowAttach(current => !current); }}
         />
       )}
       {!!toastText && (

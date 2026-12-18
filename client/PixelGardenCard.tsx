@@ -6,7 +6,6 @@ import { useAppTheme } from '../src/theme/ThemeContext';
 import { computeDailyQuests, type CropStage, type DailyQuest } from '../src/utils/dailyQuests';
 import { hapticStreakMilestone, hapticTabSelect } from '../src/utils/haptics';
 import { Card, s } from './ui';
-import GuardedBlurView from './GuardedBlurView';
 import { FeedbackPressable, useReducedMotion } from './Motion';
 
 const STAGE_LABEL: Record<CropStage, string> = {
@@ -110,12 +109,9 @@ export default function PixelGardenCard(props: PixelGardenCardProps) {
   const activeQuest = quests.find((q) => q.id === selected?.id) ?? quests[0]!;
 
   const isOled = colors.bg === '#000000';
-  const glassCardBg = isOled ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.74)';
-  const glassBorder = isOled ? 'rgba(255,255,255,0.13)' : 'rgba(15,23,42,0.10)';
 
   return (
-    <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder }}>
-      <GuardedBlurView intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.card} />
+    <Card>
       <View style={[s.row, { justifyContent: 'space-between' }]}>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <Text style={[s.label, { color: colors.text }]}>Cozy Pixel Garden</Text>
@@ -152,7 +148,7 @@ export default function PixelGardenCard(props: PixelGardenCardProps) {
                 borderRadius: 14,
                 backgroundColor: isSelected ? (isOled ? 'rgba(255,107,74,0.18)' : 'rgba(232,93,4,0.11)') : (isOled ? 'rgba(255,255,255,0.04)' : colors.cardInner),
                 borderWidth: isSelected ? 1.5 : 1,
-                borderColor: isSelected ? colors.coral : glassBorder,
+                borderColor: isSelected ? colors.coral : colors.line,
                 gap: 4,
               }}
             >

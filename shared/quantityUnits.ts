@@ -53,7 +53,11 @@ export function quantityMultiplier(unit: QuantityUnit, qty: number, base: Quanti
 }
 
 export function quantityForMultiplier(unit: QuantityUnit, multiplier: number, base: QuantityBase): number {
-  if (unit === 'gram' && base.grams) return Math.max(5, Math.round(base.grams * multiplier / 5) * 5);
+  if (unit === 'gram' && base.grams) {
+    if (multiplier === 1) return base.grams;
+    const step = base.grams < 20 ? 1 : 5;
+    return Math.max(step, Math.round(base.grams * multiplier / step) * step);
+  }
   if (unit === 'piece' && base.pieces) return Math.max(1, Math.round(base.pieces * multiplier));
   return Math.max(0.25, Math.round(base.plates * multiplier * 4) / 4);
 }

@@ -19,7 +19,7 @@ function distance(a: string, b: string): number {
 
 const SYNONYMS: Record<string, string[]> = {
   sabzi: ['curry','masala','gravy','vegetable','vegetarian'], sabji: ['curry','masala','gravy','vegetable','vegetarian'],
-  sabjii: ['curry','masala','gravy'], curry: ['masala','gravy','sabzi'],
+  sabjii: ['curry','masala','gravy','vegetable','vegetarian'], sabazi: ['curry','masala','gravy','vegetable','vegetarian'], curry: ['masala','gravy','sabzi'],
   dal: ['daal','lentil'], daal: ['dal','lentil'], roti: ['chapati','phulka'], chapati: ['roti','phulka'],
   chawal: ['rice','bhaat'], bhaat: ['rice','chawal'], chai: ['tea'], chaai: ['tea','chai'],
   doodh: ['milk'], dahi: ['curd','yogurt','yoghurt'], curd: ['dahi','yogurt'],
@@ -101,7 +101,8 @@ function relevance(name: string, query: string): number {
   // Whole-word phrase (custard apple for apple) beats a substring (pineapple).
   if (` ${name} `.includes(` ${query} `)) return 92;
   if (name.includes(query)) return 85;
-  const terms = query.split(' '), words = nameWords(name);
+  const terms = query.split(' ').filter(term => !/^\d+(?:\.\d+)?$/.test(term)), words = nameWords(name);
+  if (!terms.length) return 0;
   let score = 70, matched = 0;
   for (const term of terms) {
     const best = termMatches(term, words);
@@ -173,7 +174,12 @@ export function searchIndianFoods(query: string, foods: readonly IndianFood[], l
   const history = foodHistoryIndex(logs);
   return foods.map(food => {
     const names = foodNames(food);
-    let match = effective ? Math.max(...names.map(name => relevance(name, effective))) : 1;
+    let match = effective ? Math.max(
+      relevance(names[0]!, effective) ? relevance(names[0]!, effective) + 6 : 0,
+      ...names.slice(1, -1).map(name => relevance(name, effective)),
+      // Category text may surface a dish but never outrank a real name match.
+      Math.min(relevance(names[names.length - 1]!, effective), 74),
+    ) : 1;
     if (effective && match > 0) {
       const firstNameWords = nameWords(names[0]!);
       const plainFruit = food.category.toLowerCase().startsWith('fruit') && !firstNameWords.some(word => PRODUCE_WORDS.has(word));

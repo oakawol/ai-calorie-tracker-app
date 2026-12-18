@@ -6,7 +6,7 @@ import { Check, Flame, Heart, HeartPulse, Settings2, Sprout, TrendingUp, Unplug 
 import type { ActivityLevel, CalculationBasis, GenderOption, Profile } from '../shared/types';
 import { bmrConstant } from '../shared/gender';
 import GenderOptions from '../client/GenderOptions';
-import { calculateDailyTargets, calculateMinBurnToday, fiberGoalG, stepsKcal, waterGoalMl } from '../shared/nutrition';
+import { calculateDailyTargets, calculateMinBurnToday, fiberGoalG, normalizeActivity, stepsKcal, waterGoalMl } from '../shared/nutrition';
 import { formatWaterMl, formatWeightKg } from '../shared/appSettingsLogic';
 import { useNutrition } from '../src/store';
 import { hapticGoalCelebration, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
@@ -41,6 +41,7 @@ const ACTIVITIES: readonly { value: ActivityLevel; title: string; description: s
   { value: 1.625, title: 'Very active', description: 'Hard gym or sport 6 to 7 days a week.', steps: 10000, pose: 'running' },
 ];
 const KG_TO_LB = 2.20462;
+const clampInt = (value: number, min: number, max: number, fallback: number) => Number.isFinite(value) ? Math.max(min, Math.min(max, Math.round(value))) : fallback;
 
 function Stamp({ active }: { active: boolean }) {
   const scale = useRef(new Animated.Value(active ? 1 : 0)).current;
@@ -131,17 +132,19 @@ export default function OnboardingScreen() {
     setError('');
     if (n.profile.onboardingCompleted) {
       const p = n.profile;
-      setGoal(p.goal);
-      setTargetKg(Math.round(p.targetWeight));
-      setRate(p.goal === 'gain' ? snapPace(p.weeklyRateKg || 0.3, 'gain') : p.weeklyRateKg || 0.5);
-      setName(p.displayName);
-      setAge(p.age);
-      setHeightCm(Math.round(p.height));
-      setWeightKg(Math.round(p.weight));
-      setSex(p.sex);
-      setCalculationBasis(p.calculationBasis);
-      setActivity(p.activity === 1.8 ? 1.625 : p.activity);
-      setDailySteps(p.dailyStepsGoal ?? 8000);
+      const savedGoal = ['lose', 'maintain', 'gain'].includes(p.goal) ? p.goal : 'lose';
+      setGoal(savedGoal);
+      setTargetKg(clampInt(p.targetWeight, 30, 200, 64));
+      setRate(savedGoal === 'gain' ? snapPace(p.weeklyRateKg || 0.3, 'gain') : snapPace(p.weeklyRateKg || 0.5, 'lose'));
+      setName(typeof p.displayName === 'string' ? p.displayName : '');
+      setAge(clampInt(p.age, 18, 100, 24));
+      setHeightCm(clampInt(p.height, 100, 250, 170));
+      setWeightKg(clampInt(p.weight, 30, 200, 70));
+      setSex(['male', 'female', 'transgender', 'attackHelicopter'].includes(p.sex) ? p.sex : 'male');
+      setCalculationBasis(['male', 'female', 'average'].includes(p.calculationBasis ?? '') ? p.calculationBasis : undefined);
+      const savedActivity = normalizeActivity(p.activity);
+      setActivity(savedActivity === 1.8 ? 1.625 : [1.2, 1.375, 1.45, 1.625].includes(savedActivity) ? savedActivity : 1.45);
+      setDailySteps(clampInt(p.dailyStepsGoal ?? 8000, 4000, 16000, 8000));
     }
   }, [n.profile, n.ready, owner]);
 
@@ -166,7 +169,9 @@ export default function OnboardingScreen() {
     goal,
     weeklyRateKg: goal === 'maintain' ? 0 : rate,
     dailyStepsGoal: dailySteps,
-    bodyFatPct: n.profile.bodyFatPct,
+    bodyFatPct: n.profile.bodyFatPct !== undefined && Number.isFinite(n.profile.bodyFatPct) && n.profile.bodyFatPct >= 5 && n.profile.bodyFatPct <= 60 ? n.profile.bodyFatPct : undefined,
+    trainingExperience: ['beginner', 'intermediate', 'advanced'].includes(n.profile.trainingExperience ?? '') ? n.profile.trainingExperience : undefined,
+    dynamicCalories: n.profile.dynamicCalories,
     avatarId,
     onboardingCompleted: true,
   };
@@ -196,12 +201,16 @@ export default function OnboardingScreen() {
         ? 'Your BMI is a little above the usual healthy range. Small steps count.'
         : 'Your BMI is above the usual healthy range. We will plan kindly and steadily.';
 
-  const validate = () => {
-    if (step === 1 && goal !== 'maintain' && paceNeedsAcknowledgement(goal, rate) && !paceAcknowledged) {
+  const validate = (forStep = step) => {
+    if (forStep === 1 && goal !== 'maintain' && paceNeedsAcknowledgement(goal, rate) && !paceAcknowledged) {
       return 'Please tick the fast pace check. Or slide back to a gentler pace.';
     }
-    if (step === 2) {
-      if (!name.trim() || name.trim().length > 100) return 'Enter your name.';
+    if (forStep === 2) {
+      if (!name.trim()) return 'Enter your name.';
+      if (name.trim().length > 100) return 'Keep your name to 100 characters or less.';
+      if (![age, heightCm, weightKg, targetKg].every(Number.isFinite) || age < 18 || age > 100 || heightCm < 100 || heightCm > 250 || weightKg < 30 || weightKg > 200 || targetKg < 30 || targetKg > 200) {
+        return 'Check your age, height and weight. Age 18 to 100, height 100 to 250 cm, weight 30 to 200 kg.';
+      }
       if (goal === 'lose' && targetKg >= weightKg) return 'For weight loss your target should be below your current weight. Go back to adjust it.';
       if (goal === 'gain' && targetKg <= weightKg) return 'For weight gain your target should be above your current weight. Go back to adjust it.';
     }
@@ -221,11 +230,15 @@ export default function OnboardingScreen() {
   };
 
   const finish = async () => {
-    if (!targets || busy || !n.ready) return;
+    if (busy || !n.ready) return;
+    const message = validate(1) || validate(2);
+    if (message) { setError(message); return; }
+    if (!targets) { setError('Your plan could not be calculated. Go back and check your details.'); return; }
     setBusy(true);
     setError('');
     try {
       await n.completeOnboarding(profile);
+      await n.updateAppSettings({ unitSystem: weightUnit === 'lb' ? 'imperial' : 'metric' });
       void hapticGoalCelebration();
       router.replace('/');
     } catch (reason) {
@@ -242,7 +255,7 @@ export default function OnboardingScreen() {
       const status = await requestHealthAccess(n.user?.id);
       setHealthConnected(status.enabled);
       setHealthMessage(status.enabled ? `${HEALTH_PROVIDER_NAME} is connected. Your real steps can fill your day.` : status.message);
-      void hapticGoalCelebration();
+      if (status.enabled) void hapticGoalCelebration();
     } catch (reason) {
       setHealthMessage(reason instanceof Error ? reason.message : `${HEALTH_PROVIDER_NAME} could not be connected here.`);
     } finally {
@@ -538,6 +551,9 @@ export default function OnboardingScreen() {
                 </>
               )}
 
+              {step === 4 && (!targets || !minBurn) && (
+                <Text style={[s.sub, { color: colors.muted }]}>Your plan could not be calculated from these details. Go back and check your age, height, weight and target.</Text>
+              )}
               {step === 4 && targets && minBurn && (
                 <>
                   <View style={{ alignItems: 'center' }}><PhaseOneAnimation kind="goalCelebration" size={92} loop={false} /></View>
@@ -570,7 +586,7 @@ export default function OnboardingScreen() {
                       ['Carbs', `${targets.carbs} g`, colors.blue],
                       ['Fat', `${targets.fat} g`, colors.yellow],
                       ['Fiber', `${targets.fiber ?? fiberGoalG(profile)} g`, colors.green],
-                      ['Water', formatWaterMl(targets.waterMl ?? waterGoalMl(profile), n.appSettings.waterUnit, 'compact'), colors.bg === '#000000' ? '#7DD3FC' : '#0284C7'],
+                      ['Water', formatWaterMl(targets.waterMl ?? waterGoalMl(profile), n.appSettings.waterUnit, 'compact'), colors.blue],
                     ] as const).map(([label, value, color]) => (
                       <View key={label} style={{ flexGrow: 1, flexBasis: '30%', minWidth: 0, gap: 3, paddingHorizontal: 10, paddingVertical: 10, borderRadius: 14, backgroundColor: colors.cardInner, borderWidth: 1, borderColor: `${color}88` }}>
                         <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} maxFontSizeMultiplier={1.15} style={{ color, fontSize: windowWidth < 380 ? 19 : 22, lineHeight: 27, fontWeight: '900', includeFontPadding: false }}>{value}</Text>

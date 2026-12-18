@@ -12,7 +12,8 @@ export const ML_TO_FLOZ = 0.0338140226;
 const finite = (value: number, fallback = 0) => Number.isFinite(value) ? value : fallback;
 const trim = (value: number, digits = 1) => {
   const fixed = finite(value).toFixed(digits);
-  return fixed.includes('.') ? fixed.replace(/\.?0+$/, '') : fixed;
+  const trimmed = fixed.includes('.') ? fixed.replace(/\.?0+$/, '') : fixed;
+  return trimmed === '-0' ? '0' : trimmed;
 };
 
 export function weightValueKg(kg: number, unit: UnitSystem): number {
@@ -127,7 +128,7 @@ const REMINDER_COPY = [
 ] as const;
 
 export function reminderPlan(wakingTime: string, frequency: number, sleepingTime = '11:00 PM'): ReminderPlanItem[] {
-  const count = Math.max(1, Math.min(6, Math.round(finite(frequency, 3)) || 3));
+  const count = Number.isFinite(frequency) ? Math.max(1, Math.min(6, Math.round(frequency))) : 3;
   const wake = parseClockTime(wakingTime, 8 * 60);
   let sleep = parseClockTime(sleepingTime, 23 * 60);
   if (sleep <= wake) sleep += 24 * 60;
@@ -136,23 +137,26 @@ export function reminderPlan(wakingTime: string, frequency: number, sleepingTime
   const indexes = count === 1
     ? [2]
     : Array.from({ length: count }, (_, index) => Math.round(index * (REMINDER_COPY.length - 1) / (count - 1)));
-  return indexes.map((copyIndex, index) => {
+  const seenMinutes = new Set<number>();
+  return indexes.flatMap((copyIndex, index) => {
     const minuteOfDay = count === 1
       ? Math.max(start, Math.min(end, 13 * 60))
       : Math.round(start + (end - start) * index / (count - 1));
+    if (seenMinutes.has(minuteOfDay)) return [];
+    seenMinutes.add(minuteOfDay);
     const copy = REMINDER_COPY[copyIndex]!;
-    return {
+    return [{
       ...copy,
       hour: Math.floor(minuteOfDay / 60) % 24,
       minute: minuteOfDay % 60,
-    };
+    }];
   });
 }
 
 export function normalizedHealthPriority(priority: readonly string[] | undefined, platform: string): string[] {
   const provider = platform === 'android' ? 'Health Connect' : 'Apple Health';
   const allowed = [provider, 'Phone'];
-  const saved = [...new Set((priority ?? []).map(source => source === 'Apple Health' || source === 'Health Connect' ? provider : source).filter(source => allowed.includes(source)))];
+  const saved = [...new Set((Array.isArray(priority) ? priority : []).map(source => source === 'Apple Health' || source === 'Health Connect' ? provider : source).filter(source => allowed.includes(source)))];
   return [...saved, ...allowed.filter(source => !saved.includes(source))];
 }
 export function healthProviderFirst(priority: readonly string[] | undefined, platform: string): boolean {
@@ -215,7 +219,7 @@ export function dynamicCalorieGoals(input: {
   }
   const extraSteps = Math.floor(steps - baselineSteps);
   const extraCalories = Math.min(600, stepsKcal(extraSteps, input.profile.weight));
-  if (extraCalories <= 0) return { goals: input.baseGoals, extraCalories: 0, extraSteps, baselineSteps };
+  if (!Number.isFinite(extraCalories) || extraCalories <= 0) return { goals: input.baseGoals, extraCalories: 0, extraSteps, baselineSteps };
   const goals: Goals = {
     ...input.baseGoals,
     calories: input.baseGoals.calories + extraCalories,
@@ -273,13 +277,13 @@ export function homeNutrientValues(
     Sugar: { value: knownSugar ? totals.sugar : null, target: 50 },
     Sodium: { value: knownSodium ? totals.sodium : null, target: 2300 },
   };
-  return [...new Set(selected)].slice(0, 2).flatMap(label => {
+  return [...new Set(Array.isArray(selected) ? selected : [])].slice(0, 2).flatMap(label => {
     const meta = HOME_NUTRIENT_TARGETS[label];
     if (!meta) return [];
     const micro = microRows.find(row => row.label === label);
     const source = direct[label] ?? (micro ? { value: micro.known ? micro.value : null, target: micro.rda } : { value: null, target: meta.target });
-    const target = source.target > 0 ? source.target : meta.target;
-    const value = source.value;
+    const target = Number.isFinite(source.target) && source.target > 0 ? source.target : meta.target;
+    const value = source.value !== null && Number.isFinite(source.value) ? source.value : null;
     return [{
       label,
       value,

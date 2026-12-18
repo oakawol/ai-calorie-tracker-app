@@ -118,8 +118,8 @@ export function validateEstimate(value: unknown, options: { requireIngredients?:
   const badWord = (value: unknown) => typeof value === 'string' && ['null', 'undefined', 'unknown', 'none', 'nan'].includes(value.trim().toLowerCase());
   const numberValue = (field: string, max: number): number | null => {
     const raw = data[field];
-    const cleaned = typeof raw === 'string' ? raw.replace(/[^0-9.-]/g, '') : '';
-    const number = typeof raw === 'number' ? raw : cleaned && /[0-9]/.test(cleaned) ? Number(cleaned) : NaN;
+    const token = typeof raw === 'string' ? raw.trim().match(/^-?\d+(?:[.,]\d+)?/) : null;
+    const number = typeof raw === 'number' ? raw : token ? Number(token[0].replace(',', '.')) : NaN;
     return Number.isFinite(number) && number >= 0 && number <= max ? number : null;
   };
   let ingredients: ReturnType<typeof cleanIngredientEstimates>;

@@ -7,7 +7,7 @@ import PixelAvatar from '../PixelAvatar';
 import ProfileAvatar from '../ProfileAvatar';
 import ProfilePhotoEditor from '../ProfilePhotoEditor';
 import ProfileSection from '../ProfileSection';
-import CurrentJourneyCard, { CurrentJourneyCollapsed, friendlyJourneyDate, JourneyDirectionIcon } from '../CurrentJourneyCard';
+import CurrentJourneyCard, { CurrentJourneyCollapsed, friendlyJourneyDate, JourneyDirectionIcon, journeyProgress } from '../CurrentJourneyCard';
 import ThemeLogo from '../ThemeLogo';
 import GenderOptions from '../GenderOptions';
 import { genderLabel } from '../../shared/gender';
@@ -57,11 +57,15 @@ export default function ProfileScreen() {
   const sectionOffsets = useRef<Record<string, number>>({});
   const [editJourneyExpanded, setEditJourneyExpanded] = useState(false);
   const formAccountRef = useRef<string | undefined>(n.user?.id);
+  const [rawFields, setRawFields] = useState<Record<string, string>>({});
+  const rawValue = (key: string, computed: string) => rawFields[key] ?? computed;
+  const setRawField = (key: string, value: string) => setRawFields(prev => ({ ...prev, [key]: value }));
 
   useEffect(() => {
     setFatLossRate(String(Number(weeklyRateValueKg(n.profile.weeklyRateKg ?? (n.profile.goal === 'gain' ? 0.3 : 0.5), unitSystem).toFixed(2))));
     setWeightGoal(String(Number(weightValueKg(n.profile.targetWeight, unitSystem).toFixed(1))));
     setWaterGoal(String(waterUnit === 'floz' ? Number(waterValueMl(n.profile.waterGoalMl ?? n.baseGoals.waterMl ?? 2500, waterUnit).toFixed(1)) : Number(((n.profile.waterGoalMl ?? n.baseGoals.waterMl ?? 2500) / 1000).toFixed(2))));
+    setRawFields({});
   // Converted input fields follow the saved unit choices.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unitSystem, waterUnit]);
@@ -78,6 +82,7 @@ export default function ProfileScreen() {
       setFiberGoal(String(n.profile.fiberGoalG ?? n.goals.fiber ?? 30));
       setStepsGoal(String(n.profile.dailyStepsGoal ?? 8000));
       setMessage('');
+      setRawFields({});
       setConfirmDelete(false);
       setDeleteText('');
       return;
@@ -123,11 +128,10 @@ export default function ProfileScreen() {
   const latestWeight = sortedWeights.at(-1)?.weight ?? n.profile.weight;
   const startWeight = n.profile.startWeight ?? sortedWeights[0]?.weight ?? n.profile.weight;
   const goalWeight = n.profile.targetWeight;
-  const journeyTotal = Math.abs(startWeight - goalWeight);
-  const journeyDone = journeyTotal > 0 ? Math.min(1, Math.max(0, (startWeight - latestWeight) / (startWeight - goalWeight))) : 0;
+  const journeyDone = journeyProgress(startWeight, latestWeight, goalWeight);
   const weeklyRate = n.profile.weeklyRateKg ?? (n.profile.goal === 'gain' ? 0.3 : 0.5);
   const remainingKg = Math.abs(latestWeight - goalWeight);
-  const expectedGoalDate = weeklyRate > 0 && remainingKg > 0.05
+  const expectedGoalDate = n.profile.goal !== 'maintain' && journeyDone < 1 && weeklyRate > 0 && remainingKg > 0.05
     ? shiftDate(n.todayDate, Math.ceil((remainingKg / weeklyRate) * 7))
     : null;
   const goalName = n.profile.goal === 'lose' ? 'Lose weight' : n.profile.goal === 'gain' ? 'Healthy gain' : 'Maintain journey';
@@ -142,7 +146,7 @@ export default function ProfileScreen() {
       firstStableDate = entry.date;
     }
     if (!firstStableDate) return 0;
-    const days = Math.round((new Date(`${n.todayDate}T12:00:00Z`).getTime() - new Date(`${firstStableDate}T12:00:00Z`).getTime()) / 86400000) + 1;
+    const days = Math.round((new Date(`${sortedWeights.at(-1)!.date}T12:00:00Z`).getTime() - new Date(`${firstStableDate}T12:00:00Z`).getTime()) / 86400000) + 1;
     return Math.max(1, days);
   }, [goalWeight, n.profile.goal, n.todayDate, sortedWeights]);
   const scrollSectionIntoView = (id: string) => {
@@ -187,7 +191,10 @@ export default function ProfileScreen() {
   const weekStart = shiftDate(n.todayDate, -6);
   const hasProfilePhoto = Boolean(n.profile.profilePhotoDataUri || n.profile.profilePhotoUpdatedAt);
 
-  const saveJourney = () => void act(async () => {
+  const saveJourney = () => {
+    const parsed = [fatLossRate, proteinGoal, fiberGoal, stepsGoal, waterGoal, weightGoal].map(value => Number(value));
+    if (parsed.some(value => !Number.isFinite(value) || value <= 0)) { setMessage('Enter valid positive numbers for every journey target.'); return; }
+    void act(async () => {
     const patch: Partial<Profile> = {
       weeklyRateKg: n.profile.goal === 'gain' ? snapPace(weeklyRateKgFromInput(Number(fatLossRate) || weeklyRateValueKg(0.3, unitSystem), unitSystem), 'gain') : Math.min(1, Math.max(0.05, weeklyRateKgFromInput(Number(fatLossRate) || weeklyRateValueKg(0.5, unitSystem), unitSystem))),
       proteinGoalG: Math.max(20, Math.round(Number(proteinGoal) || n.goals.protein)),
@@ -198,7 +205,8 @@ export default function ProfileScreen() {
     };
     await n.updateProfile(patch);
     setP(prev => ({ ...prev, ...patch }));
-  }, 'Journey targets saved.');
+    }, 'Journey targets saved.');
+  };
 
   return (
     <Page refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh} scrollRef={profileScrollRef} onScrollOffset={(offset) => { profileScrollOffset.current = offset; }} onViewportHeight={(height) => { profileViewportHeight.current = height; }}>
@@ -212,7 +220,7 @@ export default function ProfileScreen() {
         <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
           <ProfileAvatar name={n.profile.displayName} userId={n.user?.id} photoUpdatedAt={n.profile.profilePhotoUpdatedAt} localPhotoUri={n.profile.profilePhotoDataUri} size={88} />
           <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-            <Text style={[s.title, { fontSize: 27 }]}>{n.profile.displayName}</Text>
+            <Text maxFontSizeMultiplier={1.3} style={[s.title, { fontSize: 27, lineHeight: 34 }]}>{n.profile.displayName}</Text>
             <Text style={s.sub}>{n.profile.age} years · {genderLabel(n.profile.sex)}</Text>
             <Text style={s.sub}>{formatWeightKg(latestWeight, unitSystem)} · {formatHeightCm(n.profile.height, unitSystem)} · BMI {bmiValue ? bmiValue.toFixed(1) : 'Unknown'} · BMR {bmr ? `${bmr.toLocaleString()} kcal` : 'Unknown'}</Text>
           </View>
@@ -229,6 +237,7 @@ export default function ProfileScreen() {
         </View>
       </Card>
 
+      {!!message && <View style={{ backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.green, borderRadius: 14, padding: 12 }}><Text accessibilityRole="alert" style={[s.sub, { color: C.text }]}>{message}</Text></View>}
       <ProfileSection id="profile-photo" title="Profile photo" summary={hasProfilePhoto ? 'Your photo is showing in header, Social and chat' : 'Add your photo or keep your initials'} icon={<ImagePlus color={C.periwinkle} size={22} />} {...sectionProps('profile-photo')}>
         <ProfilePhotoEditor embedded />
       </ProfileSection>
@@ -243,7 +252,7 @@ export default function ProfileScreen() {
         summary={n.weights.length === 0 ? 'Add your first weight to build your path' : `${goalName} · ${Math.round(journeyDone * 100)}% complete${expectedGoalDate ? ` · Goal ${friendlyJourneyDate(expectedGoalDate)}` : remainingKg <= 0.05 ? ' · Goal reached' : ''}`}
         icon={<JourneyDirectionIcon goal={n.profile.goal} />}
         collapsedContent={n.weights.length > 0 ? <CurrentJourneyCollapsed latestWeight={latestWeight} goalWeight={goalWeight} progress={journeyDone} goal={n.profile.goal} unitSystem={unitSystem} /> : undefined}
-        collapsedContentHeight={44}
+        collapsedContentHeight={50}
         {...sectionProps('current-journey')}
       >
         <CurrentJourneyCard
@@ -320,22 +329,22 @@ export default function ProfileScreen() {
             <Field
               key={key}
               label={{ age: 'Age', height: unitSystem === 'imperial' ? 'Height (in)' : 'Height (cm)', weight: unitSystem === 'imperial' ? 'Weight (lb)' : 'Weight (kg)', targetWeight: unitSystem === 'imperial' ? 'Target weight (lb)' : 'Target weight (kg)' }[key]}
-              value={String(key === 'height' ? Number(heightValueCm(p.height, unitSystem).toFixed(1)) : key === 'weight' || key === 'targetWeight' ? Number(weightValueKg(p[key], unitSystem).toFixed(1)) : p[key])}
-              onChange={(value) => setP({ ...p, [key]: value === '' ? 0 : key === 'height' ? heightCmFromInput(Number(value), unitSystem) : key === 'weight' || key === 'targetWeight' ? weightKgFromInput(Number(value), unitSystem) : Number(value) })}
+              value={rawValue(key, String(key === 'height' ? Number(heightValueCm(p.height, unitSystem).toFixed(1)) : key === 'weight' || key === 'targetWeight' ? Number(weightValueKg(p[key], unitSystem).toFixed(1)) : p[key]))}
+              onChange={(value) => { setRawField(key, value); setP({ ...p, [key]: value === '' ? 0 : key === 'height' ? heightCmFromInput(Number(value), unitSystem) : key === 'weight' || key === 'targetWeight' ? weightKgFromInput(Number(value), unitSystem) : Number(value) }); }}
               keyboard
             />
           ))}
         </View>
-        <Field label="Body fat percent optional" value={p.bodyFatPct === undefined ? '' : String(p.bodyFatPct)} onChange={(value) => setP({ ...p, bodyFatPct: value.trim() ? Number(value) : undefined })} keyboard />
-        <Field label={unitSystem === 'imperial' ? 'Weekly rate lb per week optional' : 'Weekly rate kg per week optional'} value={p.weeklyRateKg === undefined ? '' : String(Number(weeklyRateValueKg(p.weeklyRateKg, unitSystem).toFixed(2)))} onChange={(value) => setP({ ...p, weeklyRateKg: value.trim() ? weeklyRateKgFromInput(Number(value), unitSystem) : undefined })} keyboard />
-        <Field label="Daily steps goal" value={String(p.dailyStepsGoal ?? 8000)} onChange={(value) => setP({ ...p, dailyStepsGoal: value.trim() ? Number(value) : undefined })} keyboard />
+        <Field label="Body fat percent optional" value={rawValue('bodyFatPct', p.bodyFatPct === undefined ? '' : String(p.bodyFatPct))} onChange={(value) => { setRawField('bodyFatPct', value); setP({ ...p, bodyFatPct: value.trim() ? Number(value) : undefined }); }} keyboard />
+        <Field label={unitSystem === 'imperial' ? 'Weekly rate lb per week optional' : 'Weekly rate kg per week optional'} value={rawValue('weeklyRateKg', p.weeklyRateKg === undefined ? '' : String(Number(weeklyRateValueKg(p.weeklyRateKg, unitSystem).toFixed(2))))} onChange={(value) => { setRawField('weeklyRateKg', value); setP({ ...p, weeklyRateKg: value.trim() ? weeklyRateKgFromInput(Number(value), unitSystem) : undefined }); }} keyboard />
+        <Field label="Daily steps goal" value={rawValue('dailyStepsGoal', String(p.dailyStepsGoal ?? 8000))} onChange={(value) => { setRawField('dailyStepsGoal', value); setP({ ...p, dailyStepsGoal: value.trim() ? Number(value) : undefined }); }} keyboard />
         
         <GenderOptions value={p.sex} calculationBasis={p.calculationBasis} onChange={(sex, calculationBasis) => setP({ ...p, sex, calculationBasis })} />
         <Text style={s.sub}>How active is your day?</Text>
         <View style={{ gap: 10 }}>
           {([[1.2, 'Mostly sitting', 'Desk job or study all day', 'sitting'], [1.375, 'Lightly active', 'College, home work, some walking', 'standing'], [1.45, 'Moderately active', 'Walking daily or gym 3 to 5 days', 'walking'], [1.625, 'Very active', 'Field work or hard training most days', 'running']] as const).map(([activity, label, note, pose]) => (
             <FeedbackPressable key={activity} accessibilityRole="radio" accessibilityState={{ checked: p.activity === activity }} accessibilityLabel={label} onPress={() => { void hapticTabSelect(); setP({ ...p, activity }); }}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 18, borderWidth: p.activity === activity ? 2 : 1, borderColor: p.activity === activity ? C.coral : C.line, backgroundColor: p.activity === activity ? (C.bg === '#000000' ? 'rgba(255,138,61,0.14)' : 'rgba(232,93,4,0.08)') : C.cardInner }}>
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 18, borderWidth: 2, borderColor: p.activity === activity ? C.coral : C.line, backgroundColor: p.activity === activity ? (C.bg === '#000000' ? 'rgba(255,138,61,0.14)' : 'rgba(232,93,4,0.08)') : C.cardInner }}>
               <View style={{ width: 72, height: 72, borderRadius: 16, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
                 <PixelAvatar spriteId={COMPANION_SPRITE_ID} size={64} pose={pose} selected={p.activity === activity} bare interactive={false} />
               </View>
@@ -367,6 +376,7 @@ export default function ProfileScreen() {
             <Button title="Save my daily target" disabled={busy} onPress={() => void act(async () => {
               await n.updateGoals(calculateGoals(p), p);
               setSavedGoalProfile(p);
+              setRawFields({});
             }, 'Your goals are updated.')} />
           </View>
         )}

@@ -683,7 +683,7 @@ function cleanIngredientEstimates(value) {
     const cleaned = text.replace(/\s+/g, ' ').trim();
     return cleaned && cleaned.length <= max && !BAD_VOICE_WORDS.has(cleaned.toLowerCase()) ? cleaned : null;
   };
-  const cleanNumber = (value, max) => { const number = typeof value === 'number' ? value : typeof value === 'string' ? Number(value.replace(/[^0-9.]/g, '')) : NaN; return Number.isFinite(number) && number >= 0 && number <= max ? number : null; };
+  const cleanNumber = (value, max) => { const token = typeof value === 'string' ? value.trim().match(/^-?\d+(?:[.,]\d+)?/) : null; const number = typeof value === 'number' ? value : token ? Number(token[0].replace(',', '.')) : NaN; return Number.isFinite(number) && number >= 0 && number <= max ? number : null; };
   return value.map(item => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) bad();
     const name = cleanText(item.name, 120);
@@ -899,7 +899,8 @@ function validateScannerEstimate(value, allowNull = false, options = {}) {
   }
   const numberValue = (field, max) => {
     const raw = value[field];
-    const number = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw.replace(/[^0-9.]/g, '')) : NaN;
+    const token = typeof raw === 'string' ? raw.trim().match(/^-?\d+(?:[.,]\d+)?/) : null;
+    const number = typeof raw === 'number' ? raw : token ? Number(token[0].replace(',', '.')) : NaN;
     return Number.isFinite(number) && number >= 0 && number <= max ? number : null;
   };
   let ingredients;
@@ -5428,7 +5429,7 @@ function handleCoachVoiceSocket(req, socket) {
   const accept = crypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
   socket.write(['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n'));
   socket.setNoDelay(true);
-  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',').map(part => part.trim()).filter(Boolean).at(-1) || '';
   const sessionId = crypto.randomUUID();
   let user = null;
   let conversation = null;
@@ -5952,6 +5953,7 @@ function handleRoomSocket(req, socket) {
         socket.oakawolSessionHash = sha(event.token);
         clearTimeout(authTimer);
         if (!roomSockets.has(user.id)) roomSockets.set(user.id, new Set());
+        if (roomSockets.get(user.id).size >= 12) { socket.destroy(); return; }
         roomSockets.get(user.id).add(socket);
         lastActivityAt = now();
         lastSeenWrittenAt = lastActivityAt;
@@ -5982,7 +5984,8 @@ function handleRoomSocket(req, socket) {
           updatedAt: now(),
         };
       }
-      if (event?.type === 'typing' && typeof event.roomId === 'string' && roomMember(event.roomId, user.id)) {
+      if (event?.type === 'typing' && typeof event.roomId === 'string' && (event.typing !== true || now() - (socket.oakawolLastTypingAt || 0) >= 400) && roomMember(event.roomId, user.id)) {
+        socket.oakawolLastTypingAt = now();
         const member = roomMember(event.roomId, user.id);
         broadcastToRoom(event.roomId, { type: 'typing', roomId: event.roomId, userId: user.id, displayName: memberName(member), avatarId: profilePhotoRef(user.id), typing: event.typing === true }, user.id);
       }
@@ -6135,7 +6138,7 @@ function handleTranscribeLiveSocket(req, socket) {
   const accept = crypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
   socket.write(['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', `Sec-WebSocket-Accept: ${accept}`, '', ''].join('\r\n'));
   socket.setNoDelay(true);
-  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',').map(part => part.trim()).filter(Boolean).at(-1) || '';
   let user = null;
   let upstream = null;
   let upstreamReady = false;
@@ -6535,7 +6538,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
   const url = new URL(req.url, 'http://localhost');
-  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',').map(part => part.trim()).filter(Boolean).at(-1) || '';
   try {
     if (url.pathname === '/secure/gemini-key') return handleGeminiInstall(req, res, url);
     if (url.pathname === '/secure/fcm-key') return handleFcmInstall(req, res, url);

@@ -69,12 +69,13 @@ export default function ReactionBurstOverlay({
       return;
     }
     chargeAnim.setValue(0);
-    Animated.timing(chargeAnim, {
+    const charge = Animated.timing(chargeAnim, {
       toValue: 1,
       duration: 380,
       easing: Easing.out(Easing.back(1.25)),
       useNativeDriver: true,
-    }).start();
+    });
+    charge.start();
 
     const loop = Animated.loop(
       Animated.sequence([
@@ -83,7 +84,7 @@ export default function ReactionBurstOverlay({
       ]),
     );
     loop.start();
-    return () => loop.stop();
+    return () => { charge.stop(); loop.stop(); };
   }, [chargeAnim, chargingEmoji, reducedMotion, ringPulse]);
 
   // Fountain burst animation
@@ -93,42 +94,49 @@ export default function ReactionBurstOverlay({
     () => (burstEvent ? buildParticles(burstEvent.emoji, width, height) : []),
     [burstEvent, height, width],
   );
+  const dimsRef = useRef({ width, height });
+  dimsRef.current = { width, height };
+  const onBurstDoneRef = useRef(onBurstDone);
+  onBurstDoneRef.current = onBurstDone;
+  const burstId = burstEvent?.id ?? null;
+  const burstEmoji = burstEvent?.emoji ?? null;
 
   useEffect(() => {
-    if (!burstEvent) return;
+    if (!burstId || !burstEmoji) return;
     heroAnim.setValue(0);
     particleAnims.forEach(a => a.setValue(0));
+    // Snapshot particle specs so a window resize mid burst cannot restart it.
+    const specs = buildParticles(burstEmoji, dimsRef.current.width, dimsRef.current.height);
 
-    if (reducedMotion) {
-      Animated.sequence([
-        Animated.timing(heroAnim, { toValue: 0.5, duration: 160, useNativeDriver: true }),
-        Animated.timing(heroAnim, { toValue: 1, duration: 260, useNativeDriver: true }),
-      ]).start(() => onBurstDone?.());
-      return;
-    }
-
-    const anims = [
-      Animated.timing(heroAnim, {
-        toValue: 1,
-        duration: 480,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      ...particles.map((spec, index) =>
-        Animated.timing(particleAnims[index]!, {
-          toValue: 1,
-          duration: spec.duration,
-          delay: spec.delay,
-          easing: Easing.linear,
-          useNativeDriver: true,
-        }),
-      ),
-    ];
-
-    Animated.parallel(anims).start(() => {
-      onBurstDone?.();
+    const animation = reducedMotion
+      ? Animated.sequence([
+          Animated.timing(heroAnim, { toValue: 0.5, duration: 160, useNativeDriver: true }),
+          Animated.timing(heroAnim, { toValue: 1, duration: 260, useNativeDriver: true }),
+        ])
+      : Animated.parallel([
+          Animated.timing(heroAnim, {
+            toValue: 1,
+            duration: 480,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+          ...specs.map((spec, index) =>
+            Animated.timing(particleAnims[index]!, {
+              toValue: 1,
+              duration: spec.duration,
+              delay: spec.delay,
+              easing: Easing.linear,
+              useNativeDriver: true,
+            }),
+          ),
+        ]);
+    animation.start(({ finished }) => {
+      // A stopped burst was replaced by a newer one. Its callback must not
+      // clear the newer burst halfway through.
+      if (finished) onBurstDoneRef.current?.();
     });
-  }, [burstEvent, heroAnim, onBurstDone, particleAnims, particles, reducedMotion]);
+    return () => animation.stop();
+  }, [burstId, burstEmoji, heroAnim, particleAnims, reducedMotion]);
 
   if (!chargingEmoji && !burstEvent) return null;
 

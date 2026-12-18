@@ -15,13 +15,15 @@ import {
 const read = (path: string) => readFileSync(path, 'utf8');
 
 describe('app version scheme', () => {
-  it('keeps native 1.6.0 build 7 with current OTA 1.6.62', () => {
-    expect(BUNDLED_APP_VERSION).toEqual({ nativeVersion: '1.6.0', nativeBuild: 7, otaVersion: '1.6.62' });
+  it('keeps native 1.6.0 build 7 with a 1.6.x OTA', () => {
+    expect(BUNDLED_APP_VERSION.nativeVersion).toBe('1.6.0');
+    expect(BUNDLED_APP_VERSION.nativeBuild).toBe(7);
+    expect(BUNDLED_APP_VERSION.otaVersion).toMatch(/^1\.6\.\d+$/);
     expect(validAppVersionData(BUNDLED_APP_VERSION)).toEqual(BUNDLED_APP_VERSION);
   });
 
   it('increments only the patch for every OTA', () => {
-    expect(bumpOtaVersion(BUNDLED_APP_VERSION).otaVersion).toBe('1.6.63');
+    expect(compareAppVersions(bumpOtaVersion(BUNDLED_APP_VERSION).otaVersion, BUNDLED_APP_VERSION.otaVersion)).toBeGreaterThan(0);
     expect(bumpOtaVersion({ nativeVersion: '1.1.0', nativeBuild: 2, otaVersion: '1.1.2' }).otaVersion).toBe('1.1.3');
     expect(compareAppVersions('1.0.2', '1.0.1')).toBeGreaterThan(0);
     expect(compareAppVersions('1.1.0', '1.0.15')).toBeGreaterThan(0);

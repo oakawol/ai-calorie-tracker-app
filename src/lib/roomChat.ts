@@ -236,7 +236,12 @@ async function call(path: string, init: RequestInit = {}, timeoutMs = 0): Promis
   }
   let body: Record<string, unknown> = {};
   try { body = await response.json() as Record<string, unknown>; } catch { /* empty */ }
-  if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : 'Request failed. Please try again.');
+  if (!response.ok) {
+    throw Object.assign(
+      new Error(typeof body.error === 'string' ? body.error : 'Request failed. Please try again.'),
+      { status: response.status },
+    );
+  }
   return body;
 }
 
@@ -275,7 +280,7 @@ export function roomLinkPreviewImageUri(
   messageId: string,
   kind: 'image' | 'favicon',
 ): Promise<string | null> {
-  const key = `${roomId}:${messageId}:${kind}`;
+  const key = `${activeChatMediaCacheAccount() || 'guest'}:${roomId}:${messageId}:${kind}`;
   const cached = linkPreviewImageCache.get(key);
   if (cached) {
     linkPreviewImageCache.delete(key);
@@ -295,14 +300,17 @@ export function roomLinkPreviewImageUri(
     if (!bytes.length || bytes.length > 2 * 1024 * 1024) return null;
     return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
   })().catch(() => null);
-  while (linkPreviewImageCache.size >= 80) {
+  while (linkPreviewImageCache.size >= 40) {
     const oldestKey = linkPreviewImageCache.keys().next().value;
     if (oldestKey === undefined) break;
     linkPreviewImageCache.delete(oldestKey);
   }
   linkPreviewImageCache.set(key, load);
   void load.then(result => {
-    if (!result && linkPreviewImageCache.get(key) === load) linkPreviewImageCache.delete(key);
+    // Do not retain large previews as base64 in memory.
+    if ((!result || result.length > 700_000) && linkPreviewImageCache.get(key) === load) {
+      linkPreviewImageCache.delete(key);
+    }
   });
   return load;
 }
@@ -504,7 +512,24 @@ export async function roomDocumentPreview(roomId: string, messageId: string): Pr
   return body.preview as RoomDocumentPreview;
 }
 
+const roomFileDownloads = new Map<string, Promise<string>>();
+function dedupRoomFileDownload(key: string, work: () => Promise<string>): Promise<string> {
+  const running = roomFileDownloads.get(key);
+  if (running) return running;
+  const job = work();
+  roomFileDownloads.set(key, job);
+  void job.then(
+    () => { if (roomFileDownloads.get(key) === job) roomFileDownloads.delete(key); },
+    () => { if (roomFileDownloads.get(key) === job) roomFileDownloads.delete(key); },
+  );
+  return job;
+}
+
 export async function downloadRoomOriginal(roomId: string, message: RoomMessage): Promise<string> {
+  return dedupRoomFileDownload(`original:${roomId}:${message.id}`, () => downloadRoomOriginalOnce(roomId, message));
+}
+
+async function downloadRoomOriginalOnce(roomId: string, message: RoomMessage): Promise<string> {
   const { Directory, File, Paths } = await import('expo-file-system');
   const dir = new Directory(Paths.document, 'room-originals');
   if (!dir.exists) dir.create({ intermediates: true });
@@ -523,17 +548,23 @@ export async function downloadRoomOriginal(roomId: string, message: RoomMessage)
 }
 
 export async function downloadRoomDocument(roomId: string, message: RoomMessage): Promise<string> {
-  const { Directory, File, Paths } = await import('expo-file-system');
-  const dir = new Directory(Paths.document, 'room-documents');
-  if (!dir.exists) dir.create({ intermediates: true });
-  const safeName = (message.fileName || 'document.bin').replace(/[^\w. -]/g, '_').slice(-100);
-  const file = new File(dir, `${message.id}-${safeName}`);
-  if (!file.exists) {
-    const { bytes } = await roomMediaBytes(roomId, message.id, 'original');
-    file.create();
-    file.write(bytes);
-  }
-  return file.uri;
+  return dedupRoomFileDownload(`document:${roomId}:${message.id}`, async () => {
+    const { Directory, File, Paths } = await import('expo-file-system');
+    const dir = new Directory(Paths.document, 'room-documents');
+    if (!dir.exists) dir.create({ intermediates: true });
+    const safeName = (message.fileName || 'document.bin').replace(/[^\w. -]/g, '_').slice(-100);
+    const file = new File(dir, `${message.id}-${safeName}`);
+    const expected = message.originalBytes || message.bytes;
+    // A partial file from a crash was trusted forever: exists was the
+    // only check, with no size validation like originals have.
+    if (!file.exists || (expected > 0 && file.size !== expected)) {
+      const { bytes } = await roomMediaBytes(roomId, message.id, 'original');
+      if (file.exists) file.delete();
+      file.create();
+      file.write(bytes);
+    }
+    return file.uri;
+  });
 }
 
 // With at, only messages up to the newest viewed one count as read.
@@ -784,15 +815,18 @@ export async function setChatSilentSend(roomId: string, silent: boolean): Promis
 
 const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 function bytesToBase64(bytes: Uint8Array): string {
-  let out = '';
+  const parts: string[] = [];
+  let chunk = '';
   for (let i = 0; i < bytes.length; i += 3) {
     const a = bytes[i]!, b = bytes[i + 1], c = bytes[i + 2];
-    out += BASE64_CHARS[a >> 2];
-    out += BASE64_CHARS[((a & 3) << 4) | ((b ?? 0) >> 4)];
-    out += b === undefined ? '=' : BASE64_CHARS[((b & 15) << 2) | ((c ?? 0) >> 6)];
-    out += c === undefined ? '=' : BASE64_CHARS[c & 63];
+    chunk += BASE64_CHARS[a >> 2];
+    chunk += BASE64_CHARS[((a & 3) << 4) | ((b ?? 0) >> 4)];
+    chunk += b === undefined ? '=' : BASE64_CHARS[((b & 15) << 2) | ((c ?? 0) >> 6)];
+    chunk += c === undefined ? '=' : BASE64_CHARS[c & 63];
+    if (chunk.length >= 32768) { parts.push(chunk); chunk = ''; }
   }
-  return out;
+  parts.push(chunk);
+  return parts.join('');
 }
 
 async function fetchBytesWithTimeout(
@@ -930,13 +964,17 @@ function roomImageCacheFormat(
 // The bubble reads the quality 80 server thumbnail first.
 // The thumbnail and the original both live in private phone storage.
 // Reopening a chat shows saved media from the first frame offline.
-const thumbCache = new Map<string, Promise<string>>();
+const thumbCache = new Map<string, { job: Promise<string>; uri?: string }>();
 const THUMB_CACHE_MAX = 140;
 const THUMB_DOWNLOAD_LIMIT = 2;
 let thumbDownloadsActive = 0;
 const thumbDownloadWaiters: (() => void)[] = [];
 async function withThumbDownloadLimit<T>(work: () => Promise<T>): Promise<T> {
   if (thumbDownloadsActive >= THUMB_DOWNLOAD_LIMIT) {
+    // Bound the queue: scrolling a heavy chat otherwise enqueues a
+    // download for every bubble ever mounted, starving visible ones
+    // behind stale work at 2 at a time. Callers retry on remount.
+    if (thumbDownloadWaiters.length >= 64) throw new Error('Thumbnail queue is full.');
     await new Promise<void>(resolve => thumbDownloadWaiters.push(resolve));
   } else {
     thumbDownloadsActive += 1;
@@ -1016,9 +1054,16 @@ function cachedThumb(
   const key = `${accountId || 'guest'}:${roomId}:${messageId}`;
   const hit = thumbCache.get(key);
   if (hit) {
-    thumbCache.delete(key);
-    thumbCache.set(key, hit);
-    return hit;
+    // A settled file URI whose file was pruned or cleared (Settings
+    // clear, LRU eviction) must not be served forever as a broken
+    // image. The saved-file check above already missed, so it is gone.
+    if (hit.uri?.startsWith('file://') && message && chatMediaCacheKind(message.kind)) {
+      thumbCache.delete(key);
+    } else {
+      thumbCache.delete(key);
+      thumbCache.set(key, hit);
+      return hit.job;
+    }
   }
   const job = withThumbDownloadLimit(async () => {
     const kind = message ? chatMediaCacheKind(message.kind) : null;
@@ -1038,20 +1083,28 @@ function cachedThumb(
             return downloaded;
           },
         });
-      } catch {
-        const { bytes, mimeType } = downloaded ?? await roomThumbBytes(roomId, message.id);
-        return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
+      } catch (error) {
+        // Only fall back to bytes already downloaded (cache write
+        // failed). Re-fetching here doubled every failed thumb load,
+        // and serving bytes after an account switch leaks the old
+        // account thumb into the new session.
+        const fallback = downloaded as { bytes: Uint8Array; mimeType: string } | null;
+        if (!fallback || (accountId && activeChatMediaCacheAccount() !== accountId)) throw error;
+        return `data:${fallback.mimeType};base64,${bytesToBase64(fallback.bytes)}`;
       }
     }
     const { bytes, mimeType } = await roomThumbBytes(roomId, messageId);
     return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
   });
-  thumbCache.set(key, job);
+  const entry: { job: Promise<string>; uri?: string } = { job };
+  thumbCache.set(key, entry);
   if (thumbCache.size > THUMB_CACHE_MAX) {
     const oldest = thumbCache.keys().next().value;
     if (oldest) thumbCache.delete(oldest);
   }
-  job.catch(() => { if (thumbCache.get(key) === job) thumbCache.delete(key); });
+  void job.then(uri => { entry.uri = uri; }, () => {
+    if (thumbCache.get(key) === entry) thumbCache.delete(key);
+  });
   return job;
 }
 export async function roomImageThumbDataUri(roomId: string, messageId: string, message?: RoomMessage): Promise<string> {
@@ -1339,6 +1392,13 @@ export function primeRoomMediaCache(roomId: string, messages: RoomMessage[], opt
       if (mediaPrimeKeys.has(key)) continue;
       mediaPrimeKeys.add(key);
       mediaPrimeQueue.push({ accountId, roomId, message, phase });
+      // FIFO across every room ever opened was unbounded and starved
+      // the current room behind stale rooms. Oldest prime is dropped;
+      // reopening that room re-primes it.
+      while (mediaPrimeQueue.length > 80) {
+        const dropped = mediaPrimeQueue.shift()!;
+        mediaPrimeKeys.delete(`${dropped.accountId}:${dropped.roomId}:${dropped.message.id}:${dropped.phase}`);
+      }
     }
     void runRoomMediaPrimeQueue();
   };
@@ -1355,11 +1415,20 @@ export function primeRoomMediaCache(roomId: string, messages: RoomMessage[], opt
 
 // Library pages find recent media even when many newer text messages fill
 // the first chat page. This waits so opening a heavy chat stays light.
+const libraryPrimeKeys = new Set<string>();
 export async function primeRoomMediaCacheFromLibrary(roomId: string): Promise<void> {
+  const accountId = activeChatMediaCacheAccount();
+  if (!accountId) return;
+  const primeKey = `${accountId}:${roomId}`;
+  if (libraryPrimeKeys.has(primeKey)) return;
+  libraryPrimeKeys.add(primeKey);
+  try {
   await new Promise(resolve => setTimeout(resolve, 8000));
+  if (activeChatMediaCacheAccount() !== accountId) return;
   const found: RoomMessage[] = [];
   let cursor: string | null = null;
   for (let page = 0; page < 8; page += 1) {
+    if (activeChatMediaCacheAccount() !== accountId) return;
     const result = await roomLibrary(roomId, 'media', cursor);
     found.push(...result.items);
     const photos = found.filter(message => message.kind === 'image' && !message.deleted).length;
@@ -1367,7 +1436,10 @@ export async function primeRoomMediaCacheFromLibrary(roomId: string): Promise<vo
     if ((photos >= 10 && videos >= 10) || !result.hasMore || !result.nextCursor) break;
     cursor = result.nextCursor;
   }
-  primeRoomMediaCache(roomId, found);
+  if (activeChatMediaCacheAccount() === accountId) primeRoomMediaCache(roomId, found);
+  } finally {
+    libraryPrimeKeys.delete(primeKey);
+  }
 }
 
 export async function roomImageLocalBase64(fileUri: string): Promise<string> {
@@ -1415,6 +1487,10 @@ export async function roomIconBytes(roomId: string): Promise<{ bytes: Uint8Array
 }
 
 export async function roomVoiceFileUri(roomId: string, message: RoomMessage): Promise<string> {
+  return dedupRoomFileDownload(`voice:${roomId}:${message.id}`, () => roomVoiceFileUriOnce(roomId, message));
+}
+
+async function roomVoiceFileUriOnce(roomId: string, message: RoomMessage): Promise<string> {
   const { File, Paths } = await import('expo-file-system');
   const file = new File(Paths.cache, `room-voice-${message.id}.m4a`);
   const expected = message.previewBytes || message.bytes;
@@ -1485,6 +1561,13 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
     current.onopen = () => {
       if (socket !== current) return;
       current.send(JSON.stringify({ type: 'auth', token }));
+      // Heartbeat only starts after ready. A socket that opens but
+      // never answers auth was a zombie: no retry, no live state.
+      setTimeout(() => {
+        if (socket === current && !ready) {
+          try { current.close(); } catch { /* reconnect handles it */ }
+        }
+      }, 15000);
     };
     current.onmessage = event => {
       if (socket !== current) return;

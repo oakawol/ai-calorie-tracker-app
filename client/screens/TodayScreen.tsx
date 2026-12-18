@@ -236,7 +236,7 @@ export default function TodayScreen() {
   const catalogueReady = useFoodCatalogueReady();
   const micros = useMemo(() => microSummary(entries), [entries, catalogueReady]);
   const extraNutrients = useMemo(() => homeNutrientValues(n.appSettings.homeNutrients, entries, goal, micros.rows), [entries, goal, micros.rows, n.appSettings.homeNutrients]);
-  const stepsGoal = n.profile.dailyStepsGoal ?? 10000;
+  const stepsGoal = n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000;
   const steps = health?.steps ?? null;
   const burn = useMemo(() => {
     try {

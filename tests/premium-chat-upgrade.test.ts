@@ -63,7 +63,7 @@ describe('premium chat upgrade source contracts', () => {
     expect(roomChat).toContain('if (socket !== current) return;');
     expect(roomChat).toContain('fetchBytesWithTimeout');
     expect(roomChat).toContain("parsed.type === 'pong'");
-    expect(roomChat).toContain('while (linkPreviewImageCache.size >= 80)');
+    expect(roomChat).toContain('while (linkPreviewImageCache.size >= 40)');
   });
 
   it('preserves the minimal AI Coach redesign', () => {

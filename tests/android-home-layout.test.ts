@@ -26,7 +26,7 @@ describe('Android framing guards', () => {
   it('uses translucent tint instead of native blur on Android', () => {
     const blur = readFileSync('client/GuardedBlurView.tsx', 'utf8');
     expect(blur).toContain("Platform.OS === 'android'");
-    expect(blur).toContain('opacity: fallbackColor.startsWith');
+    expect(blur).toContain("tier === 'card' ? 0.28");
   });
   it('does not dim the whole tab screen during navigation', () => {
     const layout = readFileSync('app/(tabs)/_layout.tsx', 'utf8');

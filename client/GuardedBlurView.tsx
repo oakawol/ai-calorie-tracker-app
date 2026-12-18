@@ -63,7 +63,10 @@ export interface GuardedBlurViewProps {
 
 function GuardedBlurView({ intensity = 65, tint = 'dark', fallbackColor, tier = 'chrome' }: GuardedBlurViewProps) {
   if (Platform.OS === 'android') {
-    return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: fallbackColor, opacity: fallbackColor.startsWith('rgba') ? 1 : 0.72 }]} />;
+    // Card parents already carry a translucent glass surface. A full tint
+    // on top made Android cards nearly solid and killed the frosted look.
+    const androidOpacity = tier === 'card' ? 0.28 : fallbackColor.startsWith('rgba') ? 1 : 0.72;
+    return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: fallbackColor, opacity: androidOpacity }]} />;
   }
   const BlurView = loadBlurView();
   if (BlurView) {

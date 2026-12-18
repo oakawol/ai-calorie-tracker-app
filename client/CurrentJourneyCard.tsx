@@ -242,7 +242,7 @@ export default function CurrentJourneyCard({
             <Text style={{ color: colors.text, fontSize: 19, lineHeight: 24, fontWeight: '900' }}>Goal reached</Text>
             <Text style={s.sub}>Journey complete</Text>
           </View>
-          <View pointerEvents="none" style={{ width: 168, height: 42, position: 'relative' }}>
+          <View pointerEvents="none" style={{ width: 168, height: 42, position: 'relative', flexShrink: 1, overflow: 'hidden' }}>
             {dots.map(([left, top, color], index) => (
               <View key={index} style={{ position: 'absolute', left, top, width: index % 3 === 0 ? 7 : 5, height: index % 3 === 0 ? 7 : 5, borderRadius: 4, backgroundColor: color }} />
             ))}

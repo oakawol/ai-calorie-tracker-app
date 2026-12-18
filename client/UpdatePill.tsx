@@ -52,7 +52,9 @@ export default function UpdatePill() {
     return () => clearInterval(timer);
   }, [state]);
 
-  if (!supported || state === 'idle' || dismissedKey === `${updateKey}:${state}`) return null;
+  // Background checks run every 2 minutes. Showing Checking each time
+  // flashes the pill over the header for no reason.
+  if (!supported || state === 'idle' || state === 'checking' || dismissedKey === `${updateKey}:${state}`) return null;
 
   const percent = downloadPercent(downloadProgress);
   const label = updatePillLabel(state, targetVersion, percent, dots);

@@ -127,14 +127,22 @@ export function selectChatMediaCacheWindow<T extends ChatMediaCacheCandidate>(
   messages: T[],
   limit = CHAT_MEDIA_CACHE_LIMIT,
 ): T[] {
-  const photos = messages
+  const cap = Math.max(0, Math.floor(limit) || 0);
+  // Duplicate ids (socket echo plus fetched page) must not waste window slots.
+  const seen = new Set<string>();
+  const unique = messages.filter(message => {
+    if (seen.has(message.id)) return false;
+    seen.add(message.id);
+    return true;
+  });
+  const photos = unique
     .filter(message => chatMediaCacheKind(message.kind) === 'photo' && !message.deleted && !message.queued)
     .sort((a, b) => b.createdAt - a.createdAt)
-    .slice(0, limit);
-  const videos = messages
+    .slice(0, cap);
+  const videos = unique
     .filter(message => chatMediaCacheKind(message.kind) === 'video' && !message.deleted && !message.queued && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed')
     .sort((a, b) => b.createdAt - a.createdAt)
-    .slice(0, limit);
+    .slice(0, cap);
   return [...photos, ...videos].sort((a, b) => b.createdAt - a.createdAt);
 }
 

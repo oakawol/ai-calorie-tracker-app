@@ -11,8 +11,13 @@ function cleanText(value: unknown, max: number): string | null {
 }
 
 function cleanNumber(value: unknown, max: number): number | null {
+  // A string with no digit ("unknown", "lots") is missing data, never zero.
+  // A leading minus is invalid, not a positive value with the sign stripped.
+  // Parse only the first number token: "10 g (20%)" is 10, never 1020.
+  // "2,5" is a decimal comma. "<1" and negatives are unknown, not values.
+  const token = typeof value === 'string' ? value.trim().match(/^-?\d+(?:[.,]\d+)?/) : null;
   const number = typeof value === 'number' ? value
-    : typeof value === 'string' ? Number(value.replace(/[^0-9.]/g, ''))
+    : token ? Number(token[0].replace(',', '.'))
     : NaN;
   return Number.isFinite(number) && number >= 0 && number <= max ? number : null;
 }
@@ -98,8 +103,8 @@ export function ingredientTotals(ingredients: readonly IngredientEstimate[]): In
   const sum = (key: 'estimated_calories' | 'protein_g' | 'carbs_g' | 'fat_g' | 'fiber_g' | 'sugar_g') =>
     ingredients.reduce((total, item) => total + (item[key] ?? 0), 0);
   const unknown: UnknownNutrient[] = [
-    ...(ingredients.some(item => item.fiber_g === undefined) ? ['fiber' as const] : []),
-    ...(ingredients.some(item => item.sugar_g === undefined) ? ['sugar' as const] : []),
+     ...(!ingredients.length || ingredients.some(item => item.fiber_g === undefined) ? ['fiber' as const] : []),
+     ...(!ingredients.length || ingredients.some(item => item.sugar_g === undefined) ? ['sugar' as const] : []),
   ];
   const knownFiber = round1(sum('fiber_g'));
   const knownSugar = round1(sum('sugar_g'));
@@ -222,7 +227,7 @@ export function scaleIngredientEstimates(
   multiplier: number,
 ): IngredientEstimate[] | undefined {
   if (!ingredients?.length) return undefined;
-  const scale = Math.max(0.01, multiplier);
+  const scale = Number.isFinite(multiplier) && multiplier > 0 ? Math.max(0.01, multiplier) : 1;
   return ingredients.map(item => ({
     ...item,
     quantity: scale === 1 ? item.quantity : scaleQuantityText(item.quantity, scale),

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { Animated, PanResponder, StyleSheet, View } from 'react-native';
 import { Reply, Smile } from 'lucide-react-native';
 import { hapticStrongSnap } from '../src/utils/haptics';
@@ -22,6 +22,7 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
   const axis = useRef<MessageSwipeAxis>('none');
   const callbacks = useRef({ onReply, onReact, onLockChange });
   callbacks.current = { onReply, onReact, onLockChange };
+  const lockedRef = useRef(false);
   const pan = useRef(PanResponder.create({
     // Capture phase decides before the chat list can start scrolling.
     onMoveShouldSetPanResponderCapture: (_event, gesture) => {
@@ -36,6 +37,7 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
     onPanResponderTerminationRequest: () => false,
     onPanResponderGrant: () => {
       axis.current = 'horizontal';
+      lockedRef.current = true;
       callbacks.current.onLockChange?.(true);
     },
     onPanResponderMove: (_event, gesture) => {
@@ -53,16 +55,35 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
       else if (gesture.dx <= -MESSAGE_SWIPE_TRIGGER) callbacks.current.onReact();
       triggered.current = false;
       axis.current = 'none';
+      lockedRef.current = false;
       callbacks.current.onLockChange?.(false);
       Animated.spring(translateX, { toValue: 0, damping: 15, stiffness: 250, mass: 0.72, useNativeDriver: true }).start();
     },
     onPanResponderTerminate: () => {
       triggered.current = false;
       axis.current = 'none';
+      lockedRef.current = false;
       callbacks.current.onLockChange?.(false);
       Animated.spring(translateX, { toValue: 0, damping: 15, stiffness: 250, mass: 0.72, useNativeDriver: true }).start();
     },
   })).current;
+
+  const releaseLock = () => {
+    if (!lockedRef.current) return;
+    lockedRef.current = false;
+    callbacks.current.onLockChange?.(false);
+  };
+  // If this row unmounts or is disabled mid swipe the release handler never
+  // runs and the chat list would stay scroll locked forever.
+  useEffect(() => () => releaseLock(), []);
+  useEffect(() => {
+    if (disabled) {
+      releaseLock();
+      axis.current = 'none';
+      triggered.current = false;
+      translateX.setValue(0);
+    }
+  }, [disabled, translateX]);
 
   const swipeMotion = useMemo(() => ({
     replyOpacity: translateX.interpolate({ inputRange: [0, 8, MESSAGE_SWIPE_TRIGGER], outputRange: [0, 0.45, 1], extrapolate: 'clamp' }),

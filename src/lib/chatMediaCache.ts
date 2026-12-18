@@ -40,6 +40,32 @@ const misses = new Set<string>();
 const pending = new Map<string, Promise<string>>();
 const accountGenerations = new Map<string, number>();
 const roomGenerations = new Map<string, number>();
+const removedGenerations = new Map<string, number>();
+const MEMORY_MAX = 400;
+const MISSES_MAX = 1000;
+
+// memory/misses were unbounded: every message ever viewed (and, on web,
+// whole originals as data URIs) stayed for the life of the process.
+function setMemory(key: string, uri: string): void {
+  memory.delete(key);
+  // A web data URI is the whole file. Never retain a large one.
+  if (uri.startsWith('data:') && uri.length > 1_500_000) return;
+  memory.set(key, uri);
+  while (memory.size > MEMORY_MAX) {
+    const oldest = memory.keys().next().value;
+    if (oldest === undefined) break;
+    memory.delete(oldest);
+  }
+}
+function addMiss(key: string): void {
+  misses.delete(key);
+  misses.add(key);
+  while (misses.size > MISSES_MAX) {
+    const oldest = misses.values().next().value;
+    if (oldest === undefined) break;
+    misses.delete(oldest);
+  }
+}
 
 export function setActiveChatMediaCacheAccount(accountId: string | null): void {
   activeAccountId = accountId || null;
@@ -99,6 +125,16 @@ function storedFile(
   thumb = false,
 ): File | null {
   return findChatMediaCacheFile(listFiles(mediaDirectory(accountId, roomId, kind, thumb)), messageId);
+}
+
+function listRawFiles(directory: Directory | null): File[] {
+  if (!directory) return [];
+  try {
+    if (!directory.exists) return [];
+    return directory.list().filter((item): item is File => item instanceof File);
+  } catch {
+    return [];
+  }
 }
 
 function deleteFile(file: File): void {
@@ -174,6 +210,13 @@ function pruneDirectory(
   thumb = false,
 ): void {
   const directory = mediaDirectory(accountId, roomId, kind, thumb);
+  // listFiles hides zero-byte and .tmp files, so prune never saw them:
+  // a crash mid-write leaked a partial file per attempt, forever.
+  for (const file of listRawFiles(directory)) {
+    const tmp = file.name.match(/^\.tmp-[a-z0-9]+-(\d+)-/i);
+    if (tmp && Date.now() - Number(tmp[1]) > 60 * 60 * 1000) deleteFile(file);
+    else if (file.size === 0 && parseChatMediaCacheFileName(file.name)) deleteFile(file);
+  }
   const files = listFiles(directory);
   for (const file of chatMediaCacheFilesToPrune(files)) {
     const parsed = parseChatMediaCacheFileName(file.name);
@@ -196,7 +239,7 @@ function pruneDirectory(
     if (isThumb !== thumb) continue;
     if (!remainingIdentities.has(chatMediaCacheIdentity(messageId))) {
       memory.delete(key);
-      misses.add(key);
+      addMiss(key);
     }
   }
 }
@@ -214,7 +257,7 @@ function touchFile(
   if (parsed.lastAccessAt >= now - 1000) return file;
   try {
     file.rename(chatMediaCacheFileName(messageId, parsed.createdAt, now, parsed.extension));
-    memory.set(memoryKey(accountId, roomId, kind, messageId, false), file.uri);
+    setMemory(memoryKey(accountId, roomId, kind, messageId, false), file.uri);
     pruneDirectory(accountId, roomId, kind);
     return storedFile(accountId, roomId, kind, messageId) ?? file;
   } catch {
@@ -235,10 +278,10 @@ export function cachedChatMediaUriSync(
   if (misses.has(key)) return null;
   const file = storedFile(accountId, roomId, kind, messageId);
   if (!file) {
-    misses.add(key);
+    addMiss(key);
     return null;
   }
-  memory.set(key, file.uri);
+  setMemory(key, file.uri);
   return file.uri;
 }
 
@@ -255,10 +298,10 @@ export function cachedChatMediaThumbUriSync(
   if (misses.has(key)) return null;
   const file = storedFile(accountId, roomId, kind, messageId, true);
   if (!file) {
-    misses.add(key);
+    addMiss(key);
     return null;
   }
-  memory.set(key, file.uri);
+  setMemory(key, file.uri);
   return file.uri;
 }
 
@@ -297,19 +340,28 @@ async function loadCachedFile(options: {
     const ready = !thumb && options.touch
       ? touchFile(accountId, options.roomId, options.kind, options.messageId, repaired)
       : repaired;
-    memory.set(key, ready.uri);
+    setMemory(key, ready.uri);
     misses.delete(key);
     return ready.uri;
   }
   const running = pending.get(key);
-  if (running) return running;
+  if (running) {
+    // A refresh must not be served the stale in-flight download.
+    if (!options.refresh) return running;
+    return running.catch(() => undefined).then(() => {
+      if (pending.get(key) === running) pending.delete(key);
+      return loadCachedFile(options);
+    });
+  }
   const accountGeneration = accountGenerations.get(accountId) ?? 0;
   const roomGeneration = roomGenerations.get(`${accountId}|${options.roomId}`) ?? 0;
+  const removedGeneration = removedGenerations.get(key) ?? 0;
   const job = (async () => {
     const download = await options.download();
     const { bytes } = download;
     if ((accountGenerations.get(accountId) ?? 0) !== accountGeneration
-      || (roomGenerations.get(`${accountId}|${options.roomId}`) ?? 0) !== roomGeneration) {
+      || (roomGenerations.get(`${accountId}|${options.roomId}`) ?? 0) !== roomGeneration
+      || (removedGenerations.get(key) ?? 0) !== removedGeneration) {
       throw new Error('Chat media cache was cleared.');
     }
     if (!bytes.length) throw new Error('This media is no longer available.');
@@ -326,7 +378,7 @@ async function loadCachedFile(options: {
         binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
       }
       const uri = `data:${mimeType || 'application/octet-stream'};base64,${btoa(binary)}`;
-      memory.set(key, uri);
+      setMemory(key, uri);
       misses.delete(key);
       return uri;
     }
@@ -352,12 +404,12 @@ async function loadCachedFile(options: {
       deleteFile(tempFile);
       throw error;
     }
-    memory.set(key, tempFile.uri);
+    setMemory(key, tempFile.uri);
     misses.delete(key);
     pruneDirectory(accountId, options.roomId, options.kind, thumb);
     const ready = storedFile(accountId, options.roomId, options.kind, options.messageId, thumb);
     if (!ready) throw new Error('This media could not be saved on this phone. Please try again.');
-    memory.set(key, ready.uri);
+    setMemory(key, ready.uri);
     misses.delete(key);
     return ready.uri;
   })();
@@ -366,6 +418,7 @@ async function loadCachedFile(options: {
     return await job;
   } finally {
     if (pending.get(key) === job) pending.delete(key);
+    if ((removedGenerations.get(key) ?? 0) === removedGeneration) removedGenerations.delete(key);
   }
 }
 
@@ -406,10 +459,23 @@ export function removeCachedChatMedia(
   accountId: string | null | undefined = activeAccountId,
 ): void {
   if (!accountId) return;
+  // Deleting a message while its download is in flight used to let the
+  // job write the file back afterwards, resurrecting deleted media.
+  for (const thumb of [false, true]) {
+    const key = memoryKey(accountId, roomId, kind, messageId, thumb);
+    if (pending.has(key)) {
+      removedGenerations.set(key, (removedGenerations.get(key) ?? 0) + 1);
+      while (removedGenerations.size > 500) {
+        const oldest = removedGenerations.keys().next().value;
+        if (oldest === undefined) break;
+        removedGenerations.delete(oldest);
+      }
+    }
+  }
   memory.delete(memoryKey(accountId, roomId, kind, messageId, false));
   memory.delete(memoryKey(accountId, roomId, kind, messageId, true));
-  misses.add(memoryKey(accountId, roomId, kind, messageId, false));
-  misses.add(memoryKey(accountId, roomId, kind, messageId, true));
+  addMiss(memoryKey(accountId, roomId, kind, messageId, false));
+  addMiss(memoryKey(accountId, roomId, kind, messageId, true));
   const identity = chatMediaCacheIdentity(messageId);
   for (const thumb of [false, true]) {
     for (const file of listFiles(mediaDirectory(accountId, roomId, kind, thumb))) {
@@ -426,6 +492,9 @@ export function clearChatMediaRoomCache(
   roomGenerations.set(`${accountId}|${roomId}`, (roomGenerations.get(`${accountId}|${roomId}`) ?? 0) + 1);
   for (const key of [...memory.keys()]) {
     if (key.startsWith(`${accountId}|${roomId}|`)) memory.delete(key);
+  }
+  for (const key of [...misses]) {
+    if (key.startsWith(`${accountId}|${roomId}|`)) misses.delete(key);
   }
   for (const key of [...pending.keys()]) {
     if (key.startsWith(`${accountId}|${roomId}|`)) pending.delete(key);
@@ -477,6 +546,9 @@ export function clearChatMediaCache(accountId: string | null | undefined = activ
   accountGenerations.set(accountId, (accountGenerations.get(accountId) ?? 0) + 1);
   for (const key of [...memory.keys()]) {
     if (key.startsWith(`${accountId}|`)) memory.delete(key);
+  }
+  for (const key of [...misses]) {
+    if (key.startsWith(`${accountId}|`)) misses.delete(key);
   }
   for (const key of [...pending.keys()]) {
     if (key.startsWith(`${accountId}|`)) pending.delete(key);

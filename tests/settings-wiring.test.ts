@@ -150,7 +150,7 @@ describe('settings wiring logic', () => {
     expect(store).toContain('setSoundSettings');
     expect(today).toContain('homeNutrientValues');
     expect(today).toContain('formatWaterPairMl');
-    expect(settings).toContain('rescheduleReminders');
+    expect(store).toContain('rescheduleReminders');
     expect(notifications).toContain('reminderPlan');
     expect(tabs).toContain('navigationBarLayout');
     expect(hydration).toContain('formatWaterMl');

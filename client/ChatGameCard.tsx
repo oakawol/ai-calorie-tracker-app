@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Text, TextInput, useColorScheme, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Gamepad2, RotateCcw, Trophy } from 'lucide-react-native';
@@ -48,6 +48,8 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
   const { colors } = useAppTheme();
   const dark = useColorScheme() !== 'light';
   const [guess, setGuess] = useState('');
+  // A typed guess must not leak into the rematch round on the same card.
+  useEffect(() => { setGuess(''); }, [game.round]);
   const side = chatGameSide(game, me);
   const board = game.board;
   const label = CHAT_GAME_LABELS[game.gameType];
@@ -265,7 +267,7 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
           {!!guesses.length && (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'center' }}>
               {guesses.slice(-8).map((entry, index) => (
-                <View key={`${entry.value}-${index}`} style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: cellBg, borderWidth: 1, borderColor: line }}>
+                <View key={`${entry.side}-${entry.value}-${guesses.length - Math.min(8, guesses.length) + index}`} style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: cellBg, borderWidth: 1, borderColor: line }}>
                   <Text style={{ color: entry.side === 'host' ? HOST_COLOR : GUEST_COLOR, fontSize: 12.5, fontWeight: '900' }}>
                     {entry.value} {entry.hint === 'correct' ? '🎯' : entry.hint === 'higher' ? '↑ higher' : '↓ lower'}
                   </Text>

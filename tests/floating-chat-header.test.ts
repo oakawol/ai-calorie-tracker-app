@@ -42,7 +42,7 @@ describe('floating chat header', () => {
     expect(roomChat).toContain("roomHeader: { position: 'absolute'");
     expect(roomChat).toContain('paddingTop: floatingHeaderClearance');
     expect(roomChat).toContain('viewOffset: floatingHeaderClearance');
-    expect(roomChat).toContain('height: insets.top + 150');
+    expect(roomChat).toContain('height: floatingHeaderClearance + 26');
   });
 
   it('hides right actions during typing or recording presence', () => {

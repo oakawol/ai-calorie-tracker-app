@@ -17,7 +17,6 @@ import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../
 import { hapticGoalCelebration, hapticStrongSelection } from '../../src/utils/haptics';
 import WeeklyWrappedModal from '../WeeklyWrappedModal';
 import PixelGardenCard from '../PixelGardenCard';
-import GuardedBlurView from '../GuardedBlurView';
 import AmbientGlowBackdrop from '../AmbientGlowBackdrop';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
 import { EmptyState, EnterMotion, FeedbackBanner, MotionPressable, PopValue, useReducedMotion } from '../Motion';
@@ -123,10 +122,9 @@ import { playCelebrationChime } from '../../src/utils/sounds';
 export default function ProgressScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutrition();
-  const { width } = useWindowDimensions();
+  const { width, height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = width < 430;
-  const photoTile = Math.max(72, Math.floor((Math.min(width, 700) - (width < 350 ? 28 : 36) - (width < 350 ? 30 : 34) - 20) / 3));
   const today = n.todayDate;
   const unitSystem = n.appSettings.unitSystem;
   const waterUnit = n.appSettings.waterUnit;
@@ -172,7 +170,10 @@ export default function ProgressScreen() {
     () => week.loggedDays ? weekLogs.reduce((acc, log) => acc + log.macros.protein, 0) / week.loggedDays : 0,
     [week.loggedDays, weekLogs],
   );
-  const weightDeltaKg = chart.change ?? 0;
+  const weightDeltaKg = useMemo(() => {
+    const weekWeights = [...n.weights].filter((item) => item.date >= shiftDate(today, -6) && item.date <= today).sort((a, b) => a.date.localeCompare(b.date));
+    return weekWeights.length > 1 ? weekWeights.at(-1)!.weight - weekWeights[0]!.weight : 0;
+  }, [n.weights, today]);
   const todayWater = useMemo(
     () => n.waterLogs.filter((log) => log.date === today).reduce((sum, log) => sum + log.amountMl, 0),
     [n.waterLogs, today],
@@ -235,8 +236,6 @@ export default function ProgressScreen() {
   };
 
   const isOled = C.bg === '#000000';
-  const glassCardBg = isOled ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.74)';
-  const glassBorder = isOled ? 'rgba(255,255,255,0.13)' : 'rgba(15,23,42,0.10)';
   const progressBackdrop = (
     <AmbientGlowBackdrop
       topLeftColor="#FF6B4A"
@@ -256,20 +255,18 @@ export default function ProgressScreen() {
           ['Days nourished', String(week.loggedDays), 'this week'],
         ].map(([label, value, unit], index) => (
           <StaggeredProgressBlock key={label} index={index} style={{ flexGrow: 1, flexBasis: compact ? (index === 2 ? '100%' : '47%') : '30%', minWidth: 0 }}>
-            <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder, gap: 6 }}>
-              <GuardedBlurView tier="card" intensity={46} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+            <Card style={{ gap: 6 }}>
               <Text numberOfLines={2} style={[s.sub, { fontSize: 11.5, lineHeight: 16, fontWeight: '800' }]}>{label}</Text>
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ color: C.text, fontSize: compact ? 23 : 26, lineHeight: 31, fontWeight: '900', includeFontPadding: true }}>{value} <Text style={[s.sub, { fontSize: 11 }]}>{unit}</Text></Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 23 : 26, lineHeight: 31, fontWeight: '900', includeFontPadding: true }}>{value} <Text style={[s.sub, { fontSize: 11 }]}>{unit}</Text></Text>
             </Card>
           </StaggeredProgressBlock>
         ))}
       </View>
 
       <ProgressBreathingAura>
-      <Card style={{ backgroundColor: glassCardBg, borderColor: isOled ? 'rgba(255,255,255,0.18)' : 'rgba(255,107,74,0.28)', padding: 0 }}>
-        <GuardedBlurView intensity={58} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+      <Card style={{ borderColor: isOled ? 'rgba(255,255,255,0.18)' : 'rgba(255,107,74,0.28)', padding: 0 }}>
         <LinearGradient
-          colors={isOled ? ['rgba(255,107,74,0.14)', 'rgba(255,255,255,0.03)', 'rgba(56,189,248,0.12)'] : ['rgba(255,237,213,0.82)', 'rgba(255,255,255,0.75)', 'rgba(224,242,254,0.80)']}
+          colors={isOled ? ['rgba(255,107,74,0.14)', 'rgba(255,255,255,0.03)', 'rgba(56,189,248,0.12)'] : ['rgba(255,237,213,0.42)', 'rgba(255,255,255,0.28)', 'rgba(224,242,254,0.42)']}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={{ padding: compact ? 17 : 24, gap: compact ? 14 : 16 }}
@@ -303,7 +300,7 @@ export default function ProgressScreen() {
 
         {data.length ? (
           <View accessible accessibilityLabel={`Weight chart. Latest ${formatWeightKg(current, unitSystem)}. Target ${formatWeightKg(n.profile.targetWeight, unitSystem)}.`}>
-            <Svg viewBox={`0 0 ${WEIGHT_CHART.width} ${WEIGHT_CHART.height}`} width="100%" height={compact ? 188 : 204}>
+            <Svg viewBox={`0 0 ${WEIGHT_CHART.width} ${WEIGHT_CHART.height}`} width="100%" height={Math.round(Math.max(240, Math.min(width, 1180) - (width < 350 ? 28 : width < 400 ? 32 : width < 700 ? 36 : 68) - (compact ? 34 : 48)) * WEIGHT_CHART.height / WEIGHT_CHART.width)}>
               {chart.ticks.map((tick) => (
                 <React.Fragment key={tick.value}>
                   <Line x1={WEIGHT_CHART.left} x2={WEIGHT_CHART.right} y1={tick.y} y2={tick.y} stroke={C.line} strokeWidth={1} strokeDasharray="3 5" />
@@ -314,7 +311,7 @@ export default function ProgressScreen() {
               <Line x1={WEIGHT_CHART.left} x2={WEIGHT_CHART.right} y1={chart.targetY} y2={chart.targetY} stroke={C.green} strokeWidth={2} strokeDasharray="7 6" />
               <SvgText x={WEIGHT_CHART.right} y={Math.max(14, chart.targetY - 7)} fill={C.green} fontSize={11} fontWeight="900" textAnchor="end">Target {formatWeightKg(n.profile.targetWeight, unitSystem)}</SvgText>
               <WeightChartMotion chart={chart} />
-              <SvgText x={Math.min(WEIGHT_CHART.right, Math.max(WEIGHT_CHART.left + 24, chart.points.at(-1)!.x))} y={Math.max(15, chart.points.at(-1)!.y - 12)} fill={C.orange} fontSize={12} fontWeight="900" textAnchor="end">{formatWeightKg(current, unitSystem)}</SvgText>
+              <SvgText x={Math.min(WEIGHT_CHART.right, Math.max(WEIGHT_CHART.left + 24, chart.points.at(-1)!.x))} y={Math.abs(chart.points.at(-1)!.y - chart.targetY) < 20 ? Math.min(WEIGHT_CHART.height - 6, chart.points.at(-1)!.y + 22) : Math.max(15, chart.points.at(-1)!.y - 12)} fill={C.orange} fontSize={12} fontWeight="900" textAnchor="end">{formatWeightKg(current, unitSystem)}</SvgText>
             </Svg>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingLeft: 38, marginTop: -16 }}>
               <Text style={[s.sub, { fontSize: 11, fontWeight: '700' }]}>{formatChartDate(data[0]!.date)}</Text>
@@ -334,35 +331,31 @@ export default function ProgressScreen() {
       </ProgressBreathingAura>
 
       <View style={[s.row, { flexWrap: 'wrap', alignItems: 'stretch' }]}>
-        <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10, backgroundColor: glassCardBg, borderColor: glassBorder }}>
-          <GuardedBlurView tier="card" intensity={46} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+        <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Footprints color={C.red} size={20} /><Text style={s.label}>Steps</Text></View>
-          <Text style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{steps === null ? 'Unknown' : steps.toLocaleString()}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{steps === null ? 'Unknown' : steps.toLocaleString()}</Text>
           <Text style={s.sub}>Goal {(n.profile.dailyStepsGoal ?? 8000).toLocaleString()} steps. {stepsNote}</Text>
           {steps !== null && <Progress value={steps / (n.profile.dailyStepsGoal ?? 8000)} color={C.red} />}
         </Card>
-        <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10, backgroundColor: glassCardBg, borderColor: glassBorder }}>
-          <GuardedBlurView tier="card" intensity={46} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+        <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Droplets color={C.blue} size={20} /><Text style={s.label}>Water today</Text></View>
-          <Text style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{formatWaterMl(todayWater, waterUnit, 'compact')}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{formatWaterMl(todayWater, waterUnit, 'compact')}</Text>
           <Text style={s.sub}>of {formatWaterMl(waterGoal, waterUnit, 'compact')} goal from your water logs.</Text>
           <Progress value={todayWater / waterGoal} color={C.blue} />
         </Card>
-        <Card style={{ flexGrow: 1, flexBasis: compact ? '100%' : '30%', minWidth: 0, gap: 10, backgroundColor: glassCardBg, borderColor: glassBorder }}>
-          <GuardedBlurView tier="card" intensity={46} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+        <Card style={{ flexGrow: 1, flexBasis: compact ? '100%' : '30%', minWidth: 0, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><PhaseOneAnimation kind="streakFlame" size={28} fallback={<Flame color={C.orange} size={20} />} /><Text style={s.label}>Streak</Text></View>
-          <Text style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{n.streak.current} days</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{n.streak.current} days</Text>
           <Text style={s.sub}>Longest {n.streak.longest} days · {n.streak.freezes} freezes ready.</Text>
         </Card>
       </View>
 
-      <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder }}>
-        <GuardedBlurView tier="card" intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+      <Card>
         <View style={s.row}><Text style={s.label}>Badges</Text><Text style={s.sub}>{badges.filter(badge => badge.unlocked).length} of {badges.length} unlocked</Text></View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
           {badges.map((badge, index) => (
             <EnterMotion key={badge.label} delay={index * 55} style={{ flexGrow: 1, flexBasis: compact ? '47%' : '22%', minWidth: 0 }}>
-              <View style={{ alignItems: 'center', gap: 5, padding: 13, borderRadius: 18, borderWidth: 1, borderColor: badge.unlocked ? badge.color : glassBorder, backgroundColor: badge.unlocked ? `${badge.color}16` : (isOled ? 'rgba(255,255,255,0.035)' : C.cardInner), opacity: badge.unlocked ? 1 : 0.58 }}>
+              <View style={{ alignItems: 'center', gap: 5, padding: 13, borderRadius: 18, borderWidth: 1, borderColor: badge.unlocked ? badge.color : C.line, backgroundColor: badge.unlocked ? `${badge.color}16` : (isOled ? 'rgba(255,255,255,0.035)' : C.cardInner), flex: 1 }}>
                 <PopValue trigger={badge.unlocked ? 1 : 0}>{badge.unlocked ? <PhaseOneAnimation kind="goalCelebration" size={44} loop={false} fallback={<Sparkles color={badge.color} size={28} />} /> : <Sparkles color={C.muted} size={28} />}</PopValue>
                 <Text style={{ color: C.text, fontSize: 13, lineHeight: 18, fontWeight: '900', textAlign: 'center' }}>{badge.label}</Text>
                 <Text style={[s.sub, { fontSize: 11, lineHeight: 15, textAlign: 'center' }]}>{badge.unlocked ? 'Unlocked' : badge.detail}</Text>
@@ -373,8 +366,7 @@ export default function ProgressScreen() {
         {(goalReached || goalCelebration > 0) && <View style={{ alignItems: 'center', gap: 4 }}><PhaseOneAnimation key={goalCelebration} kind="goalCelebration" size={96} loop={false} /><Text style={{ color: C.green, fontSize: 16, lineHeight: 22, fontWeight: '900' }}>Weight goal reached</Text></View>}
       </Card>
 
-      <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder }}>
-        <GuardedBlurView tier="card" intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+      <Card>
         <Text style={s.label}>Body</Text>
         <Text style={s.sub}>
           {latestBody
@@ -404,8 +396,8 @@ export default function ProgressScreen() {
         }} />
       </Card>
 
-      <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder }}>
-        <GuardedBlurView tier="card" intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+      {!!error && <FeedbackBanner kind="error" message={error} />}
+      <Card>
         <View style={s.row}>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={s.label}>Photos</Text>
@@ -416,8 +408,8 @@ export default function ProgressScreen() {
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
           {recentPhotos.map((photo) => (
             photo.image
-              ? <FastImage key={photo.id} uri={photo.image} accessibilityLabel={`Progress photo ${photo.date}`} style={{ width: photoTile, height: Math.round(photoTile * 1.26), borderRadius: 14 }} />
-              : <View key={photo.id} style={{ width: photoTile, height: Math.round(photoTile * 1.26), borderRadius: 14, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', padding: 8 }}>
+              ? <FastImage key={photo.id} uri={photo.image} accessibilityLabel={`Progress photo ${photo.date}`} style={{ flexGrow: 1, flexBasis: '30%', maxWidth: '32%', aspectRatio: 1 / 1.26, borderRadius: 14 }} />
+              : <View key={photo.id} style={{ flexGrow: 1, flexBasis: '30%', maxWidth: '32%', aspectRatio: 1 / 1.26, borderRadius: 14, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', padding: 8 }}>
                   <Camera color={C.muted} size={22} />
                   <Text style={[s.sub, { textAlign: 'center', fontSize: 11 }]}>{photo.date}</Text>
                   <Text style={[s.sub, { textAlign: 'center', fontSize: 10 }]}>Private cloud photo</Text>
@@ -435,8 +427,7 @@ export default function ProgressScreen() {
         }} />
       </Card>
 
-      <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder }}>
-        <GuardedBlurView tier="card" intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+      <Card>
         <Text style={s.label}>This week, in balance</Text>
         <Text style={s.sub}>Based on {week.loggedDays} logged days. Missing days are not counted.</Text>
         {([['Protein', week.proteinAdherence, C.peach], ['Carbs', week.carbsAdherence, C.blue], ['Fat', week.fatAdherence, C.yellow]] as const).map(([label, value, color]) => (
@@ -453,8 +444,6 @@ export default function ProgressScreen() {
       </Card>
 
       <PixelGardenCard calories={todayMacros.calories} calorieGoal={n.goals.calories} protein={todayMacros.protein} proteinGoal={n.goals.protein} waterMl={todayWater} waterGoalMl={waterGoal} mealsLogged={todayLogs.length} />
-      {!!error && <FeedbackBanner kind="error" message={error} />}
-
       <WeeklyWrappedModal
         visible={wrappedOpen}
         onClose={() => setWrappedOpen(false)}
@@ -488,7 +477,7 @@ export default function ProgressScreen() {
         <View style={{ flex: 1, backgroundColor: C.bg, paddingHorizontal: compact ? 16 : 20, paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16, gap: 14, justifyContent: 'center' }}>
           <Text style={s.label}>Progress photo</Text>
           <Text style={s.sub}>Same light and same pose each time makes change easy to see.</Text>
-          {permission?.granted && <CameraView ref={camera} style={{ height: Math.min(460, Math.max(320, width * 1.18)), width: '100%', borderRadius: 20, overflow: 'hidden' }} facing="back" />}
+          {permission?.granted && <CameraView ref={camera} style={{ height: Math.min(460, Math.max(200, Math.min(width * 1.18, windowHeight - insets.top - insets.bottom - 250))), width: '100%', borderRadius: 20, overflow: 'hidden' }} facing="back" />}
           {!!error && <FeedbackBanner kind="error" message={error} />}
           <Button title={photoBusy ? 'Saving photo' : 'Capture and save'} disabled={photoBusy} onPress={() => void capturePhoto()} />
           <Button title="Cancel" secondary onPress={() => setCameraOpen(false)} />

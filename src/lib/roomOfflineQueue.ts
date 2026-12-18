@@ -15,17 +15,37 @@ export async function loadRoomQueue(userId: string): Promise<QueuedRoomEntry[]> 
   }
 }
 
-let saveChain: Promise<void> = Promise.resolve();
+// Coalesce to the newest snapshot per account. The old promise chain
+// retained every intermediate snapshot (up to 500 entries each) for as
+// long as AsyncStorage lagged behind a burst of sends.
+const pendingSaves = new Map<string, string>();
+let saveDrain: Promise<void> | null = null;
 export function saveRoomQueue(userId: string, entries: QueuedRoomEntry[]): Promise<void> {
-  const snapshot = JSON.stringify(entries.slice(-500));
-  saveChain = saveChain.then(async () => {
-    try { await AsyncStorage.setItem(queueKey(userId), snapshot); } catch { /* best effort */ }
-  });
-  return saveChain;
+  pendingSaves.set(queueKey(userId), JSON.stringify(entries.slice(-500)));
+  saveDrain ??= (async () => {
+    try {
+      while (pendingSaves.size) {
+        const [key, snapshot] = pendingSaves.entries().next().value as [string, string];
+        pendingSaves.delete(key);
+        try { await AsyncStorage.setItem(key, snapshot); } catch { /* best effort */ }
+      }
+    } finally {
+      saveDrain = null;
+    }
+  })();
+  return saveDrain;
 }
 
+let clientIdCounter = 0;
 export function newClientMessageId(): string {
-  return `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  // Counter guarantees in-process uniqueness: a duplicate client id is
+  // deduplicated by the queue and the server, dropping a real message.
+  clientIdCounter = (clientIdCounter + 1) % Number.MAX_SAFE_INTEGER;
+  return `local-${Date.now().toString(36)}-${clientIdCounter.toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function safeClientId(clientId: string): string {
+  return clientId.replace(/[^\w-]/g, '_').slice(0, 80) || 'media';
 }
 
 export async function persistQueuedFile(uri: string, clientId: string, fileName?: string): Promise<string> {
@@ -34,7 +54,9 @@ export async function persistQueuedFile(uri: string, clientId: string, fileName?
     const dir = new Directory(Paths.document, 'room-queue');
     if (!dir.exists) dir.create({ intermediates: true });
     const safeName = (fileName || uri.split('/').pop() || 'media.bin').replace(/[^\w. -]/g, '_').slice(-80);
-    const target = new File(dir, `${clientId}-${safeName}`);
+    const target = new File(dir, `${safeClientId(clientId)}-${safeName}`);
+    // Re-persisting an already queued file must not delete the source.
+    if (uri === target.uri) return uri;
     if (target.exists) target.delete();
     const source = new File(uri);
     source.copy(target);
@@ -45,7 +67,9 @@ export async function persistQueuedFile(uri: string, clientId: string, fileName?
 }
 
 export async function removeQueuedFile(uri?: string): Promise<void> {
-  if (!uri || !uri.includes('room-queue')) return;
+  // Whole path segment only: a user file named e.g. room-queue.pdf
+  // elsewhere must never be deleted as queue cleanup.
+  if (!uri || !uri.includes('/room-queue/')) return;
   try {
     const { File } = await import('expo-file-system');
     const file = new File(uri);
@@ -59,17 +83,20 @@ export async function queuedFileBase64(uri: string): Promise<string> {
   const { File } = await import('expo-file-system');
   const bytes = new Uint8Array(await new File(uri).arrayBuffer());
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  let out = '';
+  const parts: string[] = [];
+  let chunk = '';
   for (let i = 0; i < bytes.length; i += 3) {
     const a = bytes[i]!;
     const b = bytes[i + 1];
     const c = bytes[i + 2];
-    out += chars[a >> 2];
-    out += chars[((a & 3) << 4) | ((b ?? 0) >> 4)];
-    out += b === undefined ? '=' : chars[((b & 15) << 2) | ((c ?? 0) >> 6)];
-    out += c === undefined ? '=' : chars[c & 63];
+    chunk += chars[a >> 2];
+    chunk += chars[((a & 3) << 4) | ((b ?? 0) >> 4)];
+    chunk += b === undefined ? '=' : chars[((b & 15) << 2) | ((c ?? 0) >> 6)];
+    chunk += c === undefined ? '=' : chars[c & 63];
+    if (chunk.length >= 32768) { parts.push(chunk); chunk = ''; }
   }
-  return out;
+  parts.push(chunk);
+  return parts.join('');
 }
 
 export async function persistQueuedBase64(base64: string, clientId: string, fileName: string): Promise<string> {
@@ -77,9 +104,14 @@ export async function persistQueuedBase64(base64: string, clientId: string, file
   const dir = new Directory(Paths.document, 'room-queue');
   if (!dir.exists) dir.create({ intermediates: true });
   const safeName = fileName.replace(/[^\w. -]/g, '_').slice(-80);
-  const target = new File(dir, `${clientId}-${safeName}`);
+  const target = new File(dir, `${safeClientId(clientId)}-${safeName}`);
   if (target.exists) target.delete();
-  target.create();
-  target.write(base64, { encoding: 'base64' });
+  try {
+    target.create();
+    target.write(base64, { encoding: 'base64' });
+  } catch (error) {
+    try { if (target.exists) target.delete(); } catch { /* partial file cleanup */ }
+    throw error;
+  }
   return target.uri;
 }

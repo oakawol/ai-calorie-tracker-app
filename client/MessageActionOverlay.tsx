@@ -27,12 +27,14 @@ function HoldableReactionButton({
   emojiStyle,
   onReact,
   onChargeChange,
+  claimReaction,
 }: {
   emoji: string;
   buttonStyle: object;
   emojiStyle: object;
   onReact: (emoji: string, options?: { burst?: boolean }) => void;
   onChargeChange: (emoji: string | null) => void;
+  claimReaction: () => boolean;
 }) {
   const chargeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const burstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -46,7 +48,20 @@ function HoldableReactionButton({
     burstTimerRef.current = null;
   };
 
-  useEffect(() => () => clearTimers(), []);
+  const send = (options?: { burst?: boolean }) => {
+    if (sentRef.current) return;
+    // Two fingers on two emojis must not send two racing reactions.
+    if (!claimReaction()) { sentRef.current = true; return; }
+    sentRef.current = true;
+    onReact(emoji, options);
+  };
+
+  useEffect(() => () => {
+    clearTimers();
+    // Unmounting mid hold (more row toggled, message deleted) must not leave
+    // the charging emoji stuck on screen.
+    onChargeChange(null);
+  }, [onChargeChange]);
 
   return (
     <FeedbackPressable
@@ -61,10 +76,9 @@ function HoldableReactionButton({
           onChargeChange(emoji);
           burstTimerRef.current = setTimeout(() => {
             if (sentRef.current) return;
-            sentRef.current = true;
             onChargeChange(null);
             void hapticStrongSelection();
-            onReact(emoji, { burst: true });
+            send({ burst: true });
           }, 430);
         }, 220);
       }}
@@ -73,15 +87,15 @@ function HoldableReactionButton({
         clearTimers();
         onChargeChange(null);
         if (sentRef.current) return;
-        sentRef.current = true;
         if (wasCharged) {
           void hapticStrongSelection();
-          onReact(emoji, { burst: true });
+          send({ burst: true });
         } else {
           void hapticTabSelect();
-          onReact(emoji);
+          send();
         }
       }}
+      onPress={() => send()}
       style={({ pressed }) => [buttonStyle, pressed && { transform: [{ scale: 0.9 }] }]}
     >
       <Text style={emojiStyle}>{emoji}</Text>
@@ -111,9 +125,16 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   const progress = useRef(new Animated.Value(0)).current;
   const [showMore, setShowMore] = useState(false);
   const [chargingEmoji, setChargingEmoji] = useState<string | null>(null);
+  const reactionClaimedRef = useRef(false);
+  const claimReaction = () => {
+    if (reactionClaimedRef.current) return false;
+    reactionClaimedRef.current = true;
+    return true;
+  };
   const visible = !!message && !message.deleted;
 
   useEffect(() => {
+    reactionClaimedRef.current = false;
     setShowMore(false);
     setChargingEmoji(null);
     progress.setValue(0);
@@ -153,6 +174,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
                   emojiStyle={styles.reactionEmoji}
                   onReact={onReact}
                   onChargeChange={setChargingEmoji}
+                  claimReaction={claimReaction}
                 />
               </EnterMotion>
             ))}
@@ -172,6 +194,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
                     emojiStyle={styles.moreEmoji}
                     onReact={onReact}
                     onChargeChange={setChargingEmoji}
+                    claimReaction={claimReaction}
                   />
                 </EnterMotion>
               ))}

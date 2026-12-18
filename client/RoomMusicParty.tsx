@@ -102,7 +102,7 @@ function MusicTimeLabel({ music, durationMs, clockOffsetMs, active, color }: {
 }
 
 function RoomMusicPartyInner({
-  roomId, me, memberCount, music, onMusic, expanded, onExpandedChange,
+  roomId, me, memberCount, music, onMusic: onMusicProp, expanded, onExpandedChange,
 }: {
   roomId: string;
   me: string;
@@ -121,7 +121,7 @@ function RoomMusicPartyInner({
   const busy = busyAction !== null;
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [joinedOpen, setJoinedOpen] = useState(false);
+  const [joinedOpenRoomId, setJoinedOpenRoomId] = useState('');
   const [seekWidth, setSeekWidth] = useState(0);
   const [dismissed, setDismissed] = useState(false);
   const lastSyncRef = useRef(0);
@@ -131,13 +131,22 @@ function RoomMusicPartyInner({
   const endedArmedRef = useRef(false);
   const lastInviteIdRef = useRef('');
   const activeSongKeyRef = useRef('');
+  const roomIdRef = useRef(roomId);
+  roomIdRef.current = roomId;
+  const busyOwnerRef = useRef(0);
+  const actionSeqRef = useRef(0);
+  // Async actions started in a previous room must never overwrite this
+  // room's music state when they finally resolve.
+  const onMusic = useCallback((next: RoomMusicState) => {
+    if (next.roomId === roomIdRef.current) onMusicProp(next);
+  }, [onMusicProp]);
 
   useEffect(() => {
     setSearchQuery('');
     setSearchResults([]);
     setError('');
     setNotice('');
-    setJoinedOpen(false);
+    setJoinedOpenRoomId('');
     setDismissed(false);
     lastSyncRef.current = 0;
     lastCorrectionRef.current = 0;
@@ -146,6 +155,9 @@ function RoomMusicPartyInner({
     endedArmedRef.current = false;
     lastInviteIdRef.current = '';
     activeSongKeyRef.current = '';
+    busyOwnerRef.current = 0;
+    busyRef.current = false;
+    setBusyAction(null);
   }, [roomId]);
 
   const queue = music?.queue ?? [];
@@ -162,7 +174,7 @@ function RoomMusicPartyInner({
     ownerId: music.ownerId,
     inviteHostUserId: invite?.hostUserId ?? null,
     inviteAccepted,
-    joinedOpen,
+    joinedOpen: joinedOpenRoomId === roomId,
   }) : false;
   const canControl = !!music && (music.ownerId === me || music.hostUserId === me || !music.hostUserId);
 
@@ -188,6 +200,10 @@ function RoomMusicPartyInner({
     if (!joined || !currentSong?.streamUrl || music?.status !== 'playing') return;
     void setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true }).catch(() => undefined);
   }, [currentSong?.streamUrl, joined, music?.status]);
+
+  useEffect(() => () => {
+    void setAudioModeAsync({ shouldPlayInBackground: false }).catch(() => undefined);
+  }, []);
 
   // Synchronize expo-audio player state with room clock & server state.
   useEffect(() => {
@@ -248,10 +264,17 @@ function RoomMusicPartyInner({
       } else if (action.kind === 'seek') {
         void Promise.resolve(player.seekTo(action.positionMs / 1000)).catch(() => undefined);
       } else if (action.kind === 'play') {
-        if (action.positionMs > 1500) {
-          void Promise.resolve(player.seekTo(action.positionMs / 1000)).catch(() => undefined);
-        }
-        player.play();
+        const seekMs = action.positionMs;
+        const syncAt = lastSyncRef.current;
+        void (async () => {
+          if (seekMs > 1500) {
+            await Promise.resolve(player.seekTo(seekMs / 1000)).catch(() => undefined);
+          }
+          // A pause or song change during the seek must win over this play.
+          if (lastSyncRef.current === syncAt && activeSongKeyRef.current === songKey) {
+            try { player.play(); } catch { /* player loading */ }
+          }
+        })();
       }
     } catch { /* player loading */ }
   }, [
@@ -278,7 +301,9 @@ function RoomMusicPartyInner({
     reportedDurationRef.current = key;
     void controlRoomMusic(roomId, { type: 'duration', queueId: currentSong.id, durationMs: loadedMs })
       .then(onMusic)
-      .catch(() => undefined);
+      .catch(() => {
+        if (reportedDurationRef.current === key) reportedDurationRef.current = '';
+      });
   }, [canControl, currentSong, music, onMusic, playerStatus.duration, roomId]);
 
   // Advance queue when song finishes.
@@ -297,18 +322,33 @@ function RoomMusicPartyInner({
   const runAction = useCallback(async (key: string, fn: () => Promise<void>) => {
     if (busyRef.current) return;
     const targetRoomId = roomId;
+    const seq = actionSeqRef.current + 1;
+    actionSeqRef.current = seq;
+    busyOwnerRef.current = seq;
     busyRef.current = true;
     setBusyAction(key);
     setError('');
     try {
       await fn();
+      if (roomIdRef.current !== targetRoomId) {
+        // Stale completion may have written search/notice/joined state for
+        // the old room into this room. Joined state is room scoped above.
+        setSearchResults([]);
+        setNotice('');
+        setError('');
+      }
     } catch (e) {
-      if (targetRoomId === roomId) {
+      if (roomIdRef.current === targetRoomId) {
         setError(e instanceof Error ? e.message : 'Music action could not be completed.');
       }
     } finally {
-      busyRef.current = false;
-      setBusyAction(null);
+      // Only the owning action may free the busy slot. A stale action must
+      // not unlock a newer room's in flight action.
+      if (busyOwnerRef.current === seq) {
+        busyOwnerRef.current = 0;
+        busyRef.current = false;
+        setBusyAction(null);
+      }
     }
   }, [roomId]);
 
@@ -326,7 +366,7 @@ function RoomMusicPartyInner({
     }
     void runAction('search', async () => {
       const result = await searchRoomMusic(roomId, q);
-      setSearchResults(result.results);
+      setSearchResults(result.results.filter((song, index, all) => all.findIndex(other => other.songId === song.songId) === index));
       if (!result.results.length) setNotice('No songs found on JioSaavn. Try another search.');
       else setNotice('');
     });
@@ -338,7 +378,7 @@ function RoomMusicPartyInner({
       if (playNow) {
         const res = await requestRoomMusic(roomId, { input: song.songId, song });
         onMusic(res.music);
-        setJoinedOpen(true);
+        setJoinedOpenRoomId(roomId);
         setNotice(res.notice || musicRequestNotice(res.recipientCount) || '');
       } else {
         const updated = await addRoomMusicSong(roomId, song.songId, song);
@@ -405,7 +445,7 @@ function RoomMusicPartyInner({
               onPress={() => void runAction('accept', async () => {
                 void hapticStrongSelection();
                 const updated = await respondRoomMusicInvite(roomId, invite.id, 'accepted');
-                setJoinedOpen(true);
+                setJoinedOpenRoomId(roomId);
                 onMusic(updated);
               })}
               style={[styles.pillBtn, { backgroundColor: colors.coral }]}
@@ -420,7 +460,7 @@ function RoomMusicPartyInner({
                 const updated = await controlRoomMusic(roomId, {
                   type: music?.status === 'playing' ? 'pause' : 'play',
                 });
-                setJoinedOpen(true);
+                setJoinedOpenRoomId(roomId);
                 onMusic(updated);
               })}
               style={[styles.circleBtn, { backgroundColor: colors.coral }]}
@@ -553,7 +593,7 @@ function RoomMusicPartyInner({
                             onPress={() => void runAction('playpause', async () => {
                               void hapticButtonPress();
                               const updated = await controlRoomMusic(roomId, { type: music?.status === 'playing' ? 'pause' : 'play' });
-                              setJoinedOpen(true);
+                              setJoinedOpenRoomId(roomId);
                               onMusic(updated);
                             })}
                             style={[styles.circleBtn, { width: 42, height: 42, borderRadius: 21, backgroundColor: colors.coral }]}
@@ -588,7 +628,7 @@ function RoomMusicPartyInner({
                           accessibilityLabel="Become music host"
                           onPress={() => void runAction('host', async () => {
                             void hapticStrongSelection();
-                            setJoinedOpen(true);
+                            setJoinedOpenRoomId(roomId);
                             onMusic(await claimRoomMusicHost(roomId));
                           })}
                           style={[styles.pillBtn, { backgroundColor: colors.coral }]}
@@ -702,7 +742,7 @@ function RoomMusicPartyInner({
                           accessibilityLabel={`Play ${song.title}`}
                           onPress={() => void runAction(`play-${song.id}`, async () => {
                             void hapticButtonPress();
-                            setJoinedOpen(true);
+                            setJoinedOpenRoomId(roomId);
                             onMusic(await controlRoomMusic(roomId, { type: 'play_item', queueId: song.id }));
                           })}
                           style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0 }}
