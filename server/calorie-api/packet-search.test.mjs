@@ -225,3 +225,57 @@ test('search extraction needs core nutrition evidence in one source result', () 
   assert.equal(evidenced.nutrition_per_100g.sodium_mg, undefined);
   assert.equal(evidenced.nutrition_per_100g.saturated_fat_g, undefined);
 });
+
+
+test('retailer identity and nutrition database evidence can prove one exact packet', () => {
+  const candidate = {
+    ...kurkure,
+    source_name: 'BigBasket',
+    source_url: 'https://www.bigbasket.com/pd/example',
+  };
+  const evidenced = packetCandidateWithSourceEvidence(candidate, [
+    {
+      title: 'Kurkure Chatpata Masala Jowar Puffs 56.2 g',
+      link: candidate.source_url,
+      snippet: 'Price Rs 20. Baked. No palm oil.',
+    },
+    {
+      title: 'Kurkure Jowar Puffs Chatpata Masala nutrition facts',
+      link: 'https://goodbite.ai/product/kurkure-jowar-puffs-chatpata-masala',
+      snippet: 'Per 100g Calories 519 Total Fat 28.4g Saturated Fat 6.3g Sodium 645mg Carbohydrates 59.2g Total Sugar 3.4g Protein 6.7g',
+    },
+  ], {
+    brand: 'Kurkure',
+    food_name: 'Jowar Puffs',
+    product_variant: 'Chatpata Masala',
+    price_inr: 20,
+  });
+  assert.equal(evidenced.source_url, 'https://goodbite.ai/product/kurkure-jowar-puffs-chatpata-masala');
+  assert.equal(evidenced.nutrition_per_100g.sodium_mg, 645);
+  assert.equal(cleanPacketSearchCandidate(evidenced).nutrition_per_100g.calories_kcal, 519);
+});
+
+test('nutrition evidence for another variant never proves packet', () => {
+  const candidate = {
+    ...kurkure,
+    source_name: 'BigBasket',
+    source_url: 'https://www.bigbasket.com/pd/example',
+  };
+  assert.equal(packetCandidateWithSourceEvidence(candidate, [
+    {
+      title: 'Kurkure Chatpata Masala Jowar Puffs 56.2 g',
+      link: candidate.source_url,
+      snippet: 'Price Rs 20.',
+    },
+    {
+      title: 'Kurkure Jowar Puffs Cheese Masala nutrition facts',
+      link: 'https://goodbite.ai/product/kurkure-jowar-puffs-cheese-masala',
+      snippet: 'Per 100g Calories 519 Total Fat 28.4g Carbohydrates 59.2g Protein 6.7g',
+    },
+  ], {
+    brand: 'Kurkure',
+    food_name: 'Jowar Puffs',
+    product_variant: 'Chatpata Masala',
+    price_inr: 20,
+  }), null);
+});

@@ -58,7 +58,8 @@ function sourceHost(value) {
 const RETAIL_HOSTS = [
   'blinkit.com', 'zepto.com', 'zeptonow.com', 'swiggy.com', 'instamart.in',
   'bigbasket.com', 'amazon.in', 'flipkart.com', 'jiomart.com', 'dmart.in',
-  'w2rmart.in', 'openfoodfacts.org', 'in.openfoodfacts.org', 'world.openfoodfacts.org',
+  'w2rmart.in', 'fatsecret.co.in', 'goodbite.ai', 'nutrifoodindex.com', 'fitia.app',
+  'shelfpedia.com', 'openfoodfacts.org', 'in.openfoodfacts.org', 'world.openfoodfacts.org',
 ];
 
 function reliableSource(candidate, groundingSources = []) {
@@ -172,17 +173,37 @@ function nutrientEvidenceTolerance(key, value) {
   return Math.max(0.11, value * 0.02);
 }
 
-export function packetCandidateWithSourceEvidence(value, items = []) {
+function itemIdentityMatches(value, item, estimate = null) {
+  const text = normalizePacketText(`${item?.title || ''} ${item?.snippet || ''}`);
+  const brand = normalizePacketText(value.brand || estimate?.brand);
+  const product = normalizePacketText(value.product_name || value.food_name || estimate?.food_name);
+  const variant = normalizePacketText(value.variant || estimate?.product_variant);
+  const brandMatches = !brand || text.includes(brand) || tokenOverlap(brand, text) >= 0.99;
+  const productMatches = !product || tokenOverlap(product, text) >= 0.6;
+  const variantMatches = !variant || text.includes(variant) || tokenOverlap(variant, text) >= 0.99;
+  return brandMatches && productMatches && variantMatches;
+}
+
+export function packetCandidateWithSourceEvidence(value, items = [], estimate = null) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !items.length) return null;
-  const sourceHostValue = sourceHost(value.source_url);
-  const matchingItems = items.filter(item => item?.link === value.source_url ||
-    (sourceHostValue && sourceHost(item?.link) === sourceHostValue));
   const per100 = value.nutrition_per_100g && typeof value.nutrition_per_100g === 'object' ? value.nutrition_per_100g : {};
   const perPack = value.nutrition_per_pack && typeof value.nutrition_per_pack === 'object' ? value.nutrition_per_pack : {};
-  for (const item of matchingItems) {
+  const identityItems = items.filter(item => {
+    if (!itemIdentityMatches(value, item, estimate)) return false;
     const numbers = evidenceNumbers(item);
-    if (!hasEvidenceNumber(numbers, value.pack_weight_g, 0.11)) continue;
-    if (value.price_inr !== undefined && !hasEvidenceNumber(numbers, value.price_inr, 0.01)) continue;
+    return hasEvidenceNumber(numbers, value.pack_weight_g, 0.11) &&
+      (value.price_inr === undefined || hasEvidenceNumber(numbers, value.price_inr, 0.01));
+  });
+  if (!identityItems.length) return null;
+  const sourceHostValue = sourceHost(value.source_url);
+  const nutritionItems = [...items].sort((a, b) => {
+    const aPreferred = a.link === value.source_url || (sourceHostValue && sourceHost(a.link) === sourceHostValue) ? 0 : 1;
+    const bPreferred = b.link === value.source_url || (sourceHostValue && sourceHost(b.link) === sourceHostValue) ? 0 : 1;
+    return aPreferred - bPreferred;
+  });
+  for (const item of nutritionItems) {
+    if (!itemIdentityMatches(value, item, estimate)) continue;
+    const numbers = evidenceNumbers(item);
     const coreSupported = ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key =>
       hasEvidenceNumber(numbers, per100[key], nutrientEvidenceTolerance(key, per100[key] || 0)) ||
       hasEvidenceNumber(numbers, perPack[key], nutrientEvidenceTolerance(key, perPack[key] || 0)));
@@ -198,6 +219,7 @@ export function packetCandidateWithSourceEvidence(value, items = []) {
       }
     }
     supported.source_url = item.link;
+    if (!identityItems.includes(item)) supported.source_name = sourceHost(item.link) || supported.source_name;
     return supported;
   }
   return null;
@@ -282,11 +304,11 @@ export function packetSearchPrompt(estimate, kind = 'photo') {
   };
   return `Use Google Search to identify one exact packaged food SKU sold in India.
 Identity read from the packet photo as JSON data: ${JSON.stringify(identity)}
-Search manufacturer pages first, then major Indian retailers such as Blinkit, Zepto, Swiggy Instamart, BigBasket, Amazon India, Flipkart and JioMart. Open Food Facts is last choice only when no manufacturer or retailer source gives exact nutrition. Prefer a retailer or manufacturer page that prints exact nutrition per pack or per serve over rounded per 100 g database values.
+Search manufacturer pages first, then major Indian retailers such as Blinkit, Zepto, Swiggy Instamart, BigBasket, Amazon India, Flipkart and JioMart. If retailer pages confirm exact identity weight and price but do not print nutrition, use a reliable nutrition database page for the same exact brand product and variant. Open Food Facts is last choice only when no manufacturer retailer or nutrition database source gives exact nutrition. Prefer a retailer or manufacturer page that prints exact nutrition per pack or per serve over rounded per 100 g database values.
 Match brand, product, variant, claims and printed price exactly. Price is a strong SKU signal. candidate_weights_g must contain exactly one number when exact_match is true. That number is the one weight sold for this exact identity at this exact printed price. Do not list weights for other prices, multipacks, combos, export packs or older listings. Rounded listings such as 56 g and 56.2 g are the same SKU weight and only the precise weight goes in candidate_weights_g. If the same identity and exact price can mean more than one real pack weight, exact_match must be false and candidate_weights_g lists those same price weights. If sources conflict on weight or nutrition, exact_match must be false. Never use a combo pack, multipack, export pack, another flavour, another price or a similar product.
 Return JSON only with keys exact_match, brand, product_name, variant, price_inr, claims, pack_weight_g, serving_size_g, candidate_weights_g, nutrition_per_100g, nutrition_per_pack, source_name, source_url, confidence, ambiguity.
 nutrition_per_100g and nutrition_per_pack keys are calories_kcal, protein_g, carbs_g, fat_g, fiber_g, sugar_g, sodium_mg, saturated_fat_g, trans_fat_g, added_sugar_g. When the chosen source prints nutrition per pack, copy those exact numbers into nutrition_per_pack. When it prints nutrition per serve and serving size equals pack weight, copy those exact numbers into nutrition_per_pack. Do not convert exact per pack values through rounded per 100 g values. Also fill nutrition_per_100g from the same source when printed, or calculate it from exact per pack values and pack weight.
-Copy nutrition only from a reliable source for the exact SKU. Every core nutrition number must be printed in the chosen source. If the chosen source confirms identity and weight but does not print core nutrition, exact_match must be false. Never use model memory or estimate nutrition from a similar product. Omit unknown nutrients. Never estimate fiber or sodium. Convert salt grams to sodium milligrams only when the source clearly gives salt and no sodium, using sodium mg equals salt g multiplied by 400, and keep confidence medium.
+Copy nutrition only from a reliable source for the exact SKU. Every core nutrition number must be printed in the chosen nutrition source. One source may prove exact identity weight and price while another source proves exact product nutrition. If no source prints core nutrition for the exact product and variant, exact_match must be false. Never use model memory or estimate nutrition from a similar product. Omit unknown nutrients. Never estimate fiber or sodium. Convert salt grams to sodium milligrams only when the source clearly gives salt and no sodium, using sodium mg equals salt g multiplied by 400, and keep confidence medium.
 source_url must be copied from a grounded result. Never invent a product path or product id. If only the grounded domain is visible, return that retailer homepage URL and the app will keep the grounded source link. confidence is high only when exact identity, price and weight agree across the source. Use medium when one reliable exact source is clear. Use low or exact_match false when ambiguous.
 ${kind === 'packet' || kind === 'label' ? 'Printed back label values already read by the app win over search. Search only fills missing values.' : 'The user gave only the front photo. Find the exact SKU weight and full nutrition from search.'}`;
 }

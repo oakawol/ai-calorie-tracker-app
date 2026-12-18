@@ -842,7 +842,7 @@ test('configured Exa search runs first and exact packet result is cached', async
         assert.equal(parsed.type, 'lite');
         assert.equal(parsed.userLocation, 'IN');
         assert.ok(parsed.includeDomains.includes('blinkit.com'));
-        assert.equal(parsed.numResults, 8);
+        assert.equal(parsed.numResults, 10);
         assert.match(parsed.contents.highlights.query, /sodium/);
         assert.match(parsed.query, /Kurkure/);
         return res.end(JSON.stringify({ results: [{
