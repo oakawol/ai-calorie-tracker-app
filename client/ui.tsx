@@ -1,11 +1,36 @@
 import React from 'react';
-import { Animated, Easing, Platform, RefreshControl, View, Text, TextInput, ScrollView, useWindowDimensions, type TextStyle, type ViewStyle } from 'react-native';
+import { Animated, Easing, Platform, RefreshControl, StyleSheet, View, Text, TextInput, ScrollView, useWindowDimensions, type TextStyle, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getCurrentPalette, useAppTheme, type AppPalette } from '../src/theme/ThemeContext';
 import { useScrollEdgeHaptics } from '../src/utils/scrollEdgeHaptics';
 import { hapticButtonPress } from '../src/utils/haptics';
 import { isTabletLandscape, TABLET_CONTENT_MAX_WIDTH } from '../shared/tabletLayout';
+import AmbientGlowBackdrop from './AmbientGlowBackdrop';
+import GuardedBlurView from './GuardedBlurView';
 import { MotionPressable, useReducedMotion } from './Motion';
+
+export function glassTokens(colors: AppPalette = getCurrentPalette()) {
+  const dark = colors.bg === '#000000' || colors.bg.startsWith('#0') || colors.bg.startsWith('#1');
+  return dark
+    ? {
+        dark: true,
+        surface: 'rgba(20, 20, 28, 0.62)',
+        surfaceStrong: 'rgba(20, 20, 28, 0.84)',
+        inner: 'rgba(255, 255, 255, 0.065)',
+        border: 'rgba(255, 255, 255, 0.12)',
+        blur: 55,
+        chromeBlur: 65,
+      }
+    : {
+        dark: false,
+        surface: 'rgba(255, 255, 255, 0.74)',
+        surfaceStrong: 'rgba(255, 255, 255, 0.90)',
+        inner: 'rgba(15, 23, 42, 0.045)',
+        border: 'rgba(15, 23, 42, 0.09)',
+        blur: 55,
+        chromeBlur: 65,
+      };
+}
 
 export const C: AppPalette = new Proxy({} as AppPalette, {
   get: (_target, property) => getCurrentPalette()[property as keyof AppPalette],
@@ -39,30 +64,31 @@ function sharedStyles(): SharedStyles {
   const colors = getCurrentPalette();
   if (cachedPalette === colors && cachedStyles) return cachedStyles;
   cachedPalette = colors;
+  const glass = glassTokens(colors);
   cachedStyles = {
     page: { padding: 32, paddingTop: 28, gap: 20, paddingBottom: 148, width: '100%', maxWidth: '100%' },
     eyebrow: { fontSize: 10, lineHeight: 16, fontWeight: '700', letterSpacing: 2, color: colors.muted, includeFontPadding: true },
     title: { fontSize: 34, lineHeight: 43, fontWeight: '700', letterSpacing: -1.3, color: colors.text, includeFontPadding: true },
     sub: { color: colors.muted, fontSize: 13, lineHeight: 21, flexShrink: 1, minWidth: 0, includeFontPadding: true },
     card: {
-      backgroundColor: colors.card,
-      borderWidth: 1,
-      borderColor: colors.line,
+      backgroundColor: glass.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: glass.border,
       borderRadius: 22,
       padding: 24,
       gap: 16,
       shadowColor: '#000',
-      shadowOffset: { width: 0, height: 6 },
-      shadowOpacity: colors.bg === '#FFFFFF' ? 0.05 : 0,
-      shadowRadius: colors.bg === '#FFFFFF' ? 14 : 0,
-      elevation: colors.bg === '#FFFFFF' ? 2 : 0,
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: glass.dark ? 0.24 : 0.06,
+      shadowRadius: 16,
+      elevation: glass.dark ? 4 : 2,
     },
     row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
     label: { fontSize: 16, lineHeight: 23, fontWeight: '600', color: colors.text, includeFontPadding: true },
-    input: { backgroundColor: colors.cardInner, color: colors.text, borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, minHeight: 48, fontSize: 15, lineHeight: 21, includeFontPadding: true },
+    input: { backgroundColor: glass.inner, color: colors.text, borderWidth: StyleSheet.hairlineWidth, borderColor: glass.border, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, minHeight: 48, fontSize: 15, lineHeight: 21, includeFontPadding: true },
     button: { backgroundColor: colors.coral, borderRadius: 14, minHeight: 50, paddingVertical: 12, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minWidth: 0, flexShrink: 1 },
     buttonText: { color: colors.onAccent, fontWeight: '800', fontSize: 14, lineHeight: 20, includeFontPadding: true },
-    pill: { paddingHorizontal: 13, paddingVertical: 9, borderRadius: 10, backgroundColor: colors.cardInner, borderWidth: 1, borderColor: colors.line },
+    pill: { paddingHorizontal: 13, paddingVertical: 9, borderRadius: 10, backgroundColor: glass.inner, borderWidth: StyleSheet.hairlineWidth, borderColor: glass.border },
     pillText: { color: colors.muted, fontSize: 12, fontWeight: '600' },
     error: { color: colors.danger, fontSize: 13, lineHeight: 20 },
   };
@@ -85,13 +111,22 @@ export function Page({ children, onScrollActivity, footer, safeArea = false, scr
   const tabletLandscape = isTabletLandscape(width, height, Platform.OS);
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
+  const glass = glassTokens(colors);
+  const resolvedBackdrop = backdrop ?? (
+    <AmbientGlowBackdrop
+      topLeftColor={colors.coral}
+      midRightColor={colors.blue}
+      bottomLeftColor={colors.green}
+      isOled={glass.dark}
+    />
+  );
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg, paddingTop: safeArea ? insets.top : 0 }}>
-      {backdrop}
+      {resolvedBackdrop}
       <ScrollView
         ref={scrollRef}
         onLayout={(event) => onViewportHeight?.(event.nativeEvent.layout.height)}
-        style={{ backgroundColor: backdrop ? 'transparent' : colors.bg }}
+        style={{ backgroundColor: 'transparent' }}
         contentContainerStyle={[s.page, width < 700 && { paddingHorizontal: width < 350 ? 14 : width < 400 ? 16 : 18, paddingTop: 20, gap: width < 350 ? 14 : 16, paddingBottom: safeArea ? Math.max(156, insets.bottom + 132) : footer ? 140 : 132 }, tabletLandscape && { width: '100%', maxWidth: TABLET_CONTENT_MAX_WIDTH, alignSelf: 'center', paddingHorizontal: 34, paddingTop: 20, gap: 16, paddingBottom: Math.max(148, insets.bottom + 124) }]}
         onScroll={onScroll}
         scrollEventThrottle={16}
@@ -110,19 +145,28 @@ export function Page({ children, onScrollActivity, footer, safeArea = false, scr
 export function Card({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
   const { colors } = useAppTheme();
   const { width } = useWindowDimensions();
+  const glass = glassTokens(colors);
   return (
     <View
       style={[
         s.card,
-        { width: '100%', maxWidth: '100%', minWidth: 0, alignSelf: 'stretch', overflow: 'hidden', padding: width < 350 ? 15 : width < 430 ? 17 : 24, gap: width < 350 ? 12 : width < 430 ? 14 : 16,
-          backgroundColor: colors.card,
-          borderColor: colors.line,
-          borderWidth: 1,
+        {
+          width: '100%',
+          maxWidth: '100%',
+          minWidth: 0,
+          alignSelf: 'stretch',
+          overflow: 'hidden',
+          padding: width < 350 ? 15 : width < 430 ? 17 : 24,
+          gap: width < 350 ? 12 : width < 430 ? 14 : 16,
+          backgroundColor: glass.surface,
+          borderColor: glass.border,
+          borderWidth: StyleSheet.hairlineWidth,
           borderRadius: 22,
         },
         style,
       ]}
     >
+      <GuardedBlurView tier="card" intensity={glass.blur} tint={glass.dark ? 'dark' : 'light'} fallbackColor={glass.surface} />
       {children}
     </View>
   );

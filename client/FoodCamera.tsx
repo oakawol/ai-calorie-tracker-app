@@ -111,8 +111,12 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
         return () => clearTimeout(timer);
       }
     }
+    if (!visible && focusTimer.current) {
+      clearTimeout(focusTimer.current);
+      focusTimer.current = null;
+    }
     if (permission && !permission.granted && permission.canAskAgain) {
-      void requestPermission();
+      void requestPermission().catch(() => undefined);
     }
     return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps

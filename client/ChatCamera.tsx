@@ -165,6 +165,9 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
   const [mode, setMode] = useState<Mode>('photo');
   const [layoutPhotos, setLayoutPhotos] = useState<{ uri: string; mimeType: string }[]>([]);
   const longVideoRef = useRef(false);
+  const pendingLongVideoRef = useRef(false);
+  const sendingPreviewRef = useRef(false);
+  const [sendingPreview, setSendingPreview] = useState(false);
   const [zoom, setZoom] = useState(0.02);
   const [availableLenses, setAvailableLenses] = useState<string[]>([]);
   const [selectedLens, setSelectedLens] = useState<string | undefined>(undefined);
@@ -526,7 +529,9 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
   }, [busy]);
 
   const sendPreview = useCallback(() => {
-    if (!preview) return;
+    if (!preview || sendingPreviewRef.current) return;
+    sendingPreviewRef.current = true;
+    setSendingPreview(true);
     void hapticStrongSelection();
     try {
       if (preview.kind === 'text') {
@@ -547,6 +552,8 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         });
       }
     } catch {
+      sendingPreviewRef.current = false;
+      setSendingPreview(false);
       setMessage('Media got stuck while sending. Please try again.');
     }
   }, [caption, onPhoto, onPhotos, onText, onVideo, preview]);
@@ -657,8 +664,9 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                 <FeedbackPressable
                   accessibilityRole="button"
                   accessibilityLabel="Send media"
+                  disabled={sendingPreview}
                   onPress={sendPreview}
-                  style={({ pressed }) => [styles.sendButton, pressed && styles.pressed]}
+                  style={({ pressed }) => [styles.sendButton, sendingPreview && styles.dimmed, pressed && styles.pressed]}
                 >
                   <Send size={21} color="#000000" />
                 </FeedbackPressable>
@@ -682,7 +690,15 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                 videoQuality="1080p"
                 videoStabilizationMode="auto"
                 onAvailableLensesChanged={(event) => setAvailableLenses(event.lenses)}
-                onCameraReady={() => setCameraReady(true)}
+                onCameraReady={() => {
+                  setCameraReady(true);
+                  if (pendingLongVideoRef.current) {
+                    pendingLongVideoRef.current = false;
+                    if (longVideoRef.current && !recordingRef.current) {
+                      void startVideo();
+                    }
+                  }
+                }}
                 onMountError={() => setMessage('Camera got stuck while opening. Close it and open it again.')}
               />
               <View style={StyleSheet.absoluteFill} {...viewfinderResponder.panHandlers} />
@@ -783,8 +799,25 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                     accessibilityState={{ disabled: !cameraReady && !recording }}
                     disabled={!cameraReady && !recording}
                     onPress={onShutter}
-                    onLongPress={() => { if (!recordingRef.current) { longVideoRef.current = true; setMode('video'); void startVideo(); } }}
-                    onPressOut={() => { if (longVideoRef.current) { longVideoRef.current = false; stopVideo(); } }}
+                    onLongPress={() => {
+                      if (!recordingRef.current) {
+                        longVideoRef.current = true;
+                        if (mode === 'video') {
+                          void startVideo();
+                        } else {
+                          pendingLongVideoRef.current = true;
+                          setMode('video');
+                        }
+                      }
+                    }}
+                    onPressOut={() => {
+                      if (longVideoRef.current) {
+                        longVideoRef.current = false;
+                        pendingLongVideoRef.current = false;
+                        if (recordingRef.current) stopVideo();
+                        setMode('photo');
+                      }
+                    }}
                     delayLongPress={350}
                     style={({ pressed }) => [
                       styles.shutterOuter,

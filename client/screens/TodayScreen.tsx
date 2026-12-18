@@ -16,6 +16,7 @@ import { useUserPixelSprite } from '../PixelAvatarPicker';
 import StepsDetailModal from '../StepsDetailModal';
 import FestivalHomeDecoration from '../FestivalHomeDecoration';
 import AmbientGlowBackdrop from '../AmbientGlowBackdrop';
+import GuardedBlurView from '../GuardedBlurView';
 import IndoreWeather from '../IndoreWeather';
 import PhaseOneAnimation from '../PhaseOneAnimation';
 import CalorieRing from '../../src/components/CalorieRing';
@@ -104,12 +105,17 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
     }).catch(() => fillAnim.setValue(fill));
     return () => { alive = false; fillAnim.stopAnimation(); };
   }, [fill, fillAnim, focused]);
+  const isDarkTheme = C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1');
+  const glassCardBg = isDarkTheme ? 'rgba(20, 20, 28, 0.62)' : 'rgba(255, 255, 255, 0.72)';
+  const glassInnerBg = isDarkTheme ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.045)';
+  const glassBorder = isDarkTheme ? 'rgba(255, 255, 255, 0.11)' : 'rgba(15, 23, 42, 0.08)';
   return <FeedbackPressable accessibilityRole="button" accessibilityLabel="Open steps detail" accessibilityValue={{ min: 0, max: 100, now: percent, text: percent + ' percent of steps goal' }}
     onPress={() => { void hapticTabSelect(); onPress(); }}
-    style={({ pressed }) => ({ borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: C.line, backgroundColor: C.card, shadowOpacity: 0, elevation: 0, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
-    <View style={{ padding: compact ? 13 : 16, gap: 11, backgroundColor: C.card }}>
+    style={({ pressed }) => ({ borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: glassBorder, backgroundColor: glassCardBg, shadowOpacity: 0, elevation: 0, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
+    <GuardedBlurView intensity={45} tint={isDarkTheme ? 'dark' : 'light'} fallbackColor={glassCardBg} />
+    <View style={{ padding: compact ? 13 : 16, gap: 11, backgroundColor: 'transparent' }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: compact ? 9 : 12 }}>
-        <View style={{ width: compact ? 46 : 54, height: compact ? 46 : 54, borderRadius: 16, overflow: 'hidden', borderWidth: 2, borderColor: C.line, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center' }}>
+        <View style={{ width: compact ? 46 : 54, height: compact ? 46 : 54, borderRadius: 16, overflow: 'hidden', borderWidth: 1, borderColor: glassBorder, backgroundColor: glassInnerBg, alignItems: 'center', justifyContent: 'center' }}>
           <PixelAvatar spriteId={spriteId} size={compact ? 44 : 52} pose="walking" bare interactive={false} breathing={false} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
@@ -128,7 +134,7 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
       </View>
 
       <View>
-        <View onLayout={event => setTrackWidth(event.nativeEvent.layout.width)} style={{ height: 18, borderRadius: 999, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, overflow: 'hidden' }}>
+        <View onLayout={event => setTrackWidth(event.nativeEvent.layout.width)} style={{ height: 18, borderRadius: 999, backgroundColor: glassInnerBg, borderWidth: 1, borderColor: glassBorder, overflow: 'hidden' }}>
           <Animated.View style={{ width: '100%', height: '100%', borderRadius: 999, backgroundColor: C.orange, overflow: 'hidden', transformOrigin: 'left center', transform: [{ scaleX: fillAnim.interpolate({ inputRange: [0, 6, 100], outputRange: fill ? [0, 0.06, 1] : [0, 0, 0], extrapolate: 'clamp' }) }] }}>
             <Animated.View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, width: 72, backgroundColor: 'rgba(255,214,120,0.55)', transform: [{ translateX: shimmerAnim.interpolate({ inputRange: [0, 1], outputRange: [-80, Math.max(80, trackWidth)] }) }, { skewX: '-18deg' }] }} />
           </Animated.View>
@@ -144,7 +150,7 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
           ['Burn', burnKcal === null ? 'Unknown' : Math.round(burnKcal).toLocaleString() + ' kcal', 0.88],
           ['Distance', distanceKm === null ? 'Unknown' : formatDistanceKm(distanceKm, unitSystem), 0.98],
           ['Left', steps === null ? 'Unknown' : Math.max(0, goal - steps).toLocaleString() + ' steps', 1.3],
-        ] as [string, string, number][]).map(([label, value, flex]) => <View key={label} style={{ flex, minWidth: 0, borderRadius: 14, paddingHorizontal: compact ? 6 : 8, paddingVertical: 8, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line }}>
+        ] as [string, string, number][]).map(([label, value, flex]) => <View key={label} style={{ flex, minWidth: 0, borderRadius: 14, paddingHorizontal: compact ? 6 : 8, paddingVertical: 8, backgroundColor: glassInnerBg, borderWidth: 1, borderColor: glassBorder }}>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: C.muted, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.8 }}>{label.toUpperCase()}</Text>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={{ color: C.text, fontSize: 13.5, fontWeight: '900', marginTop: 2 }}>{value}</Text>
         </View>)}
@@ -234,7 +240,7 @@ export default function TodayScreen() {
     { label: 'Protein', value: Math.round(total.protein) + ' / ' + goal.protein + ' g', fraction: goal.protein ? total.protein / goal.protein : 0, done: total.protein >= goal.protein, color: C.peach },
     { label: 'Steps', value: steps === null ? 'goal ' + stepsGoal.toLocaleString() : steps.toLocaleString() + ' / ' + stepsGoal.toLocaleString(), fraction: steps === null ? 0 : steps / Math.max(1, stepsGoal), done: steps !== null && steps >= stepsGoal, color: C.red },
     { label: 'Water', value: formatWaterPairMl(waterTotal, waterGoal, n.appSettings.waterUnit), fraction: waterGoal ? waterTotal / waterGoal : 0, done: waterTotal >= waterGoal, color: C.blue },
-  ], [goal.calories, goal.protein, steps, stepsGoal, total.calories, total.protein, waterGoal, waterTotal]);
+  ], [goal.calories, goal.protein, n.appSettings.waterUnit, steps, stepsGoal, total.calories, total.protein, waterGoal, waterTotal]);
   const doneCount = targets.filter(t => t.done).length;
   const completedGoals = targets.filter(t => t.done).map(t => t.label).join('|');
   useEffect(() => {
@@ -473,7 +479,8 @@ export default function TodayScreen() {
       <View style={{ flexDirection: 'row', gap: 12 }}>
         {([['resources', 'Resources', BookOpen, C.blue], ['rewards', 'Rewards', Gift, C.yellow]] as const).map(([id, label, Icon, color]) => <FeedbackPressable key={id}
           accessibilityRole="button" accessibilityLabel={'Open ' + label} onPress={() => { void hapticTabSelect(); setSheet(id); }}
-          style={{ flex: 1, minWidth: 0, backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 22, padding: compact ? 14 : 18, gap: 8 }}>
+          style={{ flex: 1, minWidth: 0, overflow: 'hidden', backgroundColor: C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? 'rgba(20, 20, 28, 0.62)' : 'rgba(255, 255, 255, 0.72)', borderColor: C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? 'rgba(255, 255, 255, 0.11)' : 'rgba(15, 23, 42, 0.08)', borderWidth: 1, borderRadius: 22, padding: compact ? 14 : 18, gap: 8 }}>
+          <GuardedBlurView intensity={45} tint={C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? 'dark' : 'light'} fallbackColor={C.card} />
           <Icon color={color} size={23} />
           <Text style={{ color: C.text, fontSize: 16, fontWeight: '800' }}>{label}</Text>
           <Text style={[s.sub, { fontSize: 12 }]}>{id === 'resources' ? 'Simple honest tips' : 'Streak and freezes'}</Text>
@@ -494,7 +501,8 @@ export default function TodayScreen() {
     <StepsDetailModal visible={stepsOpen} onClose={() => setStepsOpen(false)} owner={owner} stepsGoal={stepsGoal} />
     <Modal visible={sheet !== null} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setSheet(null)}>
       <FeedbackPressable accessibilityLabel="Close sheet" onPress={() => setSheet(null)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'flex-end' }}>
-        <FeedbackPressable accessible={false} onPress={() => undefined} style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: C.line, maxHeight: '90%', paddingHorizontal: compact ? 16 : 24, paddingTop: 20, paddingBottom: Math.max(24, insets.bottom + 16), gap: 14 }}>
+        <FeedbackPressable accessible={false} onPress={() => undefined} style={{ overflow: 'hidden', backgroundColor: C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? 'rgba(20, 20, 28, 0.84)' : 'rgba(255, 255, 255, 0.90)', borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.10)', maxHeight: '90%', paddingHorizontal: compact ? 16 : 24, paddingTop: 20, paddingBottom: Math.max(24, insets.bottom + 16), gap: 14 }}>
+          <GuardedBlurView intensity={65} tint={C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? 'dark' : 'light'} fallbackColor={C.card} />
           {sheet === 'resources' ? <>
             <Text style={{ color: C.text, fontSize: 22, fontWeight: '900' }}>Resources</Text>
             {[

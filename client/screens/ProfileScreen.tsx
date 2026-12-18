@@ -144,7 +144,7 @@ export default function ProfileScreen() {
     if (!firstStableDate) return 0;
     const days = Math.round((new Date(`${n.todayDate}T12:00:00Z`).getTime() - new Date(`${firstStableDate}T12:00:00Z`).getTime()) / 86400000) + 1;
     return Math.max(1, days);
-  }, [goalWeight, n.profile.goal, sortedWeights]);
+  }, [goalWeight, n.profile.goal, n.todayDate, sortedWeights]);
   const scrollSectionIntoView = (id: string) => {
     const y = sectionOffsets.current[id];
     if (y === undefined) return;
@@ -197,7 +197,7 @@ export default function ProfileScreen() {
       targetWeight: Math.max(30, weightKgFromInput(Number(weightGoal) || weightValueKg(n.profile.targetWeight, unitSystem), unitSystem)),
     };
     await n.updateProfile(patch);
-    setP({ ...p, ...patch });
+    setP(prev => ({ ...prev, ...patch }));
   }, 'Journey targets saved.');
 
   return (

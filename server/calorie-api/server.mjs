@@ -190,6 +190,8 @@ db.exec(`
 CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS otp (email TEXT PRIMARY KEY, code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS sessions_user_id ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS sessions_expires_at ON sessions(expires_at);
 CREATE TABLE IF NOT EXISTS diary (user_id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS rate (key TEXT PRIMARY KEY, count INTEGER NOT NULL, window_start INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, sha256 TEXT NOT NULL, mime_type TEXT NOT NULL, bytes INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, created_at INTEGER NOT NULL, UNIQUE(user_id, sha256));
@@ -208,9 +210,11 @@ CREATE TABLE IF NOT EXISTS chat_provider_usage (month TEXT NOT NULL, provider TE
 CREATE TABLE IF NOT EXISTS coach_voice_usage (day TEXT NOT NULL, user_id TEXT NOT NULL, sessions INTEGER NOT NULL DEFAULT 0, seconds INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, user_id));
 CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, name TEXT NOT NULL, invite_code TEXT UNIQUE NOT NULL, owner_id TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS room_members (room_id TEXT NOT NULL, user_id TEXT NOT NULL, display_name TEXT NOT NULL, avatar_id TEXT, joined_at INTEGER NOT NULL, last_read_at INTEGER NOT NULL DEFAULT 0, last_seen_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (room_id, user_id));
+CREATE INDEX IF NOT EXISTS room_members_user_id ON room_members(user_id);
 CREATE TABLE IF NOT EXISTS room_messages (id TEXT PRIMARY KEY, room_id TEXT NOT NULL, user_id TEXT NOT NULL, sender_name TEXT NOT NULL, sender_avatar TEXT, kind TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', reply_to TEXT, mime_type TEXT, bytes INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, edited_at INTEGER, deleted INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS room_messages_room_created ON room_messages(room_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS push_tokens (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, platform TEXT, updated_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS push_tokens_user_id ON push_tokens(user_id);
 CREATE TABLE IF NOT EXISTS ntfy_companions (user_id TEXT PRIMARY KEY, credentials_encrypted TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, last_test_at INTEGER);
 CREATE TABLE IF NOT EXISTS room_message_hidden (room_id TEXT NOT NULL, message_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (room_id, message_id, user_id));
 CREATE INDEX IF NOT EXISTS room_message_hidden_user ON room_message_hidden(user_id, room_id);
@@ -375,8 +379,22 @@ async function sendEmail(to, code) {
   await transport.sendMail({ from: EMAIL_FROM, to, subject, text, html });
 }
 function json(res, status, body) {
+  const payload = JSON.stringify(body);
+  const acceptEncoding = String(res.req?.headers?.['accept-encoding'] || '');
+  if (payload.length > 1024 && /\bgzip\b/i.test(acceptEncoding)) {
+    const compressed = zlib.gzipSync(payload);
+    res.writeHead(status, {
+      'Content-Type': 'application/json',
+      'Content-Encoding': 'gzip',
+      'Vary': 'Accept-Encoding',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(compressed);
+    return;
+  }
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
-  res.end(JSON.stringify(body));
+  res.end(payload);
 }
 function readBody(req, cap = 65536) {
   return new Promise((resolve, reject) => {
@@ -3872,21 +3890,23 @@ function roomSummary(room, userId, onlineIds) {
     .get(room.id, userId, me?.last_read_at ?? 0, userId).count;
   const mentionUnread = db.prepare('SELECT COUNT(*) AS count FROM room_messages WHERE room_id = ? AND user_id != ? AND created_at > ? AND deleted = 0 AND mentions_json LIKE ? AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)')
     .get(room.id, userId, me?.last_read_at ?? 0, `%"${userId}"%`, userId).count;
+  const firstUnread = unread > 0 ? unreadInfo(room.id, userId) : null;
+  const pinIds = pinnedMessageIds(room.id, userId);
   return {
     id: room.id, name: room.name, inviteCode: room.invite_code, ownerId: room.owner_id,
     createdAt: room.created_at, memberCount: members.length,
     members: members.map(member => serializeMember(member, onlineIds)),
     unread, mentionUnread, lastMessage: last ? serializeRoomMessage(last, members, userId) : null,
-    firstUnreadId: unread > 0 ? unreadInfo(room.id, userId).firstUnreadId : null,
-    firstUnreadAt: unread > 0 ? unreadInfo(room.id, userId).firstUnreadAt : null,
+    firstUnreadId: firstUnread ? firstUnread.firstUnreadId : null,
+    firstUnreadAt: firstUnread ? firstUnread.firstUnreadAt : null,
     lastReadAt: me?.last_read_at ?? 0,
     wallpaper: serializeWallpaper(room),
     icon: serializeRoomIcon(room),
     pinned: me?.pinned === 1,
     muted: me?.muted === 1,
     mentionNotifications: me?.mention_notifications !== 0,
-    pinnedMessageIds: pinnedMessageIds(room.id, userId),
-    pinnedMessages: pinnedMessageIds(room.id, userId).slice(-10).map(id => {
+    pinnedMessageIds: pinIds,
+    pinnedMessages: pinIds.slice(-10).map(id => {
       const row = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(id, room.id);
       return row ? serializeRoomMessage(row, members, userId) : null;
     }).filter(Boolean),
@@ -4040,6 +4060,7 @@ function clearVoiceRecordingForSocket(socket) {
   }
 }
 setInterval(() => {
+  if (!voiceRecorders.size) return;
   const at = now();
   for (const [roomId, room] of [...voiceRecorders.entries()]) {
     for (const [userId, recorder] of [...room.entries()]) {

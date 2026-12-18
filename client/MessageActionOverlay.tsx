@@ -124,8 +124,9 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   if (!visible || !message) return null;
   const align = own ? 'flex-end' : 'flex-start';
   const linkUrl = message.linkPreview?.finalUrl || message.linkPreview?.url || firstChatLinkUrl(message.text);
-  const menuBackground = dark ? '#171717' : '#FFFFFF';
-  const pillBackground = dark ? '#101010' : '#FFFFFF';
+  const menuBackground = dark ? 'rgba(24,24,32,0.78)' : 'rgba(255,255,255,0.88)';
+  const pillBackground = dark ? 'rgba(20,20,28,0.80)' : 'rgba(255,255,255,0.90)';
+  const glassBorder = dark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)';
   const textColor = dark ? '#FFFFFF' : '#111111';
   const mutedColor = dark ? '#A8A8A8' : '#666666';
   const liftStyle = {
@@ -142,7 +143,8 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
         <GuardedBlurView intensity={48} tint={dark ? 'dark' : 'light'} fallbackColor={dark ? 'rgba(18,18,24,0.78)' : 'rgba(245,245,248,0.82)'} />
         <FeedbackPressable feedback={false} accessibilityLabel="Close message options" onPress={onClose} style={StyleSheet.absoluteFill} />
         <Animated.View style={[styles.content, { alignItems: align }, liftStyle]}>
-          <View style={[styles.reactionPill, { backgroundColor: pillBackground, shadowColor: dark ? '#000000' : '#777777' }]}>
+          <View style={[styles.reactionPill, { overflow: 'hidden', backgroundColor: pillBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: glassBorder, shadowColor: dark ? '#000000' : '#777777' }]}>
+            <GuardedBlurView intensity={60} tint={dark ? 'dark' : 'light'} fallbackColor={pillBackground} />
             {MESSAGE_REACTIONS.map((emoji, index) => (
               <EnterMotion key={emoji} delay={index * 35}>
                 <HoldableReactionButton
@@ -160,7 +162,8 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
           </View>
 
           {showMore && (
-            <View style={[styles.morePill, { backgroundColor: pillBackground }]}>
+            <View style={[styles.morePill, { overflow: 'hidden', backgroundColor: pillBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: glassBorder }]}>
+              <GuardedBlurView intensity={60} tint={dark ? 'dark' : 'light'} fallbackColor={pillBackground} />
               {MORE_REACTIONS.map((emoji, index) => (
                 <EnterMotion key={emoji} delay={index * 25}>
                   <HoldableReactionButton
@@ -183,7 +186,8 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
             </Text>
           </View>}
 
-          {!reactionsOnly && <View style={[styles.menu, { alignSelf: align, backgroundColor: menuBackground, shadowColor: dark ? '#000000' : '#888888' }]}>
+          {!reactionsOnly && <View style={[styles.menu, { alignSelf: align, overflow: 'hidden', backgroundColor: menuBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: glassBorder, shadowColor: dark ? '#000000' : '#888888' }]}>
+            <GuardedBlurView intensity={65} tint={dark ? 'dark' : 'light'} fallbackColor={menuBackground} />
             {message.kind === 'video' && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed' && onSaveVideo && (
               <FeedbackPressable accessibilityLabel="Save video" onPress={() => { void hapticStrongSelection(); onSaveVideo(); }} style={({ pressed }) => [styles.menuRow, { backgroundColor: '#FFA637', marginHorizontal: 8, marginTop: 2, borderRadius: 18 }, pressed && { opacity: 0.82 }]}>
                 <Download size={25} color="#2D1E05" strokeWidth={2.4} />

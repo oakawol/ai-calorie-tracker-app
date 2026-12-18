@@ -257,7 +257,7 @@ export default function ProgressScreen() {
         ].map(([label, value, unit], index) => (
           <StaggeredProgressBlock key={label} index={index} style={{ flexGrow: 1, flexBasis: compact ? (index === 2 ? '100%' : '47%') : '30%', minWidth: 0 }}>
             <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder, gap: 6 }}>
-              <GuardedBlurView intensity={46} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+              <GuardedBlurView tier="card" intensity={46} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
               <Text numberOfLines={2} style={[s.sub, { fontSize: 11.5, lineHeight: 16, fontWeight: '800' }]}>{label}</Text>
               <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ color: C.text, fontSize: compact ? 23 : 26, lineHeight: 31, fontWeight: '900', includeFontPadding: true }}>{value} <Text style={[s.sub, { fontSize: 11 }]}>{unit}</Text></Text>
             </Card>
@@ -335,21 +335,21 @@ export default function ProgressScreen() {
 
       <View style={[s.row, { flexWrap: 'wrap', alignItems: 'stretch' }]}>
         <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10, backgroundColor: glassCardBg, borderColor: glassBorder }}>
-          <GuardedBlurView intensity={46} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+          <GuardedBlurView tier="card" intensity={46} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Footprints color={C.red} size={20} /><Text style={s.label}>Steps</Text></View>
           <Text style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{steps === null ? 'Unknown' : steps.toLocaleString()}</Text>
           <Text style={s.sub}>Goal {(n.profile.dailyStepsGoal ?? 8000).toLocaleString()} steps. {stepsNote}</Text>
           {steps !== null && <Progress value={steps / (n.profile.dailyStepsGoal ?? 8000)} color={C.red} />}
         </Card>
         <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10, backgroundColor: glassCardBg, borderColor: glassBorder }}>
-          <GuardedBlurView intensity={46} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+          <GuardedBlurView tier="card" intensity={46} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Droplets color={C.blue} size={20} /><Text style={s.label}>Water today</Text></View>
           <Text style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{formatWaterMl(todayWater, waterUnit, 'compact')}</Text>
           <Text style={s.sub}>of {formatWaterMl(waterGoal, waterUnit, 'compact')} goal from your water logs.</Text>
           <Progress value={todayWater / waterGoal} color={C.blue} />
         </Card>
         <Card style={{ flexGrow: 1, flexBasis: compact ? '100%' : '30%', minWidth: 0, gap: 10, backgroundColor: glassCardBg, borderColor: glassBorder }}>
-          <GuardedBlurView intensity={46} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+          <GuardedBlurView tier="card" intensity={46} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><PhaseOneAnimation kind="streakFlame" size={28} fallback={<Flame color={C.orange} size={20} />} /><Text style={s.label}>Streak</Text></View>
           <Text style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{n.streak.current} days</Text>
           <Text style={s.sub}>Longest {n.streak.longest} days · {n.streak.freezes} freezes ready.</Text>
@@ -357,7 +357,7 @@ export default function ProgressScreen() {
       </View>
 
       <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder }}>
-        <GuardedBlurView intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+        <GuardedBlurView tier="card" intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
         <View style={s.row}><Text style={s.label}>Badges</Text><Text style={s.sub}>{badges.filter(badge => badge.unlocked).length} of {badges.length} unlocked</Text></View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
           {badges.map((badge, index) => (
@@ -374,7 +374,7 @@ export default function ProgressScreen() {
       </Card>
 
       <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder }}>
-        <GuardedBlurView intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+        <GuardedBlurView tier="card" intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
         <Text style={s.label}>Body</Text>
         <Text style={s.sub}>
           {latestBody
@@ -405,7 +405,7 @@ export default function ProgressScreen() {
       </Card>
 
       <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder }}>
-        <GuardedBlurView intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+        <GuardedBlurView tier="card" intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
         <View style={s.row}>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={s.label}>Photos</Text>
@@ -436,7 +436,7 @@ export default function ProgressScreen() {
       </Card>
 
       <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder }}>
-        <GuardedBlurView intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+        <GuardedBlurView tier="card" intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
         <Text style={s.label}>This week, in balance</Text>
         <Text style={s.sub}>Based on {week.loggedDays} logged days. Missing days are not counted.</Text>
         {([['Protein', week.proteinAdherence, C.peach], ['Carbs', week.carbsAdherence, C.blue], ['Fat', week.fatAdherence, C.yellow]] as const).map(([label, value, color]) => (
@@ -465,7 +465,7 @@ export default function ProgressScreen() {
         loggedDays={week.loggedDays}
         avgCalories={week.average.calories}
         topFood={topFood}
-        waterLitres={n.waterLogs.filter((log) => log.date >= shiftDate(today, -6)).reduce((sum, log) => sum + log.amountMl, 0) / 1000}
+        waterLitres={n.waterLogs.filter((log) => log.date >= shiftDate(today, -6) && log.date <= today).reduce((sum, log) => sum + log.amountMl, 0) / 1000}
       />
 
       <Modal visible={open} transparent statusBarTranslucent animationType="fade" onRequestClose={() => setOpen(false)}>
@@ -477,7 +477,7 @@ export default function ProgressScreen() {
             <Button title="Save weight" onPress={() => {
               const value = weightKgFromInput(Number(weight), unitSystem);
               if (!Number.isFinite(value) || value < 30 || value > 400) { setError(unitSystem === 'imperial' ? 'Enter a weight between 66 and 882 lb.' : 'Enter a weight between 30 and 400 kg.'); return; }
-              void n.addWeight(value).then(() => { const reached = n.profile.goal === 'lose' ? value <= n.profile.targetWeight : n.profile.goal === 'gain' ? value >= n.profile.targetWeight : Math.abs(value - n.profile.targetWeight) < 0.05; if (reached) { setGoalCelebration(count => count + 1); void hapticGoalCelebration(); void playCelebrationChime(); } setOpen(false); setWeight(''); setError(''); }).catch((saveError) => setError(String(saveError.message)));
+              void n.addWeight(value).then(() => { const reached = n.profile.goal === 'lose' ? value <= n.profile.targetWeight : n.profile.goal === 'gain' ? value >= n.profile.targetWeight : Math.abs(value - n.profile.targetWeight) < 0.05; if (reached) { setGoalCelebration(count => count + 1); void hapticGoalCelebration(); void playCelebrationChime(); } setOpen(false); setWeight(''); setError(''); }).catch((saveError) => setError(saveError instanceof Error ? saveError.message : String(saveError)));
             }} />
             <Button title="Cancel" secondary onPress={() => setOpen(false)} />
           </Card>

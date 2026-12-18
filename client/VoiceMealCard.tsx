@@ -348,9 +348,18 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     recordingStateRef.current = 'recording';
     setBusy(false);
     void hapticStrongSelection();
-    const socket = new WebSocket(`${CALORIE_API_URL.replace(/^http/, 'ws')}/scanner/voice/live/socket`);
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(`${CALORIE_API_URL.replace(/^http/, 'ws')}/scanner/voice/live/socket`);
+    } catch {
+      stopNative();
+      return false;
+    }
     socketRef.current = socket;
-    socket.onopen = () => socket.send(JSON.stringify({ type: 'auth', token }));
+    socket.onopen = () => {
+      if (generation !== generationRef.current || socketRef.current !== socket) return;
+      try { socket.send(JSON.stringify({ type: 'auth', token })); } catch { finishLive(generation, false); }
+    };
     socket.onmessage = event => {
       if (generation !== generationRef.current) return;
       let payload: Record<string, unknown>;

@@ -998,6 +998,7 @@ function cachedThumb(
   const job = (async () => {
     const kind = message ? chatMediaCacheKind(message.kind) : null;
     if (message && kind) {
+      let downloaded: { bytes: Uint8Array; mimeType: string } | null = null;
       try {
         return await loadCachedChatMediaThumb({
           roomId,
@@ -1007,10 +1008,13 @@ function cachedThumb(
           accountId,
           resolveFormat: download => roomImageCacheFormat(download.bytes, download.mimeType, message),
           repairFormat: header => roomImageCacheFormat(header, 'image/jpeg', message),
-          download: () => roomThumbBytes(roomId, message.id),
+          download: async () => {
+            downloaded = await roomThumbBytes(roomId, message.id);
+            return downloaded;
+          },
         });
       } catch {
-        const { bytes, mimeType } = await roomThumbBytes(roomId, message.id);
+        const { bytes, mimeType } = downloaded ?? await roomThumbBytes(roomId, message.id);
         return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
       }
     }
@@ -1106,11 +1110,16 @@ export async function roomImageLocalInfo(
       const extension = detected ? roomImageExtension(detected) : null;
       const currentExtension = fileUri.split('?')[0]!.split('#')[0]!.split('.').pop()?.toLowerCase();
       if (extension && currentExtension !== extension && !(detected === 'image/jpeg' && currentExtension === 'jpeg')) {
+        const keySource = fileUri.split('?')[0]!.split('#')[0]!;
+        let hash = 0;
+        for (let i = 0; i < keySource.length; i += 1) {
+          hash = ((hash << 5) - hash + keySource.charCodeAt(i)) | 0;
+        }
         const copy = new File(
           Paths.cache,
-          `room-photo-${Date.now()}-${Math.random().toString(36).slice(2)}.${extension}`,
+          `room-photo-${Math.abs(hash).toString(36)}-${file.size ?? 0}.${extension}`,
         );
-        file.copy(copy);
+        if (!copy.exists) file.copy(copy);
         uri = copy.uri;
       }
     }

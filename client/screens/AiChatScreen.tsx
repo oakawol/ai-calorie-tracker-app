@@ -1,9 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import AnimatedChatWallpaper from '../AnimatedChatWallpaper';
+import GuardedBlurView from '../GuardedBlurView';
 import FastImage from '../FastImage';
 import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, TextInput, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
@@ -140,7 +141,6 @@ const CoachComposer = memo(forwardRef<CoachComposerHandle, CoachComposerProps>(f
   }), [applyText]);
 
   void themeMode; // rerender with fresh palette colors on theme change
-  const n = useNutrition();
   const sendDisabled = busy || (!hasText && !hasPhoto);
   const showSend = hasText || hasPhoto;
   return (
@@ -323,6 +323,7 @@ const MemoCoachRow = React.memo(function MemoCoachRow({ item, renderRow }: {
 
 export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () => void; initialPrompt?: string } = {}) {
   const { mode: themeMode } = useAppTheme(); // rerender in place on theme change, keep scroll position
+  const isDarkUi = C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1');
   const n = useNutrition();
   const aiProcessing = useAiProcessing();
   const today = n.todayDate;
@@ -337,6 +338,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   const tinyChat = windowWidth < 350;
   const [conversations, setConversations] = useState<ChatConversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const activeIdRef = useRef<string | null>(null);
+  activeIdRef.current = activeId;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [mode, setMode] = useState<'fast' | 'smart'>('fast');
   const [aiThemeId, setAiThemeId] = useState<string | null>(null);
@@ -459,6 +462,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   }, []);
 
   const openConversation = useCallback(async (id: string) => {
+    activeIdRef.current = id;
     setActiveId(id);
     setDrawer(false);
     setLoading(true);
@@ -468,11 +472,15 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     setError('');
     try {
       const result = await oracleChatConversationMessages(id, { limit: 20 });
+      if (activeIdRef.current !== id) return;
       setHasMoreHistory(result.hasMore);
       setMessages(mergeChatMessages(result.messages, localMessagesRef.current.get(id) ?? []));
     } catch (e) {
+      if (activeIdRef.current !== id) return;
       setError(e instanceof Error ? e.message : 'That chat could not be opened.');
-    } finally { setLoading(false); }
+    } finally {
+      if (activeIdRef.current === id) setLoading(false);
+    }
   }, []);
 
   const loadEarlierMessages = useCallback(async () => {
@@ -483,7 +491,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     const before = messages[0]!.createdAt;
     try {
       const result = await oracleChatConversationMessages(targetId, { limit: 20, before });
-      if (activeId !== targetId) return;
+      if (activeIdRef.current !== targetId) return;
       setHasMoreHistory(result.hasMore);
       if (result.messages.length) {
         setMessages(current => mergeChatMessages(result.messages, current));
@@ -1136,7 +1144,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
           { id: `local-reply-${pending.clientMessageId}`, clientMessageId: `${pending.clientMessageId}:reply`, role: 'assistant' as const, content: result.reply, createdAt: Date.now() },
         ];
         setMessages(current => mergeChatMessages(current, incoming));
-        setPhoto(null);
+        setPhoto(current => current === attachedPhoto ? null : current);
         setFailedSend(null);
         finishSend();
         void refreshConversations().catch(() => undefined);
@@ -1478,8 +1486,9 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeAiTheme ? activeAiTheme.bgColors[0] : C.bg }} behavior={chatKeyboardBehavior(Platform.OS)}>
       {activeAiTheme && <AnimatedChatWallpaper theme={activeAiTheme} />}
-      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: compactChat ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: 10, gap: compactChat ? 8 : 10, backgroundColor: activeAiTheme ? 'transparent' : C.bg }}>
-        <FeedbackPressable accessibilityLabel="Back to Social" onPress={() => onBack ? onBack() : router.navigate('/chat' as never)} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: compactChat ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: 10, gap: compactChat ? 8 : 10, backgroundColor: 'transparent', overflow: 'hidden' }}>
+        {!activeAiTheme && <GuardedBlurView intensity={55} tint={isDarkUi ? 'dark' : 'light'} fallbackColor={C.bg} />}
+        <FeedbackPressable accessibilityLabel="Back to Social" onPress={() => onBack ? onBack() : router.navigate('/chat' as never)} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: isDarkUi ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)', borderColor: isDarkUi ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', borderWidth: StyleSheet.hairlineWidth }}>
           <ArrowLeft size={21} color={C.text} />
         </FeedbackPressable>
         <View style={{ width: 44, height: 44, flexShrink: 0, borderRadius: 22, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
@@ -1500,7 +1509,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
             <ChevronDown size={12} color={C.muted} />
           </FeedbackPressable>
         </View>
-        <FeedbackPressable accessibilityLabel="Open coach history" onPress={() => setDrawer(true)} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: C.card, borderColor: C.line, borderWidth: 1 }}>
+        <FeedbackPressable accessibilityLabel="Open coach history" onPress={() => setDrawer(true)} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: isDarkUi ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)', borderColor: isDarkUi ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', borderWidth: StyleSheet.hairlineWidth }}>
           <Menu size={20} color={C.text} />
         </FeedbackPressable>
         <FeedbackPressable accessibilityLabel="New coach chat" onPress={() => void newChat()} style={{ width: 40, height: 40, flexShrink: 0, borderRadius: 20, overflow: 'hidden' }}>
@@ -1649,7 +1658,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       <Modal visible={memoryOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setMemoryOpen(false)}>
         <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' }} behavior={chatKeyboardBehavior(Platform.OS)}>
           <FeedbackPressable feedback={false} accessibilityLabel="Close coach memory" onPress={() => setMemoryOpen(false)} style={{ flex: 1 }} />
-          <View style={{ backgroundColor: C.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '92%', paddingHorizontal: 18, paddingTop: 20, gap: 13, paddingBottom: Math.max(24, insets.bottom + 16) }}>
+          <View style={{ overflow: 'hidden', backgroundColor: isDarkUi ? 'rgba(18,18,26,0.88)' : 'rgba(255,255,255,0.92)', borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: StyleSheet.hairlineWidth, borderColor: isDarkUi ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', maxHeight: '92%', paddingHorizontal: 18, paddingTop: 20, gap: 13, paddingBottom: Math.max(24, insets.bottom + 16) }}>
+            <GuardedBlurView intensity={65} tint={isDarkUi ? 'dark' : 'light'} fallbackColor={C.bg} />
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: '#EC4899', alignItems: 'center', justifyContent: 'center' }}><Brain size={22} color="#FFFFFF" /></View>
               <View style={{ flex: 1, minWidth: 0 }}>
@@ -1672,7 +1682,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
               contentContainerStyle={{ gap: 9, paddingBottom: 12 }}
               ListEmptyComponent={<Text style={s.sub}>No memories yet. Tell your coach what to remember, or add one here.</Text>}
               renderItem={({ item: memory }) => (
-                <View style={{ backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 18, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <View style={{ backgroundColor: isDarkUi ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.04)', borderColor: isDarkUi ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.08)', borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                   <Text style={{ color: C.text, fontSize: 14, lineHeight: 20, flex: 1 }}>{memory.text}</Text>
                   <FeedbackPressable accessibilityLabel={`Edit memory ${memory.text}`} onPress={() => { setEditingMemory(memory); setMemoryDraft(memory.text); }} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: C.cardInner }}><Pencil size={17} color={C.text} /></FeedbackPressable>
                   <FeedbackPressable accessibilityLabel={`Delete memory ${memory.text}`} onPress={() => Alert.alert('Delete this memory?', 'Your coach will stop using it in future chats.', [
@@ -1688,7 +1698,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
 
       <Modal visible={drawer} transparent statusBarTranslucent animationType="none" onRequestClose={() => setDrawer(false)}>
         <View style={{ flex: 1, flexDirection: 'row' }}>
-          <Animated.View style={{ width: '86%', maxWidth: 340, paddingTop: insets.top + 18, paddingBottom: insets.bottom + 16, backgroundColor: C.bg, borderRightColor: '#A855F7', borderRightWidth: 2, paddingHorizontal: 18, gap: 14, transform: [{ translateX: drawerAnim.interpolate({ inputRange: [0, 1], outputRange: [-350, 0] }) }] }}>
+          <Animated.View style={{ width: '86%', maxWidth: 340, overflow: 'hidden', paddingTop: insets.top + 18, paddingBottom: insets.bottom + 16, backgroundColor: isDarkUi ? 'rgba(14,14,22,0.86)' : 'rgba(255,255,255,0.90)', borderRightColor: isDarkUi ? 'rgba(168,85,247,0.45)' : 'rgba(168,85,247,0.32)', borderRightWidth: StyleSheet.hairlineWidth, paddingHorizontal: 18, gap: 14, transform: [{ translateX: drawerAnim.interpolate({ inputRange: [0, 1], outputRange: [-350, 0] }) }] }}>
+            <GuardedBlurView intensity={70} tint={isDarkUi ? 'dark' : 'light'} fallbackColor={C.bg} />
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11 }}>
               <View style={{ width: 52, height: 52, borderRadius: 26, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
                 <OrbitCoachBot state="listening" volume={thinkingVolume} reducedMotion={reducedMotion} size={46} />
@@ -1800,7 +1811,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       <Modal visible={!!menuFor} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setMenuFor(null)}>
         <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.52)' }} behavior={chatKeyboardBehavior(Platform.OS)}>
           <FeedbackPressable feedback={false} accessibilityLabel="Close chat options" onPress={() => setMenuFor(null)} style={{ flex: 1 }} />
-          <View style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '92%', paddingHorizontal: 18, paddingTop: 20, gap: 13, paddingBottom: Math.max(24, insets.bottom + 16) }}>
+          <View style={{ overflow: 'hidden', backgroundColor: isDarkUi ? 'rgba(20,20,28,0.86)' : 'rgba(255,255,255,0.92)', borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: StyleSheet.hairlineWidth, borderColor: isDarkUi ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', maxHeight: '92%', paddingHorizontal: 18, paddingTop: 20, gap: 13, paddingBottom: Math.max(24, insets.bottom + 16) }}>
+            <GuardedBlurView intensity={65} tint={isDarkUi ? 'dark' : 'light'} fallbackColor={C.card} />
             <Text style={{ color: C.text, fontSize: 19, fontWeight: '900' }}>Rename chat</Text>
             <TextInput accessibilityLabel="Chat title" value={renameText} onChangeText={setRenameText} maxLength={80}
               placeholder="Chat name" placeholderTextColor={C.muted}

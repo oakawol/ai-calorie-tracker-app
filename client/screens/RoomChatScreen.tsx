@@ -1784,7 +1784,6 @@ export default function RoomChatScreen() {
   const flushQueueRef = useRef<() => Promise<void>>(async () => undefined);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const busyRef = useRef(false);
-  const loadingOlderRef = useRef(false);
   const reactionSeqRef = useRef(new Map<string, number>());
   const pinSeqRef = useRef(0);
   const activeRoomRef = useRef<string | null>(null);
@@ -1838,7 +1837,7 @@ export default function RoomChatScreen() {
   const [videoUploads, setVideoUploads] = useState<VideoUploadRecord[]>([]);
   const [expandedStacks, setExpandedStacks] = useState<Set<string>>(new Set());
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
-  const [uploadFailed, setUploadFailed] = useState(false);
+  const [uploadFailedAlbumId, setUploadFailedAlbumId] = useState<string | null>(null);
   const reportUploadProgress = useCallback((value: number) => {
     const next = Math.round(Math.min(1, Math.max(0, value)) * 100) / 100;
     setUploadProgress(current => current === next ? current : next);
@@ -2497,7 +2496,7 @@ export default function RoomChatScreen() {
     if (flushingRef.current) return;
     flushingRef.current = true;
     let uploadedAny = false;
-    setUploadFailed(false);
+    setUploadFailedAlbumId(null);
     try {
       while (queueRef.current.length > 0) {
         const entry = queueRef.current[0]!;
@@ -2619,7 +2618,7 @@ export default function RoomChatScreen() {
             continue;
           }
           persistQueue(queueRef.current.map(item => item.clientId === entry.clientId ? { ...item, attempts } : item));
-          setUploadFailed(true);
+          if (entry.albumId) setUploadFailedAlbumId(entry.albumId);
           break;
         }
       }
@@ -2925,11 +2924,12 @@ export default function RoomChatScreen() {
       attempts: 0,
     }));
     setAlbumDraft(null);
-    setActiveAlbumUpload({ albumId, total });
+    setUploadFailedAlbumId(null);
     setDraft('');
     setReplyTo(null);
     void hapticButtonPress();
     await enqueueAlbum(entries);
+    setActiveAlbumUpload({ albumId, total });
   };
 
   const cancelAlbumUpload = () => {
@@ -2939,6 +2939,7 @@ export default function RoomChatScreen() {
     persistQueue(queueRef.current.filter(entry => entry.albumId !== albumId));
     removed.forEach(entry => { void removeQueuedFile(entry.fileUri); });
     setMessages(current => current.filter(message => !(message.queued && message.albumId === albumId)));
+    setUploadFailedAlbumId(current => current === albumId ? null : current);
     setActiveAlbumUpload(null);
     showToast('Album upload cancelled');
   };
@@ -4098,7 +4099,7 @@ export default function RoomChatScreen() {
             {!live && <Text style={{ color: colors.muted, fontSize: 12 }}>Connecting… 🐣</Text>}
           </View>
           <FeedbackPressable accessibilityLabel="Join room with invite code" onPress={() => setShowJoin(true)} style={[styles.headerButton, { backgroundColor: glassCardBg, borderColor: glassBorder, overflow: 'hidden' }]}>
-            <GuardedBlurView intensity={45} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.cardInner} />
+            <GuardedBlurView tier="card" intensity={45} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.cardInner} />
             <Text style={{ color: colors.text, fontWeight: '700', fontSize: 13 }}>Join</Text>
           </FeedbackPressable>
           <FeedbackPressable accessibilityLabel="Create new room" onPress={() => setShowCreate(true)} style={[styles.headerButton, { paddingHorizontal: 0, paddingVertical: 0, borderWidth: 0, overflow: 'hidden' }]}>
@@ -4109,7 +4110,7 @@ export default function RoomChatScreen() {
           </FeedbackPressable>
         </View>
         <View style={[styles.searchBox, { backgroundColor: glassCardBg, borderColor: searchFocused ? '#A855F7' : glassBorder, borderWidth: 1, overflow: 'hidden' }]}>
-          <GuardedBlurView intensity={45} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.cardInner} />
+          <GuardedBlurView tier="card" intensity={45} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.cardInner} />
           <Search size={16} color={searchFocused ? '#C084FC' : colors.muted} />
           <TextInput
             accessibilityLabel="Search rooms"
@@ -4150,7 +4151,7 @@ export default function RoomChatScreen() {
                   backgroundColor: active ? 'rgba(168,85,247,0.28)' : glassCardBg,
                 }}
               >
-                <GuardedBlurView intensity={40} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.cardInner} />
+                <GuardedBlurView tier="card" intensity={40} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.cardInner} />
                 <Text style={{ color: active ? '#FFFFFF' : colors.muted, fontSize: 12, fontWeight: active ? '800' : '700' }}>{tab.label}</Text>
               </FeedbackPressable>
             );
@@ -4241,7 +4242,7 @@ export default function RoomChatScreen() {
           contentContainerStyle={{ paddingBottom: 116, gap: 8 }}
           ListEmptyComponent={!loading ? (
             <EnterMotion><View style={[styles.emptyCard, { backgroundColor: glassCardBg, borderColor: glassBorder, overflow: 'hidden' }]}>
-              <GuardedBlurView intensity={45} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.card} />
+              <GuardedBlurView tier="card" intensity={45} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.card} />
               <View style={[styles.emptyIcon, { backgroundColor: dm.surfaceStrong, borderColor: dm.line }]}>
                 <Users size={34} color={dm.accent} />
               </View>
@@ -4261,7 +4262,7 @@ export default function RoomChatScreen() {
             return (
               <StaggeredGlassRoom index={index}>
                 <View style={{ marginHorizontal: 14, borderRadius: 22, overflow: 'hidden', borderWidth: 1, borderColor: room.unread > 0 ? 'rgba(168,85,247,0.55)' : glassBorder, backgroundColor: glassCardBg }}>
-                  <GuardedBlurView intensity={50} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.card} />
+                  <GuardedBlurView tier="card" intensity={50} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.card} />
                   <FeedbackPressable
                     accessibilityLabel={`Open room ${roomDisplayTitle(room, me)}. Long press for chat notifications and quick actions`}
                     onPress={() => {
@@ -4432,7 +4433,7 @@ export default function RoomChatScreen() {
             { text: 'Yes, close', style: 'destructive', onPress: () => { setNewRoomName(''); setShowCreate(false); } },
           ]);
         }}>
-            <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
+            <View style={[styles.sheet, { overflow: 'hidden', backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth }]}>
               <Text style={[styles.sheetTitle, { color: colors.text }]}>Create a new room</Text>
               <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
                 <TextInput accessibilityLabel="Room name" value={newRoomName} onChangeText={setNewRoomName} placeholder="Room name, for example Gym Friends"
@@ -4464,7 +4465,7 @@ export default function RoomChatScreen() {
             { text: 'Yes, close', style: 'destructive', onPress: () => { setJoinCode(''); setShowJoin(false); } },
           ]);
         }}>
-            <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.line }]}>
+            <View style={[styles.sheet, { overflow: 'hidden', backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth }]}>
               <Text style={[styles.sheetTitle, { color: colors.text }]}>Join with an invite code</Text>
               <Animated.View style={{ transform: [{ translateX: joinShake }] }}>
               <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
@@ -4653,21 +4654,6 @@ export default function RoomChatScreen() {
           const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
           atBottomRef.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 90;
           if (atBottomRef.current) setNewBelowCount(0);
-          if (contentOffset.y < 140 && hasMore && !roomSearch && !loadingOlderRef.current && messages.length > 0) {
-            const first = messages[0];
-            const roomId = activeRoom.id;
-            if (first && !first.queued) {
-              loadingOlderRef.current = true;
-              void roomMessages(roomId, first.createdAt)
-                .then(result => {
-                  if (activeRoomRef.current !== roomId) return;
-                  setMessages(current => [...result.messages.filter(item => !current.some(old => old.id === item.id)), ...current]);
-                  setHasMore(result.hasMore);
-                })
-                .catch(() => undefined)
-                .finally(() => { loadingOlderRef.current = false; });
-            }
-          }
         }}
         keyboardDismissMode="interactive"
         onViewableItemsChanged={handleViewableItems}
@@ -4692,7 +4678,7 @@ export default function RoomChatScreen() {
             if (activeRoomRef.current !== roomId) return;
             setMessages(current => [...result.messages.filter(item => !current.some(old => old.id === item.id)), ...current]);
             setHasMore(result.hasMore);
-          })} style={[styles.loadOlder, { backgroundColor: colors.card, borderColor: colors.line }]}>
+          })} style={[styles.loadOlder, { backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth }]}>
             <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>View older messages</Text>
           </FeedbackPressable>
         ) : null}
@@ -4705,7 +4691,7 @@ export default function RoomChatScreen() {
         const barFraction = activeAlbumUpload
           ? (activeAlbumUpload.total ? Math.min(1, (done + (remaining ? activeFraction : 0)) / activeAlbumUpload.total) : 1)
           : Math.min(1, Math.max(0, activeFraction));
-        const isPaused = !!activeAlbumUpload && remaining > 0 && uploadFailed;
+        const isPaused = !!activeAlbumUpload && remaining > 0 && uploadFailedAlbumId === activeAlbumUpload.albumId;
         const labelText = activeAlbumUpload
           ? (remaining
             ? (isPaused
@@ -4748,7 +4734,7 @@ export default function RoomChatScreen() {
                 {!!activeAlbumUpload && !!remaining && isPaused && (
                   <FeedbackPressable
                     accessibilityLabel="Retry failed album photos"
-                    onPress={() => { void hapticButtonPress(); setUploadFailed(false); void flushQueue(); }}
+                    onPress={() => { void hapticButtonPress(); setUploadFailedAlbumId(null); void flushQueue(); }}
                     style={{ width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: pillDark ? 'rgba(245, 158, 11, 0.22)' : 'rgba(245, 158, 11, 0.16)' }}
                   >
                     <RotateCw size={15} color="#F59E0B" />
@@ -4777,7 +4763,7 @@ export default function RoomChatScreen() {
           roomId={activeRoom.id}
           message={(editing ?? replyTo) as RoomMessage}
           editing={!!editing}
-          onCancel={() => { setReplyTo(null); setEditing(null); setDraft(''); }}
+          onCancel={() => { if (editing) setDraft(''); setReplyTo(null); setEditing(null); }}
         />
       )}
       <MessageActionOverlay
@@ -4858,13 +4844,13 @@ export default function RoomChatScreen() {
               ? 'Video upload will resume automatically'
               : 'Uploading video';
         return (
-          <View key={record.clientMessageId} style={{ ...styles.replyBar, backgroundColor: colors.card, borderColor: colors.line, alignItems: 'center' }}>
+          <View key={record.clientMessageId} style={{ ...styles.replyBar, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center' }}>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={{ color: colors.text, fontSize: 13, fontWeight: '800' }}>{label} {Math.round(fraction * 100)}%</Text>
-              <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.cardInner, marginTop: 6 }}>
-                <View style={{ height: 6, borderRadius: 3, backgroundColor: dm.accent, width: `${Math.round(fraction * 100)}%` }} />
+              <Text style={{ color: floatingGlass.text, fontSize: 13, fontWeight: '800' }}>{label} {Math.round(fraction * 100)}%</Text>
+              <View style={{ height: 4, borderRadius: 2, backgroundColor: colorScheme === 'light' ? 'rgba(15,23,42,0.10)' : 'rgba(255,255,255,0.12)', marginTop: 6, overflow: 'hidden' }}>
+                <View style={{ height: 4, borderRadius: 2, backgroundColor: dm.accent, width: `${Math.round(fraction * 100)}%` }} />
               </View>
-              <Text style={{ color: colors.muted, fontSize: 11, lineHeight: 15, marginTop: 4 }}>
+              <Text style={{ color: floatingGlass.muted, fontSize: 11, lineHeight: 15, marginTop: 4 }}>
                 {record.state === 'processing' ? 'Best quality final video is being prepared.' : 'Upload continues after leaving the app and resumes without asking.'}
               </Text>
             </View>

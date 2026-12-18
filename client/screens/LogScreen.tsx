@@ -1370,7 +1370,7 @@ export default function LogScreen() {
           gap: hero ? 0 : 6,
         }}
       >
-        <GuardedBlurView intensity={hero ? 58 : 46} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+        <GuardedBlurView tier="card" intensity={hero ? 58 : 46} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
         {hero ? (
           <LinearGradient
             colors={isOled ? ['rgba(56,189,248,0.16)', 'rgba(255,255,255,0.03)', 'rgba(255,107,74,0.14)'] : ['rgba(224,242,254,0.85)', 'rgba(255,255,255,0.75)', 'rgba(255,237,213,0.82)']}
@@ -1428,7 +1428,7 @@ export default function LogScreen() {
       }
     }
     return <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder }}>
-      <GuardedBlurView intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+      <GuardedBlurView tier="card" intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
       <View style={s.row}>
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <Text style={s.label}>Fasting tracker</Text>
@@ -1458,7 +1458,7 @@ export default function LogScreen() {
       return <FeedbackPressable key={date} accessibilityRole="button" accessibilityLabel={'Select ' + date} accessibilityState={{ selected }}
         onPress={() => { void (tabletLandscape ? hapticStrongSelection() : hapticRingTick()); n.setSelectedDate(date); setMessage(''); }}
         style={{ flex: tabletLandscape ? 1 : undefined, width: tabletLandscape ? undefined : 54, minWidth: tabletLandscape ? 64 : undefined, alignItems: 'center', gap: 2, paddingVertical: tabletLandscape ? 8 : 10, borderRadius: 14, overflow: 'hidden', backgroundColor: selected ? (isOled ? 'rgba(255,107,74,0.20)' : 'rgba(232,93,4,0.12)') : glassCardBg, borderColor: selected ? C.coral : glassBorder, borderWidth: selected ? 1.5 : 1 }}>
-        <GuardedBlurView intensity={42} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+        <GuardedBlurView tier="card" intensity={42} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
         <Text style={{ color: selected ? C.coral : C.muted, fontSize: 10, fontWeight: '700' }}>{date === today ? 'Today' : day.toLocaleDateString('en-US', { weekday: 'short' })}</Text>
         <Text style={{ color: selected ? C.text : C.text, fontSize: 16, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{day.getDate()}</Text>
         <Text style={{ color: selected ? C.coral : C.muted, fontSize: 10, fontWeight: '600' }}>{day.toLocaleDateString('en-US', { month: 'short' })}</Text>
@@ -1480,7 +1480,7 @@ export default function LogScreen() {
     const foods = entriesByMeal.get(m.id) ?? [];
     return <StaggeredGlassBlock key={m.id} index={mealIndex + 5}>
     <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder, ...(tabletLandscape ? { padding: 16, gap: 10 } : {}) }}>
-      <GuardedBlurView intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
+      <GuardedBlurView tier="card" intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
       <View style={s.row}>
         <Text style={s.label}>{m.label} · {Math.round(sumMacros(foods).calories).toLocaleString()} kcal</Text>
         <FeedbackPressable accessibilityRole="button" accessibilityLabel={'Add ' + m.label}

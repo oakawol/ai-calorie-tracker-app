@@ -293,8 +293,11 @@ export default function SettingsScreen() {
                 value={heightUnit}
                 onChange={(value) => {
                   const next = value as 'cm' | 'ft';
+                  const currentCm = Number(heightInput) > 0
+                    ? heightCmFromInput(Number(heightInput), heightUnit === 'ft' ? 'imperial' : 'metric')
+                    : n.profile.height;
                   setHeightUnit(next);
-                  setHeightInput(String(Math.round(heightValueCm(heightCmFromInput(Number(heightInput) || n.profile.height, heightUnit === 'ft' ? 'imperial' : 'metric'), next === 'ft' ? 'imperial' : 'metric'))));
+                  setHeightInput(String(Math.round(heightValueCm(currentCm, next === 'ft' ? 'imperial' : 'metric'))));
                 }}
               />
               <Field label={heightUnit === 'cm' ? 'Height cm' : 'Height inches'} value={heightInput} onChange={setHeightInput} keyboard />

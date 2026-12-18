@@ -246,10 +246,10 @@ function RoomMusicPartyInner({
       if (action.kind === 'pause') {
         player.pause();
       } else if (action.kind === 'seek') {
-        void player.seekTo(action.positionMs / 1000);
+        void Promise.resolve(player.seekTo(action.positionMs / 1000)).catch(() => undefined);
       } else if (action.kind === 'play') {
         if (action.positionMs > 1500) {
-          void player.seekTo(action.positionMs / 1000);
+          void Promise.resolve(player.seekTo(action.positionMs / 1000)).catch(() => undefined);
         }
         player.play();
       }
@@ -296,18 +296,21 @@ function RoomMusicPartyInner({
 
   const runAction = useCallback(async (key: string, fn: () => Promise<void>) => {
     if (busyRef.current) return;
+    const targetRoomId = roomId;
     busyRef.current = true;
     setBusyAction(key);
     setError('');
     try {
       await fn();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Music action could not be completed.');
+      if (targetRoomId === roomId) {
+        setError(e instanceof Error ? e.message : 'Music action could not be completed.');
+      }
     } finally {
       busyRef.current = false;
       setBusyAction(null);
     }
-  }, []);
+  }, [roomId]);
 
   const handleSearch = useCallback(() => {
     const q = searchQuery.trim();

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Modal, Platform, Text, useWindowDimensions, View } from 'react-native';
+import { Modal, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, usePathname } from 'expo-router';
 import { Camera, Check, Mic, Plus, ScanBarcode, Search, X } from 'lucide-react-native';
@@ -7,7 +7,8 @@ import { localDate } from '../shared/dates';
 import { useNutritionActions, useNutritionSession } from '../src/store';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import { isTabletLandscape } from '../shared/tabletLayout';
-import { C, s } from './ui';
+import { C, glassTokens, s } from './ui';
+import GuardedBlurView from './GuardedBlurView';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { FeedbackPressable } from './Motion';
 
@@ -54,8 +55,9 @@ export default function FloatingAdd({ variant = 'floating' }: { variant?: 'float
       </FeedbackPressable>
     )}
     <Modal visible={open} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setOpen(false)}>
-      <FeedbackPressable accessibilityLabel="Close add food sheet" onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'flex-end' }}>
-        <FeedbackPressable accessible={false} onPress={() => undefined} style={{ backgroundColor: C.card, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: C.line, maxHeight: '92%', padding: compact ? 16 : 22, paddingBottom: Math.max(22, insets.bottom + 14), gap: 14 }}>
+      <FeedbackPressable accessibilityLabel="Close add food sheet" onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.46)', justifyContent: 'flex-end' }}>
+        <FeedbackPressable accessible={false} onPress={() => undefined} style={{ overflow: 'hidden', backgroundColor: glassTokens(C).surfaceStrong, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: StyleSheet.hairlineWidth, borderColor: glassTokens(C).border, maxHeight: '92%', padding: compact ? 16 : 22, paddingBottom: Math.max(22, insets.bottom + 14), gap: 14 }}>
+          <GuardedBlurView intensity={65} tint={glassTokens(C).dark ? 'dark' : 'light'} fallbackColor={glassTokens(C).surfaceStrong} />
           <View style={s.row}>
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
               <Text style={s.eyebrow}>ADD FOOD</Text>
@@ -71,7 +73,7 @@ export default function FloatingAdd({ variant = 'floating' }: { variant?: 'float
             {ACTIONS.map(action => {
               const Icon = action.icon;
               return <FeedbackPressable key={action.mode} accessibilityRole="button" accessibilityLabel={'Add food by ' + action.label} onPress={() => go(action.mode)}
-                style={{ flexGrow: 1, flexBasis: '46%', minWidth: 0, minHeight: compact ? 116 : 128, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 20, padding: compact ? 13 : 16, gap: 8, shadowOpacity: 0, elevation: 0 }}>
+                style={{ flexGrow: 1, flexBasis: '46%', minWidth: 0, minHeight: compact ? 116 : 128, backgroundColor: glassTokens(C).inner, borderColor: glassTokens(C).border, borderWidth: StyleSheet.hairlineWidth, borderRadius: 20, padding: compact ? 13 : 16, gap: 8, shadowOpacity: 0, elevation: 0 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                   <View style={{ width: 46, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: C[action.color] }}>
                     <Icon color={C.onAccent} size={24} />

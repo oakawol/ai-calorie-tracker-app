@@ -103,7 +103,9 @@ function LinkPreviewThumb({ roomId, message }: { roomId: string; message: RoomMe
   useEffect(() => {
     let alive = true;
     if (hasImage) {
-      void roomLinkPreviewImageUri(roomId, message.id, 'image').then(value => { if (alive) setUri(value); });
+      void roomLinkPreviewImageUri(roomId, message.id, 'image')
+        .then(value => { if (alive) setUri(value); })
+        .catch(() => undefined);
     }
     return () => { alive = false; };
   }, [hasImage, message.id, roomId]);
@@ -122,9 +124,9 @@ function MediaThumb({ roomId, message, size, onPress }: {
   const [uri, setUri] = useState<string | null>(() => roomMediaThumbCachedUriSync(roomId, message) ?? thumbCache.get(key) ?? null);
   useEffect(() => {
     let live = true;
-    const saved = roomMediaThumbCachedUriSync(roomId, message);
+    const saved = roomMediaThumbCachedUriSync(roomId, message) ?? thumbCache.get(key) ?? null;
     if (saved) { setUri(saved); return () => { live = false; }; }
-    if (uri) return () => { live = false; };
+    setUri(null);
     const load = message.kind === 'video' ? roomVideoThumbDataUri : roomImageThumbDataUri;
     void load(roomId, message.id, message)
       .then(next => {
@@ -133,7 +135,7 @@ function MediaThumb({ roomId, message, size, onPress }: {
       })
       .catch(() => undefined);
     return () => { live = false; };
-  }, [key, message, message.id, message.kind, roomId, uri]);
+  }, [key, message, message.id, message.kind, roomId]);
   return (
     <FeedbackPressable
       accessibilityLabel={message.kind === 'video' ? 'Open video full screen' : 'Open photo full screen'}
@@ -209,17 +211,23 @@ export default function RoomProfile({
   const [savingNickname, setSavingNickname] = useState('');
   const [openingDocument, setOpeningDocument] = useState('');
   const [videoMessage, setVideoMessage] = useState<RoomMessage | null>(null);
+  const librarySeqRef = useRef<Record<RoomLibraryKind, number>>({ documents: 0, media: 0, links: 0 });
+  const roomIdRef = useRef(room.id);
+  roomIdRef.current = room.id;
 
   const loadLibrary = useCallback(async (kind: RoomLibraryKind, reset = false) => {
     const current = libraryRef.current[kind];
     if (current.loading || (!reset && current.loaded && !current.hasMore)) return;
+    const seq = ++librarySeqRef.current[kind];
+    const targetRoomId = room.id;
     setLibrary(state => ({
       ...state,
       [kind]: { ...state[kind], loading: true, error: '', ...(reset ? { items: [], cursor: null, hasMore: true, loaded: false } : {}) },
     }));
     try {
-      const result = await roomLibrary(room.id, kind, reset ? null : current.cursor);
-      if (kind === 'media' && reset) primeRoomMediaCache(room.id, result.items);
+      const result = await roomLibrary(targetRoomId, kind, reset ? null : current.cursor);
+      if (librarySeqRef.current[kind] !== seq || roomIdRef.current !== targetRoomId) return;
+      if (kind === 'media' && reset) primeRoomMediaCache(targetRoomId, result.items);
       setLibrary(state => {
         const old = reset ? [] : state[kind].items;
         const known = new Set(old.map(item => item.id));
@@ -236,6 +244,7 @@ export default function RoomProfile({
         };
       });
     } catch (error) {
+      if (librarySeqRef.current[kind] !== seq || roomIdRef.current !== targetRoomId) return;
       setLibrary(state => ({
         ...state,
         [kind]: {
@@ -660,14 +669,18 @@ export default function RoomProfile({
                   {!!member.nickname && (
                     <FeedbackPressable
                       accessibilityLabel={`Remove nickname for ${member.displayName}`}
+                      disabled={savingNickname === member.userId}
                       onPress={() => {
+                        if (savingNickname === member.userId) return;
+                        setSavingNickname(member.userId);
                         setNicknameDrafts(state => ({ ...state, [member.userId]: '' }));
                         void setRoomNickname(room.id, member.userId, '')
                           .then(result => {
                             onNicknameSaved(result.room, result.members);
                             onToast('Nickname removed');
                           })
-                          .catch(() => onToast('Nickname could not be removed.'));
+                          .catch(() => onToast('Nickname could not be removed.'))
+                          .finally(() => setSavingNickname(current => current === member.userId ? '' : current));
                       }}
                       style={{ alignSelf: 'flex-start', marginTop: 9, paddingVertical: 4 }}
                     >

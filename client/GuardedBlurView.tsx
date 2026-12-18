@@ -58,9 +58,13 @@ export interface GuardedBlurViewProps {
   intensity?: number;
   tint?: 'dark' | 'light';
   fallbackColor: string;
+  tier?: 'chrome' | 'card';
 }
 
-function GuardedBlurView({ intensity = 65, tint = 'dark', fallbackColor }: GuardedBlurViewProps) {
+function GuardedBlurView({ intensity = 65, tint = 'dark', fallbackColor, tier = 'chrome' }: GuardedBlurViewProps) {
+  if (tier === 'card' && Platform.OS === 'android') {
+    return null;
+  }
   const BlurView = loadBlurView();
   if (BlurView) {
     return <BlurView intensity={intensity} tint={tint} style={StyleSheet.absoluteFill} pointerEvents="none" />;

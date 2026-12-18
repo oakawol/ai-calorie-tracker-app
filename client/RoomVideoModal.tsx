@@ -6,6 +6,7 @@ import {
   Modal,
   PanResponder,
   Pressable,
+  StyleSheet,
   Text,
   useColorScheme,
   View,
@@ -14,6 +15,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check, Download, Pause, Play, X } from 'lucide-react-native';
+import GuardedBlurView from './GuardedBlurView';
 import type { RoomVideoSaveProgress } from '../shared/roomVideoSave';
 import { roomVideoSizeLabel } from '../shared/roomVideoSave';
 import {
@@ -217,7 +219,8 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
       )}
 
       {status === 'error' && (
-        <View style={{ position: 'absolute', left: 24, right: 24, top: '42%', borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.78)', padding: 20, alignItems: 'center', gap: 14 }}>
+        <View style={{ position: 'absolute', left: 24, right: 24, top: '42%', overflow: 'hidden', borderRadius: 24, borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.16)', backgroundColor: 'rgba(18,18,26,0.72)', padding: 20, alignItems: 'center', gap: 14 }}>
+          <GuardedBlurView intensity={60} tint="dark" fallbackColor="rgba(18,18,26,0.86)" />
           <Text style={{ color: '#FFFFFF', fontSize: 18, lineHeight: 24, fontWeight: '800', textAlign: 'center', includeFontPadding: true }}>Video could not be opened</Text>
           <FeedbackPressable
             accessibilityLabel="Try playing video again"
@@ -229,7 +232,8 @@ const VideoPlayer = React.memo(function VideoPlayer({ source, module, durationFa
         </View>
       )}
 
-      <View style={{ position: 'absolute', left: 14, right: 14, bottom: bottomInset + 12, borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.46)', paddingHorizontal: 12, paddingTop: 8, paddingBottom: 10, gap: 2 }}>
+      <View style={{ position: 'absolute', left: 14, right: 14, bottom: bottomInset + 12, overflow: 'hidden', borderRadius: 24, borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.16)', backgroundColor: 'rgba(18,18,26,0.52)', paddingHorizontal: 12, paddingTop: 8, paddingBottom: 10, gap: 2 }}>
+        <GuardedBlurView intensity={55} tint="dark" fallbackColor="rgba(18,18,26,0.72)" />
         <View style={{ alignItems: 'flex-end' }}>
           <FeedbackPressable
             accessibilityLabel={`Video speed ${speed}x`}
@@ -472,8 +476,9 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
         <FeedbackPressable
           accessibilityLabel="Close full screen video"
           onPress={close}
-          style={{ position: 'absolute', left: 16, top: insets.top + 12, width: 46, height: 46, borderRadius: 23, backgroundColor: 'rgba(0,0,0,0.72)', alignItems: 'center', justifyContent: 'center' }}
+          style={{ position: 'absolute', left: 16, top: insets.top + 12, width: 46, height: 46, borderRadius: 23, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.18)', backgroundColor: 'rgba(18,18,26,0.56)', alignItems: 'center', justifyContent: 'center' }}
         >
+          <GuardedBlurView intensity={55} tint="dark" fallbackColor="rgba(18,18,26,0.76)" />
           <X size={24} color="#FFFFFF" strokeWidth={2.5} />
         </FeedbackPressable>
         <FeedbackPressable
@@ -486,7 +491,8 @@ export default function RoomVideoModal({ roomId, message, autoSave = false, onCl
         </FeedbackPressable>
 
         {!!message && saveState === 'saving' && (
-          <View style={{ position: 'absolute', left: 16, right: 16, bottom: overlayBottom, borderRadius: 24, backgroundColor: 'rgba(0,0,0,0.82)', padding: 16, gap: 10 }}>
+          <View style={{ position: 'absolute', left: 16, right: 16, bottom: overlayBottom, overflow: 'hidden', borderRadius: 24, borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.16)', backgroundColor: 'rgba(18,18,26,0.72)', padding: 16, gap: 10 }}>
+            <GuardedBlurView intensity={60} tint="dark" fallbackColor="rgba(18,18,26,0.86)" />
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
               <Text style={{ color: '#FFFFFF', fontSize: 18, lineHeight: 23, fontWeight: '900', includeFontPadding: true }}>Saving video</Text>
               <Text style={{ color: '#FFA637', fontSize: 18, lineHeight: 23, fontWeight: '900', fontVariant: ['tabular-nums'], includeFontPadding: true }}>{percent}%</Text>

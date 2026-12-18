@@ -4,11 +4,13 @@ import {
   Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, Haze, Moon, RefreshCw, Sun, X,
 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Modal, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Animated, Modal, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { isIndoreWeather, type IndoreWeather as WeatherData, type WeatherIconKind } from '../shared/weather';
 import { CALORIE_API_URL } from '../src/lib/oracleAuth';
 import { useAppTheme } from '../src/theme/ThemeContext';
+import GuardedBlurView from './GuardedBlurView';
+import { glassTokens } from './ui';
 import { hapticButtonPress, hapticStrongSelection } from '../src/utils/haptics';
 import AnimatedWeatherIcon from './AnimatedWeatherIcon';
 import { C } from './ui';
@@ -164,9 +166,9 @@ export default React.memo(function IndoreWeather() {
         alignItems: 'center',
         justifyContent: 'center',
         gap: 6,
-        backgroundColor: C.card,
-        borderWidth: 1,
-        borderColor: C.line,
+        backgroundColor: glassTokens(C).surface,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: glassTokens(C).border,
         transform: [{ scale: pressed ? 0.96 : 1 }],
       })}>
       {loading && !weather ? <>
@@ -186,7 +188,8 @@ export default React.memo(function IndoreWeather() {
 
     <Modal visible={open} transparent statusBarTranslucent animationType="none" onRequestClose={closeDetail}>
       <FeedbackPressable accessibilityLabel="Close weather detail" onPress={closeDetail} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'flex-start', paddingHorizontal: 16, paddingTop: Math.max(insets.top + 54, 76), paddingBottom: Math.max(insets.bottom + 18, 24) }}>
-        <Animated.View style={{ opacity, transform: [{ scale }], width: '100%', maxWidth: 560, alignSelf: 'center', borderRadius: 28, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, padding: width < 350 ? 18 : 22, gap: 16 }}>
+        <Animated.View style={{ opacity, transform: [{ scale }], overflow: 'hidden', width: '100%', maxWidth: 560, alignSelf: 'center', borderRadius: 28, borderWidth: StyleSheet.hairlineWidth, borderColor: glassTokens(C).border, backgroundColor: glassTokens(C).surfaceStrong, padding: width < 350 ? 18 : 22, gap: 16 }}>
+          <GuardedBlurView intensity={65} tint={glassTokens(C).dark ? 'dark' : 'light'} fallbackColor={glassTokens(C).surfaceStrong} />
           <FeedbackPressable accessible={false} onPress={() => undefined} style={{ gap: 16 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
               <Text style={{ color: C.text, fontSize: 25, lineHeight: 31, fontWeight: '900', includeFontPadding: true }}>Indore</Text>

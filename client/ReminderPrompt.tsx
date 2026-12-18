@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Animated, Modal, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, Modal, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { usePathname } from 'expo-router';
 import { BellRing, Coffee, Droplets, Moon, Sun, X } from 'lucide-react-native';
 import PixelAvatar from './PixelAvatar';
 import { useNutritionActions, useNutritionData, useNutritionSession } from '../src/store';
 import { useAppTheme } from '../src/theme/ThemeContext';
+import GuardedBlurView from './GuardedBlurView';
+import { glassTokens } from './ui';
 import {
   getReminderPromptState,
   getReminderSettings,
@@ -158,7 +160,7 @@ export default function ReminderPrompt() {
         accessibilityViewIsModal
         style={{
           flex: 1,
-          backgroundColor: colors.bg,
+          backgroundColor: 'rgba(0,0,0,0.46)',
           alignItems: 'center',
           justifyContent: 'center',
           paddingHorizontal: 16,
@@ -170,10 +172,11 @@ export default function ReminderPrompt() {
             width: '100%',
             maxWidth: tablet ? 440 : 390,
             maxHeight: '96%',
+            overflow: 'hidden',
             borderRadius: 28,
-            borderWidth: 3,
-            borderColor: '#737373',
-            backgroundColor: colors.card,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: glassTokens(colors).border,
+            backgroundColor: glassTokens(colors).surfaceStrong,
             paddingHorizontal: 18,
             paddingTop: 16,
             paddingBottom: 16,
@@ -185,6 +188,7 @@ export default function ReminderPrompt() {
             transform: [{ scale }],
           }}
         >
+          <GuardedBlurView intensity={65} tint={glassTokens(colors).dark ? 'dark' : 'light'} fallbackColor={glassTokens(colors).surfaceStrong} />
           <FeedbackPressable
             accessibilityRole="button"
             accessibilityLabel="Close reminders"

@@ -218,8 +218,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
               if (userRef.current?.id === owner && dataRef.current === source) apply(migrated.data);
             } else {
               const merged = mergeMigratedPhotos(dataRef.current, migrated.data);
+              const beforePersist = dataRef.current;
               await persist(merged, accountKey(owner));
-              if (userRef.current?.id === owner) apply(merged);
+              if (userRef.current?.id === owner && dataRef.current === beforePersist) apply(merged);
               oracleSyncPending.current = true;
               return;
             }
@@ -313,9 +314,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (cached) { apply(cached); diaryLoadedRef.current = true; }
       setSyncStatus('syncing');
       const remoteResult = await oracleLoadDiary<AccountData>();
+      if (turn !== revision.current) return;
       const remote = remoteResult.data;
       diaryUpdatedAtRef.current = remoteResult.updatedAt;
-      if (turn !== revision.current) return;
       const parsed = remote ? readData(JSON.stringify(remote)) : null;
       if (remote && !parsed) {
         setSyncStatus('error');
@@ -341,7 +342,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         apply(migrated.data);
         if (migrated.failures > 0) { setSyncStatus('error'); setError('Your diary is on this device. A meal photo could not upload to your private Oakawol storage yet.'); return; }
         diaryUpdatedAtRef.current = await oracleSaveDiary(migrated.data, dirty && cached ? null : diaryUpdatedAtRef.current);
+        if (turn !== revision.current) return;
         await AsyncStorage.removeItem(dirtyKey(oracleUser.id)).catch(() => undefined);
+        if (turn !== revision.current) return;
         diaryLoadedRef.current = true;
         void activateReminderAccount(oracleUser.id, dataRef.current.appSettings).catch(() => {});
       }
@@ -550,7 +553,12 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (turn !== revision.current) return;
       setHealthSteps(summary?.steps ?? null);
       const mergedWeights = mergeWeightsByHealthPriority(dataRef.current.weights, imported, dataRef.current.appSettings.healthSourcePriority, Platform.OS);
-      if (JSON.stringify(mergedWeights) !== JSON.stringify(dataRef.current.weights)) {
+      const prevWeights = dataRef.current.weights;
+      const weightsChanged = mergedWeights.length !== prevWeights.length || mergedWeights.some((item, index) => {
+        const old = prevWeights[index];
+        return !old || item.id !== old.id || item.date !== old.date || item.weight !== old.weight;
+      });
+      if (weightsChanged) {
         await mutate(current => {
           const weights = mergeWeightsByHealthPriority(current.weights, imported, current.appSettings.healthSourcePriority, Platform.OS);
           const latest = weights[weights.length - 1];
@@ -607,7 +615,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async uploadMealPhoto(imageBase64) { if (authKind.current !== 'oracle') return null; return oracleUploadPhoto(imageBase64); },
     async weeklyReportEmail() { if (authKind.current !== 'oracle') return false; return oracleWeeklyReportPreference(); },
     async setWeeklyReportEmail(enabled) { if (authKind.current !== 'oracle') throw new Error('Sign in with your Oakawol email account first.'); return oracleSetWeeklyReportPreference(enabled); },
-    async deleteAccount() { if (authKind.current !== 'oracle' || !userRef.current) throw new Error('Account deletion is available for your Oakawol email account.'); const owner = userRef.current.id; await unregisterChatNotifications().catch(() => undefined); await oracleDeleteAccount(); clearAvatarCache(owner); clearChatMediaCache(owner); await AsyncStorage.multiRemove([accountKey(owner), dirtyKey(owner), LAST_ORACLE_USER_KEY, GUEST_KEY]).catch(() => undefined); const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null); if (claimedBy === owner) await AsyncStorage.removeItem(GUEST_CLAIMED_KEY).catch(() => undefined); await loadGuestAccount(); },
+    async deleteAccount() { if (authKind.current !== 'oracle' || !userRef.current) throw new Error('Account deletion is available for your Oakawol email account.'); const owner = userRef.current.id; cancelOracleSync(); await unregisterChatNotifications().catch(() => undefined); await oracleDeleteAccount(); clearAvatarCache(owner); clearChatMediaCache(owner); await AsyncStorage.multiRemove([accountKey(owner), dirtyKey(owner), LAST_ORACLE_USER_KEY, GUEST_KEY]).catch(() => undefined); const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null); if (claimedBy === owner) await AsyncStorage.removeItem(GUEST_CLAIMED_KEY).catch(() => undefined); await loadGuestAccount(); },
     healthSyncMessage, runWeeklyCoach,
     async addWater(amountMl, date = selectedDate) {
       parseLocalDate(date);
@@ -684,8 +692,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           const rolledBack = { ...current, logs, foodHistory, completedDays };
           apply(rolledBack);
           await persist(rolledBack, owner ? accountKey(owner) : GUEST_KEY).catch(() => undefined);
-          if (owner) scheduleOracleSync(rolledBack);
         }
+        if (turn !== revision.current) return;
         setMealAddStatus(makeMealAddStatus('failed', log.id, meal, date, log.name));
         setError('Could not save. Food removed. Totals restored.');
         setSyncStatus('error');
@@ -791,13 +799,14 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async requestOtp(email) { await requestEmailOtp(email); },
     async verifyOtp(email, code) { const oracleUser = await verifyEmailOtp(email, code); await loadOracleAccount(oracleUser); },
     async signOut() {
-      cancelOracleSync();
-      if (userRef.current) {
-        clearAvatarCache(userRef.current.id);
-        clearChatMediaCache(userRef.current.id);
-      }
+      const owner = userRef.current?.id;
       if (authKind.current === 'oracle') await unregisterChatNotifications().catch(() => undefined);
       if (authKind.current === 'oracle') await oracleLogout();
+      cancelOracleSync();
+      if (owner) {
+        clearAvatarCache(owner);
+        clearChatMediaCache(owner);
+      }
       await AsyncStorage.removeItem(LAST_ORACLE_USER_KEY).catch(() => undefined);
       await loadGuestAccount();
     },
