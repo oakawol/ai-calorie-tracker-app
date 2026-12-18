@@ -65,6 +65,9 @@ function GuardedBlurView({ intensity = 65, tint = 'dark', fallbackColor, tier = 
   if (tier === 'card') {
     return null;
   }
+  if (Platform.OS === 'android') {
+    return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: fallbackColor, opacity: fallbackColor.startsWith('rgba') ? 1 : 0.72 }]} />;
+  }
   const BlurView = loadBlurView();
   if (BlurView) {
     return <BlurView intensity={intensity} tint={tint} style={StyleSheet.absoluteFill} pointerEvents="none" />;

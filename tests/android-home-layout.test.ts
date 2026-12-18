@@ -21,3 +21,15 @@ describe('Android home layout guards', () => {
     expect(today).toContain("rgba(255,255,255,0.20)");
   });
 });
+
+describe('Android framing guards', () => {
+  it('uses translucent tint instead of native blur on Android', () => {
+    const blur = readFileSync('client/GuardedBlurView.tsx', 'utf8');
+    expect(blur).toContain("Platform.OS === 'android'");
+    expect(blur).toContain('opacity: fallbackColor.startsWith');
+  });
+  it('does not dim the whole tab screen during navigation', () => {
+    const layout = readFileSync('app/(tabs)/_layout.tsx', 'utf8');
+    expect(layout).not.toContain('screenFade.setValue(0.35)');
+  });
+});

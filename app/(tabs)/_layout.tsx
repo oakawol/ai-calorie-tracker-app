@@ -41,7 +41,7 @@ export default function TabLayout() {
     void AccessibilityInfo.isReduceMotionEnabled().then(reduced => {
       if (!alive) return;
       if (reduced) { screenFade.setValue(1); screenSlide.setValue(0); return; }
-      screenFade.setValue(0.35);
+      screenFade.setValue(1);
       screenSlide.setValue(activeIndex >= fromIndex ? 18 : -18);
       Animated.parallel([
         Animated.timing(screenFade, { toValue: 1, duration: 240, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
