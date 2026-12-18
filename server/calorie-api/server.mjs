@@ -1444,7 +1444,7 @@ function cleanPhotoEstimate(estimate, kind) {
   }
   return clean;
 }
-async function cohereVisionEstimate(prompt, images, options = {}) {
+async function cohereVisionJson(prompt, images) {
   if (!COHERE_API_KEY) throw new ScannerError(503, 'Command A Vision is not configured on the server.', 'scanner_not_configured');
   let response;
   try {
@@ -1479,12 +1479,86 @@ async function cohereVisionEstimate(prompt, images, options = {}) {
   const answer = Array.isArray(content)
     ? content.filter(part => part?.type === 'text').map(part => part.text || '').join('')
     : typeof content === 'string' ? content : '';
-  let estimate;
-  try { estimate = JSON.parse(answer.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim()); }
+  try { return JSON.parse(answer.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim()); }
   catch { throw new ScannerError(502, 'No meal estimate was returned. Try a clearer photo.', 'scanner_no_estimate'); }
+}
+async function cohereVisionEstimate(prompt, images, options = {}) {
+  const estimate = await cohereVisionJson(prompt, images);
   const validated = validateScannerEstimate(estimate, false, options);
   console.log(`meal scan provider=cohere model=${COHERE_VISION_MODEL}`);
   return validated;
+}
+const PACKET_IDENTITY_PROMPT = `Read only the packaged food identity from the photo. Do not estimate nutrition.
+Return only JSON with keys packaged, brand, food_name, product_variant, price_inr, claims, printed_per_serve_calories.
+packaged is true only when a branded packet or packaged product is visible. brand is the exact maker logo or maker name. food_name includes exact brand product and variant printed on the pack. product_variant is the exact flavour or variant. price_inr is only a clearly printed Indian price. claims are clearly printed claims. printed_per_serve_calories is only clearly printed front energy per serve.
+Omit unknown fields. Never invent identity, price or claims.`;
+const PACKET_IDENTITY_SCHEMA = {
+  type: 'object',
+  properties: {
+    packaged: { type: 'boolean' }, brand: { type: 'string' }, food_name: { type: 'string' },
+    product_variant: { type: 'string' }, price_inr: { type: 'number' },
+    claims: { type: 'array', items: { type: 'string' } },
+    printed_per_serve_calories: { type: 'number' },
+  },
+  required: ['packaged'],
+};
+function cleanPacketIdentity(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value.packaged !== true) return null;
+  const text = (field, max) => typeof value[field] === 'string' && value[field].trim() && !BAD_VOICE_WORDS.has(value[field].trim().toLowerCase())
+    ? value[field].trim().slice(0, max) : '';
+  const brand = text('brand', 120);
+  const variant = text('product_variant', 120);
+  const foodName = text('food_name', 300) || [brand, variant].filter(Boolean).join(' ');
+  if (!brand || !foodName) return null;
+  const number = (field, max) => {
+    const raw = value[field];
+    const parsed = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw.replace(/[^0-9.]/g, '')) : NaN;
+    return Number.isFinite(parsed) && parsed > 0 && parsed <= max ? parsed : undefined;
+  };
+  return {
+    brand,
+    food_name: foodName,
+    ...(variant ? { product_variant: variant } : {}),
+    ...(number('price_inr', 100000) ? { price_inr: round1(number('price_inr', 100000)) } : {}),
+    ...(Array.isArray(value.claims) ? { claims: value.claims.filter(claim => typeof claim === 'string' && claim.trim()).map(claim => claim.trim().slice(0, 120)).slice(0, 8) } : {}),
+    ...(number('printed_per_serve_calories', 20000) ? { printed_per_serve_calories: Math.round(number('printed_per_serve_calories', 20000)) } : {}),
+  };
+}
+async function packetIdentityRescue(images, kind) {
+  const parts = [
+    { text: PACKET_IDENTITY_PROMPT },
+    ...images.flatMap((image, index) => [
+      { text: image.role === 'front' ? 'Image 1 is the front of the pack.' : image.role === 'back_label' ? 'Image 2 is the back nutrition label.' : `Image ${index + 1}.` },
+      { inlineData: { mimeType: image.mimeType, data: image.imageBase64 } },
+    ]),
+  ];
+  let identity = null;
+  try {
+    identity = cleanPacketIdentity(await geminiJson(parts, PACKET_IDENTITY_SCHEMA, GEMINI_MODEL));
+    if (identity) console.log(`meal scan identity provider=gemini model=${GEMINI_MODEL}`);
+  } catch (error) {
+    console.log(`meal scan identity fallback code=${error?.code || 'unknown'} reason=${error?.message || 'unknown'}`);
+  }
+  if (!identity) {
+    identity = cleanPacketIdentity(await cohereVisionJson(PACKET_IDENTITY_PROMPT, images));
+    if (identity) console.log(`meal scan identity provider=cohere model=${COHERE_VISION_MODEL}`);
+  }
+  if (!identity) return null;
+  const estimate = {
+    ...identity,
+    serving_description: '1 pack',
+    estimated_calories: 1,
+    protein_g: 0,
+    carbs_g: 0,
+    fat_g: 0,
+    needs_pack_weight: true,
+    confidence: 'medium',
+    source_badges: ['front', 'unknown'],
+  };
+  const enriched = await enrichPacketEstimate(estimate, parts, kind);
+  if (!enriched || enriched.needs_pack_weight || !(enriched.estimated_calories > 1)) return null;
+  console.log('meal scan identity search rescued=true');
+  return cleanPhotoEstimate(enriched, kind);
 }
 async function photoEstimate(prompt, images, kind = 'photo') {
   const parts = [
@@ -1506,6 +1580,13 @@ async function photoEstimate(prompt, images, kind = 'photo') {
       const enriched = await enrichPacketEstimate(estimate, parts, kind);
       return cleanPhotoEstimate(enriched, kind);
     } catch (error) { errors.push(error); }
+  }
+  try {
+    const rescued = await packetIdentityRescue(images, kind);
+    if (rescued) return rescued;
+  } catch (error) {
+    errors.push(error);
+    console.log(`meal scan identity rescue failed code=${error?.code || 'unknown'} reason=${error?.message || 'unknown'}`);
   }
   console.log(`meal scan failed code=${errors.at(-1)?.code || 'unknown'} reason=${errors.at(-1)?.message || 'unknown'}`);
   throw new ScannerError(502, 'Meal scanning could not finish. Please tap Analyze meal again. If it still fails, try a clearer photo.', 'scanner_retry');

@@ -894,6 +894,75 @@ test('configured Exa search runs first and exact packet result is cached', async
 });
 
 
+test('identity rescue searches Exa when full Gemini and Command estimates fail', async t => {
+  const calls = [];
+  const upstream = http.createServer((req, res) => {
+    let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
+      calls.push(req.url);
+      if (String(req.url).startsWith('/exa-search')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ results: [{
+          title: 'Kurkure Chatpata Masala Jowar Puffs 56.2 g',
+          url: 'https://blinkit.com/prn/kurkure-chatpata-masala-jowar-puffs/prid/751634',
+          highlights: ['Rs 20. Per 100 g: 519 kcal, protein 6.7 g, carbs 59.2 g, fat 28.4 g, sugar 3.4 g, sodium 645 mg, saturated fat 6.3 g.'],
+        }] }));
+      }
+      if (String(req.url).startsWith('/v2/chat')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ message: { content: [{ type: 'text', text: JSON.stringify({ food_name: 'Unknown' }) }] } }));
+      }
+      if (!body) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ hits: [], products: [] }));
+      }
+      const parsed = JSON.parse(body);
+      const prompt = parsed.contents[0].parts.map(part => part.text || '').join('\n');
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (prompt.includes('Read only the packaged food identity')) {
+        return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+          packaged: true, brand: 'Kurkure', food_name: 'Kurkure Jowar Puffs Chatpata Masala',
+          product_variant: 'Chatpata Masala', price_inr: 20, claims: ['Made with No Palm Oil'], printed_per_serve_calories: 104,
+        }) }] } }] }));
+      }
+      if (prompt.includes('exa search results')) {
+        return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+          exact_match: true, brand: 'Kurkure', product_name: 'Jowar Puffs', variant: 'Chatpata Masala', price_inr: 20,
+          claims: ['Made with No Palm Oil'], pack_weight_g: 56.2, serving_size_g: 20, candidate_weights_g: [56.2],
+          nutrition_per_100g: { calories_kcal: 519, protein_g: 6.7, carbs_g: 59.2, fat_g: 28.4, sugar_g: 3.4, sodium_mg: 645, saturated_fat_g: 6.3 },
+          source_name: 'Blinkit', source_url: 'https://blinkit.com/prn/kurkure-chatpata-masala-jowar-puffs/prid/751634', confidence: 'high'
+        }) }] } }] }));
+      }
+      return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+        food_name: 'Unknown', serving_description: '1 pack', estimated_calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0, confidence: 'low'
+      }) }] } }] }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
+  const { base } = await startServer(t, {
+    GEMINI_API_KEY: 'test-gemini-key',
+    GEMINI_API_BASE: upstreamBase,
+    COHERE_API_KEY: 'test-cohere-key',
+    COHERE_API_BASE: upstreamBase,
+    EXA_API_KEY: 'test-exa-key',
+    EXA_SEARCH_API_BASE: `${upstreamBase}/exa-search`,
+    OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
+  });
+  const response = await fetch(`${base}/scanner/photo`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.alloc(300, 7).toString('base64') }),
+  });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.pack_weight_grams, 56.2);
+  assert.equal(result.estimated_calories, 292);
+  assert.deepEqual(result.source_badges, ['front', 'web_search', 'unknown']);
+  assert.ok(calls.some(url => String(url).startsWith('/exa-search')));
+});
+
+
 test('packet scan sends front and back label together to Gemini 3.5 Flash Lite', async t => {
   const upstream = http.createServer((req, res) => {
     let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
