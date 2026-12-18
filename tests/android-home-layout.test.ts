@@ -10,7 +10,7 @@ describe('Android home layout guards', () => {
 
   it('does not force every pressable child to full height', () => {
     const motion = readFileSync('client/Motion.tsx', 'utf8');
-    expect(motion).toContain('flatStyle.height !== undefined');
+    expect(motion).toContain('<AnimatedPressable');
     expect(motion).not.toContain("width: '100%', height: '100%', opacity");
   });
 

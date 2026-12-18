@@ -84,7 +84,7 @@ export default function AppIconPicker() {
         initialNumToRender={8}
         maxToRenderPerBatch={8}
         windowSize={5}
-        removeClippedSubviews={Platform.OS === 'android'}
+        removeClippedSubviews={false}
         contentContainerStyle={{ gap: 12, paddingVertical: 4 }}
         renderItem={({ item: [slug, label] }) => (
           <FeedbackPressable accessibilityRole="button" accessibilityLabel={`${label} app icon`} accessibilityState={{ selected: selected === slug }}

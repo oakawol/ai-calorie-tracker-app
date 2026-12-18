@@ -4236,7 +4236,7 @@ export default function RoomChatScreen() {
           maxToRenderPerBatch={8}
           windowSize={7}
           updateCellsBatchingPeriod={16}
-          removeClippedSubviews={Platform.OS === 'android'}
+          removeClippedSubviews={false}
           data={visibleRooms}
           keyExtractor={room => room.id}
           contentContainerStyle={{ paddingBottom: 116, gap: 8 }}
@@ -4663,7 +4663,7 @@ export default function RoomChatScreen() {
         initialNumToRender={16}
         maxToRenderPerBatch={10}
         windowSize={9}
-        removeClippedSubviews={Platform.OS === 'android'}
+        removeClippedSubviews={false}
         ref={listRef}
         data={displayItems}
         keyExtractor={item => item.kind === 'message' ? item.message.id : item.key}

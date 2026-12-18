@@ -542,7 +542,7 @@ export default function RoomProfile({
             initialNumToRender={18}
             maxToRenderPerBatch={12}
             windowSize={7}
-            removeClippedSubviews={Platform.OS === 'android'}
+            removeClippedSubviews={false}
             renderItem={({ item }) => (
               <MediaThumb
                 roomId={room.id}
@@ -566,7 +566,7 @@ export default function RoomProfile({
             initialNumToRender={14}
             maxToRenderPerBatch={10}
             windowSize={7}
-            removeClippedSubviews={Platform.OS === 'android'}
+            removeClippedSubviews={false}
             renderItem={renderDocument}
           />
         ) : (
@@ -583,7 +583,7 @@ export default function RoomProfile({
             initialNumToRender={14}
             maxToRenderPerBatch={10}
             windowSize={7}
-            removeClippedSubviews={Platform.OS === 'android'}
+            removeClippedSubviews={false}
             renderItem={renderLink}
           />
         )}

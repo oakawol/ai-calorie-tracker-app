@@ -1540,7 +1540,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         maxToRenderPerBatch={10}
         windowSize={7}
         updateCellsBatchingPeriod={16}
-        removeClippedSubviews={Platform.OS === 'android'}
+        removeClippedSubviews={false}
         onEndReached={isInverted && hasMoreHistory ? () => { void loadEarlierMessages(); } : undefined}
         onEndReachedThreshold={0.2}
         ListHeaderComponent={!signedIn ? (
@@ -1776,7 +1776,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
               maxToRenderPerBatch={8}
               windowSize={7}
         updateCellsBatchingPeriod={16}
-              removeClippedSubviews={Platform.OS === 'android'}
+              removeClippedSubviews={false}
               contentContainerStyle={{ gap: 8, paddingBottom: 30 }}
               ListEmptyComponent={<EmptyState title="No coach chats yet" message="Tap New coach chat to start." />}
               ListFooterComponent={(

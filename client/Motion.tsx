@@ -42,6 +42,8 @@ export function useReducedMotion(): boolean {
   );
 }
 
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
 export const MotionPressable = React.memo(function MotionPressable({ children, style, disabled, onPressIn, onPressOut, ...props }: PressableProps & { children: React.ReactNode; style?: ViewStyle | ViewStyle[] }) {
   const scale = useRef(new Animated.Value(1)).current;
   const opacity = useRef(new Animated.Value(1)).current;
@@ -54,30 +56,10 @@ export const MotionPressable = React.memo(function MotionPressable({ children, s
   };
   const flatStyle = (StyleSheet.flatten(style) ?? {}) as ViewStyle;
   const baseOpacity = typeof flatStyle.opacity === 'number' ? flatStyle.opacity : 1;
-  const layoutStyle: ViewStyle = {
-    flex: flatStyle.flex,
-    flexGrow: flatStyle.flexGrow,
-    flexShrink: flatStyle.flexShrink,
-    flexBasis: flatStyle.flexBasis,
-    width: flatStyle.width,
-    minWidth: flatStyle.minWidth,
-    maxWidth: flatStyle.maxWidth,
-    height: flatStyle.height,
-    minHeight: flatStyle.minHeight,
-    maxHeight: flatStyle.maxHeight,
-    alignSelf: flatStyle.alignSelf,
-    margin: flatStyle.margin,
-    marginHorizontal: flatStyle.marginHorizontal,
-    marginVertical: flatStyle.marginVertical,
-    marginTop: flatStyle.marginTop,
-    marginBottom: flatStyle.marginBottom,
-    marginLeft: flatStyle.marginLeft,
-    marginRight: flatStyle.marginRight,
-  };
   return (
-    <Pressable
+    <AnimatedPressable
       {...props}
-      style={layoutStyle}
+      style={[style, { opacity: Animated.multiply(opacity, baseOpacity), transform: [...(Array.isArray(flatStyle.transform) ? flatStyle.transform : []), { scale }] }]}
       disabled={disabled}
       hitSlop={props.hitSlop ?? 6}
       pressRetentionOffset={props.pressRetentionOffset ?? 12}
@@ -85,8 +67,8 @@ export const MotionPressable = React.memo(function MotionPressable({ children, s
       onPressIn={event => { if (!disabled) animate(0.965, 0.86, 70); onPressIn?.(event); }}
       onPressOut={event => { animate(1, 1, 110); onPressOut?.(event); }}
     >
-      <Animated.View style={[style, { width: '100%', ...(flatStyle.height !== undefined || flatStyle.flex !== undefined || flatStyle.flexGrow !== undefined ? { height: '100%' as const } : null), opacity: Animated.multiply(opacity, baseOpacity), transform: [...(Array.isArray(flatStyle.transform) ? flatStyle.transform : []), { scale }] }]}>{children}</Animated.View>
-    </Pressable>
+      {children}
+    </AnimatedPressable>
   );
 });
 
@@ -213,8 +195,6 @@ export function AnimatedRing({ size, radius, fraction, color, trackColor, stroke
     </Svg>
   );
 }
-
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 // Drop in Pressable with calm press feedback. Supports style objects,
 // style arrays and pressed style functions like the plain Pressable.
