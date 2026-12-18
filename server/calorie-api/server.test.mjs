@@ -119,11 +119,15 @@ test('health reports scanner not configured and published update', async t => {
   const { base } = await startServer(t);
   const health = await (await fetch(`${base}/health`)).json();
   assert.equal(health.scannerConfigured, false);
-  assert.equal(health.scannerModel, 'alibaba/qwen4-35b-a3b');
-  assert.equal(health.scannerFallbackModel, 'gemini-3.5-flash-lite');
-  assert.equal(health.scannerSecondFallbackModel, 'command-a-vision-07-2025');
+  assert.equal(health.scannerModel, 'alibaba/qwen3.7-flash');
+  assert.equal(health.scannerFallbackModel, 'tencent/hy4-flash');
+  assert.equal(health.scannerSecondFallbackModel, 'gemini-3.5-flash-lite');
+  assert.equal(health.scannerThirdFallbackModel, 'command-a-vision-07-2025');
+  assert.deepEqual(health.scannerChain, ['alibaba/qwen3.7-flash', 'tencent/hy4-flash', 'gemini-3.5-flash-lite', 'command-a-vision-07-2025']);
+  assert.equal(health.scannerExtractionModel, 'alibaba/qwen3.7-flash');
+  assert.equal(health.pollinationsConfigured, false);
   assert.equal(health.vercelGatewayConfigured, false);
-  assert.equal(health.vercelGatewayModel, 'alibaba/qwen4-35b-a3b');
+  assert.equal(health.vercelGatewayModel, 'alibaba/qwen3.7-flash');
   assert.equal(health.scannerProvider, 'vercel-ai-gateway');
   assert.equal(health.scannerVisionFallbackConfigured, false);
   assert.equal(health.scannerMultiImage, true);
@@ -136,7 +140,9 @@ test('health reports scanner not configured and published update', async t => {
   assert.equal(health.typedLoggingModel, '@cf/google/gemma-4-26b-a4b-it');
   assert.equal(health.typedLoggingFallbackModel, 'gemini-3.5-flash-lite');
   assert.equal(health.voiceLoggingLiveModel, 'gemini-transcribe-live-1');
-  assert.equal(health.voiceLoggingParserModel, '@cf/google/gemma-4-26b-a4b-it');
+  assert.equal(health.voiceLoggingParserModel, 'alibaba/qwen3.7-flash');
+  assert.equal(health.voiceLoggingParserFallbackModel, 'tencent/hy4-flash');
+  assert.equal(health.voiceLoggingParserSecondFallbackModel, 'gemini-3.5-flash-lite');
   assert.equal(health.coachVoiceModel, 'gemini-4-live');
   assert.equal(health.coachVoiceFallbackModel, 'gemini-3.8-live');
   assert.equal(health.cohereConfigured, false);
@@ -161,7 +167,7 @@ test('scanner requires login, then reports missing GEMINI_API_KEY clearly', asyn
   assert.match(body.error, /not configured/);
 });
 
-test('voice logging transcribes recorded audio then parses ingredients with Gemma', async t => {
+test('voice logging transcribes recorded audio then parses home meal with Qwen3.7 and no Exa', async t => {
   const calls = [];
   const estimate = {
     food_name: 'Roti aur dal', serving_description: '2 roti, 1 katori dal',
@@ -183,10 +189,12 @@ test('voice logging transcribes recorded audio then parses ingredients with Gemm
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: '2 roti aur ek katori dal' }] } }] }));
       }
-      assert.match(req.url, /gemma-4-26b-a4b-it/);
+      assert.match(req.url, /chat\/completions/);
+      assert.equal(parsed.model, 'alibaba/qwen3.7-flash');
+      assert.equal(parsed.reasoning_effort, 'none');
       assert.match(parsed.messages[0].content, /2 roti aur ek katori dal/);
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ success: true, result: { choices: [{ message: { content: JSON.stringify(estimate) } }] } }));
+      return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(estimate) } }] }));
     });
   });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
@@ -195,9 +203,10 @@ test('voice logging transcribes recorded audio then parses ingredients with Gemm
   const { base } = await startServer(t, {
     GEMINI_API_KEY: 'test-key',
     GEMINI_API_BASE: upstreamBase,
-    CLOUDFLARE_API_TOKEN: 'test-token',
-    CLOUDFLARE_ACCOUNT_ID: 'test-account',
-    CLOUDFLARE_AI_BASE_URL: upstreamBase,
+    AI_GATEWAY_API_KEY: 'test-vercel-key',
+    AI_GATEWAY_API_BASE: upstreamBase,
+    EXA_API_KEY: 'test-exa-key',
+    EXA_SEARCH_API_BASE: `${upstreamBase}/exa-search`,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
   const audioBase64 = Buffer.alloc(3200, 4).toString('base64');
@@ -212,7 +221,9 @@ test('voice logging transcribes recorded audio then parses ingredients with Gemm
   assert.equal(result.ingredients.length, 2);
   assert.equal(result.transcript, '2 roti aur ek katori dal');
   assert.match(calls[0], /gemini-transcribe-1/);
-  assert.match(calls[1], /gemma-4-26b-a4b-it/);
+  assert.match(calls[1], /chat\/completions/);
+  assert.equal(calls.some(url => String(url).startsWith('/exa-search')), false);
+  assert.equal(result.source_badges, undefined);
 });
 
 test('food image requires login then reports missing Cloudflare config clearly', async t => {
@@ -703,6 +714,11 @@ test('front pack photo keeps exact product and asks for unknown pack weight', as
       if (parsed.tools?.[0]?.google_search) {
         return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ exact_match: false }) }] } }] }));
       }
+      if (parsed.contents[0].parts[0].text.includes('Read only the packaged food identity')) {
+        return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+          packaged: true, brand: 'No!ce', food_name: 'No!ce Salted Tapioca Chips No Palm Oil', claims: ['No Palm Oil']
+        }) }] } }] }));
+      }
       assert.match(parsed.contents[0].parts[0].text, /exact brand and exact product/);
       const estimate = { food_name: 'No!ce Salted Tapioca Chips No Palm Oil', brand: 'No!ce', serving_description: '1 pack (~100g)', quantity: '100 g', serving_grams: 100, needs_pack_weight: true, estimated_calories: 140, protein_g: 1, carbs_g: 20, fat_g: 6.5, sodium_mg: 999, saturated_fat_g: 9, confidence: 'high' };
       return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(estimate) }] } }] }));
@@ -969,7 +985,7 @@ test('identity rescue searches Exa when full Gemini and Command estimates fail',
 
 
 
-test('Hy4 Flash reads photo first and extracts Exa packet nutrition first', async t => {
+test('Qwen3.7 Flash reads photo first and extracts Exa packet nutrition first', async t => {
   const models = [];
   const upstream = http.createServer((req, res) => {
     let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
@@ -983,12 +999,14 @@ test('Hy4 Flash reads photo first and extracts Exa packet nutrition first', asyn
       }
       const parsed = JSON.parse(body);
       models.push(parsed.model);
-      assert.equal(parsed.model, 'tencent/hy4-flash');
+      assert.equal(parsed.model, 'alibaba/qwen3.7-flash');
       assert.equal(parsed.reasoning_effort, 'none');
-      assert.ok(parsed.max_tokens >= 2000);
-      const prompt = parsed.messages[0].content.map(part => part.text || '').join('\n');
+      assert.ok(parsed.max_completion_tokens >= 2000);
+      const prompt = typeof parsed.messages[0].content === 'string'
+        ? parsed.messages[0].content
+        : parsed.messages[0].content.map(part => part.text || '').join('\n');
       if (prompt.includes('exa search results')) {
-        assert.equal(parsed.messages[0].content.some(part => part.type === 'image_url'), false);
+        assert.equal(typeof parsed.messages[0].content, 'string');
         return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
           exact_match: true, brand: 'Kurkure', product_name: 'Jowar Puffs', variant: 'Chatpata Masala', price_inr: 20,
           claims: ['Power of Millet', 'Baked Not Fried', 'Made with No Palm Oil'], pack_weight_g: 56.2, serving_size_g: 20,
@@ -1009,6 +1027,8 @@ test('Hy4 Flash reads photo first and extracts Exa packet nutrition first', asyn
   t.after(() => upstream.close());
   const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
   const { base } = await startServer(t, {
+    AI_GATEWAY_API_KEY: 'test-vercel-key',
+    AI_GATEWAY_API_BASE: upstreamBase,
     POLLINATIONS_API_KEY: 'test-pollinations-key',
     POLLINATIONS_API_BASE: upstreamBase,
     EXA_API_KEY: 'test-exa-key',
@@ -1017,12 +1037,14 @@ test('Hy4 Flash reads photo first and extracts Exa packet nutrition first', asyn
   });
   const health = await (await fetch(`${base}/health`)).json();
   assert.equal(health.pollinationsConfigured, true);
-  assert.equal(health.scannerModel, 'tencent/hy4-flash');
-  assert.equal(health.scannerFallbackModel, 'alibaba/qwen4-35b-a3b');
+  assert.equal(health.scannerModel, 'alibaba/qwen3.7-flash');
+  assert.equal(health.scannerFallbackModel, 'tencent/hy4-flash');
   assert.equal(health.scannerSecondFallbackModel, 'gemini-3.5-flash-lite');
-  assert.deepEqual(health.scannerChain, ['tencent/hy4-flash', 'alibaba/qwen4-35b-a3b', 'gemini-3.5-flash-lite', 'command-a-vision-07-2025']);
-  assert.equal(health.scannerExtractionModel, 'tencent/hy4-flash');
-  assert.equal(health.scannerProvider, 'pollinations');
+  assert.equal(health.scannerThirdFallbackModel, 'command-a-vision-07-2025');
+  assert.deepEqual(health.scannerChain, ['alibaba/qwen3.7-flash', 'tencent/hy4-flash', 'gemini-3.5-flash-lite', 'command-a-vision-07-2025']);
+  assert.equal(health.scannerExtractionModel, 'alibaba/qwen3.7-flash');
+  assert.equal(health.scannerExtractionFallbackModel, 'tencent/hy4-flash');
+  assert.equal(health.scannerProvider, 'vercel-ai-gateway');
   const response = await fetch(`${base}/scanner/photo`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
     body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.alloc(300, 7).toString('base64') }),
@@ -1031,22 +1053,24 @@ test('Hy4 Flash reads photo first and extracts Exa packet nutrition first', asyn
   const result = await response.json();
   assert.equal(result.pack_weight_grams, 56.2);
   assert.equal(result.estimated_calories, 292);
-  assert.deepEqual(models, ['tencent/hy4-flash', 'tencent/hy4-flash']);
+  assert.deepEqual(models, ['alibaba/qwen3.7-flash', 'alibaba/qwen3.7-flash']);
 });
 
-test('Hy4 invalid JSON falls back to Qwen', async t => {
+test('Qwen3.7 invalid JSON falls back to Hy4 Pollinations', async t => {
   const models = [];
   const upstream = http.createServer((req, res) => {
     let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
       const parsed = JSON.parse(body);
       models.push(parsed.model);
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      if (parsed.model === 'tencent/hy4-flash') {
+      if (parsed.model === 'alibaba/qwen3.7-flash') {
         assert.equal(parsed.reasoning_effort, 'none');
-        assert.ok(parsed.max_tokens >= 2000);
+        assert.ok(parsed.max_completion_tokens >= 2000);
         return res.end(JSON.stringify({ choices: [{ message: { content: 'not json' } }] }));
       }
-      assert.equal(parsed.model, 'alibaba/qwen4-35b-a3b');
+      assert.equal(parsed.model, 'tencent/hy4-flash');
+      assert.equal(parsed.reasoning_effort, 'none');
+      assert.ok(parsed.max_tokens >= 2000);
       return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
         food_name: 'Dal and chapati', serving_description: '1 plate', quantity: '1 plate',
         estimated_calories: 520, protein_g: 18, carbs_g: 78, fat_g: 14, fiber_g: 9, sugar_g: 4,
@@ -1074,10 +1098,10 @@ test('Hy4 invalid JSON falls back to Qwen', async t => {
   });
   assert.equal(response.status, 200);
   assert.equal((await response.json()).food_name, 'Dal and chapati');
-  assert.deepEqual(models, ['tencent/hy4-flash', 'alibaba/qwen4-35b-a3b']);
+  assert.deepEqual(models, ['alibaba/qwen3.7-flash', 'tencent/hy4-flash']);
 });
 
-test('Vercel Qwen reads photo first', async t => {
+test('Vercel Qwen3.7 reads photo first with reasoning none', async t => {
   const calls = [];
   const upstream = http.createServer((req, res) => {
     let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
@@ -1085,7 +1109,9 @@ test('Vercel Qwen reads photo first', async t => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       if (String(req.url).startsWith('/chat/completions')) {
         const parsed = JSON.parse(body);
-        assert.equal(parsed.model, 'alibaba/qwen4-35b-a3b');
+        assert.equal(parsed.model, 'alibaba/qwen3.7-flash');
+        assert.equal(parsed.reasoning_effort, 'none');
+        assert.ok(parsed.max_completion_tokens >= 2000);
         return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
           food_name: 'Dal and chapati', serving_description: '1 plate', quantity: '1 plate',
           estimated_calories: 520, protein_g: 18, carbs_g: 78, fat_g: 14, fiber_g: 9, sugar_g: 4,
@@ -1124,6 +1150,161 @@ test('Vercel Qwen reads photo first', async t => {
   assert.equal(result.food_name, 'Dal and chapati');
   assert.equal(result.estimated_calories, 520);
   assert.ok(String(calls[0]).startsWith('/chat/completions'));
+});
+
+
+test('Qwen3.7 packet not validated by Exa falls back to Hy4 identity and Exa', async t => {
+  const models = [];
+  let exaCalls = 0;
+  const upstream = http.createServer((req, res) => {
+    let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (String(req.url).startsWith('/exa-search')) {
+        exaCalls += 1;
+        const parsed = JSON.parse(body);
+        if (/Matpata/.test(parsed.query)) return res.end(JSON.stringify({ results: [] }));
+        return res.end(JSON.stringify({ results: [{
+          title: 'Kurkure Chatpata Masala Jowar Puffs 56.2 g',
+          url: 'https://blinkit.com/prn/kurkure-chatpata-masala-jowar-puffs/prid/751634',
+          highlights: ['Rs 20. Per 100 g: 519 kcal, protein 6.7 g, carbs 59.2 g, fat 28.4 g, sugar 3.4 g, sodium 645 mg, saturated fat 6.3 g.'],
+        }] }));
+      }
+      if (!body) return res.end(JSON.stringify({ hits: [], products: [] }));
+      const parsed = JSON.parse(body);
+      models.push(parsed.model);
+      const prompt = typeof parsed.messages[0].content === 'string'
+        ? parsed.messages[0].content
+        : parsed.messages[0].content.map(part => part.text || '').join('\n');
+      if (prompt.includes('exa search results')) {
+        return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
+          exact_match: true, brand: 'Kurkure', product_name: 'Jowar Puffs', variant: 'Chatpata Masala', price_inr: 20,
+          claims: ['Made with No Palm Oil'], pack_weight_g: 56.2, serving_size_g: 20, candidate_weights_g: [56.2],
+          nutrition_per_100g: { calories_kcal: 519, protein_g: 6.7, carbs_g: 59.2, fat_g: 28.4, sugar_g: 3.4, sodium_mg: 645, saturated_fat_g: 6.3 },
+          source_name: 'Blinkit', source_url: 'https://blinkit.com/prn/kurkure-chatpata-masala-jowar-puffs/prid/751634', confidence: 'high'
+        }) } }] }));
+      }
+      const variant = parsed.model === 'alibaba/qwen3.7-flash' ? 'Matpata Masala' : 'Chatpata Masala';
+      return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
+        food_name: `Kurkure Jowar Puffs ${variant}`, brand: 'Kurkure', product_variant: variant, price_inr: 20,
+        claims: ['Made with No Palm Oil'], printed_per_serve_calories: 104,
+        serving_description: '1 pack', needs_pack_weight: true, estimated_calories: 104, protein_g: 1, carbs_g: 12, fat_g: 6, confidence: 'medium'
+      }) } }] }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
+  const { base } = await startServer(t, {
+    AI_GATEWAY_API_KEY: 'test-vercel-key', AI_GATEWAY_API_BASE: upstreamBase,
+    POLLINATIONS_API_KEY: 'test-pollinations-key', POLLINATIONS_API_BASE: upstreamBase,
+    EXA_API_KEY: 'test-exa-key', EXA_SEARCH_API_BASE: `${upstreamBase}/exa-search`,
+    OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
+  });
+  const response = await fetch(`${base}/scanner/photo`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.alloc(300, 7).toString('base64') }),
+  });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.product_variant, 'Chatpata Masala');
+  assert.equal(result.pack_weight_grams, 56.2);
+  assert.equal(result.estimated_calories, 292);
+  assert.deepEqual(result.source_badges, ['front', 'web_search', 'unknown']);
+  assert.equal(models[0], 'alibaba/qwen3.7-flash');
+  assert.ok(models.includes('tencent/hy4-flash'));
+  assert.ok(exaCalls >= 2);
+});
+
+test('voice branded item uses Exa and Qwen3.7 extraction with Web matched badge', async t => {
+  const models = [];
+  const upstream = http.createServer((req, res) => {
+    let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (String(req.url).startsWith('/exa-search')) {
+        const parsed = JSON.parse(body);
+        assert.match(parsed.query, /Kurkure Jowar Puffs Chatpata Masala/);
+        return res.end(JSON.stringify({ results: [{
+          title: 'Kurkure Chatpata Masala Jowar Puffs 56.2 g',
+          url: 'https://blinkit.com/prn/kurkure-chatpata-masala-jowar-puffs/prid/751634',
+          highlights: ['Rs 20. Per 100 g: 519 kcal, protein 6.7 g, carbs 59.2 g, fat 28.4 g, sugar 3.4 g, sodium 645 mg, saturated fat 6.3 g.'],
+        }] }));
+      }
+      const parsed = JSON.parse(body);
+      models.push(parsed.model);
+      assert.equal(parsed.model, 'alibaba/qwen3.7-flash');
+      assert.equal(parsed.reasoning_effort, 'none');
+      const prompt = parsed.messages[0].content;
+      if (prompt.includes('exa search results')) {
+        return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
+          exact_match: true, brand: 'Kurkure', product_name: 'Jowar Puffs', variant: 'Chatpata Masala', price_inr: 20,
+          claims: [], pack_weight_g: 56.2, serving_size_g: 20, candidate_weights_g: [56.2],
+          nutrition_per_100g: { calories_kcal: 519, protein_g: 6.7, carbs_g: 59.2, fat_g: 28.4, sugar_g: 3.4, sodium_mg: 645, saturated_fat_g: 6.3 },
+          source_name: 'Blinkit', source_url: 'https://blinkit.com/prn/kurkure-chatpata-masala-jowar-puffs/prid/751634', confidence: 'high'
+        }) } }] }));
+      }
+      return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
+        food_name: 'Kurkure Jowar Puffs Chatpata Masala', brand: 'Kurkure', product_variant: 'Chatpata Masala', price_inr: 20,
+        needs_pack_weight: true, serving_description: '1 pack', estimated_calories: 292, protein_g: 3.8, carbs_g: 33.3, fat_g: 16,
+        fiber_g: 2, sugar_g: 1.9, confidence: 'medium',
+        ingredients: [{ name: 'Kurkure Jowar Puffs Chatpata Masala', quantity: '1 pack', source: 'label unknown', estimated_calories: 292, protein_g: 3.8, carbs_g: 33.3, fat_g: 16, fiber_g: 2, sugar_g: 1.9 }],
+      }) } }] }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
+  const { base } = await startServer(t, {
+    AI_GATEWAY_API_KEY: 'test-vercel-key', AI_GATEWAY_API_BASE: upstreamBase,
+    EXA_API_KEY: 'test-exa-key', EXA_SEARCH_API_BASE: `${upstreamBase}/exa-search`,
+    OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
+  });
+  const response = await fetch(`${base}/scanner/voice`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({ text: 'ek Kurkure Jowar Puffs Chatpata Masala 20 rupees wala pack khaya' }),
+  });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.pack_weight_grams, 56.2);
+  assert.equal(result.estimated_calories, 292);
+  assert.equal(result.sodium_mg, 362);
+  assert.deepEqual(result.source_badges, ['web_search', 'unknown']);
+  assert.deepEqual(models, ['alibaba/qwen3.7-flash', 'alibaba/qwen3.7-flash']);
+});
+
+test('voice branded item with no exact Exa match stays unknown and unconfirmed', async t => {
+  const upstream = http.createServer((req, res) => {
+    let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (String(req.url).startsWith('/exa-search')) return res.end(JSON.stringify({ results: [] }));
+      if (!body) return res.end(JSON.stringify({ hits: [], products: [] }));
+      const parsed = JSON.parse(body);
+      assert.equal(parsed.model, 'alibaba/qwen3.7-flash');
+      return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
+        food_name: 'Unknown Brand Mystery Bar', brand: 'Unknown Brand', product_variant: 'Mystery Bar',
+        needs_pack_weight: true, serving_description: '1 pack', estimated_calories: 180, protein_g: 8, carbs_g: 22, fat_g: 7,
+        fiber_g: 2, sugar_g: 9, confidence: 'high',
+        ingredients: [{ name: 'Unknown Brand Mystery Bar', quantity: '1 pack', source: 'label unknown', estimated_calories: 180, protein_g: 8, carbs_g: 22, fat_g: 7, fiber_g: 2, sugar_g: 9 }],
+      }) } }] }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
+  const { base } = await startServer(t, {
+    AI_GATEWAY_API_KEY: 'test-vercel-key', AI_GATEWAY_API_BASE: upstreamBase,
+    EXA_API_KEY: 'test-exa-key', EXA_SEARCH_API_BASE: `${upstreamBase}/exa-search`,
+    OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
+  });
+  const response = await fetch(`${base}/scanner/voice`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({ text: 'ek Unknown Brand Mystery Bar pack khaya' }),
+  });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.needs_pack_weight, true);
+  assert.equal(result.pack_weight_grams, undefined);
+  assert.equal(result.confidence, 'medium');
+  assert.deepEqual(result.source_badges, ['unknown']);
 });
 
 test('packet scan sends front and back label together to Gemini 3.5 Flash Lite', async t => {
@@ -1255,7 +1436,7 @@ test('packet scan sends both photos to Gemini and unknown values stay unknown', 
       ],
     }),
   })).json();
-  assert.equal(calls.length, 9);
+  assert.equal(calls.length, 10);
   assert.equal(calls.some(url => url.includes('gemma-4')), false);
   assert.equal(result.needs_pack_weight, true);
   assert.equal(result.serving_description, '1 pack');
