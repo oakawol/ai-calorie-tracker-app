@@ -5498,6 +5498,26 @@ export default function RoomChatScreen() {
               >
                 <Download size={22} color="#FFFFFF" strokeWidth={2.4} />
               </FeedbackPressable>
+              {!!fullImage.album?.length && fullImage.album.findIndex(item => item.id === fullImage.message.id) > 0 && (
+                <FeedbackPressable
+                  accessibilityLabel="Previous photo"
+                  onPress={() => { void hapticButtonPress(); navigateFullImage(-1); }}
+                  style={{ position: 'absolute', left: 14, top: '50%', marginTop: -24, width: 48, height: 48, borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,0.46)', backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center', shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}
+                >
+                  <GuardedBlurView intensity={55} tint="dark" fallbackColor="rgba(18,18,24,0.42)" />
+                  <ChevronLeft size={27} color="#FFFFFF" strokeWidth={2.6} />
+                </FeedbackPressable>
+              )}
+              {!!fullImage.album?.length && fullImage.album.findIndex(item => item.id === fullImage.message.id) < fullImage.album.length - 1 && (
+                <FeedbackPressable
+                  accessibilityLabel="Next photo"
+                  onPress={() => { void hapticButtonPress(); navigateFullImage(1); }}
+                  style={{ position: 'absolute', right: 14, top: '50%', marginTop: -24, width: 48, height: 48, borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,0.46)', backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center', shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}
+                >
+                  <GuardedBlurView intensity={55} tint="dark" fallbackColor="rgba(18,18,24,0.42)" />
+                  <ChevronRight size={27} color="#FFFFFF" strokeWidth={2.6} />
+                </FeedbackPressable>
+              )}
               <Animated.View
                 style={{ position: 'absolute', left: 12, right: 12, bottom: composerBottom, minHeight: 54, borderRadius: 27, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.62)', flexDirection: 'row', alignItems: 'flex-end', paddingLeft: 16, paddingRight: 5, paddingVertical: 5, shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}
               >
