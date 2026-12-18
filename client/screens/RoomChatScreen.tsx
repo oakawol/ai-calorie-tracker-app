@@ -1030,7 +1030,6 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false }:
   const [uri, setUri] = useState<string | null>(() => localNeedsPreview || localNeedsOrientation ? null : message.localUri ?? roomMediaThumbCachedUriSync(roomId, message));
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    if (safeMode) return;
     let alive = true;
     setFailed(false);
     if (message.localUri) {
@@ -1056,9 +1055,9 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false }:
   }, [roomId, message.id, message.localUri, safeMode]);
   const sticker = isRoomStickerImage(message);
   if (safeMode) return (
-    <FeedbackPressable accessibilityLabel="Open photo full screen" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} style={[styles.imageBox, { alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#1F2937' }]}>
-      <Text style={{ color: '#FFFFFF', fontSize: 28, lineHeight: 34 }}>📷</Text>
-      <Text style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '900' }}>Tap to view photo</Text>
+    <FeedbackPressable accessibilityLabel="Open photo full screen" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} style={[styles.imageBox, { overflow: 'hidden', backgroundColor: '#1F2937' }]}>
+      {!!uri && <FastImage uri={uri} recyclingKey={message.id} cachePolicy="disk" style={{ width: '100%', height: '100%' }} resizeMode="cover" />}
+      {!uri && <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 }}><Text style={{ color: '#FFFFFF', fontSize: 28, lineHeight: 34 }}>📷</Text><Text style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '900' }}>Tap to view photo</Text></View>}
     </FeedbackPressable>
   );
   if (failed) return <Text style={{ color: '#FF967D', fontSize: 13 }}>Photo could not load.</Text>;
@@ -1132,13 +1131,19 @@ function AlbumBubble({ roomId, messages, onOpen, onLongPress, safeMode = false }
   const sorted = useMemo(() => [...messages].sort((a, b) => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt), [messages]);
   const shown = sorted.slice(0, 5);
   const extra = sorted.length - shown.length;
-  if (safeMode) return (
-    <FeedbackPressable accessibilityLabel={`Open ${sorted.length} photos`} onPress={() => sorted[0] && onOpen(sorted[0], sorted)} onLongPress={() => sorted[0] && onLongPress(sorted[0])} style={{ width: 264, height: 190, borderRadius: 18, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#1F2937' }}>
-      <Text style={{ color: '#FFFFFF', fontSize: 34, lineHeight: 40 }}>📷</Text>
-      <Text style={{ color: '#FFFFFF', fontSize: 17, lineHeight: 22, fontWeight: '900' }}>{sorted.length} photos</Text>
-      <Text style={{ color: '#D1D5DB', fontSize: 13, lineHeight: 17, fontWeight: '700' }}>Tap to view</Text>
-    </FeedbackPressable>
-  );
+  if (safeMode) {
+    const preview = sorted.slice(0, 4);
+    const rest = sorted.length - preview.length;
+    return (
+      <View style={{ width: 264, maxWidth: '100%', borderRadius: 18, overflow: 'hidden', backgroundColor: '#1F2937' }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 3 }}>
+          {preview.map((message, index) => (
+            <AlbumTile key={message.id} roomId={roomId} message={message} overlay={index === preview.length - 1 && rest > 0 ? `+${rest}` : undefined} onPress={() => onOpen(message, sorted)} onLongPress={() => onLongPress(message)} style={{ width: preview.length === 1 ? 264 : 130, height: preview.length <= 2 ? 190 : 94 }} />
+          ))}
+        </View>
+      </View>
+    );
+  }
   const width = 264;
   const gap = 3;
   const tile = (index: number) => {
