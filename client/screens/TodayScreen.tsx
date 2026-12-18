@@ -11,8 +11,6 @@ import {
 } from 'lucide-react-native';
 import HydrationCard, { waterTotalMl } from '../HydrationCard';
 import { LowChips, microSummary, useFoodCatalogueReady } from '../MicronutrientsCard';
-import PixelAvatar from '../PixelAvatar';
-import { useUserPixelSprite } from '../PixelAvatarPicker';
 import StepsDetailModal from '../StepsDetailModal';
 import FestivalHomeDecoration from '../FestivalHomeDecoration';
 import AmbientGlowBackdrop from '../AmbientGlowBackdrop';
@@ -63,8 +61,8 @@ const TargetRing = React.memo(function TargetRing({ label, value, fraction, done
   </View>;
 });
 
-const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, burnKcal, distanceKm, spriteId, onPress, unitSystem }: {
-  steps: number | null; goal: number; burnKcal: number | null; distanceKm: number | null; spriteId: string; onPress: () => void; unitSystem: 'metric' | 'imperial';
+const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, burnKcal, distanceKm, onPress, unitSystem }: {
+  steps: number | null; goal: number; burnKcal: number | null; distanceKm: number | null; onPress: () => void; unitSystem: 'metric' | 'imperial';
 }) {
   useAppTheme();
   const { width } = useWindowDimensions();
@@ -115,14 +113,26 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
     <GuardedBlurView intensity={45} tint={isDarkTheme ? 'dark' : 'light'} fallbackColor={glassCardBg} />
     <View style={{ padding: compact ? 13 : 16, gap: 11, backgroundColor: 'transparent' }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: compact ? 9 : 12 }}>
-        <View style={{ width: compact ? 46 : 54, height: compact ? 46 : 54, borderRadius: 16, overflow: 'hidden', borderWidth: 1, borderColor: glassBorder, backgroundColor: glassInnerBg, alignItems: 'center', justifyContent: 'center' }}>
-          <PixelAvatar spriteId={spriteId} size={compact ? 44 : 52} pose="walking" bare interactive={false} breathing={false} />
+        <View
+          style={{
+            width: compact ? 46 : 52,
+            height: compact ? 46 : 52,
+            borderRadius: 16,
+            borderWidth: 1,
+            borderColor: isDarkTheme ? 'rgba(255,138,61,0.34)' : 'rgba(232,93,4,0.24)',
+            backgroundColor: isDarkTheme ? 'rgba(255,138,61,0.14)' : 'rgba(232,93,4,0.10)',
+            alignItems: 'center',
+            justifyContent: 'center',
+            shadowColor: C.orange,
+            shadowOpacity: isDarkTheme ? 0.35 : 0.18,
+            shadowRadius: 10,
+            shadowOffset: { width: 0, height: 2 },
+          }}
+        >
+          <Footprints color={C.coral} size={compact ? 22 : 25} strokeWidth={2.2} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <PhaseOneAnimation kind="footprints" size={30} active={focused} loop fallback={<Footprints color={C.red} size={17} />} />
-            <Text style={{ color: C.muted, fontSize: compact ? 10 : 11, lineHeight: 15, fontWeight: '900', letterSpacing: compact ? 0.9 : 1.4, includeFontPadding: true }}>TODAY’S STEPS</Text>
-          </View>
+          <Text style={{ color: C.muted, fontSize: compact ? 10 : 11, lineHeight: 15, fontWeight: '900', letterSpacing: compact ? 0.9 : 1.4, includeFontPadding: true }}>TODAY’S STEPS</Text>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.12} style={{ color: C.text, fontSize: compact ? 23 : 27, lineHeight: compact ? 29 : 32, includeFontPadding: true, fontWeight: '900', letterSpacing: -0.7 }}>
             {steps === null ? 'Steps' : steps.toLocaleString()}<Text style={{ color: C.muted, fontSize: compact ? 11.5 : 13, fontWeight: '800' }}> / {goal.toLocaleString()} goal</Text>
           </Text>
@@ -187,7 +197,6 @@ export default function TodayScreen() {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = width < 380;
-  const { spriteId: avatarId } = useUserPixelSprite(owner ?? n.profile.displayName, n.profile.avatarId);
 
   useFocusEffect(useCallback(() => {
     void n.healthSyncMessage;
@@ -301,7 +310,7 @@ export default function TodayScreen() {
       </View>
       <FestivalHomeDecoration />
       <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={health?.activeCalories ?? burn?.steps ?? null}
-        distanceKm={steps === null ? null : stepsDistanceKm(steps, n.profile.height)} spriteId={avatarId} onPress={openSteps} unitSystem={n.appSettings.unitSystem} />
+        distanceKm={steps === null ? null : stepsDistanceKm(steps, n.profile.height)} onPress={openSteps} unitSystem={n.appSettings.unitSystem} />
 
       <Card style={{ alignItems: 'center', gap: 12, paddingTop: 20 }}>
         <Text style={[s.eyebrow, { alignSelf: 'flex-start', color: C.blue, lineHeight: 18 }]}>TODAY CALORIES</Text>
