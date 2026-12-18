@@ -3838,8 +3838,8 @@ function serializeRoomMessage(row, members, viewerId = null) {
   const delivered = read || (others.length > 0 && others.every(member => Math.max(member.last_delivered_at || 0, member.last_read_at || 0) >= row.created_at));
   let reply = null;
   if (row.reply_to) {
-    const target = db.prepare('SELECT id, user_id, sender_name, kind, text, deleted FROM room_messages WHERE id = ? AND room_id = ?').get(row.reply_to, row.room_id);
-    if (target) reply = { id: target.id, userId: target.user_id, senderName: members.some(member => member.user_id === target.user_id) ? memberName(members.find(member => member.user_id === target.user_id)) : target.sender_name, kind: target.kind, text: target.deleted ? '' : target.text.slice(0, 200), deleted: target.deleted === 1 };
+    const target = db.prepare('SELECT id, user_id, sender_name, kind, text, deleted, duration_ms, bytes, media_name FROM room_messages WHERE id = ? AND room_id = ?').get(row.reply_to, row.room_id);
+    if (target) reply = { id: target.id, userId: target.user_id, senderName: members.some(member => member.user_id === target.user_id) ? memberName(members.find(member => member.user_id === target.user_id)) : target.sender_name, kind: target.kind, text: target.deleted ? '' : target.text.slice(0, 200), deleted: target.deleted === 1, durationMs: target.duration_ms || 0, bytes: target.bytes || 0, fileName: target.media_name || undefined };
   }
   return {
     id: row.id, roomId: row.room_id, userId: row.user_id, senderName: members.some(member => member.user_id === row.user_id) ? memberName(members.find(member => member.user_id === row.user_id)) : row.sender_name,

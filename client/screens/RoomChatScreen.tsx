@@ -3912,7 +3912,7 @@ export default function RoomChatScreen() {
                 {message.replyTo.userId === me ? 'You' : message.replyTo.senderName}
               </Text>
               <Text numberOfLines={1} ellipsizeMode="tail" style={{ color: own ? dm.ownMeta : dm.muted, fontSize: 12.5, lineHeight: 17, marginTop: 1 }}>
-                {replyCardSummary({ kind: message.replyTo.kind, text: message.replyTo.text, senderName: message.replyTo.senderName, deleted: message.replyTo.deleted }).text}
+                {replyCardSummary({ kind: message.replyTo.kind, text: message.replyTo.text, senderName: message.replyTo.senderName, deleted: message.replyTo.deleted, durationMs: message.replyTo.durationMs, bytes: message.replyTo.bytes, fileName: message.replyTo.fileName }).text}
               </Text>
             </FeedbackPressable>
           )}

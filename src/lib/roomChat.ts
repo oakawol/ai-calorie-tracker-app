@@ -69,7 +69,7 @@ export interface RoomMessage {
   senderAvatar?: string;
   kind: 'text' | 'image' | 'voice' | 'video' | 'document' | 'steps' | 'game' | 'deleted' | 'system';
   text: string;
-  replyTo: { id: string; userId?: string; senderName: string; kind: string; text: string; deleted: boolean } | null;
+  replyTo: { id: string; userId?: string; senderName: string; kind: string; text: string; deleted: boolean; durationMs?: number; bytes?: number; fileName?: string } | null;
   mimeType?: string;
   bytes: number;
   originalMimeType?: string;
