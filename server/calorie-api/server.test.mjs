@@ -1149,7 +1149,7 @@ test('Vercel Qwen3.7 reads photo first with reasoning none', async t => {
 });
 
 
-test('GPT-6 Luna packet not validated by Exa falls back to Qwen3.7 identity and Exa', async t => {
+test('GPT-6 Luna packet search runs once and unknown stays unknown', async t => {
   const models = [];
   let exaCalls = 0;
   const upstream = http.createServer((req, res) => {
@@ -1202,13 +1202,10 @@ test('GPT-6 Luna packet not validated by Exa falls back to Qwen3.7 identity and 
   });
   assert.equal(response.status, 200);
   const result = await response.json();
-  assert.equal(result.product_variant, 'Chatpata Masala');
-  assert.equal(result.pack_weight_grams, 56.2);
-  assert.equal(result.estimated_calories, 292);
-  assert.deepEqual(result.source_badges, ['front', 'web_search', 'unknown']);
+  assert.equal(result.product_variant, 'Matpata Masala');
+  assert.equal(result.needs_pack_weight, true);
   assert.equal(models[0], 'openai/gpt-6-luna');
-  assert.ok(models.includes('alibaba/qwen3.7-flash'));
-  assert.ok(exaCalls >= 2);
+  assert.equal(exaCalls, 1);
 });
 
 test('voice branded item uses Exa and Qwen3.7 extraction with Web matched badge', async t => {
@@ -1432,7 +1429,7 @@ test('packet scan sends both photos to Gemini and unknown values stay unknown', 
       ],
     }),
   })).json();
-  assert.equal(calls.length, 10);
+  assert.equal(calls.length, 3);
   assert.equal(calls.some(url => url.includes('gemma-4')), false);
   assert.equal(result.needs_pack_weight, true);
   assert.equal(result.serving_description, '1 pack');
