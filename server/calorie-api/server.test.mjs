@@ -116,12 +116,12 @@ test('health reports scanner not configured and published update', async t => {
   const { base } = await startServer(t);
   const health = await (await fetch(`${base}/health`)).json();
   assert.equal(health.scannerConfigured, false);
-  assert.equal(health.scannerModel, 'gemini-3.5-flash-lite');
-  assert.equal(health.scannerFallbackModel, 'command-a-vision-07-2025');
-  assert.equal(health.scannerSecondFallbackModel, 'alibaba/qwen4-35b-a3b');
+  assert.equal(health.scannerModel, 'alibaba/qwen4-35b-a3b');
+  assert.equal(health.scannerFallbackModel, 'gemini-3.5-flash-lite');
+  assert.equal(health.scannerSecondFallbackModel, 'command-a-vision-07-2025');
   assert.equal(health.vercelGatewayConfigured, false);
   assert.equal(health.vercelGatewayModel, 'alibaba/qwen4-35b-a3b');
-  assert.equal(health.scannerProvider, 'google-gemini');
+  assert.equal(health.scannerProvider, 'vercel-ai-gateway');
   assert.equal(health.scannerVisionFallbackConfigured, false);
   assert.equal(health.scannerMultiImage, true);
   assert.equal(health.foodSpriteConfigured, false);
@@ -645,7 +645,7 @@ test('food photo and label go straight to Gemini', async t => {
   assert.equal(geminiCalls, 2);
 });
 
-test('meal photo starts with Gemini 3.5 Flash Lite then Command A Vision', async t => {
+test('meal photo without Qwen key starts with Gemini then Command', async t => {
   const calls = [];
   const upstream = http.createServer((req, res) => {
     let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
@@ -965,7 +965,7 @@ test('identity rescue searches Exa when full Gemini and Command estimates fail',
 });
 
 
-test('Vercel Qwen rescues photo after Gemini and Command fail', async t => {
+test('Vercel Qwen reads photo first', async t => {
   const calls = [];
   const upstream = http.createServer((req, res) => {
     let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
@@ -1011,7 +1011,7 @@ test('Vercel Qwen rescues photo after Gemini and Command fail', async t => {
   const result = await response.json();
   assert.equal(result.food_name, 'Dal and chapati');
   assert.equal(result.estimated_calories, 520);
-  assert.ok(calls.some(url => String(url).startsWith('/chat/completions')));
+  assert.ok(String(calls[0]).startsWith('/chat/completions'));
 });
 
 test('packet scan sends front and back label together to Gemini 3.5 Flash Lite', async t => {
