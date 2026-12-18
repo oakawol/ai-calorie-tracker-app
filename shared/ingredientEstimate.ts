@@ -48,19 +48,23 @@ export function cleanIngredientEstimates(value: unknown): IngredientEstimate[] |
     }
     const data = item as Record<string, unknown>;
     const name = cleanText(data.name, 120);
-    const quantity = cleanText(data.quantity, 80);
-    const source = cleanText(data.source, 120);
-    const calories = cleanNumber(data.estimated_calories, 20000);
+    const quantity = cleanText(data.quantity, 80) ?? '1 serving';
+    const source = cleanText(data.source, 120) ?? 'AI estimate';
+    let calories = cleanNumber(data.estimated_calories, 20000);
     const protein = cleanNumber(data.protein_g, 3000);
     const carbs = cleanNumber(data.carbs_g, 3000);
     const fat = cleanNumber(data.fat_g, 3000);
-    const fiber = data.fiber_g === undefined ? undefined : cleanNumber(data.fiber_g, 1000);
-    const sugar = data.sugar_g === undefined ? undefined : cleanNumber(data.sugar_g, 1000);
-    if (!name || !quantity || !source || calories === null || protein === null || carbs === null || fat === null ||
-        fiber === null || sugar === null ||
-        (fiber !== undefined && fiber > carbs + 0.2) ||
-        (sugar !== undefined && sugar > carbs + 0.2) ||
+    let fiber = data.fiber_g === undefined ? undefined : cleanNumber(data.fiber_g, 1000) ?? undefined;
+    let sugar = data.sugar_g === undefined ? undefined : cleanNumber(data.sugar_g, 1000) ?? undefined;
+    if (carbs !== null && fiber !== undefined && fiber > carbs + 0.2) fiber = undefined;
+    if (carbs !== null && sugar !== undefined && sugar > carbs + 0.2) sugar = undefined;
+    if (calories !== null && protein !== null && carbs !== null && fat !== null &&
         !macroCaloriesPlausible(calories, protein, carbs, fat, fiber)) {
+      const knownFiber = fiber ?? 0;
+      calories = Math.round(protein * 4 + Math.max(0, carbs - knownFiber) * 4 + knownFiber * 2 + fat * 9);
+    }
+    if (!name || calories === null || protein === null || carbs === null || fat === null ||
+        (calories === 0 && protein === 0 && carbs === 0 && fat === 0)) {
       throw new Error('The ingredient breakdown was incomplete. Please try again.');
     }
     return {
@@ -153,21 +157,17 @@ export function normalizeEstimateIngredients(
   const totals = ingredientTotals(ingredients);
   const calorieTolerance = Math.max(3, ingredients.length);
   const macroTolerance = Math.max(0.25, ingredients.length * 0.11);
-  if (!close(estimate.estimated_calories, totals.estimated_calories, calorieTolerance) ||
-      !close(estimate.protein_g, totals.protein_g, macroTolerance) ||
-      !close(estimate.carbs_g, totals.carbs_g, macroTolerance) ||
-      !close(estimate.fat_g, totals.fat_g, macroTolerance) ||
-      (totals.fiber_g !== undefined && estimate.fiber_g !== undefined &&
-        !close(estimate.fiber_g, totals.fiber_g, macroTolerance)) ||
-      (totals.sugar_g !== undefined && estimate.sugar_g !== undefined &&
-        !close(estimate.sugar_g, totals.sugar_g, macroTolerance)) ||
-      !macroCaloriesPlausible(
-        totals.estimated_calories,
-        totals.protein_g,
-        totals.carbs_g,
-        totals.fat_g,
-        totals.fiber_g,
-      )) {
+  const totalMismatch = !close(estimate.estimated_calories, totals.estimated_calories, calorieTolerance) ||
+    !close(estimate.protein_g, totals.protein_g, macroTolerance) ||
+    !close(estimate.carbs_g, totals.carbs_g, macroTolerance) ||
+    !close(estimate.fat_g, totals.fat_g, macroTolerance);
+  if (!macroCaloriesPlausible(
+    totals.estimated_calories,
+    totals.protein_g,
+    totals.carbs_g,
+    totals.fat_g,
+    totals.fiber_g,
+  )) {
     throw new Error('The nutrition total did not match the ingredient breakdown. Please try again.');
   }
 
@@ -179,6 +179,7 @@ export function normalizeEstimateIngredients(
   } = estimate;
   return {
     ...rest,
+    ...(totalMismatch && estimate.confidence === 'high' ? { confidence: 'medium' as const } : {}),
     estimated_calories: totals.estimated_calories,
     protein_g: totals.protein_g,
     carbs_g: totals.carbs_g,

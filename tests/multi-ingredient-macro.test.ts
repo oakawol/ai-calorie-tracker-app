@@ -32,8 +32,8 @@ describe('multi ingredient macro validation', () => {
     expect(ingredientTotals(result.ingredients!).known_sugar_g).toBe(43.2);
   });
 
-  it('rejects the old one banana total against two ingredient cards', () => {
-    expect(() => validateEstimate({
+  it('repairs the old one banana total from two ingredient cards', () => {
+    const result = validateEstimate({
       ...exact,
       estimated_calories: 394,
       protein_g: 21.5,
@@ -41,7 +41,30 @@ describe('multi ingredient macro validation', () => {
       fat_g: 18,
       fiber_g: 8,
       sugar_g: 19.5,
-    }, { requireIngredients: true })).toThrow('did not match the ingredient breakdown');
+      confidence: 'high',
+    }, { requireIngredients: true });
+    expect(result.estimated_calories).toBe(580);
+    expect(result.protein_g).toBe(22.2);
+    expect(result.carbs_g).toBe(81.9);
+    expect(result.confidence).toBe('medium');
+  });
+
+  it('accepts model cards with missing source and invalid optional nutrients', () => {
+    const result = validateEstimate({
+      ...exact,
+      ingredients: exact.ingredients!.map(item => ({
+        ...item,
+        quantity: '',
+        source: '',
+        fiber_g: item.carbs_g + 10,
+        sugar_g: item.carbs_g + 10,
+      })),
+    }, { requireIngredients: true });
+    expect(result.ingredients?.[0]?.quantity).toBe('1 serving');
+    expect(result.ingredients?.[0]?.source).toBe('AI estimate');
+    expect(result.fiber_g).toBeUndefined();
+    expect(result.sugar_g).toBeUndefined();
+    expect(result.unknown_nutrients).toEqual(['fiber', 'sugar']);
   });
 
   it('accepts a searched packet without ingredient cards', () => {
@@ -68,16 +91,17 @@ describe('multi ingredient macro validation', () => {
     expect(result.ingredients).toBeUndefined();
   });
 
-  it('rejects missing cards and gross macro math errors', () => {
+  it('rejects missing cards and repairs gross calorie math errors', () => {
     const { ingredients: _ingredients, ...withoutCards } = exact;
     expect(() => validateEstimate(withoutCards, { requireIngredients: true })).toThrow('breakdown was missing');
-    expect(() => validateEstimate({
+    const repaired = validateEstimate({
       ...exact,
       ingredients: exact.ingredients!.map((item, index) => index === 0
         ? { ...item, estimated_calories: 900 }
         : item),
       estimated_calories: 1215,
-    }, { requireIngredients: true })).toThrow('breakdown was incomplete');
+    }, { requireIngredients: true });
+    expect(repaired.estimated_calories).toBe(580);
   });
 
   it('scales ingredient quantity and nutrition together', () => {

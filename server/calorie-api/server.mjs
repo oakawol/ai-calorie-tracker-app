@@ -615,19 +615,23 @@ function cleanIngredientEstimates(value) {
   return value.map(item => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) bad();
     const name = cleanText(item.name, 120);
-    const quantity = cleanText(item.quantity, 80);
-    const source = cleanText(item.source, 120);
-    const calories = cleanNumber(item.estimated_calories, 20000);
+    const quantity = cleanText(item.quantity, 80) || '1 serving';
+    const source = cleanText(item.source, 120) || 'AI estimate';
+    let calories = cleanNumber(item.estimated_calories, 20000);
     const protein = cleanNumber(item.protein_g, 3000);
     const carbs = cleanNumber(item.carbs_g, 3000);
     const fat = cleanNumber(item.fat_g, 3000);
-    const fiber = item.fiber_g === undefined ? undefined : cleanNumber(item.fiber_g, 1000);
-    const sugar = item.sugar_g === undefined ? undefined : cleanNumber(item.sugar_g, 1000);
-    if (!name || !quantity || !source || calories === null || protein === null || carbs === null || fat === null ||
-        fiber === null || sugar === null ||
-        (fiber !== undefined && fiber > carbs + 0.2) ||
-        (sugar !== undefined && sugar > carbs + 0.2) ||
-        !macroCaloriesPlausible(calories, protein, carbs, fat, fiber)) bad();
+    let fiber = item.fiber_g === undefined ? undefined : cleanNumber(item.fiber_g, 1000) ?? undefined;
+    let sugar = item.sugar_g === undefined ? undefined : cleanNumber(item.sugar_g, 1000) ?? undefined;
+    if (carbs !== null && fiber !== undefined && fiber > carbs + 0.2) fiber = undefined;
+    if (carbs !== null && sugar !== undefined && sugar > carbs + 0.2) sugar = undefined;
+    if (calories !== null && protein !== null && carbs !== null && fat !== null &&
+        !macroCaloriesPlausible(calories, protein, carbs, fat, fiber)) {
+      const knownFiber = fiber ?? 0;
+      calories = Math.round(protein * 4 + Math.max(0, carbs - knownFiber) * 4 + knownFiber * 2 + fat * 9);
+    }
+    if (!name || calories === null || protein === null || carbs === null || fat === null ||
+        (calories === 0 && protein === 0 && carbs === 0 && fat === 0)) bad();
     return {
       name,
       quantity,
@@ -678,16 +682,15 @@ function normalizeEstimateIngredients(estimate, options = {}) {
   const calorieTolerance = Math.max(3, ingredients.length);
   const macroTolerance = Math.max(0.25, ingredients.length * 0.11);
   const close = (actual, expected, tolerance) => Math.abs(actual - expected) <= tolerance;
-  if (!close(estimate.estimated_calories, totals.estimated_calories, calorieTolerance) ||
-      !close(estimate.protein_g, totals.protein_g, macroTolerance) ||
-      !close(estimate.carbs_g, totals.carbs_g, macroTolerance) ||
-      !close(estimate.fat_g, totals.fat_g, macroTolerance) ||
-      (totals.fiber_g !== undefined && estimate.fiber_g !== undefined && !close(estimate.fiber_g, totals.fiber_g, macroTolerance)) ||
-      (totals.sugar_g !== undefined && estimate.sugar_g !== undefined && !close(estimate.sugar_g, totals.sugar_g, macroTolerance)) ||
-      !macroCaloriesPlausible(totals.estimated_calories, totals.protein_g, totals.carbs_g, totals.fat_g, totals.fiber_g)) bad();
+  const totalMismatch = !close(estimate.estimated_calories, totals.estimated_calories, calorieTolerance) ||
+    !close(estimate.protein_g, totals.protein_g, macroTolerance) ||
+    !close(estimate.carbs_g, totals.carbs_g, macroTolerance) ||
+    !close(estimate.fat_g, totals.fat_g, macroTolerance);
+  if (!macroCaloriesPlausible(totals.estimated_calories, totals.protein_g, totals.carbs_g, totals.fat_g, totals.fiber_g)) bad();
   const { fiber_g, sugar_g, unknown_nutrients, ...rest } = estimate;
   return {
     ...rest,
+    ...(totalMismatch && estimate.confidence === 'high' ? { confidence: 'medium' } : {}),
     estimated_calories: totals.estimated_calories,
     protein_g: totals.protein_g,
     carbs_g: totals.carbs_g,
@@ -1171,7 +1174,7 @@ async function geminiEstimate(parts, allowNull = false, schemaOverride = null, o
       return estimate;
     } catch (error) {
       lastError = error;
-      console.log(`meal scan fallback from=gemini model=${model} code=${error?.code || 'unknown'}`);
+      console.log(`meal scan fallback from=gemini model=${model} code=${error?.code || 'unknown'} reason=${error?.message || 'unknown'}`);
     }
   }
   throw lastError;
@@ -1456,7 +1459,7 @@ async function photoEstimate(prompt, images, kind = 'photo') {
       return cleanPhotoEstimate(enriched, kind);
     } catch (error) { errors.push(error); }
   }
-  console.log(`meal scan failed code=${errors.at(-1)?.code || 'unknown'}`);
+  console.log(`meal scan failed code=${errors.at(-1)?.code || 'unknown'} reason=${errors.at(-1)?.message || 'unknown'}`);
   throw new ScannerError(502, 'Meal scanning could not finish. Please tap Analyze meal again. If it still fails, try a clearer photo.', 'scanner_retry');
 }
 
