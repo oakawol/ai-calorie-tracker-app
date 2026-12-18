@@ -5545,7 +5545,7 @@ export default function RoomChatScreen() {
                 </FeedbackPressable>
               )}
               <Animated.View
-                style={{ position: 'absolute', left: 12, right: 12, bottom: composerBottom, minHeight: 54, borderRadius: 27, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.62)', flexDirection: 'row', alignItems: 'flex-end', paddingLeft: 16, paddingRight: 5, paddingVertical: 5, shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}
+                style={{ position: 'absolute', left: 12, right: 12, bottom: keyboardOpen ? 12 : Math.max(14, insets.bottom + 8), minHeight: 54, borderRadius: 27, borderWidth: 1, borderColor: 'rgba(255,255,255,0.42)', backgroundColor: 'rgba(18,18,24,0.62)', flexDirection: 'row', alignItems: 'flex-end', paddingLeft: 16, paddingRight: 5, paddingVertical: 5, shadowColor: '#000000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.22, shadowRadius: 8, elevation: 5 }}
               >
                 <TextInput
                   value={fullImageReply}
