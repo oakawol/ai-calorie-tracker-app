@@ -53,18 +53,18 @@ export function headerPresenceStatus(input: {
   typingLabel?: string;
   now?: number;
 }): HeaderStatus {
-  if (input.recordingLabel) return { kind: 'recording', label: input.recordingLabel, showOnlineDot: false };
-  if (input.typingLabel) return { kind: 'typing', label: input.typingLabel, showOnlineDot: false };
+  if (input.recordingLabel) return { kind: 'recording', label: input.recordingLabel, showOnlineDot: true };
+  if (input.typingLabel) return { kind: 'typing', label: input.typingLabel, showOnlineDot: true };
   const onlineCount = input.members.filter(member => member.online).length;
   if (input.memberCount === 2) {
     const other = input.members.find(member => member.userId !== input.me);
-    if (other?.online) return { kind: 'active', label: 'Active now', showOnlineDot: false };
+    if (other?.online) return { kind: 'active', label: 'Active now', showOnlineDot: true };
     if (other) return { kind: 'lastSeen', label: lastSeenLabel(other.lastSeenAt, input.now), showOnlineDot: false };
   }
   const memberWord = input.memberCount === 1 ? 'member' : 'members';
   return {
     kind: 'group',
     label: `${input.memberCount} ${memberWord} · ${onlineCount} online`,
-    showOnlineDot: false,
+    showOnlineDot: input.members.some(member => member.online && member.userId !== input.me),
   };
 }

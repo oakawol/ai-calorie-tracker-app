@@ -60,3 +60,10 @@ describe('Android effect tone down', () => {
     expect(readFileSync('client/screens/TodayScreen.tsx', 'utf8')).toContain("reduced || Platform.OS === 'android'");
   });
 });
+
+describe('Chat presence dot', () => {
+  it('shows green dot inside chat when active', () => {
+    expect(readFileSync('shared/presenceStatus.ts', 'utf8')).toContain('showOnlineDot: true');
+    expect(readFileSync('client/screens/RoomChatScreen.tsx', 'utf8')).toContain('activeRoom.members.some(member => member.online');
+  });
+});

@@ -4551,6 +4551,8 @@ export default function RoomChatScreen() {
             <View style={{ position: 'absolute', right: -7, bottom: -7 }}>
               <RecordingMicPulse size={14} />
             </View>
+          ) : activeRoom.members.some(member => member.online && member.userId !== me) ? (
+            <View accessibilityLabel="Active now" style={{ position: 'absolute', right: 0, bottom: 0, width: 13, height: 13, borderRadius: 7, borderWidth: 2, backgroundColor: dm.online, borderColor: colors.bg }} />
           ) : null}
         </FeedbackPressable>
         <FeedbackPressable accessibilityLabel="Open chat profile" onPress={() => setShowMembers(true)} style={[styles.floatingGlass, styles.floatingNamePill, { overflow: 'hidden', height: floatingHeader.pillHeight, marginLeft: floatingHeader.pillGap - 8, marginRight: -(floatingHeader.actionOverlap + 5), paddingLeft: 18, paddingRight: 10, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }]}>
