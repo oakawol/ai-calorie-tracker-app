@@ -13,7 +13,10 @@ describe('approved model routing', () => {
     const photoStart = server.indexOf('async function photoEstimate');
     const photoEnd = server.indexOf('function scannerGate', photoStart);
     const photo = server.slice(photoStart, photoEnd);
-    expect(photo).toContain('() => geminiEstimate(parts, false, null, { ...options, models: [GEMINI_MODEL] }),\n    () => cohereVisionEstimate(prompt, images, options),');
+    expect(server).toContain("const POLLINATIONS_MODEL = process.env.POLLINATIONS_MODEL || 'tencent/hy4-flash'");
+    expect(photo.indexOf('pollinationsVisionEstimate')).toBeLessThan(photo.indexOf('vercelVisionEstimate'));
+    expect(photo.indexOf('vercelVisionEstimate')).toBeLessThan(photo.indexOf('geminiEstimate'));
+    expect(photo.indexOf('geminiEstimate')).toBeLessThan(photo.indexOf('cohereVisionEstimate'));
     expect(photo).not.toContain('cloudflareVisionEstimate');
     expect(server).toContain('() => cloudflareTextEstimate(voiceParsePrompt(transcript, false)),\n    () => geminiEstimate');
     expect(voice).toContain("process.env.GEMINI_LIVE_MODEL || 'gemini-4-live'");
@@ -26,9 +29,8 @@ describe('approved model routing', () => {
     expect(chat.indexOf('geminiChatText')).toBeLessThan(chat.indexOf('cloudflareChat'));
     expect(server).not.toContain('cohereChat');
     expect(server).toContain("const COHERE_VISION_MODEL = process.env.COHERE_VISION_MODEL || 'command-a-vision-07-2025'");
-    expect(settings).toContain('Google Gemini 3.5 Flash Lite reads the photo first');
-    expect(settings).toContain('the same photo automatically goes to Command A Vision');
-    expect(settings).toContain('LongCat 2.5 through Vercel AI Gateway');
+    expect(settings).toContain('Hy4 Flash through Pollinations reads the photo first');
+    expect(settings).toContain('Qwen 4 35B A3B through Vercel AI Gateway, then Google Gemini 3.5 Flash Lite, then Command A Vision');
     expect(settings).toContain('the server also searches the web to match one exact pack');
     expect(settings).toContain('AI Coach text tries Gemini 3.5 Flash Lite first');
     expect(settings).toContain('Cloudflare Workers AI Gemma 4 26B is the fallback');
