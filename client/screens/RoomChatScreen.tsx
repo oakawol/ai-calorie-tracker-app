@@ -17,7 +17,7 @@ import { ANIMATED_CHAT_THEMES, findChatTheme } from '../../shared/chatThemes';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
   actOnRoomGame, connectRoomSocket, createRoom, createRoomGame, deleteRoomMessage, deleteRoomMessageForMe, undoDeleteRoomMessageForMe, downloadRoomDocument, downloadRoomOriginal, roomDocumentPreview, uploadRoomAudio, roomImagePreviewFileUri, roomImageUsesSafePreview, type RoomDocumentPreview, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, copyClipboardText, roomLinkPreviewImageUri, listRooms,
-  markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, removeRoomIcon, pinChatRoom, pinRoomMessage, reactToMessage, roomIconBytes, roomImageBase64, roomImageDataUri, roomImageFileInfo, roomImageFileUri, roomImageLocalBase64, roomImageLocalInfo, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, primeRoomMediaCache, primeRoomMediaCacheFromLibrary, removeCachedRoomMedia, removeCachedRoomMediaById, roomMediaCachedUriSync, roomMediaThumbCachedUriSync, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
+  markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, setChatSilentSend, removeRoomIcon, pinChatRoom, pinRoomMessage, reactToMessage, roomIconBytes, roomImageBase64, roomImageDataUri, roomImageFileInfo, roomImageFileUri, roomImageLocalBase64, roomImageLocalInfo, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, primeRoomMediaCache, primeRoomMediaCacheFromLibrary, removeCachedRoomMedia, removeCachedRoomMediaById, roomMediaCachedUriSync, roomMediaThumbCachedUriSync, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
   updateRoomProfile, type ChatGameAction, type ChatGameType, type ChatRoom, type RoomMediaFilter, type RoomMessage, type RoomMusicState, type RoomSocket, type RoomWallpaperPresetId,
 } from '../../src/lib/roomChat';
 import { consumePendingChatRoom, registerChatNotifications, setActiveChatRoom } from '../../src/services/chatNotifications';
@@ -73,6 +73,7 @@ import { waterTotalMlForDay } from '../../shared/chatActions';
 import { microSummary } from '../MicronutrientsCard';
 import { stepsSnapshotText } from '../../shared/stepsCard';
 import { REPLY_CARD_HEIGHT, WALLPAPER_CONTRAST, replyCardSummary } from '../../shared/replyCard';
+import { silentChatCommand } from '../../shared/silentChat';
 import { loadRoomQueue, newClientMessageId, persistQueuedBase64, persistQueuedFile, queuedFileBase64, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
 import { cancelVideoUpload, loadVideoUploads, pauseVideoUpload, reconcileVideoUploads, resumeVideoUpload, startVideoUpload, subscribeVideoUploads, type VideoUploadRecord } from '../../src/lib/videoUploadQueue';
 import { videoUploadProgress } from '../../shared/videoUpload';
@@ -2716,6 +2717,17 @@ export default function RoomChatScreen() {
 
   const sendText = () => act(async () => {
     if (!activeRoom || !draftRef.current.trim()) return;
+    const silentCommand = editing ? null : silentChatCommand(draftRef.current);
+    if (silentCommand !== null) {
+      const result = await setChatSilentSend(activeRoom.id, silentCommand);
+      applyRooms(roomsRef.current.map(room => room.id === activeRoom.id ? { ...result.room, members: room.members } : room));
+      setReplyTo(null);
+      setDraft('');
+      setShowEmoji(false);
+      void hapticStrongSelection();
+      showToast(silentCommand ? 'Silent on. They will not get notifications.' : 'Silent off. Notifications are on again.');
+      return;
+    }
     if (editing) {
       const updated = await editRoomMessage(activeRoom.id, editing.id, draftRef.current.trim());
       setMessages(current => current.map(item => item.id === updated.id ? updated : item));
@@ -5028,6 +5040,12 @@ export default function RoomChatScreen() {
             )}
           </View>
         </Animated.View>
+      )}
+      {!!activeRoom.silentSend && (
+        <View accessibilityLabel="Silent mode on" style={{ alignSelf: 'center', marginBottom: 7, minHeight: 30, borderRadius: 15, borderWidth: 1, borderColor: floatingGlass.border, backgroundColor: floatingGlass.composer, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <BellOff size={14} color={dm.accent} strokeWidth={2.5} />
+          <Text style={{ color: floatingGlass.text, fontSize: 12, lineHeight: 16, fontWeight: '800' }}>Silent on · /unsilent to turn off</Text>
+        </View>
       )}
       {voicePreview ? (
         <Animated.View style={{ marginBottom: composerBottom }}>

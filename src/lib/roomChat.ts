@@ -125,6 +125,7 @@ export interface ChatRoom {
   pinned: boolean;
   muted?: boolean;
   mentionNotifications?: boolean;
+  silentSend?: boolean;
   pinnedMessageIds: string[];
   pinnedMessages?: RoomMessage[];
 }
@@ -771,6 +772,11 @@ export async function pinChatRoom(roomId: string, pinned: boolean): Promise<{ pi
 export async function muteChatRoom(roomId: string, muted: boolean, mentionNotifications = true): Promise<{ muted: boolean; mentionNotifications: boolean; room: ChatRoom }> {
   const body = await post(`/rooms/${roomId}/mute-room`, { muted, mentionNotifications });
   return { muted: body.muted === true, mentionNotifications: body.mentionNotifications !== false, room: body.room as ChatRoom };
+}
+
+export async function setChatSilentSend(roomId: string, silent: boolean): Promise<{ silent: boolean; room: ChatRoom }> {
+  const body = await post(`/rooms/${roomId}/silent-send`, { silent });
+  return { silent: body.silent === true, room: body.room as ChatRoom };
 }
 
 const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';

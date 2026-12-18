@@ -324,6 +324,7 @@ if (roomMemberColumns.length && !roomMemberColumns.includes('nickname')) db.exec
 if (roomMemberColumns.length && !roomMemberColumns.includes('pinned')) db.exec('ALTER TABLE room_members ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
 if (roomMemberColumns.length && !roomMemberColumns.includes('muted')) db.exec('ALTER TABLE room_members ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');
 if (roomMemberColumns.length && !roomMemberColumns.includes('mention_notifications')) db.exec('ALTER TABLE room_members ADD COLUMN mention_notifications INTEGER NOT NULL DEFAULT 1');
+if (roomMemberColumns.length && !roomMemberColumns.includes('send_silently')) db.exec('ALTER TABLE room_members ADD COLUMN send_silently INTEGER NOT NULL DEFAULT 0');
 if (roomMemberColumns.length && !roomMemberColumns.includes('last_delivered_at')) {
   db.exec('ALTER TABLE room_members ADD COLUMN last_delivered_at INTEGER NOT NULL DEFAULT 0');
   db.exec('UPDATE room_members SET last_delivered_at = last_read_at WHERE last_read_at > 0');
@@ -3786,7 +3787,7 @@ function roomMember(roomId, userId) {
   return db.prepare('SELECT * FROM room_members WHERE room_id = ? AND user_id = ?').get(roomId, userId) || null;
 }
 function roomMembers(roomId) {
-  return db.prepare('SELECT user_id, display_name, nickname, avatar_id, joined_at, last_read_at, last_delivered_at, last_seen_at, pinned, muted, mention_notifications FROM room_members WHERE room_id = ? ORDER BY joined_at ASC').all(roomId);
+  return db.prepare('SELECT user_id, display_name, nickname, avatar_id, joined_at, last_read_at, last_delivered_at, last_seen_at, pinned, muted, mention_notifications, send_silently FROM room_members WHERE room_id = ? ORDER BY joined_at ASC').all(roomId);
 }
 function memberName(row) {
   return String(row?.nickname || '').trim() || row?.display_name || 'Friend';
@@ -3952,6 +3953,7 @@ function roomSummary(room, userId, onlineIds) {
     pinned: me?.pinned === 1,
     muted: me?.muted === 1,
     mentionNotifications: me?.mention_notifications !== 0,
+    silentSend: me?.send_silently === 1,
     pinnedMessageIds: pinIds,
     pinnedMessages: pinIds.slice(-10).map(id => {
       const row = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(id, room.id);
@@ -4471,7 +4473,9 @@ function unreadBadgeFor(userId) {
   } catch { return 1; }
 }
 async function sendMusicInvitePush(room, invite, song) {
-  const members = roomMembers(room.id).filter(member => member.user_id !== invite.host_user_id && member.muted !== 1);
+  const allMembers = roomMembers(room.id);
+  if (allMembers.find(member => member.user_id === invite.host_user_id)?.send_silently === 1) return 0;
+  const members = allMembers.filter(member => member.user_id !== invite.host_user_id && member.muted !== 1);
   const messages = [];
   for (const member of members) {
     for (const row of db.prepare('SELECT token, platform, token_type FROM push_tokens WHERE user_id = ?').all(member.user_id)) {
@@ -5982,9 +5986,11 @@ function handleRoomSocket(req, socket) {
 }
 // Targeted game push for the player whose turn or result changed.
 // Muted rooms stay silent and an open room needs no banner.
-async function sendGamePush(room, notice, messageId) {
+async function sendGamePush(room, notice, messageId, actorId = null) {
   if (!notice?.userIds?.length) return;
-  const targets = roomMembers(room.id).filter(member => notice.userIds.includes(member.user_id) && member.muted !== 1);
+  const allMembers = roomMembers(room.id);
+  if (actorId && allMembers.find(member => member.user_id === actorId)?.send_silently === 1) return;
+  const targets = allMembers.filter(member => notice.userIds.includes(member.user_id) && member.muted !== 1);
   if (!targets.length) return;
   const messages = [];
   for (const member of targets) {
@@ -6012,9 +6018,12 @@ async function sendGamePush(room, notice, messageId) {
 async function sendRoomPush(room, message) {
   const senderId = message.userId || message.user_id;
   const mentioned = new Set(message.mentions || []);
-  const members = roomMembers(room.id).filter(member => member.user_id !== senderId);
+  const allMembers = roomMembers(room.id);
+  const sender = allMembers.find(member => member.user_id === senderId);
+  const senderSilent = sender?.send_silently === 1;
+  const members = allMembers.filter(member => member.user_id !== senderId);
   if (!members.length) return;
-  const alertAllowed = member => member.muted !== 1 || (mentioned.has(member.user_id) && member.mention_notifications !== 0);
+  const alertAllowed = member => !senderSilent && (member.muted !== 1 || (mentioned.has(member.user_id) && member.mention_notifications !== 0));
   const preview = message.kind === 'image' ? '📷 Photo sent' : message.kind === 'video' ? '🎬 Video sent' : message.kind === 'voice' ? '🎤 Voice note received' : message.kind === 'document' ? `📄 ${message.fileName || 'Document'} sent` : message.kind === 'steps' ? `👣 ${message.text}` : message.kind === 'game' ? String(message.text || '🎮 Game invite') : String(message.text || '').slice(0, 120);
   const companionPreview = message.kind === 'document' ? '📄 Document sent'
     : message.kind === 'steps' ? '👣 Steps shared'
@@ -7543,7 +7552,7 @@ const server = http.createServer(async (req, res) => {
         }
         return json(res, 404, { error: 'Music route not found.' });
       }
-      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|games|leave|read|delivered|wallpaper|icon|pin-room|mute-room|library|nicknames))?(?:\/((?!(?:media|original|preview|video-url|react|thumb|pin|forward|delete-for-me|undo-delete-for-me|game)(?:\/|$))[A-Za-z0-9_-]{1,80}))?(?:\/(media|original|preview|video-url|react|thumb|pin|forward|delete-for-me|undo-delete-for-me|game))?$/i);
+      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|games|leave|read|delivered|wallpaper|icon|pin-room|mute-room|silent-send|library|nicknames))?(?:\/((?!(?:media|original|preview|video-url|react|thumb|pin|forward|delete-for-me|undo-delete-for-me|game)(?:\/|$))[A-Za-z0-9_-]{1,80}))?(?:\/(media|original|preview|video-url|react|thumb|pin|forward|delete-for-me|undo-delete-for-me|game))?$/i);
       if (!roomMatch) return json(res, 404, { error: 'Room not found.' });
       const [, roomId, section, messageId, action] = roomMatch;
       const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
@@ -7710,6 +7719,12 @@ const server = http.createServer(async (req, res) => {
         const mentionNotifications = body.mentionNotifications === undefined ? current?.mention_notifications !== 0 : body.mentionNotifications;
         db.prepare('UPDATE room_members SET muted = ?, mention_notifications = ? WHERE room_id = ? AND user_id = ?').run(body.muted ? 1 : 0, mentionNotifications ? 1 : 0, roomId, user.id);
         return json(res, 200, { ok: true, muted: body.muted, mentionNotifications, room: roomSummary(room, user.id, onlineUserIds()) });
+      }
+      if (section === 'silent-send' && !messageId && !action && req.method === 'POST') {
+        const body = await readBody(req);
+        if (typeof body.silent !== 'boolean') return json(res, 400, { error: 'That silent value is not valid.' });
+        db.prepare('UPDATE room_members SET send_silently = ? WHERE room_id = ? AND user_id = ?').run(body.silent ? 1 : 0, roomId, user.id);
+        return json(res, 200, { ok: true, silent: body.silent, room: roomSummary(room, user.id, onlineUserIds()) });
       }
       if (req.method === 'POST' && section === 'leave' && !messageId) {
         db.prepare('DELETE FROM room_members WHERE room_id = ? AND user_id = ?').run(roomId, user.id);
@@ -7953,7 +7968,7 @@ const server = http.createServer(async (req, res) => {
             .run(updatedRow.text, updatedRow.game_json, messageId, roomId);
           broadcastGameMessage(roomId, updatedRow);
           const notice = chatGameNotice(before, after, user.id);
-          if (notice) void sendGamePush(room, notice, messageId);
+          if (notice) void sendGamePush(room, notice, messageId, user.id);
           return json(res, 200, { message: serializeRoomMessage(updatedRow, roomMembers(roomId), user.id) });
         }
 

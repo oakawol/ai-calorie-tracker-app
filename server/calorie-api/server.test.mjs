@@ -2911,6 +2911,16 @@ test('chat push token mute and test endpoints work without exposing tokens', asy
     method: 'POST', headers: h1, body: JSON.stringify({ muted: false }),
   })).json();
   assert.equal(unmuted.room.muted, false);
+  const silent = await (await fetch(`${base}/rooms/${room.id}/silent-send`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ silent: true }),
+  })).json();
+  assert.equal(silent.silent, true);
+  assert.equal(silent.room.silentSend, true);
+  const unsilent = await (await fetch(`${base}/rooms/${room.id}/silent-send`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ silent: false }),
+  })).json();
+  assert.equal(unsilent.silent, false);
+  assert.equal(unsilent.room.silentSend, false);
   const removed = await fetch(`${base}/rooms/push-token`, {
     method: 'DELETE', headers: h1,
     body: JSON.stringify({ token: 'ExponentPushToken[testtoken123]' }),
