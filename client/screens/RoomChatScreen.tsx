@@ -40,7 +40,7 @@ import RoomMusicParty from '../RoomMusicParty';
 import { oracleChatConversations } from '../../src/lib/oracleAuth';
 import { copyRoomImage, copyRoomText, saveRoomImageToGallery, shareRoomImage } from '../../src/lib/roomImageActions';
 import { saveRoomPhotoWithProgress, type RoomPhotoSaveProgress } from '../../src/lib/roomPhotoActions';
-import { isRoomStickerImage, isSupportedRoomImageMimeType, resolveRoomImageMimeType, roomImageMimeType, roomImageNeedsSafePreview } from '../../shared/roomImage';
+import { chatImageBubbleSize, isRoomStickerImage, isSupportedRoomImageMimeType, resolveRoomImageMimeType, roomImageMimeType, roomImageNeedsSafePreview } from '../../shared/roomImage';
 import { classifyRoomMediaFile, ROOM_MEDIA_LIMITS } from '../../shared/roomMediaFormats';
 import { useUserPixelSprite } from '../PixelAvatarPicker';
 import ProfileAvatar from '../ProfileAvatar';
@@ -1118,6 +1118,17 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false }:
   const localNeedsOrientation = localPhotoNeedsOrientedDisplay(message);
   const [uri, setUri] = useState<string | null>(() => localNeedsPreview || localNeedsOrientation ? null : message.localUri ?? roomMediaThumbCachedUriSync(roomId, message));
   const [failed, setFailed] = useState(false);
+  const [probedSize, setProbedSize] = useState<{ width: number; height: number } | null>(null);
+  const bubbleSize = chatImageBubbleSize(message.width ?? probedSize?.width, message.height ?? probedSize?.height);
+  const bubbleBox = { width: bubbleSize.width, height: bubbleSize.height, maxWidth: '100%' as const, borderRadius: 22, backgroundColor: '#111111' };
+  useEffect(() => {
+    // Older photos may have no stored dimensions. Probe the thumbnail
+    // shape once so a wide screenshot is not forced into a square.
+    if ((message.width && message.height) || !uri) return;
+    let alive = true;
+    Image.getSize(uri, (width, height) => { if (alive && width > 0 && height > 0) setProbedSize({ width, height }); }, () => undefined);
+    return () => { alive = false; };
+  }, [message.width, message.height, uri]);
   useEffect(() => {
     let alive = true;
     setFailed(false);
@@ -1144,28 +1155,28 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false }:
   }, [roomId, message.id, message.localUri, safeMode]);
   const sticker = isRoomStickerImage(message);
   if (safeMode) return (
-    <FeedbackPressable accessibilityLabel="Open photo full screen" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} style={[styles.imageBox, { overflow: 'hidden', backgroundColor: '#1F2937' }]}>
-      {!!uri && <FastImage uri={uri} recyclingKey={message.id} cachePolicy="disk" style={{ width: '100%', height: '100%' }} resizeMode="cover" />}
+    <FeedbackPressable accessibilityLabel="Open photo full screen" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} style={[bubbleBox, { overflow: 'hidden', backgroundColor: '#1F2937' }]}>
+      {!!uri && <FastImage uri={uri} recyclingKey={message.id} cachePolicy="disk" style={{ width: '100%', height: '100%' }} resizeMode="contain" />}
       {!uri && <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 }}><Text style={{ color: '#FFFFFF', fontSize: 28, lineHeight: 34 }}>📷</Text><Text style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '900' }}>Tap to view photo</Text></View>}
     </FeedbackPressable>
   );
   // A failed thumbnail must not dead-end the photo. The original is
   // usually still fine, so the bubble stays tappable like an album tile.
   if (failed) return (
-    <FeedbackPressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} style={[styles.imageBox, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
+    <FeedbackPressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} style={[bubbleBox, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
       <Text style={{ color: '#FFFFFF', fontSize: 28, lineHeight: 34 }}>📷</Text>
       <Text style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '900' }}>Tap to view photo</Text>
     </FeedbackPressable>
   );
   if (!uri) return (
-    <FeedbackPressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
+    <FeedbackPressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} style={[bubbleBox, sticker && { backgroundColor: 'transparent' }, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
       <ActivityIndicator />
       <Text style={{ color: '#FFFFFF', fontSize: 12, lineHeight: 16, fontWeight: '900' }}>{message.formatLabel || 'Photo'} preview</Text>
     </FeedbackPressable>
   );
   return (
     <FeedbackPressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)}>
-      <FastImage uri={uri} recyclingKey={message.id} cachePolicy="disk" style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }]} resizeMode={sticker ? 'contain' : 'cover'} />
+      <FastImage uri={uri} recyclingKey={message.id} cachePolicy="disk" style={[bubbleBox, sticker && { backgroundColor: 'transparent' }]} resizeMode="contain" />
       {isHdRoomImage(message) && !sticker && (
         <View style={{ position: 'absolute', right: 8, bottom: 8, backgroundColor: 'rgba(0,0,0,0.78)', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
           <Text style={{ color: '#FFFFFF', fontSize: 10, lineHeight: 13, fontWeight: '900', letterSpacing: 0.6, includeFontPadding: true }}>HD</Text>
@@ -5858,7 +5869,7 @@ export default function RoomChatScreen() {
                   <Image
                     source={{ uri: fullImage.thumbUri }}
                     style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
-                    resizeMode="cover"
+                    resizeMode="contain"
                     fadeDuration={0}
                     onError={() => setFullImage(current => current?.message.id === fullImage.message.id ? { ...current, thumbUri: null } : current)}
                   />
@@ -5867,7 +5878,7 @@ export default function RoomChatScreen() {
                   <Image
                     source={{ uri: fullImage.previewUri }}
                     style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
-                    resizeMode="cover"
+                    resizeMode="contain"
                     fadeDuration={0}
                     onError={() => setFullImage(current => current?.message.id === fullImage.message.id ? { ...current, previewUri: null } : current)}
                   />
@@ -5877,7 +5888,7 @@ export default function RoomChatScreen() {
                     key={`${fullImage.message.id}-${fullImage.attempt}-${fullImage.uri}`}
                     source={{ uri: fullImage.uri }}
                     style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: fullImageOriginalOpacity }}
-                    resizeMode="cover"
+                    resizeMode="contain"
                     fadeDuration={0}
                     onLoad={() => handleFullImageLoad(fullImage.message.id)}
                     onError={() => handleFullImageError(fullImage.message.id)}
