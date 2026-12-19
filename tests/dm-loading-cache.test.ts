@@ -94,13 +94,13 @@ describe('DM loading screen wiring', () => {
   });
 
   it('photo preview derivative is sharp and original stays for tap and save', () => {
-    expect(server).toContain('.thumb-q90-v2.jpg');
-    expect(server).toContain('scale=w=\'min(720,iw)\':h=\'min(720,ih)\':force_original_aspect_ratio=decrease');
-    expect(server).toContain("'-q:v', '4'");
+    expect(server).toContain('.thumb-q95-v3.jpg');
+    expect(server).toContain('scale=w=\'min(1080,iw)\':h=\'min(1080,ih)\':force_original_aspect_ratio=decrease');
+    expect(server).toContain("'-q:v', '2'");
     expect(server).toContain('.original.');
-    expect(server).toContain('.preview-v2.');
+    expect(server).toContain('.preview-v3.');
     expect(server).toContain('private, max-age=604800, immutable');
-    expect(server).toContain('thumb-q90-v2-${row.id}');
+    expect(server).toContain('thumb-q95-v3-${row.id}');
     // Original media route still serves the untouched file.
     expect(screen).toContain('roomImageFileUri');
   });

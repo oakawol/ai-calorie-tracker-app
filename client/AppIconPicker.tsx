@@ -42,7 +42,7 @@ const ICONS = [
 
 export default function AppIconPicker() {
   const { colors } = useAppTheme();
-  const [selected, setSelected] = useState<AppIconSlug>('default');
+  const [selected, setSelected] = useState<AppIconSlug>('winter');
   const [auto, setAuto] = useState(true);
   const [message, setMessage] = useState('');
   const refresh = useCallback(() => {

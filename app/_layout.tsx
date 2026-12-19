@@ -56,7 +56,7 @@ function SplashOverlay() {
   const appVersion = getInstalledAppVersion();
   const [visible, setVisible] = useState(true);
   const [fading, setFading] = useState(false);
-  const [iconSlug, setIconSlug] = useState<AppIconSlug>('default');
+  const [iconSlug, setIconSlug] = useState<AppIconSlug>('winter');
   const fade = useRef(new Animated.Value(1)).current;
   const stars = useRef(new Animated.Value(0)).current;
   const logo = useRef(new Animated.Value(0)).current;
@@ -76,7 +76,7 @@ function SplashOverlay() {
       try {
         const [seen, splashIcon, suppressOpenHaptic] = await Promise.all([
           AsyncStorage.getItem(SPLASH_SEEN_KEY),
-          getSplashAppIconSlug().catch(() => 'default' as AppIconSlug),
+          getSplashAppIconSlug().catch(() => 'winter' as AppIconSlug),
           AsyncStorage.getItem(APP_OPEN_HAPTIC_SUPPRESS_KEY).catch(() => null),
         ]);
         firstLaunch = seen !== 'true';

@@ -5,19 +5,24 @@ const read = (path: string) => readFileSync(path, 'utf8');
 const screen = read('client/screens/RoomChatScreen.tsx');
 const roomChat = read('src/lib/roomChat.ts');
 const server = read('server/calorie-api/server.mjs');
+const mediaCache = read('src/lib/chatMediaCache.ts');
 
 describe('three copy chat photo', () => {
-  it('server makes a sharp 720px thumbnail and a 1600px preview on upload', () => {
-    expect(server).toContain("scale=w='min(720,iw)':h='min(720,ih)'");
-    expect(server).toContain("scale=w='min(1600,iw)':h='min(1600,ih)'");
+  it('server makes a near original 1080px thumbnail and a 2048px preview on upload', () => {
+    expect(server).toContain("scale=w='min(1080,iw)':h='min(1080,ih)'");
+    expect(server).toContain("scale=w='min(2048,iw)':h='min(2048,ih)'");
     expect(server).toContain('makeRoomImagePreview(row.id, finalPath, mimeType');
     expect(server).toContain('makeRoomImageThumbnail(row.id, finalPath)');
     expect(server).toContain('media_preview_mime = ?, media_preview_bytes = ?');
+    expect(server).toContain("'-q:v', '2'");
+    expect(server).toContain('preview: { ...preview, version: 3 }');
+    expect(roomChat).toContain('-preview-v3');
+    expect(mediaCache).toContain('${kind}-thumb-v3');
   });
 
   it('older photos gain a preview lazily on first preview request', () => {
     expect(server).toContain("action === 'preview' && row.kind === 'image' && (!row.media_preview_mime || !fs.existsSync(filePath))");
-    expect(server).toContain('Older photos gain a sharp 1600px preview on first');
+    expect(server).toContain('Older photos gain a near original 2048px preview on first');
   });
 
   it('viewer layers thumbnail then preview then original', () => {

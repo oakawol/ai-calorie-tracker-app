@@ -6,6 +6,7 @@ export const APP_ICON_SLUGS = [
   'ganesh-chaturthi', 'durga-puja', 'dussehra', 'valentine', 'ramadan', 'eid-al-adha',
 ] as const;
 export type AppIconSlug = typeof APP_ICON_SLUGS[number];
+export const DEFAULT_APP_ICON_SLUG: AppIconSlug = 'winter';
 export function appIconNeedsSync(target: AppIconSlug, stored: string | null, nativeCurrent: string | null, platform: string) {
   if (stored !== target) return true;
   if (nativeCurrent !== null) return nativeCurrent !== target;

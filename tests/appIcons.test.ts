@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'fs';
 import { describe, expect, it } from 'vitest';
-import { APP_ICON_SLUGS, appIconNeedsSync, festivalForDate, resolveSplashAppIcon } from '../src/data/appIcons';
+import { APP_ICON_SLUGS, DEFAULT_APP_ICON_SLUG, appIconNeedsSync, festivalForDate, resolveSplashAppIcon } from '../src/data/appIcons';
 describe('festival app icons', () => {
   it('has 28 icons and no birthday', () => {
     expect(APP_ICON_SLUGS).toHaveLength(28);
@@ -12,6 +12,16 @@ describe('festival app icons', () => {
     expect(resolveSplashAppIcon(true, 'winter', '2026-06-15')).toBe('winter');
     const sources = readFileSync('client/appIconSources.ts', 'utf8');
     for (const slug of APP_ICON_SLUGS) expect(sources).toContain(`assets/app-icons/thumbs/${slug}.webp`);
+  });
+  it('turns Winter on once for every existing user', () => {
+    expect(DEFAULT_APP_ICON_SLUG).toBe('winter');
+    const service = readFileSync('src/services/appIcon.ts', 'utf8');
+    expect(service).toContain("APP_ICON_WINTER_DEFAULT_KEY = '@oakawol/app-icon-winter-default/v1'");
+    expect(service).toContain('[APP_ICON_BASE_KEY, DEFAULT_APP_ICON_SLUG]');
+    expect(service).toContain('[APP_ICON_CURRENT_KEY, DEFAULT_APP_ICON_SLUG]');
+    expect(service).toContain("[APP_ICON_AUTO_KEY, '1']");
+    expect(readFileSync('client/AppIconPicker.tsx', 'utf8')).toContain("useState<AppIconSlug>('winter')");
+    expect(readFileSync('app/_layout.tsx', 'utf8')).toContain("useState<AppIconSlug>('winter')");
   });
   it('syncs native icon state on both platforms', () => {
     expect(appIconNeedsSync('default', 'default', 'theme-stardew-night', 'ios')).toBe(true);

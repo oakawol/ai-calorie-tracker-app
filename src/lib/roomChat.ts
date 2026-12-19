@@ -984,7 +984,7 @@ function roomImageCacheFormat(
   return resolved ? { extension: roomImageExtension(resolved), mimeType: resolved } : null;
 }
 
-// The bubble reads the sharp 720px server thumbnail first.
+// The bubble reads the near original 1080px server thumbnail first.
 // The thumbnail and the original both live in private phone storage.
 // Reopening a chat shows saved media from the first frame offline.
 const thumbCache = new Map<string, { job: Promise<string>; uri?: string }>();
@@ -1022,7 +1022,7 @@ export function roomMediaCachedUriSync(roomId: string, message: RoomMessage): st
 
 export function roomImagePreviewCachedUriSync(roomId: string, message: RoomMessage): string | null {
   if (message.deleted || message.queued) return null;
-  return cachedChatMediaUriSync(roomId, `${message.id}-preview-v2`, 'photo');
+  return cachedChatMediaUriSync(roomId, `${message.id}-preview-v3`, 'photo');
 }
 
 export function roomMediaThumbCachedUriSync(roomId: string, message: RoomMessage): string | null {
@@ -1035,7 +1035,7 @@ export function removeCachedRoomMedia(roomId: string, message: RoomMessage): voi
   const kind = chatMediaCacheKind(message.kind);
   if (kind) {
     removeCachedChatMedia(roomId, message.id, kind);
-    if (kind === 'photo') removeCachedChatMedia(roomId, `${message.id}-preview-v2`, kind);
+    if (kind === 'photo') removeCachedChatMedia(roomId, `${message.id}-preview-v3`, kind);
   }
   for (const key of [...thumbCache.keys()]) {
     if (key.endsWith(`:${roomId}:${message.id}`)) thumbCache.delete(key);
@@ -1044,7 +1044,7 @@ export function removeCachedRoomMedia(roomId: string, message: RoomMessage): voi
 
 export function removeCachedRoomMediaById(roomId: string, messageId: string): void {
   removeCachedChatMedia(roomId, messageId, 'photo');
-  removeCachedChatMedia(roomId, `${messageId}-preview-v2`, 'photo');
+  removeCachedChatMedia(roomId, `${messageId}-preview-v3`, 'photo');
   removeCachedChatMedia(roomId, messageId, 'video');
   for (const key of [...thumbCache.keys()]) {
     if (key.endsWith(`:${roomId}:${messageId}`)) thumbCache.delete(key);
@@ -1139,13 +1139,13 @@ export async function roomImageThumbDataUri(roomId: string, messageId: string, m
   return cachedThumb(roomId, message, messageId);
 }
 
-// Full view shows the sharp 1600px server preview first, then the untouched
+// Full view shows the near original 2048px server preview first, then the untouched
 // original crossfades over it. Camera formats and filtered photos keep
 // the oriented preview as the final display copy. Gallery save still
 // uses the exact stored original file.
 // An older photo downloads once here and then stays in the phone cache.
 // The server sends previewBytes as the original size when an older photo
-// has no sharp preview yet. Trusting that number would reject the real 1600px
+// has no sharp preview yet. Trusting that number would reject the real 2048px
 // preview download for a size mismatch, so only a different size counts.
 export function trustedRoomPreviewBytes(_message: RoomMessage): number {
   // Sharp preview migration changes the byte size on first view, while
@@ -1160,7 +1160,7 @@ export function roomImageUsesSafePreview(message: RoomMessage): boolean {
 }
 
 export function roomImageDisplayCacheId(message: RoomMessage): string {
-  return roomImageUsesSafePreview(message) ? `${message.id}-preview-v2` : message.id;
+  return roomImageUsesSafePreview(message) ? `${message.id}-preview-v3` : message.id;
 }
 
 // The signature repairs a wrong extension from an older cache record.
@@ -1197,7 +1197,7 @@ export async function roomImageFileUri(roomId: string, message: RoomMessage, ref
 export async function roomImagePreviewFileUri(roomId: string, message: RoomMessage): Promise<string> {
   return loadCachedChatMedia({
     roomId,
-    messageId: `${message.id}-preview-v2`,
+    messageId: `${message.id}-preview-v3`,
     kind: 'photo',
     createdAt: message.createdAt,
     extension: roomImageExtension(message.previewMimeType || 'image/jpeg'),

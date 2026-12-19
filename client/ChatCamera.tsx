@@ -386,7 +386,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         setMessage('Photo could not be taken. Press the shutter again.');
         return;
       }
-      const displayUri = await orientedPhotoDisplayUri(photo.uri, { exif: photo.exif, maxSide: 1600, quality: 0.9 }).catch(() => photo.uri);
+      const displayUri = await orientedPhotoDisplayUri(photo.uri, { exif: photo.exif, maxSide: 2048, quality: 0.94 }).catch(() => photo.uri);
       setLastCaptureUri(displayUri);
       const captured = { uri: photo.uri, displayUri, mimeType: photo.format === 'png' ? 'image/png' : 'image/jpeg' };
       if (false) {
@@ -506,7 +506,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
       if (picked.canceled || !asset) return;
       const displayUri = asset.type === 'video'
         ? asset.uri
-        : await orientedPhotoDisplayUri(asset.uri, { exif: asset.exif, maxSide: 1600, quality: 0.9 }).catch(() => asset.uri);
+        : await orientedPhotoDisplayUri(asset.uri, { exif: asset.exif, maxSide: 2048, quality: 0.94 }).catch(() => asset.uri);
       setLastCaptureUri(displayUri);
       if (asset.type === 'video') {
         setPreview({

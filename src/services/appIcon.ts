@@ -1,26 +1,49 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import { requireOptionalNativeModule } from 'expo-modules-core';
-import { APP_ICON_SLUGS, appIconNeedsSync, festivalForDate, resolveSplashAppIcon, type AppIconSlug } from '../data/appIcons';
+import { APP_ICON_SLUGS, DEFAULT_APP_ICON_SLUG, appIconNeedsSync, festivalForDate, resolveSplashAppIcon, type AppIconSlug } from '../data/appIcons';
 import { localDate } from '../../shared/dates';
 export const APP_ICON_AUTO_KEY = '@oakawol/app-icon-auto/v1';
 export const APP_ICON_BASE_KEY = '@oakawol/app-icon/v1';
 export const APP_ICON_CURRENT_KEY = '@oakawol/app-icon-current/v1';
+export const APP_ICON_WINTER_DEFAULT_KEY = '@oakawol/app-icon-winter-default/v1';
 type NativeIconSwitcher = { getIcon?: () => Promise<string>; setIcon: (slug: string) => Promise<string> };
-const valid = (value: string | null): AppIconSlug => APP_ICON_SLUGS.includes(value as AppIconSlug) ? value as AppIconSlug : 'default';
+const valid = (value: string | null): AppIconSlug => APP_ICON_SLUGS.includes(value as AppIconSlug) ? value as AppIconSlug : DEFAULT_APP_ICON_SLUG;
+let winterDefaultPromise: Promise<void> | undefined;
+async function ensureWinterDefault() {
+  winterDefaultPromise ??= (async () => {
+    const applied = await AsyncStorage.getItem(APP_ICON_WINTER_DEFAULT_KEY);
+    if (applied === '1') return;
+    await AsyncStorage.multiSet([
+      [APP_ICON_BASE_KEY, DEFAULT_APP_ICON_SLUG],
+      [APP_ICON_CURRENT_KEY, DEFAULT_APP_ICON_SLUG],
+      [APP_ICON_AUTO_KEY, '1'],
+      [APP_ICON_WINTER_DEFAULT_KEY, '1'],
+    ]);
+  })().catch(error => {
+    winterDefaultPromise = undefined;
+    throw error;
+  });
+  return winterDefaultPromise;
+}
 async function nativeCurrentIcon(): Promise<string | null> {
   if (Platform.OS === 'web') return null;
   const native = requireOptionalNativeModule<NativeIconSwitcher>('AppIconSwitcher');
   if (!native?.getIcon) return null;
   return native.getIcon().catch(() => null);
 }
-export async function getAppIconState() {
-  const [auto, base, current, nativeCurrent] = await Promise.all([
-    AsyncStorage.getItem(APP_ICON_AUTO_KEY), AsyncStorage.getItem(APP_ICON_BASE_KEY), AsyncStorage.getItem(APP_ICON_CURRENT_KEY), nativeCurrentIcon(),
+export async function getAppIconState(date = localDate()) {
+  await ensureWinterDefault();
+  const [auto, base] = await Promise.all([
+    AsyncStorage.getItem(APP_ICON_AUTO_KEY), AsyncStorage.getItem(APP_ICON_BASE_KEY),
   ]);
-  return { auto: auto !== '0', base: valid(base), current: valid(nativeCurrent ?? current) };
+  const autoEnabled = auto !== '0';
+  const baseIcon = valid(base);
+  const current = autoEnabled ? festivalForDate(date)?.slug ?? baseIcon : baseIcon;
+  return { auto: autoEnabled, base: baseIcon, current };
 }
 export async function getSplashAppIconSlug(date = localDate()): Promise<AppIconSlug> {
+  await ensureWinterDefault();
   const [auto, base, current] = await Promise.all([
     AsyncStorage.getItem(APP_ICON_AUTO_KEY),
     AsyncStorage.getItem(APP_ICON_BASE_KEY),
@@ -37,20 +60,20 @@ export async function setNativeAppIcon(slug: AppIconSlug): Promise<boolean> {
   return true;
 }
 export async function syncFestivalAppIcon(date = localDate()): Promise<AppIconSlug> {
-  const state = await getAppIconState();
+  const state = await getAppIconState(date);
   const [rawCurrent, nativeCurrent] = await Promise.all([
     AsyncStorage.getItem(APP_ICON_CURRENT_KEY), nativeCurrentIcon(),
   ]);
-  const target = state.auto ? festivalForDate(date)?.slug ?? state.base : state.base;
+  const target = state.current;
   if (appIconNeedsSync(target, rawCurrent, nativeCurrent, Platform.OS)) await setNativeAppIcon(target).catch(() => false);
   return target;
 }
 export async function chooseManualAppIcon(slug: AppIconSlug) {
-  await AsyncStorage.multiSet([[APP_ICON_BASE_KEY, slug], [APP_ICON_AUTO_KEY, '0']]);
+  await AsyncStorage.multiSet([[APP_ICON_BASE_KEY, slug], [APP_ICON_AUTO_KEY, '0'], [APP_ICON_WINTER_DEFAULT_KEY, '1']]);
   return setNativeAppIcon(slug);
 }
 export async function setFestivalAppIconAuto(auto: boolean) {
-  await AsyncStorage.setItem(APP_ICON_AUTO_KEY, auto ? '1' : '0');
+  await AsyncStorage.multiSet([[APP_ICON_AUTO_KEY, auto ? '1' : '0'], [APP_ICON_WINTER_DEFAULT_KEY, '1']]);
   return syncFestivalAppIcon();
 }
 const TASK = 'oakawol-festival-icon';
