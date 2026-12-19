@@ -184,10 +184,10 @@ describe('multi ingredient macro validation', () => {
     expect(component).toContain('useAppTheme');
     expect(screen).toContain('<IngredientBreakdown');
     expect(screen).toContain('ingredients: scaleIngredientEstimates(food.ingredients, multiplier)');
-    expect(voiceCard).toContain('ingredients: result.ingredients');
+    expect(voiceCard).toContain('ingredients: needsPackWeight ? undefined : result.ingredients');
     expect(voiceCard).toContain('<IngredientBreakdown');
-    expect(voiceCard).toContain('fiber: result.fiber_g');
-    expect(voiceCard).toContain('sugar: result.sugar_g');
+    expect(voiceCard).toContain('fiber: needsPackWeight ? undefined : result.fiber_g');
+    expect(voiceCard).toContain('sugar: needsPackWeight ? undefined : result.sugar_g');
   });
 });
 

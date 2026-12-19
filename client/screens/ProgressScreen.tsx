@@ -1,6 +1,6 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, AppState, Easing, Modal, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, AppState, Easing, KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useIsFocused } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import FastImage from '../FastImage';
@@ -8,6 +8,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Line, Path, Text as SvgText } from 'react-native-svg';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { preparePhotoBase64 } from '../../src/services/preparePhoto';
+import { oracleDownloadPhotoDataUri } from '../../src/lib/oracleAuth';
+import type { ProgressPhoto } from '../../shared/types';
 import { Camera, Droplets, Flame, Footprints, ImagePlus, Sparkles } from 'lucide-react-native';
 import { useNutritionPick } from '../../src/store';
 import { buildWeightChart, WEIGHT_CHART } from '../../shared/weightChart';
@@ -120,6 +122,31 @@ import PhaseOneAnimation from '../PhaseOneAnimation';
 import { formatLengthCm, formatWaterMl, formatWeightKg, lengthCmFromInput, weightKgFromInput, weightValueKg } from '../../shared/appSettingsLogic';
 import { playCelebrationChime } from '../../src/utils/sounds';
 
+function ProgressPhotoThumb({ photo, userId }: { photo: ProgressPhoto; userId?: string }) {
+  const [uri, setUri] = useState<string | null>(photo.image ?? null);
+  useEffect(() => {
+    setUri(photo.image ?? null);
+    if (photo.image || !photo.photoId || !userId) return;
+    let active = true;
+    // Signed in photos are stored by id only, so download the private copy.
+    // The active flag drops a late reply after an account switch or unmount.
+    void oracleDownloadPhotoDataUri(photo.photoId)
+      .then((dataUri) => { if (active) setUri(dataUri); })
+      .catch(() => { if (active) setUri(null); });
+    return () => { active = false; };
+  }, [photo.id, photo.image, photo.photoId, userId]);
+  if (uri) {
+    return <FastImage uri={uri} accessibilityLabel={`Progress photo ${photo.date}`} style={{ flexGrow: 1, flexBasis: '30%', maxWidth: '32%', aspectRatio: 1 / 1.26, borderRadius: 14 }} />;
+  }
+  return (
+    <View style={{ flexGrow: 1, flexBasis: '30%', maxWidth: '32%', aspectRatio: 1 / 1.26, borderRadius: 14, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', padding: 8 }}>
+      <Camera color={C.muted} size={22} />
+      <Text style={[s.sub, { textAlign: 'center', fontSize: 11 }]}>{photo.date}</Text>
+      <Text style={[s.sub, { textAlign: 'center', fontSize: 10 }]}>Private cloud photo</Text>
+    </View>
+  );
+}
+
 export default function ProgressScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
   const n = useNutritionPick(['addBodyLog', 'addProgressPhoto', 'addWeight', 'appSettings', 'baseGoals', 'bodyLogs', 'goals', 'healthSyncMessage', 'logs', 'profile', 'progressPhotos', 'refreshData', 'streak', 'todayDate', 'updateProfile', 'uploadMealPhoto', 'user', 'waterLogs', 'weights']);
@@ -147,6 +174,11 @@ export default function ProgressScreen() {
   const camera = useRef<CameraView>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [savingWeight, setSavingWeight] = useState(false);
+  const [savingBody, setSavingBody] = useState(false);
+  const stepsRequest = useRef(0);
+  const userRef = useRef(n.user?.id);
+  userRef.current = n.user?.id;
   const [goalCelebration, setGoalCelebration] = useState(0);
   const focused = useIsFocused();
 
@@ -158,9 +190,9 @@ export default function ProgressScreen() {
   const chartData = useMemo(() => data.map(item => ({ ...item, weight: weightValueKg(item.weight, unitSystem) })), [data, unitSystem]);
   const chart = useMemo(() => buildWeightChart(chartData, weightValueKg(n.profile.targetWeight, unitSystem)), [chartData, n.profile.targetWeight, unitSystem]);
   const formatChartDate = useCallback((date: string) => new Date(date + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }), []);
-  const middleDate = data.length > 2 ? data[Math.floor((data.length - 1) / 2)]!.date : null;
+  const middleDate = chart.data.length > 2 ? chart.data[Math.floor((chart.data.length - 1) / 2)]!.date : null;
   const week = useMemo(() => calculateWeeklySummary(n.logs, n.baseGoals, today), [n.baseGoals, n.logs, today]);
-  const latestWeight = useMemo(() => [...n.weights].sort((a, b) => a.date.localeCompare(b.date)).at(-1), [n.weights]);
+  const latestWeight = useMemo(() => [...n.weights].filter((item) => item.date <= today && Number.isFinite(item.weight) && item.weight > 0).sort((a, b) => a.date.localeCompare(b.date)).at(-1), [n.weights, today]);
   const current = latestWeight?.weight ?? n.profile.weight;
   const weekLogs = useMemo(
     () => n.logs.filter((log) => log.date >= shiftDate(today, -6) && log.date <= today),
@@ -180,7 +212,8 @@ export default function ProgressScreen() {
     () => n.waterLogs.filter((log) => log.date === today).reduce((sum, log) => sum + log.amountMl, 0),
     [n.waterLogs, today],
   );
-  const waterGoal = n.profile.waterGoalMl ?? n.baseGoals.waterMl ?? 2500;
+  const waterGoal = [n.profile.waterGoalMl, n.baseGoals.waterMl].find((value) => Number.isFinite(value) && (value as number) > 0) ?? 2500;
+  const stepsGoal = Number.isFinite(n.profile.dailyStepsGoal) && (n.profile.dailyStepsGoal as number) >= 0 ? n.profile.dailyStepsGoal as number : 8000;
   const latestBody = useMemo(() => [...n.bodyLogs].sort((a, b) => a.date.localeCompare(b.date)).at(-1), [n.bodyLogs]);
   const latestPhoto = useMemo(() => [...n.progressPhotos].sort((a, b) => a.date.localeCompare(b.date)).at(-1), [n.progressPhotos]);
   const recentPhotos = useMemo(
@@ -195,31 +228,39 @@ export default function ProgressScreen() {
   const badges = [
     { label: 'First flame', detail: '1 day streak', unlocked: n.streak.longest >= 1, color: C.orange },
     { label: 'Steady week', detail: '7 day streak', unlocked: n.streak.longest >= 7, color: C.green },
-    { label: 'Protein pro', detail: 'Protein goal today', unlocked: todayMacros.protein >= n.goals.protein, color: C.peach },
+    { label: 'Protein pro', detail: 'Protein goal today', unlocked: n.goals.protein > 0 && todayMacros.protein >= n.goals.protein, color: C.peach },
     { label: 'Hydration hero', detail: 'Water goal today', unlocked: todayWater >= waterGoal, color: C.blue },
   ];
   const goalReached = n.profile.goal === 'lose' ? current <= n.profile.targetWeight : n.profile.goal === 'gain' ? current >= n.profile.targetWeight : Math.abs(current - n.profile.targetWeight) < 0.05;
   const loadSteps = useCallback(async () => {
+    const request = ++stepsRequest.current;
+    const owner = n.user?.id;
     try {
-      const status = await getHealthStatus(n.user?.id);
+      const status = await getHealthStatus(owner);
+      if (request !== stepsRequest.current) return;
       if (!status.enabled) {
         setSteps(null);
         setStepsNote(`Connect ${HEALTH_PROVIDER_NAME} in Settings to see real steps here. No step count is invented.`);
         return;
       }
-      const summary = await readHealthSummary(localDate(), n.user?.id);
+      const summary = await readHealthSummary(localDate(), owner);
+      if (request !== stepsRequest.current) return;
       setSteps(summary.steps);
       setStepsNote(summary.steps === null ? `${HEALTH_PROVIDER_NAME} shared no step reading for today.` : `From ${HEALTH_PROVIDER_NAME} today.`);
     } catch {
+      if (request !== stepsRequest.current) return;
       setSteps(null);
       setStepsNote(`${HEALTH_PROVIDER_NAME} steps could not load right now.`);
     }
   }, [n.user?.id, today]);
 
-  useEffect(() => { void loadSteps(); }, [loadSteps, n.healthSyncMessage]);
+  // Reload on focus too: the tab stays mounted, so steps taken while on
+  // another tab would otherwise stay stale until a pull refresh.
+  useEffect(() => { if (focused) void loadSteps(); }, [focused, loadSteps, n.healthSyncMessage]);
 
   const capturePhoto = async () => {
     if (photoBusy) return;
+    const owner = n.user?.id;
     setPhotoBusy(true);
     setError('');
     try {
@@ -227,6 +268,7 @@ export default function ProgressScreen() {
       if (!photo?.uri) throw new Error('Unable to capture photo. Try again.');
       const base64 = await preparePhotoBase64(photo.uri, photo.width, photo.height, 800, photo.exif);
       const photoId = await n.uploadMealPhoto(base64);
+      if (userRef.current !== owner) throw new Error('Account changed. Photo was not added to the new account.');
       await n.addProgressPhoto(photoId ? { date: today, photoId } : { date: today, image: `data:image/jpeg;base64,${base64}` });
       void hapticGoalCelebration();
       setCameraOpen(false);
@@ -248,8 +290,8 @@ export default function ProgressScreen() {
   );
 
   return (
-    <Page backdrop={progressBackdrop} refreshing={refreshing} onRefresh={() => { setRefreshing(true); void Promise.allSettled([n.refreshData(), loadSteps()]).finally(() => setRefreshing(false)); }}>
-      <Heading eyebrow="THE BIGGER PICTURE" title="Small steps. Real progress." subtitle="Weight, body, water, steps and your weekly story in one garden." action={<Button title="＋ Log weight" onPress={() => setOpen(true)} />} />
+    <Page backdrop={progressBackdrop} keyboardShouldPersistTaps="handled" refreshing={refreshing} onRefresh={() => { setRefreshing(true); void Promise.allSettled([n.refreshData(), loadSteps()]).finally(() => setRefreshing(false)); }}>
+      <Heading eyebrow="THE BIGGER PICTURE" title="Small steps. Real progress." subtitle="Weight, body, water, steps and your weekly story in one garden." action={<Button title="＋ Log weight" onPress={() => { setError(''); setOpen(true); }} />} />
       <View style={[s.row, { flexWrap: 'wrap' }]}>
         {[
           ['Current weight', weightValueKg(current, unitSystem).toFixed(1), weightUnit],
@@ -292,7 +334,7 @@ export default function ProgressScreen() {
           {[
             ['Latest', formatWeightKg(current, unitSystem), C.orange],
             ['Change', chart.change === null ? 'First entry' : `${chart.change > 0 ? '+' : ''}${chart.change.toFixed(1)} ${weightUnit}`, C.blue],
-            ['To target', chart.remaining === null ? `${formatWeightKg(Math.abs(current - n.profile.targetWeight), unitSystem)}` : `${chart.remaining.toFixed(1)} ${weightUnit}`, C.green],
+            ['To target', goalReached ? `0 ${weightUnit}` : chart.remaining === null ? `${formatWeightKg(Math.abs(current - n.profile.targetWeight), unitSystem)}` : `${chart.remaining.toFixed(1)} ${weightUnit}`, C.green],
           ].map(([label, value, color]) => (
             <View key={label} style={{ flexGrow: 1, flexBasis: '30%', minWidth: 92, gap: 2, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner }}>
               <Text style={[s.sub, { fontSize: 11, lineHeight: 14, fontWeight: '800' }]}>{label}</Text>
@@ -301,7 +343,7 @@ export default function ProgressScreen() {
           ))}
         </View>
 
-        {data.length ? (
+        {chart.points.length ? (
           <View accessible accessibilityLabel={`Weight chart. Latest ${formatWeightKg(current, unitSystem)}. Target ${formatWeightKg(n.profile.targetWeight, unitSystem)}.`}>
             <Svg viewBox={`0 0 ${WEIGHT_CHART.width} ${WEIGHT_CHART.height}`} width="100%" height={Math.round(Math.max(240, Math.min(width, 1180) - (width < 350 ? 28 : width < 400 ? 32 : width < 700 ? 36 : 68) - (compact ? 34 : 48)) * WEIGHT_CHART.height / WEIGHT_CHART.width)}>
               {chart.ticks.map((tick) => (
@@ -317,18 +359,18 @@ export default function ProgressScreen() {
               <SvgText x={Math.min(WEIGHT_CHART.right, Math.max(WEIGHT_CHART.left + 24, chart.points.at(-1)!.x))} y={Math.abs(chart.points.at(-1)!.y - chart.targetY) < 20 ? Math.min(WEIGHT_CHART.height - 6, chart.points.at(-1)!.y + 22) : Math.max(15, chart.points.at(-1)!.y - 12)} fill={C.orange} fontSize={12} fontWeight="900" textAnchor="end">{formatWeightKg(current, unitSystem)}</SvgText>
             </Svg>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingLeft: 38, marginTop: -16 }}>
-              <Text style={[s.sub, { fontSize: 11, fontWeight: '700' }]}>{formatChartDate(data[0]!.date)}</Text>
+              <Text style={[s.sub, { fontSize: 11, fontWeight: '700' }]}>{formatChartDate(chart.data[0]!.date)}</Text>
               {!!middleDate && <Text style={[s.sub, { fontSize: 11, fontWeight: '700' }]}>{formatChartDate(middleDate)}</Text>}
-              <Text style={[s.sub, { fontSize: 11, fontWeight: '700' }]}>{data.at(-1)!.date === today ? 'Today' : formatChartDate(data.at(-1)!.date)}</Text>
+              <Text style={[s.sub, { fontSize: 11, fontWeight: '700' }]}>{chart.data.at(-1)!.date === today ? 'Today' : formatChartDate(chart.data.at(-1)!.date)}</Text>
             </View>
-            {data.length === 1 && <Text style={[s.sub, { textAlign: 'center', fontSize: 12 }]}>One entry so far. Add another weight to see your trend line.</Text>}
+            {chart.data.length === 1 && <Text style={[s.sub, { textAlign: 'center', fontSize: 12 }]}>One entry so far. Add another weight to see your trend line.</Text>}
           </View>
         ) : (
           <View style={{ borderRadius: 18, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner }}>
             <EmptyState title="No weight entries in this range" message="Add your weight and your clear orange trend will appear here." />
           </View>
         )}
-        <Button title="Add weight" secondary onPress={() => setOpen(true)} />
+        <Button title="Add weight" secondary onPress={() => { setError(''); setOpen(true); }} />
         </LinearGradient>
       </Card>
       </ProgressBreathingAura>
@@ -339,8 +381,8 @@ export default function ProgressScreen() {
         <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Footprints color={C.red} size={20} /><Text style={s.label}>Steps</Text></View>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{steps === null ? 'Unknown' : steps.toLocaleString()}</Text>
-          <Text style={s.sub}>Goal {(n.profile.dailyStepsGoal ?? 8000).toLocaleString()} steps. {stepsNote}</Text>
-          {steps !== null && <Progress value={steps / (n.profile.dailyStepsGoal ?? 8000)} color={C.red} />}
+          <Text style={s.sub}>Goal {stepsGoal.toLocaleString()} steps. {stepsNote}</Text>
+          {steps !== null && <Progress value={stepsGoal > 0 ? steps / stepsGoal : steps > 0 ? 1 : 0} color={C.red} />}
         </Card>
         <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Droplets color={C.blue} size={20} /><Text style={s.label}>Water today</Text></View>
@@ -387,17 +429,19 @@ export default function ProgressScreen() {
           <Field label={unitSystem === 'imperial' ? 'Arm in' : 'Arm cm'} value={arm} onChange={setArm} keyboard />
           <Field label={unitSystem === 'imperial' ? 'Thigh in' : 'Thigh cm'} value={thigh} onChange={setThigh} keyboard />
         </View>
-        <Button title="Save body measurements" secondary onPress={() => {
+        <Button title={savingBody ? 'Saving measurements' : 'Save body measurements'} secondary disabled={savingBody} onPress={() => {
+          if (savingBody) return;
           const num = (value: string) => value.trim() ? Number(value) : undefined;
           const measure = (value: string) => { const parsed = num(value); return parsed === undefined ? undefined : lengthCmFromInput(parsed, unitSystem); };
           const entry = { date: today, bodyFatPct: num(bodyFat), waistCm: measure(waist), chestCm: measure(chest), armCm: measure(arm), thighCm: measure(thigh) };
           if ([entry.bodyFatPct, entry.waistCm, entry.chestCm, entry.armCm, entry.thighCm].every((value) => value === undefined)) { setError('Add at least one body measurement.'); return; }
           if ([entry.bodyFatPct, entry.waistCm, entry.chestCm, entry.armCm, entry.thighCm].some(value => value !== undefined && (!Number.isFinite(value) || value <= 0 || value > 300))) { setError('Enter measurements as valid numbers.'); return; }
           if (entry.bodyFatPct !== undefined && (entry.bodyFatPct < 5 || entry.bodyFatPct > 60)) { setError('Body fat should be between 5 and 60 percent.'); return; }
-          void n.addBodyLog(entry).then(() => {
-            if (entry.bodyFatPct !== undefined) void n.updateProfile({ bodyFatPct: entry.bodyFatPct }).catch(() => undefined);
+          setSavingBody(true);
+          void n.addBodyLog(entry).then(async () => {
+            if (entry.bodyFatPct !== undefined) await n.updateProfile({ bodyFatPct: entry.bodyFatPct });
             setBodyFat(''); setWaist(''); setChest(''); setArm(''); setThigh(''); setError('');
-          }).catch((saveError) => setError(saveError instanceof Error ? saveError.message : 'Could not save body log.'));
+          }).catch((saveError) => setError(saveError instanceof Error ? saveError.message : 'Could not save body log.')).finally(() => setSavingBody(false));
         }} />
       </Card>
 
@@ -412,13 +456,7 @@ export default function ProgressScreen() {
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
           {recentPhotos.map((photo) => (
-            photo.image
-              ? <FastImage key={photo.id} uri={photo.image} accessibilityLabel={`Progress photo ${photo.date}`} style={{ flexGrow: 1, flexBasis: '30%', maxWidth: '32%', aspectRatio: 1 / 1.26, borderRadius: 14 }} />
-              : <View key={photo.id} style={{ flexGrow: 1, flexBasis: '30%', maxWidth: '32%', aspectRatio: 1 / 1.26, borderRadius: 14, backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', padding: 8 }}>
-                  <Camera color={C.muted} size={22} />
-                  <Text style={[s.sub, { textAlign: 'center', fontSize: 11 }]}>{photo.date}</Text>
-                  <Text style={[s.sub, { textAlign: 'center', fontSize: 10 }]}>Private cloud photo</Text>
-                </View>
+            <ProgressPhotoThumb key={photo.id} photo={photo} userId={n.user?.id} />
           ))}
         </View>
         <Text style={s.sub}>Signed in photos save privately to your Oakawol account. Guest photos stay on this device. There is no gallery picker library in this build, so capture uses the in app camera.</Text>
@@ -464,19 +502,21 @@ export default function ProgressScreen() {
       />
 
       <Modal visible={open} transparent statusBarTranslucent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.56)', justifyContent: 'center', paddingHorizontal: compact ? 14 : 24, paddingTop: insets.top + 14, paddingBottom: insets.bottom + 14 }}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.56)', justifyContent: 'center', paddingHorizontal: compact ? 14 : 24, paddingTop: insets.top + 14, paddingBottom: insets.bottom + 14 }}>
           <Card style={{ width: '100%', maxWidth: 440, alignSelf: 'center' }}>
             <Text style={s.label}>A moment to check in</Text>
             <Field label={unitSystem === 'imperial' ? 'Weight (lb)' : 'Weight (kg)'} value={weight} onChange={setWeight} keyboard />
             {!!error && <FeedbackBanner kind="error" message={error} />}
-            <Button title="Save weight" onPress={() => {
+            <Button title={savingWeight ? 'Saving weight' : 'Save weight'} disabled={savingWeight} onPress={() => {
+              if (savingWeight) return;
               const value = weightKgFromInput(Number(weight), unitSystem);
               if (!Number.isFinite(value) || value < 30 || value > 400) { setError(unitSystem === 'imperial' ? 'Enter a weight between 66 and 882 lb.' : 'Enter a weight between 30 and 400 kg.'); return; }
-              void n.addWeight(value).then(() => { const reached = n.profile.goal === 'lose' ? value <= n.profile.targetWeight : n.profile.goal === 'gain' ? value >= n.profile.targetWeight : Math.abs(value - n.profile.targetWeight) < 0.05; if (reached) { setGoalCelebration(count => count + 1); void hapticGoalCelebration(); void playCelebrationChime(); } setOpen(false); setWeight(''); setError(''); }).catch((saveError) => setError(saveError instanceof Error ? saveError.message : String(saveError)));
+              setSavingWeight(true);
+              void n.addWeight(value).then(() => { const reached = n.profile.goal === 'lose' ? value <= n.profile.targetWeight : n.profile.goal === 'gain' ? value >= n.profile.targetWeight : Math.abs(value - n.profile.targetWeight) < 0.05; if (reached) { setGoalCelebration(count => count + 1); void hapticGoalCelebration(); void playCelebrationChime(); } setOpen(false); setWeight(''); setError(''); }).catch((saveError) => setError(saveError instanceof Error ? saveError.message : String(saveError))).finally(() => setSavingWeight(false));
             }} />
             <Button title="Cancel" secondary onPress={() => setOpen(false)} />
           </Card>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       <Modal visible={cameraOpen} animationType="slide" onRequestClose={() => setCameraOpen(false)}>

@@ -218,7 +218,12 @@ function pruneDirectory(
     else if (file.size === 0 && parseChatMediaCacheFileName(file.name)) deleteFile(file);
   }
   const files = listFiles(directory);
-  for (const file of chatMediaCacheFilesToPrune(files)) {
+  // A photo keeps two files in this folder: the original and its 1080px
+  // preview. Pruning photos to ten files kept only five photos and the
+  // viewer evicted originals it had just saved. Ten photos means twenty
+  // photo files. Videos and thumbnails keep ten each.
+  const limit = thumb ? 10 : kind === 'photo' ? 20 : 10;
+  for (const file of chatMediaCacheFilesToPrune(files, limit)) {
     const parsed = parseChatMediaCacheFileName(file.name);
     deleteFile(file);
     if (!thumb && parsed) {
@@ -250,6 +255,7 @@ function touchFile(
   kind: ChatMediaCacheKind,
   messageId: string,
   file: File,
+  thumb = false,
 ): File {
   const parsed = parseChatMediaCacheFileName(file.name);
   if (!parsed) return file;
@@ -257,9 +263,9 @@ function touchFile(
   if (parsed.lastAccessAt >= now - 1000) return file;
   try {
     file.rename(chatMediaCacheFileName(messageId, parsed.createdAt, now, parsed.extension));
-    setMemory(memoryKey(accountId, roomId, kind, messageId, false), file.uri);
-    pruneDirectory(accountId, roomId, kind);
-    return storedFile(accountId, roomId, kind, messageId) ?? file;
+    setMemory(memoryKey(accountId, roomId, kind, messageId, thumb), file.uri);
+    pruneDirectory(accountId, roomId, kind, thumb);
+    return storedFile(accountId, roomId, kind, messageId, thumb) ?? file;
   } catch {
     return file;
   }
@@ -337,8 +343,8 @@ async function loadCachedFile(options: {
       existing,
       options.repairFormat,
     );
-    const ready = !thumb && options.touch
-      ? touchFile(accountId, options.roomId, options.kind, options.messageId, repaired)
+    const ready = options.touch || thumb
+      ? touchFile(accountId, options.roomId, options.kind, options.messageId, repaired, thumb)
       : repaired;
     setMemory(key, ready.uri);
     misses.delete(key);
@@ -387,7 +393,10 @@ async function loadCachedFile(options: {
     for (const candidate of listFiles(directory)) {
       if (candidate.name.startsWith(`.tmp-${identity}-`)) deleteFile(candidate);
     }
-    const lastAccessAt = options.touch ? Date.now() : options.createdAt;
+    // Thumbnails are least recently used by view time, not message time.
+    // With message time an old album photo thumbnail was pruned in the
+    // same save that downloaded it, so every viewer visit refetched it.
+    const lastAccessAt = options.touch || thumb ? Date.now() : options.createdAt;
     const finalName = chatMediaCacheFileName(options.messageId, options.createdAt, lastAccessAt, extension);
     const tempFile = new File(directory, `.tmp-${identity}-${Date.now()}-${Math.random().toString(36).slice(2)}.${extension}`);
     try {

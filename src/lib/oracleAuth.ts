@@ -28,7 +28,7 @@ async function setToken(token: string | null): Promise<void> {
   if (token) await SecureStore.setItemAsync(TOKEN_KEY, token, OPTIONS);
   else await SecureStore.deleteItemAsync(TOKEN_KEY, OPTIONS);
 }
-async function call(path: string, init: RequestInit = {}, auth = false, timeoutMs = 30000): Promise<Record<string, unknown>> {
+async function call(path: string, init: RequestInit = {}, auth = false, timeoutMs = 30000, messages?: { timeout: string; network: string }): Promise<Record<string, unknown>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(init.headers as Record<string, string> | undefined) };
   if (auth) {
     const token = await getToken();
@@ -44,8 +44,8 @@ async function call(path: string, init: RequestInit = {}, auth = false, timeoutM
   try { response = await fetch(`${CALORIE_API_URL}${path}`, { ...init, headers, signal: controller.signal }); }
   catch {
     if (init.signal?.aborted) throw new Error('AI processing cancelled.');
-    if (controller.signal.aborted) throw new Error('AI is taking too long to reply. Tap Send again. Your message will not be duplicated.');
-    throw new Error('Your message could not reach the Oakawol server. Check your internet and tap Send again.');
+    if (controller.signal.aborted) throw new Error(messages?.timeout ?? 'AI is taking too long to reply. Tap Send again. Your message will not be duplicated.');
+    throw new Error(messages?.network ?? 'Your message could not reach the Oakawol server. Check your internet and tap Send again.');
   } finally { clearTimeout(timer); init.signal?.removeEventListener('abort', abortFromCaller); }
   let body: Record<string, unknown> = {};
   try { body = await response.json() as Record<string, unknown>; } catch { /* empty */ }
@@ -55,21 +55,30 @@ async function call(path: string, init: RequestInit = {}, auth = false, timeoutM
 export async function oracleSessionToken(): Promise<string | null> {
   return getToken();
 }
+const AUTH_MESSAGES = {
+  timeout: 'Sign in is taking too long. Check your internet and try again.',
+  network: 'Could not reach the Oakawol server. Check your internet and try again.',
+};
 export async function requestEmailOtp(email: string): Promise<void> {
-  await call('/auth/otp/request', { method: 'POST', body: JSON.stringify({ email: email.trim().toLowerCase() }) });
+  await call('/auth/otp/request', { method: 'POST', body: JSON.stringify({ email: email.trim().toLowerCase() }) }, false, 30000, AUTH_MESSAGES);
 }
 export async function verifyEmailOtp(email: string, code: string): Promise<OracleUser> {
-  const body = await call('/auth/otp/verify', { method: 'POST', body: JSON.stringify({ email: email.trim().toLowerCase(), code: code.trim() }) });
+  const body = await call('/auth/otp/verify', { method: 'POST', body: JSON.stringify({ email: email.trim().toLowerCase(), code: code.trim() }) }, false, 30000, AUTH_MESSAGES);
   const user = body.user as OracleUser;
-  if (typeof body.token !== 'string' || !user?.id) throw new Error('Sign in could not finish. Please try again.');
+  if (typeof body.token !== 'string' || !body.token || typeof user?.id !== 'string' || !user.id || typeof user.email !== 'string' || !user.email) throw new Error('Sign in could not finish. Please try again.');
   await setToken(body.token);
   return user;
 }
 export async function oracleCurrentUser(): Promise<OracleUser | null> {
   if (!await getToken()) return null;
   try {
-    const body = await call('/me', {}, true);
-    return body.user as OracleUser;
+    const body = await call('/me', {}, true, 30000, AUTH_MESSAGES);
+    const user = body.user as OracleUser | undefined;
+    if (typeof user?.id !== 'string' || !user.id || typeof user.email !== 'string' || !user.email) {
+      await setToken(null);
+      return null;
+    }
+    return user;
   } catch (error) {
     if ((error as { status?: number })?.status === 401) { await setToken(null); return null; }
     throw error;
@@ -252,11 +261,12 @@ export async function oracleCreateChatConversation(): Promise<ChatConversation> 
 }
 export async function oracleChatConversationMessages(
   id: string,
-  options: { limit?: number; before?: number } = {},
+  options: { limit?: number; before?: number; beforeId?: string } = {},
 ): Promise<{ conversation: ChatConversation | null; messages: ChatMessage[]; hasMore: boolean; smartAvailable: boolean }> {
   const params = new URLSearchParams();
   params.set('limit', String(options.limit ?? 20));
   if (options.before && options.before > 0) params.set('before', String(Math.floor(options.before)));
+  if (options.beforeId) params.set('beforeId', options.beforeId);
   const body = await call(`/chat/conversations/${encodeURIComponent(id)}?${params.toString()}`, {}, true);
   return {
     conversation: (body.conversation as ChatConversation | undefined) ?? null,

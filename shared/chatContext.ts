@@ -1,7 +1,7 @@
 import { localDate, shiftDate } from './dates';
 import { balanceScores } from './insights';
-import { fiberGoalG, foodWaterEstimateMl, sumMacros, waterGoalMl } from './nutrition';
-import type { FoodLog, Goals, MealType, Profile, SavedFood, SleepLog, Streak, WaterLog, WeightLog } from './types';
+import { fiberGoalG, sumMacros, waterGoalMl } from './nutrition';
+import type { BodyLog, FoodLog, Goals, MealType, Profile, Routine, SavedFood, SleepLog, Streak, WaterLog, WeightLog } from './types';
 import type { IndoreWeather } from './weather';
 
 /** A saved coach memory, as returned by the memory API. Plain strings are also accepted. */
@@ -54,6 +54,8 @@ export interface ChatContextInput {
     steps: number | null;
   };
   savedFoods?: readonly SavedFood[];
+  routines?: readonly Routine[];
+  bodyLogs?: readonly BodyLog[];
   memories?: readonly (string | ChatContextMemory)[];
   weather?: ChatContextWeather | IndoreWeather | null;
 }
@@ -71,7 +73,7 @@ function waterForDay(input: ChatContextInput, date: string): number {
   const logged = input.waterLogs.filter(log => log.date === date).reduce((sum, log) => sum + log.amountMl, 0);
   const fromFood = input.logs
     .filter(log => log.date === date)
-    .reduce((sum, log) => sum + (log.waterMl ?? foodWaterEstimateMl(log.name, log.macros.calories)), 0);
+    .reduce((sum, log) => sum + (log.waterMl ?? 0), 0);
   return round(logged + fromFood);
 }
 
@@ -131,7 +133,10 @@ export function buildChatContext(input: ChatContextInput): string {
   // Local clock plus day or night, so meal advice matches the user's moment.
   const hour = validNow.getHours();
   const isDay = typeof input.weather?.isDay === 'boolean' ? input.weather.isDay : hour >= 6 && hour < 19;
-  const weekday = validNow.toLocaleDateString('en-US', { weekday: 'long' });
+  const diaryDay = new Date(`${today}T12:00:00Z`);
+  const weekday = Number.isFinite(diaryDay.getTime())
+    ? diaryDay.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' })
+    : validNow.toLocaleDateString('en-US', { weekday: 'long' });
   const localTime = `${today} ${pad2(hour)}:${pad2(validNow.getMinutes())}`;
 
   const name = clean(profile.displayName ?? '', 40);
@@ -252,6 +257,24 @@ export function buildChatContext(input: ChatContextInput): string {
     ? `Weather: ${weatherParts.join(', ')}.`
     : 'Weather: not available.';
 
+  const routineLines = (input.routines ?? []).slice(0, 12).map(routine =>
+    `${clean(routine.name, 48)}${routine.time ? ` at ${clean(routine.time, 16)}` : ''}: ${routine.doneDates.includes(today) ? 'done today' : 'not done today'}`);
+  const routinesText = input.routines === undefined
+    ? 'Routines: not provided.'
+    : routineLines.length
+      ? `Routines today: ${routineLines.join('; ')}${input.routines.length > routineLines.length ? `; plus ${input.routines.length - routineLines.length} more` : ''}.`
+      : 'Routines: none saved yet.';
+  const latestBody = [...(input.bodyLogs ?? [])]
+    .filter(log => log.bodyFatPct !== undefined || log.waistCm !== undefined)
+    .sort((a, b) => a.date.localeCompare(b.date)).at(-1);
+  const bodyText = latestBody
+    ? `Latest body log ${latestBody.date}:${finite(latestBody.bodyFatPct) ? ` body fat ${oneDecimal(latestBody.bodyFatPct)} percent` : ''}${finite(latestBody.waistCm) ? ` waist ${oneDecimal(latestBody.waistCm)} cm` : ''}.`
+    : null;
+  const activityText = profile.activity <= 1.2 ? 'sedentary'
+    : profile.activity <= 1.375 ? 'lightly active'
+      : profile.activity <= 1.45 ? 'moderately active'
+        : profile.activity <= 1.625 ? 'very active' : 'extra active';
+
   const dynamic = input.dynamicCalories;
   const dynamicText = dynamic
     ? dynamic.enabled
@@ -260,7 +283,7 @@ export function buildChatContext(input: ChatContextInput): string {
     : null;
   const lines = [
     `Date: ${today} (${weekday}). Local time: ${localTime}, ${isDay ? 'daytime' : 'night'}.`,
-    `Profile: name ${name || 'not set'}, height ${height}, weight ${weightText}, target weight ${targetWeight}, goal ${goalText(profile)}${profile.weeklyRateKg ? ` at ${profile.weeklyRateKg} kg per week` : ''}.`,
+    `Profile: name ${name || 'not set'}${finite(profile.age) && profile.age > 0 ? `, age ${round(profile.age)}` : ''}, height ${height}, weight ${weightText}, target weight ${targetWeight}, goal ${goalText(profile)}${profile.weeklyRateKg ? ` at ${profile.weeklyRateKg} kg per week` : ''}, activity ${activityText}${profile.trainingExperience ? `, training ${clean(profile.trainingExperience, 24)}` : ''}${finite(profile.bodyFatPct) ? `, body fat ${oneDecimal(profile.bodyFatPct)} percent` : ''}.`,
     `Daily targets: ${round(goals.calories)} kcal, protein ${round(goals.protein)} g, carbs ${round(goals.carbs)} g, fat ${round(goals.fat)} g, fiber ${round(fiberGoal)} g, water ${round(waterGoal)} ml, steps ${stepsGoal}, sleep ${sleepGoal} hours.`,
     ...(dynamicText ? [dynamicText] : []),
     `Today food: ${round(total.calories)} kcal eaten, ${round(goals.calories - total.calories)} kcal left, protein ${round(total.protein)} g, carbs ${round(total.carbs)} g, fat ${round(total.fat)} g, fiber ${round(input.fiberG)} g.`,
@@ -269,11 +292,13 @@ export function buildChatContext(input: ChatContextInput): string {
     `Today steps: ${input.steps === null ? 'not connected or not available' : `${input.steps} of ${stepsGoal}`}.`,
     `Sleep last night: ${input.sleepHours === null ? 'not logged' : `${oneDecimal(input.sleepHours)} hours`}. Recovery score ${scores.recovery} of 100${input.sleepHours === null ? ' (based on water only, sleep missing)' : ''}. Nutrition score ${scores.nutrition} of 100. Activity score ${input.steps === null ? 'not available, steps missing' : `${scores.activity} of 100`}.`,
     `Streak: ${input.streak.current} days current, ${input.streak.longest} days longest.`,
+    routinesText,
+    ...(bodyText ? [bodyText] : []),
+    weightTrend,
+    `Recent 14 days:\n${recent.join('\n')}`,
     weatherText,
     savedText,
     memoriesText,
-    weightTrend,
-    `Recent 14 days:\n${recent.join('\n')}`,
   ];
   return lines.join('\n').slice(0, CHAT_CONTEXT_MAX_CHARS);
 }

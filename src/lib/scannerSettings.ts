@@ -114,14 +114,19 @@ export async function saveScannerSettings(mode: ScannerMode, apiKey?: string, op
 export async function clearScannerApiKey(): Promise<void> {
   await writeInOrder(async () => {
     if (Platform.OS === 'web') {
-      browserMode = 'proxy';
-      browserModeChosen = false;
+      if (browserMode === 'byok') { browserMode = 'proxy'; browserModeChosen = false; }
       browserApiKey = null;
       return;
     }
     try {
-      await SecureStore.setItemAsync(MODE_KEY, 'proxy', KEY_OPTIONS);
-      await SecureStore.deleteItemAsync(MODE_SOURCE_KEY, KEY_OPTIONS);
+      // Only fall back to the server scanner when the Gemini key was the
+      // active mode. Removing an unused key must not silently switch an
+      // OpenAI compatible setup back to proxy.
+      const config = await readConfiguration();
+      if (config.mode === 'byok') {
+        await SecureStore.setItemAsync(MODE_KEY, 'proxy', KEY_OPTIONS);
+        await SecureStore.deleteItemAsync(MODE_SOURCE_KEY, KEY_OPTIONS);
+      }
       await SecureStore.deleteItemAsync(API_KEY, KEY_OPTIONS);
     } catch {
       throw new Error('Could not remove the scanner key. Unlock your device and try again.');

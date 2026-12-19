@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
 import { Platform, Text, TextInput, View } from 'react-native';
 import { useNutritionPick } from '../src/store';
 import { getScannerSettings, saveScannerSettings, clearScannerApiKey, clearOpenAiKey, testGeminiApiKey, testOpenAiConnection, type ScannerMode } from '../src/lib/scannerSettings';
 import { calculateAdaptiveTdee, completedIntakeFromLogs } from '../shared/algorithms';
-import { localDate } from '../shared/dates';
 import { Button, C, Card, s } from './ui';
 export function IntelligenceSettings({ embedded = false }: { embedded?: boolean }) {
   const Wrapper = embedded ? View : Card;
@@ -18,8 +18,27 @@ export function IntelligenceSettings({ embedded = false }: { embedded?: boolean 
   const [hasKey, setHasKey] = useState(false);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
-  useEffect(() => { void getScannerSettings().then(settings => { setMode(settings.mode); setSavedMode(settings.mode); setHasKey(settings.hasApiKey); setHasOpenAiKey(settings.hasOpenAiKey); setBaseUrl(settings.openAiBaseUrl); setModel(settings.openAiModel); }).catch(() => {}); }, []);
-  const adaptive = calculateAdaptiveTdee({ profile: n.profile, weights: n.weights, intake: completedIntakeFromLogs(n.logs, n.completedDays), asOfDate: n.todayDate });
+  // Profile and Settings each mount a copy; re-read on focus so editing
+  // scanner settings in one place cannot leave the other copy stale.
+  // Typed but unsaved keys are kept.
+  useFocusEffect(useCallback(() => {
+    let live = true;
+    void getScannerSettings().then(settings => {
+      if (!live) return;
+      setMode(settings.mode); setSavedMode(settings.mode);
+      setHasKey(settings.hasApiKey); setHasOpenAiKey(settings.hasOpenAiKey);
+      setBaseUrl(settings.openAiBaseUrl); setModel(settings.openAiModel);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, []));
+  const adaptive = useMemo(() => {
+    try {
+      return calculateAdaptiveTdee({ profile: n.profile, weights: n.weights, intake: completedIntakeFromLogs(n.logs, n.completedDays, n.todayDate), asOfDate: n.todayDate });
+    } catch {
+      // A bad profile or diary value must not crash the whole Profile tab.
+      return { status: 'insufficient-data' as const, reason: 'Add valid profile details and complete diaries to unlock an estimate.', tdee: 0, baselineTdee: 0, suggestedGoals: { calories: 0, protein: 0, carbs: 0, fat: 0 }, averageIntake: null, weightChangeKgPerWeek: null, days: 0, completeDays: 0 };
+    }
+  }, [n.completedDays, n.logs, n.profile, n.todayDate, n.weights]);
   const run = async (action: () => Promise<void>, success: string) => {
     setBusy(true); setMessage('');
     try { await action(); setMessage(success); } catch (e) { setMessage(e instanceof Error ? e.message : 'Please try again.'); } finally { setBusy(false); }

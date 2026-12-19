@@ -7,9 +7,11 @@ import { useNutritionPick } from '../src/store';
 import { hapticButtonPress, hapticDelete, hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 import { Button, C, Card, Page, s } from '../client/ui';
 import { FeedbackBanner, FeedbackPressable } from '../client/Motion';
+import { useAppTheme } from '../src/theme/ThemeContext';
 
 export default function AuthScreen() {
   const n = useNutritionPick(['profile', 'ready', 'requestOtp', 'user', 'verifyOtp']);
+  useAppTheme();
   const insets = useSafeAreaInsets();
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
@@ -31,7 +33,7 @@ export default function AuthScreen() {
   };
   const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
   return <KeyboardAvoidingView style={{ flex: 1, backgroundColor: C.bg, paddingTop: insets.top }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><Page><View style={{ width: '100%', maxWidth: 480, alignSelf: 'center', gap: 22, paddingTop: 12 }}>
-    <FeedbackPressable accessibilityRole="button" accessibilityLabel="Back to Oakawol Calorie Tracker" onPress={() => { void hapticTabSelect(); router.replace(n.profile.onboardingCompleted ? '/' : '/onboarding'); }} style={{ flexDirection: 'row', gap: 8, alignItems: 'center', alignSelf: 'flex-start', paddingVertical: 8 }}><ArrowLeft color={C.muted} size={18} /><Text style={s.sub}>Back</Text></FeedbackPressable>
+    <FeedbackPressable accessibilityRole="button" accessibilityLabel="Back to Oakawol Calorie Tracker" disabled={busy} onPress={() => { void hapticTabSelect(); router.replace(n.profile.onboardingCompleted ? '/' : '/onboarding'); }} style={{ flexDirection: 'row', gap: 8, alignItems: 'center', alignSelf: 'flex-start', paddingVertical: 8, opacity: busy ? 0.5 : 1 }}><ArrowLeft color={C.muted} size={18} /><Text style={s.sub}>Back</Text></FeedbackPressable>
     <View style={{ gap: 12, alignItems: 'center' }}>
       <View style={{ width: 58, height: 58, borderRadius: 20, backgroundColor: '#FF6B4A22', borderWidth: 1, borderColor: '#FF6B4A55', alignItems: 'center', justifyContent: 'center' }}><Sparkles color={C.coral} size={27} /></View>
       <Text style={{ color: C.text, fontSize: 31, lineHeight: 37, letterSpacing: -1, fontWeight: '700', textAlign: 'center' }}>Oakawol<Text style={{ color: C.coral }}> Calorie Tracker</Text></Text>
@@ -47,15 +49,15 @@ export default function AuthScreen() {
         ? <Button title="Email me a code" disabled={busy || !n.ready || !validEmail} onPress={() => void run(async () => { await n.requestOtp(email); setCodeSent(true); }, 'Code sent. Check your inbox and spam folder.')} />
         : <>
           <View style={{ gap: 8 }}><Text style={s.sub}>6 digit code</Text>
-            <TextInput accessibilityLabel="Email sign in code" value={code} onChangeText={value => setCode(value.replace(/\D/g, '').slice(0, 6))} keyboardType="number-pad" autoComplete="one-time-code" textContentType="oneTimeCode" placeholder="123456" placeholderTextColor={C.muted} style={[s.input, { fontSize: 24, letterSpacing: 8, textAlign: 'center' }]} editable={!busy} onSubmitEditing={() => void run(() => n.verifyOtp(email, code))} />
+            <TextInput accessibilityLabel="Email sign in code" value={code} onChangeText={value => setCode(value.replace(/\D/g, '').slice(0, 6))} keyboardType="number-pad" autoComplete="one-time-code" textContentType="oneTimeCode" placeholder="123456" placeholderTextColor={C.muted} style={[s.input, { fontSize: 24, letterSpacing: 8, textAlign: 'center' }]} editable={!busy} onSubmitEditing={() => { if (code.length === 6) void run(() => n.verifyOtp(email, code)); }} />
           </View>
           <Button title="Verify and sign in" disabled={busy || code.length !== 6} onPress={() => void run(() => n.verifyOtp(email, code))} />
-          <Button title="Send a new code" secondary disabled={busy} onPress={() => void run(() => n.requestOtp(email), 'New code sent.')} />
+          <Button title="Send a new code" secondary disabled={busy || !validEmail} onPress={() => void run(async () => { await n.requestOtp(email); setCode(''); }, 'New code sent.')} />
         </>}
       {!!message && <FeedbackBanner kind={messageKind} message={message} />}
       {busy && <ActivityIndicator color={C.coral} />}
     </Card>
-    <FeedbackPressable accessibilityRole="button" accessibilityLabel="Continue without an account" disabled={busy || !n.ready} onPress={() => { void hapticTabSelect(); router.replace('/onboarding'); }} style={{ alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12 }}><Text style={{ color: C.text, fontSize: 13 }}>Continue without an account</Text><ArrowUpRight color={C.coral} size={15} /></FeedbackPressable>
+    <FeedbackPressable accessibilityRole="button" accessibilityLabel="Continue without an account" disabled={busy || !n.ready} onPress={() => { void hapticTabSelect(); router.replace(n.profile.onboardingCompleted ? '/' : '/onboarding'); }} style={{ alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12 }}><Text style={{ color: C.text, fontSize: 13 }}>Continue without an account</Text><ArrowUpRight color={C.coral} size={15} /></FeedbackPressable>
     <View style={{ flexDirection: 'row', gap: 10, justifyContent: 'center', alignItems: 'center' }}><ShieldCheck color={C.green} size={17} /><Text style={[s.sub, { fontSize: 11 }]}>Codes expire in 10 minutes. Your diary belongs to you.</Text></View>
   </View></Page></KeyboardAvoidingView>;
 }

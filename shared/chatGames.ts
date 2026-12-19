@@ -85,6 +85,13 @@ export function chatGameSide(game: ChatGameState, userId: string): ChatGameSide 
   return null;
 }
 
+// A cached or socket-delayed invite can outlive its expiry on the phone.
+// The server still decides, but the card must not offer Accept for an
+// invite whose deadline has already passed locally.
+export function isChatGameInviteExpired(game: ChatGameState, now: number): boolean {
+  return game.status === 'invited' && game.expiresAt > 0 && now > game.expiresAt;
+}
+
 const TTT_LINES: ReadonlyArray<readonly [number, number, number]> = [
   [0, 1, 2], [3, 4, 5], [6, 7, 8],
   [0, 3, 6], [1, 4, 7], [2, 5, 8],

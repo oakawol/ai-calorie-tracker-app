@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, PanResponder, StyleSheet, Text, TextInput, useColorScheme, View } from 'react-native';
-import { Car, Clock, Flag, Lightbulb, PawPrint, Search, Shapes, Smile, Trophy, UtensilsCrossed } from 'lucide-react-native';
+import { FlatList, Keyboard, PanResponder, StyleSheet, Text, TextInput, useColorScheme, View } from 'react-native';
+import { Car, Clock, Flag, Lightbulb, PawPrint, Search, Shapes, Smile, Trophy, UtensilsCrossed, X } from 'lucide-react-native';
 import { EMOJI_CATEGORIES, EMOJI_DATA } from '../shared/emojiData';
 import { replaceQuickReaction, searchEmojis } from '../src/lib/emojiReactions';
 import { hapticButtonPress, hapticTabSelect } from '../src/utils/haptics';
@@ -35,13 +35,19 @@ export default function EmojiReactionPicker({ quick, recent, onQuickChange, onSe
   const [query, setQuery] = useState('');
   const [customizing, setCustomizing] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
-  const [activeCategory, setActiveCategory] = useState(-1);
+  const [activeCategory, setActiveCategory] = useState(recent.length ? -1 : 0);
   const listRef = useRef<FlatList<Row>>(null);
   const pendingCategoryRef = useRef<number | null>(null);
+  // The responder is created once, so it must read the latest onClose.
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   const dragResponder = useRef(PanResponder.create({
     onMoveShouldSetPanResponder: (_event, gesture) => gesture.dy > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
-    onPanResponderRelease: (_event, gesture) => { if (gesture.dy > 64) onClose(); },
+    onPanResponderRelease: (_event, gesture) => {
+      // A long drag or a short fast flick down both dismiss the sheet.
+      if (gesture.dy > 64 || (gesture.dy > 24 && gesture.vy > 1.2)) onCloseRef.current();
+    },
   })).current;
 
   const rows = useMemo<Row[]>(() => {
@@ -94,7 +100,20 @@ export default function EmojiReactionPicker({ quick, recent, onQuickChange, onSe
     pendingCategoryRef.current = null;
     const index = rows.findIndex(row => row.kind === 'header' && row.category === category);
     if (index >= 0) listRef.current?.scrollToIndex({ index, animated: false, viewPosition: 0 });
+    else listRef.current?.scrollToOffset({ offset: 0, animated: false });
   }, [query, rows]);
+
+  // Keep the category bar honest while scrolling by hand, not only on taps.
+  const trackCategoryOnScroll = (offsetY: number) => {
+    if (query.trim()) return;
+    let current = recent.length ? -1 : 0;
+    for (let index = 0; index < rows.length; index += 1) {
+      if ((offsets[index] ?? 0) > offsetY + 1) break;
+      const row = rows[index];
+      if (row?.kind === 'header') current = row.category;
+    }
+    setActiveCategory(previous => (previous === current ? previous : current));
+  };
 
   const pickEmoji = (emoji: string) => {
     if (customizing) {
@@ -133,8 +152,18 @@ export default function EmojiReactionPicker({ quick, recent, onQuickChange, onSe
           style={[styles.searchInput, { color: text }]}
           returnKeyType="search"
           autoCorrect={false}
+          onSubmitEditing={() => Keyboard.dismiss()}
           accessibilityLabel="Search emoji"
         />
+        {!!query && (
+          <FeedbackPressable
+            accessibilityLabel="Clear emoji search"
+            onPress={() => setQuery('')}
+            style={styles.clearSearch}
+          >
+            <X size={19} color={muted} strokeWidth={2.4} />
+          </FeedbackPressable>
+        )}
       </View>
 
       <View style={styles.sectionHead}>
@@ -182,6 +211,9 @@ export default function EmojiReactionPicker({ quick, recent, onQuickChange, onSe
         maxToRenderPerBatch={10}
         windowSize={5}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        scrollEventThrottle={64}
+        onScroll={event => trackCategoryOnScroll(event.nativeEvent.contentOffset.y)}
         getItemLayout={(_data, index) => ({
           length: rows[index]?.kind === 'header' ? HEADER_HEIGHT : ROW_HEIGHT,
           offset: offsets[index] ?? 0,
@@ -242,8 +274,11 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: 21, fontWeight: '700' },
   customize: { color: '#7C8CF8', fontSize: 17, fontWeight: '600' },
   hint: { paddingHorizontal: 22, marginTop: 6, fontSize: 14 },
+  clearSearch: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   quickRow: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 18, marginTop: 10 },
-  quickButton: { width: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center' },
+  // Flex with a cap, not a fixed 54: six fixed slots overflow a 320dp
+  // Android screen and clip the outer reactions.
+  quickButton: { flex: 1, maxWidth: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center' },
   quickSelected: { borderWidth: 2, borderColor: '#7C8CF8', backgroundColor: 'rgba(124,140,248,0.18)' },
   quickDim: { opacity: 0.55 },
   quickEmoji: { fontSize: 40, lineHeight: 48 },
@@ -255,5 +290,7 @@ const styles = StyleSheet.create({
   emojiPressed: { backgroundColor: 'rgba(127,127,140,0.22)', transform: [{ scale: 0.9 }] },
   emoji: { fontSize: 40, lineHeight: 48 },
   categoryBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 12, paddingTop: 10, paddingBottom: 22 },
-  categoryButton: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  // Nine fixed 40dp buttons plus padding need 384dp, wider than a typical
+  // 360dp Android screen, so the end categories were clipped off screen.
+  categoryButton: { flex: 1, maxWidth: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
 });

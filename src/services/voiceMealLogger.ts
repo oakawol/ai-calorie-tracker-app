@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 import type { ScannerEstimate } from '../../shared/types';
 import { oracleScannerRequest } from '../lib/oracleAuth';
 import { getScannerCredentials } from '../lib/scannerSettings';
-import { validateEstimate } from './aiMealScanner';
+import { enrichEstimateWithOwnKeyPacketSearch, gateUnsearchedPacket, validateEstimate } from './aiMealScanner';
 import { assertVoiceEstimateMatches, buildVoiceParsePrompt, cleanTranscript, referenceVoiceMeal } from '../../shared/voiceMeal';
 import { TRANSCRIBE_CUSTOM_VOCABULARY, TRANSCRIBE_RECORDED_MODEL } from '../../shared/transcribeLive';
 
@@ -24,7 +24,7 @@ const AUDIO_MIME_TYPES = new Set([
 const RESPONSE_SCHEMA = {
   type: ['object', 'null'], additionalProperties: false,
   properties: {
-    food_name: { type: 'string' }, serving_description: { type: 'string' }, serving_grams: { type: 'number' },
+    food_name: { type: 'string' }, brand: { type: 'string' }, product_variant: { type: 'string' }, price_inr: { type: 'number' }, needs_pack_weight: { type: 'boolean' }, pack_weight_grams: { type: 'number' }, serving_description: { type: 'string' }, serving_grams: { type: 'number' },
     estimated_calories: { type: 'integer' }, protein_g: { type: 'number' },
     carbs_g: { type: 'number' }, fat_g: { type: 'number' },
     fiber_g: { type: 'number' }, sugar_g: { type: 'number' },
@@ -234,7 +234,36 @@ async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal:
     try {
       const estimate = await geminiJson([{ text: buildVoiceParsePrompt(transcript, attempt > 0) }], RESPONSE_SCHEMA, apiKey, signal);
       if (estimate === null) throw new Error('No meal was understood. Try describing the foods and quantities again.');
-      const validated = validateEstimate(estimate, { requireIngredients: true }); assertFiberSugarKnownOrHonestlyUnknown(validated); return input.correction ? { ...validated, transcript } : assertVoiceEstimateMatches(transcript, validated);
+      const validated = validateEstimate(estimate, { requireIngredients: true });
+      const matched = input.correction ? { ...validated, transcript } : assertVoiceEstimateMatches(transcript, validated);
+      const branded = Boolean(matched.brand || matched.product_variant || matched.needs_pack_weight);
+      if (!branded) { assertFiberSugarKnownOrHonestlyUnknown(matched); return matched; }
+      const enriched = (matched.ingredients?.length ?? 0) > 1
+        ? gateUnsearchedPacket(matched, 'voice')
+        : await enrichEstimateWithOwnKeyPacketSearch(matched, [], apiKey, signal, 'voice');
+      let gated = gateUnsearchedPacket(enriched, 'voice');
+      if (!gated.needs_pack_weight) {
+        const text = `${matched.serving_description} ${matched.ingredients?.[0]?.quantity ?? ''} ${transcript}`.toLowerCase();
+        const countMatch = text.match(/\b(\d+(?:\.\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|five|aadha|aadhi|half)\s*(?:packs?|packets?|bars?)\b/);
+        const words: Record<string, number> = { ek: 1, one: 1, do: 2, two: 2, teen: 3, three: 3, char: 4, chaar: 4, four: 4, paanch: 5, five: 5, aadha: 0.5, aadhi: 0.5, half: 0.5 };
+        const count = countMatch ? (words[countMatch[1]!] ?? Number(countMatch[1])) : 1;
+        if (Number.isFinite(count) && count > 0 && count <= 20 && count !== 1) {
+          const scaled = { ...gated } as unknown as Record<string, unknown>;
+          for (const field of ['estimated_calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g']) {
+            if (typeof scaled[field] === 'number') {
+              scaled[field] = field === 'estimated_calories' || field === 'sodium_mg'
+                ? Math.round((scaled[field] as number) * count)
+                : Math.round((scaled[field] as number) * count * 10) / 10;
+            }
+          }
+          if (gated.serving_grams) scaled.serving_grams = Math.round(gated.serving_grams * count * 10) / 10;
+          scaled.quantity = `${count} packs`;
+          scaled.serving_description = `${count} packs (${scaled.serving_grams} g)`;
+          gated = scaled as unknown as ScannerEstimate;
+        }
+      }
+      assertFiberSugarKnownOrHonestlyUnknown(gated);
+      return { ...gated, transcript };
     } catch (error) {
       lastError = error;
       if (signal.aborted) throw error;

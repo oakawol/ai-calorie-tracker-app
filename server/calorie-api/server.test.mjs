@@ -1672,6 +1672,97 @@ test('chat presence last seen updates on heartbeat and disconnect', async t => {
   assert.ok(cutie.lastSeenAt <= Date.now());
 });
 
+test('silent send marks live messages, reactions reject junk, background presence and delivered last seen', async t => {
+  const { base, dbPath } = await startServer(t);
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const h2 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN2}` };
+  const created = await (await fetch(`${base}/rooms`, { method: 'POST', headers: h1, body: JSON.stringify({ name: 'Silent room', displayName: 'Aviral' }) })).json();
+  const room = created.room;
+  await fetch(`${base}/rooms/join`, { method: 'POST', headers: h2, body: JSON.stringify({ code: room.inviteCode, displayName: 'Dost' }) });
+  const connect = async token => {
+    const events = [];
+    const ws = new WebSocket(`${base.replace('http', 'ws')}/rooms/socket`);
+    t.after(() => { try { ws.close(); } catch {} });
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+    ws.onmessage = event => events.push(JSON.parse(event.data));
+    ws.send(JSON.stringify({ type: 'auth', token }));
+    await new Promise(resolve => setTimeout(resolve, 250));
+    return { ws, events };
+  };
+  const one = await connect(TOKEN);
+  const two = await connect(TOKEN2);
+
+  // Silent on: the live event carries the suppress flag so a phone
+  // with no push token does not show a local banner. History and
+  // the room list never carry it.
+  await fetch(`${base}/rooms/${room.id}/silent-send`, { method: 'POST', headers: h1, body: JSON.stringify({ silent: true }) });
+  const silentMessage = await (await fetch(`${base}/rooms/${room.id}/messages`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ kind: 'text', text: '@Dost chup chaap' }),
+  })).json();
+  assert.deepEqual(silentMessage.message.mentions, ['user-2']);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const silentEvent = two.events.find(event => event.type === 'message' && event.message.id === silentMessage.message.id);
+  assert.equal(silentEvent.message.suppressNotification, true);
+  const history = await (await fetch(`${base}/rooms/${room.id}/messages`, { headers: h2 })).json();
+  assert.equal(history.messages.find(item => item.id === silentMessage.message.id).suppressNotification, undefined);
+
+  // An address or glued word is not a mention.
+  const glued = await (await fetch(`${base}/rooms/${room.id}/messages`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ kind: 'text', text: 'mail dost@example.com and x@everyone' }),
+  })).json();
+  assert.deepEqual(glued.message.mentions, []);
+
+  // Silent off: no flag on the live event.
+  await fetch(`${base}/rooms/${room.id}/silent-send`, { method: 'POST', headers: h1, body: JSON.stringify({ silent: false }) });
+  const loudMessage = await (await fetch(`${base}/rooms/${room.id}/messages`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ kind: 'text', text: 'Ab normal' }),
+  })).json();
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const loudEvent = two.events.find(event => event.type === 'message' && event.message.id === loudMessage.message.id);
+  assert.equal(loudEvent.message.suppressNotification, undefined);
+
+  // Reactions: picker emojis and picker symbols pass, junk fails.
+  for (const emoji of ['❤️', '★', '‼', '🇮🇳', '👨‍👩‍👧‍👦', '1️⃣', '🏋️']) {
+    const res = await fetch(`${base}/rooms/${room.id}/messages/${loudMessage.message.id}/react`, {
+      method: 'POST', headers: h2, body: JSON.stringify({ emoji }),
+    });
+    assert.equal(res.status, 200, emoji);
+  }
+  for (const emoji of ['hello', '💩💩', 'a❤️', '123', '❤️❤️', ' ']) {
+    const res = await fetch(`${base}/rooms/${room.id}/messages/${loudMessage.message.id}/react`, {
+      method: 'POST', headers: h2, body: JSON.stringify({ emoji }),
+    });
+    assert.equal(res.status, 400, emoji);
+  }
+  const badIcon = await fetch(`${base}/rooms/${room.id}/icon`, {
+    method: 'PUT', headers: h1, body: JSON.stringify({ kind: 'emoji', value: 'hello' }),
+  });
+  assert.equal(badIcon.status, 400);
+
+  // Background presence: connected is not Active now, and the room
+  // hears about it without a reconnect.
+  two.ws.send(JSON.stringify({ type: 'presence_state', foreground: false, activeRoomId: null }));
+  await new Promise(resolve => setTimeout(resolve, 300));
+  let presence = [...one.events].reverse().find(event => event.type === 'presence');
+  assert.equal(presence.members.find(member => member.userId === 'user-2').online, false);
+  two.ws.send(JSON.stringify({ type: 'presence_state', foreground: true, activeRoomId: room.id }));
+  // A flip right after the last broadcast is coalesced for up to a
+  // second. The final state still arrives.
+  await new Promise(resolve => setTimeout(resolve, 1300));
+  presence = [...one.events].reverse().find(event => event.type === 'presence');
+  assert.equal(presence.members.find(member => member.userId === 'user-2').online, true);
+
+  // A delivered ack alone never moves last seen.
+  const db = new DatabaseSync(dbPath);
+  db.prepare('UPDATE room_members SET last_seen_at = 1000 WHERE user_id = ?').run('user-2');
+  db.close();
+  await fetch(`${base}/rooms/${room.id}/delivered`, {
+    method: 'POST', headers: h2, body: JSON.stringify({ at: loudMessage.message.createdAt }),
+  });
+  const members = await (await fetch(`${base}/rooms/${room.id}/members`, { headers: h1 })).json();
+  assert.equal(members.members.find(member => member.userId === 'user-2').lastSeenAt, 1000);
+});
+
 test('chat rooms wallpaper icon pins and pin room ordering', async t => {
   const { base } = await startServer(t);
   const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };

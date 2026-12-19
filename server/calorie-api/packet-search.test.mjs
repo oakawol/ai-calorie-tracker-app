@@ -279,3 +279,52 @@ test('nutrition evidence for another variant never proves packet', () => {
     price_inr: 20,
   }), null);
 });
+
+test('per-serve values in nutrition_per_pack never become a whole pack', () => {
+  const perServeAsPack = {
+    ...kurkure,
+    nutrition_per_100g: {},
+    nutrition_per_pack: { calories_kcal: 104, protein_g: 1.3, carbs_g: 11.8, fat_g: 5.7 },
+  };
+  assert.equal(cleanPacketSearchCandidate(perServeAsPack), null);
+});
+
+test('evidence must prove core nutrition on one basis in one source', () => {
+  const mixed = {
+    ...kurkure,
+    nutrition_per_pack: { calories_kcal: 292, protein_g: 3.8, carbs_g: 33.3, fat_g: 16 },
+    source_name: 'BigBasket',
+    source_url: 'https://www.bigbasket.com/pd/example',
+  };
+  assert.equal(packetCandidateWithSourceEvidence(mixed, [{
+    title: 'Kurkure Chatpata Masala Jowar Puffs 56.2 g',
+    link: mixed.source_url,
+    snippet: 'Rs 20. 292 kcal. Per 100 g protein 6.7 g carbs 59.2 g fat 28.4 g.',
+  }]), null);
+});
+
+test('wrong subset variant and known different price never merge', () => {
+  const estimate = {
+    food_name: 'Kurkure Jowar Puffs Chatpata Masala', brand: 'Kurkure',
+    product_variant: 'Chatpata Masala', price_inr: 20,
+    serving_description: '1 pack', needs_pack_weight: true,
+    estimated_calories: 104, protein_g: 1, carbs_g: 12, fat_g: 6, confidence: 'medium',
+  };
+  assert.equal(mergePacketSearchEstimate(estimate, cleanPacketSearchCandidate({ ...kurkure, variant: 'Masala' }), 'photo'), null);
+  const off = cleanPacketSearchCandidate({
+    ...kurkure, price_inr: 10, source_name: 'Open Food Facts',
+    source_url: 'https://world.openfoodfacts.org/product/123',
+  });
+  assert.equal(mergePacketSearchEstimate(estimate, off, 'photo'), null);
+});
+
+test('printed per-serve macros scale to the pack in packet flow', () => {
+  const merged = mergePacketSearchEstimate({
+    food_name: 'Kurkure Jowar Puffs Chatpata Masala', brand: 'Kurkure',
+    product_variant: 'Chatpata Masala', price_inr: 20,
+    serving_description: '1 pack (56.2 g)', serving_grams: 20, pack_weight_grams: 56.2,
+    estimated_calories: 104, protein_g: 1.3, carbs_g: 11.8, fat_g: 5.7, confidence: 'high',
+  }, cleanPacketSearchCandidate(kurkure), 'packet');
+  assert.equal(merged.serving_grams, 56.2);
+  assert.equal(merged.estimated_calories, 292);
+});

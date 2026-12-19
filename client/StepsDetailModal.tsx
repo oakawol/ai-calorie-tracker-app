@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, ScrollView, Text, View } from 'react-native';
 import { Footprints, X } from 'lucide-react-native';
 import {
@@ -123,19 +123,27 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<number | null>(null);
   const [reload, setReload] = useState(0);
+  const loadRequestRef = useRef(0);
 
   const load = useCallback(async () => {
+    // Range taps can race: only the latest request may publish, so a slow
+    // week read never overwrites the month view (or the reverse).
+    const request = ++loadRequestRef.current;
     setLoading(true); setError('');
     try {
       const result = await readStepsDetail(range, owner);
+      if (request !== loadRequestRef.current) return;
       setDetail(result);
       setSelected(null);
     } catch (e) {
+      if (request !== loadRequestRef.current) return;
       setDetail(null);
       setError(e instanceof Error ? e.message : `${HEALTH_PROVIDER_NAME} steps could not load.`);
     } finally {
-      setLoaded(true);
-      setLoading(false);
+      if (request === loadRequestRef.current) {
+        setLoaded(true);
+        setLoading(false);
+      }
     }
   }, [range, owner]);
 
@@ -148,7 +156,8 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
     [detail],
   );
   const selectedBucket = detail && selected !== null ? detail.buckets[selected] : undefined;
-  const days = range === 'day' ? 1 : range === 'week' ? 7 : 30;
+  const detailRange = detail?.range ?? range;
+  const days = detailRange === 'day' ? 1 : detailRange === 'week' ? 7 : 30;
 
   return <Modal visible={visible} transparent statusBarTranslucent animationType="slide" onRequestClose={onClose}>
     <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: C.bg }}>
@@ -201,10 +210,10 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
               <Text style={{ color: C.text, fontSize: 34, fontWeight: '900' }}>
                 {detail.totalSteps === null ? 'Unknown' : detail.totalSteps.toLocaleString()}
                 <Text style={{ color: C.muted, fontSize: 14, fontWeight: '700' }}>
-                  {range === 'day' ? ` / ${stepsGoal.toLocaleString()} goal` : ` steps · ${detail.totalSteps === null ? 'Unknown' : Math.round(detail.totalSteps / days).toLocaleString()} per day avg`}
+                  {detailRange === 'day' ? ` / ${stepsGoal.toLocaleString()} goal` : ` steps · ${detail.totalSteps === null ? 'Unknown' : Math.round(detail.totalSteps / days).toLocaleString()} per day avg`}
                 </Text>
               </Text>
-              {range === 'day' && detail.totalSteps !== null && <Progress value={detail.totalSteps / Math.max(1, stepsGoal)} color={C.green} />}
+              {detailRange === 'day' && detail.totalSteps !== null && <Progress value={detail.totalSteps / Math.max(1, stepsGoal)} color={C.green} />}
               <Text style={s.sub}>
                 {[
                   distanceLabel(detail.totalDistanceMeters, unitSystem) ? `Distance ${distanceLabel(detail.totalDistanceMeters, unitSystem)}` : 'Distance unavailable',
@@ -219,8 +228,8 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
               </Text>
             ) : (
               <View style={{ gap: 8, padding: 14, borderRadius: 18, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardInner }}>
-                <View accessibilityLabel={`${range === 'day' ? 'Hourly' : 'Daily'} steps graph`}
-                  style={{ flexDirection: 'row', alignItems: 'flex-end', gap: range === 'month' ? 2 : 4, height: 118 }}>
+                <View accessibilityLabel={`${detailRange === 'day' ? 'Hourly' : 'Daily'} steps graph`}
+                  style={{ flexDirection: 'row', alignItems: 'flex-end', gap: detailRange === 'month' ? 2 : 4, height: 118 }}>
                   {detail.buckets.map((bucket, index) => {
                     const value = bucket.steps ?? 0;
                     const isSelected = selected === index;
@@ -237,10 +246,10 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
                     </FeedbackPressable>;
                   })}
                 </View>
-                <View style={{ flexDirection: 'row', gap: range === 'month' ? 2 : 4 }}>
+                <View style={{ flexDirection: 'row', gap: detailRange === 'month' ? 2 : 4 }}>
                   {detail.buckets.map((bucket, index) => (
                     <Text key={bucket.start} numberOfLines={1}
-                      style={{ flex: 1, textAlign: 'center', color: C.muted, fontSize: range === 'week' ? 11 : 9, fontWeight: '700' }}>
+                      style={{ flex: 1, textAlign: 'center', color: C.muted, fontSize: detailRange === 'week' ? 11 : 9, fontWeight: '700' }}>
                       {axisLabel(detail, index)}
                     </Text>
                   ))}
@@ -248,7 +257,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
                 <Text style={[s.sub, { fontSize: 12 }]}>
                   {selectedBucket
                     ? `${bucketLabel(detail, selected ?? 0)} · ${(selectedBucket.steps ?? 0).toLocaleString()} steps${distanceLabel(selectedBucket.distanceMeters, unitSystem) ? ` · ${distanceLabel(selectedBucket.distanceMeters, unitSystem)}` : ''}${selectedBucket.activeCalories !== null ? ` · ${Math.round(selectedBucket.activeCalories)} kcal` : ''}`
-                    : range === 'day' ? 'Each bar is one hour. Tap a bar for detail.' : 'Each bar is one day. Tap a bar for detail.'}
+                    : detailRange === 'day' ? 'Each bar is one hour. Tap a bar for detail.' : 'Each bar is one day. Tap a bar for detail.'}
                 </Text>
               </View>
             )}

@@ -22,7 +22,9 @@ function gramValue(text: string): number | null {
 }
 
 export function quantityBase(food: Food): QuantityBase {
-  const servingText = `${food.serving || ''} ${food.quantity || ''}`;
+  // Macros belong to the serving. Pack quantity (food.quantity) is the whole
+  // pack size and must never become the gram base for per-serve macros.
+  const servingText = food.serving || '';
   let grams = valid(food.servingGrams) ?? gramValue(servingText);
   if (!grams && food.ingredients?.length) {
     const ingredientGrams = food.ingredients
@@ -32,9 +34,15 @@ export function quantityBase(food: Food): QuantityBase {
     if (ingredientGrams.length >= 2 && total >= 20) grams = valid(Math.round(total * 10) / 10);
   }
 
-  const countText = [food.serving, food.quantity, food.name, ...(food.ingredients ?? []).map(item => `${item.quantity} ${item.name}`)]
-    .filter(Boolean).join(' ').toLowerCase();
-  const pieceMatch = countText.match(/(\d+(?:\.\d+)?)\s*(?:pieces?|pcs?|momos?|rotis?|chapatis?|bananas?|eggs?|idlis?|dosas?|samosas?|pakoras?|biscuits?|cookies?|slices?)\b/);
+  // Piece count must describe this serving, not the pack, the product name,
+  // or one ingredient inside a larger meal.
+  const pieceWords = '(?:pieces?|pcs?|momos?|rotis?|chapatis?|bananas?|eggs?|idlis?|dosas?|samosas?|pakoras?|biscuits?|cookies?|slices?)';
+  let pieceMatch = servingText.toLowerCase().match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${pieceWords}\\b`));
+  if (!pieceMatch && food.ingredients?.length === 1) {
+    const item = food.ingredients[0]!;
+    pieceMatch = `${item.quantity} ${item.name}`.toLowerCase()
+      .match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${pieceWords}\\b`));
+  }
   const pieces = pieceMatch ? valid(Number(pieceMatch[1]), 200) : null;
   const plateMatch = servingText.toLowerCase().match(/(\d+(?:\.\d+)?)\s*(?:plates?|katoris?|bowls?)\b/);
   const plates = plateMatch ? valid(Number(plateMatch[1]), 20) ?? 1 : 1;
@@ -52,16 +60,16 @@ export function quantityMultiplier(unit: QuantityUnit, qty: number, base: Quanti
   return qty / base.plates;
 }
 
+/** Unit switches preserve the multiplier; step rounding changed macros. */
 export function quantityForMultiplier(unit: QuantityUnit, multiplier: number, base: QuantityBase): number {
   if (unit === 'gram' && base.grams) {
     if (multiplier === 1) return base.grams;
-    const step = base.grams < 20 ? 1 : 5;
-    return Math.max(step, Math.round(base.grams * multiplier / step) * step);
+    return Math.max(0.1, Math.round(base.grams * multiplier * 10) / 10);
   }
-  if (unit === 'piece' && base.pieces) return Math.max(1, Math.round(base.pieces * multiplier));
-  return Math.max(0.25, Math.round(base.plates * multiplier * 4) / 4);
+  if (unit === 'piece' && base.pieces) return Math.max(0.01, Math.round(base.pieces * multiplier * 100) / 100);
+  return Math.max(0.01, Math.round(base.plates * multiplier * 100) / 100);
 }
 
 export function approxQuantityGrams(multiplier: number, base: QuantityBase): number | null {
-  return base.grams ? Math.round(base.grams * multiplier) : null;
+  return base.grams ? Math.round(base.grams * multiplier * 10) / 10 : null;
 }

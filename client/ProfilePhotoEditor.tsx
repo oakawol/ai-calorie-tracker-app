@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Alert, Platform, Text, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
@@ -17,9 +17,19 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
   const n = useNutritionPick(['profile', 'updateProfile', 'user']);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const userRef = useRef(n.user?.id);
+  userRef.current = n.user?.id;
+  const messageAccountRef = useRef(n.user?.id);
+  React.useEffect(() => {
+    if (messageAccountRef.current === n.user?.id) return;
+    messageAccountRef.current = n.user?.id;
+    setMessage('');
+    setBusy(false);
+  }, [n.user?.id]);
   const hasPhoto = Boolean(n.profile.profilePhotoDataUri || n.profile.profilePhotoUpdatedAt);
 
   const saveAsset = async (asset: ImagePicker.ImagePickerAsset) => {
+    const owner = n.user?.id;
     const oriented = await prepareOrientedPhoto(asset.uri, { exif: asset.exif, quality: 1 });
     const side = Math.min(oriented.width, oriented.height);
     const cropped = await manipulateAsync(
@@ -31,11 +41,13 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
       { compress: 0.82, format: SaveFormat.JPEG, base64: true },
     );
     if (!cropped.base64) throw new Error('That photo could not be prepared. Try another photo.');
-    if (n.user) {
+    if (owner) {
       const updatedAt = await oracleUploadProfilePhoto(cropped.base64);
+      if (userRef.current !== owner) throw new Error('Account changed. Your photo was not applied to the new account.');
       await n.updateProfile({ profilePhotoUpdatedAt: updatedAt, profilePhotoDataUri: undefined });
       setMessage('Profile photo saved to your private account.');
     } else {
+      if (userRef.current !== owner) throw new Error('Account changed. Your photo was not applied to the new account.');
       await n.updateProfile({
         profilePhotoUpdatedAt: undefined,
         profilePhotoDataUri: `data:image/jpeg;base64,${cropped.base64}`,
@@ -74,10 +86,12 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
 
   const remove = async () => {
     if (busy || !hasPhoto) return;
+    const owner = n.user?.id;
     setBusy(true);
     setMessage('');
     try {
-      if (n.user && n.profile.profilePhotoUpdatedAt) await oracleDeleteProfilePhoto();
+      if (owner && n.profile.profilePhotoUpdatedAt) await oracleDeleteProfilePhoto();
+      if (userRef.current !== owner) throw new Error('Account changed. Photo removal was not applied to the new account.');
       await n.updateProfile({ profilePhotoUpdatedAt: undefined, profilePhotoDataUri: undefined });
       setMessage('Profile photo removed.');
       void hapticStrongSelection();

@@ -25,7 +25,8 @@ describe('Gemini Transcribe Live voice logging', () => {
     expect(pcm16WaveformLevel(new Uint8Array(3200))).toBe(0);
     expect(pcm16WaveformLevel(pcm)).toBeGreaterThan(0.5);
     expect(formatVoiceTimer(3)).toBe('0:03');
-    expect(formatVoiceTimer(90)).toBe('0:60');
+    expect(formatVoiceTimer(90)).toBe('1:30');
+    expect(formatVoiceTimer(180)).toBe('3:00');
   });
 
   it('keeps the approved voice stages and privacy copy in the app', () => {

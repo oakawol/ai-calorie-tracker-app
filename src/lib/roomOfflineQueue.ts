@@ -21,7 +21,10 @@ export async function loadRoomQueue(userId: string): Promise<QueuedRoomEntry[]> 
 const pendingSaves = new Map<string, string>();
 let saveDrain: Promise<void> | null = null;
 export function saveRoomQueue(userId: string, entries: QueuedRoomEntry[]): Promise<void> {
-  pendingSaves.set(queueKey(userId), JSON.stringify(entries.slice(-500)));
+  // Keep the oldest 500. The queue sends oldest first, so those are the
+  // entries a restart must not lose. Newer entries enter storage as the
+  // queue drains and each save rewrites the snapshot.
+  pendingSaves.set(queueKey(userId), JSON.stringify(entries.slice(0, 500)));
   saveDrain ??= (async () => {
     try {
       while (pendingSaves.size) {

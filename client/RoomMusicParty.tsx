@@ -48,6 +48,8 @@ import {
   formatMusicTime,
   isMusicJoined,
   isMusicSessionPastEnd,
+  MUSIC_CORRECTION_MIN_GAP_MS,
+  MUSIC_SYNC_MIN_GAP_MS,
   musicClockOffsetMs,
   musicDriftDecision,
   musicRequestNotice,
@@ -101,8 +103,10 @@ function MusicTimeLabel({ music, durationMs, clockOffsetMs, active, color }: {
   );
 }
 
+type MusicActionLane = 'search' | 'control';
+
 function RoomMusicPartyInner({
-  roomId, me, memberCount, music, onMusic: onMusicProp, expanded, onExpandedChange,
+  roomId, me, memberCount, music: musicProp, onMusic: onMusicProp, expanded, onExpandedChange,
 }: {
   roomId: string;
   me: string;
@@ -115,10 +119,14 @@ function RoomMusicPartyInner({
   const { colors } = useAppTheme();
   const { height: windowHeight } = useWindowDimensions();
   const [searchQuery, setSearchQuery] = useState('');
+  const searchQueryRef = useRef('');
   const [searchResults, setSearchResults] = useState<RoomMusicSearchResult[]>([]);
-  const busyRef = useRef(false);
-  const [busyAction, setBusyAction] = useState<string | null>(null);
-  const busy = busyAction !== null;
+  // Search and playback control are separate lanes. One global busy flag
+  // silently swallowed Pause while a search was in flight (and Search
+  // while a control request was in flight) for up to the request timeout.
+  const busyLanesRef = useRef<Record<MusicActionLane, boolean>>({ search: false, control: false });
+  const [busyActions, setBusyActions] = useState<Record<MusicActionLane, string | null>>({ search: null, control: null });
+  const busy = busyActions.search !== null || busyActions.control !== null;
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [joinedOpenRoomId, setJoinedOpenRoomId] = useState('');
@@ -131,18 +139,40 @@ function RoomMusicPartyInner({
   const endedArmedRef = useRef(false);
   const lastInviteIdRef = useRef('');
   const activeSongKeyRef = useRef('');
+  const [syncRetry, setSyncRetry] = useState(0);
   const roomIdRef = useRef(roomId);
   roomIdRef.current = roomId;
-  const busyOwnerRef = useRef(0);
+  const meRef = useRef(me);
+  meRef.current = me;
+  const busyOwnerRef = useRef<Record<MusicActionLane, number>>({ search: 0, control: 0 });
   const actionSeqRef = useRef(0);
-  // Async actions started in a previous room must never overwrite this
-  // room's music state when they finally resolve.
+  const mountedRef = useRef(true);
+  const playerRef = useRef<{ pause: () => void } | null>(null);
+  // Declared before useAudioPlayer so this cleanup pauses the player
+  // before the hook releases the shared native object on unmount.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      try { playerRef.current?.pause(); } catch { /* already released */ }
+      void setAudioModeAsync({ shouldPlayInBackground: false }).catch(() => undefined);
+    };
+  }, []);
+  // A music payload for another room must never drive this room's queue,
+  // invite, controls or player, even if the parent hands one over during
+  // a room or account switch.
+  const music = musicProp && musicProp.roomId === roomId ? musicProp : null;
+  // Async actions started in a previous room (or after unmount) must
+  // never overwrite this room's music state when they finally resolve.
   const onMusic = useCallback((next: RoomMusicState) => {
-    if (next.roomId === roomIdRef.current) onMusicProp(next);
+    if (mountedRef.current && next.roomId === roomIdRef.current) onMusicProp(next);
   }, [onMusicProp]);
 
+  // Room or account change: joined state, search text/results and any
+  // in-flight action ownership belong to the previous room/account.
   useEffect(() => {
     setSearchQuery('');
+    searchQueryRef.current = '';
     setSearchResults([]);
     setError('');
     setNotice('');
@@ -155,12 +185,20 @@ function RoomMusicPartyInner({
     endedArmedRef.current = false;
     lastInviteIdRef.current = '';
     activeSongKeyRef.current = '';
-    busyOwnerRef.current = 0;
-    busyRef.current = false;
-    setBusyAction(null);
-  }, [roomId]);
+    busyOwnerRef.current = { search: 0, control: 0 };
+    busyLanesRef.current = { search: false, control: false };
+    setBusyActions({ search: null, control: null });
+  }, [me, roomId]);
 
-  const queue = music?.queue ?? [];
+  // Error and notice are momentary. Without expiry an old failure from
+  // an earlier song greeted the user every time the sheet reopened.
+  useEffect(() => {
+    if (!error && !notice) return undefined;
+    const timer = setTimeout(() => { setError(''); setNotice(''); }, 8000);
+    return () => clearTimeout(timer);
+  }, [error, notice]);
+
+  const queue = useMemo(() => music?.queue ?? [], [music]);
   const currentSong = useMemo(
     () => queue.find(song => song.id === music?.currentQueueId) ?? null,
     [queue, music?.currentQueueId],
@@ -176,9 +214,11 @@ function RoomMusicPartyInner({
     inviteAccepted,
     joinedOpen: joinedOpenRoomId === roomId,
   }) : false;
-  const canControl = !!music && (music.ownerId === me || music.hostUserId === me || !music.hostUserId);
+  const canControl = !!music && !!me && (music.ownerId === me || music.hostUserId === me || !music.hostUserId);
+  const invitePending = !!invite && !!me && invite.hostUserId !== me && !inviteAccepted && !inviteDeclined;
 
   const player = useAudioPlayer(joined && currentSong?.streamUrl ? currentSong.streamUrl : null);
+  playerRef.current = player;
   const playerStatus = useAudioPlayerStatus(player);
 
   const clockOffsetMs = useMemo(
@@ -200,10 +240,6 @@ function RoomMusicPartyInner({
     if (!joined || !currentSong?.streamUrl || music?.status !== 'playing') return;
     void setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true }).catch(() => undefined);
   }, [currentSong?.streamUrl, joined, music?.status]);
-
-  useEffect(() => () => {
-    void setAudioModeAsync({ shouldPlayInBackground: false }).catch(() => undefined);
-  }, []);
 
   // Synchronize expo-audio player state with room clock & server state.
   useEffect(() => {
@@ -232,8 +268,6 @@ function RoomMusicPartyInner({
     }
 
     const now = Date.now();
-    if (!shouldApplyMusicSync(lastSyncRef.current, now, songChanged)) return;
-
     const transport: AudioPlayerTransportState = !playerStatus.isLoaded
       ? (music.status === 'playing' ? 'paused' : 'idle')
       : playerStatus.isBuffering
@@ -253,7 +287,30 @@ function RoomMusicPartyInner({
     });
 
     if (action.kind === 'none') return;
-    if (!songChanged && action.kind === 'seek' && !shouldApplyMusicCorrection(lastCorrectionRef.current, now)) return;
+    // The player already finished this track and the room clock is past
+    // its end. Playing again would seek past the end and finish in a
+    // loop; the ended effect / server repair advances the queue.
+    const knownDurationMs = currentSong.durationMs || music.durationMs
+      || (playerStatus.duration > 0 ? Math.round(playerStatus.duration * 1000) : 0);
+    if (action.kind === 'play' && playerStatus.didJustFinish
+      && knownDurationMs > 0 && action.positionMs >= knownDurationMs - 500) return;
+    if (!shouldApplyMusicSync(lastSyncRef.current, now, songChanged)) {
+      // A throttled resume while the player is paused produces no further
+      // status updates to retrigger this effect, so playback stayed
+      // paused until the next poll. Schedule one retry at the deadline.
+      const delay = Math.max(50, lastSyncRef.current + MUSIC_SYNC_MIN_GAP_MS + 50 - now);
+      const timer = setTimeout(() => {
+        if (mountedRef.current) setSyncRetry(value => value + 1);
+      }, delay);
+      return () => clearTimeout(timer);
+    }
+    if (!songChanged && action.kind === 'seek' && !shouldApplyMusicCorrection(lastCorrectionRef.current, now)) {
+      const delay = Math.max(50, lastCorrectionRef.current + MUSIC_CORRECTION_MIN_GAP_MS + 50 - now);
+      const timer = setTimeout(() => {
+        if (mountedRef.current) setSyncRetry(value => value + 1);
+      }, delay);
+      return () => clearTimeout(timer);
+    }
 
     lastSyncRef.current = now;
     if (action.kind === 'seek') lastCorrectionRef.current = now;
@@ -270,8 +327,9 @@ function RoomMusicPartyInner({
           if (seekMs > 1500) {
             await Promise.resolve(player.seekTo(seekMs / 1000)).catch(() => undefined);
           }
-          // A pause or song change during the seek must win over this play.
-          if (lastSyncRef.current === syncAt && activeSongKeyRef.current === songKey) {
+          // A pause, song change or unmount during the seek must win
+          // over this play. Never call play on a released player.
+          if (mountedRef.current && lastSyncRef.current === syncAt && activeSongKeyRef.current === songKey) {
             try { player.play(); } catch { /* player loading */ }
           }
         })();
@@ -279,6 +337,7 @@ function RoomMusicPartyInner({
     } catch { /* player loading */ }
   }, [
     clockOffsetMs,
+    currentSong?.durationMs,
     currentSong?.id,
     currentSong?.streamUrl,
     joined,
@@ -287,13 +346,18 @@ function RoomMusicPartyInner({
     playerStatus.currentTime,
     playerStatus.didJustFinish,
     playerStatus.isBuffering,
+    playerStatus.duration,
     playerStatus.isLoaded,
     playerStatus.playing,
+    syncRetry,
   ]);
 
   // Report track duration once loaded if server has 0.
   useEffect(() => {
-    if (!music || !currentSong || !canControl) return;
+    // Server also accepts a duration report when the host is offline.
+    // Without it a guest-only party never learns the track length and
+    // the queue cannot advance past an unknown-duration song.
+    if (!music || !currentSong || music.status === 'idle' || (!canControl && music.hostOnline)) return;
     const loadedMs = playerStatus.duration > 0 ? Math.round(playerStatus.duration * 1000) : 0;
     if (loadedMs <= 0 || music.durationMs > 0) return;
     const key = `${currentSong.id}:${loadedMs}`;
@@ -308,7 +372,16 @@ function RoomMusicPartyInner({
 
   // Advance queue when song finishes.
   useEffect(() => {
-    if (!music || !currentSong || !canControl || !playerStatus.isLoaded || !playerStatus.didJustFinish || !endedArmedRef.current) return;
+    if (!music || !currentSong || music.status !== 'playing' || !playerStatus.isLoaded || !playerStatus.didJustFinish || !endedArmedRef.current) return;
+    // Server accepts 'ended' from the controller, anyone when the host
+    // is offline, or anyone near the known track end. A joined guest
+    // whose player finished must be able to advance a hostless party
+    // instead of waiting for stale-session repair.
+    // Mirror the server check exactly: it uses the session durationMs,
+    // not queue metadata or this player's loaded duration.
+    const expectedMs = expectedMusicPositionMs(music, Date.now(), clockOffsetMs);
+    const nearEnd = music.durationMs > 0 && expectedMs >= music.durationMs - 2000;
+    if (!canControl && music.hostOnline && !nearEnd) return;
     if (endedSentRef.current === currentSong.id) return;
     const finishingId = currentSong.id;
     endedSentRef.current = finishingId;
@@ -317,33 +390,50 @@ function RoomMusicPartyInner({
       .catch(() => {
         if (endedSentRef.current === finishingId) endedSentRef.current = '';
       });
-  }, [canControl, currentSong, music, onMusic, playerStatus.didJustFinish, playerStatus.isLoaded, roomId]);
+  }, [canControl, clockOffsetMs, currentSong, music, onMusic, playerStatus.didJustFinish, playerStatus.duration, playerStatus.isLoaded, roomId]);
 
-  const runAction = useCallback(async (key: string, fn: () => Promise<void>) => {
-    if (busyRef.current) return;
+  // fn receives isCurrent: true only while this exact action still owns
+  // its lane in the same room and account and the component is mounted.
+  // Local setters (joined, notice, search text/results) must check it, so
+  // a room A -> B -> A round trip cannot let the first A action overwrite
+  // state the user created after returning to A.
+  const runAction = useCallback(async (
+    key: string,
+    fn: (isCurrent: () => boolean) => Promise<void>,
+  ) => {
+    if (!meRef.current) return;
+    const lane: MusicActionLane = key === 'search' ? 'search' : 'control';
+    if (busyLanesRef.current[lane]) return;
     const targetRoomId = roomId;
+    const targetMe = meRef.current;
     const seq = actionSeqRef.current + 1;
     actionSeqRef.current = seq;
-    busyOwnerRef.current = seq;
-    busyRef.current = true;
-    setBusyAction(key);
+    busyOwnerRef.current[lane] = seq;
+    busyLanesRef.current[lane] = true;
+    setBusyActions(current => ({ ...current, [lane]: key }));
     setError('');
+    const isCurrent = () => mountedRef.current
+      && roomIdRef.current === targetRoomId
+      && meRef.current === targetMe
+      && busyOwnerRef.current[lane] === seq;
     try {
-      await fn();
+      await fn(isCurrent);
       // No stale wipe here. Room change already resets search, notice
       // and error, and wiping again would erase what the user already
-      // did in the new room. Inner setters guard by room instead.
+      // did in the new room. Inner setters guard with isCurrent instead.
     } catch (e) {
-      if (roomIdRef.current === targetRoomId) {
+      if (isCurrent()) {
         setError(e instanceof Error ? e.message : 'Music action could not be completed.');
       }
     } finally {
-      // Only the owning action may free the busy slot. A stale action must
+      // Only the owning action may free its lane. A stale action must
       // not unlock a newer room's in flight action.
-      if (busyOwnerRef.current === seq) {
-        busyOwnerRef.current = 0;
-        busyRef.current = false;
-        setBusyAction(null);
+      if (busyOwnerRef.current[lane] === seq) {
+        busyOwnerRef.current[lane] = 0;
+        busyLanesRef.current[lane] = false;
+        if (mountedRef.current) {
+          setBusyActions(current => ({ ...current, [lane]: null }));
+        }
       }
     }
   }, [roomId]);
@@ -353,16 +443,21 @@ function RoomMusicPartyInner({
     if (!q) return;
     const songId = parseSaavnSongId(q);
     if (songId && q.includes('saavn.com')) {
-      void runAction('add', async () => {
+      void runAction('add', async isCurrent => {
         const updated = await addRoomMusicSong(roomId, q);
         onMusic(updated);
-        if (roomIdRef.current === roomId) setSearchQuery('');
+        // Do not wipe text the user typed while the add was in flight.
+        if (isCurrent() && searchQueryRef.current.trim() === q) {
+          setSearchQuery('');
+          searchQueryRef.current = '';
+        }
       });
       return;
     }
-    void runAction('search', async () => {
+    void runAction('search', async isCurrent => {
       const result = await searchRoomMusic(roomId, q);
-      if (roomIdRef.current !== roomId) return;
+      // Drop results for a query the user has already edited away from.
+      if (!isCurrent() || searchQueryRef.current.trim() !== q) return;
       setSearchResults(result.results.filter((song, index, all) => all.findIndex(other => other.songId === song.songId) === index));
       if (!result.results.length) setNotice('No songs found on JioSaavn. Try another search.');
       else setNotice('');
@@ -371,16 +466,18 @@ function RoomMusicPartyInner({
 
   const handleAddResult = useCallback((song: RoomMusicSearchResult, playNow: boolean) => {
     void hapticButtonPress();
-    void runAction(playNow ? 'play_now' : 'queue', async () => {
+    void runAction(playNow ? 'play_now' : 'queue', async isCurrent => {
       if (playNow) {
         const res = await requestRoomMusic(roomId, { input: song.songId, song });
         onMusic(res.music);
-        setJoinedOpenRoomId(roomId);
-        if (roomIdRef.current === roomId) setNotice(res.notice || musicRequestNotice(res.recipientCount) || '');
+        if (isCurrent()) {
+          setJoinedOpenRoomId(roomId);
+          setNotice(res.notice || musicRequestNotice(res.recipientCount) || '');
+        }
       } else {
         const updated = await addRoomMusicSong(roomId, song.songId, song);
         onMusic(updated);
-        if (roomIdRef.current === roomId) setNotice(`Added "${song.title}" to queue.`);
+        if (isCurrent()) setNotice(`Added "${song.title}" to queue.`);
       }
     });
   }, [onMusic, roomId, runAction]);
@@ -390,7 +487,7 @@ function RoomMusicPartyInner({
   const showBanner = Boolean(
     !expanded && !dismissed && (
       currentSong
-      || (invite && invite.hostUserId !== me && !inviteAccepted && !inviteDeclined)
+      || invitePending
     ),
   );
   const pastEnd = Boolean(
@@ -418,7 +515,7 @@ function RoomMusicPartyInner({
                 {currentSong?.title || invite?.title || 'JioSaavn Music'}
               </Text>
               <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 11, fontWeight: '600' }}>
-                {invite && invite.hostUserId !== me && !inviteAccepted && !inviteDeclined
+                {invitePending && invite
                   ? `${invite.hostName} invited you to listen`
                   : currentSong?.authorName || 'JioSaavn'}
               </Text>
@@ -436,15 +533,27 @@ function RoomMusicPartyInner({
             </View>
           </FeedbackPressable>
 
-          {invite && invite.hostUserId !== me && !inviteAccepted && !inviteDeclined ? (
+          {invitePending && invite ? (
             <FeedbackPressable
               accessibilityLabel="Join music party"
-              onPress={() => void runAction('accept', async () => {
+              onPress={() => void runAction('accept', async isCurrent => {
                 void hapticStrongSelection();
                 const updated = await respondRoomMusicInvite(roomId, invite.id, 'accepted');
-                setJoinedOpenRoomId(roomId);
+                if (isCurrent()) setJoinedOpenRoomId(roomId);
                 onMusic(updated);
               })}
+              style={[styles.pillBtn, { backgroundColor: colors.coral }]}
+            >
+              <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>Join</Text>
+            </FeedbackPressable>
+          ) : currentSong && !joined && me ? (
+            // No pending invite (missed it, it was superseded by the next
+            // track, or playback started without one). Listening is a
+            // local choice; the stream is already in the room state.
+            // Without this the only path was stealing host.
+            <FeedbackPressable
+              accessibilityLabel="Listen together"
+              onPress={() => { void hapticStrongSelection(); setJoinedOpenRoomId(roomId); }}
               style={[styles.pillBtn, { backgroundColor: colors.coral }]}
             >
               <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>Join</Text>
@@ -452,12 +561,12 @@ function RoomMusicPartyInner({
           ) : canControl && currentSong ? (
             <FeedbackPressable
               accessibilityLabel={music?.status === 'playing' ? 'Pause music' : 'Play music'}
-              onPress={() => void runAction('toggle', async () => {
+              onPress={() => void runAction('toggle', async isCurrent => {
                 void hapticButtonPress();
                 const updated = await controlRoomMusic(roomId, {
                   type: music?.status === 'playing' ? 'pause' : 'play',
                 });
-                setJoinedOpenRoomId(roomId);
+                if (isCurrent()) setJoinedOpenRoomId(roomId);
                 onMusic(updated);
               })}
               style={[styles.circleBtn, { backgroundColor: colors.coral }]}
@@ -486,6 +595,7 @@ function RoomMusicPartyInner({
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Headphones size={20} color={colors.coral} />
                 <Text style={{ color: colors.text, fontSize: 19, fontWeight: '900' }}>JioSaavn Party</Text>
+                {busy && <ActivityIndicator size="small" color={colors.coral} />}
               </View>
               <FeedbackPressable accessibilityLabel="Close music player" onPress={() => onExpandedChange(false)} style={[styles.circleBtn, { backgroundColor: colors.cardInner }]}>
                 <X size={18} color={colors.text} />
@@ -497,14 +607,22 @@ function RoomMusicPartyInner({
               <TextInput
                 accessibilityLabel="Search JioSaavn songs"
                 value={searchQuery}
-                onChangeText={setSearchQuery}
+                maxLength={300}
+                onChangeText={value => {
+                  setSearchQuery(value);
+                  searchQueryRef.current = value;
+                  if (!value.trim()) {
+                    setSearchResults([]);
+                    setNotice('');
+                  }
+                }}
                 onSubmitEditing={handleSearch}
                 returnKeyType="search"
                 placeholder="Search JioSaavn songs or paste link"
                 placeholderTextColor={colors.muted}
                 style={{ flex: 1, color: colors.text, fontSize: 14, paddingVertical: Platform.OS === 'ios' ? 10 : 8 }}
               />
-              {busyAction === 'search' ? (
+              {busyActions.search === 'search' ? (
                 <ActivityIndicator size="small" color={colors.coral} />
               ) : (
                 <FeedbackPressable accessibilityLabel="Search" onPress={handleSearch} style={[styles.pillBtn, { backgroundColor: colors.coral }]}>
@@ -587,10 +705,10 @@ function RoomMusicPartyInner({
                         <>
                           <FeedbackPressable
                             accessibilityLabel={music?.status === 'playing' ? 'Pause' : 'Play'}
-                            onPress={() => void runAction('playpause', async () => {
+                            onPress={() => void runAction('playpause', async isCurrent => {
                               void hapticButtonPress();
                               const updated = await controlRoomMusic(roomId, { type: music?.status === 'playing' ? 'pause' : 'play' });
-                              setJoinedOpenRoomId(roomId);
+                              if (isCurrent()) setJoinedOpenRoomId(roomId);
                               onMusic(updated);
                             })}
                             style={[styles.circleBtn, { width: 42, height: 42, borderRadius: 21, backgroundColor: colors.coral }]}
@@ -623,10 +741,11 @@ function RoomMusicPartyInner({
                       ) : (
                         <FeedbackPressable
                           accessibilityLabel="Become music host"
-                          onPress={() => void runAction('host', async () => {
+                          onPress={() => void runAction('host', async isCurrent => {
                             void hapticStrongSelection();
-                            setJoinedOpenRoomId(roomId);
-                            onMusic(await claimRoomMusicHost(roomId));
+                            const updated = await claimRoomMusicHost(roomId);
+                            if (isCurrent()) setJoinedOpenRoomId(roomId);
+                            onMusic(updated);
                           })}
                           style={[styles.pillBtn, { backgroundColor: colors.coral }]}
                         >
@@ -638,11 +757,11 @@ function RoomMusicPartyInner({
                     {memberCount > 1 && canControl && (
                       <FeedbackPressable
                         accessibilityLabel="Invite room to listen"
-                        onPress={() => void runAction('invite', async () => {
+                        onPress={() => void runAction('invite', async isCurrent => {
                           void hapticStrongSelection();
                           const res = await requestRoomMusic(roomId, { queueId: currentSong.id });
                           onMusic(res.music);
-                          if (roomIdRef.current === roomId) setNotice(res.notice || 'Sent listen-along invite to room!');
+                          if (isCurrent()) setNotice(res.notice || 'Sent listen-along invite to room!');
                         })}
                         style={[styles.pillBtn, { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', gap: 5 }]}
                       >
@@ -652,13 +771,51 @@ function RoomMusicPartyInner({
                     )}
                   </View>
 
+                  {invitePending && invite ? (
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      <FeedbackPressable
+                        accessibilityLabel="Decline music invite"
+                        onPress={() => void runAction('decline', async isCurrent => {
+                          void hapticButtonPress();
+                          const updated = await respondRoomMusicInvite(roomId, invite.id, 'declined');
+                          if (isCurrent()) setDismissed(true);
+                          onMusic(updated);
+                        })}
+                        style={[styles.pillBtn, { flex: 1, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line }]}
+                      >
+                        <Text style={{ color: colors.text, fontSize: 13, fontWeight: '900' }}>Decline</Text>
+                      </FeedbackPressable>
+                      <FeedbackPressable
+                        accessibilityLabel="Join music party"
+                        onPress={() => void runAction('accept', async isCurrent => {
+                          void hapticStrongSelection();
+                          const updated = await respondRoomMusicInvite(roomId, invite.id, 'accepted');
+                          if (isCurrent()) setJoinedOpenRoomId(roomId);
+                          onMusic(updated);
+                        })}
+                        style={[styles.pillBtn, { flex: 1, backgroundColor: colors.coral }]}
+                      >
+                        <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '900' }}>Join party</Text>
+                      </FeedbackPressable>
+                    </View>
+                  ) : !joined && me ? (
+                    <FeedbackPressable
+                      accessibilityLabel="Listen together"
+                      onPress={() => { void hapticStrongSelection(); setJoinedOpenRoomId(roomId); }}
+                      style={[styles.pillBtn, { backgroundColor: colors.coral }]}
+                    >
+                      <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '900' }}>Listen together</Text>
+                    </FeedbackPressable>
+                  ) : null}
+
                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 2 }}>
                     {REACTIONS.map(emoji => {
-                      const count = currentSong.reactions.filter(r => r.emoji === emoji).length;
+                      const count = new Set(currentSong.reactions.filter(r => r.emoji === emoji).map(r => r.userId)).size;
                       const mine = currentSong.reactions.some(r => r.userId === me && r.emoji === emoji);
                       return (
                         <FeedbackPressable
                           key={emoji}
+                          hitSlop={0}
                           accessibilityLabel={`React ${emoji}`}
                           onPress={() => void runAction(`react-${emoji}`, async () => {
                             void hapticTabSelect();
@@ -733,29 +890,43 @@ function RoomMusicPartyInner({
                   </View>
                   {queue.map(song => {
                     const active = song.id === currentSong?.id;
+                    const rowContent = (
+                      <>
+                        <View style={[styles.thumbSmall, { backgroundColor: colors.card }]}>
+                          {song.thumbnailUrl ? (
+                            <FastImage uri={song.thumbnailUrl} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+                          ) : (
+                            <Music2 size={16} color={colors.coral} />
+                          )}
+                        </View>
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text numberOfLines={1} style={{ color: active ? colors.coral : colors.text, fontSize: 14, fontWeight: '800' }}>{song.title}</Text>
+                          <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12 }}>{song.authorName || song.addedByName}</Text>
+                        </View>
+                      </>
+                    );
                     return (
                       <View key={song.id} style={[styles.row, { backgroundColor: colors.cardInner, borderColor: active ? colors.coral : colors.line }]}>
-                        <FeedbackPressable
-                          accessibilityLabel={`Play ${song.title}`}
-                          onPress={() => void runAction(`play-${song.id}`, async () => {
-                            void hapticButtonPress();
-                            setJoinedOpenRoomId(roomId);
-                            onMusic(await controlRoomMusic(roomId, { type: 'play_item', queueId: song.id }));
-                          })}
-                          style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0 }}
-                        >
-                          <View style={[styles.thumbSmall, { backgroundColor: colors.card }]}>
-                            {song.thumbnailUrl ? (
-                              <FastImage uri={song.thumbnailUrl} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
-                            ) : (
-                              <Music2 size={16} color={colors.coral} />
-                            )}
+                        {canControl ? (
+                          <FeedbackPressable
+                            accessibilityLabel={`Play ${song.title}`}
+                            onPress={() => void runAction(`play-${song.id}`, async isCurrent => {
+                              void hapticButtonPress();
+                              const updated = await controlRoomMusic(roomId, { type: 'play_item', queueId: song.id });
+                              if (isCurrent()) setJoinedOpenRoomId(roomId);
+                              onMusic(updated);
+                            })}
+                            style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0 }}
+                          >
+                            {rowContent}
+                          </FeedbackPressable>
+                        ) : (
+                          // play_item is host-only on the server. A tappable
+                          // row for everyone else only produced an error.
+                          <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                            {rowContent}
                           </View>
-                          <View style={{ flex: 1, minWidth: 0 }}>
-                            <Text numberOfLines={1} style={{ color: active ? colors.coral : colors.text, fontSize: 14, fontWeight: '800' }}>{song.title}</Text>
-                            <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12 }}>{song.authorName || song.addedByName}</Text>
-                          </View>
-                        </FeedbackPressable>
+                        )}
                         {(canControl || song.addedBy === me) && (
                           <FeedbackPressable
                             accessibilityLabel={`Remove ${song.title}`}

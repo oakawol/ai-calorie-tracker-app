@@ -30,7 +30,8 @@ describe('food search instant typing', () => {
   it('always sends the latest full text when a card is tapped', () => {
     expect(panel).toContain('queryRef.current = value;');
     expect(panel).toContain('onAiLog(queryRef.current.trim())');
-    expect(panel).toContain('onPackagedSearch(queryRef.current.trim(), setPackaged)');
+    expect(panel).toContain('const searched = queryRef.current.trim();');
+    expect(panel).toContain('if (queryRef.current.trim() === searched) setPackaged(found);');
   });
 
   it('clears packaged results without rerendering the parent screen', () => {

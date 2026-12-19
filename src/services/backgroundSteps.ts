@@ -306,7 +306,7 @@ export async function enableBackgroundSteps(goal: number, accountId?: string): P
 }
 
 export async function disableBackgroundSteps(): Promise<string> {
-  await writeConfig({ enabled: false });
+  await writeConfig({ enabled: false, accountId: undefined, lastCheckAt: undefined, lastSteps: null });
   if (Platform.OS === 'android') {
     try {
       const BackgroundTask = await import('expo-background-task');
@@ -330,12 +330,34 @@ export async function disableBackgroundSteps(): Promise<string> {
  * and re-register the platform mechanism so it survives OS cleanup,
  * app updates and account switches.
  */
+async function pauseBackgroundStepsMechanism(): Promise<void> {
+  if (Platform.OS === 'android') {
+    try {
+      const BackgroundTask = await import('expo-background-task');
+      await BackgroundTask.unregisterTaskAsync(ANDROID_STEP_TASK);
+    } catch { /* already unregistered */ }
+  }
+  if (Platform.OS === 'ios') {
+    await enqueueIos(async module => {
+      iosSubscription?.remove();
+      iosSubscription = null;
+      await module.clearBackgroundTypes().catch(() => false);
+    }).catch(() => undefined);
+  }
+}
+
 export async function syncBackgroundSteps(goal: number, accountId?: string): Promise<void> {
   if (Platform.OS === 'web') return;
   try {
     const config = await readConfig();
     if (!config.enabled) return;
-    if (config.goal !== goal || config.accountId !== accountId) {
+    // Background steps belong to the account that turned them on. A logout
+    // or account switch must not inherit the opt-in, goal or step history.
+    if (config.accountId !== accountId) {
+      await pauseBackgroundStepsMechanism();
+      return;
+    }
+    if (config.goal !== goal) {
       await writeConfig({ goal, accountId });
     }
     if (Platform.OS === 'android') {
@@ -374,16 +396,17 @@ export async function getBackgroundStepsStatus(accountId?: string): Promise<Back
   } else if (Platform.OS === 'ios') {
     registered = iosSubscription !== null;
   }
+  const ownConfig = config.accountId === accountId;
   return {
     platform: Platform.OS,
     supported: Platform.OS === 'ios' || Platform.OS === 'android',
-    enabled: config.enabled,
+    enabled: ownConfig && config.enabled,
     registered,
     notificationPermission,
     healthConnected: health?.enabled ?? false,
     healthBackgroundPermission,
     healthBackgroundFeatureAvailable,
-    lastCheckAt: config.lastCheckAt ?? null,
-    lastSteps: config.lastSteps ?? null,
+    lastCheckAt: ownConfig ? config.lastCheckAt ?? null : null,
+    lastSteps: ownConfig ? config.lastSteps ?? null : null,
   };
 }

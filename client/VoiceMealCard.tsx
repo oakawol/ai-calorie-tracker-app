@@ -97,6 +97,10 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   const recordingStateRef = useRef(recordingState);
   recordingStateRef.current = recordingState;
   const rerecordTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const finishTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const parseBusyRef = useRef(false);
+  const addedRef = useRef(false);
+  const editedRef = useRef(false);
   const [permissionBlocked, setPermissionBlocked] = useState(false);
   const focusedRef = useRef(false);
   const generationRef = useRef(0);
@@ -124,6 +128,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   recorderRef.current = recorder;
   useEffect(() => () => {
     if (rerecordTimerRef.current) clearTimeout(rerecordTimerRef.current);
+    if (finishTimerRef.current) clearTimeout(finishTimerRef.current);
   }, []);
 
   const liveText = useMemo(() => liveTranscriptText(finalRef.current, interimRef.current), [transcript, stage]);
@@ -168,6 +173,13 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
 
   const reset = useCallback(() => {
     generationRef.current += 1;
+    if (rerecordTimerRef.current) clearTimeout(rerecordTimerRef.current);
+    rerecordTimerRef.current = null;
+    if (finishTimerRef.current) clearTimeout(finishTimerRef.current);
+    finishTimerRef.current = null;
+    parseBusyRef.current = false;
+    addedRef.current = false;
+    editedRef.current = false;
     clearTimer();
     closeSocket();
     stopNative();
@@ -341,8 +353,10 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
         pcmChunksRef.current.push(copy);
         pcmBytesRef.current += copy.length;
       }
-      sendBufferRef.current.push(copy);
-      sendBytesRef.current += copy.length;
+      if (!liveFailedRef.current && sendBytesRef.current < 16000 * 2 * 30) {
+        sendBufferRef.current.push(copy);
+        sendBytesRef.current += copy.length;
+      }
       pushLevel(pcm16WaveformLevel(copy));
       if (sendBytesRef.current >= 3200) flushMic();
     });
@@ -351,7 +365,22 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     });
     const interruptionSub = native.addExpoTwoWayAudioEventListener('onAudioInterruption', event => {
       if (generation === generationRef.current && (event.data === 'began' || event.data === 'blocked')) {
-        markLiveUnavailable(generation);
+        // The OS took the microphone. Keep the words already recorded and
+        // transcribe those instead of showing Recording with a dead mic.
+        liveFailedRef.current = true;
+        readyRef.current = false;
+        closeSocket();
+        clearTimer();
+        stopNative();
+        if (pcmChunksRef.current.length) {
+          stoppingRef.current = true;
+          setRecordingState('analyzing');
+          void transcribeRecorded(generation);
+        } else {
+          setStage('offline');
+          setBusy(false);
+          setError('Recording was interrupted by another call or audio app. Please record again.');
+        }
       }
     });
     subscriptionsRef.current = [micSub, inputSub, interruptionSub].filter(Boolean) as Array<{ remove?: () => void }>;
@@ -407,7 +436,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     socket.onerror = () => markLiveUnavailable(generation);
     socket.onclose = () => markLiveUnavailable(generation);
     return true;
-  }, [finishLive, flushMic, markLiveUnavailable, pushLevel, stopNative]);
+  }, [clearTimer, closeSocket, finishLive, flushMic, markLiveUnavailable, pushLevel, stopNative, transcribeRecorded]);
 
   const startRecorded = useCallback(async (generation: number) => {
     const permission = await AudioModule.requestRecordingPermissionsAsync();
@@ -488,11 +517,21 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     }
     if (liveMode) {
       flushMic();
-      try { socketRef.current?.send(JSON.stringify({ type: 'audio_end' })); } catch { /* fallback below */ }
+      let endSent = false;
+      try {
+        if (readyRef.current && socketRef.current?.readyState === WebSocket.OPEN) {
+          socketRef.current.send(JSON.stringify({ type: 'audio_end' }));
+          endSent = true;
+        }
+      } catch { endSent = false; }
       stopNative();
       setStage('fallback');
-      setTimeout(() => {
-        if (generation === generationRef.current) finishLive(generation, false);
+      if (finishTimerRef.current) clearTimeout(finishTimerRef.current);
+      finishTimerRef.current = setTimeout(() => {
+        finishTimerRef.current = null;
+        // If the end signal never reached the server, live words may be
+        // missing the tail. Transcribe the full phone recording instead.
+        if (generation === generationRef.current) finishLive(generation, !endSent);
       }, 2200);
       return;
     }
@@ -514,14 +553,15 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
 
   const parseTranscript = useCallback(async () => {
     const text = transcript.trim();
-    if (!text || busy) return;
+    if (!text || busy || parseBusyRef.current) return;
+    parseBusyRef.current = true;
     const generation = generationRef.current;
     pendingActionRef.current = 'parse';
     setBusy(true);
     setError('');
     void hapticStrongSelection();
     try {
-      const result = await estimateVoiceMeal({ text });
+      const result = await estimateVoiceMeal({ text, correction: editedRef.current });
       if (generation !== generationRef.current || !focusedRef.current) return;
       setEstimate(result);
       setTranscript(result.transcript || text);
@@ -533,6 +573,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       setStage('offline');
       setError(caught instanceof Error ? caught.message : 'Gemma could not check this meal. Tap Retry.');
     } finally {
+      parseBusyRef.current = false;
       if (generation === generationRef.current) setBusy(false);
     }
   }, [busy, clearAudio, transcript]);
@@ -548,23 +589,52 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     void transcribeRecorded(generationRef.current);
   }, [parseTranscript, transcribeRecorded, transcript]);
 
-  const foodFromEstimate = useCallback((result: ScannerEstimate): Food => ({
-    id: `voice-${Date.now()}`,
-    name: result.food_name,
-    serving: result.serving_description,
-    source: 'ai_scan',
-    transcript: result.transcript || transcript,
-    fiber: result.fiber_g,
-    sugar: result.sugar_g,
-    ingredients: result.ingredients,
-    ...(result.unknown_nutrients?.length ? { missingNutrients: [...result.unknown_nutrients] } : {}),
-    macros: {
-      calories: result.estimated_calories,
-      protein: result.protein_g,
-      carbs: result.carbs_g,
-      fat: result.fat_g,
-    },
-  }), [transcript]);
+  const foodFromEstimate = useCallback((result: ScannerEstimate): Food => {
+    const needsPackWeight = result.needs_pack_weight === true;
+    const servingGrams = needsPackWeight ? undefined
+      : result.pack_weight_grams && !(result.serving_grams && result.serving_grams > result.pack_weight_grams * 1.01)
+        ? result.pack_weight_grams
+        : result.serving_grams;
+    const missing = [
+      ...(result.unknown_nutrients ?? []),
+      ...(needsPackWeight || result.brand ? [
+        ...(result.fiber_g === undefined ? ['fiber'] : []),
+        ...(result.sugar_g === undefined ? ['sugar'] : []),
+        ...(result.sodium_mg === undefined ? ['sodium'] : []),
+        ...(result.saturated_fat_g === undefined ? ['saturated fat'] : []),
+      ] : []),
+    ];
+    return {
+      id: `voice-${Date.now()}`,
+      name: result.food_name,
+      serving: needsPackWeight ? '1 pack' : result.serving_description,
+      source: 'ai_scan',
+      transcript: result.transcript || transcript,
+      ...(result.brand ? { brand: result.brand, category: 'Packaged food' } : {}),
+      ...(!needsPackWeight && result.quantity ? { quantity: result.quantity } : {}),
+      ...(servingGrams ? { servingGrams } : {}),
+      fiber: needsPackWeight ? undefined : result.fiber_g,
+      sugar: needsPackWeight ? undefined : result.sugar_g,
+      ...(!needsPackWeight && result.sodium_mg !== undefined ? { sodiumMg: result.sodium_mg } : {}),
+      ...(!needsPackWeight && result.saturated_fat_g !== undefined ? { saturatedFat: result.saturated_fat_g } : {}),
+      ingredients: needsPackWeight ? undefined : result.ingredients,
+      ...(needsPackWeight ? {
+        needsPackWeight: true,
+        nutritionWarnings: ['Pack weight and exact nutrition are not proven from your words. Scan the back label or check the pack weight and label numbers before saving.'],
+      } : {}),
+      ...(result.source_name ? { sourceName: result.source_name } : {}),
+      ...(result.source_url ? { sourceUrl: result.source_url } : {}),
+      ...(result.source_confidence ? { scanSourceConfidence: result.source_confidence } : {}),
+      ...(result.source_badges?.length ? { scanSourceBadges: result.source_badges } : {}),
+      ...(missing.length ? { missingNutrients: [...new Set(missing)] } : {}),
+      macros: {
+        calories: result.estimated_calories,
+        protein: result.protein_g,
+        carbs: result.carbs_g,
+        fat: result.fat_g,
+      },
+    };
+  }, [transcript]);
 
   const header = (
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
@@ -642,7 +712,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
           multiline
           maxLength={2000}
           value={transcript}
-          onChangeText={setTranscript}
+          onChangeText={value => { editedRef.current = true; setTranscript(value); }}
           style={[s.input, { minHeight: 82, fontSize: 20, lineHeight: 27, fontWeight: '800' }]}
           placeholderTextColor={C.muted}
           selectionColor={C.orange}
@@ -704,8 +774,12 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
           </FeedbackPressable>;
         })}
       </View>
-      <Button title={`+ Add to ${mealLabel}`} onPress={() => {
+      {!!food.needsPackWeight && <Text accessibilityRole="alert" style={s.sub}>Pack weight is not proven yet. Check the back label in the full preview before adding.</Text>}
+      <Button title={food.needsPackWeight ? 'Check pack weight first' : `+ Add to ${mealLabel}`} onPress={() => {
+        if (addedRef.current) return;
+        addedRef.current = true;
         void hapticStrongSelection();
+        if (food.needsPackWeight) { onPreview(food); reset(); return; }
         onAdd(food, meal);
         reset();
       }} />
@@ -744,6 +818,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     <Button title="Check typed meal" secondary disabled={busy || !typed.trim()} onPress={() => {
       void hapticStrongSelection();
       finalRef.current = typed.trim();
+      editedRef.current = false;
       setTranscript(typed.trim());
       setStage('check');
     }} />

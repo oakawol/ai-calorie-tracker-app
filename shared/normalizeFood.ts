@@ -73,12 +73,40 @@ export function normalizeProduct(value: unknown): Food | null {
       warnings.push('Calories and macros do not fully agree. Check the label.');
     }
   }
-  const useServing = Boolean(servingMacros && (servingText || servingQuantity));
+  const servingUnitKeyEarly = servingUnit.toLowerCase().replace(/[^a-z]/g, '');
+  const servingTextGrams = (() => {
+    const match = servingText.toLowerCase().match(/(\d+(?:\.\d+)?)\s*(kg|g|ml|l|oz|lbs?)\b/);
+    if (!match) return undefined;
+    const value = Number(match[1]);
+    const unit = match[2]!;
+    return unit === 'kg' || unit === 'l' ? value * 1000 : unit === 'oz' ? value * 28.349523125
+      : unit.startsWith('lb') ? value * 453.59237 : value;
+  })();
+  const servingQuantityGrams = !servingQuantity ? undefined
+    : servingUnitKeyEarly === 'g' || servingUnitKeyEarly === 'gram' || servingUnitKeyEarly === 'grams' || servingUnitKeyEarly === 'ml' ? servingQuantity
+    : servingUnitKeyEarly === 'kg' || servingUnitKeyEarly === 'l' || servingUnitKeyEarly === 'litre' || servingUnitKeyEarly === 'liter' ? servingQuantity * 1000
+    : servingUnitKeyEarly === 'oz' ? servingQuantity * 28.349523125
+    : servingUnitKeyEarly === 'lb' || servingUnitKeyEarly === 'lbs' ? servingQuantity * 453.59237 : undefined;
+  const knownServingGrams = servingQuantityGrams ?? servingTextGrams;
+  // Per-serve macros with unknown serving grams must not be paired with the
+  // pack quantity as their gram base. The per-100g basis keeps grams exact.
+  const useServing = Boolean(servingMacros && (knownServingGrams || !per100));
   const macros = useServing ? servingMacros : per100;
   if (!macros) return null;
   const basis = useServing ? 'serving' : '100g';
-  const extra = extraFor(nutrients, basis);
   const per100Extra = extraFor(nutrients, '100g');
+  const extra = (() => {
+    const direct = extraFor(nutrients, basis);
+    if (!useServing || !knownServingGrams) return direct;
+    const scale = knownServingGrams / 100;
+    return {
+      ...(per100Extra.fiber !== undefined ? { fiber: round1(per100Extra.fiber * scale) } : {}),
+      ...(per100Extra.sugar !== undefined ? { sugar: round1(per100Extra.sugar * scale) } : {}),
+      ...(per100Extra.saturatedFat !== undefined ? { saturatedFat: round1(per100Extra.saturatedFat * scale) } : {}),
+      ...(per100Extra.sodiumMg !== undefined ? { sodiumMg: Math.round(per100Extra.sodiumMg * scale) } : {}),
+      ...direct,
+    };
+  })();
   const missingNutrients = (['fiber', 'sugar', 'sodiumMg', 'saturatedFat'] as const)
     .filter(key => extra[key] === undefined)
     .map(key => key === 'sodiumMg' ? 'sodium' : key === 'saturatedFat' ? 'saturated fat' : key);
@@ -88,8 +116,7 @@ export function normalizeProduct(value: unknown): Food | null {
     text(product.image_front_url) || text(product.image_url);
   const brand = text(product.brands).replace(/^xx:/, '');
   const completeness = nutrient(product.completeness);
-  const servingUnitKey = servingUnit.toLowerCase().replace(/[^a-z]/g, '');
-  const servingGrams = !useServing ? 100 : !servingQuantity ? undefined : servingUnitKey === 'g' || servingUnitKey === 'gram' || servingUnitKey === 'grams' ? servingQuantity : servingUnitKey === 'kg' ? servingQuantity * 1000 : servingUnitKey === 'oz' ? servingQuantity * 28.349523125 : servingUnitKey === 'lb' || servingUnitKey === 'lbs' ? servingQuantity * 453.59237 : undefined;
+  const servingGrams = !useServing ? 100 : knownServingGrams;
   return {
     id: code ? `off-${code}` : `off-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
     name,

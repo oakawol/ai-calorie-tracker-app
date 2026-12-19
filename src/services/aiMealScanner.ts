@@ -132,9 +132,13 @@ export function validateEstimate(value: unknown, options: { requireIngredients?:
     ingredients?.map(item => item.name).join(' and ') || 'Meal';
   const serving = textValue('serving_description', 500) || textValue('quantity', 200) ||
     ingredients?.map(item => `${item.quantity} ${item.name}`).join(' and ') || '1 serving';
-  const protein = numberValue('protein_g', 3000) ?? totals?.protein_g ?? 0;
-  const carbs = numberValue('carbs_g', 3000) ?? totals?.carbs_g ?? 0;
-  const fat = numberValue('fat_g', 3000) ?? totals?.fat_g ?? 0;
+  // A missing core macro is unknown, never a fake zero.
+  const protein = numberValue('protein_g', 3000) ?? totals?.protein_g;
+  const carbs = numberValue('carbs_g', 3000) ?? totals?.carbs_g;
+  const fat = numberValue('fat_g', 3000) ?? totals?.fat_g;
+  if (protein === undefined || carbs === undefined || fat === undefined) {
+    throw new Error('The scan returned incomplete nutrition data. Please try another photo.');
+  }
   const fiber = numberValue('fiber_g', 1000) ?? totals?.fiber_g;
   let calories = numberValue('estimated_calories', 20000) ?? totals?.estimated_calories ?? 0;
   if (!(calories > 0) && (protein > 0 || carbs > 0 || fat > 0)) {
@@ -361,7 +365,36 @@ async function scanWithOwnKeyModel(images: ScanPhotoInput[], apiKey: string, sig
 }
 
 
-async function enrichWithOwnKeyPacketSearch(
+/**
+ * A branded front photo whose exact SKU search failed has no proven pack
+ * weight or nutrition, even when the model invented both. Gate it for a
+ * back-label check instead of presenting memory values as label values.
+ */
+export function gateUnsearchedPacket(estimate: ScannerEstimate, kind: string): ScannerEstimate {
+  const searched = estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts' || badge === 'back_label');
+  const packaged = Boolean(estimate.brand || estimate.product_variant || estimate.price_inr !== undefined ||
+    estimate.claims?.length || estimate.needs_pack_weight || estimate.pack_weight_grams ||
+    /\bpack\b/i.test(estimate.serving_description || ''));
+  if (searched || !packaged || (kind !== 'photo' && kind !== 'voice')) return estimate;
+  const {
+    quantity: _quantity, serving_grams: _servingGrams, pack_weight_grams: _packWeight,
+    fiber_g: _fiber, sugar_g: _sugar, sodium_mg: _sodium, saturated_fat_g: _saturatedFat,
+    ingredients, ...clean
+  } = estimate;
+  return {
+    ...clean,
+    ...(kind === 'voice' && ingredients?.length
+      ? { ingredients: ingredients.map(item => { const { fiber_g: _f, sugar_g: _s, ...rest } = item; return rest; }),
+          unknown_nutrients: ['fiber', 'sugar'] as const }
+      : {}),
+    serving_description: kind === 'voice' ? estimate.serving_description : '1 pack',
+    needs_pack_weight: true,
+    confidence: estimate.confidence === 'high' ? 'medium' : estimate.confidence,
+    source_badges: kind === 'voice' ? ['unknown'] : ['front', 'unknown'],
+  };
+}
+
+export async function enrichEstimateWithOwnKeyPacketSearch(
   estimate: ScannerEstimate,
   images: ScanPhotoInput[],
   apiKey: string,
@@ -393,7 +426,7 @@ async function enrichWithOwnKeyPacketSearch(
         tools: [{ google_search: {} }],
         generationConfig: { temperature: 0, maxOutputTokens: 2000 },
       });
-      if (body.length > MAX_BODY_BYTES) return estimate;
+      if (body.length > MAX_BODY_BYTES) return gateUnsearchedPacket(estimate, kind);
       const response = await fetch(geminiEndpoint(model), {
         method: 'POST', signal,
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
@@ -428,13 +461,13 @@ async function enrichWithOwnKeyPacketSearch(
       if (!searchEvidence) continue;
       const clean = cleanPacketSearchCandidate(parsed, sources);
       if (!clean || (sources.length === 0 && clean.confidence !== 'high') || !packetIdentityMatches(estimate, clean)) continue;
-      if (estimate.pack_weight_grams && Math.abs(estimate.pack_weight_grams - clean.pack_weight_g) > 0.11) return estimate;
-      return mergePacketSearchEstimate(estimate, clean, kind) ?? estimate;
+      if (estimate.pack_weight_grams && Math.abs(estimate.pack_weight_grams - clean.pack_weight_g) > 0.11) return gateUnsearchedPacket(estimate, kind);
+      return mergePacketSearchEstimate(estimate, clean, kind) ?? gateUnsearchedPacket(estimate, kind);
     } catch {
       if (signal.aborted) throw new Error('Meal scanning timed out. Please try again.');
     }
   }
-  return estimate;
+  return gateUnsearchedPacket(estimate, kind);
 }
 
 async function scanWithOwnKey(images: ScanPhotoInput[], apiKey: string, signal: AbortSignal, prompt: string, retryLabel: string, requireIngredients: boolean): Promise<ScannerEstimate> {
@@ -500,13 +533,13 @@ async function scanPhotos(images: ScanPhotoInput[], prompt: string, serverBody: 
   try {
     if (mode === 'openai') {
       if (!openAiKey) throw new Error('Add your OpenAI compatible key in Profile to scan meals.');
-      return cleanPhotoEstimate(await scanWithOpenAiCompatible(images, { key: openAiKey, baseUrl: openAiBaseUrl, model: openAiModel }, controller.signal, prompt, String(serverBody.kind ?? 'photo') === 'photo'), String(serverBody.kind ?? 'photo'));
+      return cleanPhotoEstimate(gateUnsearchedPacket(await scanWithOpenAiCompatible(images, { key: openAiKey, baseUrl: openAiBaseUrl, model: openAiModel }, controller.signal, prompt, String(serverBody.kind ?? 'photo') === 'photo'), String(serverBody.kind ?? 'photo')), String(serverBody.kind ?? 'photo'));
     }
     if (mode === 'byok') {
       if (!apiKey) throw new Error('Add your Google AI Studio key in Profile to use your own meal scanner.');
       const kind = String(serverBody.kind ?? 'photo');
       const estimate = await scanWithOwnKey(images, apiKey, controller.signal, prompt, retryLabel, kind === 'photo');
-      return cleanPhotoEstimate(await enrichWithOwnKeyPacketSearch(estimate, images, apiKey, controller.signal, kind), kind);
+      return cleanPhotoEstimate(await enrichEstimateWithOwnKeyPacketSearch(estimate, images, apiKey, controller.signal, kind), kind);
     }
     // Server scanner mode goes to the private calorie API. Provider keys stay
     // server side and the Oakawol email session is required.

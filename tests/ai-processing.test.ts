@@ -83,7 +83,7 @@ describe('AI processing sheet state', () => {
     expect(log).toContain('visible={!!food && !foodCamera.open}');
     expect(log).toContain("aiJobKey('food-correction'");
     expect(voice).toContain('transcribeVoiceMeal');
-    expect(voice).toContain('estimateVoiceMeal({ text })');
+    expect(voice).toContain('estimateVoiceMeal({ text, correction: editedRef.current })');
     expect(chat).toContain("aiJobKey('ai-chat'");
     expect(chat).toContain('showAfterMs: attachedPhoto ? 1800 : 3200');
     expect(chat).toContain('aiProcessing.setAiCoachChatOpen(true)');

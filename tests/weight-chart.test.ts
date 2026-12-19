@@ -26,4 +26,17 @@ describe('weight chart', () => {
     expect(empty.points).toEqual([]);
     expect(empty.remaining).toBeNull();
   });
+
+  it('drops invalid entries and never emits NaN geometry', () => {
+    const chart = buildWeightChart([
+      { date: '2026-12-15', weight: Number.NaN },
+      { date: '2026-13-40', weight: 67 },
+      { date: 'not-a-date', weight: 66 },
+      { date: '2026-12-16', weight: 67 },
+    ], Number.NaN);
+    expect(chart.points).toHaveLength(1);
+    expect(chart.line).not.toContain('NaN');
+    expect(chart.ticks.every((tick) => Number.isFinite(tick.value) && Number.isFinite(tick.y))).toBe(true);
+    expect(Number.isFinite(chart.targetY)).toBe(true);
+  });
 });

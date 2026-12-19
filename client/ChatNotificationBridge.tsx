@@ -10,6 +10,12 @@ import { addNotificationTapListener, checkStepMilestones, clearChatBadge, getAct
 import { getHealthStatus, readHealthSummary } from '../src/services/healthKit';
 import { localDate } from '../shared/dates';
 
+// Inactive is a banner or a call screen over the app. The person is
+// still here. Only background means they left.
+function appForeground(): boolean {
+  return AppState.currentState !== 'background';
+}
+
 /**
  * Keeps cute chat notifications and step milestones alive while the app
  * runs. Steps are counted by the phone OS in the background through
@@ -64,30 +70,55 @@ export default function ChatNotificationBridge() {
       }
       return roomLookup;
     };
+    // Silent music invites arrive as a small suppress event just
+    // before the music state. Remember those invite ids so the
+    // local banner stays quiet on a phone with no push token.
+    const suppressedMusicInvites = new Set<string>();
     const socket = connectRoomSocket(event => {
+      const suppress = event as { type?: string; inviteId?: string };
+      if (suppress.type === 'suppress_music_invite' && suppress.inviteId) {
+        suppressedMusicInvites.add(suppress.inviteId);
+        if (suppressedMusicInvites.size > 50) {
+          suppressedMusicInvites.delete(suppressedMusicInvites.values().next().value as string);
+        }
+        return;
+      }
       if (event.type === 'music') {
-        if (event.music.invite) void lookupRooms().then(({ rooms }) => notifyMusicInvite(event.roomId, event.music.invite!, owner, { muted: rooms.find(item => item.id === event.roomId)?.muted })).catch(() => undefined);
+        const invite = event.music.invite;
+        if (invite && !suppressedMusicInvites.has(invite.id)) {
+          void lookupRooms().then(({ rooms }) => notifyMusicInvite(event.roomId, invite, owner, { muted: rooms.find(item => item.id === event.roomId)?.muted })).catch(() => undefined);
+        }
         return;
       }
       if (event.type !== 'message') return;
       queueRoomDelivered(event.roomId, event.message.createdAt);
+      // Never banner my own message or a silent send. The server
+      // marks silent live messages so this phone stays quiet too.
+      if (event.message.userId === owner) return;
+      if ((event.message as { suppressNotification?: boolean }).suppressNotification) return;
       if (pathnameRef.current === '/chat' && getActiveChatRoom() === event.roomId) return;
       void lookupRooms()
         .then(({ rooms, me }) => {
           const room = rooms.find(item => item.id === event.roomId);
           return notifyChatMessage(room?.name ?? 'Chat', event.message, me, { muted: room?.muted, mentionNotifications: room?.mentionNotifications });
         })
-        .catch(() => notifyChatMessage('Chat', event.message));
+        // No room lookup means mute state is unknown. Staying quiet
+        // is safer than banner-ing a muted room.
+        .catch(() => undefined);
     }, live => { if (live) void syncRoomDeliveryReceipts().catch(() => undefined); });
     socketRef.current = socket;
     const sendPresenceState = () => {
-      const foreground = AppState.currentState === 'active';
+      const foreground = appForeground();
       socket.sendPresenceState(
         foreground,
         foreground && pathnameRef.current === '/chat' ? getActiveChatRoom() : null,
       );
     };
     sendPresenceState();
+    // Switching rooms keeps the same path, so no effect fires. A
+    // short resend keeps the open room on the server fresh. Push
+    // suppression for the room being read depends on it.
+    const presenceTimer = setInterval(sendPresenceState, 10000);
     const subscription = AppState.addEventListener('change', state => {
       sendPresenceState();
       if (state === 'active') {
@@ -98,6 +129,7 @@ export default function ChatNotificationBridge() {
     });
     return () => {
       subscription.remove();
+      clearInterval(presenceTimer);
       socketRef.current = null;
       socket.sendPresenceState(false, null);
       socket.close();
@@ -106,7 +138,7 @@ export default function ChatNotificationBridge() {
 
   useEffect(() => {
     if (!signedIn || !socketRef.current) return;
-    const foreground = AppState.currentState === 'active';
+    const foreground = appForeground();
     socketRef.current.sendPresenceState(
       foreground,
       foreground && pathname === '/chat' ? getActiveChatRoom() : null,

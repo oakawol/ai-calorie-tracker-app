@@ -24,5 +24,13 @@ describe('silent chat command', () => {
     expect(screen).toContain('silentChatCommand(draftRef.current)');
     expect(screen).toContain('Silent on. They will not get notifications.');
     expect(screen).toContain('/unsilent to turn off');
+    // Local banner path: live silent messages are marked by the
+    // server and the bridge stays quiet for them and for own sends.
+    expect(server).toContain('payload.message.suppressNotification = true');
+    expect(server).toContain("type: 'suppress_music_invite'");
+    const bridge = read('client/ChatNotificationBridge.tsx');
+    expect(bridge).toContain('suppressNotification');
+    expect(bridge).toContain('event.message.userId === owner');
+    expect(bridge).toContain('suppress_music_invite');
   });
 });

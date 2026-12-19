@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Modal, StyleSheet, Text, useColorScheme, View } from 'react-native';
+import { Animated, KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, useColorScheme, View } from 'react-native';
 import { Copy, Download, ExternalLink, Pin, PinOff, Plus, Reply, RotateCcw, Share2, Trash2 } from 'lucide-react-native';
 import { dmChatTheme } from '../shared/chatContrast';
+import { chatKeyboardBehavior } from '../shared/chatKeyboard';
 import { firstChatLinkUrl } from '../shared/linkPreview';
 import type { RoomMessage } from '../src/lib/roomChat';
 import { hapticButtonPress, hapticRingTick, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
@@ -9,7 +10,7 @@ import GuardedBlurView from './GuardedBlurView';
 import { EnterMotion, FeedbackPressable } from './Motion';
 import ReactionBurstOverlay from './ReactionBurstOverlay';
 import EmojiReactionPicker from './EmojiReactionPicker';
-import { addRecentReaction, DEFAULT_QUICK_REACTIONS, loadReactionPrefs, saveQuickReactions, saveRecentReactions } from '../src/lib/emojiReactions';
+import { addRecentReaction, DEFAULT_QUICK_REACTIONS, loadReactionPrefs, replaceQuickReaction, saveQuickReactions, saveRecentReactions } from '../src/lib/emojiReactions';
 
 export const MESSAGE_REACTIONS = ['❤️', '😂', '😮', '😢', '😡', '👍'];
 
@@ -84,10 +85,17 @@ function HoldableReactionButton({
         }, 220);
       }}
       onPressOut={() => {
-        const wasCharged = chargedRef.current;
+        // Press out also fires when the finger slides off the button.
+        // Sending here made slide off to cancel impossible, so only stop
+        // the charge. The send happens in onPress, which fires only when
+        // the finger is released on the button.
         clearTimers();
         onChargeChange(null);
+      }}
+      onPress={() => {
         if (sentRef.current) return;
+        const wasCharged = chargedRef.current;
+        chargedRef.current = false;
         if (wasCharged) {
           void hapticStrongSelection();
           send({ burst: true });
@@ -96,7 +104,6 @@ function HoldableReactionButton({
           send();
         }
       }}
-      onPress={() => send()}
       style={({ pressed }) => [buttonStyle, pressed && { transform: [{ scale: 0.9 }] }]}
     >
       <Text style={emojiStyle}>{emoji}</Text>
@@ -134,10 +141,27 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
     reactionClaimedRef.current = true;
     return true;
   };
+  // One menu action per open, so a rapid double tap cannot pin, delete or
+  // open a link twice before the overlay unmounts.
+  const menuClaimedRef = useRef(false);
+  const claimMenuAction = () => {
+    if (menuClaimedRef.current) return false;
+    menuClaimedRef.current = true;
+    return true;
+  };
+  // Changes made before the stored prefs finish loading must win over the
+  // load, otherwise a fast reaction overwrites the saved recent list with
+  // a single emoji and a fast customize is silently reverted.
+  const quickDirtyRef = useRef(false);
+  const recentDirtyRef = useRef(false);
+  const prefsLoadedRef = useRef(false);
+  const recentRef = useRef<string[]>([]);
+  recentRef.current = recentReactions;
   const visible = !!message && !message.deleted;
 
   useEffect(() => {
     reactionClaimedRef.current = false;
+    menuClaimedRef.current = false;
     setPickerOpen(false);
     setChargingEmoji(null);
     progress.setValue(0);
@@ -147,22 +171,53 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
 
   useEffect(() => {
     if (!visible) return;
+    quickDirtyRef.current = false;
+    recentDirtyRef.current = false;
+    prefsLoadedRef.current = false;
     let alive = true;
     void loadReactionPrefs().then(prefs => {
       if (!alive) return;
-      setQuickReactions(prefs.quick);
-      setRecentReactions(prefs.recent);
+      prefsLoadedRef.current = true;
+      if (!quickDirtyRef.current) setQuickReactions(prefs.quick);
+      if (!recentDirtyRef.current) setRecentReactions(prefs.recent);
     });
     return () => { alive = false; };
   }, [visible]);
 
   const handleReact = (emoji: string, options?: { burst?: boolean }) => {
-    setRecentReactions(current => {
-      const next = addRecentReaction(current, emoji);
-      saveRecentReactions(next);
-      return next;
-    });
+    recentDirtyRef.current = true;
+    setRecentReactions(current => addRecentReaction(current, emoji));
+    if (prefsLoadedRef.current) {
+      saveRecentReactions(addRecentReaction(recentRef.current, emoji));
+    } else {
+      // Prefs have not loaded, so the in memory recent list may be empty.
+      // Merge into the stored list instead of overwriting its history.
+      void loadReactionPrefs()
+        .then(prefs => saveRecentReactions(addRecentReaction(prefs.recent, emoji)))
+        .catch(() => undefined);
+    }
     onReact(emoji, options);
+  };
+
+  const handleQuickChange = (next: string[]) => {
+    const previous = quickReactions;
+    quickDirtyRef.current = true;
+    setQuickReactions(next);
+    if (prefsLoadedRef.current) {
+      saveQuickReactions(next);
+      return;
+    }
+    // Customized before prefs loaded: apply only the changed slots onto
+    // the stored quick row so other customized slots are not reset.
+    void loadReactionPrefs()
+      .then(prefs => {
+        let merged = prefs.quick;
+        next.forEach((emoji, slot) => {
+          if (previous[slot] !== emoji) merged = replaceQuickReaction(merged, slot, emoji);
+        });
+        saveQuickReactions(merged);
+      })
+      .catch(() => undefined);
   };
 
   if (!visible || !message) return null;
@@ -191,13 +246,20 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
       >
         <GuardedBlurView intensity={48} tint={dark ? 'dark' : 'light'} fallbackColor={dark ? 'rgba(18,18,24,0.78)' : 'rgba(245,245,248,0.82)'} />
         {pickerOpen ? (
-          <EmojiReactionPicker
-            quick={quickReactions}
-            recent={recentReactions}
-            onQuickChange={next => { setQuickReactions(next); saveQuickReactions(next); }}
-            onSelect={emoji => { if (claimReaction()) handleReact(emoji); }}
-            onClose={() => setPickerOpen(false)}
-          />
+          // Without this the search keyboard covers the category bar and
+          // the lower emoji rows, most visibly on iOS inside the modal.
+          <KeyboardAvoidingView
+            behavior={chatKeyboardBehavior(Platform.OS)}
+            style={styles.pickerAvoider}
+          >
+            <EmojiReactionPicker
+              quick={quickReactions}
+              recent={recentReactions}
+              onQuickChange={handleQuickChange}
+              onSelect={emoji => { if (claimReaction()) handleReact(emoji); }}
+              onClose={() => setPickerOpen(false)}
+            />
+          </KeyboardAvoidingView>
         ) : (
         <Animated.View onStartShouldSetResponder={() => true} style={[styles.content, { alignItems: align }, liftStyle]}>
           <View style={[styles.reactionPill, { overflow: 'hidden', backgroundColor: pillBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: glassBorder, shadowColor: dark ? '#000000' : '#777777' }]}>
@@ -230,38 +292,38 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
           {!reactionsOnly && <View style={[styles.menu, { alignSelf: align, overflow: 'hidden', backgroundColor: menuBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: glassBorder, shadowColor: dark ? '#000000' : '#888888' }]}>
             <GuardedBlurView intensity={65} tint={dark ? 'dark' : 'light'} fallbackColor={menuBackground} />
             {message.kind === 'video' && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed' && onSaveVideo && (
-              <FeedbackPressable accessibilityLabel="Save video" onPress={() => { void hapticStrongSelection(); onSaveVideo(); }} style={({ pressed }) => [styles.menuRow, { backgroundColor: '#FFA637', marginHorizontal: 8, marginTop: 2, borderRadius: 18 }, pressed && { opacity: 0.82 }]}>
+              <FeedbackPressable accessibilityLabel="Save video" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onSaveVideo(); onClose(); }} style={({ pressed }) => [styles.menuRow, { backgroundColor: '#FFA637', marginHorizontal: 8, marginTop: 2, borderRadius: 18 }, pressed && { opacity: 0.82 }]}>
                 <Download size={25} color="#2D1E05" strokeWidth={2.4} />
                 <Text style={[styles.menuText, { color: '#2D1E05', fontWeight: '800' }]}>Save video</Text>
               </FeedbackPressable>
             )}
             {!!linkUrl && onOpenLink && (
-              <FeedbackPressable accessibilityLabel="Open link" onPress={() => { void hapticStrongSelection(); onOpenLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+              <FeedbackPressable accessibilityLabel="Open link" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onOpenLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
                 <ExternalLink size={24} color={textColor} strokeWidth={2.1} />
                 <Text style={[styles.menuText, { color: textColor }]}>Open link</Text>
               </FeedbackPressable>
             )}
             {!!linkUrl && onCopyLink && (
-              <FeedbackPressable accessibilityLabel="Copy link" onPress={() => { void hapticStrongSelection(); onCopyLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+              <FeedbackPressable accessibilityLabel="Copy link" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onCopyLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
                 <Copy size={24} color={textColor} strokeWidth={2.1} />
                 <Text style={[styles.menuText, { color: textColor }]}>Copy link</Text>
               </FeedbackPressable>
             )}
             {!!linkUrl && onShareLink && (
-              <FeedbackPressable accessibilityLabel="Share link" onPress={() => { void hapticStrongSelection(); onShareLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+              <FeedbackPressable accessibilityLabel="Share link" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onShareLink(linkUrl); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
                 <Share2 size={24} color={textColor} strokeWidth={2.1} />
                 <Text style={[styles.menuText, { color: textColor }]}>Share link</Text>
               </FeedbackPressable>
             )}
-            <FeedbackPressable accessibilityLabel="Reply" onPress={() => { void hapticButtonPress(); onReply(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+            <FeedbackPressable accessibilityLabel="Reply" onPress={() => { if (!claimMenuAction()) return; void hapticButtonPress(); onReply(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
               <Reply size={25} color={textColor} strokeWidth={2.1} />
               <Text style={[styles.menuText, { color: textColor }]}>Reply</Text>
             </FeedbackPressable>
-            <FeedbackPressable accessibilityLabel={pinned ? 'Unpin' : 'Pin'} onPress={() => { void hapticButtonPress(); onPin(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
+            <FeedbackPressable accessibilityLabel={pinned ? 'Unpin' : 'Pin'} onPress={() => { if (!claimMenuAction()) return; void hapticButtonPress(); onPin(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#242424' : '#F2F2F5' }]}>
               {pinned ? <PinOff size={24} color={textColor} strokeWidth={2.1} /> : <Pin size={24} color={textColor} strokeWidth={2.1} />}
               <Text style={[styles.menuText, { color: textColor }]}>{pinned ? 'Unpin' : 'Pin'}</Text>
             </FeedbackPressable>
-            <FeedbackPressable accessibilityLabel={own ? 'Unsend' : 'Delete for me'} onPress={() => { void hapticButtonPress(); if (own) onUnsend(); else onDeleteForMe(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#2A171B' : '#FFF0F2' }]}>
+            <FeedbackPressable accessibilityLabel={own ? 'Unsend' : 'Delete for me'} onPress={() => { if (!claimMenuAction()) return; void hapticButtonPress(); if (own) onUnsend(); else onDeleteForMe(); }} style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: dark ? '#2A171B' : '#FFF0F2' }]}>
               {own ? <RotateCcw size={24} color="#FF5C73" strokeWidth={2.1} /> : <Trash2 size={24} color="#FF5C73" strokeWidth={2.1} />}
               <Text style={[styles.menuText, { color: '#FF5C73' }]}>{own ? 'Unsend' : 'Delete for me'}</Text>
             </FeedbackPressable>
@@ -277,6 +339,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
 const styles = StyleSheet.create({
   backdrop: { flex: 1, justifyContent: 'center', paddingHorizontal: 18, paddingVertical: 34 },
   backdropSheet: { justifyContent: 'flex-end', paddingHorizontal: 0, paddingBottom: 0 },
+  pickerAvoider: { flex: 1, width: '100%', justifyContent: 'flex-end' },
   content: { width: '100%', maxWidth: 430, alignSelf: 'center', gap: 12 },
   reactionPill: { flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch', justifyContent: 'space-between', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 9, shadowOpacity: 0.24, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 8 },
   reactionButton: { flex: 1, maxWidth: 48, height: 43, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },

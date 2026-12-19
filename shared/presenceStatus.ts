@@ -23,7 +23,8 @@ function startOfDay(date: Date): number {
  */
 export function lastSeenLabel(at?: number, now = Date.now()): string {
   if (!at || !Number.isFinite(at) || at <= 0) return 'Last seen a while ago';
-  const date = new Date(at);
+  // A server clock a little ahead must not show a future time.
+  const date = new Date(Math.min(at, now));
   const today = new Date(now);
   const time = date.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
   const dayGap = Math.round((startOfDay(today) - startOfDay(date)) / 86400000);
@@ -55,7 +56,10 @@ export function headerPresenceStatus(input: {
 }): HeaderStatus {
   if (input.recordingLabel) return { kind: 'recording', label: input.recordingLabel, showOnlineDot: true };
   if (input.typingLabel) return { kind: 'typing', label: input.typingLabel, showOnlineDot: true };
-  const onlineCount = input.members.filter(member => member.online).length;
+  const onlineCount = Math.min(
+    input.memberCount,
+    input.members.filter(member => member.online).length,
+  );
   if (input.memberCount === 2) {
     const other = input.members.find(member => member.userId !== input.me);
     if (other?.online) return { kind: 'active', label: 'Active now', showOnlineDot: true };

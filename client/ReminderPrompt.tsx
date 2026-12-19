@@ -40,6 +40,15 @@ export default function ReminderPrompt() {
   const bellSwing = useRef(new Animated.Value(0)).current;
   const accountId = n.user?.id;
   const checkKey = `${accountId ?? 'guest'}:${n.profile.onboardingCompleted ? 'ready' : 'onboarding'}`;
+  const promptAccountRef = useRef(accountId);
+  useEffect(() => {
+    if (promptAccountRef.current === accountId) return;
+    promptAccountRef.current = accountId;
+    setVisible(false);
+    setBusy(false);
+    setError('');
+    setPromptState(null);
+  }, [accountId]);
 
   useEffect(() => {
     if (!n.ready || !n.profile.onboardingCompleted || checkedFor.current === checkKey) return;
@@ -87,7 +96,7 @@ export default function ReminderPrompt() {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [accountId, checkKey, n.profile.onboardingCompleted, n.ready, pathname]);
+  }, [accountId, checkKey, n.appSettings, n.profile.onboardingCompleted, n.ready, n.updateAppSettings, pathname]);
 
   useEffect(() => {
     if (!visible) return;

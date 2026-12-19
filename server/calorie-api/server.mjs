@@ -913,9 +913,13 @@ function validateScannerEstimate(value, allowNull = false, options = {}) {
     ingredients?.map(item => item.name).join(' and ') || 'Meal';
   const serving = textValue('serving_description', 500) || textValue('quantity', 200) ||
     ingredients?.map(item => `${item.quantity} ${item.name}`).join(' and ') || '1 serving';
-  const protein = numberValue('protein_g', 3000) ?? ingredientTotalsValue?.protein_g ?? 0;
-  const carbs = numberValue('carbs_g', 3000) ?? ingredientTotalsValue?.carbs_g ?? 0;
-  const fat = numberValue('fat_g', 3000) ?? ingredientTotalsValue?.fat_g ?? 0;
+  // A missing core macro is unknown, never a fake zero.
+  const protein = numberValue('protein_g', 3000) ?? ingredientTotalsValue?.protein_g;
+  const carbs = numberValue('carbs_g', 3000) ?? ingredientTotalsValue?.carbs_g;
+  const fat = numberValue('fat_g', 3000) ?? ingredientTotalsValue?.fat_g;
+  if (protein === undefined || carbs === undefined || fat === undefined) {
+    throw new ScannerError(502, 'The meal estimate was incomplete. Try again with a clearer photo or description.', 'scanner_bad_estimate');
+  }
   const fiber = numberValue('fiber_g', 1000) ?? ingredientTotalsValue?.fiber_g;
   let calories = numberValue('estimated_calories', 20000) ?? ingredientTotalsValue?.estimated_calories ?? 0;
   if (!(calories > 0) && (protein > 0 || carbs > 0 || fat > 0)) {
@@ -1298,6 +1302,25 @@ async function openFoodFactsPacketSearch(estimate) {
   return null;
 }
 
+function gateUnsearchedPacket(estimate, kind) {
+  const searched = estimate.source_badges?.some(badge => ['google_search', 'web_search', 'open_food_facts', 'back_label'].includes(badge));
+  const packaged = Boolean(estimate.brand || estimate.product_variant || estimate.price_inr !== undefined ||
+    estimate.claims?.length || estimate.needs_pack_weight === true || estimate.pack_weight_grams ||
+    /\bpack\b/i.test(estimate.serving_description || ''));
+  if (searched || !packaged || (kind !== 'photo' && kind !== 'voice')) return estimate;
+  const { quantity, serving_grams, pack_weight_grams, fiber_g, sugar_g, sodium_mg, saturated_fat_g, ingredients, ...clean } = estimate;
+  return {
+    ...clean,
+    ...(kind === 'voice' && ingredients?.length
+      ? { ingredients: ingredients.map(item => { const { fiber_g: _f, sugar_g: _s, ...rest } = item; return rest; }),
+          unknown_nutrients: ['fiber', 'sugar'] }
+      : {}),
+    serving_description: kind === 'voice' ? estimate.serving_description : '1 pack',
+    needs_pack_weight: true,
+    confidence: estimate.confidence === 'high' ? 'medium' : estimate.confidence,
+    source_badges: kind === 'voice' ? ['unknown'] : ['front', 'unknown'],
+  };
+}
 async function enrichPacketEstimate(estimate, parts, kind) {
   const missingOptional = ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g']
     .some(field => estimate[field] === undefined);
@@ -1306,11 +1329,15 @@ async function enrichPacketEstimate(estimate, parts, kind) {
     estimate.claims?.length || estimate.needs_pack_weight === true ||
     estimate.pack_weight_grams || /\bpack\b/i.test(estimate.serving_description || '')
   );
-  const genericHomeMeal = kind === 'photo' && (estimate.food_type === 'home_meal' || (!estimate.brand && estimate.price_inr === undefined && !estimate.claims?.length));
+  const genericHomeMeal = kind === 'photo' && !estimate.brand && !estimate.product_variant && estimate.price_inr === undefined && !estimate.claims?.length && !estimate.pack_weight_grams && estimate.needs_pack_weight !== true;
   console.log(`meal decision type=${estimate.food_type || 'missing'} search=${genericHomeMeal ? 'no' : 'check'}`);
   if (genericHomeMeal) {
     const { needs_pack_weight, pack_weight_grams, ...homeMeal } = estimate;
     return homeMeal;
+  }
+  // Packet plus home food: one searched pack must not replace the whole meal.
+  if ((kind === 'photo' || kind === 'voice') && packaged && (estimate.ingredients?.length ?? 0) > 1) {
+    return gateUnsearchedPacket(estimate, kind);
   }
   const needsSearch = packaged && (
     kind === 'photo' || estimate.needs_pack_weight === true ||
@@ -1336,9 +1363,9 @@ async function enrichPacketEstimate(estimate, parts, kind) {
     provider = 'open_food_facts';
   }
   if (candidate && provider !== 'cache') cachePacketCandidate(estimate, candidate, provider);
-  if (!candidate) return estimate;
-  if (estimate.pack_weight_grams && Math.abs(estimate.pack_weight_grams - candidate.pack_weight_g) > 0.11) return estimate;
-  return mergePacketSearchEstimate(estimate, candidate, kind) || estimate;
+  if (!candidate) return gateUnsearchedPacket(estimate, kind);
+  if (estimate.pack_weight_grams && Math.abs(estimate.pack_weight_grams - candidate.pack_weight_g) > 0.11) return gateUnsearchedPacket(estimate, kind);
+  return mergePacketSearchEstimate(estimate, candidate, kind) || gateUnsearchedPacket(estimate, kind);
 }
 
 async function geminiEstimate(parts, allowNull = false, schemaOverride = null, options = {}) {
@@ -1457,21 +1484,19 @@ async function cloudflareTextEstimate(prompt) {
 }
 function voicePackCount(transcript, estimate) {
   const text = `${estimate.serving_description || ''} ${estimate.ingredients?.[0]?.quantity || ''} ${transcript}`.toLowerCase();
-  const match = text.match(/\b(\d+(?:\.\d+)?)\s*(?:packs?|packets?|bars?)\b/);
-  const count = match ? Number(match[1]) : 1;
+  const match = text.match(/\b(\d+(?:\.\d+)?|ek|one|do|two|teen|three|char|chaar|four|paanch|five|aadha|aadhi|half)\s*(?:packs?|packets?|bars?)\b/);
+  const words = { ek: 1, one: 1, do: 2, two: 2, teen: 3, three: 3, char: 4, chaar: 4, four: 4, paanch: 5, five: 5, aadha: 0.5, aadhi: 0.5, half: 0.5 };
+  const count = match ? (words[match[1]] ?? Number(match[1])) : 1;
   return Number.isFinite(count) && count > 0 && count <= 20 ? count : 1;
 }
 async function enrichVoiceEstimate(transcript, estimate) {
   const branded = Boolean(estimate.brand || estimate.product_variant || estimate.needs_pack_weight === true);
   if (!branded) return estimate;
-  const enriched = await enrichPacketEstimate(estimate, [{ text: transcript }], 'voice');
+  const enriched = (estimate.ingredients?.length ?? 0) > 1
+    ? gateUnsearchedPacket(estimate, 'voice')
+    : await enrichPacketEstimate(estimate, [{ text: transcript }], 'voice');
   if (!enriched || enriched.needs_pack_weight === true || !enriched.source_badges?.some(badge => badge === 'web_search' || badge === 'google_search' || badge === 'open_food_facts')) {
-    return {
-      ...estimate,
-      needs_pack_weight: true,
-      confidence: estimate.confidence === 'high' ? 'medium' : estimate.confidence,
-      source_badges: ['unknown'],
-    };
+    return gateUnsearchedPacket(enriched || estimate, 'voice');
   }
   const count = voicePackCount(transcript, estimate);
   if (count === 1) return enriched;
@@ -2419,7 +2444,15 @@ async function coachWeatherLine() {
   }
 }
 async function buildCoachContext(userId, baseContext) {
-  const base = cleanChatText(baseContext, COACH_CONTEXT_MAX_CHARS);
+  // The app context already carries a memories and weather line. Drop those
+  // copies: the server appends the account's current memories and fresh
+  // weather below, so a just-forgotten memory cannot linger in the prompt
+  // and the same facts are not sent twice.
+  const base = cleanChatText(baseContext, COACH_CONTEXT_MAX_CHARS)
+    .split('\n')
+    .filter(line => !/^Coach memories( \(\d+\))?:/.test(line) && !/^Weather:/.test(line))
+    .join('\n')
+    .trim();
   const memories = listCoachMemories(userId)
     .sort((a, b) => {
       const rank = memory => memory.source === 'preference' ? 1 : 0;
@@ -2736,20 +2769,23 @@ function existingChatTurn(userId, clientMessageId) {
     conversation: conversationId ? chatConversationSummary(userId, conversationId) : null,
   };
 }
-function chatHistoryPage(userId, { limit = 20, conversationId = null, before = 0 } = {}) {
+function chatHistoryPage(userId, { limit = 20, conversationId = null, before = 0, beforeId = '' } = {}) {
   const safeLimit = Math.min(100, Math.max(1, Math.floor(Number(limit) || 20)));
   const safeBefore = Number.isFinite(Number(before)) && Number(before) > 0 ? Math.floor(Number(before)) : 0;
-  const raw = (conversationId
-    ? safeBefore > 0
-      ? db.prepare('SELECT id, role, content, created_at, client_message_id, conversation_id FROM chat_history WHERE user_id = ? AND conversation_id = ? AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?')
-          .all(userId, conversationId, safeBefore, safeLimit + 1)
-      : db.prepare('SELECT id, role, content, created_at, client_message_id, conversation_id FROM chat_history WHERE user_id = ? AND conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?')
-          .all(userId, conversationId, safeLimit + 1)
-    : safeBefore > 0
-      ? db.prepare('SELECT id, role, content, created_at, client_message_id, conversation_id FROM chat_history WHERE user_id = ? AND created_at < ? ORDER BY created_at DESC, rowid DESC LIMIT ?')
-          .all(userId, safeBefore, safeLimit + 1)
-      : db.prepare('SELECT id, role, content, created_at, client_message_id, conversation_id FROM chat_history WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?')
-          .all(userId, safeLimit + 1));
+  // Cursor by row, not only by millisecond: a user turn and its reply often
+  // share created_at, and a time-only cursor skips tied rows forever.
+  const cursor = beforeId
+    ? db.prepare('SELECT created_at, rowid FROM chat_history WHERE user_id = ? AND id = ?').get(userId, String(beforeId).slice(0, 100))
+    : null;
+  const cursorClause = cursor
+    ? ' AND (created_at < ? OR (created_at = ? AND rowid < ?))'
+    : safeBefore > 0 ? ' AND created_at < ?' : '';
+  const cursorArgs = cursor ? [cursor.created_at, cursor.created_at, cursor.rowid] : safeBefore > 0 ? [safeBefore] : [];
+  const raw = conversationId
+    ? db.prepare(`SELECT id, role, content, created_at, client_message_id, conversation_id FROM chat_history WHERE user_id = ? AND conversation_id = ?${cursorClause} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+        .all(userId, conversationId, ...cursorArgs, safeLimit + 1)
+    : db.prepare(`SELECT id, role, content, created_at, client_message_id, conversation_id FROM chat_history WHERE user_id = ?${cursorClause} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+        .all(userId, ...cursorArgs, safeLimit + 1);
   const hasMore = raw.length > safeLimit;
   const rows = raw.slice(0, safeLimit)
     .reverse()
@@ -3090,7 +3126,19 @@ function parseJsonColumn(value) {
 function roomMentions(text, members, senderId) {
   const lower = String(text || '').toLowerCase();
   const ids = [];
-  if (/@everyone(?![\p{L}\p{N}_])/u.test(lower)) {
+  // A mention starts a word. An address like dost@example.com or a
+  // glued word like x@everyone must not ping anyone.
+  const mentionAt = (needle) => {
+    let index = lower.indexOf(needle);
+    while (index >= 0) {
+      const before = index > 0 ? lower[index - 1] : '';
+      const after = lower[index + needle.length];
+      if (!/[\p{L}\p{N}_.]/u.test(before) && (!after || !/[\p{L}\p{N}_]/u.test(after))) return true;
+      index = lower.indexOf(needle, index + 1);
+    }
+    return false;
+  };
+  if (mentionAt('@everyone')) {
     for (const member of members) if (member.user_id !== senderId) ids.push(member.user_id);
   }
   const sorted = [...members].sort((a, b) => Math.max(b.display_name.length, String(b.nickname || '').length) - Math.max(a.display_name.length, String(a.nickname || '').length));
@@ -3098,14 +3146,7 @@ function roomMentions(text, members, senderId) {
     if (member.user_id === senderId || ids.includes(member.user_id)) continue;
     let matched = false;
     for (const name of [member.nickname, member.display_name].filter(Boolean)) {
-      const needle = `@${String(name).toLowerCase()}`;
-      let index = lower.indexOf(needle);
-      while (index >= 0) {
-        const after = lower[index + needle.length];
-        if (!after || !/[\p{L}\p{N}_]/u.test(after)) { matched = true; break; }
-        index = lower.indexOf(needle, index + 1);
-      }
-      if (matched) break;
+      if (mentionAt(`@${String(name).toLowerCase()}`)) { matched = true; break; }
     }
     if (matched) ids.push(member.user_id);
   }
@@ -3777,6 +3818,21 @@ function cleanDisplayName(value, email) {
 function cleanAvatarId(value) {
   return typeof value === 'string' && /^photo:\d{10,16}$/.test(value) ? value : null;
 }
+// One real emoji only. The picker also carries plain symbols like a
+// star or a double exclamation mark, so symbols count too. Letters,
+// digits, words and two emojis stuck together are junk and rejected.
+const emojiGraphemes = typeof Intl.Segmenter === 'function'
+  ? new Intl.Segmenter('en', { granularity: 'grapheme' }) : null;
+function isSingleEmoji(value) {
+  if (typeof value !== 'string' || !value || value.length > 16) return false;
+  if (/[\u0000-\u0020\u007f-\u009f\u00ad\u061c\u180e\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/u.test(value)) return false;
+  const clusters = emojiGraphemes ? [...emojiGraphemes.segment(value)].length : Array.from(value).length;
+  if (clusters !== 1) return false;
+  if (/^[0-9#*]\uFE0F?\u20E3$/u.test(value)) return true;
+  if (/^[\u203C\u2049\u2139\u3030\u303D]\uFE0F?$/u.test(value)) return true;
+  if (/[\p{L}\p{N}\p{P}]/u.test(value)) return false;
+  return /[\p{Extended_Pictographic}\p{So}\p{Regional_Indicator}\p{Emoji_Modifier}]/u.test(value);
+}
 function profilePhotoRef(userId) {
   const row = db.prepare('SELECT updated_at FROM profile_photos WHERE user_id = ?').get(userId);
   return row ? `photo:${row.updated_at}` : undefined;
@@ -3972,6 +4028,25 @@ const roomSockets = new Map();
 function onlineUserIds() {
   return new Set([...roomSockets.entries()].filter(([, sockets]) => sockets.size > 0).map(([userId]) => userId));
 }
+// Active now means the app is in front of the person. A socket that
+// only reported background state is connected, not active. Sockets
+// from older builds never report state and still count as active.
+// Music host checks keep using onlineUserIds so a host listening
+// with the app in the background keeps the host seat.
+function foregroundUserIds() {
+  const ids = new Set();
+  for (const [userId, sockets] of roomSockets.entries()) {
+    for (const socket of sockets) {
+      if (socket.oakawolPresenceState?.foreground !== false) { ids.add(userId); break; }
+    }
+  }
+  return ids;
+}
+function isExplicitlyBackground(userId) {
+  const sockets = roomSockets.get(userId);
+  if (!sockets?.size) return false;
+  return ![...sockets].some(socket => socket.oakawolPresenceState?.foreground !== false);
+}
 function wsSend(socket, payload) {
   if (socket.destroyed || !socket.writable) return false;
   const data = Buffer.from(JSON.stringify(payload));
@@ -3989,8 +4064,16 @@ function closeRoomSockets(userId, sessionHash = null) {
   }
 }
 function broadcastToRoom(roomId, payload, exceptUserId = null) {
+  const members = roomMembers(roomId);
+  // Silent send must also stop the local banner on a phone with no
+  // push token. The flag rides only on this live event. It is never
+  // stored and never appears in history or the room list.
+  if (payload?.type === 'message' && payload.message
+    && members.find(member => member.user_id === payload.message.userId)?.send_silently === 1) {
+    payload.message.suppressNotification = true;
+  }
   const reached = [];
-  for (const member of roomMembers(roomId)) {
+  for (const member of members) {
     if (member.user_id === exceptUserId) continue;
     let sent = false;
     for (const socket of roomSockets.get(member.user_id) || []) sent = wsSend(socket, payload) || sent;
@@ -4014,10 +4097,13 @@ function broadcastToRoom(roomId, payload, exceptUserId = null) {
 // a locked rock paper scissors choice or a face down memory card.
 function broadcastGameMessage(roomId, row, type = 'message_update', exceptUserId = null) {
   const members = roomMembers(roomId);
+  const senderSilent = type === 'message'
+    && members.find(member => member.user_id === row.user_id)?.send_silently === 1;
   const reached = [];
   for (const member of members) {
     if (member.user_id === exceptUserId) continue;
     const message = serializeRoomMessage(row, members, member.user_id);
+    if (senderSilent) message.suppressNotification = true;
     let sent = false;
     for (const socket of roomSockets.get(member.user_id) || []) {
       sent = wsSend(socket, { type, roomId, message }) || sent;
@@ -4032,7 +4118,7 @@ function broadcastGameMessage(roomId, row, type = 'message_update', exceptUserId
   return reached;
 }
 function broadcastPresence(roomId) {
-  const online = onlineUserIds();
+  const online = foregroundUserIds();
   broadcastToRoom(roomId, { type: 'presence', roomId, members: roomMembers(roomId).map(member => serializeMember(member, online)) });
 }
 // Last seen only ever moves forward. Disconnect writes the final value
@@ -4056,8 +4142,10 @@ function markRoomDelivered(roomId, userId, at) {
   if (!cleanAt) return null;
   const stored = Math.max(member.last_delivered_at || 0, member.last_read_at || 0, cleanAt);
   if (stored !== (member.last_delivered_at || 0)) {
-    db.prepare('UPDATE room_members SET last_delivered_at = ?, last_seen_at = ? WHERE room_id = ? AND user_id = ?')
-      .run(stored, now(), roomId, userId);
+    // Delivered is not seen. A background wake that only acks the
+    // message must not move last seen to that moment.
+    db.prepare('UPDATE room_members SET last_delivered_at = ? WHERE room_id = ? AND user_id = ?')
+      .run(stored, roomId, userId);
     broadcastToRoom(roomId, { type: 'delivered', roomId, userId, at: stored, receipts: roomReceipts(roomId) }, userId);
   }
   return stored;
@@ -4087,8 +4175,14 @@ function setVoiceRecording(roomId, userId, displayName, recording, socket) {
     const current = room.get(userId);
     const sockets = current?.sockets || new Set();
     sockets.add(socket);
-    room.set(userId, { displayName, expiresAt: now() + VOICE_RECORDING_TIMEOUT_MS, sockets });
-    broadcastVoiceRecording(roomId, userId, displayName, true, userId);
+    // Heartbeats arrive every few seconds and keep the client label
+    // alive. Anything faster than that is spam, not a heartbeat.
+    const shouldBroadcast = !current || now() - (current.lastBroadcastAt || 0) >= 2000;
+    room.set(userId, {
+      displayName, expiresAt: now() + VOICE_RECORDING_TIMEOUT_MS, sockets,
+      lastBroadcastAt: shouldBroadcast ? now() : current.lastBroadcastAt,
+    });
+    if (shouldBroadcast) broadcastVoiceRecording(roomId, userId, displayName, true, userId);
     return;
   }
   if (!room) return;
@@ -4471,9 +4565,10 @@ function unreadBadgeFor(userId) {
   try {
     return db.prepare(`SELECT COUNT(*) AS count FROM room_messages
       JOIN room_members ON room_members.room_id = room_messages.room_id AND room_members.user_id = ?
-      WHERE room_messages.user_id != ? AND room_messages.deleted = 0 AND room_members.muted = 0 AND room_messages.created_at > room_members.last_read_at
+      WHERE room_messages.user_id != ? AND room_messages.deleted = 0 AND room_messages.created_at > room_members.last_read_at
+        AND (room_members.muted = 0 OR (room_members.mention_notifications != 0 AND room_messages.mentions_json LIKE ?))
         AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)`)
-      .get(userId, userId, userId).count;
+      .get(userId, userId, `%"${userId}"%`, userId).count;
   } catch { return 1; }
 }
 async function sendMusicInvitePush(room, invite, song) {
@@ -5375,6 +5470,13 @@ async function runR2OrphanCleanup() {
 // memory only. Transcripts join the same AI Coach conversation history.
 const COACH_VOICE_MAX_SECONDS = Math.max(0, Number(process.env.COACH_VOICE_MAX_SECONDS || 0));
 const coachVoiceSockets = new Map();
+function closeCoachVoiceSockets(userId, sessionHash = null) {
+  for (const socket of [...(coachVoiceSockets.get(userId) || [])]) {
+    if (!sessionHash || socket.oakawolSessionHash === sessionHash) {
+      try { socket.destroy(); } catch {}
+    }
+  }
+}
 function coachVoiceDay(timestamp = now()) {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kolkata',
@@ -5476,6 +5578,8 @@ function handleCoachVoiceSocket(req, socket) {
   let warningTimer = null;
   let idleTimer = null;
   let authTimer = null;
+  let setupTimer = null;
+  let assistantInterrupted = false;
 
   const send = payload => wsSend(socket, payload);
   const flushUser = () => {
@@ -5534,6 +5638,7 @@ function handleCoachVoiceSocket(req, socket) {
     clearTimeout(maxTimer);
     clearTimeout(warningTimer);
     clearTimeout(idleTimer);
+    clearTimeout(setupTimer);
     releasePendingUser();
     flushUser();
     flushAssistant();
@@ -5546,7 +5651,8 @@ function handleCoachVoiceSocket(req, socket) {
     }
     if (reservedDay && user) {
       const seconds = startedAt ? Math.max(0, Math.ceil((now() - startedAt) / 1000)) : 0;
-      recordCoachVoiceSeconds(reservedDay, user.id, Math.min(seconds, COACH_VOICE_MAX_SECONDS));
+      recordCoachVoiceSeconds(reservedDay, user.id,
+        COACH_VOICE_MAX_SECONDS > 0 ? Math.min(seconds, COACH_VOICE_MAX_SECONDS) : seconds);
       if (!upstreamEverReady) refundCoachVoiceSession(reservedDay, user.id);
     }
     if (conversation && user) {
@@ -5635,6 +5741,7 @@ function handleCoachVoiceSocket(req, socket) {
             return;
           }
           if (event.type === 'setup_complete') {
+            clearTimeout(setupTimer);
             upstreamReady = true;
             upstreamEverReady = true;
             if (!startedAt) startedAt = now();
@@ -5661,6 +5768,7 @@ function handleCoachVoiceSocket(req, socket) {
             return;
           }
           if (event.type === 'audio') {
+            if (assistantInterrupted) return;
             armIdle();
             const pcm24 = Buffer.from(event.data, 'base64');
             if (pcm24.length >= 2 && pcm24.length <= 1024 * 1024) {
@@ -5704,8 +5812,12 @@ function handleCoachVoiceSocket(req, socket) {
               if (assistantCaption) { flushAssistant(); turnNumber += 1; }
               userCaption = candidate;
               userCaptionClosed = event.final === true;
-              if (event.final) send({ type: 'state', state: 'thinking' });
+              if (event.final) {
+                assistantInterrupted = false;
+                send({ type: 'state', state: 'thinking' });
+              }
             } else {
+              if (assistantInterrupted) return;
               const nextAssistantCaption = appendVoiceCaption(assistantCaption, event.text);
               if (userCaption && isEchoTranscript(userCaption, nextAssistantCaption)) {
                 userCaption = '';
@@ -5726,6 +5838,7 @@ function handleCoachVoiceSocket(req, socket) {
             return;
           }
           if (event.type === 'interrupted') {
+            assistantInterrupted = false;
             flushAssistant();
             if (releasePendingUser()) flushUser();
             assistantPlaybackEnd = 0;
@@ -5738,6 +5851,7 @@ function handleCoachVoiceSocket(req, socket) {
             return;
           }
           if (event.type === 'turn_complete') {
+            assistantInterrupted = false;
             flushUser();
             flushAssistant();
             assistantSpeakingUntil = Math.max(assistantSpeakingUntil, assistantPlaybackEnd + 700);
@@ -5760,6 +5874,14 @@ function handleCoachVoiceSocket(req, socket) {
         },
       });
       upstream = currentUpstream;
+      clearTimeout(setupTimer);
+      setupTimer = setTimeout(() => {
+        if (finished || generation !== upstreamGeneration || upstreamReady) return;
+        const error = new Error('Gemini Live setup timed out');
+        error.code = 'upstream';
+        handleUpstreamError(error, model, generation, currentUpstream);
+      }, 20000);
+      setupTimer.unref?.();
       currentUpstream.connect();
     };
     connectModel(GEMINI_LIVE_MODEL);
@@ -5772,6 +5894,7 @@ function handleCoachVoiceSocket(req, socket) {
       if (!row || row.expires_at < now()) { finish('auth_error', 'Sign in again to use voice chat.'); return; }
       if (!GEMINI_API_KEY) { finish('not_configured', 'Voice chat is not switched on on the server yet.'); return; }
       user = { id: row.id, email: row.email };
+      socket.oakawolSessionHash = sha(event.token);
       const day = coachVoiceDay();
       const requestedConversationId = typeof event.conversationId === 'string' ? event.conversationId : '';
       conversation = getChatConversation(user.id, requestedConversationId) || createChatConversation(user.id);
@@ -5790,6 +5913,20 @@ function handleCoachVoiceSocket(req, socket) {
     }
     armIdle();
     if (event?.type === 'end') { finish('ended'); return; }
+    if (event?.type === 'interrupt') {
+      // Tap to interrupt: keep the partial reply in history, drop the rest
+      // of this assistant turn, and tell the phone to listen again.
+      assistantInterrupted = true;
+      flushAssistant();
+      turnNumber += 1;
+      assistantPlaybackEnd = 0;
+      assistantEchoTailUntil = 0;
+      assistantSpeakingUntil = 0;
+      echoReferenceChunks = [];
+      send({ type: 'interrupted' });
+      send({ type: 'state', state: 'listening' });
+      return;
+    }
     if (!upstreamReady || !upstream) return;
     if (event?.type === 'audio' && typeof event.data === 'string' && event.data.length <= 180000) {
       if (!/^[A-Za-z0-9+/]+={0,2}$/.test(event.data)) return;
@@ -5819,7 +5956,9 @@ function handleCoachVoiceSocket(req, socket) {
     if (event?.type === 'text') {
       const text = cleanVoiceText(event.text, 1000);
       if (!text) return;
-      flushAssistant();
+      assistantInterrupted = false;
+      if (assistantCaption) { flushAssistant(); turnNumber += 1; }
+      flushUser();
       pendingTyped = text;
       const row = saveVoiceTranscript(user.id, conversation.id, 'user', text, `voice-${sessionId}-${turnNumber}-user`);
       if (row) savedMessages.push(row);
@@ -5834,7 +5973,9 @@ function handleCoachVoiceSocket(req, socket) {
       if (!/^[A-Za-z0-9+/]+={0,2}$/.test(event.data)) return;
       const image = Buffer.from(event.data, 'base64');
       if (image.length < 100 || image.length > 4 * 1024 * 1024) return;
-      flushAssistant();
+      assistantInterrupted = false;
+      if (assistantCaption) { flushAssistant(); turnNumber += 1; }
+      flushUser();
       const row = saveVoiceTranscript(user.id, conversation.id, 'user', '[Photo sent]', `voice-${sessionId}-${turnNumber}-user`);
       if (row) savedMessages.push(row);
       send({ type: 'caption', role: 'user', text: 'Photo sent', final: true, typed: true });
@@ -5910,11 +6051,13 @@ function handleRoomSocket(req, socket) {
     // A phone that vanished without closing must not stay Active now.
     // Client heartbeat is 25 seconds so 75 seconds means truly gone.
     if (user && now() - lastActivityAt > 75000) { socket.destroy(); return; }
+    if (user && socket.oakawolSessionExpiresAt && socket.oakawolSessionExpiresAt < now()) { socket.destroy(); return; }
     try { socket.write(Buffer.from([0x89, 0])); } catch {}
   }, 30000);
   const cleanup = () => {
     clearTimeout(authTimer);
     clearInterval(pingTimer);
+    if (socket.oakawolPresenceBroadcastTimer) clearTimeout(socket.oakawolPresenceBroadcastTimer);
     clearVoiceRecordingForSocket(socket);
     if (!user) return;
     const goneUserId = user.id;
@@ -5922,7 +6065,9 @@ function handleRoomSocket(req, socket) {
     if (sockets) { sockets.delete(socket); if (!sockets.size) roomSockets.delete(goneUserId); }
     const rooms = db.prepare('SELECT room_id FROM room_members WHERE user_id = ?').all(goneUserId);
     user = null;
-    if (!roomSockets.has(goneUserId)) touchLastSeen(goneUserId, lastActivityAt);
+    if (!roomSockets.has(goneUserId)) {
+      touchLastSeen(goneUserId, socket.oakawolBackgroundSince || lastActivityAt);
+    }
     for (const row of rooms) broadcastPresence(row.room_id);
   };
   socket.on('close', cleanup);
@@ -5963,6 +6108,7 @@ function handleRoomSocket(req, socket) {
         if (!row || row.expires_at < now()) { wsSend(socket, { type: 'auth_error' }); socket.end(); return; }
         user = { id: row.id, email: row.email };
         socket.oakawolSessionHash = sha(event.token);
+        socket.oakawolSessionExpiresAt = row.expires_at;
         clearTimeout(authTimer);
         if (!roomSockets.has(user.id)) roomSockets.set(user.id, new Set());
         if (roomSockets.get(user.id).size >= 12) { socket.destroy(); return; }
@@ -5990,14 +6136,41 @@ function handleRoomSocket(req, socket) {
       if (event?.type === 'presence_state') {
         const activeRoomId = typeof event.activeRoomId === 'string' && roomMember(event.activeRoomId, user.id)
           ? event.activeRoomId : null;
-        socket.oakawolPresenceState = {
-          foreground: event.foreground === true,
-          activeRoomId,
-          updatedAt: now(),
-        };
+        const foreground = event.foreground === true;
+        const wasForeground = socket.oakawolPresenceState?.foreground;
+        socket.oakawolPresenceState = { foreground, activeRoomId, updatedAt: now() };
+        if (wasForeground !== foreground) {
+          socket.oakawolBackgroundSince = foreground ? null : now();
+          if (foreground) touchLastSeen(user.id);
+          else if (isExplicitlyBackground(user.id)) touchLastSeen(user.id, socket.oakawolBackgroundSince);
+          // Tell the rooms at once so Active now and last seen move
+          // when the app goes away, not at the next reconnect. A
+          // flipping flood is capped, but the final state always
+          // goes out on a short trailing timer.
+          const broadcastRooms = () => {
+            socket.oakawolPresenceBroadcastAt = now();
+            for (const room of db.prepare('SELECT room_id FROM room_members WHERE user_id = ?').all(user.id)) {
+              broadcastPresence(room.room_id);
+            }
+          };
+          const sinceBroadcast = now() - (socket.oakawolPresenceBroadcastAt || 0);
+          if (sinceBroadcast >= 1000) broadcastRooms();
+          else if (!socket.oakawolPresenceBroadcastTimer) {
+            socket.oakawolPresenceBroadcastTimer = setTimeout(() => {
+              socket.oakawolPresenceBroadcastTimer = null;
+              if (!socket.destroyed) broadcastRooms();
+            }, 1000 - sinceBroadcast);
+            socket.oakawolPresenceBroadcastTimer.unref?.();
+          }
+        }
       }
-      if (event?.type === 'typing' && typeof event.roomId === 'string' && (event.typing !== true || now() - (socket.oakawolLastTypingAt || 0) >= 400) && roomMember(event.roomId, user.id)) {
+      if (event?.type === 'typing' && typeof event.roomId === 'string'
+        && (event.typing === true
+          ? now() - (socket.oakawolLastTypingAt || 0) >= 400
+          : socket.oakawolLastTypingValue !== false || now() - (socket.oakawolLastTypingAt || 0) >= 400)
+        && roomMember(event.roomId, user.id)) {
         socket.oakawolLastTypingAt = now();
+        socket.oakawolLastTypingValue = event.typing === true;
         const member = roomMember(event.roomId, user.id);
         broadcastToRoom(event.roomId, { type: 'typing', roomId: event.roomId, userId: user.id, displayName: memberName(member), avatarId: profilePhotoRef(user.id), typing: event.typing === true }, user.id);
       }
@@ -6010,11 +6183,15 @@ function handleRoomSocket(req, socket) {
       }
       if (event?.type === 'ping') {
         if (socket.oakawolPresenceState) socket.oakawolPresenceState.updatedAt = lastActivityAt;
-        if (lastActivityAt - lastSeenWrittenAt >= 20000) {
+        if (socket.oakawolPresenceState?.foreground !== false
+          && lastActivityAt - lastSeenWrittenAt >= 20000) {
           lastSeenWrittenAt = lastActivityAt;
           touchLastSeen(user.id, lastActivityAt);
         }
-        wsSend(socket, { type: 'pong' });
+        if (now() - (socket.oakawolLastPongAt || 0) >= 1000) {
+          socket.oakawolLastPongAt = now();
+          wsSend(socket, { type: 'pong' });
+        }
       }
     }
   });
@@ -6144,6 +6321,12 @@ function decodeRoomMedia(base64, maxBytes) {
 }
 
 const transcribeLiveSockets = new Map();
+function closeTranscribeLiveSockets(userId, sessionHash = null) {
+  const socket = transcribeLiveSockets.get(userId);
+  if (socket && (!sessionHash || socket.oakawolSessionHash === sessionHash)) {
+    try { socket.destroy(); } catch {}
+  }
+}
 function handleTranscribeLiveSocket(req, socket) {
   const key = req.headers['sec-websocket-key'];
   if (!key) { socket.destroy(); return; }
@@ -6167,27 +6350,20 @@ function handleTranscribeLiveSocket(req, socket) {
   let setupTimer = null;
   let endTimer = null;
   const send = payload => wsSend(socket, payload);
-  const schedulePendingUserRelease = () => {
-    clearTimeout(pendingUserTimer);
-    pendingUserTimer = setTimeout(() => {
-      pendingUserTimer = null;
-      if (!pendingUserCaption || isEchoTranscript(pendingUserCaption, lastAssistantCaption)) {
-        pendingUserCaption = '';
-        pendingUserFinal = false;
-        return;
-      }
-      if (assistantCaption) { flushAssistant(); turnNumber += 1; }
-      if (releasePendingUser()) flushUser();
-    }, 1200);
-    pendingUserTimer.unref?.();
-  };
   const finish = (reason = 'ended', message = '') => {
     if (finished) return;
     finished = true;
     clearTimeout(authTimer); clearTimeout(maxTimer); clearTimeout(idleTimer); clearTimeout(setupTimer); clearTimeout(endTimer);
     if (user && transcribeLiveSockets.get(user.id) === socket) transcribeLiveSockets.delete(user.id);
     if (message || reason !== 'ended') send({ type: 'error', code: reason, message: message || 'Live transcription paused.' });
-    else send({ type: 'ended', transcript: cleanVoiceText(finalText || interimText, 2000) });
+    else {
+      // Keep tail words that are still interim when an earlier part is
+      // already final, instead of returning only the final part.
+      const tail = interimText && finalText && !finalText.toLowerCase().endsWith(interimText.toLowerCase())
+        ? `${finalText} ${interimText}`
+        : finalText || interimText;
+      send({ type: 'ended', transcript: cleanVoiceText(tail, 2000) });
+    }
     try { upstream?.close(); } catch { /* already gone */ }
     setTimeout(() => { try { socket.end(); } catch { /* already gone */ } }, 80).unref?.();
   };
@@ -6254,17 +6430,21 @@ function handleTranscribeLiveSocket(req, socket) {
       if (!row || row.expires_at < now()) { finish('auth_error', 'Sign in again to use voice logging.'); return; }
       if (!GEMINI_API_KEY) { finish('not_configured', 'Voice logging is not switched on on the server yet.'); return; }
       user = { id: row.id, email: row.email };
+      socket.oakawolSessionHash = sha(event.token);
       const previousLiveSocket = transcribeLiveSockets.get(user.id);
-      if (previousLiveSocket && previousLiveSocket !== socket) {
-        transcribeLiveSockets.delete(user.id);
-        try { previousLiveSocket.destroy(); } catch { /* stale socket */ }
-      }
-      if (transcribeLiveSockets.size >= 3) { finish('busy', 'Voice logging is busy right now. Please try again shortly.'); return; }
+      const replacingOwn = Boolean(previousLiveSocket && previousLiveSocket !== socket);
+      if (!replacingOwn && transcribeLiveSockets.size >= 3) { finish('busy', 'Voice logging is busy right now. Please try again shortly.'); return; }
       if (!rateLimit(`transcribe-live-user-hour:${user.id}`, 40, 3600000) ||
           !rateLimit(`transcribe-live-user-day:${user.id}`, 200, 86400000) ||
           !rateLimit(`transcribe-live-ip-hour:${ip}`, 80, 3600000)) {
         finish('rate_limited', 'Too many voice logs too quickly. Wait a while and try again.');
         return;
+      }
+      // Only replace the previous session once this one is accepted, so a
+      // busy or rate limited attempt cannot kill a recording in progress.
+      if (replacingOwn) {
+        transcribeLiveSockets.delete(user.id);
+        try { previousLiveSocket.destroy(); } catch { /* stale socket */ }
       }
       transcribeLiveSockets.set(user.id, socket);
       clearTimeout(authTimer);
@@ -6715,9 +6895,11 @@ const server = http.createServer(async (req, res) => {
     const user = sessionUser(req);
     if (url.pathname === '/rooms' || url.pathname.startsWith('/rooms/')) {
       if (!user) return json(res, 401, { error: 'Sign in with your Oakawol email account to use chat rooms.', code: 'rooms_sign_in_required' });
-      const online = onlineUserIds();
+      const online = foregroundUserIds();
       if (req.method === 'GET' && url.pathname === '/rooms') {
-        touchLastSeen(user.id);
+        // The bridge refetches rooms for a background message too.
+        // That fetch is not the person looking at the app.
+        if (!isExplicitlyBackground(user.id)) touchLastSeen(user.id);
         const rooms = db.prepare(`SELECT rooms.* FROM rooms JOIN room_members ON room_members.room_id = rooms.id
           WHERE room_members.user_id = ? ORDER BY room_members.pinned DESC, COALESCE((SELECT MAX(created_at) FROM room_messages WHERE room_id = rooms.id), rooms.created_at) DESC`).all(user.id);
         return json(res, 200, { rooms: rooms.map(room => roomSummary(room, user.id, online)), me: { userId: user.id } });
@@ -6750,7 +6932,7 @@ const server = http.createServer(async (req, res) => {
             .run(room.id, user.id, cleanDisplayName(body.displayName, user.email), cleanAvatarId(body.avatarId), now(), now(), now(), now());
           broadcastPresence(room.id);
         }
-        return json(res, 200, { room: roomSummary(room, user.id, onlineUserIds()), alreadyMember });
+        return json(res, 200, { room: roomSummary(room, user.id, foregroundUserIds()), alreadyMember });
       }
       if (req.method === 'PUT' && url.pathname === '/rooms/profile') {
         const body = await readBody(req);
@@ -7508,6 +7690,12 @@ const server = http.createServer(async (req, res) => {
           };
           db.prepare('INSERT INTO room_music_invites (id, room_id, queue_id, host_user_id, host_name, created_at, superseded) VALUES (?, ?, ?, ?, ?, ?, 0)')
             .run(invite.id, invite.room_id, invite.queue_id, invite.host_user_id, invite.host_name, invite.created_at);
+          // Silent host: the push path already stays quiet. This
+          // event stops the local banner on a phone with no push
+          // token. It carries no song or host details.
+          if (member.send_silently === 1) {
+            broadcastToRoom(musicRoomId, { type: 'suppress_music_invite', roomId: musicRoomId, inviteId: invite.id }, user.id);
+          }
           const music = broadcastMusic(room);
           const pushTokens = await sendMusicInvitePush(room, invite, song);
           return json(res, 201, { music, inviteId: invite.id, recipientCount, notice: null, pushAttempted: pushTokens > 0, pushTokenCount: pushTokens });
@@ -7577,6 +7765,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, { music: broadcastMusic(room) });
         }
         if (musicSection === 'react' && req.method === 'POST') {
+          if (!rateLimit(`room-music-react:${user.id}`, 120, 60000)) return json(res, 429, { error: 'Too many reactions too quickly. Please wait a moment.' });
           const body = await readBody(req);
           const emoji = typeof body.emoji === 'string' ? body.emoji : '';
           if (emoji && !MUSIC_REACTIONS.has(emoji)) return json(res, 400, { error: 'That reaction is not valid.' });
@@ -7630,7 +7819,7 @@ const server = http.createServer(async (req, res) => {
         const message = insertSystemMessage(roomId, member, `${memberName(member)} changed the chat wallpaper${wallpaperLabel}`);
         broadcastToRoom(roomId, { type: 'wallpaper', roomId, wallpaper });
         broadcastToRoom(roomId, { type: 'message', roomId, message });
-        return json(res, 200, { ok: true, wallpaper, message, room: roomSummary(updatedRoom, user.id, onlineUserIds()) });
+        return json(res, 200, { ok: true, wallpaper, message, room: roomSummary(updatedRoom, user.id, foregroundUserIds()) });
       }
       if (section === 'wallpaper' && !messageId && req.method === 'GET' && action === 'media') {
         if (room.wallpaper_kind !== 'photo' || !room.wallpaper_mime) return json(res, 404, { error: 'Background photo not found.' });
@@ -7654,7 +7843,7 @@ const server = http.createServer(async (req, res) => {
           removeRoomImageVariants('icon', roomId);
         } else if (body.kind === 'emoji') {
           const value = typeof body.value === 'string' ? body.value.trim() : '';
-          if (!value || value.length > 8 || /\s/.test(value)) return json(res, 400, { error: 'Choose one emoji.' });
+          if (!isSingleEmoji(value)) return json(res, 400, { error: 'Choose one emoji.' });
           db.prepare('UPDATE rooms SET icon_kind = ?, icon_value = ?, icon_mime = NULL, icon_updated_by = ?, icon_updated_at = ? WHERE id = ?')
             .run('emoji', value, memberName(member), updatedAt, roomId);
           removeRoomImageVariants('icon', roomId);
@@ -7684,7 +7873,7 @@ const server = http.createServer(async (req, res) => {
         const message = insertSystemMessage(roomId, member, `${memberName(member)} changed the group icon`);
         broadcastToRoom(roomId, { type: 'room_icon', roomId, icon });
         broadcastToRoom(roomId, { type: 'message', roomId, message });
-        return json(res, 200, { ok: true, icon, message, room: roomSummary(updatedRoom, user.id, onlineUserIds()) });
+        return json(res, 200, { ok: true, icon, message, room: roomSummary(updatedRoom, user.id, foregroundUserIds()) });
       }
       if (section === 'icon' && !messageId && req.method === 'GET' && action === 'media') {
         if (room.icon_kind !== 'photo' || !room.icon_mime) return json(res, 404, { error: 'Group icon photo not found.' });
@@ -7708,7 +7897,7 @@ const server = http.createServer(async (req, res) => {
         if (nickname.length > 40) return json(res, 400, { error: 'Nickname must be 40 characters or less.' });
         db.prepare('UPDATE room_members SET nickname = ? WHERE room_id = ? AND user_id = ?')
           .run(nickname || null, roomId, messageId);
-        const online = onlineUserIds();
+        const online = foregroundUserIds();
         const members = roomMembers(roomId).map(row => serializeMember(row, online));
         broadcastToRoom(roomId, { type: 'presence', roomId, members });
         return json(res, 200, { ok: true, members, room: roomSummary(room, user.id, online) });
@@ -7746,25 +7935,28 @@ const server = http.createServer(async (req, res) => {
         });
       }
       if (section === 'pin-room' && !messageId && !action && req.method === 'POST') {
+        if (!rateLimit(`room-pin-room:${user.id}`, 120, 3600000)) return json(res, 429, { error: 'Too many changes. Please wait a moment.' });
         const body = await readBody(req);
         if (typeof body.pinned !== 'boolean') return json(res, 400, { error: 'That pin value is not valid.' });
         db.prepare('UPDATE room_members SET pinned = ? WHERE room_id = ? AND user_id = ?').run(body.pinned ? 1 : 0, roomId, user.id);
-        return json(res, 200, { ok: true, pinned: body.pinned, room: roomSummary(room, user.id, onlineUserIds()) });
+        return json(res, 200, { ok: true, pinned: body.pinned, room: roomSummary(room, user.id, foregroundUserIds()) });
       }
       if (section === 'mute-room' && !messageId && !action && req.method === 'POST') {
+        if (!rateLimit(`room-mute:${user.id}`, 120, 3600000)) return json(res, 429, { error: 'Too many changes. Please wait a moment.' });
         const body = await readBody(req);
         if (typeof body.muted !== 'boolean') return json(res, 400, { error: 'That mute value is not valid.' });
         if (body.mentionNotifications !== undefined && typeof body.mentionNotifications !== 'boolean') return json(res, 400, { error: 'That mention value is not valid.' });
         const current = roomMember(roomId, user.id);
         const mentionNotifications = body.mentionNotifications === undefined ? current?.mention_notifications !== 0 : body.mentionNotifications;
         db.prepare('UPDATE room_members SET muted = ?, mention_notifications = ? WHERE room_id = ? AND user_id = ?').run(body.muted ? 1 : 0, mentionNotifications ? 1 : 0, roomId, user.id);
-        return json(res, 200, { ok: true, muted: body.muted, mentionNotifications, room: roomSummary(room, user.id, onlineUserIds()) });
+        return json(res, 200, { ok: true, muted: body.muted, mentionNotifications, room: roomSummary(room, user.id, foregroundUserIds()) });
       }
       if (section === 'silent-send' && !messageId && !action && req.method === 'POST') {
+        if (!rateLimit(`room-silent-send:${user.id}`, 120, 3600000)) return json(res, 429, { error: 'Too many changes. Please wait a moment.' });
         const body = await readBody(req);
         if (typeof body.silent !== 'boolean') return json(res, 400, { error: 'That silent value is not valid.' });
         db.prepare('UPDATE room_members SET send_silently = ? WHERE room_id = ? AND user_id = ?').run(body.silent ? 1 : 0, roomId, user.id);
-        return json(res, 200, { ok: true, silent: body.silent, room: roomSummary(room, user.id, onlineUserIds()) });
+        return json(res, 200, { ok: true, silent: body.silent, room: roomSummary(room, user.id, foregroundUserIds()) });
       }
       if (req.method === 'POST' && section === 'leave' && !messageId) {
         db.prepare('DELETE FROM room_members WHERE room_id = ? AND user_id = ?').run(roomId, user.id);
@@ -8279,6 +8471,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (req.method === 'POST' && action === 'pin') {
           if (row.deleted || row.kind === 'system') return json(res, 400, { error: 'This message cannot be pinned.' });
+          if (!rateLimit(`room-pin-message:${user.id}`, 180, 3600000)) return json(res, 429, { error: 'Too many pin changes. Please wait a moment.' });
           const body = await readBody(req);
           if (typeof body.pinned !== 'boolean') return json(res, 400, { error: 'That pin value is not valid.' });
           if (body.pinned) {
@@ -8294,10 +8487,11 @@ const server = http.createServer(async (req, res) => {
         }
         if (req.method === 'POST' && action === 'react') {
           if (row.deleted || row.kind === 'system') return json(res, 400, { error: 'This message cannot receive reactions.' });
+          if (!rateLimit(`room-react:${user.id}`, 180, 60000)) return json(res, 429, { error: 'Too many reactions too quickly. Please wait a moment.' });
           const body = await readBody(req);
           const emoji = typeof body.emoji === 'string' ? body.emoji : '';
           const burst = Boolean(body.burst) && Boolean(emoji);
-          if (emoji && (emoji.length > 16 || /[\u0000-\u001f<>]/.test(emoji))) return json(res, 400, { error: 'That reaction is not valid.' });
+          if (emoji && !isSingleEmoji(emoji)) return json(res, 400, { error: 'That reaction is not valid.' });
           if (!emoji) db.prepare('DELETE FROM room_reactions WHERE message_id = ? AND user_id = ?').run(messageId, user.id);
           else db.prepare('INSERT INTO room_reactions (message_id, user_id, emoji) VALUES (?, ?, ?) ON CONFLICT(message_id, user_id) DO UPDATE SET emoji = excluded.emoji').run(messageId, user.id, emoji);
           const message = serializeRoomMessage(row, roomMembers(roomId), user.id);
@@ -8456,7 +8650,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET') {
         const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 20)));
         const before = Number(url.searchParams.get('before') || 0);
-        const page = chatHistoryPage(user.id, { limit, conversationId: conversation.id, before });
+        const page = chatHistoryPage(user.id, { limit, conversationId: conversation.id, before, beforeId: url.searchParams.get('beforeId') || '' });
         return json(res, 200, {
           conversation: chatConversationSummary(user.id, conversation.id),
           messages: page.messages,
@@ -8491,7 +8685,7 @@ const server = http.createServer(async (req, res) => {
       const latest = conversations[0] || null;
       const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 20)));
       const before = Number(url.searchParams.get('before') || 0);
-      const page = latest ? chatHistoryPage(user.id, { limit, conversationId: latest.id, before }) : { messages: [], hasMore: false };
+      const page = latest ? chatHistoryPage(user.id, { limit, conversationId: latest.id, before, beforeId: url.searchParams.get('beforeId') || '' }) : { messages: [], hasMore: false };
       return json(res, 200, {
         messages: page.messages,
         hasMore: page.hasMore,
@@ -8562,15 +8756,16 @@ const server = http.createServer(async (req, res) => {
           // remember request or the memory screen.
           let memoryAction = null;
           let learnedMemories = [];
-          if (memoryCommand) memoryAction = performCoachMemoryCommand(user.id, memoryCommand);
-          else if (!image) learnedMemories = learnStableCoachPreferences(user.id, message);
-          const enrichedContext = pureMemoryCommand ? context : await buildCoachContext(user.id, context);
+          // Memory changes happen only after a reply really exists. Doing
+          // them first meant a provider failure still saved or deleted a
+          // memory, and the retry then reported the wrong result.
+          const baseContext = pureMemoryCommand ? context : await buildCoachContext(user.id, context);
+          const provisionalMemory = memoryCommand?.type === 'remember' && memoryCommand.content
+            && !coachMemorySecretBlocked(memoryCommand.content)
+            ? `\n\nThe user just asked you to remember this, and it will be saved with this reply: ${memoryCommand.content}`
+            : '';
+          const enrichedContext = `${baseContext}${provisionalMemory}`;
           const modelMessage = memoryCommand?.rest || message;
-          const storedUserContent = memoryAction?.status === 'blocked'
-            ? (memoryCommand.rest ? `[Memory request with a secret removed]\n${memoryCommand.rest}` : '[Memory request with a secret removed]')
-            : image
-              ? (message ? `${message}\n[Photo sent]` : '[Photo sent]')
-              : message;
           const inputChars = CHAT_SYSTEM_PROMPT.length + enrichedContext.length + modelMessage.length +
             history.reduce((sum, row) => sum + row.content.length, 0);
           const estimate = estimateChatNeurons(inputChars);
@@ -8587,6 +8782,7 @@ const server = http.createServer(async (req, res) => {
           try {
             let reply; let attempts; let provider; let modeUsed; let model;
             if (pureMemoryCommand) {
+              memoryAction = performCoachMemoryCommand(user.id, memoryCommand);
               reply = memoryAction.reply;
               attempts = 0; provider = 'memory'; modeUsed = 'memory'; model = 'coach-memory';
             } else if (image) {
@@ -8598,8 +8794,18 @@ const server = http.createServer(async (req, res) => {
                 user, effectiveSessionId, enrichedContext, history, modelMessage, cloudflareAllowed, mode,
               ));
               model = provider === 'gemini' ? GEMINI_MODEL : CHAT_MODEL;
-              if (memoryAction) reply = `${memoryAction.reply}\n\n${reply}`;
+              if (memoryCommand) {
+                memoryAction = performCoachMemoryCommand(user.id, memoryCommand);
+                reply = `${memoryAction.reply}\n\n${reply}`;
+              } else {
+                learnedMemories = learnStableCoachPreferences(user.id, message);
+              }
             }
+            const storedUserContent = memoryAction?.status === 'blocked'
+              ? (memoryCommand.rest ? `[Memory request with a secret removed]\n${memoryCommand.rest}` : '[Memory request with a secret removed]')
+              : image
+                ? (message ? `${message}\n[Photo sent]` : '[Photo sent]')
+                : message;
             recordChatUsage(day, '', estimate * attempts);
             recordChatUsage(day, user.id, estimate * attempts);
             // A missing or foreign conversation id starts a fresh
@@ -8984,6 +9190,8 @@ const server = http.createServer(async (req, res) => {
         db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(user.tokenHash);
         db.prepare('UPDATE ntfy_companions SET enabled = 0, updated_at = ? WHERE user_id = ?').run(now(), user.id);
         closeRoomSockets(user.id, user.tokenHash);
+        closeCoachVoiceSockets(user.id, user.tokenHash);
+        closeTranscribeLiveSockets(user.id, user.tokenHash);
       }
       return json(res, 200, { ok: true });
     }
@@ -9029,6 +9237,8 @@ const server = http.createServer(async (req, res) => {
         throw error;
       }
       closeRoomSockets(user.id);
+      closeCoachVoiceSockets(user.id);
+      closeTranscribeLiveSockets(user.id);
       for (const row of roomMediaRows) {
         deleteRoomMediaFiles(row);
         try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`)); } catch {}

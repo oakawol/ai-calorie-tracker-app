@@ -1,5 +1,5 @@
 import { foodHistoryKey } from './foodHistory';
-import { foodWaterEstimateMl, scaleMacros } from './nutrition';
+import { scaleMacros } from './nutrition';
 import type { Food, FoodHistoryEntry, FoodLog, Macros, MealType, WaterLog } from './types';
 
 export type ChatAction =
@@ -437,7 +437,7 @@ export function waterTotalMlForDay(
   const logged = waterLogs.filter(log => log.date === date).reduce((sum, log) => sum + log.amountMl, 0);
   const fromFood = foodLogs
     .filter(log => log.date === date)
-    .reduce((sum, log) => sum + (log.waterMl ?? foodWaterEstimateMl(log.name, log.macros.calories)), 0);
+    .reduce((sum, log) => sum + (log.waterMl ?? 0), 0);
   return Math.round(logged + fromFood);
 }
 
@@ -461,7 +461,7 @@ export function scaleChatFood(food: Food, quantity: number, grams?: number): Foo
     ...(food.sodiumMg !== undefined ? { sodiumMg: Math.round(food.sodiumMg * multiplier) } : {}),
     ...(food.saturatedFat !== undefined ? { saturatedFat: Math.round(food.saturatedFat * multiplier * 10) / 10 } : {}),
     ...(food.micronutrients ? { micronutrients: Object.fromEntries(Object.entries(food.micronutrients).filter(([, value]) => Number.isFinite(value) && value >= 0).map(([key, value]) => [key, Math.round(value * multiplier * 1000) / 1000])) } : {}),
-    waterMl: Math.round(food.waterMl !== undefined ? food.waterMl * multiplier : foodWaterEstimateMl(food.name, macros.calories)),
+    ...(food.waterMl !== undefined ? { waterMl: Math.round(food.waterMl * multiplier) } : { waterMl: undefined }),
   };
 }
 

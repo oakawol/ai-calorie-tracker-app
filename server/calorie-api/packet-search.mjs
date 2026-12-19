@@ -106,7 +106,16 @@ export function cleanPacketSearchCandidate(value, groundingSources = [], sourceK
     const number = cleanNumber(perPack[key], max);
     if (number !== undefined) exactPack[key] = number;
   }
-  const hasExactPackCore = ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key => exactPack[key] !== undefined);
+  let hasExactPackCore = ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key => exactPack[key] !== undefined);
+  // Per-serve numbers copied into nutrition_per_pack must never become a
+  // whole pack. Trust per-pack values only when the serving is the pack, or
+  // when printed per-100g values prove the same basis (checked below).
+  const hasPer100Core = ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key => nutrition[key] !== undefined);
+  const servingIsPack = servingSize !== undefined && Math.abs(servingSize - packWeight) <= Math.max(0.5, packWeight * 0.02);
+  if (hasExactPackCore && !servingIsPack && !hasPer100Core) {
+    hasExactPackCore = false;
+    for (const key of Object.keys(exactPack)) delete exactPack[key];
+  }
   if (hasExactPackCore && packWeight > 0) {
     for (const [key] of NUTRIENTS) {
       if (exactPack[key] !== undefined) nutrition[key] = exactPack[key] * 100 / packWeight;
@@ -204,15 +213,19 @@ export function packetCandidateWithSourceEvidence(value, items = [], estimate = 
   for (const item of nutritionItems) {
     if (!itemIdentityMatches(value, item, estimate)) continue;
     const numbers = evidenceNumbers(item);
-    const coreSupported = ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key =>
-      hasEvidenceNumber(numbers, per100[key], nutrientEvidenceTolerance(key, per100[key] || 0)) ||
-      hasEvidenceNumber(numbers, perPack[key], nutrientEvidenceTolerance(key, perPack[key] || 0)));
-    if (!coreSupported) continue;
+    // One basis must prove every core number in this source. Mixing a
+    // per-serve calorie with per-100g macros is not evidence for either.
+    const basis = ['per100', 'perPack'].find(name => {
+      const source = name === 'per100' ? per100 : perPack;
+      return ['calories_kcal', 'protein_g', 'carbs_g', 'fat_g'].every(key =>
+        hasEvidenceNumber(numbers, source[key], nutrientEvidenceTolerance(key, source[key] || 0)));
+    });
+    if (!basis) continue;
     const supported = structuredClone(value);
     for (const key of ['fiber_g', 'sugar_g', 'sodium_mg', 'saturated_fat_g', 'trans_fat_g', 'added_sugar_g']) {
+      const source = basis === 'per100' ? per100 : perPack;
       const optionalSupported =
-        hasEvidenceNumber(numbers, per100[key], nutrientEvidenceTolerance(key, per100[key] || 0)) ||
-        hasEvidenceNumber(numbers, perPack[key], nutrientEvidenceTolerance(key, perPack[key] || 0));
+        hasEvidenceNumber(numbers, source[key], nutrientEvidenceTolerance(key, source[key] || 0));
       if (!optionalSupported) {
         if (supported.nutrition_per_100g) delete supported.nutrition_per_100g[key];
         if (supported.nutrition_per_pack) delete supported.nutrition_per_pack[key];
@@ -233,12 +246,16 @@ export function packetIdentityMatches(estimate, candidate) {
   const brandMatches = tokenOverlap(estimateBrand, candidate.brand) >= 0.99 ||
     normalizePacketText(estimateName).includes(normalizePacketText(candidate.brand));
   const productMatches = tokenOverlap(estimateName, candidateName) >= 0.6;
+  const variantTokens = (value) => new Set([...tokens(value)].filter(token => !['flavour', 'flavor', 'taste'].includes(token)));
+  const estimateVariant = variantTokens(estimate.product_variant);
+  const candidateVariant = variantTokens(candidate.variant);
   const variantMatches = !estimate.product_variant ||
-    (Boolean(candidate.variant) && tokenOverlap(estimate.product_variant, candidate.variant) >= 0.5) ||
-    normalizePacketText(candidateName).includes(normalizePacketText(estimate.product_variant));
+    (candidateVariant.size > 0 && estimateVariant.size === candidateVariant.size &&
+      [...estimateVariant].every(token => candidateVariant.has(token))) ||
+    (!candidate.variant && normalizePacketText(candidateName).includes(normalizePacketText(estimate.product_variant)));
   const priceMatches = estimate.price_inr === undefined ||
     (candidate.price_inr !== undefined && Math.abs(Number(estimate.price_inr) - candidate.price_inr) <= 0.01) ||
-    (candidate.source_kind === 'open_food_facts' && productMatches && tokenOverlap(estimateName, candidateName) >= 0.85);
+    (candidate.price_inr === undefined && candidate.source_kind === 'open_food_facts' && productMatches && tokenOverlap(estimateName, candidateName) >= 0.85);
   const identityEvidence = Boolean(estimate.product_variant || estimate.price_inr !== undefined || candidate.variant || candidate.price_inr !== undefined);
   return brandMatches && productMatches && variantMatches && priceMatches && (identityEvidence || tokenOverlap(estimateName, candidateName) >= 0.85);
 }
@@ -254,13 +271,46 @@ export function mergePacketSearchEstimate(estimate, candidate, kind = 'photo') {
     else if (value !== undefined) searched[field] = round(value * scale);
   }
   const printedCore = (kind === 'packet' || kind === 'label') && estimate.needs_pack_weight !== true;
+  if (printedCore && estimate.pack_weight_grams &&
+      Math.abs(estimate.pack_weight_grams - candidate.pack_weight_g) > Math.max(0.11, candidate.pack_weight_g * 0.01)) return null;
   const merged = { ...estimate };
-  for (const [, field] of NUTRIENTS) {
-    if (searched[field] === undefined) continue;
-    if (!printedCore || merged[field] === undefined) merged[field] = searched[field];
+  const fields = merged;
+  // Printed macros may be per serve while the pack is larger. Never relabel
+  // them as a whole pack: prove the basis against the exact searched pack,
+  // scale a proven per-serve label to the pack (packet flow), keep a proven
+  // per-serve basis (label flow), or let the exact searched values win.
+  const serveGrams = estimate.label_serving_grams || candidate.serving_size_g ||
+    (estimate.serving_grams && estimate.serving_grams < candidate.pack_weight_g * 0.99 ? estimate.serving_grams : undefined);
+  const wholeCalories = searched.estimated_calories;
+  const perServeCalories = serveGrams && wholeCalories ? wholeCalories * serveGrams / candidate.pack_weight_g : undefined;
+  const close = (value, target) => target !== undefined && Math.abs(value - target) <= Math.max(8, target * 0.15);
+  const printedPerServe = printedCore && Boolean(serveGrams) && close(estimate.estimated_calories, perServeCalories) &&
+    !close(estimate.estimated_calories, wholeCalories);
+  const printedWhole = printedCore && (close(estimate.estimated_calories, wholeCalories) ||
+    (!perServeCalories && Boolean(estimate.pack_weight_grams)));
+  const keepPrinted = printedPerServe || printedWhole;
+  if (printedPerServe && kind === 'packet' && serveGrams) {
+    const ratio = candidate.pack_weight_g / serveGrams;
+    for (const [, field, , round] of NUTRIENTS) {
+      if (typeof fields[field] === 'number') fields[field] = round(fields[field] * ratio);
+    }
   }
-  if (!printedCore || !merged.pack_weight_grams) {
-    merged.pack_weight_grams = candidate.pack_weight_g;
+  for (const [, field, , round] of NUTRIENTS) {
+    if (!keepPrinted) {
+      if (searched[field] === undefined) delete fields[field];
+      else fields[field] = searched[field];
+    } else if (fields[field] === undefined && searched[field] !== undefined) {
+      fields[field] = printedPerServe && kind === 'label' && serveGrams
+        ? round(searched[field] * serveGrams / candidate.pack_weight_g)
+        : searched[field];
+    }
+  }
+  merged.pack_weight_grams = candidate.pack_weight_g;
+  if (printedPerServe && kind === 'label' && serveGrams) {
+    merged.serving_grams = serveGrams;
+    merged.serving_description = `${serveGrams} g`;
+    merged.quantity = `${candidate.pack_weight_g} g`;
+  } else {
     merged.serving_grams = candidate.pack_weight_g;
     merged.quantity = `${candidate.pack_weight_g} g`;
     merged.serving_description = `1 pack (${candidate.pack_weight_g} g)`;
@@ -317,6 +367,7 @@ export function openFoodFactsCandidate(product) {
   if (!product || typeof product !== 'object') return null;
   const nutriments = product.nutriments || {};
   const quantityText = String(product.quantity || (product.product_quantity ? `${product.product_quantity} ${product.product_quantity_unit || 'g'}` : ''));
+  if (/\d\s*x\s*\d/i.test(quantityText)) return null; // multipack: single vs total weight is ambiguous
   const quantityMatch = quantityText.match(/(\d+(?:\.\d+)?)\s*(kg|g)\b/i);
   const packWeight = quantityMatch
     ? Number(quantityMatch[1]) * (quantityMatch[2].toLowerCase() === 'kg' ? 1000 : 1)

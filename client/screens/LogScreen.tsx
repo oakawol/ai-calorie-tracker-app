@@ -1,6 +1,6 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, AppState, Easing, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
+import { ActivityIndicator, Alert, Animated, AppState, Easing, KeyboardAvoidingView, Modal, PanResponder, Platform, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
@@ -21,10 +21,11 @@ import PhaseOneAnimation from '../PhaseOneAnimation';
 import { useAiProcessing } from '../AiProcessing';
 import { aiJobKey } from '../../shared/aiProcessing';
 import { localDate, parseLocalDate, shiftDate } from '../../shared/dates';
+import { chatKeyboardBehavior } from '../../shared/chatKeyboard';
 import { combineFoods } from '../../shared/foodHistory';
 import { scaleIngredientEstimates } from '../../shared/ingredientEstimate';
 import { approxQuantityGrams, quantityBase, quantityForMultiplier, quantityMultiplier, type QuantityUnit } from '../../shared/quantityUnits';
-import { fiberGoalG, foodWaterEstimateMl, scaleMacros, sumMacros, waterGoalMl } from '../../shared/nutrition';
+import { fiberGoalG, scaleMacros, sumMacros, waterGoalMl } from '../../shared/nutrition';
 import type { Food, FoodHistoryEntry, FoodLog, IndianFood, Macros, MealType, SavedFood, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
 import { scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
 import { getLoadedBundledFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
@@ -525,7 +526,7 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
       .filter((_, index) => recentNames[index]!.includes(normalized) || words.some(word => recentNames[index]!.includes(word)))
       .slice(0, 8);
     const savedMatches = savedFoods
-      .filter((_, index) => savedNames[index]!.includes(normalized))
+      .filter((_, index) => savedNames[index]!.includes(normalized) || words.some(word => savedNames[index]!.includes(word)))
       .slice(0, 6);
     const indianResults = searchIndianFoods(debouncedQuery, indianFoods, logs, 20);
     const packagedResults = packaged.filter(item => !indianResults.some(food => food.id === item.id));
@@ -552,12 +553,18 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
     <Card>
       <Text style={s.label}>Search meals</Text>
       <TextInput accessibilityLabel="Search food" placeholder="Try rice, paneer sabzi, 2 roti and dal…" placeholderTextColor={C.muted}
-        value={query} onChangeText={changeQuery}
+        value={query} onChangeText={changeQuery} maxLength={300} returnKeyType="search" autoCorrect={false}
         style={[s.input, { backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
       <Text style={s.sub}>Recent and saved come first. {indianFoods.length.toLocaleString()} foods are saved in the app. Spelling mistakes are okay.</Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
         <Button style={{ flex: 1, minWidth: 0 }} title="Search India packaged foods" secondary disabled={busy || query.trim().length < 2}
-          onPress={() => onPackagedSearch(queryRef.current.trim(), setPackaged)} />
+          onPress={() => {
+            const searched = queryRef.current.trim();
+            // A slow packaged search must not land under a newer query.
+            onPackagedSearch(searched, found => {
+              if (queryRef.current.trim() === searched) setPackaged(found);
+            });
+          }} />
         <Button style={{ flex: 1, minWidth: 0 }} title="Enter manually" secondary onPress={onManual} />
       </View>
     </Card>
@@ -581,7 +588,7 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
 
 export default function LogScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
-  const n = useNutritionPick(['addFood', 'addSavedFood', 'appSettings', 'attachGeneratedFoodImage', 'baseGoals', 'deleteFood', 'dismissMealAddStatus', 'goalsForDate', 'logs', 'mealAddStatus', 'profile', 'recentFoods', 'removeSavedFood', 'saveRoutine', 'savedFoods', 'selectedDate', 'setSelectedDate', 'todayDate', 'uploadMealPhoto', 'user', 'waterLogs']);
+  const n = useNutritionPick(['addFood', 'addSavedFood', 'appSettings', 'attachGeneratedFoodImage', 'baseGoals', 'deleteFood', 'dismissMealAddStatus', 'goalsForDate', 'logs', 'mealAddStatus', 'profile', 'recentFoods', 'removeSavedFood', 'saveRoutine', 'savedFoods', 'selectedDate', 'setSelectedDate', 'todayDate', 'updateFoodLog', 'uploadMealPhoto', 'user', 'waterLogs']);
   const pullRefresh = usePullRefresh();
   const aiProcessing = useAiProcessing();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -650,6 +657,8 @@ export default function LogScreen() {
     if (nextMode === 'Photo') openFoodCamera(false);
   }, [closeFoodCamera, mode, openFoodCamera]);
   const [pendingPhoto, setPendingPhoto] = useState<PacketPhotoState | null>(null);
+  const pendingPhotoOwnerRef = useRef<string | null>(null);
+  const packetPhotosOwnerRef = useRef<string | null>(null);
   const [packetPhotos, setPacketPhotos] = useState<{ front?: PacketPhotoState; back?: PacketPhotoState }>({});
   const [packetPhotoTarget, setPacketPhotoTarget] = useState<PacketPhotoTarget | null>(null);
   const [quick, setQuick] = useState({ name: '', brand: '', quantity: '', servingGrams: '', calories: '', protein: '', carbs: '', fat: '', fiber: '', sugar: '', sodium: '', saturatedFat: '' });
@@ -657,6 +666,9 @@ export default function LogScreen() {
   const [labelScan, setLabelScan] = useState(false);
   const [packWeightChecked, setPackWeightChecked] = useState(true);
   const [fastTarget, setFastTarget] = useState(14);
+  const [editingLog, setEditingLog] = useState<{ id: string; meal: MealType; date: string } | null>(null);
+  const [fastTick, setFastTick] = useState(0);
+  const dateStripRef = useRef<ScrollView>(null);
 
   useEffect(() => {
     let active = true;
@@ -676,6 +688,26 @@ export default function LogScreen() {
     }
   }, [openFoodCamera, params.mode, params.meal, params.t]);
   useFocusEffect(React.useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
+  // The fasting clock keeps moving while this screen stays open.
+  useEffect(() => {
+    if (!n.appSettings.fastingTracker || n.selectedDate !== today) return undefined;
+    const timer = setInterval(() => setFastTick(tick => tick + 1), 60000);
+    return () => clearInterval(timer);
+  }, [n.appSettings.fastingTracker, n.selectedDate, today]);
+  // The strip ends at today, so open it scrolled to the selected day
+  // instead of showing two weeks ago with today off screen.
+  useEffect(() => {
+    if (mode !== null || tabletLandscape) return undefined;
+    const frame = requestAnimationFrame(() => {
+      const dates = Array.from({ length: 14 }, (_, i) => shiftDate(today, i - 13));
+      const index = dates.indexOf(n.selectedDate);
+      const x = index >= 0 ? Math.max(0, index * 62 - 124) : 14 * 62;
+      dateStripRef.current?.scrollTo({ x, animated: false });
+    });
+    return () => cancelAnimationFrame(frame);
+  // Runs on entering the Nutrition view, not on every date tap.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, tabletLandscape, today]);
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true); setMessage('');
@@ -722,8 +754,17 @@ export default function LogScreen() {
       sugar: extras.sugar === undefined ? '' : String(Math.round(extras.sugar * Math.max(0.01, mult) * 10) / 10),
     });
   };
-  const openPreview = (item: Food) => {
-    if (!item.needsPackWeight && !item.scanSourceBadges?.some(badge => badge === 'back_label' || badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts')) setPacketPhotos({});
+  const openPreview = (item: Food, editLog?: FoodLog, keepEditing = false) => {
+    if (editLog) {
+      setEditingLog({ id: editLog.id, meal: editLog.meal, date: editLog.date });
+      setMeal(editLog.meal);
+    } else if (!keepEditing) {
+      setEditingLog(null);
+    }
+    // Photos belong to one estimate only. A stale photo must never attach
+    // to a different food opened later.
+    if (pendingPhotoOwnerRef.current !== item.id) { setPendingPhoto(null); pendingPhotoOwnerRef.current = null; }
+    if (packetPhotosOwnerRef.current !== item.id) { setPacketPhotos({}); packetPhotosOwnerRef.current = null; }
     setFood(item);
     setEditName(item.name);
     setBaseMacros(item.macros);
@@ -779,7 +820,7 @@ export default function LogScreen() {
   };
 
   const resolvePhoto = async (item: Food): Promise<Food> => {
-    if (!pendingPhoto || item.source !== 'ai_scan') return item;
+    if (!pendingPhoto || pendingPhotoOwnerRef.current !== item.id || item.source !== 'ai_scan') return item;
     const photoId = await n.uploadMealPhoto(pendingPhoto.base64);
     return photoId ? { ...item, image: undefined, photoId } : { ...item, image: pendingPhoto.dataUri };
   };
@@ -841,6 +882,13 @@ export default function LogScreen() {
     await cacheBarcodeFood(corrected, true);
     setMissingBarcode('');
   };
+  // A cleared or invalid macro box must not silently save the old value.
+  // Fiber and sugar may stay blank, which means unknown.
+  const macroInputsValid = () =>
+    (['calories', 'protein', 'carbs', 'fat'] as const).every(key =>
+      macroInputs[key].trim() !== '' && Number.isFinite(Number(macroInputs[key])) && Number(macroInputs[key]) >= 0) &&
+    (['fiber', 'sugar'] as const).every(key =>
+      macroInputs[key].trim() === '' || (Number.isFinite(Number(macroInputs[key])) && Number(macroInputs[key]) >= 0));
   const finalFood = (): Food | null => {
     if (!food || !scaled || !editName.trim()) return null;
     const unitText = unit === 'gram' ? qty + ' gram' : unit === 'piece' ? qty + (qty === 1 ? ' piece' : ' pieces') : qty + ' ' + baseQuantity.plateLabel.toLowerCase() + (qty === 1 ? '' : 's');
@@ -868,7 +916,9 @@ export default function LogScreen() {
       ...food,
       ...(per100 ? { nutritionPer100g: per100 } : {}),
       name: editName.trim(),
-      serving: Math.round(multiplier * 100) / 100 + ' × ' + food.serving + ' (' + unitText + ')',
+      serving: multiplier === 1
+        ? food.serving
+        : Math.round(multiplier * 100) / 100 + ' × ' + food.serving.replace(/^\s*[\d.]+\s*×\s*/, '').replace(/\s*\([^)]*\)\s*$/, '') + ' (' + unitText + ')',
       ...(baseGrams ? { servingGrams: Math.round(baseGrams * multiplier * 10) / 10 } : { servingGrams: undefined }),
       macros: scaled,
       ingredients: scaleIngredientEstimates(food.ingredients, multiplier),
@@ -878,11 +928,11 @@ export default function LogScreen() {
       ...(food.saturatedFat !== undefined ? { saturatedFat: Math.round(food.saturatedFat * multiplier * 10) / 10 } : {}),
       ...(Object.keys(micronutrients).length ? { micronutrients } : { micronutrients: undefined }),
       ...(missingNutrients.length ? { missingNutrients } : { missingNutrients: undefined }),
-      waterMl: Math.round(food.waterMl !== undefined ? food.waterMl * multiplier : foodWaterEstimateMl(editName, scaled.calories)),
+      ...(food.waterMl !== undefined ? { waterMl: Math.round(food.waterMl * multiplier) } : { waterMl: undefined }),
       favorite,
     };
   };
-  const closePreview = () => { setFood(null); setPendingPhoto(null); setPacketPhotos({}); setPacketPhotoTarget(null); setMissingBarcode(''); latch.current = false; };
+  const closePreview = () => { setFood(null); setEditingLog(null); setPendingPhoto(null); pendingPhotoOwnerRef.current = null; packetPhotosOwnerRef.current = null; setPacketPhotos({}); setPacketPhotoTarget(null); setMissingBarcode(''); latch.current = false; };
 
   const lookup = (code: string) => {
     if (latch.current) return;
@@ -925,11 +975,19 @@ export default function LogScreen() {
   }): Food => {
     const macros = { calories: estimate.estimated_calories, protein: estimate.protein_g, carbs: estimate.carbs_g, fat: estimate.fat_g };
     const needsPackWeight = estimate.needs_pack_weight === true;
-    const servingGrams = !needsPackWeight && estimate.serving_grams && estimate.serving_grams > 0
-      ? estimate.serving_grams
-      : !needsPackWeight && estimate.pack_weight_grams && estimate.pack_weight_grams > 0
-        ? estimate.pack_weight_grams
-        : undefined;
+    const searchedForGrams = estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts');
+    const wholePackBasis = Boolean(options.packet || searchedForGrams || estimate.brand);
+    const servingGrams = needsPackWeight ? undefined
+      : options.readingLabel
+        ? (estimate.serving_grams && estimate.serving_grams > 0 ? estimate.serving_grams : undefined)
+        : wholePackBasis && estimate.pack_weight_grams && estimate.pack_weight_grams > 0 &&
+            !(estimate.serving_grams && estimate.serving_grams > estimate.pack_weight_grams * 1.01)
+          ? estimate.pack_weight_grams
+          : estimate.serving_grams && estimate.serving_grams > 0
+            ? estimate.serving_grams
+            : estimate.pack_weight_grams && estimate.pack_weight_grams > 0
+              ? estimate.pack_weight_grams
+              : undefined;
     const per100 = servingGrams ? 100 / servingGrams : undefined;
     const round1 = (value: number) => Math.round(value * 10) / 10;
     const searchedPacket = estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts');
@@ -951,7 +1009,9 @@ export default function LogScreen() {
     if (needsPackWeight || missingNutrients.length) badges.add('unknown');
     const quantity = needsPackWeight
       ? undefined
-      : estimate.quantity ?? (estimate.pack_weight_grams ? `${estimate.pack_weight_grams} g` : undefined);
+      : wholePackBasis && estimate.pack_weight_grams && servingGrams === estimate.pack_weight_grams
+        ? `${estimate.pack_weight_grams} g`
+        : estimate.quantity ?? (estimate.pack_weight_grams ? `${estimate.pack_weight_grams} g` : undefined);
     return {
       id: options.barcodeCode ? 'off-' + options.barcodeCode : 'ai-' + Date.now(),
       name: estimate.food_name,
@@ -1089,9 +1149,10 @@ export default function LogScreen() {
         signal,
       ),
       onResult: estimate => {
-        setPendingPhoto(front);
-        setPacketPhotos({ front, back });
-        openPreview(foodFromEstimate(estimate, { packet: true, dataUri: front.dataUri }));
+        const item = foodFromEstimate(estimate, { packet: true, dataUri: front.dataUri });
+        setPendingPhoto(front); pendingPhotoOwnerRef.current = item.id;
+        setPacketPhotos({ front, back }); packetPhotosOwnerRef.current = item.id;
+        openPreview(item, undefined, true);
         setMessage(estimate.needs_pack_weight
           ? 'Pack weight or exact nutrition is still not readable. Replace the back label with a clearer photo or check the printed numbers before saving.'
           : '');
@@ -1134,17 +1195,18 @@ export default function LogScreen() {
         ? scanBarcodeLabelPhoto(base64, barcodeCode, 'image/jpeg', signal)
         : scanMealPhoto(base64, 'image/jpeg', hint, signal),
       onResult: estimate => {
-        setPendingPhoto({ base64, dataUri });
-        if ((estimate.needs_pack_weight || estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts')) && !readingLabel) {
-          setPacketPhotos({ front: { base64, dataUri } });
-        } else {
-          setPacketPhotos({});
-        }
-        openPreview(foodFromEstimate(estimate, {
+        const item = foodFromEstimate(estimate, {
           barcodeCode: barcodeCode || undefined,
           readingLabel,
           dataUri,
-        }));
+        });
+        setPendingPhoto({ base64, dataUri }); pendingPhotoOwnerRef.current = item.id;
+        if ((estimate.needs_pack_weight || estimate.source_badges?.some(badge => badge === 'google_search' || badge === 'web_search' || badge === 'open_food_facts')) && !readingLabel) {
+          setPacketPhotos({ front: { base64, dataUri } }); packetPhotosOwnerRef.current = item.id;
+        } else {
+          setPacketPhotos({}); packetPhotosOwnerRef.current = null;
+        }
+        openPreview(item);
         setLabelScan(false);
         setMessage(readingLabel
           ? 'AI read the packet label · ' + estimate.confidence + ' confidence. Check every number against the packet, then save.' + (barcodeCode ? ' This barcode will be remembered on this phone.' : '')
@@ -1166,10 +1228,10 @@ export default function LogScreen() {
     </View>
   </View>;
 
-  const isLiked = (item: Food) => n.savedFoods.some(routine => routine.name === item.name && routine.foods.length === 1);
+  const isLiked = (item: Food) => n.savedFoods.some(routine => routine.name === item.name && routine.foods.length === 1 && (routine.foods[0]?.brand ?? '') === (item.brand ?? ''));
   const toggleLike = async (item: Food) => {
     void hapticButtonPress();
-    const existing = n.savedFoods.find(routine => routine.name === item.name && routine.foods.length === 1);
+    const existing = n.savedFoods.find(routine => routine.name === item.name && routine.foods.length === 1 && (routine.foods[0]?.brand ?? '') === (item.brand ?? ''));
     try {
       if (existing) { await n.removeSavedFood(existing.id); setMessage(`${item.name} removed from Saved.`); }
       else { await n.saveRoutine(item.name, [item], meal); setMessage(`${item.name} added to Saved ❤️`); }
@@ -1231,7 +1293,7 @@ export default function LogScreen() {
       savedFoods={n.savedFoods}
       busy={busy}
       renderFoodRow={foodRow}
-      onAddSaved={routine => { void hapticStrongSelection(); setMessage(''); void n.addSavedFood(routine.id, n.selectedDate).catch(error => setMessage(error instanceof Error ? error.message : 'Could not save. Food removed. Totals restored.')); }}
+      onAddSaved={routine => { void hapticStrongSelection(); setMessage(''); void n.addSavedFood(routine.id, n.selectedDate, { meal }).catch(error => setMessage(error instanceof Error ? error.message : 'Could not save. Food removed. Totals restored.')); }}
       onManual={() => setMode('QuickAdd')}
       onPackagedSearch={(searchText, onFound) => {
         setMessage('');
@@ -1335,20 +1397,16 @@ export default function LogScreen() {
         const vals = [quick.calories, quick.protein, quick.carbs, quick.fat];
         const optional = [quick.servingGrams, quick.fiber, quick.sugar, quick.sodium, quick.saturatedFat];
         if (!quick.name.trim() || vals.some(v => !v.trim() || !Number.isFinite(Number(v)) || Number(v) < 0) ||
+          vals.every(v => Number(v) === 0) ||
           optional.some(v => v.trim() && (!Number.isFinite(Number(v)) || Number(v) < 0))) {
           setMessage('Add a food name and valid nonnegative nutrition values.'); return;
         }
         const servingGrams = quick.servingGrams.trim() ? Number(quick.servingGrams) : undefined;
         const macros = { calories: Number(quick.calories), protein: Number(quick.protein), carbs: Number(quick.carbs), fat: Number(quick.fat) };
-        const catalogueMatch = missingBarcode ? undefined : indianFoods.find(item =>
-          [item.name, ...item.local_names].some(name => normalizeFoodName(name) === normalizeFoodName(quick.name)));
-        const catalogueScale = catalogueMatch && catalogueMatch.serving_grams > 0
-          ? (servingGrams ?? catalogueMatch.serving_grams) / catalogueMatch.serving_grams : 1;
-        const manualFiber = quick.fiber.trim() ? Number(quick.fiber)
-          : catalogueMatch ? Math.round(catalogueMatch.fiber_g * catalogueScale * 10) / 10 : undefined;
-        const manualSugar = quick.sugar.trim() ? Number(quick.sugar)
-          : catalogueMatch?.micronutrients?.sugar_g !== undefined
-            ? Math.round(catalogueMatch.micronutrients.sugar_g * catalogueScale * 10) / 10 : undefined;
+        // Blank fiber or sugar stays unknown. A same-name catalogue entry
+        // is a different portion and must not fill these numbers.
+        const manualFiber = quick.fiber.trim() ? Number(quick.fiber) : undefined;
+        const manualSugar = quick.sugar.trim() ? Number(quick.sugar) : undefined;
         const per100 = servingGrams ? 100 / servingGrams : undefined;
         openPreview({
           id: missingBarcode ? 'off-' + missingBarcode : 'manual-' + Date.now(),
@@ -1459,7 +1517,7 @@ export default function LogScreen() {
           <>
             <Text style={[s.sub, { fontSize: 12, fontWeight: '700' }]}>{label}</Text>
             <Text style={{ color, fontSize: 21, lineHeight: 27, includeFontPadding: true, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{value}</Text>
-            <Text numberOfLines={1} style={[s.sub, { fontSize: 11.5 }]}>{target}</Text>
+            <Text style={[s.sub, { fontSize: 11.5 }]}>{target}</Text>
             <Progress value={fraction} color={color} />
           </>
         )}
@@ -1480,6 +1538,7 @@ export default function LogScreen() {
   };
 
   const fasting = (() => {
+    void fastTick;
     if (!n.appSettings.fastingTracker) return null;
     let hours: number | null = null;
     let note = 'Log a meal to start the fasting clock from logged times.';
@@ -1494,7 +1553,7 @@ export default function LogScreen() {
       const prev = yesterdayEntries.reduce<typeof yesterdayEntries[number] | undefined>((latest, log) => !latest || log.createdAt > latest.createdAt ? log : latest, undefined);
       if (first && prev) {
         hours = Math.max(0, (Date.parse(first.createdAt) - Date.parse(prev.createdAt)) / 3600000);
-        note = 'Gap between yesterday last logged meal and this day first logged meal.';
+        note = 'Gap between the previous day last logged meal and this day first logged meal.';
       }
     }
     return <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder }}>
@@ -1511,13 +1570,14 @@ export default function LogScreen() {
         <Text style={{ color: C.muted, fontSize: 14, fontWeight: '700' }}> / {fastTarget} hours</Text>
       </Text>
       <Progress value={hours === null ? 0 : hours / fastTarget} color={C.yellow} />
-      <View style={{ flexDirection: 'row', gap: 8 }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {[12, 14, 16].map(target => <StampChip key={target} label={target + ' hour goal'} selected={fastTarget === target} onPress={() => setFastTarget(target)} />)}
       </View>
     </Card>;
   })();
 
   const nutritionDateStrip = <ScrollView
+    ref={dateStripRef}
     horizontal
     showsHorizontalScrollIndicator={false}
     style={tabletLandscape ? { width: '100%' } : undefined}
@@ -1537,9 +1597,9 @@ export default function LogScreen() {
   </ScrollView>;
 
   const nutritionSummaryCards = <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' }}>
-    {nutrientCard('Calories', Math.round(total.calories).toLocaleString() + ' kcal', 'of ' + selectedGoals.calories.toLocaleString() + ' kcal · ' + Math.max(0, Math.round(selectedGoals.calories - total.calories)).toLocaleString() + ' left', selectedGoals.calories ? total.calories / selectedGoals.calories : 0, C.blue, true, 0)}
+    {nutrientCard('Calories', Math.round(total.calories).toLocaleString() + ' kcal', 'of ' + selectedGoals.calories.toLocaleString() + ' kcal · ' + (total.calories > selectedGoals.calories ? Math.round(total.calories - selectedGoals.calories).toLocaleString() + ' over' : Math.round(selectedGoals.calories - total.calories).toLocaleString() + ' left'), selectedGoals.calories ? total.calories / selectedGoals.calories : 0, C.blue, true, 0)}
     {nutrientCard('Protein', Math.round(total.protein) + ' g', 'of ' + selectedGoals.protein + ' g', selectedGoals.protein ? total.protein / selectedGoals.protein : 0, C.peach, false, 1)}
-    {nutrientCard('Fiber', Math.round(micros.fiberG) + ' g', 'of ' + fiberGoal + ' g', fiberGoal ? micros.fiberG / fiberGoal : 0, C.green, false, 2)}
+    {nutrientCard('Fiber', micros.rows.find(row => row.key === 'fiber_g')?.known ? Math.round(micros.fiberG) + ' g' : 'Unknown', micros.rows.find(row => row.key === 'fiber_g')?.known ? 'of ' + fiberGoal + ' g · ' + micros.rows.find(row => row.key === 'fiber_g')!.coveragePct + '% known' : 'not enough data', fiberGoal ? micros.fiberG / fiberGoal : 0, C.green, false, 2)}
     {nutrientCard('Carbs', Math.round(total.carbs) + ' g', 'of ' + selectedGoals.carbs + ' g', selectedGoals.carbs ? total.carbs / selectedGoals.carbs : 0, C.blue, false, 3)}
     {nutrientCard('Fats', Math.round(total.fat) + ' g', 'of ' + selectedGoals.fat + ' g', selectedGoals.fat ? total.fat / selectedGoals.fat : 0, C.yellow, false, 4)}
     {nutrientCard('Sugar', micros.rows.find(row => row.key === 'sugar_g')?.known ? Math.round(micros.sugarG) + ' g' : 'Unknown', micros.rows.find(row => row.key === 'sugar_g')?.known ? 'of 50 g guide · ' + micros.rows.find(row => row.key === 'sugar_g')!.coveragePct + '% known' : 'not enough data', micros.sugarG / 50, C.pink, false, 5)}
@@ -1552,14 +1612,14 @@ export default function LogScreen() {
     <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder, ...(tabletLandscape ? { padding: 16, gap: 10 } : {}) }}>
       <GuardedBlurView tier="card" intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
       <View style={s.row}>
-        <Text style={s.label}>{m.label} · {Math.round(sumMacros(foods).calories).toLocaleString()} kcal</Text>
+        <Text style={[s.label, { flex: 1, minWidth: 0 }]}>{m.label} · {Math.round(sumMacros(foods).calories).toLocaleString()} kcal</Text>
         <FeedbackPressable accessibilityRole="button" accessibilityLabel={'Add ' + m.label}
           onPress={() => { void hapticStrongSelection(); setMeal(m.id); setMode('Search'); setMessage(''); }}
           style={({ pressed }) => ({ minHeight: 34, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.bg === '#000000' ? 'rgba(255,138,61,0.14)' : 'rgba(232,93,4,0.10)', borderWidth: 1, borderColor: C.bg === '#000000' ? 'rgba(255,138,61,0.34)' : 'rgba(232,93,4,0.26)', paddingHorizontal: 13, opacity: pressed ? 0.82 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
           <Text style={{ color: C.coral, fontSize: 12.5, lineHeight: 17, fontWeight: '800', includeFontPadding: true }}>{'+ Add'}</Text>
         </FeedbackPressable>
       </View>
-      {foods.map(entry => <FeedbackPressable key={entry.id} accessibilityLabel={'Preview ' + entry.name} accessibilityHint='Long press to save or unsave' onPress={() => openPreview(entry)} onLongPress={() => void toggleLike(entry)} style={[{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 72, width: '100%', minWidth: 0 }, n.mealAddStatus?.logId === entry.id && n.mealAddStatus.state !== 'failed' && { backgroundColor: C.cardInner, borderColor: C.green, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 8, paddingVertical: 7 }]}>
+      {foods.map(entry => <FeedbackPressable key={entry.id} accessibilityLabel={'Edit ' + entry.name} accessibilityHint='Long press to save or unsave' onPress={() => openPreview(entry, entry)} onLongPress={() => void toggleLike(entry)} style={[{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 72, width: '100%', minWidth: 0 }, n.mealAddStatus?.logId === entry.id && n.mealAddStatus.state !== 'failed' && { backgroundColor: C.cardInner, borderColor: C.green, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 8, paddingVertical: 7 }]}>
         <View style={{ width: 48, height: 48, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
           <PrivateMealPhoto food={entry} size={48} />
         </View>
@@ -1576,7 +1636,11 @@ export default function LogScreen() {
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
             {heartButton(entry)}
             <FeedbackPressable accessibilityRole="button" accessibilityLabel={'Delete ' + entry.name}
-              onPress={() => Alert.alert(`Remove ${entry.name}? 🐣`, 'This food will be removed from your diary.', [{ text: 'Keep it', style: 'cancel' }, { text: 'Yes, remove it', style: 'destructive', onPress: () => void run(() => n.deleteFood(entry.id)) }])} style={{ padding: 6 }}>
+              onPress={() => {
+                const remove = () => void run(() => n.deleteFood(entry.id));
+                if (Platform.OS === 'web') { if (window.confirm(`Remove ${entry.name}? This food will be removed from your diary.`)) remove(); return; }
+                Alert.alert(`Remove ${entry.name}? 🐣`, 'This food will be removed from your diary.', [{ text: 'Keep it', style: 'cancel' }, { text: 'Yes, remove it', style: 'destructive', onPress: remove }]);
+              }} style={{ padding: 6 }}>
               <Trash2 size={17} color={C.muted} />
             </FeedbackPressable>
           </View>
@@ -1597,7 +1661,7 @@ export default function LogScreen() {
           <Text style={[s.sub, { textAlign: 'right', paddingBottom: 5 }]}>{entries.length} foods logged · {Math.round(total.calories).toLocaleString()} kcal eaten</Text>
         </View>
       : <Heading eyebrow="NUTRITION" title={n.selectedDate === today ? 'Today on your plate' : 'Your plate that day'}
-          subtitle={entries.length + ' foods logged · ' + Math.round(total.calories).toLocaleString() + ' kcal eaten'} />}
+          subtitle={(n.selectedDate === today ? '' : n.selectedDate + ' · ') + entries.length + ' foods logged · ' + Math.round(total.calories).toLocaleString() + ' kcal eaten'} />}
     {!!message && <Text accessibilityRole="alert" style={{ color: C.green, fontSize: 13, fontWeight: '700' }}>{message}</Text>}
     <MealAddStatusPill status={n.mealAddStatus} onDismiss={n.dismissMealAddStatus} />
     {nutritionDateStrip}
@@ -1630,10 +1694,10 @@ export default function LogScreen() {
   </>;
 
   const sliderRange = unit === 'gram'
-    ? { min: 10, max: Math.max(500, Math.ceil((knownBaseGrams ?? 250) * 2 / 50) * 50), step: 5 }
+    ? { min: Math.min(10, knownBaseGrams ?? 10), max: Math.max(500, Math.ceil((knownBaseGrams ?? 250) * 2 / 50) * 50), step: (knownBaseGrams ?? 250) < 20 ? 1 : 5 }
     : unit === 'piece'
-      ? { min: 1, max: Math.max(20, (baseQuantity.pieces ?? 8) * 3), step: 1 }
-      : { min: 0.25, max: 4, step: 0.25 };
+      ? { min: Math.min(1, baseQuantity.pieces ?? 1), max: Math.max(20, (baseQuantity.pieces ?? 8) * 3), step: 1 }
+      : { min: 0.25, max: Math.max(4, baseQuantity.plates * 2), step: 0.25 };
   const approxGrams = approxQuantityGrams(multiplier, baseQuantity);
 
 
@@ -1735,7 +1799,7 @@ export default function LogScreen() {
   ) : undefined;
 
   return <>
-    <Page refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh} backdrop={nutritionBackdrop}>
+    <Page refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh} backdrop={nutritionBackdrop} keyboardShouldPersistTaps="handled">
       {nutritionView}
       {addFlow}
       <View style={{ height: 18 }} />
@@ -1767,11 +1831,11 @@ export default function LogScreen() {
       }}
     />}
     <Modal visible={!!food && !foodCamera.open} transparent statusBarTranslucent animationType="fade" onRequestClose={closePreview}>
-      <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.56)', justifyContent: 'center', paddingHorizontal: tiny ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 10 }}>
-        <ScrollView style={{ maxHeight: '100%', width: '100%' }} contentContainerStyle={{ alignItems: 'center', paddingVertical: 4 }} showsVerticalScrollIndicator={false}>
+      <KeyboardAvoidingView behavior={chatKeyboardBehavior(Platform.OS)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.56)', justifyContent: 'center', paddingHorizontal: tiny ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 10 }}>
+        <ScrollView style={{ maxHeight: '100%', width: '100%' }} contentContainerStyle={{ alignItems: 'center', paddingVertical: 4 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
           <Card style={{ maxWidth: 500, width: '100%', gap: 13 }}>
             <View style={s.row}>
-              <Text style={[s.eyebrow, { flex: 1, minWidth: 0 }]}>CONFIRM BEFORE YOU LOG</Text>
+              <Text style={[s.eyebrow, { flex: 1, minWidth: 0 }]}>{editingLog ? 'EDIT LOGGED FOOD' : 'CONFIRM BEFORE YOU LOG'}</Text>
               <FeedbackPressable accessibilityRole="button" accessibilityLabel="Close preview" onPress={closePreview} style={{ width: 38, height: 38, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 999, backgroundColor: C.cardInner }}>
                 <X color={C.muted} size={20} />
               </FeedbackPressable>
@@ -1823,7 +1887,7 @@ export default function LogScreen() {
                   task: signal => estimateVoiceMeal({ text: transcriptText }, signal),
                   onResult: estimate => {
                     const corrected = correctedFoodFromEstimate(snapshot, estimate);
-                    openPreview(corrected);
+                    openPreview(corrected, undefined, true);
                     setMessage('Checked from your transcript. Confirm the numbers before saving.');
                   },
                   onError: error => { setFood(snapshot); setMessage(error.message); },
@@ -1885,7 +1949,7 @@ export default function LogScreen() {
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
               {(['calories', 'protein', 'carbs', 'fat', 'fiber', 'sugar'] as const).map((key, i) => <View key={key} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0, gap: 6 }}>
                 <Text style={[s.sub, { fontSize: 12 }]}>{{ calories: 'Calories (kcal)', protein: 'Protein (g)', carbs: 'Carbs (g)', fat: 'Fat (g)', fiber: 'Fiber (g)', sugar: 'Sugar (g)' }[key]}</Text>
-                <TextInput accessibilityLabel={'Edit ' + key} keyboardType="decimal-pad" value={macroInputs[key]}
+                <TextInput accessibilityLabel={'Edit ' + key} keyboardType="decimal-pad" selectTextOnFocus value={macroInputs[key]}
                   onFocus={() => { void hapticStrongSelection(); }}
                   onChangeText={text => key === 'fiber' || key === 'sugar' ? editExtra(key, text) : editMacro(key, text)}
                   style={[s.input, { minWidth: 0, backgroundColor: C.cardInner, color: [C.coral, C.green, C.blue, C.yellow, C.green, C.pink][i], borderColor: C.line, fontSize: 19, fontWeight: '900' }]} />
@@ -1909,9 +1973,9 @@ export default function LogScreen() {
                   if (!food) return;
                   const snapshot = food;
                   const correctionText = correction.trim();
-                  const photo = pendingPhoto;
-                  const packetFront = packetPhotos.front;
-                  const packetBack = packetPhotos.back;
+                  const photo = pendingPhotoOwnerRef.current === snapshot.id ? pendingPhoto : null;
+                  const packetFront = packetPhotosOwnerRef.current === snapshot.id ? packetPhotos.front : undefined;
+                  const packetBack = packetPhotosOwnerRef.current === snapshot.id ? packetPhotos.back : undefined;
                   const currentName = editName;
                   setFood(null);
                   setMessage('');
@@ -1934,12 +1998,13 @@ export default function LogScreen() {
                         : estimateVoiceMeal({ correction: true, text: 'Correct this food estimate. Current food: ' + currentName + ', serving: ' + snapshot.serving + '. Correction: ' + correctionText + '. Return the corrected total for one serving.' }, signal),
                     onResult: estimate => {
                       if (packetFront && packetBack) {
-                        setPendingPhoto(packetFront);
-                        setPacketPhotos({ front: packetFront, back: packetBack });
-                        openPreview(foodFromEstimate(estimate, { packet: true, dataUri: packetFront.dataUri }));
+                        const item = foodFromEstimate(estimate, { packet: true, dataUri: packetFront.dataUri });
+                        setPendingPhoto(packetFront); pendingPhotoOwnerRef.current = item.id;
+                        setPacketPhotos({ front: packetFront, back: packetBack }); packetPhotosOwnerRef.current = item.id;
+                        openPreview(item, undefined, true);
                       } else {
                         const corrected = correctedFoodFromEstimate(snapshot, estimate);
-                        openPreview(corrected);
+                        openPreview(corrected, undefined, true);
                       }
                       setCorrection('');
                       setMessage('AI corrected it. Check the numbers before saving.');
@@ -1950,10 +2015,16 @@ export default function LogScreen() {
                 }} />
               </View>
             </View>
-            {mealSelector}
+            {editingLog
+              ? <Text style={s.sub}>Editing {mealLabel(editingLog.meal)} · {editingLog.date === today ? 'Today' : editingLog.date}. Meal and date stay the same.</Text>
+              : mealSelector}
             {!!message && <FeedbackBanner kind="error" message={message} />}
-            <Button title={'+ Add one to ' + mealLabel(meal)} disabled={busy || !scaled || !editName.trim() || (!!food?.needsPackWeight && !packWeightChecked)} onPress={() => {
+            <Button title={editingLog ? 'Save changes' : '+ Add one to ' + mealLabel(meal)} disabled={busy || !scaled || !editName.trim() || (!!food?.needsPackWeight && !packWeightChecked)} onPress={() => {
               if (addingRef.current) return;
+              if (!macroInputsValid()) {
+                setMessage('Fill calories, protein, carbs and fat with valid numbers. Fiber and sugar can stay blank if unknown.');
+                return;
+              }
               const item = finalFood();
               if (!item) return;
               if (!item.name.trim() || item.name.length > 300 || !item.serving.trim() || item.serving.length > 500 || !Object.values(item.macros).every(value => Number.isFinite(value) && value >= 0) || item.macros.calories > 20000 || Math.max(item.macros.protein, item.macros.carbs, item.macros.fat) > 3000) {
@@ -1962,11 +2033,27 @@ export default function LogScreen() {
               }
               addingRef.current = true;
               void hapticStrongSelection();
+              if (editingLog) {
+                const editingId = editingLog.id;
+                const correctedBarcodeEdit = correctedBarcodeFood();
+                closePreview();
+                setMessage('');
+                void n.updateFoodLog(editingId, item)
+                  .then(() => setMessage('Changes saved.'))
+                  .catch(error => setMessage(error instanceof Error ? error.message : 'Could not save changes. Please try again.'))
+                  .finally(() => { addingRef.current = false; });
+                if (correctedBarcodeEdit) {
+                  void cacheBarcodeFood(correctedBarcodeEdit, true)
+                    .then(() => setMissingBarcode(''))
+                    .catch(() => setMessage('Changes saved. Barcode memory could not save yet.'));
+                }
+                return;
+              }
               const mealAtTap = meal;
               const dateAtTap = n.selectedDate;
               const favoriteAtTap = favorite;
               const correctedBarcode = correctedBarcodeFood();
-              const foodToAdd = pendingPhoto && item.source === 'ai_scan' && !item.photoId
+              const foodToAdd = pendingPhoto && pendingPhotoOwnerRef.current === item.id && item.source === 'ai_scan' && !item.photoId
                 ? { ...item, image: pendingPhoto.dataUri, generatedImagePending: false }
                 : { ...item, generatedImagePending: item.source === 'ai_scan' && !item.image && !item.photoId && !item.generatedSpriteKey && !item.barcode };
               closePreview();
@@ -1989,6 +2076,10 @@ export default function LogScreen() {
               }
             }} />
             <Button title="Bookmark food" secondary disabled={busy || !scaled || !editName.trim() || (!!food?.needsPackWeight && !packWeightChecked)} onPress={() => void run(async () => {
+              if (!macroInputsValid()) {
+                setMessage('Fill calories, protein, carbs and fat with valid numbers. Fiber and sugar can stay blank if unknown.');
+                return;
+              }
               const item = finalFood();
               if (!item) return;
               await saveBarcodeCorrection();
@@ -2005,7 +2096,7 @@ export default function LogScreen() {
             </View>
           </Card>
         </ScrollView>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   </>;
 }

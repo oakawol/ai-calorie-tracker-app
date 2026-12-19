@@ -23,10 +23,14 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
   const callbacks = useRef({ onReply, onReact, onLockChange });
   callbacks.current = { onReply, onReact, onLockChange };
   const lockedRef = useRef(false);
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
+  const touchStartAtRef = useRef(0);
+  const firstMoveAtRef = useRef(0);
   const pan = useRef(PanResponder.create({
     // A vertical scroll never grants this responder, so release/terminate
     // never run and the axis would stay latched vertical forever.
-    onStartShouldSetPanResponderCapture: () => { axis.current = 'none'; return false; },
+    onStartShouldSetPanResponderCapture: () => { axis.current = 'none'; touchStartAtRef.current = Date.now(); firstMoveAtRef.current = 0; return false; },
     // Capture phase decides before the chat list can start scrolling.
     onMoveShouldSetPanResponderCapture: (_event, gesture) => {
       axis.current = messageSwipeAxis(gesture.dx, gesture.dy, axis.current);
@@ -41,9 +45,12 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
     onPanResponderGrant: () => {
       axis.current = 'horizontal';
       lockedRef.current = true;
+      // A spring back from the previous swipe must not fight this grab.
+      translateX.stopAnimation();
       callbacks.current.onLockChange?.(true);
     },
     onPanResponderMove: (_event, gesture) => {
+      if (!firstMoveAtRef.current && Math.abs(gesture.dx) >= 8) firstMoveAtRef.current = Date.now();
       const distance = Math.abs(gesture.dx);
       const resisted = Math.sign(gesture.dx) * (distance <= MESSAGE_SWIPE_TRIGGER ? distance * 0.94 : Math.min(MESSAGE_SWIPE_MAX, MESSAGE_SWIPE_TRIGGER * 0.94 + (distance - MESSAGE_SWIPE_TRIGGER) * 0.34));
       translateX.setValue(resisted);
@@ -54,8 +61,15 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
       if (Math.abs(gesture.dx) < MESSAGE_SWIPE_TRIGGER - 6) triggered.current = false;
     },
     onPanResponderRelease: (_event, gesture) => {
-      if (gesture.dx >= MESSAGE_SWIPE_TRIGGER) callbacks.current.onReply();
-      else if (gesture.dx <= -MESSAGE_SWIPE_TRIGGER) callbacks.current.onReact();
+      // Hold still long enough and the long press menu opens. Dragging
+      // after that must not also fire Reply or Reactions behind the menu.
+      const heldBeforeDrag = firstMoveAtRef.current > 0
+        && touchStartAtRef.current > 0
+        && firstMoveAtRef.current - touchStartAtRef.current > 450;
+      if (!disabledRef.current && !heldBeforeDrag) {
+        if (gesture.dx >= MESSAGE_SWIPE_TRIGGER) callbacks.current.onReply();
+        else if (gesture.dx <= -MESSAGE_SWIPE_TRIGGER) callbacks.current.onReact();
+      }
       triggered.current = false;
       axis.current = 'none';
       lockedRef.current = false;
@@ -102,7 +116,7 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
   return (
     <View
       style={styles.wrap}
-      onTouchStart={() => { axis.current = 'none'; }}
+      onTouchStart={() => { axis.current = 'none'; touchStartAtRef.current = Date.now(); firstMoveAtRef.current = 0; }}
       onTouchEnd={() => { if (axis.current === 'vertical') axis.current = 'none'; }}
       onTouchCancel={() => { if (axis.current === 'vertical') axis.current = 'none'; }}
     >

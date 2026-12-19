@@ -4,10 +4,9 @@ import { AccessibilityInfo, Animated, Easing, Modal, Platform, ScrollView, Text,
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect, useIsFocused } from 'expo-router';
-import Svg, { Circle, G } from 'react-native-svg';
 import {
   Activity, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp,
-  Flame, Footprints, Gift, ListChecks, MoonStar, Plus, Sparkles,
+  Flame, Footprints, Gift, ListChecks, MoonStar, Sparkles,
 } from 'lucide-react-native';
 import HydrationCard, { waterTotalMl } from '../HydrationCard';
 import Deferred from '../Deferred';
@@ -31,7 +30,7 @@ import { dailyQuote } from '../../shared/quotes';
 import type { MealType } from '../../shared/types';
 import { Button, C, Card, Page, Progress, s } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
-import { AnimatedRing, EmptyState, FeedbackBanner, FeedbackPressable, MotionPressable, PopValue } from '../Motion';
+import { AnimatedRing, FeedbackBanner, FeedbackPressable, PopValue } from '../Motion';
 import { formatDistanceKm, formatWaterPairMl, homeNutrientValues } from '../../shared/appSettingsLogic';
 import { playCelebrationChime } from '../../src/utils/sounds';
 
@@ -173,17 +172,17 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
 
 function RoutineAddRow({ compact, busy, onAdd }: { compact: boolean; busy: boolean; onAdd: (name: string) => Promise<boolean> }) {
   const [routineInput, setRoutineInput] = useState('');
+  const submittingRef = useRef(false);
   return <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
     <TextInput accessibilityLabel="New routine name" placeholder="New routine" placeholderTextColor={C.muted}
       value={routineInput} onChangeText={setRoutineInput} style={[s.input, { flex: 1, minWidth: 0, backgroundColor: C.cardInner, color: C.text, borderColor: C.line }]} />
-    <Button title="Add routine" style={{ width: compact ? 112 : 128, minHeight: 48, paddingHorizontal: 10 }} disabled={busy || !routineInput.trim()} onPress={() => void onAdd(routineInput.trim()).then(done => { if (done) setRoutineInput(''); })} />
+    <Button title="Add routine" style={{ width: compact ? 112 : 128, minHeight: 48, paddingHorizontal: 10 }} disabled={busy || !routineInput.trim()} onPress={() => { if (submittingRef.current) return; submittingRef.current = true; void onAdd(routineInput.trim()).then(done => { if (done) setRoutineInput(''); }).finally(() => { submittingRef.current = false; }); }} />
   </View>;
 }
 
 export default function TodayScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
-  const n = useNutritionPick(['addRoutine', 'appSettings', 'dynamicExtraCalories', 'goals', 'healthSyncMessage', 'logs', 'profile', 'routines', 'streak', 'todayDate', 'toggleRoutine', 'user', 'waterLogs']);
-  const pullRefresh = usePullRefresh();
+  const n = useNutritionPick(['addRoutine', 'appSettings', 'dynamicExtraCalories', 'goals', 'healthSyncMessage', 'logs', 'profile', 'routines', 'setSelectedDate', 'streak', 'todayDate', 'toggleRoutine', 'user', 'waterLogs']);
   const today = n.todayDate;
   const owner = n.user?.id;
   const [health, setHealth] = useState<HealthSummary | null>(null);
@@ -192,35 +191,49 @@ export default function TodayScreen() {
   const [stepsOpen, setStepsOpen] = useState(false);
   const [sheet, setSheet] = useState<'resources' | 'rewards' | null>(null);
   const [celebration, setCelebration] = useState<string | null>(null);
-  const celebrationCheckedRef = useRef('');
+  const celebrationBusyRef = useRef(false);
+  const routineBusyRef = useRef(new Set<string>());
+  const healthRequestRef = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = width < 380;
 
+  // Steps and active burn are calendar-day readings. The diary date can
+  // lag the calendar date before the day cutoff, so never fall back to the
+  // diary day summary: that showed yesterday's steps as today's after
+  // midnight. The clock state also rolls the greeting and steps over at
+  // midnight and on the hour while Home stays open.
+  const [clock, setClock] = useState(() => ({ date: localDate(), hour: new Date().getHours() }));
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const next = { date: localDate(), hour: new Date().getHours() };
+      setClock(prev => (prev.date === next.date && prev.hour === next.hour ? prev : next));
+    }, 30000);
+    return () => clearInterval(timer);
+  }, []);
+  const refreshHealth = useCallback(async () => {
+    const request = ++healthRequestRef.current;
+    try {
+      const status = await getHealthStatus(owner);
+      if (request !== healthRequestRef.current) return;
+      if (!status.enabled) { setHealth(null); return; }
+      const summary = await readHealthSummary(clock.date, owner).catch(() => null);
+      if (request === healthRequestRef.current) setHealth(summary);
+    } catch {
+      if (request === healthRequestRef.current) setHealth(null);
+    }
+  }, [clock.date, owner]);
   useFocusEffect(useCallback(() => {
     void n.healthSyncMessage;
-    let active = true;
-    void getHealthStatus(owner).then(async status => {
-      if (!active) return;
-      if (!status.enabled) { setHealth(null); return; }
-      const calendarToday = localDate();
-      const [diarySummary, calendarSummary] = await Promise.all([
-        readHealthSummary(today, owner).catch(() => null),
-        calendarToday === today ? Promise.resolve(null) : readHealthSummary(calendarToday, owner).catch(() => null),
-      ]);
-      const summary = diarySummary || calendarSummary ? {
-        date: calendarToday,
-        steps: calendarSummary?.steps ?? diarySummary?.steps ?? null,
-        activeCalories: calendarSummary?.activeCalories ?? diarySummary?.activeCalories ?? null,
-        weightKg: diarySummary?.weightKg ?? calendarSummary?.weightKg ?? null,
-        sleepMinutes: diarySummary?.sleepMinutes ?? null,
-      } : null;
-      if (active) setHealth(summary);
-    }).catch(() => { if (active) setHealth(null); });
-    return () => { active = false; };
-  }, [owner, today, n.healthSyncMessage]));
+    void today; // diary date roll also refreshes health readings
+    void refreshHealth();
+    // Walking with Home open should move the steps card without a pull.
+    const timer = setInterval(() => { void refreshHealth(); }, 60000);
+    return () => clearInterval(timer);
+  }, [refreshHealth, today, n.healthSyncMessage]));
+  const pullRefresh = usePullRefresh(refreshHealth);
 
   const entries = useMemo(() => n.logs.filter(l => l.date === today), [n.logs, today]);
   const total = useMemo(() => sumMacros(entries), [entries]);
@@ -235,6 +248,9 @@ export default function TodayScreen() {
     try { return fiberGoalG(n.profile); } catch { return 30; }
   }, [goal.fiber, n.profile]);
   const catalogueReady = useFoodCatalogueReady();
+  // catalogueReady is a real dependency: microSummary reads the lazily
+  // loaded food catalogue, so totals must recompute once it arrives.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const micros = useMemo(() => microSummary(entries), [entries, catalogueReady]);
   const extraNutrients = useMemo(() => homeNutrientValues(n.appSettings.homeNutrients, entries, goal, micros.rows), [entries, goal, micros.rows, n.appSettings.homeNutrients]);
   const stepsGoal = n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000;
@@ -254,14 +270,16 @@ export default function TodayScreen() {
   const doneCount = targets.filter(t => t.done).length;
   const completedGoals = targets.filter(t => t.done).map(t => t.label).join('|');
   useEffect(() => {
-    if (!completedGoals) return;
-    const checkKey = today + ':' + completedGoals;
-    if (celebrationCheckedRef.current === checkKey) return;
-    celebrationCheckedRef.current = checkKey;
+    // One celebration at a time. When it clears, this runs again and the
+    // next unseen goal from the same meal or walk celebrates too, instead
+    // of being swallowed by a one-shot check key.
+    if (!completedGoals || celebration || celebrationBusyRef.current) return;
+    celebrationBusyRef.current = true;
     let alive = true;
     const storageKey = 'oakawol.phase1.goalCelebrations.' + (owner ?? 'guest') + '.' + today;
     void AsyncStorage.getItem(storageKey).then(async raw => {
-      const seen = new Set<string>(raw ? JSON.parse(raw) as string[] : []);
+      const parsed: unknown = raw ? JSON.parse(raw) : [];
+      const seen = new Set<string>(Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []);
       const next = completedGoals.split('|').find(label => !seen.has(label));
       if (!next) return;
       seen.add(next);
@@ -270,9 +288,9 @@ export default function TodayScreen() {
       setCelebration(next);
       void hapticGoalCelebration();
       void playCelebrationChime();
-    }).catch(() => undefined);
+    }).catch(() => undefined).finally(() => { celebrationBusyRef.current = false; });
     return () => { alive = false; };
-  }, [completedGoals, owner, today]);
+  }, [celebration, completedGoals, owner, today]);
   useEffect(() => {
     if (!celebration) return;
     const timer = setTimeout(() => setCelebration(null), 2400);
@@ -280,16 +298,20 @@ export default function TodayScreen() {
   }, [celebration]);
   const left = Math.round(goal.calories - total.calories);
   const zoneMax = Math.max(goal.calories * 1.25, total.calories * 1.05, 1);
-  const hour = new Date().getHours();
+  const hour = clock.hour;
   const firstName = firstNameFrom(n.profile.displayName);
   const greeting = homeGreeting(hour, firstName).replace(', ', ',\n');
-  const cuteNightLine = nightLine(hour, new Date().getDate());
+  const cuteNightLine = nightLine(hour, Number(clock.date.slice(8)));
+  const fiberRow = micros.rows.find(row => row.key === 'fiber_g');
+  const fiberDisplay = entries.length && fiberRow && !fiberRow.known
+    ? 'Unknown / ' + fiberGoal + ' g'
+    : (entries.length && fiberRow?.known && fiberRow.coveragePct < 100 ? '≥' : '') + Math.round(micros.fiberG) + ' / ' + fiberGoal + ' g';
 
   const act = async (fn: () => Promise<void>) => {
     setBusy(true); setError('');
     try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Please try again.'); } finally { setBusy(false); }
   };
-  const go = (path: '/log' | '/profile') => { void hapticTabSelect(); router.push(path as never); };
+  const go = (path: '/log' | '/profile') => { void hapticTabSelect(); if (path === '/log') n.setSelectedDate(today); router.navigate(path as never); };
   const openSteps = useCallback(() => setStepsOpen(true), []);
   const homeBackdrop = (
     <AmbientGlowBackdrop
@@ -310,7 +332,7 @@ export default function TodayScreen() {
         <IndoreWeather />
       </View>
       <FestivalHomeDecoration />
-      <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={health?.activeCalories ?? burn?.steps ?? null}
+      <StepsPremiumCard steps={steps} goal={stepsGoal} burnKcal={health?.activeCalories ?? (steps === null ? null : burn?.steps ?? null)}
         distanceKm={steps === null ? null : stepsDistanceKm(steps, n.profile.height)} onPress={openSteps} unitSystem={n.appSettings.unitSystem} />
 
       <Card style={{ alignItems: 'center', gap: 12, paddingTop: 20 }}>
@@ -325,11 +347,12 @@ export default function TodayScreen() {
           ))}
         </View>
         <View style={{ width: '100%', gap: 10, paddingTop: 4 }}>
-          {([['Protein', total.protein, goal.protein, C.peach], ['Fiber', micros.fiberG, fiberGoal, C.green]] as const).map(([label, value, target, color]) => (
+          {([['Protein', total.protein, goal.protein, C.peach, Math.round(total.protein) + ' / ' + goal.protein + ' g'],
+            ['Fiber', micros.fiberG, fiberGoal, C.green, fiberDisplay]] as const).map(([label, value, target, color, display]) => (
             <View key={label} style={{ gap: 5 }}>
               <View style={s.row}>
                 <Text style={{ color: C.text, fontSize: 13.5, fontWeight: '700' }}>{label}</Text>
-                <Text style={s.sub}>{Math.round(value)} / {target} g</Text>
+                <Text style={s.sub}>{display}</Text>
               </View>
               <Progress value={target ? value / target : 0} color={color} />
             </View>
@@ -372,7 +395,7 @@ export default function TodayScreen() {
         {n.routines.length ? n.routines.map(routine => {
           const done = routine.doneDates.includes(today);
           return <FeedbackPressable key={routine.id} accessibilityRole="checkbox" accessibilityState={{ checked: done }} accessibilityLabel={'Routine ' + routine.name}
-            onPress={() => void act(async () => { await n.toggleRoutine(routine.id, today); void hapticTabSelect(); })}
+            onPress={() => { if (routineBusyRef.current.has(routine.id)) return; routineBusyRef.current.add(routine.id); void act(async () => { await n.toggleRoutine(routine.id, today); void hapticTabSelect(); }).finally(() => routineBusyRef.current.delete(routine.id)); }}
             style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: done ? (C.bg === '#000000' ? 'rgba(85,217,141,0.12)' : 'rgba(20,128,74,0.08)') : C.cardInner, borderColor: done ? C.green : C.line, borderWidth: 1, borderRadius: 16, padding: 14 }}>
             <View style={{ width: 26, height: 26, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: done ? C.green : C.card, borderColor: done ? C.green : C.line, borderWidth: 1 }}>
               {done && <Check color={C.onAccent} size={15} strokeWidth={3} />}
@@ -430,7 +453,7 @@ export default function TodayScreen() {
             <Text style={{ color: left >= 0 ? C.green : C.danger, fontSize: compact ? 24 : 28, lineHeight: 31, fontWeight: '800', includeFontPadding: true }}>{Math.abs(left).toLocaleString()}<Text style={{ color: C.muted, fontSize: 12, fontWeight: '700' }}> {left >= 0 ? 'left' : 'over'}</Text></Text>
           </View>
           <View style={{ height: 18, borderRadius: 999, backgroundColor: C.cardInner, overflow: 'hidden' }}>
-            <View style={{ position: 'absolute', left: (goal.calories * 0.85 / zoneMax * 100 + '%') as `${number}%`, width: (goal.calories * 0.15 / zoneMax * 100 + '%') as `${number}%`, top: 0, bottom: 0, backgroundColor: C.cardInner }} />
+            <View style={{ position: 'absolute', left: (goal.calories * 0.85 / zoneMax * 100 + '%') as `${number}%`, width: (goal.calories * 0.15 / zoneMax * 100 + '%') as `${number}%`, top: 0, bottom: 0, backgroundColor: C.green + '40' }} />
             <View style={{ width: (Math.min(100, total.calories / zoneMax * 100) + '%') as `${number}%`, height: 18, borderRadius: 999, backgroundColor: total.calories > goal.calories * 1.1 ? C.danger : C.coral }} />
             <View style={{ position: 'absolute', left: (goal.calories / zoneMax * 100 + '%') as `${number}%`, top: 0, bottom: 0, width: 3, backgroundColor: C.text }} />
           </View>
@@ -517,6 +540,7 @@ export default function TodayScreen() {
       <FeedbackPressable accessibilityLabel="Close sheet" onPress={() => setSheet(null)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'flex-end' }}>
         <FeedbackPressable accessible={false} onPress={() => undefined} style={{ overflow: 'hidden', backgroundColor: C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? 'rgba(20, 20, 28, 0.84)' : 'rgba(255, 255, 255, 0.90)', borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.10)', maxHeight: '90%', paddingHorizontal: compact ? 16 : 24, paddingTop: 20, paddingBottom: Math.max(24, insets.bottom + 16), gap: 14 }}>
           <GuardedBlurView intensity={65} tint={C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? 'dark' : 'light'} fallbackColor={C.card} />
+          <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: 14 }} showsVerticalScrollIndicator={false}>
           {sheet === 'resources' ? <>
             <Text style={{ color: C.text, fontSize: 22, fontWeight: '900' }}>Resources</Text>
             {[
@@ -547,6 +571,7 @@ export default function TodayScreen() {
             </View>
           </>}
           <Button title="Close" secondary onPress={() => setSheet(null)} />
+          </ScrollView>
         </FeedbackPressable>
       </FeedbackPressable>
     </Modal>

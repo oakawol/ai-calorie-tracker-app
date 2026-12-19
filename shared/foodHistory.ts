@@ -84,23 +84,51 @@ export function combineFoods(name: string, foods: readonly Food[]): Food {
   const sodiumMg = optionalTotal('sodiumMg');
   const saturatedFat = optionalTotal('saturatedFat');
   const waterMl = optionalTotal('waterMl');
+  // A combined micronutrient is only known when every food reports it.
+  // Summing the foods that happen to report a value would present a partial
+  // total as the whole meal, so unknown stays unknown here too.
   const micronutrients: Food['micronutrients'] = {};
-  for (const food of foods) {
-    for (const [key, value] of Object.entries(food.micronutrients ?? {})) {
-      if (Number.isFinite(value) && value >= 0) micronutrients[key as keyof NonNullable<Food['micronutrients']>] = Math.round(((micronutrients[key as keyof NonNullable<Food['micronutrients']>] ?? 0) + value) * 1000) / 1000;
-    }
+  const microKeys = new Set(foods.flatMap(food => Object.keys(food.micronutrients ?? {})));
+  for (const key of microKeys) {
+    const values = foods.map(food => food.micronutrients?.[key as keyof NonNullable<Food['micronutrients']>]);
+    if (values.some(value => value === undefined || !Number.isFinite(value) || value < 0)) continue;
+    micronutrients[key as keyof NonNullable<Food['micronutrients']>] =
+      Math.round((values as number[]).reduce((sum, value) => sum + value, 0) * 1000) / 1000;
   }
-  const ingredients = foods.flatMap(food => food.ingredients ?? []).map(item => ({ ...item }));
+  // A partial ingredient list would not sum to the routine macros.
+  const ingredients = foods.every(food => food.ingredients?.length)
+    ? foods.flatMap(food => food.ingredients ?? []).map(item => ({ ...item }))
+    : [];
+  const servingGrams = foods.every(food => food.servingGrams !== undefined && Number.isFinite(food.servingGrams) && food.servingGrams > 0)
+    ? Math.round(foods.reduce((sum, food) => sum + food.servingGrams!, 0) * 10) / 10
+    : undefined;
   const missingNutrients = [
     ...(fiber === undefined && foods.some(food => food.fiber === undefined) ? ['fiber'] : []),
     ...(sugar === undefined && foods.some(food => food.sugar === undefined) ? ['sugar'] : []),
+    ...(sodiumMg === undefined && foods.some(food => food.sodiumMg === undefined) ? ['sodium'] : []),
+    ...(saturatedFat === undefined && foods.some(food => food.saturatedFat === undefined) ? ['saturated fat'] : []),
   ];
-  const food: Food = { id: '', name: name.trim(), serving: foods.length === 1 ? foods[0]!.serving : `1 routine (${foods.length} foods)`, source: 'manual', macros,
+  const food: Food = { id: '', name: name.trim(), serving: foods.length === 1 ? foods[0]!.serving : `1 routine (${foods.length} foods)`,
+    source: foods.length === 1 ? foods[0]!.source : 'manual', macros,
+    ...(servingGrams !== undefined && foods.length > 1 ? { servingGrams } : {}),
+    ...(foods.some(food => food.needsPackWeight) ? { needsPackWeight: true } : {}),
     ...(ingredients.length ? { ingredients } : {}),
     ...(missingNutrients.length ? { missingNutrients } : {}),
     ...(fiber !== undefined ? { fiber } : {}), ...(sugar !== undefined ? { sugar } : {}),
     ...(sodiumMg !== undefined ? { sodiumMg: Math.round(sodiumMg) } : {}),
     ...(saturatedFat !== undefined ? { saturatedFat } : {}), ...(waterMl !== undefined ? { waterMl: Math.round(waterMl) } : {}), ...(Object.keys(micronutrients).length ? { micronutrients } : {}),
-    ...(foods.length === 1 ? { image: foods[0]!.image, photoId: foods[0]!.photoId } : {}) };
+    // One saved food keeps its identity, so a packaged favourite still
+    // previews with gram quantity, per 100 g values and label rules.
+    ...(foods.length === 1 ? {
+      image: foods[0]!.image, photoId: foods[0]!.photoId, brand: foods[0]!.brand, foodId: foods[0]!.foodId,
+      category: foods[0]!.category, barcode: foods[0]!.barcode, quantity: foods[0]!.quantity,
+      servingGrams: foods[0]!.servingGrams, generatedSpriteKey: foods[0]!.generatedSpriteKey,
+      favorite: foods[0]!.favorite, sourceName: foods[0]!.sourceName, sourceUrl: foods[0]!.sourceUrl,
+      scanSourceBadges: foods[0]!.scanSourceBadges ? [...foods[0]!.scanSourceBadges] : undefined,
+      scanSourceConfidence: foods[0]!.scanSourceConfidence,
+      nutritionWarnings: foods[0]!.nutritionWarnings ? [...foods[0]!.nutritionWarnings] : undefined,
+      transcript: foods[0]!.transcript,
+      ...(foods[0]!.nutritionPer100g ? { nutritionPer100g: { ...foods[0]!.nutritionPer100g } } : {}),
+    } : {}) };
   return { ...food, id: foodHistoryKey(food) };
 }

@@ -68,6 +68,73 @@ export function formatWaterPairMl(totalMl: number, goalMl: number, unit: WaterUn
   return `${trim(totalMl / 1000, 1)} / ${trim(goalMl / 1000, 1)} L`;
 }
 
+/**
+ * Diary data can arrive from an older build or another device with values
+ * this build never writes. Coerce every setting to a safe value so one bad
+ * field cannot crash Settings or silently disable a consumer.
+ */
+export function normalizeAppSettings(
+  raw: Partial<AppSettingsState> | null | undefined,
+  defaults: AppSettingsState,
+): AppSettingsState {
+  const value = (raw ?? {}) as Record<string, unknown>;
+  const bool = (key: string, fallback: boolean) => typeof value[key] === 'boolean' ? value[key] as boolean : fallback;
+  const num = (key: string, fallback: number, min: number, max: number) => {
+    const parsed = value[key];
+    return typeof parsed === 'number' && Number.isFinite(parsed)
+      ? Math.max(min, Math.min(max, parsed))
+      : fallback;
+  };
+  const clock = (key: string, fallback: string) => {
+    const parsed = value[key];
+    return typeof parsed === 'string' && isValidClockTime(parsed) ? parsed.trim() : fallback;
+  };
+  return {
+    language: typeof value.language === 'string' && value.language.trim() ? value.language : defaults.language,
+    unitSystem: value.unitSystem === 'imperial' ? 'imperial' : 'metric',
+    navigationStyle: value.navigationStyle === 'classic' ? 'classic' : 'floating',
+    soundEffects: bool('soundEffects', defaults.soundEffects),
+    soundVolume: num('soundVolume', defaults.soundVolume, 0, 1),
+    dayCutoffHour: normalizeDayCutoffHour(num('dayCutoffHour', defaults.dayCutoffHour, 0, 6)),
+    dynamicCalories: bool('dynamicCalories', defaults.dynamicCalories),
+    fastingTracker: bool('fastingTracker', defaults.fastingTracker),
+    glassSizeMl: [100, 150, 200, 250, 300].includes(value.glassSizeMl as number)
+      ? value.glassSizeMl as number
+      : defaults.glassSizeMl,
+    waterUnit: value.waterUnit === 'floz' ? 'floz' : 'ml',
+    homeNutrients: Array.isArray(value.homeNutrients)
+      ? [...new Set(value.homeNutrients.filter((item): item is string => typeof item === 'string'))].slice(0, 2)
+      : [...defaults.homeNutrients],
+    wakingTime: clock('wakingTime', defaults.wakingTime),
+    sleepingTime: clock('sleepingTime', defaults.sleepingTime),
+    reminderFrequency: Math.round(num('reminderFrequency', defaults.reminderFrequency, 1, 6)),
+    automaticReminders: bool('automaticReminders', defaults.automaticReminders),
+    healthSourcePriority: Array.isArray(value.healthSourcePriority)
+      ? [...new Set(value.healthSourcePriority.filter((item): item is string => typeof item === 'string'))]
+      : [...defaults.healthSourcePriority],
+  };
+}
+
+/**
+ * Age in whole years for a YYYY-MM-DD date of birth, judged on the local
+ * calendar day. Parsing as UTC keeps IST mornings from shifting the day.
+ * Returns null for a malformed, impossible or future date.
+ */
+export function ageFromDateOfBirth(dob: string, today: Date = new Date()): number | null {
+  const text = String(dob ?? '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return null;
+  const parsed = new Date(`${text}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== text) return null;
+  const birthYear = parsed.getUTCFullYear();
+  const birthMonth = parsed.getUTCMonth();
+  const birthDay = parsed.getUTCDate();
+  let age = today.getFullYear() - birthYear;
+  const birthdayPassed = today.getMonth() > birthMonth
+    || (today.getMonth() === birthMonth && today.getDate() >= birthDay);
+  if (!birthdayPassed) age -= 1;
+  return age < 0 ? null : age;
+}
+
 export function normalizeDayCutoffHour(value: number): number {
   return Number.isFinite(value) ? Math.max(0, Math.min(6, Math.round(value))) : 0;
 }

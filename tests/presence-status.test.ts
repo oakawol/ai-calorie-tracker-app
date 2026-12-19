@@ -20,6 +20,11 @@ describe('last seen label', () => {
     expect(lastSeenLabel(at(2025, 10, 20, 9, 15), now)).toMatch(/^Last seen 20 Nov 2025 /);
   });
 
+  it('never shows a future time from a fast server clock', () => {
+    expect(lastSeenLabel(now + 3600000, now)).toMatch(/^Last seen today /);
+    expect(lastSeenLabel(now + 3600000, now)).not.toContain('1:51');
+  });
+
   it('never invents a time when nothing is stored', () => {
     expect(lastSeenLabel(undefined, now)).toBe('Last seen a while ago');
     expect(memberPresenceLabel({ userId: 'a', online: true }, now)).toBe('Active now');

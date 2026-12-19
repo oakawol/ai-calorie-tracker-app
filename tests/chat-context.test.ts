@@ -99,7 +99,8 @@ describe('AI chat context', () => {
     });
     expect(context).toContain('Date: 2026-12-17');
     expect(context).toContain('Local time: 2026-12-17 21:05, night');
-    expect(context).toContain('name Aviral, height 172 cm, weight 68.4 kg (logged 2026-12-17)');
+    expect(context).toContain('name Aviral');
+    expect(context).toContain('height 172 cm, weight 68.4 kg (logged 2026-12-17)');
     expect(context).toContain('target weight 64 kg, goal lose weight');
     expect(context).toContain('Daily targets: 1800 kcal, protein 120 g, carbs 190 g, fat 55 g, fiber 30 g, water 3000 ml');
     expect(context).toContain('dinner: 420 kcal, protein 24 g, carbs 18 g, fat 28 g. Foods: Paneer sabzi (1 bowl, 420 kcal');

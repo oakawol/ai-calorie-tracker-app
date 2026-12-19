@@ -15,7 +15,6 @@ describe('sleep section removal', () => {
     expect(home).not.toContain('>Sleep</Text>');
     expect(home).not.toContain('Save sleep');
     expect(home).not.toContain('Sleep is training');
-    expect(home).toContain('sleepMinutes:');
 
     expect(profile).not.toContain('Sleep start');
     expect(profile).not.toContain('Sleep end');

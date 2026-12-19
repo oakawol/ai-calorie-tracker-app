@@ -14,11 +14,20 @@ const dayNumber = (date: string) => {
   return Date.UTC(year!, month! - 1, day!) / 86400000;
 };
 
+const isValidEntry = (item: WeightEntry) => {
+  if (!Number.isFinite(item.weight) || item.weight <= 0) return false;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(item.date);
+  if (!match) return false;
+  const parsed = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return parsed.getUTCFullYear() === Number(match[1]) && parsed.getUTCMonth() === Number(match[2]) - 1 && parsed.getUTCDate() === Number(match[3]);
+};
+
 export function buildWeightChart(entries: WeightEntry[], targetWeight: number) {
-  const data = [...entries].sort((a, b) => a.date.localeCompare(b.date));
-  const values = [...data.map((item) => item.weight), targetWeight].filter(Number.isFinite);
-  const rawMin = values.length ? Math.min(...values) : targetWeight - 1;
-  const rawMax = values.length ? Math.max(...values) : targetWeight + 1;
+  const data = entries.filter(isValidEntry).sort((a, b) => a.date.localeCompare(b.date));
+  const safeTarget = Number.isFinite(targetWeight) && targetWeight > 0 ? targetWeight : (data.at(-1)?.weight ?? 0);
+  const values = [...data.map((item) => item.weight), safeTarget].filter((value) => Number.isFinite(value) && value > 0);
+  const rawMin = values.length ? Math.min(...values) : 0;
+  const rawMax = values.length ? Math.max(...values) : 1;
   const span = rawMax - rawMin;
   const padding = Math.max(0.5, span * 0.16);
   const min = Math.floor((rawMin - padding) * 2) / 2;
@@ -54,8 +63,8 @@ export function buildWeightChart(entries: WeightEntry[], targetWeight: number) {
     points,
     line,
     area,
-    targetY: yFor(targetWeight),
+    targetY: yFor(safeTarget),
     change: latest !== undefined && first !== undefined && data.length > 1 ? latest - first : null,
-    remaining: latest === undefined ? null : Math.abs(latest - targetWeight),
+    remaining: latest === undefined || safeTarget <= 0 ? null : Math.abs(latest - safeTarget),
   };
 }

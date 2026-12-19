@@ -16,6 +16,7 @@ import {
 
 const picker = readFileSync('client/EmojiReactionPicker.tsx', 'utf8');
 const overlay = readFileSync('client/MessageActionOverlay.tsx', 'utf8');
+const swipe = readFileSync('client/MessageSwipe.tsx', 'utf8');
 
 describe('emoji reaction picker', () => {
   it('ships a large categorized dataset', () => {
@@ -54,6 +55,33 @@ describe('emoji reaction picker', () => {
     expect(parseStoredEmojis('["🔥","🔥","😂"]', [])).toEqual(['🔥', '😂']);
     expect(parseStoredEmojis('not json', DEFAULT_QUICK_REACTIONS, 6)).toEqual(DEFAULT_QUICK_REACTIONS);
     expect(parseStoredEmojis('["🔥"]', DEFAULT_QUICK_REACTIONS, 6)).toEqual(DEFAULT_QUICK_REACTIONS);
+    expect(parseStoredEmojis('["this is not an emoji at all","🔥"]', [])).toEqual(['🔥']);
+    expect(parseStoredEmojis('[" ","🔥"]', [])).toEqual(['🔥']);
+  });
+
+  it('ranks exact search matches first and drops substring noise', () => {
+    expect(searchEmojis('fire')[0]?.[0]).toBe('🔥');
+    expect(searchEmojis('thumbs up')[0]?.[0]).toBe('👍');
+    expect(searchEmojis('thumbs-up')[0]?.[0]).toBe('👍');
+    expect(searchEmojis('cat').map(entry => entry[0])).toContain('🐱');
+    expect(searchEmojis('cat').map(entry => entry[0])).not.toContain('🪪');
+    expect(searchEmojis('key')[0]?.[0]).toBe('🔑');
+    expect(searchEmojis('key').map(entry => entry[0])).not.toContain('🐒');
+    expect(searchEmojis('ok').map(entry => entry[0])).toContain('👌');
+    expect(searchEmojis('ok').map(entry => entry[0])).not.toContain('🍪');
+    expect(searchEmojis('birthday').map(entry => entry[0])).toContain('🎂');
+    expect(searchEmojis('coffee').map(entry => entry[0])).toContain('☕');
+    expect(searchEmojis('party').map(entry => entry[0])).toContain('🎉');
+    expect(searchEmojis('🔥').map(entry => entry[0])).toEqual(['🔥']);
+  });
+
+  it('includes every default quick reaction and common missing emojis', () => {
+    const have = new Set(EMOJI_DATA.map(entry => entry[0]));
+    for (const emoji of DEFAULT_QUICK_REACTIONS) expect(have.has(emoji)).toBe(true);
+    for (const emoji of ['👍', '👎', '👏', '👌', '👀', '👑', '💎', '🎂', '🎉', '🎁', '👋']) {
+      expect(have.has(emoji)).toBe(true);
+    }
+    expect(have.size).toBe(EMOJI_DATA.length);
   });
 
   it('matches the Instagram sheet layout and stays virtualized', () => {
@@ -70,6 +98,32 @@ describe('emoji reaction picker', () => {
     expect(overlay).toContain('onPress={onClose}');
     expect(overlay).toContain('onStartShouldSetResponder={() => true}');
     expect(picker).toContain('gesture.dy > 64');
+    expect(picker).toContain('gesture.vy > 1.2');
     expect(picker).toContain('onStartShouldSetResponder={() => true}');
+  });
+
+  it('does not send a reaction when the finger slides off the button', () => {
+    const pressOut = overlay.slice(overlay.indexOf('onPressOut='), overlay.indexOf('onPress={() => {', overlay.indexOf('onPressOut=')));
+    expect(pressOut).not.toContain('send(');
+    expect(overlay).toContain('send({ burst: true })');
+  });
+
+  it('fits narrow Android screens and avoids the search keyboard', () => {
+    expect(picker).toContain('quickButton: { flex: 1, maxWidth: 54');
+    expect(picker).toContain('categoryButton: { flex: 1, maxWidth: 40');
+    expect(overlay).toContain('KeyboardAvoidingView');
+    expect(overlay).toContain('chatKeyboardBehavior(Platform.OS)');
+  });
+
+  it('guards rapid menu taps and prefs load races', () => {
+    expect(overlay).toContain('claimMenuAction');
+    expect(overlay).toContain('prefsLoadedRef');
+    expect(overlay).toContain('addRecentReaction(prefs.recent, emoji)');
+  });
+
+  it('stops the swipe spring on grab and ignores hold then drag', () => {
+    expect(swipe).toContain('translateX.stopAnimation()');
+    expect(swipe).toContain('heldBeforeDrag');
+    expect(swipe).toContain('disabledRef.current');
   });
 });

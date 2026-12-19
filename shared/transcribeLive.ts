@@ -44,8 +44,8 @@ export function liveTranscriptText(finalText: string, interimText: string): stri
 }
 
 export function formatVoiceTimer(seconds: number): string {
-  const safe = Math.max(0, Math.min(60, Math.floor(seconds)));
-  return `0:${String(safe).padStart(2, '0')}`;
+  const safe = Math.max(0, Math.min(180, Math.floor(seconds) || 0));
+  return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, '0')}`;
 }
 
 export function pcm16WaveformLevel(bytes: Uint8Array): number {

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Text, TextInput, useColorScheme, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Gamepad2, RotateCcw, Trophy } from 'lucide-react-native';
@@ -6,7 +6,7 @@ import { useAppTheme } from '../src/theme/ThemeContext';
 import { FeedbackPressable } from './Motion';
 import { hapticStrongSelection } from '../src/utils/haptics';
 import {
-  CHAT_GAME_LABELS, chatGameSide,
+  CHAT_GAME_LABELS, chatGameSide, isChatGameInviteExpired,
   type ChatGameAction, type ChatGameSide, type ChatGameState,
 } from '../shared/chatGames';
 
@@ -48,34 +48,78 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
   const { colors } = useAppTheme();
   const dark = useColorScheme() !== 'light';
   const [guess, setGuess] = useState('');
-  // A typed guess must not leak into the rematch round on the same card.
-  useEffect(() => { setGuess(''); }, [game.round]);
+  // A typed guess must not leak into the rematch round, another account,
+  // or the next turn on the same card. Clearing on guesses.length (not on
+  // tap) keeps the typed value if the move fails and must be retried.
+  const guessCount = game.board.guesses?.length ?? 0;
+  useEffect(() => { setGuess(''); }, [game.round, guessCount, me]);
+  // Local pending lock. Optimistic tic-tac-toe / connect-four moves do
+  // not set the parent busy flag, so Leave and Rematch stayed tappable
+  // while the move was still in flight and the tap was silently dropped
+  // by the parent in-flight guard. Lock this card until the server state
+  // arrives (version change), a non-optimistic busy cycle completes, an
+  // optimistic rollback restores the exact game object we sent from, or
+  // a safety timeout passes (the parent may have ignored the action
+  // because another game was busy, so no state change will ever come).
+  const [pending, setPending] = useState(false);
+  const pendingRef = useRef<{ version: number; game: ChatGameState; sawDifferent: boolean; sawBusy: boolean } | null>(null);
+  useEffect(() => {
+    const sent = pendingRef.current;
+    if (!sent) return;
+    if (game.version !== sent.version) {
+      pendingRef.current = null;
+      setPending(false);
+      return;
+    }
+    if (game !== sent.game) sent.sawDifferent = true;
+    else if (sent.sawDifferent) {
+      pendingRef.current = null;
+      setPending(false);
+      return;
+    }
+    if (busy) sent.sawBusy = true;
+    else if (sent.sawBusy) {
+      pendingRef.current = null;
+      setPending(false);
+    }
+  }, [busy, game]);
+  useEffect(() => {
+    if (!pending) return undefined;
+    const timer = setTimeout(() => {
+      pendingRef.current = null;
+      setPending(false);
+    }, 8000);
+    return () => clearTimeout(timer);
+  }, [pending]);
+  const effectiveBusy = busy || pending;
+  const status = isChatGameInviteExpired(game, Date.now()) ? 'expired' : game.status;
   const side = chatGameSide(game, me);
   const board = game.board;
   const label = CHAT_GAME_LABELS[game.gameType];
-  const nameOf = (value: ChatGameSide | null | undefined) => (value === 'host' ? game.hostName : value === 'guest' ? game.guestName || 'Player two' : '');
-  const myTurn = game.status === 'active' && !!side && board.turn === side;
+  const nameOf = (value: ChatGameSide | null | undefined) => (value === 'host' ? game.hostName || 'Player one' : value === 'guest' ? game.guestName || 'Player two' : 'Player');
+  const myTurn = status === 'active' && !!side && board.turn === side;
   const glass = dark ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.62)';
   const line = dark ? 'rgba(255,255,255,0.14)' : 'rgba(15,15,25,0.10)';
   const cellBg = dark ? 'rgba(255,255,255,0.08)' : 'rgba(15,15,25,0.06)';
 
   const act = (action: ChatGameAction) => {
-    if (busy) return;
+    if (effectiveBusy || !me) return;
     void hapticStrongSelection();
-    if (game.gameType === 'number-guess' && action.type === 'move') setGuess('');
+    pendingRef.current = { version: game.version, game, sawDifferent: false, sawBusy: false };
+    setPending(true);
     onAction(action);
   };
 
   const statusText = (() => {
-    if (game.status === 'invited') {
+    if (status === 'invited') {
       if (side === 'host') return 'Waiting for a player to accept';
       if (game.declinedBy.includes(me)) return 'You declined this invite';
       return `${game.hostName} invited you to play`;
     }
-    if (game.status === 'declined') return 'Invite declined';
-    if (game.status === 'expired') return 'Invite expired';
-    if (game.status === 'abandoned') return `${nameOf(game.leftBy)} left. No winner`;
-    if (game.status === 'finished') {
+    if (status === 'declined') return 'Invite declined';
+    if (status === 'expired') return 'Invite expired';
+    if (status === 'abandoned') return `${nameOf(game.leftBy)} left. No winner`;
+    if (status === 'finished') {
       if (game.winner === 'draw') return 'Round drawn';
       return `${nameOf(game.winner)} won this round`;
     }
@@ -97,14 +141,14 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
     <FeedbackPressable
       accessibilityRole="button"
       accessibilityLabel={text}
-      disabled={busy || disabled}
+      disabled={effectiveBusy || disabled}
       onPress={() => act(action)}
       style={{
         flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 44,
         borderRadius: 999, paddingHorizontal: 14, paddingVertical: 10,
         backgroundColor: primary ? HOST_COLOR : cellBg,
         borderWidth: 1, borderColor: primary ? HOST_COLOR : line,
-        opacity: busy || disabled ? 0.45 : 1,
+        opacity: effectiveBusy || disabled ? 0.45 : 1,
       }}
     >
       <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ color: primary ? '#FFFFFF' : colors.text, fontSize: 14, fontWeight: '900' }}>{text}</Text>
@@ -112,12 +156,12 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
   );
 
   const renderBoard = () => {
-    if (game.status === 'invited' || game.status === 'declined' || game.status === 'expired') {
+    if (status === 'invited' || status === 'declined' || status === 'expired') {
       return (
         <View style={{ alignItems: 'center', paddingVertical: 14, gap: 6 }}>
           <Text style={{ fontSize: 52, lineHeight: 60 }}>{GAME_EMOJI[game.gameType]}</Text>
           <Text style={{ color: colors.muted, fontSize: 13, lineHeight: 18, textAlign: 'center' }}>
-            {game.status === 'invited' ? 'The board opens here after accept' : 'Start a fresh invite from the plus menu'}
+            {status === 'invited' ? 'The board opens here after accept' : 'Start a fresh invite from the plus menu'}
           </Text>
         </View>
       );
@@ -132,7 +176,7 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
                 key={index}
                 accessibilityRole="button"
                 accessibilityLabel={`Square ${index + 1}${cell ? ` taken by ${nameOf(cell)}` : ''}`}
-                disabled={busy || !myTurn || !!cell}
+                disabled={effectiveBusy || !myTurn || !!cell}
                 hitSlop={0}
                 pressRetentionOffset={24}
                 android_ripple={null}
@@ -167,7 +211,7 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
                     key={column}
                     accessibilityRole="button"
                     accessibilityLabel={`Drop in column ${column + 1}`}
-                    disabled={busy || !myTurn || !!board.cells?.[column]}
+                    disabled={effectiveBusy || !myTurn || !!board.cells?.[column]}
                     hitSlop={0}
                     pressRetentionOffset={24}
                     android_ripple={null}
@@ -197,7 +241,7 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
               <View key={value} style={{ alignItems: 'center', gap: 5 }}>
                 <View style={{ width: 72, height: 72, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: cellBg, borderWidth: 1, borderColor: line }}>
                   <Text style={{ fontSize: 38, lineHeight: 46 }}>
-                    {game.status === 'finished' || reveal && !board.chosen?.host && !board.chosen?.guest
+                    {status === 'finished' || reveal && !board.chosen?.host && !board.chosen?.guest
                       ? emojiOf(reveal?.[value])
                       : board.chosen?.[value] ? '🔒' : '❔'}
                   </Text>
@@ -206,14 +250,15 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
               </View>
             ))}
           </View>
-          {game.status === 'active' && !!side && !board.myChoice && (
+          {status === 'active' && !!side && !board.myChoice && (
             <View style={{ flexDirection: 'row', gap: 8 }}>
               {(['rock', 'paper', 'scissors'] as const).map(choice => (
                 <FeedbackPressable
                   key={choice}
                   accessibilityRole="button"
                   accessibilityLabel={choice}
-                  disabled={busy}
+                  hitSlop={0}
+                  disabled={effectiveBusy}
                   onPress={() => act({ type: 'move', choice })}
                   style={{ flex: 1, alignItems: 'center', gap: 3, paddingVertical: 10, borderRadius: 18, backgroundColor: cellBg, borderWidth: 1, borderColor: line }}
                 >
@@ -223,14 +268,18 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
               ))}
             </View>
           )}
-          {!!reveal && game.status === 'active' && (
+          {!!reveal && status === 'active' && (
             <Text style={{ color: colors.muted, fontSize: 12.5, textAlign: 'center' }}>Draw. Choose again</Text>
           )}
         </View>
       );
     }
     if (game.gameType === 'dice') {
-      const rolls = board.lastRolls;
+      // lastRolls is the previous tie. Once either player rolls again it
+      // must not look like the new secret roll.
+      const rolls = status === 'finished' || (!board.rolled?.host && !board.rolled?.guest)
+        ? board.lastRolls
+        : null;
       const rolledMine = side ? (side === 'host' ? board.rolled?.host : board.rolled?.guest) : false;
       return (
         <View style={{ gap: 12 }}>
@@ -244,10 +293,10 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
               </View>
             ))}
           </View>
-          {!!rolls && game.status === 'active' && (
+          {!!rolls && status === 'active' && (
             <Text style={{ color: colors.muted, fontSize: 12.5, textAlign: 'center' }}>Tie. Roll again</Text>
           )}
-          {game.status === 'active' && !!side && !rolledMine && (
+          {status === 'active' && !!side && !rolledMine && (
             <View style={{ flexDirection: 'row' }}>{button('Roll dice', { type: 'move' }, true)}</View>
           )}
         </View>
@@ -255,12 +304,17 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
     }
     if (game.gameType === 'number-guess') {
       const guesses = board.guesses || [];
+      const guessValue = Number(guess);
+      const alreadyGuessed = !!guess && guesses.some(entry => entry.value === guessValue);
+      const guessValid = !!guess && guessValue >= 1 && guessValue <= 100 && !alreadyGuessed;
       return (
         <View style={{ gap: 11 }}>
           <View style={{ alignItems: 'center', gap: 3 }}>
-            <Text style={{ fontSize: 40, lineHeight: 48 }}>{game.status === 'finished' ? '🎯' : '🔢'}</Text>
+            <Text style={{ fontSize: 40, lineHeight: 48 }}>{status === 'finished' ? '🎯' : '🔢'}</Text>
             <Text style={{ color: colors.text, fontSize: 15, fontWeight: '900' }}>
-              {game.status === 'finished' ? `The number was ${board.target}` : 'I picked a number from 1 to 100'}
+              {status === 'finished'
+                ? (typeof board.target === 'number' ? `The number was ${board.target}` : 'Round over')
+                : status === 'abandoned' ? 'This game ended early' : 'I picked a number from 1 to 100'}
             </Text>
             <Text style={{ color: colors.muted, fontSize: 12.5 }}>{guesses.length} guesses so far</Text>
           </View>
@@ -275,7 +329,7 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
               ))}
             </View>
           )}
-          {game.status === 'active' && myTurn && (
+          {status === 'active' && myTurn && (
             <View style={{ flexDirection: 'row', gap: 8, alignItems: 'stretch' }}>
               <TextInput
                 value={guess}
@@ -284,6 +338,9 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
                 placeholder="1 to 100"
                 placeholderTextColor={colors.muted}
                 accessibilityLabel="Your number guess"
+                editable={!effectiveBusy}
+                returnKeyType="done"
+                onSubmitEditing={() => { if (guessValid) act({ type: 'move', value: guessValue }); }}
                 style={{
                   flex: 1, minHeight: 48, borderRadius: 999, paddingHorizontal: 16,
                   color: colors.text, fontSize: 16, fontWeight: '800', textAlign: 'center',
@@ -291,7 +348,7 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
                 }}
               />
               <View style={{ flex: 1, flexDirection: 'row' }}>
-                {button('Guess', { type: 'move', value: Number(guess) }, true, !guess || Number(guess) < 1 || Number(guess) > 100)}
+                {button(alreadyGuessed ? 'Already guessed' : 'Guess', { type: 'move', value: guessValue }, true, !guessValid)}
               </View>
             </View>
           )}
@@ -309,7 +366,14 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
                 key={index}
                 accessibilityRole="button"
                 accessibilityLabel={face ? `Card ${face}` : `Face down card ${index + 1}`}
-                disabled={busy || !myTurn || matched || flipped}
+                hitSlop={0}
+                pressRetentionOffset={24}
+                android_ripple={null}
+                // A missed pair stays face up with flipped.length === 2 and
+                // the turn already passed. The server turns it back down on
+                // the next first flip, so those two cards must stay tappable.
+                // Only a single face-up card (mid-turn) is locked.
+                disabled={effectiveBusy || !myTurn || matched || (flipped && (board.flipped?.length ?? 0) < 2)}
                 onPress={() => act({ type: 'move', card: index })}
                 style={{
                   flexBasis: '22%', flexGrow: 1, aspectRatio: 0.82, borderRadius: 16,
@@ -354,7 +418,7 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
               Round {game.round} · {statusText}
             </Text>
           </View>
-          {game.status === 'finished' && game.winner && game.winner !== 'draw' && (
+          {status === 'finished' && game.winner && game.winner !== 'draw' && (
             <Trophy size={22} color="#EAB308" strokeWidth={2.2} />
           )}
         </View>
@@ -365,22 +429,22 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
             <Text style={{ color: colors.text, fontSize: 15, fontWeight: '900', fontVariant: ['tabular-nums'] }}>
               {game.score.host} : {game.score.guest}
             </Text>
-            <Text numberOfLines={1} style={{ flex: 1, textAlign: 'right', color: GUEST_COLOR, fontSize: 12.5, fontWeight: '900' }}>{game.guestName}</Text>
+            <Text numberOfLines={1} style={{ flex: 1, textAlign: 'right', color: GUEST_COLOR, fontSize: 12.5, fontWeight: '900' }}>{nameOf('guest')}</Text>
           </View>
         )}
 
         {renderBoard()}
 
-        {game.status === 'invited' && side !== 'host' && !game.declinedBy.includes(me) && (
+        {status === 'invited' && !!me && side !== 'host' && !game.declinedBy.includes(me) && (
           <View style={{ flexDirection: 'row', gap: 8 }}>
             {button('Decline', { type: 'decline' })}
             {button('Accept', { type: 'accept' }, true)}
           </View>
         )}
-        {game.status === 'invited' && side === 'host' && (
+        {status === 'invited' && side === 'host' && (
           <View style={{ flexDirection: 'row' }}>{button('Cancel invite', { type: 'cancel' })}</View>
         )}
-        {game.status === 'finished' && !!side && (
+        {status === 'finished' && !!side && (
           <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
             <RotateCcw size={18} color={colors.muted} strokeWidth={2.2} />
             {game.rematchRequestedBy === side
@@ -388,18 +452,18 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
               : button(game.rematchRequestedBy ? 'Accept rematch' : 'Rematch', { type: 'rematch' }, true)}
           </View>
         )}
-        {game.status === 'active' && !!side && (
+        {status === 'active' && !!side && (
           <FeedbackPressable
             accessibilityRole="button"
             accessibilityLabel="Leave game"
-            disabled={busy}
+            disabled={effectiveBusy}
             onPress={() => act({ type: 'leave' })}
-            style={{ alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 5 }}
+            style={{ alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 5, opacity: effectiveBusy ? 0.45 : 1 }}
           >
             <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '800' }}>Leave game</Text>
           </FeedbackPressable>
         )}
-        {!side && game.status === 'active' && (
+        {!side && status === 'active' && (
           <Text style={{ color: colors.muted, fontSize: 12, textAlign: 'center' }}>You are watching this game</Text>
         )}
       </View>

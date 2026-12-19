@@ -6,9 +6,8 @@ import { Check, ChevronDown, ChevronUp, HeartHandshake, Search, Share2 } from 'l
 import { useNutritionPick } from '../../src/store';
 import { hapticStrongSelection, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
 import { getReminderSettings, setRemindersEnabled } from '../../src/services/notifications';
-import { formatWaterMl, heightCmFromInput, heightValueCm, isValidClockTime } from '../../shared/appSettingsLogic';
+import { ageFromDateOfBirth, formatWaterMl, heightCmFromInput, heightValueCm, isValidClockTime } from '../../shared/appSettingsLogic';
 import { playPopSound, setSoundSettings } from '../../src/utils/sounds';
-import PixelAvatar from '../PixelAvatar';
 import ProfileAvatar from '../ProfileAvatar';
 import ProfilePhotoEditor from '../ProfilePhotoEditor';
 import NativeIntegrationsCard from '../NativeIntegrationsCard';
@@ -185,6 +184,45 @@ export default function SettingsScreen() {
     setMessage('');
   }, [n.appSettings.unitSystem, n.profile.bodyFatPct, n.profile.calculationBasis, n.profile.displayName, n.profile.height, n.profile.sex, n.user?.id]);
 
+  // Untouched personal-info fields follow the saved profile and unit system
+  // when they change elsewhere, so Save cannot revert a newer value with a
+  // stale field. Fields the user edited keep their typed value.
+  const prevFormSourceRef = useRef({
+    name: n.profile.displayName, height: n.profile.height, sex: n.profile.sex,
+    basis: n.profile.calculationBasis, bodyFat: n.profile.bodyFatPct,
+    unitSystem: n.appSettings.unitSystem,
+  });
+  useEffect(() => {
+    const prev = prevFormSourceRef.current;
+    const source = {
+      name: n.profile.displayName, height: n.profile.height, sex: n.profile.sex,
+      basis: n.profile.calculationBasis, bodyFat: n.profile.bodyFatPct,
+      unitSystem: n.appSettings.unitSystem,
+    };
+    if (name === prev.name && source.name !== prev.name) setName(source.name);
+    if (pendingSex === prev.sex && source.sex !== prev.sex) setPendingSex(source.sex);
+    if (pendingBasis === prev.basis && source.basis !== prev.basis) setPendingBasis(source.basis);
+    const prevBodyFat = prev.bodyFat === undefined ? null : Math.round(prev.bodyFat);
+    const nextBodyFat = source.bodyFat === undefined ? null : Math.round(source.bodyFat);
+    if (bodyFat === prevBodyFat && nextBodyFat !== prevBodyFat) setBodyFat(nextBodyFat);
+    if (source.unitSystem !== prev.unitSystem) {
+      const nextUnit = source.unitSystem === 'imperial' ? 'ft' : 'cm';
+      const currentCm = Number(heightInput) > 0
+        ? heightCmFromInput(Number(heightInput), heightUnit === 'ft' ? 'imperial' : 'metric')
+        : source.height;
+      setHeightUnit(nextUnit);
+      setHeightInput(String(Math.round(heightValueCm(currentCm, source.unitSystem))));
+    } else if (source.height !== prev.height) {
+      const shownCm = Number(heightInput) > 0
+        ? Math.round(heightCmFromInput(Number(heightInput), heightUnit === 'ft' ? 'imperial' : 'metric'))
+        : null;
+      if (shownCm === Math.round(prev.height)) {
+        setHeightInput(String(Math.round(heightValueCm(source.height, heightUnit === 'ft' ? 'imperial' : 'metric'))));
+      }
+    }
+    prevFormSourceRef.current = source;
+  }, [bodyFat, heightInput, heightUnit, n.appSettings.unitSystem, n.profile.bodyFatPct, n.profile.calculationBasis, n.profile.displayName, n.profile.height, n.profile.sex, name, pendingBasis, pendingSex]);
+
   const saveLocal = async (nextPhone: string, nextDob: string) => {
     await AsyncStorage.setItem(localKey(n.user?.id), JSON.stringify({ phone: nextPhone, dob: nextDob }));
   };
@@ -221,10 +259,14 @@ export default function SettingsScreen() {
   }, [search, visibleSections]);
 
   useEffect(() => { setWakingTimeInput(String(settings.wakingTime ?? '8:00 AM')); }, [settings.wakingTime]);
-  const wakingDraftRef = useRef({ input: wakingTimeInput, saved: settings.wakingTime, update: n.updateAppSettings });
-  wakingDraftRef.current = { input: wakingTimeInput, saved: settings.wakingTime, update: n.updateAppSettings };
+  const wakingDraftRef = useRef({ input: wakingTimeInput, saved: settings.wakingTime, update: n.updateAppSettings, accountId: n.user?.id });
+  wakingDraftRef.current = { input: wakingTimeInput, saved: settings.wakingTime, update: n.updateAppSettings, accountId: n.user?.id };
+  const latestAccountRef = useRef(n.user?.id);
+  latestAccountRef.current = n.user?.id;
   useEffect(() => () => {
     const draft = wakingDraftRef.current;
+    // Never save one account's waking draft into the next account.
+    if (draft.accountId !== latestAccountRef.current) return;
     const wakingTime = draft.input.trim();
     if (isValidClockTime(wakingTime) && wakingTime !== draft.saved) void draft.update({ wakingTime }).catch(() => undefined);
   }, []);
@@ -298,8 +340,8 @@ export default function SettingsScreen() {
               <Text style={s.sub}>{n.user ? 'Email is verified through your sign in. Changing email is not available in this build.' : 'Sign in to verify an email for sync and weekly reports.'}</Text>
               <Field label="Phone with country code" value={phone} onChange={setPhone} />
               <Text style={s.sub}>Phone is stored only on this device for now. WhatsApp verification is not connected yet, so no code is sent.</Text>
-              <Field label="Date of birth" value={dob} onChange={setDob} />
-              <Text style={s.sub}>Date of birth is stored only on this device. Age in your profile still drives calculations.</Text>
+              <Field label="Date of birth YYYY-MM-DD" value={dob} onChange={setDob} />
+              <Text style={s.sub}>Date of birth is stored only on this device. Saving updates your profile age from this date for calculations.</Text>
               <GenderOptions value={pendingSex} calculationBasis={pendingBasis} onChange={(sex, calculationBasis) => { setPendingSex(sex); setPendingBasis(calculationBasis); }} />
               <ChoiceRow
                 label="Height unit"
@@ -324,15 +366,17 @@ export default function SettingsScreen() {
                 const phoneDigits = cleanPhone.replace(/\D/g, '').length;
                 if (cleanPhone && (!/^\+?[0-9][0-9 ()-]{6,19}$/.test(cleanPhone) || phoneDigits < 7 || phoneDigits > 15)) { setMessage('Enter a valid phone number with country code, or leave it blank.'); return; }
                 const cleanDob = dob.trim();
-                // Parse as UTC: local midnight in IST is the previous UTC day, which rejected every valid date.
-                const dobDate = cleanDob ? new Date(`${cleanDob}T00:00:00Z`) : null;
-                if (cleanDob && (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDob) || !dobDate || Number.isNaN(dobDate.getTime()) || dobDate.toISOString().slice(0, 10) !== cleanDob || dobDate.getTime() > Date.now() || dobDate.getUTCFullYear() < new Date().getUTCFullYear() - 120)) {
+                const dobAge = cleanDob ? ageFromDateOfBirth(cleanDob) : null;
+                if (cleanDob && dobAge === null) {
                   setMessage('Enter a real date of birth as YYYY-MM-DD, or leave it blank.'); return;
+                }
+                if (dobAge !== null && (dobAge < 18 || dobAge > 100)) {
+                  setMessage('Date of birth should give an age between 18 and 100 years.'); return;
                 }
                 void (async () => {
                   let profileSaved = false;
                   try {
-                    await n.updateProfile({ displayName: cleanName, height: heightCm, sex: pendingSex, calculationBasis: pendingBasis });
+                    await n.updateProfile({ displayName: cleanName, height: heightCm, sex: pendingSex, calculationBasis: pendingBasis, ...(dobAge !== null ? { age: dobAge } : {}) });
                     profileSaved = true;
                     await saveLocal(cleanPhone, cleanDob);
                     setPhone(cleanPhone);
@@ -397,7 +441,12 @@ export default function SettingsScreen() {
                 label="Dynamic Calories"
                 detail="Adjusts your eating target with daily steps and activity."
                 value={n.dynamicCaloriesEnabled}
-                onChange={(dynamicCalories) => { void n.updateAppSettings({ dynamicCalories }); void n.updateProfile({ dynamicCalories }); }}
+                onChange={(dynamicCalories) => {
+                  void (async () => {
+                    await n.updateProfile({ dynamicCalories });
+                    await n.updateAppSettings({ dynamicCalories });
+                  })().catch((error) => setMessage(error instanceof Error ? error.message : 'Dynamic Calories could not save.'));
+                }}
               />
               <ToggleRow label="Fasting tracker" detail="Shows a fasting timer on the Nutrition tab." value={settings.fastingTracker} onChange={(fastingTracker) => void n.updateAppSettings({ fastingTracker })} />
               <ChoiceRow label="Hydration unit" options={['ml', 'fl oz']} value={settings.waterUnit === 'ml' ? 'ml' : 'fl oz'} onChange={(value) => void n.updateAppSettings({ waterUnit: value === 'ml' ? 'ml' : 'fl oz' === value ? 'floz' : 'ml' })} />
@@ -423,7 +472,14 @@ export default function SettingsScreen() {
                 detail="Meal and water reminders on this device. Permission is asked when you turn this on."
                 value={settings.automaticReminders}
                 onChange={(automaticReminders) => {
-                  void setRemindersEnabled(automaticReminders, n.user?.id, settings)
+                  const draftWaking = wakingTimeInput.trim();
+                  const effectiveSettings = isValidClockTime(draftWaking) && draftWaking !== settings.wakingTime
+                    ? { ...settings, wakingTime: draftWaking }
+                    : settings;
+                  if (effectiveSettings !== settings) {
+                    void n.updateAppSettings({ wakingTime: draftWaking }).catch(() => undefined);
+                  }
+                  void setRemindersEnabled(automaticReminders, n.user?.id, effectiveSettings)
                     .then(async (reminder) => {
                       await n.updateAppSettings({ automaticReminders: reminder.enabled });
                       setMessage(reminder.enabled ? 'Reminders are on for this device.' : 'Reminders are off.');
@@ -541,7 +597,9 @@ export default function SettingsScreen() {
           {openSection === 'Reset Password' && (
             <>
               <Text style={s.sub}>Your Oakawol account signs in with a one time email code, so there is no password to reset. Sign out and request a fresh code whenever you need access.</Text>
-              <Button title="Go to sign in" secondary onPress={() => router.push('/auth')} />
+              {n.user
+                ? <Text style={s.sub}>You are signed in as {n.user.email}.</Text>
+                : <Button title="Go to sign in" secondary onPress={() => router.push('/auth')} />}
             </>
           )}
         </Card>

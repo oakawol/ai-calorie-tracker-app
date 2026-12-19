@@ -1114,7 +1114,7 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false }:
     setUri(null);
     // Bubble shows the saved quality 80 thumbnail. Tap opens the original.
     roomImageThumbDataUri(roomId, message.id, message)
-      .then(value => { if (alive) setUri(value); })
+      .then(value => { if (!alive) return; if (value) setUri(value); else setFailed(true); })
       .catch(() => { if (alive) setFailed(true); });
     return () => { alive = false; };
   }, [roomId, message.id, message.localUri, safeMode]);
@@ -1125,7 +1125,14 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false }:
       {!uri && <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 }}><Text style={{ color: '#FFFFFF', fontSize: 28, lineHeight: 34 }}>📷</Text><Text style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '900' }}>Tap to view photo</Text></View>}
     </FeedbackPressable>
   );
-  if (failed) return <Text style={{ color: '#FF967D', fontSize: 13 }}>Photo could not load.</Text>;
+  // A failed thumbnail must not dead-end the photo. The original is
+  // usually still fine, so the bubble stays tappable like an album tile.
+  if (failed) return (
+    <FeedbackPressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} style={[styles.imageBox, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
+      <Text style={{ color: '#FFFFFF', fontSize: 28, lineHeight: 34 }}>📷</Text>
+      <Text style={{ color: '#FFFFFF', fontSize: 13, lineHeight: 17, fontWeight: '900' }}>Tap to view photo</Text>
+    </FeedbackPressable>
+  );
   if (!uri) return (
     <FeedbackPressable accessibilityLabel="Open photo full screen. Hold for message options" onPress={() => onOpen(message)} onLongPress={() => onLongPress(message)} style={[styles.imageBox, sticker && { backgroundColor: 'transparent' }, { alignItems: 'center', justifyContent: 'center', gap: 8 }]}>
       <ActivityIndicator />
@@ -1876,7 +1883,10 @@ export default function RoomChatScreen() {
   const queueRef = useRef<QueuedRoomEntry[]>([]);
   const queueOwnerRef = useRef<string>('');
   const flushingRef = useRef(false);
-  const flushQueueRef = useRef<() => Promise<void>>(async () => undefined);
+  const queueRetryAtRef = useRef(0);
+  const albumSendingRef = useRef(false);
+  const cancelledAlbumIdsRef = useRef(new Set<string>());
+  const flushQueueRef = useRef<(force?: boolean) => Promise<void>>(async () => undefined);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const busyRef = useRef(false);
   const reactionSeqRef = useRef(new Map<string, number>());
@@ -2194,6 +2204,13 @@ export default function RoomChatScreen() {
     setStickerMode(false);
     setActionFor(null);
     setReactionFor(null);
+    // The viewer and album draft belong to the previous room. Leaving
+    // them open let a reply or save target the new room with the old
+    // room photo, and a notification tap could switch rooms under them.
+    fullImageRequestRef.current += 1;
+    setFullImage(null);
+    setFullVideo(null);
+    setAlbumDraft(null);
     setExpandedStacks(new Set());
     setHighlightId(null);
     setRoomSearch('');
@@ -2293,6 +2310,10 @@ export default function RoomChatScreen() {
       setMessages([]);
       setActiveRoomId(null);
       activeRoomRef.current = null;
+      fullImageRequestRef.current += 1;
+      setFullImage(null);
+      setFullVideo(null);
+      setAlbumDraft(null);
     }
     accountRef.current = accountId;
   }, [accountId]);
@@ -2653,14 +2674,28 @@ export default function RoomChatScreen() {
     void saveRoomQueue(n.user?.id ?? 'guest', entries);
   }, [n.user?.id]);
 
-  const flushQueue = useCallback(async () => {
+  const flushQueue = useCallback(async (force = false) => {
     if (flushingRef.current) return;
+    if (!force && Date.now() < queueRetryAtRef.current) return;
     flushingRef.current = true;
+    const owner = queueOwnerRef.current;
     let uploadedAny = false;
     setUploadFailedAlbumId(null);
     try {
       while (queueRef.current.length > 0) {
+        // Account switch mid-flush: stop before sending the old account
+        // queue with the new account session or writing it into the new
+        // account storage. Entries stay saved under the old account and
+        // the server dedupes by client id if one already landed.
+        if (queueOwnerRef.current !== owner) break;
         const entry = queueRef.current[0]!;
+        if (entry.albumId && cancelledAlbumIdsRef.current.has(entry.albumId)) {
+          persistQueue(queueRef.current.filter(item => item.clientId !== entry.clientId));
+          void removeQueuedFile(entry.fileUri);
+          void removeQueuedFile(entry.lensOverlayUri);
+          setMessages(current => current.filter(item => !(item.queued && item.clientMessageId === entry.clientId)));
+          continue;
+        }
         try {
           let message: RoomMessage;
           if (entry.kind === 'text') {
@@ -2748,6 +2783,18 @@ export default function RoomChatScreen() {
               fileName: entry.fileName,
             });
           }
+          if (queueOwnerRef.current !== owner) break;
+          if (entry.albumId && cancelledAlbumIdsRef.current.has(entry.albumId)) {
+            // Cancelled while this photo was already uploading. The
+            // upload cannot be recalled, so unsend it instead of
+            // letting a cancelled album photo appear.
+            void deleteRoomMessage(entry.roomId, message.id).catch(() => undefined);
+            persistQueue(queueRef.current.filter(item => item.clientId !== entry.clientId));
+            void removeQueuedFile(entry.fileUri);
+            void removeQueuedFile(entry.lensOverlayUri);
+            setMessages(current => current.filter(item => item.id !== message.id && !(item.queued && item.clientMessageId === entry.clientId)));
+            continue;
+          }
           uploadedAny = true;
           persistQueue(queueRef.current.filter(item => item.clientId !== entry.clientId));
           void removeQueuedFile(entry.fileUri);
@@ -2765,12 +2812,19 @@ export default function RoomChatScreen() {
             return next;
           });
         } catch (e) {
+          if (queueOwnerRef.current !== owner) break;
           const text = e instanceof Error ? e.message : '';
           const status = (e as { status?: number } | null)?.status;
           const isClientHttpError = typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429;
-          const retryable = status === 429 || (!isClientHttpError && /Too many|wait a minute|server tak|Internet|pahuncha|pahunchi|Sign in|upload nahi hua|could not reach|could not be uploaded|did not respond|Network|fetch/i.test(text));
-          const attempts = entry.attempts + 1;
-          if ((!retryable && attempts >= 2) || attempts >= 12) {
+          const retryable = status === 429 || status === 408
+            || (typeof status === 'number' && status >= 500)
+            || (!isClientHttpError && /Too many|wait a minute|server tak|Internet|pahuncha|pahunchi|Sign in|upload nahi hua|could not reach|could not be uploaded|did not respond|Network|fetch/i.test(text));
+          // Retryable failures never drop the message. Offline or a 429
+          // rate limit used to burn one attempt every 20 seconds and
+          // delete the queued photo and its file after about 4 minutes.
+          // Only a real client error drops, after two tries.
+          const attempts = retryable ? entry.attempts : entry.attempts + 1;
+          if (!retryable && attempts >= 2) {
             persistQueue(queueRef.current.filter(item => item.clientId !== entry.clientId));
             void removeQueuedFile(entry.fileUri);
             void removeQueuedFile(entry.lensOverlayUri);
@@ -2778,7 +2832,10 @@ export default function RoomChatScreen() {
             setError(text || 'Message did not send 🐣');
             continue;
           }
-          persistQueue(queueRef.current.map(item => item.clientId === entry.clientId ? { ...item, attempts } : item));
+          if (status === 429) queueRetryAtRef.current = Date.now() + 60000;
+          if (attempts !== entry.attempts) {
+            persistQueue(queueRef.current.map(item => item.clientId === entry.clientId ? { ...item, attempts } : item));
+          }
           if (entry.albumId) setUploadFailedAlbumId(entry.albumId);
           break;
         }
@@ -2791,9 +2848,14 @@ export default function RoomChatScreen() {
   flushQueueRef.current = flushQueue;
 
   const enqueueMessage = useCallback(async (entry: QueuedRoomEntry) => {
+    const owner = queueOwnerRef.current;
     let next = entry;
     if (entry.fileUri) {
       next = { ...entry, fileUri: await persistQueuedFile(entry.fileUri, entry.clientId, entry.fileName) };
+    }
+    if (owner && queueOwnerRef.current !== owner) {
+      void removeQueuedFile(next.fileUri);
+      return;
     }
     persistQueue([...queueRef.current.filter(item => item.clientId !== next.clientId), next]);
     if (activeRoomRef.current === next.roomId) {
@@ -2806,9 +2868,25 @@ export default function RoomChatScreen() {
 
 
   const enqueueAlbum = useCallback(async (entries: QueuedRoomEntry[]) => {
-    const persisted = await Promise.all(entries.map(async entry => (
-      entry.fileUri ? { ...entry, fileUri: await persistQueuedFile(entry.fileUri, entry.clientId, entry.fileName) } : entry
-    )));
+    const owner = queueOwnerRef.current;
+    // Copying 30 originals at once spikes memory and storage IO in a
+    // heavy chat. Three at a time keeps order and stays smooth.
+    const persisted = new Array<QueuedRoomEntry>(entries.length);
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(3, entries.length) }, async () => {
+      while (cursor < entries.length) {
+        const index = cursor++;
+        const entry = entries[index]!;
+        persisted[index] = entry.fileUri
+          ? { ...entry, fileUri: await persistQueuedFile(entry.fileUri, entry.clientId, entry.fileName) }
+          : entry;
+      }
+    });
+    await Promise.all(workers);
+    if (owner && queueOwnerRef.current !== owner) {
+      persisted.forEach(entry => { void removeQueuedFile(entry.fileUri); });
+      return;
+    }
     persistQueue([...queueRef.current.filter(item => !persisted.some(next => next.clientId === item.clientId)), ...persisted]);
     if (persisted[0] && activeRoomRef.current === persisted[0].roomId) {
       setMessages(current => [...current, ...persisted.filter(entry => !current.some(item => item.clientMessageId === entry.clientId)).map(entry => queuedToMessage(entry))]);
@@ -3083,7 +3161,10 @@ export default function RoomChatScreen() {
   };
 
   const sendAlbumDraft = async () => {
-    if (!activeRoom || !albumDraft || albumDraft.photos.length < 2) return;
+    // A double tap before the sheet closes created two albums with
+    // different ids, so server dedupe could not catch the duplicate.
+    if (!activeRoom || !albumDraft || albumDraft.photos.length < 2 || albumSendingRef.current) return;
+    albumSendingRef.current = true;
     const albumId = `album-${newClientMessageId()}`;
     const total = albumDraft.photos.length;
     const baseAt = Date.now();
@@ -3111,13 +3192,23 @@ export default function RoomChatScreen() {
     setDraft('');
     setReplyTo(null);
     void hapticButtonPress();
-    await enqueueAlbum(entries);
-    setActiveAlbumUpload({ albumId, total });
+    try {
+      await enqueueAlbum(entries);
+      setActiveAlbumUpload({ albumId, total });
+    } finally {
+      albumSendingRef.current = false;
+    }
   };
 
   const cancelAlbumUpload = () => {
     if (!activeAlbumUpload) return;
     const albumId = activeAlbumUpload.albumId;
+    cancelledAlbumIdsRef.current.add(albumId);
+    while (cancelledAlbumIdsRef.current.size > 20) {
+      const oldest = cancelledAlbumIdsRef.current.values().next().value;
+      if (oldest === undefined) break;
+      cancelledAlbumIdsRef.current.delete(oldest);
+    }
     const removed = queueRef.current.filter(entry => entry.albumId === albumId);
     persistQueue(queueRef.current.filter(entry => entry.albumId !== albumId));
     removed.forEach(entry => { void removeQueuedFile(entry.fileUri); });
@@ -3366,6 +3457,7 @@ export default function RoomChatScreen() {
       let cursor = -1;
       let inStack = false;
       let dividerPlaced = false;
+      const albumCursor = new Map<string, number>();
       let i = 0;
       while (i < list.length) {
         const item = list[i]!;
@@ -3383,14 +3475,12 @@ export default function RoomChatScreen() {
         }
         inStack = false;
         if (item.kind === 'image' && item.albumId && !item.deleted && (item.albumCount ?? 0) > 1) {
-          cursor += 1;
-          let j = i;
-          while (j < list.length && list[j]!.kind === 'image' && list[j]!.albumId === item.albumId && !list[j]!.deleted) {
-            if (list[j]!.id === messageId) { displayIndex = cursor; break; }
-            j += 1;
+          if (!albumCursor.has(item.albumId)) {
+            cursor += 1;
+            albumCursor.set(item.albumId, cursor);
           }
-          if (displayIndex >= 0) break;
-          i = j;
+          if (item.id === messageId) { displayIndex = albumCursor.get(item.albumId)!; break; }
+          i += 1;
           continue;
         }
         cursor += 1;
@@ -3677,6 +3767,27 @@ export default function RoomChatScreen() {
     void hapticButtonPress();
     const sortedAlbum = album ? [...album].sort((a, b) => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt) : undefined;
     loadFullImage(message, sortedAlbum);
+    // Pagination can load only part of an album. The viewer count and
+    // prev/next then cover a slice, not the album. Fetch around this
+    // photo, which returns every album row, and widen the open album.
+    if (sortedAlbum && message.albumId && (message.albumCount ?? 0) > sortedAlbum.length && !message.queued) {
+      const roomId = activeRoom.id;
+      const albumId = message.albumId;
+      void roomMessagesAround(roomId, message.id).then(result => {
+        if (activeRoomRef.current !== roomId) return;
+        const merged = [...messagesRef.current];
+        for (const item of result.messages) if (!merged.some(old => old.id === item.id)) merged.push(item);
+        merged.sort((a, b) => a.createdAt - b.createdAt);
+        setMessages(merged);
+        const fullAlbum = merged
+          .filter(item => item.albumId === albumId && item.kind === 'image' && !item.deleted)
+          .sort((a, b) => (a.albumIndex ?? 0) - (b.albumIndex ?? 0) || a.createdAt - b.createdAt);
+        if (fullAlbum.length <= sortedAlbum.length) return;
+        setFullImage(current => current && fullAlbum.some(item => item.id === current.message.id)
+          ? { ...current, album: fullAlbum }
+          : current);
+      }).catch(() => undefined);
+    }
   };
 
   const openReplyTarget = (target: { id: string; kind: string; deleted?: boolean }) => {
@@ -4009,6 +4120,7 @@ export default function RoomChatScreen() {
   openFullVideoRef.current = openFullVideo;
   const displayItems = useMemo(() => {
     const items: ChatDisplayItem[] = [];
+    const albumItems = new Map<string, Extract<ChatDisplayItem, { kind: 'album' }>>();
     let dividerPlaced = false;
     for (const message of visibleMessages) {
       if (!dividerPlaced && unreadAnchor && unreadAnchor.roomId === activeRoomId && !roomSearch.trim()
@@ -4017,12 +4129,17 @@ export default function RoomChatScreen() {
         dividerPlaced = true;
       }
       if (message.kind === 'image' && message.albumId && (message.albumCount ?? 0) > 1 && !message.deleted) {
-        const last = items[items.length - 1];
-        if (last?.kind === 'album' && last.messages[0]?.albumId === message.albumId) {
-          last.messages.push(message);
-          last.message = message;
+        // Group by album id, not only consecutive rows. A reply landing
+        // between two uploads of a 30 photo album split it into partial
+        // grids with wrong counts and a partial viewer album.
+        const existing = albumItems.get(message.albumId);
+        if (existing) {
+          existing.messages.push(message);
+          existing.message = message;
         } else {
-          items.push({ kind: 'album', key: `album-${message.albumId}-${message.id}`, message, messages: [message] } as ChatDisplayItem);
+          const item = { kind: 'album', key: `album-${message.albumId}-${message.id}`, message, messages: [message] } as Extract<ChatDisplayItem, { kind: 'album' }>;
+          albumItems.set(message.albumId, item);
+          items.push(item);
         }
       } else if (message.kind === 'system') {
         const last = items[items.length - 1];
@@ -4192,7 +4309,7 @@ export default function RoomChatScreen() {
           ) : albumMessages ? (
             <View>
               <AlbumBubble safeMode={heavyChat} roomId={room.id} messages={albumMessages} onOpen={openFullImageRef.current} onLongPress={entry => { if (!entry.deleted) { void hapticTabSelect(); setActionFor(entry); } }} />
-              {!!albumMessages[0]?.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={albumMessages[0].text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
+              {!!albumMessages.find(entry => entry.albumIndex === 0)?.text && <View style={{ marginTop: 6, alignSelf: own ? 'flex-end' : 'flex-start', backgroundColor: own ? dm.own : dm.other, borderRadius: 20, paddingHorizontal: 13, paddingVertical: 8 }}><RichMessageText text={albumMessages.find(entry => entry.albumIndex === 0)!.text} own={own} memberNames={memberNames} fontSize={chatFontSize} /></View>}
             </View>
           ) : message.kind === 'image' ? (
             <View>
@@ -4976,6 +5093,9 @@ export default function RoomChatScreen() {
             if (activeRoomRef.current !== roomId) return;
             setMessages(current => [...result.messages.filter(item => !current.some(old => old.id === item.id)), ...current]);
             setHasMore(result.hasMore);
+            // Heavy chat slices to the last heavyDisplayLimit items, so
+            // a fetched older page stayed hidden behind Show earlier.
+            setHeavyDisplayLimit(current => current + 50);
           })} style={[styles.loadOlder, { backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth }]}>
             <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>View older messages</Text>
           </FeedbackPressable>
@@ -5033,7 +5153,7 @@ export default function RoomChatScreen() {
                 {!!activeAlbumUpload && !!remaining && isPaused && (
                   <FeedbackPressable
                     accessibilityLabel="Retry failed album photos"
-                    onPress={() => { void hapticButtonPress(); setUploadFailedAlbumId(null); void flushQueue(); }}
+                    onPress={() => { void hapticButtonPress(); setUploadFailedAlbumId(null); void flushQueue(true); }}
                     style={{ width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: pillDark ? 'rgba(245, 158, 11, 0.22)' : 'rgba(245, 158, 11, 0.16)' }}
                   >
                     <RotateCw size={15} color="#F59E0B" />

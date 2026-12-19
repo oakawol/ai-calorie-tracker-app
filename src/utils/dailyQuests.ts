@@ -32,19 +32,25 @@ export function computeDailyQuests(input: DailyQuestsInput): {
   quests: DailyQuest[];
   completedCount: number;
 } {
-  const waterGoal = input.waterGoalMl ?? 2000;
+  const finiteOr = (value: number | undefined, fallback: number) => Number.isFinite(value) ? Math.max(0, value as number) : fallback;
+  const waterGoal = finiteOr(input.waterGoalMl, 2000) || 2000;
+  const proteinGoal = finiteOr(input.proteinGoal, 0);
+  const calorieGoal = finiteOr(input.calorieGoal, 0);
+  const protein = finiteOr(input.protein, 0);
+  const waterMl = finiteOr(input.waterMl, 0);
+  const calories = finiteOr(input.calories, 0);
 
   const firstMealDone = input.mealsLogged >= 1;
   const firstMealProg = firstMealDone ? 1 : 0;
 
-  const proteinTarget = Math.max(1, input.proteinGoal * 0.9);
-  const proteinProg = Math.min(1, input.protein / proteinTarget);
-  const proteinDone = input.protein >= proteinTarget;
+  const proteinTarget = Math.max(1, proteinGoal * 0.9);
+  const proteinProg = proteinGoal > 0 ? Math.min(1, protein / proteinTarget) : 0;
+  const proteinDone = proteinGoal > 0 && protein >= proteinTarget;
 
-  const waterProg = Math.min(1, input.waterMl / Math.max(1, waterGoal));
-  const waterDone = input.waterMl >= waterGoal;
+  const waterProg = Math.min(1, waterMl / Math.max(1, waterGoal));
+  const waterDone = waterMl >= waterGoal;
 
-  const calRatio = input.calorieGoal > 0 ? input.calories / input.calorieGoal : 0;
+  const calRatio = calorieGoal > 0 ? calories / calorieGoal : 0;
   const balanceDone = calRatio >= 0.85 && calRatio <= 1.1;
   const balanceProg = balanceDone
     ? 1
@@ -71,7 +77,7 @@ export function computeDailyQuests(input: DailyQuestsInput): {
       progress: proteinProg,
       stage: progressToStage(proteinProg, proteinDone),
       completed: proteinDone,
-      detail: `${Math.round(input.protein)} / ${Math.round(proteinTarget)}g protein`,
+      detail: `${Math.round(protein)} / ${Math.round(proteinTarget)}g protein`,
     },
     {
       id: 'hydration',
@@ -81,7 +87,7 @@ export function computeDailyQuests(input: DailyQuestsInput): {
       progress: waterProg,
       stage: progressToStage(waterProg, waterDone),
       completed: waterDone,
-      detail: `${input.waterMl} / ${waterGoal} ml water`,
+      detail: `${waterMl} / ${waterGoal} ml water`,
     },
     {
       id: 'balance',
@@ -91,7 +97,7 @@ export function computeDailyQuests(input: DailyQuestsInput): {
       progress: balanceProg,
       stage: progressToStage(balanceProg, balanceDone),
       completed: balanceDone,
-      detail: `${Math.round(input.calories)} / ${Math.round(input.calorieGoal)} kcal (85–110%)`,
+      detail: `${Math.round(calories)} / ${Math.round(calorieGoal)} kcal (85–110%)`,
     },
   ];
 

@@ -7,7 +7,7 @@ import PixelAvatar from '../PixelAvatar';
 import ProfileAvatar from '../ProfileAvatar';
 import ProfilePhotoEditor from '../ProfilePhotoEditor';
 import ProfileSection from '../ProfileSection';
-import CurrentJourneyCard, { CurrentJourneyCollapsed, friendlyJourneyDate, JourneyDirectionIcon, journeyProgress } from '../CurrentJourneyCard';
+import CurrentJourneyCard, { CurrentJourneyCollapsed, friendlyJourneyDate, JourneyDirectionIcon, journeyGoalReached, journeyProgress } from '../CurrentJourneyCard';
 import ThemeLogo from '../ThemeLogo';
 import GenderOptions from '../GenderOptions';
 import { genderLabel } from '../../shared/gender';
@@ -44,12 +44,38 @@ export default function ProfileScreen() {
   const [weeklyReport, setWeeklyReport] = useState<boolean | null>(null);
   const unitSystem = n.appSettings.unitSystem;
   const waterUnit = n.appSettings.waterUnit;
-  const [fatLossRate, setFatLossRate] = useState(String(Number(weeklyRateValueKg(n.profile.weeklyRateKg ?? (n.profile.goal === 'gain' ? 0.3 : 0.5), unitSystem).toFixed(2))));
-  const [proteinGoal, setProteinGoal] = useState(String(n.profile.proteinGoalG ?? n.goals.protein));
-  const [fiberGoal, setFiberGoal] = useState(String(n.profile.fiberGoalG ?? n.goals.fiber ?? 30));
-  const [stepsGoal, setStepsGoal] = useState(String(n.profile.dailyStepsGoal ?? 8000));
-  const [waterGoal, setWaterGoal] = useState(String(waterUnit === 'floz' ? Number(waterValueMl(n.profile.waterGoalMl ?? n.baseGoals.waterMl ?? 2500, waterUnit).toFixed(1)) : Number(((n.profile.waterGoalMl ?? n.baseGoals.waterMl ?? 2500) / 1000).toFixed(2))));
-  const [weightGoal, setWeightGoal] = useState(String(Number(weightValueKg(n.profile.targetWeight, unitSystem).toFixed(1))));
+  // Saved journey values as field text. Untouched fields follow these when
+  // the diary or profile changes elsewhere, so a later save cannot revert
+  // a newer target with a stale field.
+  const journeySource = {
+    fatLossRate: String(Number(weeklyRateValueKg(n.profile.weeklyRateKg ?? (n.profile.goal === 'gain' ? 0.3 : 0.5), unitSystem).toFixed(2))),
+    proteinGoal: String(n.profile.proteinGoalG ?? n.goals.protein),
+    fiberGoal: String(n.profile.fiberGoalG ?? n.goals.fiber ?? 30),
+    stepsGoal: String(n.profile.dailyStepsGoal ?? 8000),
+    waterGoal: String(waterUnit === 'floz' ? Number(waterValueMl(n.profile.waterGoalMl ?? n.baseGoals.waterMl ?? 2500, waterUnit).toFixed(1)) : Number(((n.profile.waterGoalMl ?? n.baseGoals.waterMl ?? 2500) / 1000).toFixed(2))),
+    weightGoal: String(Number(weightValueKg(n.profile.targetWeight, unitSystem).toFixed(1))),
+  };
+  const [fatLossRate, setFatLossRate] = useState(journeySource.fatLossRate);
+  const [proteinGoal, setProteinGoal] = useState(journeySource.proteinGoal);
+  const [fiberGoal, setFiberGoal] = useState(journeySource.fiberGoal);
+  const [stepsGoal, setStepsGoal] = useState(journeySource.stepsGoal);
+  const [waterGoal, setWaterGoal] = useState(journeySource.waterGoal);
+  const [weightGoal, setWeightGoal] = useState(journeySource.weightGoal);
+  const prevJourneySource = useRef(journeySource);
+  useEffect(() => {
+    const prev = prevJourneySource.current;
+    if (fatLossRate === prev.fatLossRate && journeySource.fatLossRate !== prev.fatLossRate) setFatLossRate(journeySource.fatLossRate);
+    if (proteinGoal === prev.proteinGoal && journeySource.proteinGoal !== prev.proteinGoal) setProteinGoal(journeySource.proteinGoal);
+    if (fiberGoal === prev.fiberGoal && journeySource.fiberGoal !== prev.fiberGoal) setFiberGoal(journeySource.fiberGoal);
+    if (stepsGoal === prev.stepsGoal && journeySource.stepsGoal !== prev.stepsGoal) setStepsGoal(journeySource.stepsGoal);
+    if (waterGoal === prev.waterGoal && journeySource.waterGoal !== prev.waterGoal) setWaterGoal(journeySource.waterGoal);
+    if (weightGoal === prev.weightGoal && journeySource.weightGoal !== prev.weightGoal) setWeightGoal(journeySource.weightGoal);
+    prevJourneySource.current = journeySource;
+  // Primitive source fields are the deps; the object identity changes each render.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fatLossRate, proteinGoal, fiberGoal, stepsGoal, waterGoal, weightGoal,
+    journeySource.fatLossRate, journeySource.proteinGoal, journeySource.fiberGoal,
+    journeySource.stepsGoal, journeySource.waterGoal, journeySource.weightGoal]);
   const dynamicOn = n.dynamicCaloriesEnabled;
   const profileScrollRef = useRef<ScrollView | null>(null);
   const profileScrollOffset = useRef(0);
@@ -62,25 +88,36 @@ export default function ProfileScreen() {
   const setRawField = (key: string, value: string) => setRawFields(prev => ({ ...prev, [key]: value }));
 
   useEffect(() => {
-    setFatLossRate(String(Number(weeklyRateValueKg(n.profile.weeklyRateKg ?? (n.profile.goal === 'gain' ? 0.3 : 0.5), unitSystem).toFixed(2))));
-    setWeightGoal(String(Number(weightValueKg(n.profile.targetWeight, unitSystem).toFixed(1))));
-    setWaterGoal(String(waterUnit === 'floz' ? Number(waterValueMl(n.profile.waterGoalMl ?? n.baseGoals.waterMl ?? 2500, waterUnit).toFixed(1)) : Number(((n.profile.waterGoalMl ?? n.baseGoals.waterMl ?? 2500) / 1000).toFixed(2))));
+    setFatLossRate(journeySource.fatLossRate);
+    setWeightGoal(journeySource.weightGoal);
+    setWaterGoal(journeySource.waterGoal);
     setRawFields({});
   // Converted input fields follow the saved unit choices.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unitSystem, waterUnit]);
   useEffect(() => {
-    if (n.authKind === 'oracle') void n.weeklyReportEmail().then(setWeeklyReport).catch(() => setWeeklyReport(null));
-  }, [n.authKind]);
+    setWeeklyReport(null);
+    if (n.authKind !== 'oracle' || !n.user?.id) return;
+    let active = true;
+    void n.weeklyReportEmail()
+      .then((value) => { if (active) setWeeklyReport(value); })
+      .catch(() => { if (active) setWeeklyReport(null); });
+    return () => { active = false; };
+  // Refetch per account, not only when the auth kind flips.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [n.authKind, n.user?.id]);
 
   useEffect(() => {
     if (formAccountRef.current !== n.user?.id) {
       formAccountRef.current = n.user?.id;
       setP(n.profile);
       setSavedGoalProfile(n.profile);
-      setProteinGoal(String(n.profile.proteinGoalG ?? n.goals.protein));
-      setFiberGoal(String(n.profile.fiberGoalG ?? n.goals.fiber ?? 30));
-      setStepsGoal(String(n.profile.dailyStepsGoal ?? 8000));
+      setFatLossRate(journeySource.fatLossRate);
+      setProteinGoal(journeySource.proteinGoal);
+      setFiberGoal(journeySource.fiberGoal);
+      setStepsGoal(journeySource.stepsGoal);
+      setWaterGoal(journeySource.waterGoal);
+      setWeightGoal(journeySource.weightGoal);
       setMessage('');
       setRawFields({});
       setConfirmDelete(false);
@@ -90,7 +127,10 @@ export default function ProfileScreen() {
     if (!goalDirty && !sameGoalProfile(n.profile, savedGoalProfile)) {
       setP(n.profile);
       setSavedGoalProfile(n.profile);
+      setRawFields({});
     }
+  // journeySource is derived from the profile and goals in the deps.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [goalDirty, n.goals.fiber, n.goals.protein, n.profile, n.user?.id, savedGoalProfile]);
 
   const { finalTargets, minBurn } = useMemo(() => {
@@ -105,11 +145,18 @@ export default function ProfileScreen() {
   }, [p]);
   const { bmr, bmiValue } = useMemo(() => {
     try {
-      return { bmr: calculateBmr(n.profile), bmiValue: bmi(n.profile) };
+      // Header shows the latest logged weight, so BMI and BMR use it too
+      // instead of a possibly older profile weight.
+      const latest = [...n.weights]
+        .filter((item) => item.date <= n.todayDate && Number.isFinite(item.weight) && item.weight > 0)
+        .sort((a, b) => a.date.localeCompare(b.date)).at(-1)?.weight;
+      const profile = latest === undefined ? n.profile : { ...n.profile, weight: latest };
+      const bmiResult = bmi(profile);
+      return { bmr: calculateBmr(profile), bmiValue: Number.isFinite(bmiResult) ? bmiResult : null };
     } catch {
       return { bmr: null, bmiValue: null };
     }
-  }, [n.profile]);
+  }, [n.profile, n.todayDate, n.weights]);
 
   const act = async (fn: () => Promise<unknown>, success: string) => {
     setBusy(true);
@@ -125,7 +172,7 @@ export default function ProfileScreen() {
   };
 
   const sortedWeights = useMemo(() => [...n.weights].sort((a, b) => a.date.localeCompare(b.date)), [n.weights]);
-  const latestWeight = sortedWeights.at(-1)?.weight ?? n.profile.weight;
+  const latestWeight = sortedWeights.filter((item) => item.date <= n.todayDate && Number.isFinite(item.weight) && item.weight > 0).at(-1)?.weight ?? n.profile.weight;
   const startWeight = n.profile.startWeight ?? sortedWeights[0]?.weight ?? n.profile.weight;
   const goalWeight = n.profile.targetWeight;
   const journeyDone = journeyProgress(startWeight, latestWeight, goalWeight);
@@ -136,17 +183,18 @@ export default function ProfileScreen() {
     : null;
   const goalName = n.profile.goal === 'lose' ? 'Lose weight' : n.profile.goal === 'gain' ? 'Healthy gain' : 'Maintain journey';
   const stableDays = useMemo(() => {
-    if (n.profile.goal !== 'maintain' || sortedWeights.length === 0) return 0;
+    const pastWeights = sortedWeights.filter((item) => item.date <= n.todayDate);
+    if (n.profile.goal !== 'maintain' || pastWeights.length === 0) return 0;
     const low = goalWeight - 0.5;
     const high = goalWeight + 0.5;
     let firstStableDate: string | null = null;
-    for (let index = sortedWeights.length - 1; index >= 0; index -= 1) {
-      const entry = sortedWeights[index]!;
+    for (let index = pastWeights.length - 1; index >= 0; index -= 1) {
+      const entry = pastWeights[index]!;
       if (entry.weight < low || entry.weight > high) break;
       firstStableDate = entry.date;
     }
     if (!firstStableDate) return 0;
-    const days = Math.round((new Date(`${sortedWeights.at(-1)!.date}T12:00:00Z`).getTime() - new Date(`${firstStableDate}T12:00:00Z`).getTime()) / 86400000) + 1;
+    const days = Math.round((new Date(`${pastWeights.at(-1)!.date}T12:00:00Z`).getTime() - new Date(`${firstStableDate}T12:00:00Z`).getTime()) / 86400000) + 1;
     return Math.max(1, days);
   }, [goalWeight, n.profile.goal, n.todayDate, sortedWeights]);
   const scrollSectionIntoView = (id: string) => {
@@ -178,8 +226,8 @@ export default function ProfileScreen() {
     let protein = 0;
     for (const log of n.logs) {
       if (!firstMealDate || log.date < firstMealDate) firstMealDate = log.date;
-      calories += log.macros.calories;
-      protein += log.macros.protein;
+      if (Number.isFinite(log.macros.calories)) calories += log.macros.calories;
+      if (Number.isFinite(log.macros.protein)) protein += log.macros.protein;
     }
     return [
       ['Longest streak', `${n.streak.longest} days`, `Current ${n.streak.current} days`],
@@ -194,6 +242,12 @@ export default function ProfileScreen() {
   const saveJourney = () => {
     const parsed = [fatLossRate, proteinGoal, fiberGoal, stepsGoal, waterGoal, weightGoal].map(value => Number(value));
     if (parsed.some(value => !Number.isFinite(value) || value <= 0)) { setMessage('Enter valid positive numbers for every journey target.'); return; }
+    const targetKg = weightKgFromInput(Number(weightGoal), unitSystem);
+    const waterMl = waterUnit === 'floz' ? waterMlFromInput(Number(waterGoal), waterUnit) : Number(waterGoal) * 1000;
+    if (Number(proteinGoal) > 500 || Number(fiberGoal) > 200 || Number(stepsGoal) > 30000 || waterMl > 10000 || targetKg < 30 || targetKg > 400 || weeklyRateKgFromInput(Number(fatLossRate), unitSystem) > 1) {
+      setMessage('Check your journey targets. Protein up to 500 g, fiber up to 200 g, steps up to 30,000, water up to 10 litres and weight goal between 30 and 400 kg.');
+      return;
+    }
     void act(async () => {
     const patch: Partial<Profile> = {
       weeklyRateKg: n.profile.goal === 'gain' ? snapPace(weeklyRateKgFromInput(Number(fatLossRate) || weeklyRateValueKg(0.3, unitSystem), unitSystem), 'gain') : Math.min(1, Math.max(0.05, weeklyRateKgFromInput(Number(fatLossRate) || weeklyRateValueKg(0.5, unitSystem), unitSystem))),
@@ -205,11 +259,19 @@ export default function ProfileScreen() {
     };
     await n.updateProfile(patch);
     setP(prev => ({ ...prev, ...patch }));
+    setSavedGoalProfile(prev => ({ ...prev, ...patch }));
+    // Show the values actually saved after clamping, not the typed text.
+    setFatLossRate(String(Number(weeklyRateValueKg(patch.weeklyRateKg!, unitSystem).toFixed(2))));
+    setProteinGoal(String(patch.proteinGoalG));
+    setFiberGoal(String(patch.fiberGoalG));
+    setStepsGoal(String(patch.dailyStepsGoal));
+    setWaterGoal(String(waterUnit === 'floz' ? Number(waterValueMl(patch.waterGoalMl!, waterUnit).toFixed(1)) : Number((patch.waterGoalMl! / 1000).toFixed(2))));
+    setWeightGoal(String(Number(weightValueKg(patch.targetWeight!, unitSystem).toFixed(1))));
     }, 'Journey targets saved.');
   };
 
   return (
-    <Page refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh} scrollRef={profileScrollRef} onScrollOffset={(offset) => { profileScrollOffset.current = offset; }} onViewportHeight={(height) => { profileViewportHeight.current = height; }}>
+    <Page keyboardShouldPersistTaps="handled" refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh} scrollRef={profileScrollRef} onScrollOffset={(offset) => { profileScrollOffset.current = offset; }} onViewportHeight={(height) => { profileViewportHeight.current = height; }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
         <ThemeLogo size={52} />
         <View style={{ flex: 1, minWidth: 0 }}>
@@ -249,7 +311,7 @@ export default function ProfileScreen() {
       <ProfileSection
         id="current-journey"
         title="Current Journey"
-        summary={n.weights.length === 0 ? 'Add your first weight to build your path' : `${goalName} · ${Math.round(journeyDone * 100)}% complete${expectedGoalDate ? ` · Goal ${friendlyJourneyDate(expectedGoalDate)}` : remainingKg <= 0.05 ? ' · Goal reached' : ''}`}
+        summary={n.weights.length === 0 ? 'Add your first weight to build your path' : `${goalName} · ${Math.round(journeyDone * 100)}% complete${expectedGoalDate ? ` · Goal ${friendlyJourneyDate(expectedGoalDate)}` : journeyGoalReached(n.profile.goal, latestWeight, goalWeight) ? ' · Goal reached' : ''}`}
         icon={<JourneyDirectionIcon goal={n.profile.goal} />}
         collapsedContent={n.weights.length > 0 ? <CurrentJourneyCollapsed latestWeight={latestWeight} goalWeight={goalWeight} progress={journeyDone} goal={n.profile.goal} unitSystem={unitSystem} /> : undefined}
         collapsedContentHeight={50}
@@ -301,8 +363,10 @@ export default function ProfileScreen() {
             value={dynamicOn}
             onValueChange={(value) => {
               void hapticStrongSelection();
-              void n.updateProfile({ dynamicCalories: value });
-              void n.updateAppSettings({ dynamicCalories: value });
+              void (async () => {
+                await n.updateProfile({ dynamicCalories: value });
+                await n.updateAppSettings({ dynamicCalories: value });
+              })().catch((error) => setMessage(error instanceof Error ? error.message : 'Dynamic Calories could not save.'));
             }}
             trackColor={{ true: C.green, false: C.line }}
             thumbColor="#FFFFFF"
@@ -374,9 +438,22 @@ export default function ProfileScreen() {
           <View style={{ backgroundColor: C.cardInner, borderColor: C.yellow, borderWidth: 1.5, borderRadius: 16, padding: 10, gap: 8 }}>
             <Text style={s.sub}>You changed your goal settings. Save to use the new daily target.</Text>
             <Button title="Save my daily target" disabled={busy} onPress={() => void act(async () => {
-              await n.updateGoals(calculateGoals(p), p);
-              setSavedGoalProfile(p);
+              const displayName = p.displayName.trim();
+              if (!displayName) throw new Error('Enter your display name.');
+              // Merge only the goal fields onto the latest profile, so a
+              // photo or journey change made while this form was dirty is
+              // not reverted by the stale form snapshot.
+              const merged: Profile = { ...n.profile, displayName };
+              for (const field of GOAL_FIELDS) {
+                if (field !== 'displayName') (merged as unknown as Record<string, unknown>)[field] = p[field];
+              }
+              await n.updateGoals(calculateGoals(merged), merged);
+              setP(merged);
+              setSavedGoalProfile(merged);
               setRawFields({});
+              setFatLossRate(String(Number(weeklyRateValueKg(merged.weeklyRateKg ?? (merged.goal === 'gain' ? 0.3 : 0.5), unitSystem).toFixed(2))));
+              setStepsGoal(String(merged.dailyStepsGoal ?? 8000));
+              setWeightGoal(String(Number(weightValueKg(merged.targetWeight, unitSystem).toFixed(1))));
             }, 'Your goals are updated.')} />
           </View>
         )}
@@ -393,11 +470,11 @@ export default function ProfileScreen() {
       <ProfileSection id="account" title="Your account" summary={n.user ? (n.user.email ?? 'Signed in') : 'Local mode · sign in to sync'} icon={<CircleUserRound color={C.green} size={22} />} {...sectionProps('account')}>
         <Text style={s.sub}>{n.user ? n.user.email : 'You are in local mode on this device. Sign in with your Oakawol email account to sync with your private server.'}</Text>
         {n.user ? (
-          <Button title="Sign out" secondary onPress={() => void act(n.signOut, 'Signed out.')} />
+          <Button title="Sign out" secondary disabled={busy} onPress={() => void act(n.signOut, 'Signed out.')} />
         ) : (
           <>
             <Button title="Sign in with email code" onPress={() => router.push('/auth' as never)} />
-            <Button title="Reset demo data" secondary onPress={() => void act(n.resetDemo, 'Demo restored.')} />
+            <Button title="Reset demo data" secondary disabled={busy} onPress={() => void act(n.resetDemo, 'Demo restored.')} />
           </>
         )}
       </ProfileSection>

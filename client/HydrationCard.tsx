@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { FeedbackPressable } from './Motion';
 import { Droplets, Plus, Undo2 } from 'lucide-react-native';
-import { foodWaterEstimateMl, waterGoalMl } from '../shared/nutrition';
+import { waterGoalMl } from '../shared/nutrition';
 import { useIsFocused } from 'expo-router';
 import { useNutritionPick } from '../src/store';
 import { hapticStrongSelection, hapticWaterDrop } from '../src/utils/haptics';
@@ -17,7 +17,7 @@ export function waterTotalMl(
   date: string,
 ): number {
   const logged = waterLogs.filter(l => l.date === date).reduce((sum, l) => sum + l.amountMl, 0);
-  const fromFood = entries.reduce((sum, entry) => sum + (entry.waterMl ?? foodWaterEstimateMl(entry.name, entry.macros.calories)), 0);
+  const fromFood = entries.reduce((sum, entry) => sum + (entry.waterMl ?? 0), 0);
   return Math.round(logged + fromFood);
 }
 
@@ -26,6 +26,7 @@ export default function HydrationCard({ date }: { date?: string }) {
   const focused = useIsFocused();
   const day = date ?? n.selectedDate;
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [error, setError] = useState('');
   const entries = n.logs.filter(l => l.date === day);
   const total = waterTotalMl(n.waterLogs, entries, day);
@@ -36,14 +37,18 @@ export default function HydrationCard({ date }: { date?: string }) {
   const logs = n.waterLogs.filter(l => l.date === day);
   const latest = [...logs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   const act = async (fn: () => Promise<void>) => {
+    // The disabled state only lands after a rerender, so a rapid double
+    // tap could add two glasses. The ref closes that window.
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true); setError('');
-    try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Could not save water.'); } finally { setBusy(false); }
+    try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Could not save water.'); } finally { busyRef.current = false; setBusy(false); }
   };
   return <Card>
     <View style={s.row}>
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <Text style={s.label}>Water</Text>
-        <Text style={s.sub}>Food water counts in this total.</Text>
+        <Text style={s.sub}>Logged water and known food water count in this total.</Text>
       </View>
       <PhaseOneAnimation kind="waterDrop" size={38} active={focused} fallback={<Droplets color={C.blue} size={22} />} />
     </View>

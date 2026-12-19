@@ -23,9 +23,18 @@ export function friendlyJourneyDate(value: string | null): string {
 }
 
 export function journeyProgress(startWeight: number, latestWeight: number, goalWeight: number): number {
+  if (![startWeight, latestWeight, goalWeight].every(Number.isFinite)) return 0;
   const total = startWeight - goalWeight;
-  if (Math.abs(total) < 0.05) return latestWeight === goalWeight ? 1 : 0;
+  if (Math.abs(total) < 0.05) return Math.abs(latestWeight - goalWeight) <= 0.05 ? 1 : 0;
   return Math.min(1, Math.max(0, (startWeight - latestWeight) / total));
+}
+
+export function journeyGoalReached(goal: JourneyGoal, latestWeight: number, goalWeight: number): boolean {
+  if (!Number.isFinite(latestWeight) || !Number.isFinite(goalWeight)) return false;
+  // Overshooting past the goal in the journey direction still counts.
+  if (goal === 'lose') return latestWeight <= goalWeight + 0.05;
+  if (goal === 'gain') return latestWeight >= goalWeight - 0.05;
+  return Math.abs(latestWeight - goalWeight) <= 0.05;
 }
 
 type CurrentJourneyCardProps = {
@@ -185,7 +194,7 @@ export default function CurrentJourneyCard({
   const { colors, isDark } = useAppTheme();
   const progress = journeyProgress(startWeight, latestWeight, goalWeight);
   const remaining = Math.abs(latestWeight - goalWeight);
-  const reached = hasWeight && remaining <= 0.05;
+  const reached = hasWeight && journeyGoalReached(goal, latestWeight, goalWeight);
   const changed = goal === 'gain' ? latestWeight - startWeight : startWeight - latestWeight;
   const friendlyDate = friendlyJourneyDate(expectedGoalDate);
   const accent = goal === 'gain' ? colors.green : goal === 'maintain' ? colors.blue : colors.orange;

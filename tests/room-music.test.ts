@@ -106,6 +106,38 @@ describe('room music recovery and Saavn payload sanitization', () => {
     )).toBe(true);
   });
 
+  it('music party guards stale rooms, search races and unmount', () => {
+    const party = readFileSync('client/RoomMusicParty.tsx', 'utf8');
+    // Payload for another room never drives this room.
+    expect(party).toContain('musicProp.roomId === roomId');
+    // Search and control are separate busy lanes.
+    expect(party).toContain("type MusicActionLane = 'search' | 'control'");
+    expect(party).toContain("key === 'search' ? 'search' : 'control'");
+    // Stale actions cannot write local state after a room/account round trip.
+    expect(party).toContain('isCurrent');
+    expect(party).toContain('searchQueryRef.current.trim() !== q');
+    // Unmount pauses the player and blocks play-after-seek on it.
+    expect(party).toContain('playerRef.current?.pause()');
+    expect(party).toContain('mountedRef.current && lastSyncRef.current === syncAt');
+    // Throttled resume schedules a retry instead of waiting for a poll.
+    expect(party).toContain('setSyncRetry');
+  });
+
+  it('music party join, decline, queue and queue-advance gates match the server', () => {
+    const party = readFileSync('client/RoomMusicParty.tsx', 'utf8');
+    expect(party).toContain('Listen together');
+    expect(party).toContain('Decline music invite');
+    expect(party).toContain("'declined'");
+    // Queue rows are only tappable for controllers (play_item is host-only).
+    expect(party).toContain('{canControl ? (');
+    // Guest can report duration / send ended when the host is offline,
+    // and ended near the known session end, mirroring the server.
+    expect(party).toContain('!canControl && music.hostOnline');
+    expect(party).toContain('music.durationMs > 0 && expectedMs >= music.durationMs - 2000');
+    // Reaction counts count each user once.
+    expect(party).toContain('new Set(currentSong.reactions');
+  });
+
   it('uses expo-audio and has zero YouTube or WebView player code', () => {
     const party = readFileSync('client/RoomMusicParty.tsx', 'utf8');
     expect(party).toContain('useAudioPlayer');

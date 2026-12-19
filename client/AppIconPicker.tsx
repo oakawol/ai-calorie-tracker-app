@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
 import { FlatList, Platform, Text, View } from 'react-native';
 import FastImage from './FastImage';
 import { chooseManualAppIcon, getAppIconState, setFestivalAppIconAuto } from '../src/services/appIcon';
@@ -44,19 +45,31 @@ export default function AppIconPicker() {
   const [selected, setSelected] = useState<AppIconSlug>('default');
   const [auto, setAuto] = useState(true);
   const [message, setMessage] = useState('');
-  React.useEffect(() => {
-    getAppIconState().then(state => { setSelected(state.current); setAuto(state.auto); }).catch(() => undefined);
+  const refresh = useCallback(() => {
+    let live = true;
+    getAppIconState().then(state => { if (live) { setSelected(state.current); setAuto(state.auto); } }).catch(() => undefined);
+    return () => { live = false; };
   }, []);
+  // The picker can stay mounted under other screens while the festival
+  // sync changes the icon, so re-read the real state on every focus.
+  useFocusEffect(refresh);
   if (Platform.OS === 'web') return null;
   const choose = async (slug: AppIconSlug, label: string) => {
     void hapticTabSelect();
     try {
       const changed = await chooseManualAppIcon(slug);
-      if (!changed) { setMessage('The icon will change after you install the new APK or IPA.'); return; }
+      if (!changed) {
+        // Choice and auto-off are saved for the new build; show that state
+        // instead of leaving the old icon and Auto ON on screen.
+        setSelected(slug); setAuto(false);
+        setMessage('The icon will change after you install the new APK or IPA.');
+        return;
+      }
       setSelected(slug); setAuto(false);
       void hapticStrongSelection();
       setMessage(`${label} icon is set. Auto is off. Check your home screen.`);
     } catch {
+      refresh();
       setMessage('The icon did not change. Reopen the app and try again.');
     }
   };
@@ -64,8 +77,9 @@ export default function AppIconPicker() {
     void hapticTabSelect();
     const next = !auto;
     try {
-      const slug = await setFestivalAppIconAuto(next);
-      setAuto(next); setSelected(slug);
+      await setFestivalAppIconAuto(next);
+      const state = await getAppIconState();
+      setAuto(state.auto); setSelected(state.current);
       setMessage(next ? 'Auto is on. The icon will change for festivals and return to your previous icon afterwards.' : 'Auto is off. Your chosen icon will stay.');
     } catch { setMessage('The auto setting could not be saved. Please try again.'); }
   };

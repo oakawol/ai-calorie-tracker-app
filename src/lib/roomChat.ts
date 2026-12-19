@@ -1350,7 +1350,11 @@ async function runRoomMediaPrimeQueue(): Promise<void> {
             expectedBytes: kind === 'video'
               ? next.message.previewBytes || next.message.bytes
               : roomImageUsesSafePreview(next.message)
-                ? next.message.previewBytes || 0
+                // Same trusted size the viewer uses. The raw previewBytes
+                // can be the original size for an older photo, and the
+                // real preview download then failed its size check here
+                // on every prime while the viewer accepted it.
+                ? trustedRoomPreviewBytes(next.message)
                 : next.message.originalBytes || next.message.bytes,
             accountId: next.accountId,
             resolveFormat: kind === 'photo'

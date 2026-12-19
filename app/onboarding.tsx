@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, Text, useWindowDimensions, View } from 'react-native';
 import { router } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { sha256 } from '../shared/sha256';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check, Flame, Heart, HeartPulse, Settings2, Sprout, TrendingUp, Unplug } from 'lucide-react-native';
 import type { ActivityLevel, CalculationBasis, GenderOption, Profile } from '../shared/types';
@@ -123,13 +125,39 @@ export default function OnboardingScreen() {
   const [healthConnected, setHealthConnected] = useState(false);
   const owner = n.user?.id ?? 'guest';
   const initialized = useRef<string | null>(null);
+  const draftLoadedFor = useRef<string | null>(null);
+  const draftKey = `oakawol.onboardingDraft.v1.${sha256(owner).slice(0, 24)}`;
   const lastScrollActivityAt = useRef(Date.now());
 
   useEffect(() => {
     if (!n.ready || initialized.current === owner) return;
     initialized.current = owner;
+    draftLoadedFor.current = null;
+    // Reset every field first: switching account mid-onboarding must never
+    // carry the previous person's name, body details or pace across.
+    const imperial = n.appSettings.unitSystem === 'imperial';
     setStep(0);
     setError('');
+    setBusy(false);
+    setGoal('lose');
+    setTargetKg(64);
+    setTargetUnit(imperial ? 'lb' : 'kg');
+    setRate(0.5);
+    setPaceAcknowledged(false);
+    setCompanionFocus('none');
+    setName('');
+    setAge(24);
+    setHeightCm(170);
+    setHeightUnit(imperial ? 'ft/in' : 'cm');
+    setWeightKg(70);
+    setWeightUnit(imperial ? 'lb' : 'kg');
+    setSex('male');
+    setCalculationBasis(undefined);
+    setActivity(1.45);
+    setDailySteps(8000);
+    setActivityHint('');
+    setHealthMessage('');
+    setHealthConnected(false);
     if (n.profile.onboardingCompleted) {
       const p = n.profile;
       const savedGoal = ['lose', 'maintain', 'gain'].includes(p.goal) ? p.goal : 'lose';
@@ -145,8 +173,50 @@ export default function OnboardingScreen() {
       const savedActivity = normalizeActivity(p.activity);
       setActivity(savedActivity === 1.8 ? 1.625 : [1.2, 1.375, 1.45, 1.625].includes(savedActivity) ? savedActivity : 1.45);
       setDailySteps(clampInt(p.dailyStepsGoal ?? 8000, 4000, 16000, 8000));
+      void AsyncStorage.removeItem(draftKey).catch(() => undefined);
+      return;
     }
+    // Restore this account's unfinished draft so killing the app mid-setup
+    // does not lose the answers. Drafts are scoped per account.
+    let live = true;
+    void AsyncStorage.getItem(draftKey).then(raw => {
+      if (!live || initialized.current !== owner) return;
+      draftLoadedFor.current = owner;
+      if (!raw) return;
+      try {
+        const d = JSON.parse(raw) as Record<string, unknown>;
+        const savedGoal = ['lose', 'maintain', 'gain'].includes(d.goal as string) ? d.goal as Profile['goal'] : 'lose';
+        setGoal(savedGoal);
+        setTargetKg(clampInt(d.targetKg as number, 30, 200, 64));
+        setTargetUnit(d.targetUnit === 'lb' ? 'lb' : 'kg');
+        setRate(savedGoal === 'gain' ? snapPace((d.rate as number) || 0.3, 'gain') : snapPace((d.rate as number) || 0.5, 'lose'));
+        setPaceAcknowledged(d.paceAcknowledged === true);
+        setName(typeof d.name === 'string' ? d.name.slice(0, 100) : '');
+        setAge(clampInt(d.age as number, 18, 100, 24));
+        setHeightCm(clampInt(d.heightCm as number, 100, 250, 170));
+        setHeightUnit(d.heightUnit === 'ft/in' ? 'ft/in' : 'cm');
+        setWeightKg(clampInt(d.weightKg as number, 30, 200, 70));
+        setWeightUnit(d.weightUnit === 'lb' ? 'lb' : 'kg');
+        setSex(['male', 'female', 'transgender', 'attackHelicopter'].includes(d.sex as string) ? d.sex as GenderOption : 'male');
+        setCalculationBasis(['male', 'female', 'average'].includes(d.calculationBasis as string) ? d.calculationBasis as CalculationBasis : undefined);
+        setActivity([1.2, 1.375, 1.45, 1.625].includes(d.activity as number) ? d.activity as ActivityLevel : 1.45);
+        setDailySteps(clampInt(d.dailySteps as number, 4000, 16000, 8000));
+        setStep(clampInt(d.step as number, 0, 4, 0));
+      } catch { /* damaged draft: keep the fresh defaults */ }
+    }).catch(() => { if (live) draftLoadedFor.current = owner; });
+    return () => { live = false; };
+  // appSettings only seeds the unit defaults for a fresh form.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [n.profile, n.ready, owner]);
+
+  useEffect(() => {
+    if (!n.ready || n.profile.onboardingCompleted || draftLoadedFor.current !== owner) return;
+    void AsyncStorage.setItem(draftKey, JSON.stringify({
+      step, goal, targetKg, targetUnit, rate, paceAcknowledged, name, age,
+      heightCm, heightUnit, weightKg, weightUnit, sex, calculationBasis,
+      activity, dailySteps,
+    })).catch(() => undefined);
+  }, [activity, age, calculationBasis, dailySteps, draftKey, goal, heightCm, heightUnit, n.profile.onboardingCompleted, n.ready, name, owner, paceAcknowledged, rate, sex, step, targetKg, targetUnit, weightKg, weightUnit]);
 
   useEffect(() => {
     if (step !== 3) return;
@@ -239,6 +309,7 @@ export default function OnboardingScreen() {
     try {
       await n.completeOnboarding(profile);
       await n.updateAppSettings({ unitSystem: weightUnit === 'lb' ? 'imperial' : 'metric' });
+      await AsyncStorage.removeItem(draftKey).catch(() => undefined);
       void hapticGoalCelebration();
       router.replace('/');
     } catch (reason) {
@@ -317,7 +388,7 @@ export default function OnboardingScreen() {
           <FeedbackPressable
             accessibilityRole="button"
             accessibilityLabel={n.user ? 'Connected' : 'Sign in'}
-            onPress={() => { void hapticTabSelect(); router.push('/auth'); }}
+            onPress={() => { if (n.user) return; void hapticTabSelect(); router.push('/auth'); }}
             style={{
               flexShrink: 0,
               paddingHorizontal: windowWidth < 350 ? 11 : 15, paddingVertical: 8, borderRadius: 9,
@@ -564,7 +635,7 @@ export default function OnboardingScreen() {
                         <Text maxFontSizeMultiplier={1.2} style={[s.label, { flex: 1, minWidth: 0, lineHeight: 23, color: colors.text }]}>Your daily starting target</Text>
                       </View>
                       <Text style={[s.sub, { color: colors.muted, fontSize: 12 }]}>
-                        {name.trim()} · {goal === 'lose' ? 'Lose weight' : goal === 'gain' ? 'Gain weight' : 'Maintain weight'} · {formatWeightKg(profile.targetWeight, n.appSettings.unitSystem)} target · {dailySteps.toLocaleString()} steps a day
+                        {name.trim()} · {goal === 'lose' ? 'Lose weight' : goal === 'gain' ? 'Gain weight' : 'Maintain weight'} · {formatWeightKg(profile.targetWeight, (goal === 'maintain' ? weightUnit : targetUnit) === 'lb' ? 'imperial' : 'metric')} target · {dailySteps.toLocaleString()} steps a day
                       </Text>
                     </View>
                   </View>

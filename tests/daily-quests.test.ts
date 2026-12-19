@@ -32,4 +32,18 @@ describe('Stardew Daily Quests & Cozy Pixel Garden', () => {
     expect(full.completedCount).toBe(4);
     expect(full.quests.every((q) => q.completed && q.stage === 3)).toBe(true);
   });
+
+  it('does not complete quests on zero or NaN goals', () => {
+    const result = computeDailyQuests({
+      calories: 0,
+      calorieGoal: Number.NaN,
+      protein: 0,
+      proteinGoal: 0,
+      waterMl: 0,
+      waterGoalMl: 0,
+      mealsLogged: 0,
+    });
+    expect(result.completedCount).toBe(0);
+    expect(result.quests.every((q) => Number.isFinite(q.progress) && !q.detail.includes('NaN'))).toBe(true);
+  });
 });

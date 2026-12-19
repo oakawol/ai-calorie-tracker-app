@@ -62,21 +62,36 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
     setBackgroundSteps(await getBackgroundStepsStatus(account).catch(() => null));
   }
 
+  // Account change reloads everything. A settings change only re-reads the
+  // reminder state, without blanking health and background status back to
+  // Checking on every sound or unit change in Settings.
   useEffect(() => {
     let active = true;
     setReminders(null);
     setHealth(null);
     setBackgroundSteps(null);
+    setMessage('');
+    setBusy(false);
     void getBackgroundStepsStatus(account).then(value => { if (active) setBackgroundSteps(value); }).catch(() => undefined);
-    void Promise.all([getReminderSettings(account, n.appSettings), getHealthStatus(account)])
-      .then(([r, h]) => {
-        if (!active) return;
-        setReminders(r); setHealth(h);
-        if (n.appSettings.automaticReminders !== r.enabled) void n.updateAppSettings({ automaticReminders: r.enabled }).catch(() => undefined);
-      })
+    void getHealthStatus(account)
+      .then(h => { if (active) setHealth(h); })
       .catch((e) => { if (active) setMessage(e instanceof Error ? e.message : 'Please try again.'); });
     return () => { active = false; };
-  }, [account, n.appSettings]);
+  }, [account]);
+  const { wakingTime, sleepingTime, reminderFrequency, automaticReminders } = n.appSettings;
+  useEffect(() => {
+    let active = true;
+    void getReminderSettings(account, { wakingTime, sleepingTime, reminderFrequency })
+      .then(r => {
+        if (!active) return;
+        setReminders(r);
+        if (automaticReminders !== r.enabled) void n.updateAppSettings({ automaticReminders: r.enabled }).catch(() => undefined);
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  // updateAppSettings is a stable action.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [account, automaticReminders, reminderFrequency, sleepingTime, wakingTime]);
 
   async function act(fn: () => Promise<void>) {
     setBusy(true);
@@ -84,7 +99,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
     try { await fn(); } catch (e) { setMessage(e instanceof Error ? e.message : 'Please try again.'); } finally { setBusy(false); }
   }
 
-  const savedPriority = (n.appSettings.healthSourcePriority ?? []).filter(source => DEFAULT_PRIORITY.includes(source));
+  const savedPriority = (Array.isArray(n.appSettings.healthSourcePriority) ? n.appSettings.healthSourcePriority : []).filter(source => DEFAULT_PRIORITY.includes(source));
   const priority = [...savedPriority, ...DEFAULT_PRIORITY.filter(source => !savedPriority.includes(source))];
   const move = (index: number, direction: -1 | 1) => {
     const next = [...priority];
