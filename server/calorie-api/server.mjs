@@ -4890,7 +4890,7 @@ async function makeRoomImagePreviewOnce(messageId, sourcePath, mimeType, filterI
     return null;
   }
 }
-async function normalizeOrientedImageBuffer(buffer, mimeType, maxSide) {
+async function normalizeOrientedImageBuffer(buffer, mimeType, maxSide, jpegQuality = 2) {
   const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif' }[mimeType];
   if (!extension || !Buffer.isBuffer(buffer) || buffer.length === 0) return { buffer, mimeType };
   const outputMimeType = mimeType === 'image/png' || mimeType === 'image/webp' ? 'image/png' : 'image/jpeg';
@@ -4905,7 +4905,7 @@ async function normalizeOrientedImageBuffer(buffer, mimeType, maxSide) {
     const scale = `scale=w='min(${maxSide},iw)':h='min(${maxSide},ih)':force_original_aspect_ratio=decrease`;
     await runFfmpeg(['-y', '-autorotate', '1', '-i', sourcePath, '-frames:v', '1',
       '-vf', `${scale},format=${format}`, '-map_metadata', '-1',
-      ...(outputMimeType === 'image/png' ? ['-compression_level', '6'] : ['-q:v', '2']), outputPath], 30000);
+      ...(outputMimeType === 'image/png' ? ['-compression_level', '6'] : ['-q:v', String(jpegQuality)]), outputPath], 30000);
     const normalized = fs.readFileSync(outputPath);
     if (normalized.length === 0) return { buffer, mimeType };
     return { buffer: normalized, mimeType: outputMimeType };
@@ -9259,7 +9259,10 @@ const server = http.createServer(async (req, res) => {
       if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body.imageBase64) || body.imageBase64.length % 4 !== 0) return json(res, 400, { error: 'The meal photo could not be read.' });
       let buffer = Buffer.from(body.imageBase64, 'base64');
       if (buffer.length < 1024 || buffer.length > PHOTO_MAX_BYTES) return json(res, 413, { error: 'The meal photo is too large after compression.' });
-      buffer = (await normalizeOrientedImageBuffer(buffer, 'image/jpeg', 1280)).buffer;
+      for (const [side, quality] of [[1280, 2], [1280, 5], [1024, 7], [800, 10]]) {
+        buffer = (await normalizeOrientedImageBuffer(buffer, 'image/jpeg', side, quality)).buffer;
+        if (buffer.length <= PHOTO_MAX_BYTES) break;
+      }
       if (buffer.length < 1024 || buffer.length > PHOTO_MAX_BYTES) return json(res, 413, { error: 'The meal photo is too large after compression.' });
       const info = jpegInfo(buffer);
       if (!info) return json(res, 400, { error: 'Upload a compressed JPEG meal photo without location metadata.' });

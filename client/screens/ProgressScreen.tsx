@@ -6,7 +6,6 @@ import { LinearGradient } from 'expo-linear-gradient';
 import FastImage from '../FastImage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Line, Path, Text as SvgText } from 'react-native-svg';
-import { CameraView, useCameraPermissions } from 'expo-camera';
 import { preparePhotoBase64 } from '../../src/services/preparePhoto';
 import { oracleDownloadPhotoDataUri } from '../../src/lib/oracleAuth';
 import type { ProgressPhoto } from '../../shared/types';
@@ -18,6 +17,7 @@ import { localDate, shiftDate } from '../../shared/dates';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { hapticGoalCelebration, hapticStrongSelection } from '../../src/utils/haptics';
 import WeeklyWrappedModal from '../WeeklyWrappedModal';
+import { ChatCamera } from '../ChatCamera';
 import PixelGardenCard from '../PixelGardenCard';
 import Deferred from '../Deferred';
 import AmbientGlowBackdrop from '../AmbientGlowBackdrop';
@@ -165,8 +165,6 @@ export default function ProgressScreen() {
   const [steps, setSteps] = useState<number | null>(null);
   const [stepsNote, setStepsNote] = useState(`Checking ${HEALTH_PROVIDER_NAME} for today steps.`);
   const [cameraOpen, setCameraOpen] = useState(false);
-  const [permission, requestPermission] = useCameraPermissions();
-  const camera = useRef<CameraView>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [savingWeight, setSavingWeight] = useState(false);
@@ -248,31 +246,29 @@ export default function ProgressScreen() {
 
   // Stable so the memoised photos card only rerenders when progressPhotos
   // itself changes, not on every Progress render.
-  const handleAddPhotoPress = useCallback(() => {
-    if (!permission?.granted) {
-      void requestPermission().then((result) => {
-        if (result.granted) setCameraOpen(true);
-        else setError('Camera access is off. Enable it in device settings to add a progress photo.');
-      });
-    } else setCameraOpen(true);
-  }, [permission?.granted, requestPermission]);
+  const handleAddPhotoPress = useCallback(() => { setError(''); setCameraOpen(true); }, []);
 
-  const capturePhoto = async () => {
+  const saveProgressPhoto = async (uri: string) => {
     if (photoBusy) return;
     const owner = n.user?.id;
     setPhotoBusy(true);
     setError('');
     try {
-      const photo = await camera.current?.takePictureAsync({ quality: 0.85, exif: true });
-      if (!photo?.uri) throw new Error('Unable to capture photo. Try again.');
-      const base64 = await preparePhotoBase64(photo.uri, photo.width, photo.height, 800, photo.exif);
-      const photoId = await n.uploadMealPhoto(base64);
+      let base64 = await preparePhotoBase64(uri, undefined, undefined, 1080);
+      let photoId: string | null = null;
+      try {
+        photoId = await n.uploadMealPhoto(base64);
+      } catch {
+        base64 = await preparePhotoBase64(uri, undefined, undefined, 720);
+        photoId = await n.uploadMealPhoto(base64);
+      }
       if (userRef.current !== owner) throw new Error('Account changed. Photo was not added to the new account.');
       await n.addProgressPhoto(photoId ? { date: today, photoId } : { date: today, image: `data:image/jpeg;base64,${base64}` });
       void hapticGoalCelebration();
       setCameraOpen(false);
     } catch (captureError) {
       setError(captureError instanceof Error ? captureError.message : 'Photo could not save.');
+      setCameraOpen(false);
     } finally {
       setPhotoBusy(false);
     }
@@ -466,16 +462,15 @@ export default function ProgressScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
-      <Modal visible={cameraOpen} statusBarTranslucent animationType="slide" onRequestClose={() => { setCameraOpen(false); setError(''); }}>
-        <View style={{ flex: 1, backgroundColor: C.bg, paddingHorizontal: compact ? 16 : 20, paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16, gap: 14, justifyContent: 'center' }}>
-          <Text style={s.label}>Progress photo</Text>
-          <Text style={s.sub}>Same light and same pose each time makes change easy to see.</Text>
-          {permission?.granted && <CameraView ref={camera} style={{ height: Math.min(460, Math.max(200, Math.min(width * 1.18, windowHeight - insets.top - insets.bottom - 250))), width: '100%', borderRadius: 20, overflow: 'hidden' }} facing="back" />}
-          {!!error && <FeedbackBanner kind="error" message={error} />}
-          <Button title={photoBusy ? 'Saving photo' : 'Capture and save'} disabled={photoBusy} onPress={() => void capturePhoto()} />
-          <Button title="Cancel" secondary onPress={() => { setCameraOpen(false); setError(''); }} />
-        </View>
-      </Modal>
+      {cameraOpen && <ChatCamera
+        visible={cameraOpen}
+        roomName="Progress photo"
+        onClose={() => setCameraOpen(false)}
+        onPhoto={(result) => void saveProgressPhoto(result.uri)}
+        onPhotos={(results) => { const first = results[0]; if (first) void saveProgressPhoto(first.uri); }}
+        onVideo={() => setCameraOpen(false)}
+        colors={{ accent: C.coral, onAccent: C.onAccent, surface: C.card, text: C.text }}
+      />}
     </Page>
   );
 }
@@ -554,7 +549,7 @@ const ProgressPhotosCard = React.memo(function ProgressPhotosCard({ userId, onAd
         <ProgressPhotoThumb key={photo.id} photo={photo} userId={userId} />
       ))}
     </View>
-    <Text style={s.sub}>Signed in photos save privately to your Oakawol account. Guest photos stay on this device. There is no gallery picker library in this build, so capture uses the in app camera.</Text>
+    <Text style={s.sub}>Signed in photos save privately to your Oakawol account. Guest photos stay on this device. Use the camera or choose from your gallery.</Text>
     <Button title="Add progress photo" onPress={onAddPhoto} />
   </Card>
   );
