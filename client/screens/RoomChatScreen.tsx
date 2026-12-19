@@ -4197,14 +4197,14 @@ export default function RoomChatScreen() {
           existing.messages.push(message);
           existing.message = message;
         } else {
-          const item = { kind: 'album', key: `album-${message.albumId}-${message.id}`, message, messages: [message] } as Extract<ChatDisplayItem, { kind: 'album' }>;
+          const item = { kind: 'album', key: `album-${message.albumId}`, message, messages: [message] } as Extract<ChatDisplayItem, { kind: 'album' }>;
           albumItems.set(message.albumId, item);
           items.push(item);
         }
       } else if (message.kind === 'system') {
         const last = items[items.length - 1];
         if (last?.kind === 'stack') last.messages.push(message);
-        else items.push({ kind: 'stack', key: `stack-${message.id}`, messages: [message] } as ChatDisplayItem);
+        else items.push({ kind: 'stack', key: `stack-${message.clientMessageId ?? message.id}`, messages: [message] } as ChatDisplayItem);
       } else items.push({ kind: 'message', message } as ChatDisplayItem);
     }
     let lastDay = '';
@@ -5144,14 +5144,16 @@ export default function RoomChatScreen() {
         viewabilityConfig={viewabilityConfig}
         scrollEventThrottle={64}
         bounces
-        initialNumToRender={Platform.OS === 'android' ? 5 : 6}
-        maxToRenderPerBatch={Platform.OS === 'android' ? 3 : 4}
-        updateCellsBatchingPeriod={Platform.OS === 'android' ? 32 : 50}
-        windowSize={3}
+        initialNumToRender={12}
+        maxToRenderPerBatch={8}
+        updateCellsBatchingPeriod={16}
+        windowSize={7}
+        onContentSizeChange={() => { if (atBottomRef.current) listRef.current?.scrollToEnd({ animated: false }); }}
+        onLayout={() => { if (atBottomRef.current) listRef.current?.scrollToEnd({ animated: false }); }}
         removeClippedSubviews={false}
         ref={listRef}
         data={visibleDisplayItems}
-        keyExtractor={item => item.kind === 'message' ? item.message.id : item.key}
+        keyExtractor={item => item.kind === 'message' ? (item.message.clientMessageId ?? item.message.id) : item.key}
         contentContainerStyle={{ paddingHorizontal: 14, paddingTop: floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0), paddingBottom: 12 }}
         onScrollToIndexFailed={info => { listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: true }); }}
         ListHeaderComponent={hiddenHeavyItems > 0 ? (
