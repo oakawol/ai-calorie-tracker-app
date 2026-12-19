@@ -22,6 +22,10 @@ const ACTIONS = [
 export default function FloatingAdd({ variant = 'floating' }: { variant?: 'floating' | 'navbar' }) {
   useAppTheme();
   const [open, setOpen] = useState(false);
+  // The add sheet subtree is built on first tap only, never on the
+  // startup path or on tab chrome rerenders before that. Once built it
+  // stays mounted, so the slide out animation keeps working on close.
+  const [sheetMounted, setSheetMounted] = useState(false);
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
   const n = useNutritionPick(['setSelectedDate', 'todayDate']);
@@ -36,6 +40,7 @@ export default function FloatingAdd({ variant = 'floating' }: { variant?: 'float
   };
   const openSheet = () => {
     void (tabletLandscape ? hapticStrongSelection() : hapticButtonPress());
+    setSheetMounted(true);
     setOpen(true);
   };
   return <>
@@ -54,10 +59,10 @@ export default function FloatingAdd({ variant = 'floating' }: { variant?: 'float
         <Plus color={C.onAccent} size={30} strokeWidth={2.8} />
       </FeedbackPressable>
     )}
-    <Modal visible={open} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setOpen(false)}>
+    {sheetMounted && <Modal visible={open} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setOpen(false)}>
       <FeedbackPressable accessibilityLabel="Close add food sheet" onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.46)', justifyContent: 'flex-end' }}>
         <FeedbackPressable accessible={false} onPress={() => undefined} style={{ overflow: 'hidden', backgroundColor: glassTokens(C).surfaceStrong, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: StyleSheet.hairlineWidth, borderColor: glassTokens(C).border, maxHeight: '92%', padding: compact ? 16 : 22, paddingBottom: Math.max(22, insets.bottom + 14), gap: 14 }}>
-          <GuardedBlurView intensity={65} tint={glassTokens(C).dark ? 'dark' : 'light'} fallbackColor={glassTokens(C).surfaceStrong} />
+          <GuardedBlurView androidParentSurface intensity={65} tint={glassTokens(C).dark ? 'dark' : 'light'} fallbackColor={glassTokens(C).surfaceStrong} />
           <View style={s.row}>
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
               <Text style={s.eyebrow}>ADD FOOD</Text>
@@ -89,6 +94,6 @@ export default function FloatingAdd({ variant = 'floating' }: { variant?: 'float
           </View>
         </FeedbackPressable>
       </FeedbackPressable>
-    </Modal>
+    </Modal>}
   </>;
 }

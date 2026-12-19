@@ -11,20 +11,18 @@ import { enableFreeze } from 'react-native-screens';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NutritionProvider } from '../src/store';
 import { ThemeProvider, useAppTheme } from '../src/theme/ThemeContext';
-import { GlobalCompanion } from '../src/components/GlobalCompanion';
 import ThemeLogo from '../client/ThemeLogo';
 import { getSplashAppIconSlug } from '../src/services/appIcon';
 import type { AppIconSlug } from '../src/data/appIcons';
-import ReminderPrompt from '../client/ReminderPrompt';
-import UpdatePill from '../client/UpdatePill';
-import WidgetSync from '../client/WidgetSync';
+// Chat notifications stay a static import: the tap and deep link
+// listeners must exist on the first frame of a cold start. Every other
+// bridge below loads through a dynamic import after Home paints, so its
+// module graph is not even evaluated during startup.
 import ChatNotificationBridge from '../client/ChatNotificationBridge';
-import VideoUploadBridge from '../client/VideoUploadBridge';
 import { AiProcessingProvider } from '../client/AiProcessing';
 import { hapticAppOpenStrong, hapticGoalCelebration, hapticWheelTick } from '../src/utils/haptics';
 import { APP_OPEN_HAPTIC_SUPPRESS_KEY, isAppOpenHapticSuppressed, shouldFireWarmOpenHaptic } from '../shared/appOpenHaptic';
 import { getInstalledAppVersion } from '../src/services/appVersion';
-import { preloadIndianFoods } from '../src/services/indianFoods';
 import './global.css';
 // Side effect only: defines the Android background step task and the
 // iOS HealthKit observer subscription at module load, including
@@ -234,19 +232,67 @@ function AppOpenHapticBridge() {
   return null;
 }
 
+type BridgeComponent = React.ComponentType<Record<string, never>>;
+
+/**
+ * One nonessential bridge, loaded on demand.
+ *
+ * The wrapper only mounts once the startup gate opens, then waits its
+ * stagger slot before the dynamic import, so five module graphs and
+ * their first effects never land in the same frame as Home or each
+ * other. A failed import renders nothing: a broken bridge must never
+ * take Home down with it. The loaded component is cached at module
+ * level, so a remount is instant and never re-evaluates the graph.
+ */
+function lazyBridge(load: () => Promise<{ default: BridgeComponent }>, delayMs: number): BridgeComponent {
+  let cached: BridgeComponent | null = null;
+  return function LazyBridge() {
+    const [Loaded, setLoaded] = useState<BridgeComponent | null>(() => cached);
+    useEffect(() => {
+      if (cached) return undefined;
+      let alive = true;
+      const timer = setTimeout(() => {
+        load()
+          .then(module => {
+            cached = module.default;
+            if (alive) setLoaded(() => module.default);
+          })
+          .catch(() => undefined);
+      }, delayMs);
+      return () => { alive = false; clearTimeout(timer); };
+    }, []);
+    return Loaded ? <Loaded /> : null;
+  };
+}
+
+const ReminderPrompt = lazyBridge(() => import('../client/ReminderPrompt'), 0);
+const VideoUploadBridge = lazyBridge(() => import('../client/VideoUploadBridge'), 120);
+const WidgetSync = lazyBridge(() => import('../client/WidgetSync'), 240);
+const UpdatePill = lazyBridge(() => import('../client/UpdatePill'), 360);
+const GlobalCompanion = lazyBridge(
+  () => import('../src/components/GlobalCompanion').then(module => ({ default: module.GlobalCompanion as BridgeComponent })),
+  480,
+);
+
 function RootNavigatorInner() {
   const { isDark, colors } = useAppTheme();
-  // Startup budget: Home paints first. Non Home bridges (companion,
-  // reminders, video reconcile, widget sync, update check) mount after
-  // interactions settle, with a hard fallback so they always start.
-  // Chat notifications and splash stay immediate.
+  // Startup budget: Home paints first and the splash finishes. Non Home
+  // bridges (companion, reminders, video reconcile, widget sync, update
+  // check) wait for interactions to settle and a minimum delay past the
+  // returning user splash, whichever is later, with a hard fallback so
+  // they always start. Chat notifications, auth and splash stay
+  // immediate.
   const [bridgesReady, setBridgesReady] = useState(false);
   useEffect(() => {
     let done = false;
+    let interactionsDone = false;
+    let minDelayDone = false;
     const start = () => { if (!done) { done = true; setBridgesReady(true); } };
-    const task = InteractionManager.runAfterInteractions(start);
-    const fallback = setTimeout(start, 2500);
-    return () => { done = true; task.cancel(); clearTimeout(fallback); };
+    const maybeStart = () => { if (interactionsDone && minDelayDone) start(); };
+    const task = InteractionManager.runAfterInteractions(() => { interactionsDone = true; maybeStart(); });
+    const minTimer = setTimeout(() => { minDelayDone = true; maybeStart(); }, 1600);
+    const fallback = setTimeout(start, 4000);
+    return () => { done = true; task.cancel(); clearTimeout(minTimer); clearTimeout(fallback); };
   }, []);
   return (
     <AiProcessingProvider>
@@ -266,10 +312,20 @@ function RootNavigatorInner() {
 
 function RootNavigator() {
   useEffect(() => {
+    // The food catalogue is megabytes of JSON plus a merge pass. It is
+    // only a warm up here: Nutrition and search load it on first focus,
+    // and Home micronutrients fill in when it lands. Keep the parse
+    // well past splash and first scroll, and keep the service module
+    // itself out of the startup graph.
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const task = InteractionManager.runAfterInteractions(() => {
-      setTimeout(preloadIndianFoods, 1200);
+      timer = setTimeout(() => {
+        void import('../src/services/indianFoods')
+          .then(module => module.preloadIndianFoods())
+          .catch(() => undefined);
+      }, 2600);
     });
-    return () => task.cancel();
+    return () => { task.cancel(); if (timer) clearTimeout(timer); };
   }, []);
   return <RootNavigatorInner />;
 }

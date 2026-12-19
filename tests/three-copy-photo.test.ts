@@ -7,8 +7,8 @@ const roomChat = read('src/lib/roomChat.ts');
 const server = read('server/calorie-api/server.mjs');
 
 describe('three copy chat photo', () => {
-  it('server makes a 320px thumbnail and a 1080px preview on upload', () => {
-    expect(server).toContain("scale=w='min(320,iw)':h='min(320,ih)'");
+  it('server makes a 256px thumbnail and a 1080px preview on upload', () => {
+    expect(server).toContain("scale=w='min(256,iw)':h='min(256,ih)'");
     expect(server).toContain("scale=w='min(1080,iw)':h='min(1080,ih)'");
     expect(server).toContain('makeRoomImagePreview(row.id, finalPath, mimeType');
     expect(server).toContain('makeRoomImageThumbnail(row.id, finalPath)');

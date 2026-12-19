@@ -1501,7 +1501,7 @@ export default function LogScreen() {
         <GuardedBlurView tier="card" intensity={hero ? 58 : 46} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
         {hero ? (
           <LinearGradient
-            colors={isOled ? ['rgba(56,189,248,0.16)', 'rgba(255,255,255,0.03)', 'rgba(255,107,74,0.14)'] : ['rgba(224,242,254,0.85)', 'rgba(255,255,255,0.75)', 'rgba(255,237,213,0.82)']}
+            colors={Platform.OS === 'android' ? (isOled ? ['#1B2A3D', '#1D1F29', '#342428'] : ['#E0F2FE', '#FFFFFF', '#FFEDD5']) : isOled ? ['rgba(56,189,248,0.16)', 'rgba(255,255,255,0.03)', 'rgba(255,107,74,0.14)'] : ['rgba(224,242,254,0.85)', 'rgba(255,255,255,0.75)', 'rgba(255,237,213,0.82)']}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={{ padding: 16, gap: 8 }}

@@ -31,7 +31,7 @@ const sameGoalProfile = (a: Profile, b: Profile) => GOAL_FIELDS.every((field) =>
 
 export default function ProfileScreen() {
   useAppTheme();
-  const n = useNutritionPick(['appSettings', 'authKind', 'baseGoals', 'deleteAccount', 'dynamicCaloriesEnabled', 'dynamicExtraCalories', 'goals', 'logs', 'profile', 'resetDemo', 'setWeeklyReportEmail', 'signOut', 'streak', 'todayDate', 'updateAppSettings', 'updateGoals', 'updateProfile', 'user', 'weeklyReportEmail', 'weights']);
+  const n = useNutritionPick(['appSettings', 'authKind', 'baseGoals', 'deleteAccount', 'dynamicCaloriesEnabled', 'dynamicExtraCalories', 'goals', 'profile', 'resetDemo', 'setWeeklyReportEmail', 'signOut', 'todayDate', 'updateAppSettings', 'updateGoals', 'updateProfile', 'user', 'weeklyReportEmail', 'weights']);
   const pullRefresh = usePullRefresh();
   const [p, setP] = useState<Profile>(n.profile);
   const [savedGoalProfile, setSavedGoalProfile] = useState<Profile>(n.profile);
@@ -197,7 +197,7 @@ export default function ProfileScreen() {
     const days = Math.round((new Date(`${pastWeights.at(-1)!.date}T12:00:00Z`).getTime() - new Date(`${firstStableDate}T12:00:00Z`).getTime()) / 86400000) + 1;
     return Math.max(1, days);
   }, [goalWeight, n.profile.goal, n.todayDate, sortedWeights]);
-  const scrollSectionIntoView = (id: string) => {
+  const scrollSectionIntoView = useCallback((id: string) => {
     const y = sectionOffsets.current[id];
     if (y === undefined) return;
     const viewport = profileViewportHeight.current;
@@ -208,7 +208,11 @@ export default function ProfileScreen() {
     requestAnimationFrame(() => {
       profileScrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
     });
-  };
+  }, []);
+  // Stable callbacks so the memoised stats section is not defeated by a
+  // fresh sectionProps object on every Profile render.
+  const expandStatsSection = useCallback(() => scrollSectionIntoView('your-stats'), [scrollSectionIntoView]);
+  const layoutStatsSection = useCallback((y: number) => { sectionOffsets.current['your-stats'] = y; }, []);
   const sectionProps = (id: string) => ({
     onExpand: () => scrollSectionIntoView(id),
     onLayout: (y: number) => { sectionOffsets.current[id] = y; },
@@ -220,22 +224,6 @@ export default function ProfileScreen() {
       if (y !== undefined) profileScrollRef.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
     });
   };
-  const stats = useMemo<[string, string, string][]>(() => {
-    let firstMealDate: string | undefined;
-    let calories = 0;
-    let protein = 0;
-    for (const log of n.logs) {
-      if (!firstMealDate || log.date < firstMealDate) firstMealDate = log.date;
-      if (Number.isFinite(log.macros.calories)) calories += log.macros.calories;
-      if (Number.isFinite(log.macros.protein)) protein += log.macros.protein;
-    }
-    return [
-      ['Longest streak', `${n.streak.longest} days`, `Current ${n.streak.current} days`],
-      ['Meals logged', String(n.logs.length), firstMealDate ? `First meal ${firstMealDate}` : 'No meals yet'],
-      ['Calories consumed', `${Math.round(calories).toLocaleString()} kcal`, 'All time from your diary'],
-      ['Protein consumed', `${Math.round(protein).toLocaleString()} g`, 'All time from your diary'],
-    ];
-  }, [n.logs, n.streak.current, n.streak.longest]);
   const weekStart = shiftDate(n.todayDate, -6);
   const hasProfilePhoto = Boolean(n.profile.profilePhotoDataUri || n.profile.profilePhotoUpdatedAt);
 
@@ -335,17 +323,7 @@ export default function ProfileScreen() {
         />
       </ProfileSection>
 
-      <ProfileSection id="your-stats" title="Your stats" summary={`${n.streak.current} day streak · ${n.logs.length} meals logged`} icon={<ChartNoAxesCombined color={C.blue} size={22} />} {...sectionProps('your-stats')}>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-          {stats.map(([label, value, detail]) => (
-            <View key={label} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, borderRadius: 14, padding: 14, gap: 3 }}>
-              <Text style={{ color: C.text, fontSize: 20, fontWeight: '800' }}>{value}</Text>
-              <Text style={{ color: C.text, fontSize: 12, fontWeight: '700' }}>{label}</Text>
-              <Text style={[s.sub, { fontSize: 11 }]}>{detail}</Text>
-            </View>
-          ))}
-        </View>
-      </ProfileSection>
+      <YourStatsSection onExpand={expandStatsSection} onLayout={layoutStatsSection} />
 
       <ProfileSection id="reminders-health" title="Reminders and health sync" summary="Reminders, health connection, background steps and chat push" icon={<Bell color={C.yellow} size={22} />} {...sectionProps('reminders-health')}>
         <NativeIntegrationsCard embedded />
@@ -524,3 +502,41 @@ export default function ProfileScreen() {
     </Page>
   );
 }
+
+// Granular section: picks only logs and streak, so logging a meal no
+// longer rerenders the whole Profile form while this tab stays mounted.
+const YourStatsSection = React.memo(function YourStatsSection({ onExpand, onLayout }: {
+  onExpand: () => void; onLayout: (y: number) => void;
+}) {
+  useAppTheme();
+  const d = useNutritionPick(['logs', 'streak']);
+  const stats = useMemo<[string, string, string][]>(() => {
+    let firstMealDate: string | undefined;
+    let calories = 0;
+    let protein = 0;
+    for (const log of d.logs) {
+      if (!firstMealDate || log.date < firstMealDate) firstMealDate = log.date;
+      if (Number.isFinite(log.macros.calories)) calories += log.macros.calories;
+      if (Number.isFinite(log.macros.protein)) protein += log.macros.protein;
+    }
+    return [
+      ['Longest streak', `${d.streak.longest} days`, `Current ${d.streak.current} days`],
+      ['Meals logged', String(d.logs.length), firstMealDate ? `First meal ${firstMealDate}` : 'No meals yet'],
+      ['Calories consumed', `${Math.round(calories).toLocaleString()} kcal`, 'All time from your diary'],
+      ['Protein consumed', `${Math.round(protein).toLocaleString()} g`, 'All time from your diary'],
+    ];
+  }, [d.logs, d.streak.current, d.streak.longest]);
+  return (
+  <ProfileSection id="your-stats" title="Your stats" summary={`${d.streak.current} day streak · ${d.logs.length} meals logged`} icon={<ChartNoAxesCombined color={C.blue} size={22} />} onExpand={onExpand} onLayout={onLayout}>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+      {stats.map(([label, value, detail]) => (
+        <View key={label} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, borderRadius: 14, padding: 14, gap: 3 }}>
+          <Text style={{ color: C.text, fontSize: 20, fontWeight: '800' }}>{value}</Text>
+          <Text style={{ color: C.text, fontSize: 12, fontWeight: '700' }}>{label}</Text>
+          <Text style={[s.sub, { fontSize: 11 }]}>{detail}</Text>
+        </View>
+      ))}
+    </View>
+  </ProfileSection>
+  );
+});

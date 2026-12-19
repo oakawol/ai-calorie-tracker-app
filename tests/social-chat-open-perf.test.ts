@@ -39,7 +39,7 @@ describe('Social and chat open performance guards', () => {
     expect(deferred).toContain('primeRoomMediaCacheFromLibrary(room.id)');
     expect(deferred.indexOf('runAfterInteractions')).toBeLessThan(deferred.indexOf('roomMusicState(room.id)'));
     // Message media priming is deferred too.
-    expect(roomChat).toContain('if (activeRoomRef.current === activeRoomId) primeRoomMediaCache(activeRoomId, messages)');
+    expect(roomChat).toContain('if (activeRoomRef.current === activeRoomId) primeRoomMediaCache(activeRoomId, messages.slice(-24))');
   });
 
   it('defers Social focus work and cache warming behind the first frame', () => {
@@ -62,8 +62,8 @@ describe('Social and chat open performance guards', () => {
     expect(roomChat).toContain('setHeavyDisplayLimit(25)');
     expect(roomChat).toContain('displayItems.slice(-heavyDisplayLimit)');
     expect(roomChat).toContain('<MessageSwipe');
-    expect(roomChat).toContain('initialNumToRender={8}');
-    expect(roomChat).toContain('initialNumToRender={6}');
+    expect(roomChat).toContain("initialNumToRender={Platform.OS === 'android' ? 6 : 8}");
+    expect(roomChat).toContain("initialNumToRender={Platform.OS === 'android' ? 5 : 6}");
   });
 });
 

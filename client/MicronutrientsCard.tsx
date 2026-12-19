@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Text, View } from 'react-native';
+import { InteractionManager, Text, View } from 'react-native';
 import { Check, ChevronDown, ChevronUp } from 'lucide-react-native';
 import type { FoodLog } from '../shared/types';
 import { formatMicroValue, MICRO_TARGETS, microSummary as summarizeMicros, type MicroRow, type MicroSummary, type MicroTarget } from '../shared/microSummary';
@@ -23,9 +23,29 @@ export function useFoodCatalogueReady(): boolean {
   const [ready, setReady] = useState(isBundledFoodsLoaded);
   useEffect(() => {
     if (ready) return undefined;
+    // Home mounts this hook on the first frame, but the catalogue parse
+    // must not compete with splash and first scroll. Totals render from
+    // the entries alone, then recompute when the catalogue lands. A
+    // screen that truly needs search loads it on its own first focus,
+    // and the hard fallback guarantees this still fills in on its own.
     let active = true;
-    void loadIndianFoods().then(() => { if (active) setReady(true); }).catch(() => undefined);
-    return () => { active = false; };
+    let started = false;
+    let delayTimer: ReturnType<typeof setTimeout> | null = null;
+    const load = () => {
+      if (started) return;
+      started = true;
+      void loadIndianFoods().then(() => { if (active) setReady(true); }).catch(() => undefined);
+    };
+    const task = InteractionManager.runAfterInteractions(() => {
+      delayTimer = setTimeout(load, 1400);
+    });
+    const fallback = setTimeout(load, 3200);
+    return () => {
+      active = false;
+      task.cancel();
+      clearTimeout(fallback);
+      if (delayTimer) clearTimeout(delayTimer);
+    };
   }, [ready]);
   return ready;
 }

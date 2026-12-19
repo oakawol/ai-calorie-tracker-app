@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Text, TextInput, useColorScheme, View } from 'react-native';
+import { Platform, Text, TextInput, useColorScheme, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Gamepad2, RotateCcw, Trophy } from 'lucide-react-native';
 import { useAppTheme } from '../src/theme/ThemeContext';
@@ -98,9 +98,9 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
   const label = CHAT_GAME_LABELS[game.gameType];
   const nameOf = (value: ChatGameSide | null | undefined) => (value === 'host' ? game.hostName || 'Player one' : value === 'guest' ? game.guestName || 'Player two' : 'Player');
   const myTurn = status === 'active' && !!side && board.turn === side;
-  const glass = dark ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.62)';
+  const glass = Platform.OS === 'android' ? (dark ? '#16161C' : '#FFFFFF') : dark ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.62)';
   const line = dark ? 'rgba(255,255,255,0.14)' : 'rgba(15,15,25,0.10)';
-  const cellBg = dark ? 'rgba(255,255,255,0.08)' : 'rgba(15,15,25,0.06)';
+  const cellBg = Platform.OS === 'android' ? (dark ? '#1E1E24' : '#F2F2F4') : dark ? 'rgba(255,255,255,0.08)' : 'rgba(15,15,25,0.06)';
 
   const act = (action: ChatGameAction) => {
     if (effectiveBusy || !me) return;
@@ -399,14 +399,14 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
     <View style={{
       width: 302, maxWidth: '100%', borderRadius: 26, overflow: 'hidden',
       backgroundColor: glass, borderWidth: 1, borderColor: line,
-      shadowColor: '#000000', shadowOpacity: dark ? 0.35 : 0.14, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 5,
+      shadowColor: '#000000', shadowOpacity: Platform.OS === 'android' ? 0 : dark ? 0.35 : 0.14, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: Platform.OS === 'android' ? 0 : 5,
     }}>
-      <LinearGradient
+      {Platform.OS !== 'android' && <LinearGradient
         pointerEvents="none"
         colors={dark ? ['rgba(255,255,255,0.16)', 'rgba(255,255,255,0.02)', 'rgba(249,115,22,0.10)'] : ['rgba(255,255,255,0.85)', 'rgba(255,255,255,0.10)', 'rgba(249,115,22,0.08)']}
         locations={[0, 0.45, 1]}
         style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
-      />
+      />}
       <View style={{ padding: 15, gap: 12 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <View style={{ width: 42, height: 42, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(249,115,22,0.18)', borderWidth: 1, borderColor: 'rgba(249,115,22,0.38)' }}>

@@ -223,8 +223,8 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   if (!visible || !message) return null;
   const align = own ? 'flex-end' : 'flex-start';
   const linkUrl = message.linkPreview?.finalUrl || message.linkPreview?.url || firstChatLinkUrl(message.text);
-  const menuBackground = dark ? 'rgba(24,24,32,0.78)' : 'rgba(255,255,255,0.88)';
-  const pillBackground = dark ? 'rgba(20,20,28,0.80)' : 'rgba(255,255,255,0.90)';
+  const menuBackground = Platform.OS === 'android' ? (dark ? 'rgba(24,24,32,0.97)' : 'rgba(255,255,255,0.97)') : dark ? 'rgba(24,24,32,0.78)' : 'rgba(255,255,255,0.88)';
+  const pillBackground = Platform.OS === 'android' ? (dark ? 'rgba(20,20,28,0.97)' : 'rgba(255,255,255,0.97)') : dark ? 'rgba(20,20,28,0.80)' : 'rgba(255,255,255,0.90)';
   const glassBorder = dark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)';
   const textColor = dark ? '#FFFFFF' : '#111111';
   const mutedColor = dark ? '#A8A8A8' : '#666666';
@@ -242,9 +242,9 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
         feedback={false}
         accessibilityLabel="Close message options"
         onPress={onClose}
-        style={[styles.backdrop, pickerOpen && styles.backdropSheet, { backgroundColor: dark ? 'rgba(18,18,24,0.54)' : 'rgba(245,245,248,0.58)' }]}
+        style={[styles.backdrop, pickerOpen && styles.backdropSheet, { backgroundColor: Platform.OS === 'android' ? (dark ? 'rgba(18,18,24,0.88)' : 'rgba(245,245,248,0.90)') : dark ? 'rgba(18,18,24,0.54)' : 'rgba(245,245,248,0.58)' }]}
       >
-        <GuardedBlurView intensity={48} tint={dark ? 'dark' : 'light'} fallbackColor={dark ? 'rgba(18,18,24,0.78)' : 'rgba(245,245,248,0.82)'} />
+        <GuardedBlurView androidParentSurface intensity={48} tint={dark ? 'dark' : 'light'} fallbackColor={dark ? 'rgba(18,18,24,0.78)' : 'rgba(245,245,248,0.82)'} />
         {pickerOpen ? (
           // Without this the search keyboard covers the category bar and
           // the lower emoji rows, most visibly on iOS inside the modal.
@@ -263,7 +263,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
         ) : (
         <Animated.View onStartShouldSetResponder={() => true} style={[styles.content, { alignItems: align }, liftStyle]}>
           <View style={[styles.reactionPill, { overflow: 'hidden', backgroundColor: pillBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: glassBorder, shadowColor: dark ? '#000000' : '#777777' }]}>
-            <GuardedBlurView intensity={60} tint={dark ? 'dark' : 'light'} fallbackColor={pillBackground} />
+            <GuardedBlurView androidParentSurface intensity={60} tint={dark ? 'dark' : 'light'} fallbackColor={pillBackground} />
             {quickReactions.map((emoji, index) => (
               <EnterMotion key={`${index}-${emoji}`} delay={index * 35} style={{ flex: 1, maxWidth: 48 }}>
                 <HoldableReactionButton
@@ -290,7 +290,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
           </View>}
 
           {!reactionsOnly && <View style={[styles.menu, { alignSelf: align, overflow: 'hidden', backgroundColor: menuBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: glassBorder, shadowColor: dark ? '#000000' : '#888888' }]}>
-            <GuardedBlurView intensity={65} tint={dark ? 'dark' : 'light'} fallbackColor={menuBackground} />
+            <GuardedBlurView androidParentSurface intensity={65} tint={dark ? 'dark' : 'light'} fallbackColor={menuBackground} />
             {message.kind === 'video' && message.mediaStatus !== 'processing' && message.mediaStatus !== 'failed' && onSaveVideo && (
               <FeedbackPressable accessibilityLabel="Save video" onPress={() => { if (!claimMenuAction()) return; void hapticStrongSelection(); onSaveVideo(); onClose(); }} style={({ pressed }) => [styles.menuRow, { backgroundColor: '#FFA637', marginHorizontal: 8, marginTop: 2, borderRadius: 18 }, pressed && { opacity: 0.82 }]}>
                 <Download size={25} color="#2D1E05" strokeWidth={2.4} />
@@ -341,14 +341,14 @@ const styles = StyleSheet.create({
   backdropSheet: { justifyContent: 'flex-end', paddingHorizontal: 0, paddingBottom: 0 },
   pickerAvoider: { flex: 1, width: '100%', justifyContent: 'flex-end' },
   content: { width: '100%', maxWidth: 430, alignSelf: 'center', gap: 12 },
-  reactionPill: { flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch', justifyContent: 'space-between', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 9, shadowOpacity: 0.24, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 8 },
+  reactionPill: { flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch', justifyContent: 'space-between', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 9, shadowOpacity: 0.24, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: Platform.OS === 'android' ? 2 : 8 },
   reactionButton: { flex: 1, maxWidth: 48, height: 43, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   reactionEmoji: { fontSize: 29, lineHeight: 36 },
-  selectedBubble: { maxWidth: '84%', minWidth: 92, borderRadius: 24, paddingHorizontal: 16, paddingVertical: 12, shadowOpacity: 0.28, shadowRadius: 20, shadowOffset: { width: 0, height: 10 }, elevation: 10 },
+  selectedBubble: { maxWidth: '84%', minWidth: 92, borderRadius: 24, paddingHorizontal: 16, paddingVertical: 12, shadowOpacity: 0.28, shadowRadius: 20, shadowOffset: { width: 0, height: 10 }, elevation: Platform.OS === 'android' ? 2 : 10 },
   sender: { fontSize: 12, lineHeight: 16, fontWeight: '700', marginBottom: 3 },
   preview: { fontSize: 17, lineHeight: 23 },
   time: { alignSelf: 'flex-end', fontSize: 11, lineHeight: 15, marginTop: 5, fontVariant: ['tabular-nums'] },
-  menu: { width: 238, maxWidth: '76%', borderRadius: 25, paddingVertical: 8, overflow: 'hidden', shadowOpacity: 0.26, shadowRadius: 20, shadowOffset: { width: 0, height: 10 }, elevation: 9 },
+  menu: { width: 238, maxWidth: '76%', borderRadius: 25, paddingVertical: 8, overflow: 'hidden', shadowOpacity: 0.26, shadowRadius: 20, shadowOffset: { width: 0, height: 10 }, elevation: Platform.OS === 'android' ? 2 : 9 },
   menuRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 17, paddingHorizontal: 22 },
   menuText: { fontSize: 18, lineHeight: 24, fontWeight: '500' },
   pressed: { transform: [{ scale: 0.92 }], opacity: 0.78 },

@@ -11,26 +11,28 @@ import { MotionPressable, useReducedMotion } from './Motion';
 
 export function glassTokens(colors: AppPalette = getCurrentPalette()) {
   const dark = colors.bg === '#000000' || colors.bg.startsWith('#0') || colors.bg.startsWith('#1');
-  // Android scroll: near opaque card surfaces. Translucent cards over the
-  // ambient glow force the GPU to blend every card pixel with the backdrop
-  // on every scroll frame, which reads as 60Hz judder on cheap phones.
-  // iOS keeps the lighter frosted surface with real blur chrome.
+  // Android scroll: fully opaque card surfaces (precomposited solids, same
+  // tones). A translucent card over the ambient glow forces the GPU to
+  // blend every card pixel with the backdrop on every scroll frame and
+  // blocks occlusion culling, which reads as judder on cheap phones.
+  // Inner tiles stacked inside cards are solid on Android for the same
+  // reason. iOS keeps the lighter frosted surface with real blur chrome.
   const android = Platform.OS === 'android';
   return dark
     ? {
         dark: true,
-        surface: android ? 'rgba(16, 18, 26, 0.92)' : 'rgba(16, 18, 26, 0.46)',
-        surfaceStrong: android ? 'rgba(16, 18, 26, 0.97)' : 'rgba(16, 18, 26, 0.68)',
-        inner: 'rgba(255, 255, 255, 0.065)',
+        surface: android ? '#10121A' : 'rgba(16, 18, 26, 0.46)',
+        surfaceStrong: android ? '#161824' : 'rgba(16, 18, 26, 0.68)',
+        inner: android ? '#1F2129' : 'rgba(255, 255, 255, 0.065)',
         border: 'rgba(255, 255, 255, 0.18)',
         blur: 72,
         chromeBlur: 65,
       }
     : {
         dark: false,
-        surface: android ? 'rgba(255, 255, 255, 0.94)' : 'rgba(255, 255, 255, 0.58)',
-        surfaceStrong: android ? 'rgba(255, 255, 255, 0.98)' : 'rgba(255, 255, 255, 0.78)',
-        inner: 'rgba(15, 23, 42, 0.045)',
+        surface: android ? '#FFFFFF' : 'rgba(255, 255, 255, 0.58)',
+        surfaceStrong: android ? '#FFFFFF' : 'rgba(255, 255, 255, 0.78)',
+        inner: android ? '#F2F3F5' : 'rgba(15, 23, 42, 0.045)',
         border: 'rgba(15, 23, 42, 0.09)',
         blur: 72,
         chromeBlur: 65,
@@ -84,7 +86,7 @@ function sharedStyles(): SharedStyles {
       gap: 16,
       shadowColor: '#000',
       shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: glass.dark ? 0.24 : 0.06,
+      shadowOpacity: Platform.OS === 'android' ? 0 : glass.dark ? 0.24 : 0.06,
       shadowRadius: 16,
       elevation: Platform.OS === 'android' ? 0 : glass.dark ? 4 : 2,
     },

@@ -244,12 +244,26 @@ function StaggeredGlassRoom({ index, children }: { index: number; children: Reac
  * Memoised chat row. Keyboard, typing and toast rerenders of the screen do
  * not rerender visible bubbles while the item and row renderer stay stable.
  */
-const MemoChatRow = React.memo(function MemoChatRow({ item, renderRow }: {
+function chatItemEqual(a: ChatDisplayItem, b: ChatDisplayItem): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === 'unread' && b.kind === 'unread') return a.key === b.key && a.count === b.count;
+  if (a.kind === 'message' && b.kind === 'message') {
+    return a.message === b.message && a.day === b.day && a.showDay === b.showDay && a.firstOfRun === b.firstOfRun && a.lastOfRun === b.lastOfRun;
+  }
+  if ((a.kind === 'album' || a.kind === 'stack') && (b.kind === 'album' || b.kind === 'stack')) {
+    return a.key === b.key && a.day === b.day && a.showDay === b.showDay
+      && a.messages.length === b.messages.length
+      && a.messages.every((message, index) => message === b.messages[index]);
+  }
+  return false;
+}
+const MemoChatRow = React.memo(function MemoChatRow({ item, renderRowRef }: {
   item: ChatDisplayItem;
-  renderRow: (item: ChatDisplayItem) => React.ReactNode;
+  contextKey: string;
+  renderRowRef: React.MutableRefObject<(item: ChatDisplayItem) => React.ReactNode>;
 }) {
-  return <>{renderRow(item)}</>;
-});
+  return <>{renderRowRef.current(item)}</>;
+}, (prev, next) => prev.contextKey === next.contextKey && chatItemEqual(prev.item, next.item));
 
 /**
  * Run non-critical work only after the current interaction and one painted
@@ -2039,6 +2053,7 @@ export default function RoomChatScreen() {
   // list, animated wallpaper and music party mount one frame later, so the
   // tap never waits on bubble, media and blur mount cost in the same commit.
   const [chatListReadyRoomId, setChatListReadyRoomId] = useState<string | null>(null);
+  const [chatScrolling, setChatScrolling] = useState(false);
   useEffect(() => {
     if (!activeRoomId) { setChatListReadyRoomId(null); return undefined; }
     if (chatListReadyRoomId === activeRoomId) return undefined;
@@ -2536,7 +2551,7 @@ export default function RoomChatScreen() {
     if (isHeavyRoom(roomsRef.current.find(room => room.id === activeRoomId))) return undefined;
     // Thumbnail and media priming never compete with the open frame.
     return runAfterInteractions(() => {
-      if (activeRoomRef.current === activeRoomId) primeRoomMediaCache(activeRoomId, messages);
+      if (activeRoomRef.current === activeRoomId) primeRoomMediaCache(activeRoomId, messages.slice(-24));
     });
   }, [activeRoomId, messages]);
 
@@ -2583,8 +2598,11 @@ export default function RoomChatScreen() {
     const roomId = activeRoomRef.current;
     if (!roomId) return;
     let changed = false;
+    const viewableMessages: RoomMessage[] = [];
     for (const entry of info.viewableItems) {
       const item = entry.item;
+      if (item.kind === 'message') viewableMessages.push(item.message);
+      else if (item.kind === 'album') viewableMessages.push(...item.messages.slice(0, 4));
       const ids = item.kind === 'message' ? [item.message.id]
         : item.kind === 'album' || item.kind === 'stack' ? item.messages.map(message => message.id)
         : [];
@@ -2592,6 +2610,7 @@ export default function RoomChatScreen() {
         if (!viewedIdsRef.current.has(id)) { viewedIdsRef.current.add(id); changed = true; }
       }
     }
+    if (viewableMessages.length) primeRoomMediaCache(roomId, viewableMessages, { media: false });
     if (!changed) return;
     const anchor = anchorRef.current;
     if (anchor && anchor.roomId === roomId) {
@@ -4387,9 +4406,12 @@ export default function RoomChatScreen() {
     </SlideInMessage>
   );
   }, [activeRoom, activeTheme, colors, dm, showWallpaperPhoto, wallpaperContrast, presetWallpaper, expandedStacks, freshIds, unreadHighlight, highlightId, pinnedIds, memberNames, chatFontSize, me, jumpToMessage, n.profile.profilePhotoDataUri, gameBusyId, handleGameAction, heavyChat]);
+  const renderChatRowRef = useRef(renderChatRow);
+  renderChatRowRef.current = renderChatRow;
+  const chatRowContextKey = [activeTheme?.id ?? '', colors.bg, dm.own, dm.other, chatFontSize, heavyChat ? 1 : 0, highlightId ?? '', pinnedIds.join(','), expandedStacks.size, showWallpaperPhoto ? 1 : 0, wallpaperContrast, presetWallpaper ? 1 : 0].join('|');
   const renderChatItem = useCallback(
-    ({ item }: { item: ChatDisplayItem }) => <MemoChatRow item={item} renderRow={renderChatRow} />,
-    [renderChatRow],
+    ({ item }: { item: ChatDisplayItem }) => <MemoChatRow item={item} contextKey={chatRowContextKey} renderRowRef={renderChatRowRef} />,
+    [chatRowContextKey],
   );
   const socialRowRenderRef = useRef<SocialRowRender>(() => null);
   const renderSocialItem = useCallback(
@@ -4741,10 +4763,10 @@ export default function RoomChatScreen() {
           onScroll={roomListScroll}
           scrollEventThrottle={64}
           bounces
-          initialNumToRender={8}
-          maxToRenderPerBatch={6}
+          initialNumToRender={Platform.OS === 'android' ? 6 : 8}
+          maxToRenderPerBatch={Platform.OS === 'android' ? 4 : 6}
           windowSize={3}
-          updateCellsBatchingPeriod={16}
+          updateCellsBatchingPeriod={Platform.OS === 'android' ? 32 : 16}
           removeClippedSubviews={false}
           data={visibleRooms}
           keyExtractor={room => room.id}
@@ -4937,7 +4959,7 @@ export default function RoomChatScreen() {
       void refreshRooms().catch(() => undefined);
     }}>
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg }} behavior={Platform.OS === 'android' ? chatKeyboardBehavior(Platform.OS) : undefined}>
-      {chatListReady && !heavyChat && !showWallpaperPhoto && activeTheme && <AnimatedChatWallpaper theme={activeTheme} />}
+      {chatListReady && !heavyChat && !showWallpaperPhoto && activeTheme && <AnimatedChatWallpaper theme={activeTheme} paused={chatScrolling} />}
       {chatListReady && !heavyChat && showWallpaperPhoto && <FastImage uri={wallpaperPhotoUri ?? ''} style={StyleSheet.absoluteFill} resizeMode="cover" />}
       <LinearGradient
         pointerEvents="none"
@@ -5067,12 +5089,16 @@ export default function RoomChatScreen() {
           if (atBottomRef.current) setNewBelowCount(current => current === 0 ? current : 0);
         }}
         keyboardDismissMode="interactive"
+        onScrollBeginDrag={() => setChatScrolling(true)}
+        onScrollEndDrag={() => setChatScrolling(false)}
+        onMomentumScrollEnd={() => setChatScrolling(false)}
         onViewableItemsChanged={handleViewableItems}
         viewabilityConfig={viewabilityConfig}
         scrollEventThrottle={64}
         bounces
-        initialNumToRender={6}
-        maxToRenderPerBatch={4}
+        initialNumToRender={Platform.OS === 'android' ? 5 : 6}
+        maxToRenderPerBatch={Platform.OS === 'android' ? 3 : 4}
+        updateCellsBatchingPeriod={Platform.OS === 'android' ? 32 : 50}
         windowSize={3}
         removeClippedSubviews={false}
         ref={listRef}

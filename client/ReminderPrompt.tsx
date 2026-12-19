@@ -197,7 +197,7 @@ export default function ReminderPrompt() {
             transform: [{ scale }],
           }}
         >
-          <GuardedBlurView intensity={65} tint={glassTokens(colors).dark ? 'dark' : 'light'} fallbackColor={glassTokens(colors).surfaceStrong} />
+          <GuardedBlurView androidParentSurface intensity={65} tint={glassTokens(colors).dark ? 'dark' : 'light'} fallbackColor={glassTokens(colors).surfaceStrong} />
           <FeedbackPressable
             accessibilityRole="button"
             accessibilityLabel="Close reminders"

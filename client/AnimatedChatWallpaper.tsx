@@ -101,7 +101,7 @@ function PatternLayer({ pattern, opacity }: { pattern: ChatThemePatternKind; opa
   );
 }
 
-export default memo(function AnimatedChatWallpaper({ theme }: { theme: ChatThemeSpec }) {
+export default memo(function AnimatedChatWallpaper({ theme, paused = false }: { theme: ChatThemeSpec; paused?: boolean }) {
   const reducedMotion = useReducedMotion();
   const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
   const drift = useRef(new Animated.Value(0)).current;
@@ -113,7 +113,7 @@ export default memo(function AnimatedChatWallpaper({ theme }: { theme: ChatTheme
   }, []);
 
   useEffect(() => {
-    if (reducedMotion || !appActive || (theme.pattern === 'none' && !theme.glowColor)) {
+    if (reducedMotion || paused || !appActive || (theme.pattern === 'none' && !theme.glowColor)) {
       drift.setValue(0);
       pulse.setValue(0);
       return;
@@ -146,7 +146,7 @@ export default memo(function AnimatedChatWallpaper({ theme }: { theme: ChatTheme
       driftLoop?.stop();
       pulseLoop?.stop();
     };
-  }, [appActive, drift, pulse, reducedMotion, theme.glowColor, theme.id, theme.pattern]);
+  }, [appActive, drift, paused, pulse, reducedMotion, theme.glowColor, theme.id, theme.pattern]);
 
   const tileRange = theme.pattern === 'rain' ? 180 : theme.pattern === 'carbon' ? 44 : 160;
   const translateY = drift.interpolate({

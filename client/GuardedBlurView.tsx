@@ -59,9 +59,26 @@ export interface GuardedBlurViewProps {
   tint?: 'dark' | 'light';
   fallbackColor: string;
   tier?: 'chrome' | 'card';
+  // Parent already paints this surface. On Android the extra tint layer
+  // is pure overdraw, so render nothing. iOS still gets real blur.
+  androidParentSurface?: boolean;
 }
 
-function GuardedBlurView({ intensity = 65, tint = 'dark', fallbackColor, tier = 'chrome' }: GuardedBlurViewProps) {
+// Android chrome surfaces (navbar, topbar, sheets, composer) sit over
+// scrolling content. A fallback that is already meant as a surface
+// (alpha 0.5 or more, or a solid colour) is raised to near opaque so
+// the GPU does not blend it with every row passing underneath. Low
+// alpha glass over wallpaper or photos is left exactly as authored.
+export function androidChromeColor(fallbackColor: string): { color: string; opacity: number } {
+  const match = /^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([0-9.]+)\s*\)$/.exec(fallbackColor);
+  if (!match) return { color: fallbackColor, opacity: 0.96 };
+  const alpha = Number(match[4]);
+  if (!Number.isFinite(alpha) || alpha < 0.5) return { color: fallbackColor, opacity: 1 };
+  return { color: `rgba(${match[1]},${match[2]},${match[3]},0.96)`, opacity: 1 };
+}
+
+function GuardedBlurView({ intensity = 65, tint = 'dark', fallbackColor, tier = 'chrome', androidParentSurface = false }: GuardedBlurViewProps) {
+  if (androidParentSurface && Platform.OS === 'android') return null;
   // Android cards already carry a near opaque surface, so a second tint
   // layer per card is pure overdraw during scroll. Render nothing.
   if (tier === 'card' && Platform.OS === 'android') return null;
@@ -70,13 +87,14 @@ function GuardedBlurView({ intensity = 65, tint = 'dark', fallbackColor, tier = 
     // modal). Cards and list rows use a translucent tint on every
     // platform. Parents already carry a glass surface, so a light tint
     // keeps the dark frosted look without a blur layer per card or row.
-    const tintOpacity = tier === 'card' ? 0.28 : fallbackColor.startsWith('rgba') ? 1 : 0.72;
+    const chrome = Platform.OS === 'android' && tier === 'chrome' ? androidChromeColor(fallbackColor) : null;
+    const tintOpacity = tier === 'card' ? 0.28 : chrome ? chrome.opacity : fallbackColor.startsWith('rgba') ? 1 : 0.72;
     // Android chrome (header, navbar, composer, modal) is tint only, never
     // real blur. A hairline top highlight keeps the premium glass edge.
     const highlight = Platform.OS === 'android' && tier === 'chrome'
       ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: tint === 'dark' ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.55)' }
       : null;
-    return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: fallbackColor, opacity: tintOpacity }, highlight]} />;
+    return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: chrome ? chrome.color : fallbackColor, opacity: tintOpacity }, highlight]} />;
   }
   const BlurView = loadBlurView();
   if (BlurView) {

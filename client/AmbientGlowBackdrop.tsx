@@ -26,16 +26,16 @@ export default function AmbientGlowBackdrop({
             <Stop offset="52%" stopColor={topLeftColor} stopOpacity={mid} />
             <Stop offset="100%" stopColor={topLeftColor} stopOpacity={0} />
           </RadialGradient>
-          <RadialGradient id={`${uid}-mr`} cx="92%" cy="44%" r="46%" fx="92%" fy="44%">
+          {Platform.OS !== 'android' && <RadialGradient id={`${uid}-mr`} cx="92%" cy="44%" r="46%" fx="92%" fy="44%">
             <Stop offset="0%" stopColor={midRightColor} stopOpacity={peak * 0.85} />
             <Stop offset="52%" stopColor={midRightColor} stopOpacity={mid * 0.85} />
             <Stop offset="100%" stopColor={midRightColor} stopOpacity={0} />
-          </RadialGradient>
-          <RadialGradient id={`${uid}-bl`} cx="14%" cy="84%" r="44%" fx="14%" fy="84%">
+          </RadialGradient>}
+          {Platform.OS !== 'android' && <RadialGradient id={`${uid}-bl`} cx="14%" cy="84%" r="44%" fx="14%" fy="84%">
             <Stop offset="0%" stopColor={bottomLeftColor} stopOpacity={peak * 0.78} />
             <Stop offset="52%" stopColor={bottomLeftColor} stopOpacity={mid * 0.78} />
             <Stop offset="100%" stopColor={bottomLeftColor} stopOpacity={0} />
-          </RadialGradient>
+          </RadialGradient>}
         </Defs>
         <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${uid}-tl)`} />
         {Platform.OS !== 'android' && <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${uid}-mr)`} />}

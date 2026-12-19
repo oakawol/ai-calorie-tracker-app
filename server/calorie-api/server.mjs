@@ -4724,7 +4724,7 @@ async function makeVideoThumbnail(messageId, sourcePath) {
   }
   return fs.existsSync(thumbPath) ? thumbPath : null;
 }
-// Three copies of every chat photo. A 320px thumbnail serves the chat
+// Three copies of every chat photo. A 256px thumbnail serves the chat
 // bubble and album grid. A 1080px preview shows instantly full screen.
 // The original photo file is never resized or recompressed and replaces
 // the preview once loaded. Save always reads the original full HD file.
@@ -4738,7 +4738,7 @@ async function makeRoomImageThumbnail(messageId, sourcePath) {
     try {
       await runFfmpeg([
         '-y', '-autorotate', '1', '-i', sourcePath, '-frames:v', '1',
-        '-vf', "scale=w='min(320,iw)':h='min(320,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+        '-vf', "scale=w='min(256,iw)':h='min(256,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
         '-q:v', '7', '-map_metadata', '-1', tempPath,
       ], 60000);
       if (!fs.statSync(tempPath).size) throw new Error('empty thumbnail');

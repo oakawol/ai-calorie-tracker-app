@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Text, useWindowDimensions, View } from 'react-native';
+import { Platform, Text, useWindowDimensions, View } from 'react-native';
 import Svg, { Circle, Defs, G, LinearGradient, Stop } from 'react-native-svg';
 import Reanimated, {
   cancelAnimation,
@@ -197,11 +197,11 @@ export default function StepsChatCard({ snapshot, messageId, senderName, maxWidt
         shadowColor: goalDone ? colors.green : colors.coral,
         shadowOffset: { width: 0, height: 8 },
         shadowRadius: 18,
-        elevation: 5,
+        elevation: Platform.OS === 'android' ? 0 : 5,
       }, cardStyle]}
     >
       <View pointerEvents="none" style={{ position: 'absolute', width: 150, height: 150, borderRadius: 75, right: -58, top: -72, backgroundColor: colors.purple, opacity: isDark ? 0.2 : 0.13 }} />
-      <View pointerEvents="none" style={{ position: 'absolute', width: 118, height: 118, borderRadius: 59, left: -52, bottom: -66, backgroundColor: colors.orange, opacity: isDark ? 0.18 : 0.12 }} />
+      {Platform.OS !== 'android' && <View pointerEvents="none" style={{ position: 'absolute', width: 118, height: 118, borderRadius: 59, left: -52, bottom: -66, backgroundColor: colors.orange, opacity: isDark ? 0.18 : 0.12 }} />}
       <Reanimated.View pointerEvents="none" style={[{ position: 'absolute', top: -46, bottom: -46, left: cardWidth * 0.42, width: 54, backgroundColor: '#FFFFFF', zIndex: 4 }, shimmerStyle]} />
       {goalDone && Array.from({ length: 30 }, (_, index) => (
         <ConfettiPiece key={index} index={index} burst={burst} reducedMotion={reducedMotion} />

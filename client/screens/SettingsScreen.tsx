@@ -134,7 +134,7 @@ const SegmentSlider = React.memo(function SegmentSlider({ label, value, min, max
 });
 
 export default function SettingsScreen() {
-  const n = useNutritionPick(['appSettings', 'dynamicCaloriesEnabled', 'logs', 'profile', 'signOut', 'updateAppSettings', 'updateProfile', 'user']);
+  const n = useNutritionPick(['appSettings', 'dynamicCaloriesEnabled', 'profile', 'signOut', 'updateAppSettings', 'updateProfile', 'user']);
   const pullRefresh = usePullRefresh();
   const { mode } = useAppTheme();
   const settings = n.appSettings;
@@ -627,7 +627,7 @@ export default function SettingsScreen() {
             <>
               <Text style={s.sub}>Stuck on a number or a sync. Check Sources below for how targets are calculated, then check Integrations for health connection state.</Text>
               <Text style={s.sub}>For account or photo help, sign in with your Oakawol email and mention the date and screen where the problem happened.</Text>
-              <Button title="Share a support summary" secondary onPress={() => void Share.share({ message: `Oakawol Calorie Tracker support. Account ${n.user?.email ?? 'guest'}. Meals ${n.logs.length}. Theme ${mode}.` })} />
+              <SupportSummaryButton mode={mode} />
             </>
           )}
         </Card>
@@ -735,3 +735,10 @@ export default function SettingsScreen() {
     </KeyboardAvoidingView>
   );
 }
+
+// Granular button: the meal count is read only for the share text, so
+// picking logs here keeps a new meal from rerendering all of Settings.
+const SupportSummaryButton = React.memo(function SupportSummaryButton({ mode }: { mode: string }) {
+  const d = useNutritionPick(['logs', 'user']);
+  return <Button title="Share a support summary" secondary onPress={() => void Share.share({ message: `Oakawol Calorie Tracker support. Account ${d.user?.email ?? 'guest'}. Meals ${d.logs.length}. Theme ${mode}.` })} />;
+});

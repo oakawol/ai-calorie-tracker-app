@@ -146,7 +146,7 @@ const CoachComposer = memo(forwardRef<CoachComposerHandle, CoachComposerProps>(f
   return (
     <View style={{ gap: 8 }}>
       {toolsOpen && (
-        <View style={{ flexDirection: 'row', alignSelf: 'flex-start', gap: 8, backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 20, padding: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 6 }, shadowOpacity: C.bg === '#000000' ? 0.35 : 0.12, shadowRadius: 12, elevation: 6 }}>
+        <View style={{ flexDirection: 'row', alignSelf: 'flex-start', gap: 8, backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 20, padding: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 6 }, shadowOpacity: C.bg === '#000000' ? 0.35 : 0.12, shadowRadius: 12, elevation: Platform.OS === 'android' ? 2 : 6 }}>
           <FeedbackPressable accessibilityLabel="Attach food photo" onPress={() => { setToolsOpen(false); onAttachPress(); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14, backgroundColor: C.cardInner }}>
             <ImageIcon size={17} color="#A855F7" />
             <Text style={{ color: C.text, fontSize: 13, fontWeight: '700' }}>Photo</Text>
@@ -163,7 +163,7 @@ const CoachComposer = memo(forwardRef<CoachComposerHandle, CoachComposerProps>(f
           </FeedbackPressable>
         </View>
       )}
-      <View style={{ flexDirection: 'row', gap: 6, alignItems: 'flex-end', backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 28, padding: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: C.bg === '#000000' ? 0.35 : 0.12, shadowRadius: 16, elevation: 8 }}>
+      <View style={{ flexDirection: 'row', gap: 6, alignItems: 'flex-end', backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 28, padding: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: C.bg === '#000000' ? 0.35 : 0.12, shadowRadius: 16, elevation: Platform.OS === 'android' ? 2 : 8 }}>
         <FeedbackPressable accessibilityLabel={toolsOpen ? 'Close tools' : 'More tools'} onPress={() => setToolsOpen(current => !current)} style={{ width: 40, height: 44, borderRadius: 20, alignItems: 'center', justifyContent: 'center' }}>
           {toolsOpen ? <X size={20} color={C.muted} /> : <Plus size={22} color={C.muted} />}
         </FeedbackPressable>
@@ -1814,8 +1814,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       <Modal visible={memoryOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setMemoryOpen(false)}>
         <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' }} behavior={chatKeyboardBehavior(Platform.OS)}>
           <FeedbackPressable feedback={false} accessibilityLabel="Close coach memory" onPress={() => setMemoryOpen(false)} style={{ flex: 1 }} />
-          <View style={{ overflow: 'hidden', backgroundColor: isDarkUi ? 'rgba(18,18,26,0.88)' : 'rgba(255,255,255,0.92)', borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: StyleSheet.hairlineWidth, borderColor: isDarkUi ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', maxHeight: '92%', paddingHorizontal: 18, paddingTop: 20, gap: 13, paddingBottom: Math.max(24, insets.bottom + 16) }}>
-            <GuardedBlurView intensity={65} tint={isDarkUi ? 'dark' : 'light'} fallbackColor={C.bg} />
+          <View style={{ overflow: 'hidden', backgroundColor: Platform.OS === 'android' ? (isDarkUi ? 'rgba(18,18,26,0.97)' : 'rgba(255,255,255,0.97)') : isDarkUi ? 'rgba(18,18,26,0.88)' : 'rgba(255,255,255,0.92)', borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: StyleSheet.hairlineWidth, borderColor: isDarkUi ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', maxHeight: '92%', paddingHorizontal: 18, paddingTop: 20, gap: 13, paddingBottom: Math.max(24, insets.bottom + 16) }}>
+            <GuardedBlurView androidParentSurface intensity={65} tint={isDarkUi ? 'dark' : 'light'} fallbackColor={C.bg} />
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: '#EC4899', alignItems: 'center', justifyContent: 'center' }}><Brain size={22} color="#FFFFFF" /></View>
               <View style={{ flex: 1, minWidth: 0 }}>
@@ -1854,8 +1854,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
 
       <Modal visible={drawer} transparent statusBarTranslucent animationType="none" onRequestClose={() => setDrawer(false)}>
         <View style={{ flex: 1, flexDirection: 'row' }}>
-          <Animated.View style={{ width: '86%', maxWidth: 340, overflow: 'hidden', paddingTop: insets.top + 18, paddingBottom: insets.bottom + 16, backgroundColor: isDarkUi ? 'rgba(14,14,22,0.86)' : 'rgba(255,255,255,0.90)', borderRightColor: isDarkUi ? 'rgba(168,85,247,0.45)' : 'rgba(168,85,247,0.32)', borderRightWidth: StyleSheet.hairlineWidth, paddingHorizontal: 18, gap: 14, transform: [{ translateX: drawerAnim.interpolate({ inputRange: [0, 1], outputRange: [-350, 0] }) }] }}>
-            <GuardedBlurView intensity={70} tint={isDarkUi ? 'dark' : 'light'} fallbackColor={C.bg} />
+          <Animated.View style={{ width: '86%', maxWidth: 340, overflow: 'hidden', paddingTop: insets.top + 18, paddingBottom: insets.bottom + 16, backgroundColor: Platform.OS === 'android' ? (isDarkUi ? 'rgba(14,14,22,0.97)' : 'rgba(255,255,255,0.97)') : isDarkUi ? 'rgba(14,14,22,0.86)' : 'rgba(255,255,255,0.90)', borderRightColor: isDarkUi ? 'rgba(168,85,247,0.45)' : 'rgba(168,85,247,0.32)', borderRightWidth: StyleSheet.hairlineWidth, paddingHorizontal: 18, gap: 14, transform: [{ translateX: drawerAnim.interpolate({ inputRange: [0, 1], outputRange: [-350, 0] }) }] }}>
+            <GuardedBlurView androidParentSurface intensity={70} tint={isDarkUi ? 'dark' : 'light'} fallbackColor={C.bg} />
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11 }}>
               <View style={{ width: 52, height: 52, borderRadius: 26, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
                 <OrbitCoachBot state="listening" volume={thinkingVolume} reducedMotion={reducedMotion} size={46} />
@@ -1967,8 +1967,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       <Modal visible={!!menuFor} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setMenuFor(null)}>
         <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.52)' }} behavior={chatKeyboardBehavior(Platform.OS)}>
           <FeedbackPressable feedback={false} accessibilityLabel="Close chat options" onPress={() => setMenuFor(null)} style={{ flex: 1 }} />
-          <View style={{ overflow: 'hidden', backgroundColor: isDarkUi ? 'rgba(20,20,28,0.86)' : 'rgba(255,255,255,0.92)', borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: StyleSheet.hairlineWidth, borderColor: isDarkUi ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', maxHeight: '92%', paddingHorizontal: 18, paddingTop: 20, gap: 13, paddingBottom: Math.max(24, insets.bottom + 16) }}>
-            <GuardedBlurView intensity={65} tint={isDarkUi ? 'dark' : 'light'} fallbackColor={C.card} />
+          <View style={{ overflow: 'hidden', backgroundColor: Platform.OS === 'android' ? (isDarkUi ? 'rgba(20,20,28,0.97)' : 'rgba(255,255,255,0.97)') : isDarkUi ? 'rgba(20,20,28,0.86)' : 'rgba(255,255,255,0.92)', borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: StyleSheet.hairlineWidth, borderColor: isDarkUi ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', maxHeight: '92%', paddingHorizontal: 18, paddingTop: 20, gap: 13, paddingBottom: Math.max(24, insets.bottom + 16) }}>
+            <GuardedBlurView androidParentSurface intensity={65} tint={isDarkUi ? 'dark' : 'light'} fallbackColor={C.card} />
             <Text style={{ color: C.text, fontSize: 19, fontWeight: '900' }}>Rename chat</Text>
             <TextInput accessibilityLabel="Chat title" value={renameText} onChangeText={setRenameText} maxLength={80}
               placeholder="Chat name" placeholderTextColor={C.muted}

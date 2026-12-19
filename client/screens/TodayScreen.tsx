@@ -182,7 +182,7 @@ function RoutineAddRow({ compact, busy, onAdd }: { compact: boolean; busy: boole
 
 export default function TodayScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
-  const n = useNutritionPick(['addRoutine', 'appSettings', 'dynamicExtraCalories', 'goals', 'healthSyncMessage', 'logs', 'profile', 'routines', 'setSelectedDate', 'streak', 'todayDate', 'toggleRoutine', 'user', 'waterLogs']);
+  const n = useNutritionPick(['appSettings', 'dynamicExtraCalories', 'goals', 'healthSyncMessage', 'logs', 'profile', 'setSelectedDate', 'todayDate', 'user', 'waterLogs']);
   const today = n.todayDate;
   const owner = n.user?.id;
   const [health, setHealth] = useState<HealthSummary | null>(null);
@@ -192,7 +192,6 @@ export default function TodayScreen() {
   const [sheet, setSheet] = useState<'resources' | 'rewards' | null>(null);
   const [celebration, setCelebration] = useState<string | null>(null);
   const celebrationBusyRef = useRef(false);
-  const routineBusyRef = useRef(new Set<string>());
   const healthRequestRef = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -307,10 +306,12 @@ export default function TodayScreen() {
     ? 'Unknown / ' + fiberGoal + ' g'
     : (entries.length && fiberRow?.known && fiberRow.coveragePct < 100 ? '≥' : '') + Math.round(micros.fiberG) + ' / ' + fiberGoal + ' g';
 
-  const act = async (fn: () => Promise<void>) => {
+  // Stable so the memoised routines card below only rerenders when its own
+  // picked slices (routines, todayDate) change, not on every Home render.
+  const act = useCallback(async (fn: () => Promise<void>) => {
     setBusy(true); setError('');
     try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Please try again.'); } finally { setBusy(false); }
-  };
+  }, []);
   const go = (path: '/log' | '/profile') => { void hapticTabSelect(); if (path === '/log') n.setSelectedDate(today); router.navigate(path as never); };
   const openSteps = useCallback(() => setStepsOpen(true), []);
   const homeBackdrop = (
@@ -387,28 +388,7 @@ export default function TodayScreen() {
       </Deferred>
 
       <Deferred cacheKey="today-below-fold" minHeight={980} delayMs={120}>
-      <Card>
-        <View style={s.row}>
-          <Text style={s.label}>Routines</Text>
-          <ListChecks color={C.green} size={21} />
-        </View>
-        {n.routines.length ? n.routines.map(routine => {
-          const done = routine.doneDates.includes(today);
-          return <FeedbackPressable key={routine.id} accessibilityRole="checkbox" accessibilityState={{ checked: done }} accessibilityLabel={'Routine ' + routine.name}
-            onPress={() => { if (routineBusyRef.current.has(routine.id)) return; routineBusyRef.current.add(routine.id); void act(async () => { await n.toggleRoutine(routine.id, today); void hapticTabSelect(); }).finally(() => routineBusyRef.current.delete(routine.id)); }}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: done ? (C.bg === '#000000' ? 'rgba(85,217,141,0.12)' : 'rgba(20,128,74,0.08)') : C.cardInner, borderColor: done ? C.green : C.line, borderWidth: 1, borderRadius: 16, padding: 14 }}>
-            <View style={{ width: 26, height: 26, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: done ? C.green : C.card, borderColor: done ? C.green : C.line, borderWidth: 1 }}>
-              {done && <Check color={C.onAccent} size={15} strokeWidth={3} />}
-            </View>
-            <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-              <Text style={{ color: C.text, fontSize: 15, fontWeight: '700' }}>{routine.name}</Text>
-              {!!routine.time && <Text style={{ color: C.muted, fontSize: 12 }}>{routine.time}</Text>}
-            </View>
-            <Text style={{ color: done ? C.green : C.muted, fontSize: 12, fontWeight: '800' }}>{done ? 'Done' : 'Tap'}</Text>
-          </FeedbackPressable>;
-        }) : <Text style={s.sub}>No routines yet. Add a small one like morning walk or protein first.</Text>}
-        <RoutineAddRow compact={compact} busy={busy} onAdd={async name => { let done = false; await act(async () => { await n.addRoutine(name); done = true; }); return done; }} />
-      </Card>
+      <RoutinesCard compact={compact} busy={busy} act={act} />
 
       <FeedbackPressable accessibilityRole="button" accessibilityLabel="Open Nutrition meals" onPress={() => go('/log')}>
         <Card>
@@ -552,24 +532,7 @@ export default function TodayScreen() {
               <Text style={{ color: C.text, fontSize: 15, fontWeight: '800' }}>{title}</Text>
               <Text style={s.sub}>{note}</Text>
             </View>)}
-          </> : <>
-            <Text style={{ color: C.text, fontSize: 22, fontWeight: '900' }}>Rewards</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <PhaseOneAnimation kind="streakFlame" size={34} active={sheet === 'rewards'} fallback={<Flame color={C.orange} size={22} />} />
-              <Text style={{ color: C.text, fontSize: 17, fontWeight: '900' }}>{n.streak.current} day streak</Text>
-            </View>
-            <Text style={s.sub}>Best streak {n.streak.longest} days. You hold {n.streak.freezes} freeze{n.streak.freezes === 1 ? '' : 's'}.</Text>
-            <Text style={s.sub}>Every 5 streak days earns 1 freeze, up to 3. A freeze auto protects 1 missed day. Next freeze in {n.streak.nextFreezeIn} day{n.streak.nextFreezeIn === 1 ? '' : 's'}.</Text>
-            <Text style={s.sub}>Log food on the same day to grow your streak. Backfilled food counts in your diary, not your streak.</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <MoonStar color={C.yellow} size={19} />
-              <Text style={s.sub}>Your Pixel Garden grows with protein, water, balance and your first meal.</Text>
-            </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Activity color={C.red} size={19} />
-              <Text style={s.sub}>Rewards stay honest. They come only from your real diary.</Text>
-            </View>
-          </>}
+          </> : <RewardsSheetContent active={sheet === 'rewards'} />}
           <Button title="Close" secondary onPress={() => setSheet(null)} />
           </ScrollView>
         </FeedbackPressable>
@@ -577,3 +540,62 @@ export default function TodayScreen() {
     </Modal>
   </>;
 }
+
+// Granular cards: each picks only the slices it renders, so a routine
+// toggle or a streak change no longer rerenders the whole Home screen.
+// Declared after TodayScreen so the screen's own pick stays the first
+// useNutritionPick in the file (home-today-audit reads it that way);
+// both are only referenced from inside TodayScreen's render.
+const RoutinesCard = React.memo(function RoutinesCard({ compact, busy, act }: {
+  compact: boolean; busy: boolean; act: (fn: () => Promise<void>) => Promise<void>;
+}) {
+  useAppTheme();
+  const r = useNutritionPick(['addRoutine', 'routines', 'todayDate', 'toggleRoutine']);
+  const today = r.todayDate;
+  const routineBusyRef = useRef(new Set<string>());
+  return <Card>
+    <View style={s.row}>
+      <Text style={s.label}>Routines</Text>
+      <ListChecks color={C.green} size={21} />
+    </View>
+    {r.routines.length ? r.routines.map(routine => {
+      const done = routine.doneDates.includes(today);
+      return <FeedbackPressable key={routine.id} accessibilityRole="checkbox" accessibilityState={{ checked: done }} accessibilityLabel={'Routine ' + routine.name}
+        onPress={() => { if (routineBusyRef.current.has(routine.id)) return; routineBusyRef.current.add(routine.id); void act(async () => { await r.toggleRoutine(routine.id, today); void hapticTabSelect(); }).finally(() => routineBusyRef.current.delete(routine.id)); }}
+        style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: done ? (C.bg === '#000000' ? 'rgba(85,217,141,0.12)' : 'rgba(20,128,74,0.08)') : C.cardInner, borderColor: done ? C.green : C.line, borderWidth: 1, borderRadius: 16, padding: 14 }}>
+        <View style={{ width: 26, height: 26, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: done ? C.green : C.card, borderColor: done ? C.green : C.line, borderWidth: 1 }}>
+          {done && <Check color={C.onAccent} size={15} strokeWidth={3} />}
+        </View>
+        <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+          <Text style={{ color: C.text, fontSize: 15, fontWeight: '700' }}>{routine.name}</Text>
+          {!!routine.time && <Text style={{ color: C.muted, fontSize: 12 }}>{routine.time}</Text>}
+        </View>
+        <Text style={{ color: done ? C.green : C.muted, fontSize: 12, fontWeight: '800' }}>{done ? 'Done' : 'Tap'}</Text>
+      </FeedbackPressable>;
+    }) : <Text style={s.sub}>No routines yet. Add a small one like morning walk or protein first.</Text>}
+    <RoutineAddRow compact={compact} busy={busy} onAdd={async name => { let done = false; await act(async () => { await r.addRoutine(name); done = true; }); return done; }} />
+  </Card>;
+});
+
+const RewardsSheetContent = React.memo(function RewardsSheetContent({ active }: { active: boolean }) {
+  useAppTheme();
+  const r = useNutritionPick(['streak']);
+  return <>
+  <Text style={{ color: C.text, fontSize: 22, fontWeight: '900' }}>Rewards</Text>
+  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+    <PhaseOneAnimation kind="streakFlame" size={34} active={active} fallback={<Flame color={C.orange} size={22} />} />
+    <Text style={{ color: C.text, fontSize: 17, fontWeight: '900' }}>{r.streak.current} day streak</Text>
+  </View>
+  <Text style={s.sub}>Best streak {r.streak.longest} days. You hold {r.streak.freezes} freeze{r.streak.freezes === 1 ? '' : 's'}.</Text>
+  <Text style={s.sub}>Every 5 streak days earns 1 freeze, up to 3. A freeze auto protects 1 missed day. Next freeze in {r.streak.nextFreezeIn} day{r.streak.nextFreezeIn === 1 ? '' : 's'}.</Text>
+  <Text style={s.sub}>Log food on the same day to grow your streak. Backfilled food counts in your diary, not your streak.</Text>
+  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+    <MoonStar color={C.yellow} size={19} />
+    <Text style={s.sub}>Your Pixel Garden grows with protein, water, balance and your first meal.</Text>
+  </View>
+  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+    <Activity color={C.red} size={19} />
+    <Text style={s.sub}>Rewards stay honest. They come only from your real diary.</Text>
+  </View>
+  </>;
+});

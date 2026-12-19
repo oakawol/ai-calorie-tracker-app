@@ -149,7 +149,7 @@ function ProgressPhotoThumb({ photo, userId }: { photo: ProgressPhoto; userId?: 
 
 export default function ProgressScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
-  const n = useNutritionPick(['addBodyLog', 'addProgressPhoto', 'addWeight', 'appSettings', 'baseGoals', 'bodyLogs', 'goals', 'healthSyncMessage', 'logs', 'profile', 'progressPhotos', 'refreshData', 'streak', 'todayDate', 'updateProfile', 'uploadMealPhoto', 'user', 'waterLogs', 'weights']);
+  const n = useNutritionPick(['addProgressPhoto', 'addWeight', 'appSettings', 'baseGoals', 'goals', 'healthSyncMessage', 'logs', 'profile', 'refreshData', 'streak', 'todayDate', 'uploadMealPhoto', 'user', 'waterLogs', 'weights']);
   const { width, height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = width < 430;
@@ -162,11 +162,6 @@ export default function ProgressScreen() {
   const [wrappedOpen, setWrappedOpen] = useState(false);
   const [weight, setWeight] = useState('');
   const [error, setError] = useState('');
-  const [bodyFat, setBodyFat] = useState('');
-  const [waist, setWaist] = useState('');
-  const [chest, setChest] = useState('');
-  const [arm, setArm] = useState('');
-  const [thigh, setThigh] = useState('');
   const [steps, setSteps] = useState<number | null>(null);
   const [stepsNote, setStepsNote] = useState(`Checking ${HEALTH_PROVIDER_NAME} for today steps.`);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -175,7 +170,6 @@ export default function ProgressScreen() {
   const [photoBusy, setPhotoBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [savingWeight, setSavingWeight] = useState(false);
-  const [savingBody, setSavingBody] = useState(false);
   const stepsRequest = useRef(0);
   const userRef = useRef(n.user?.id);
   userRef.current = n.user?.id;
@@ -214,12 +208,6 @@ export default function ProgressScreen() {
   );
   const waterGoal = [n.profile.waterGoalMl, n.baseGoals.waterMl].find((value) => Number.isFinite(value) && (value as number) > 0) ?? 2500;
   const stepsGoal = Number.isFinite(n.profile.dailyStepsGoal) && (n.profile.dailyStepsGoal as number) >= 0 ? n.profile.dailyStepsGoal as number : 8000;
-  const latestBody = useMemo(() => [...n.bodyLogs].sort((a, b) => a.date.localeCompare(b.date)).at(-1), [n.bodyLogs]);
-  const latestPhoto = useMemo(() => [...n.progressPhotos].sort((a, b) => a.date.localeCompare(b.date)).at(-1), [n.progressPhotos]);
-  const recentPhotos = useMemo(
-    () => [...n.progressPhotos].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6),
-    [n.progressPhotos],
-  );
   const topFood = useMemo(
     () => Object.entries(weekLogs.reduce<Record<string, number>>((acc, log) => { acc[log.name] = (acc[log.name] ?? 0) + 1; return acc; }, {})).sort((a, b) => b[1] - a[1])[0]?.[0],
     [weekLogs],
@@ -257,6 +245,17 @@ export default function ProgressScreen() {
   // Reload on focus too: the tab stays mounted, so steps taken while on
   // another tab would otherwise stay stale until a pull refresh.
   useEffect(() => { if (focused) void loadSteps(); }, [focused, loadSteps, n.healthSyncMessage]);
+
+  // Stable so the memoised photos card only rerenders when progressPhotos
+  // itself changes, not on every Progress render.
+  const handleAddPhotoPress = useCallback(() => {
+    if (!permission?.granted) {
+      void requestPermission().then((result) => {
+        if (result.granted) setCameraOpen(true);
+        else setError('Camera access is off. Enable it in device settings to add a progress photo.');
+      });
+    } else setCameraOpen(true);
+  }, [permission?.granted, requestPermission]);
 
   const capturePhoto = async () => {
     if (photoBusy) return;
@@ -413,62 +412,10 @@ export default function ProgressScreen() {
         {(goalReached || goalCelebration > 0) && <View style={{ alignItems: 'center', gap: 4 }}><PhaseOneAnimation key={goalCelebration} kind="goalCelebration" size={96} loop={false} /><Text style={{ color: C.green, fontSize: 16, lineHeight: 22, fontWeight: '900' }}>Weight goal reached</Text></View>}
       </Card>
 
-      <Card>
-        <Text style={s.label}>Body</Text>
-        <Text style={s.sub}>
-          {latestBody
-            ? `Latest on ${latestBody.date}${latestBody.bodyFatPct !== undefined ? ` · body fat ${latestBody.bodyFatPct}%` : ''}${latestBody.waistCm ? ` · waist ${formatLengthCm(latestBody.waistCm, unitSystem)}` : ''}${latestBody.chestCm ? ` · chest ${formatLengthCm(latestBody.chestCm, unitSystem)}` : ''}${latestBody.armCm ? ` · arm ${formatLengthCm(latestBody.armCm, unitSystem)}` : ''}${latestBody.thighCm ? ` · thigh ${formatLengthCm(latestBody.thighCm, unitSystem)}` : ''}`
-            : n.profile.bodyFatPct !== undefined
-              ? `Profile body fat ${n.profile.bodyFatPct}%. Add measurements to track change over time.`
-              : 'No body measurements yet. Add body fat or tape measurements below.'}
-        </Text>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-          <Field label="Body fat percent" value={bodyFat} onChange={setBodyFat} keyboard />
-          <Field label={unitSystem === 'imperial' ? 'Waist in' : 'Waist cm'} value={waist} onChange={setWaist} keyboard />
-          <Field label={unitSystem === 'imperial' ? 'Chest in' : 'Chest cm'} value={chest} onChange={setChest} keyboard />
-          <Field label={unitSystem === 'imperial' ? 'Arm in' : 'Arm cm'} value={arm} onChange={setArm} keyboard />
-          <Field label={unitSystem === 'imperial' ? 'Thigh in' : 'Thigh cm'} value={thigh} onChange={setThigh} keyboard />
-        </View>
-        <Button title={savingBody ? 'Saving measurements' : 'Save body measurements'} secondary disabled={savingBody} onPress={() => {
-          if (savingBody) return;
-          const num = (value: string) => value.trim() ? Number(value) : undefined;
-          const measure = (value: string) => { const parsed = num(value); return parsed === undefined ? undefined : lengthCmFromInput(parsed, unitSystem); };
-          const entry = { date: today, bodyFatPct: num(bodyFat), waistCm: measure(waist), chestCm: measure(chest), armCm: measure(arm), thighCm: measure(thigh) };
-          if ([entry.bodyFatPct, entry.waistCm, entry.chestCm, entry.armCm, entry.thighCm].every((value) => value === undefined)) { setError('Add at least one body measurement.'); return; }
-          if ([entry.bodyFatPct, entry.waistCm, entry.chestCm, entry.armCm, entry.thighCm].some(value => value !== undefined && (!Number.isFinite(value) || value <= 0 || value > 300))) { setError('Enter measurements as valid numbers.'); return; }
-          if (entry.bodyFatPct !== undefined && (entry.bodyFatPct < 5 || entry.bodyFatPct > 60)) { setError('Body fat should be between 5 and 60 percent.'); return; }
-          setSavingBody(true);
-          void n.addBodyLog(entry).then(async () => {
-            if (entry.bodyFatPct !== undefined) await n.updateProfile({ bodyFatPct: entry.bodyFatPct });
-            setBodyFat(''); setWaist(''); setChest(''); setArm(''); setThigh(''); setError('');
-          }).catch((saveError) => setError(saveError instanceof Error ? saveError.message : 'Could not save body log.')).finally(() => setSavingBody(false));
-        }} />
-      </Card>
+      <BodyMeasurementsCard unitSystem={unitSystem} today={today} profileBodyFatPct={n.profile.bodyFatPct} onError={setError} />
 
       {!!error && <FeedbackBanner kind="error" message={error} />}
-      <Card>
-        <View style={s.row}>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={s.label}>Photos</Text>
-            <Text style={s.sub}>{n.progressPhotos.length} progress photos{latestPhoto ? ` · latest ${latestPhoto.date}` : ' · add your first photo to see change clearly'}.</Text>
-          </View>
-          <ImagePlus color={C.coral} size={24} />
-        </View>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-          {recentPhotos.map((photo) => (
-            <ProgressPhotoThumb key={photo.id} photo={photo} userId={n.user?.id} />
-          ))}
-        </View>
-        <Text style={s.sub}>Signed in photos save privately to your Oakawol account. Guest photos stay on this device. There is no gallery picker library in this build, so capture uses the in app camera.</Text>
-        <Button title="Add progress photo" onPress={() => {
-          if (!permission?.granted) {
-            void requestPermission().then((result) => {
-              if (result.granted) setCameraOpen(true);
-              else setError('Camera access is off. Enable it in device settings to add a progress photo.');
-            });
-          } else setCameraOpen(true);
-        }} />
-      </Card>
+      <ProgressPhotosCard userId={n.user?.id} onAddPhoto={handleAddPhotoPress} />
 
       <Card>
         <Text style={s.label}>This week, in balance</Text>
@@ -532,3 +479,83 @@ export default function ProgressScreen() {
     </Page>
   );
 }
+
+// Granular cards: each picks only the slice it renders, so saving a body
+// measurement or a progress photo no longer rerenders the whole Progress
+// screen (chart, badges, garden) while this tab stays mounted.
+const BodyMeasurementsCard = React.memo(function BodyMeasurementsCard({ unitSystem, today, profileBodyFatPct, onError }: {
+  unitSystem: 'metric' | 'imperial'; today: string; profileBodyFatPct?: number; onError: (message: string) => void;
+}) {
+  useAppTheme();
+  const d = useNutritionPick(['addBodyLog', 'bodyLogs', 'updateProfile']);
+  const [bodyFat, setBodyFat] = useState('');
+  const [waist, setWaist] = useState('');
+  const [chest, setChest] = useState('');
+  const [arm, setArm] = useState('');
+  const [thigh, setThigh] = useState('');
+  const [savingBody, setSavingBody] = useState(false);
+  const latestBody = useMemo(() => [...d.bodyLogs].sort((a, b) => a.date.localeCompare(b.date)).at(-1), [d.bodyLogs]);
+  return (
+  <Card>
+    <Text style={s.label}>Body</Text>
+    <Text style={s.sub}>
+      {latestBody
+        ? `Latest on ${latestBody.date}${latestBody.bodyFatPct !== undefined ? ` · body fat ${latestBody.bodyFatPct}%` : ''}${latestBody.waistCm ? ` · waist ${formatLengthCm(latestBody.waistCm, unitSystem)}` : ''}${latestBody.chestCm ? ` · chest ${formatLengthCm(latestBody.chestCm, unitSystem)}` : ''}${latestBody.armCm ? ` · arm ${formatLengthCm(latestBody.armCm, unitSystem)}` : ''}${latestBody.thighCm ? ` · thigh ${formatLengthCm(latestBody.thighCm, unitSystem)}` : ''}`
+        : profileBodyFatPct !== undefined
+          ? `Profile body fat ${profileBodyFatPct}%. Add measurements to track change over time.`
+          : 'No body measurements yet. Add body fat or tape measurements below.'}
+    </Text>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+      <Field label="Body fat percent" value={bodyFat} onChange={setBodyFat} keyboard />
+      <Field label={unitSystem === 'imperial' ? 'Waist in' : 'Waist cm'} value={waist} onChange={setWaist} keyboard />
+      <Field label={unitSystem === 'imperial' ? 'Chest in' : 'Chest cm'} value={chest} onChange={setChest} keyboard />
+      <Field label={unitSystem === 'imperial' ? 'Arm in' : 'Arm cm'} value={arm} onChange={setArm} keyboard />
+      <Field label={unitSystem === 'imperial' ? 'Thigh in' : 'Thigh cm'} value={thigh} onChange={setThigh} keyboard />
+    </View>
+    <Button title={savingBody ? 'Saving measurements' : 'Save body measurements'} secondary disabled={savingBody} onPress={() => {
+      if (savingBody) return;
+      const num = (value: string) => value.trim() ? Number(value) : undefined;
+      const measure = (value: string) => { const parsed = num(value); return parsed === undefined ? undefined : lengthCmFromInput(parsed, unitSystem); };
+      const entry = { date: today, bodyFatPct: num(bodyFat), waistCm: measure(waist), chestCm: measure(chest), armCm: measure(arm), thighCm: measure(thigh) };
+      if ([entry.bodyFatPct, entry.waistCm, entry.chestCm, entry.armCm, entry.thighCm].every((value) => value === undefined)) { onError('Add at least one body measurement.'); return; }
+      if ([entry.bodyFatPct, entry.waistCm, entry.chestCm, entry.armCm, entry.thighCm].some(value => value !== undefined && (!Number.isFinite(value) || value <= 0 || value > 300))) { onError('Enter measurements as valid numbers.'); return; }
+      if (entry.bodyFatPct !== undefined && (entry.bodyFatPct < 5 || entry.bodyFatPct > 60)) { onError('Body fat should be between 5 and 60 percent.'); return; }
+      setSavingBody(true);
+      void d.addBodyLog(entry).then(async () => {
+        if (entry.bodyFatPct !== undefined) await d.updateProfile({ bodyFatPct: entry.bodyFatPct });
+        setBodyFat(''); setWaist(''); setChest(''); setArm(''); setThigh(''); onError('');
+      }).catch((saveError) => onError(saveError instanceof Error ? saveError.message : 'Could not save body log.')).finally(() => setSavingBody(false));
+    }} />
+  </Card>
+  );
+});
+
+const ProgressPhotosCard = React.memo(function ProgressPhotosCard({ userId, onAddPhoto }: {
+  userId?: string; onAddPhoto: () => void;
+}) {
+  useAppTheme();
+  const d = useNutritionPick(['progressPhotos']);
+  const latestPhoto = useMemo(() => [...d.progressPhotos].sort((a, b) => a.date.localeCompare(b.date)).at(-1), [d.progressPhotos]);
+  const recentPhotos = useMemo(
+    () => [...d.progressPhotos].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6),
+    [d.progressPhotos],
+  );
+  return (
+  <Card>
+    <View style={s.row}>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={s.label}>Photos</Text>
+        <Text style={s.sub}>{d.progressPhotos.length} progress photos{latestPhoto ? ` · latest ${latestPhoto.date}` : ' · add your first photo to see change clearly'}.</Text>
+      </View>
+      <ImagePlus color={C.coral} size={24} />
+    </View>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+      {recentPhotos.map((photo) => (
+        <ProgressPhotoThumb key={photo.id} photo={photo} userId={userId} />
+      ))}
+    </View>
+    <Text style={s.sub}>Signed in photos save privately to your Oakawol account. Guest photos stay on this device. There is no gallery picker library in this build, so capture uses the in app camera.</Text>
+    <Button title="Add progress photo" onPress={onAddPhoto} />
+  </Card>
+  );
+});

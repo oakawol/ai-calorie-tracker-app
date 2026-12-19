@@ -3779,7 +3779,7 @@ test('chat photo three copies thumb preview original and lazy preview backfill',
 
   const thumb = Buffer.from(await (await fetch(`${base}/rooms/${room.id}/messages/${image.id}/thumb`, { headers: h2 })).arrayBuffer());
   const thumbSize = dimensions(thumb);
-  assert.ok(Math.max(thumbSize.width, thumbSize.height) <= 320, `thumb ${thumbSize.width}x${thumbSize.height}`);
+  assert.ok(Math.max(thumbSize.width, thumbSize.height) <= 256, `thumb ${thumbSize.width}x${thumbSize.height}`);
 
   const previewResponse = await fetch(`${base}/rooms/${room.id}/messages/${image.id}/preview`, { headers: h2 });
   assert.equal(previewResponse.status, 200);

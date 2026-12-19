@@ -9,6 +9,7 @@ import { hapticStrongSelection, hapticWaterDrop } from '../src/utils/haptics';
 import HydrationLiquid from './HydrationLiquid';
 import PhaseOneAnimation from './PhaseOneAnimation';
 import { C, Card, s } from './ui';
+import { useAppTheme } from '../src/theme/ThemeContext';
 import { formatWaterMl, formatWaterPairMl } from '../shared/appSettingsLogic';
 
 export function waterTotalMl(
@@ -21,7 +22,11 @@ export function waterTotalMl(
   return Math.round(logged + fromFood);
 }
 
-export default function HydrationCard({ date }: { date?: string }) {
+// Memoised: Home rerenders for clock and health steps must not repaint
+// this card. Its own pick still rerenders it when water or food changes,
+// and useAppTheme keeps its colours correct across a theme flip.
+export default React.memo(function HydrationCard({ date }: { date?: string }) {
+  useAppTheme();
   const n = useNutritionPick(['addWater', 'appSettings', 'deleteWater', 'goals', 'logs', 'profile', 'selectedDate', 'waterLogs']);
   const focused = useIsFocused();
   const day = date ?? n.selectedDate;
@@ -73,4 +78,4 @@ export default function HydrationCard({ date }: { date?: string }) {
     </View>
     {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
   </Card>;
-}
+});

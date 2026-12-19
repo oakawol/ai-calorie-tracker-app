@@ -60,7 +60,10 @@ describe('Approved Profile order and Current Journey', () => {
   it('keeps Profile photo above Weekly Report and approved section order', () => {
     const profile = readFileSync('client/screens/ProfileScreen.tsx', 'utf8');
     const ids = ['profile-photo', 'weekly-report', 'current-journey', 'your-stats', 'reminders-health', 'edit-journey', 'daily-target', 'account', 'privacy-reports', 'danger-zone'];
-    const positions = ids.map((id) => profile.indexOf(`id="${id}"`));
+    // Your stats is a granular memoised section now; its render position
+    // is where the screen mounts it, not where the component is defined.
+    const positions = ids.map((id) => id === 'your-stats' ? profile.indexOf('<YourStatsSection') : profile.indexOf(`id="${id}"`));
+    expect(profile).toContain('id="your-stats"');
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
     expect(profile).toContain('scrollSectionIntoView');

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { AppState, Platform } from 'react-native';
+import { AppState, InteractionManager, Platform } from 'react-native';
 import { router, usePathname } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { useNutritionPick } from '../src/store';
@@ -14,6 +14,34 @@ import { localDate } from '../shared/dates';
 // still here. Only background means they left.
 function appForeground(): boolean {
   return AppState.currentState !== 'background';
+}
+
+/**
+ * Non urgent bridge work waits past first paint and splash. The tap
+ * listener, deep links, socket, presence and notification registration
+ * never use this: they stay immediate so a cold start tap or a live
+ * message is never missed. Only step task registration, festival icon
+ * sync and the health milestone read are deferred, each with a hard
+ * fallback so it always runs.
+ */
+function deferNonUrgent(run: () => void, delayMs: number): () => void {
+  let done = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const fire = () => {
+    if (done) return;
+    done = true;
+    run();
+  };
+  const task = InteractionManager.runAfterInteractions(() => {
+    timer = setTimeout(fire, delayMs);
+  });
+  const fallback = setTimeout(fire, delayMs + 2500);
+  return () => {
+    done = true;
+    task.cancel();
+    clearTimeout(fallback);
+    if (timer) clearTimeout(timer);
+  };
 }
 
 /**
@@ -147,20 +175,27 @@ export default function ChatNotificationBridge() {
 
   // Re-register closed-app step checks once the real account and goal
   // are known. No prompts here; enabling stays an explicit Settings tap.
+  // Deferred past startup: the background mechanisms themselves are
+  // already defined at module load, so a short delay changes nothing
+  // for closed app delivery.
   useEffect(() => {
-    if (!n.ready) return;
-    void syncBackgroundSteps(stepsGoal, owner);
-    void syncFestivalAppIcon().catch(() => undefined);
-    void registerFestivalIconBackgroundTask();
-    const subscription = AppState.addEventListener('change', state => {
-      if (state === 'active') void syncFestivalAppIcon().catch(() => undefined);
-    });
-    return () => subscription.remove();
+    if (!n.ready) return undefined;
+    let subscription: ReturnType<typeof AppState.addEventListener> | null = null;
+    const cancelDefer = deferNonUrgent(() => {
+      void syncBackgroundSteps(stepsGoal, owner);
+      void syncFestivalAppIcon().catch(() => undefined);
+      void registerFestivalIconBackgroundTask();
+      subscription = AppState.addEventListener('change', state => {
+        if (state === 'active') void syncFestivalAppIcon().catch(() => undefined);
+      });
+    }, 1500);
+    return () => { cancelDefer(); subscription?.remove(); };
   }, [n.ready, owner, stepsGoal]);
 
   useEffect(() => {
-    if (!n.ready) return;
+    if (!n.ready) return undefined;
     let alive = true;
+    let subscription: ReturnType<typeof AppState.addEventListener> | null = null;
     const checkSteps = async () => {
       try {
         const status = await getHealthStatus(owner);
@@ -169,11 +204,13 @@ export default function ChatNotificationBridge() {
         if (alive && summary) await checkStepMilestones(summary.steps, stepsGoal, owner);
       } catch { /* health not connected */ }
     };
-    void checkSteps();
-    const subscription = AppState.addEventListener('change', state => {
-      if (state === 'active') void checkSteps();
-    });
-    return () => { alive = false; subscription.remove(); };
+    const cancelDefer = deferNonUrgent(() => {
+      void checkSteps();
+      subscription = AppState.addEventListener('change', state => {
+        if (state === 'active') void checkSteps();
+      });
+    }, 1800);
+    return () => { alive = false; cancelDefer(); subscription?.remove(); };
   }, [n.ready, owner, stepsGoal]);
 
   return null;
