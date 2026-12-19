@@ -15,9 +15,9 @@ describe('three copy chat photo', () => {
     expect(server).toContain('makeRoomImageThumbnail(row.id, finalPath)');
     expect(server).toContain('media_preview_mime = ?, media_preview_bytes = ?');
     expect(server).toContain("'-q:v', '2'");
-    expect(server).toContain('preview: { ...preview, version: 3 }');
-    expect(roomChat).toContain('-preview-v3');
-    expect(mediaCache).toContain('${kind}-thumb-v3');
+    expect(server).toContain('preview: { ...preview, version: 4 }');
+    expect(roomChat).toContain('-preview-v4');
+    expect(mediaCache).toContain('${kind}-thumb-v4');
   });
 
   it('older photos gain a preview lazily on first preview request', () => {

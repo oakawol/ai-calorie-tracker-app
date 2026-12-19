@@ -3596,7 +3596,7 @@ function roomOriginalMediaPath(row) {
 }
 function roomPreviewMediaPath(row) {
   if (row.media_preview_mime) {
-    const suffix = row.kind === 'image' ? 'preview-v3' : 'preview';
+    const suffix = row.kind === 'image' ? 'preview-v4' : 'preview';
     return path.join(CHAT_MEDIA_DIR, `${row.id}.${suffix}.${roomMediaExtensionForMime(row.media_preview_mime)}`);
   }
   return roomMediaPath(row.id, row.mime_type);
@@ -3609,8 +3609,12 @@ function roomPreviousPreviewMediaPath(row) {
   if (!row.media_preview_mime) return roomMediaPath(row.id, row.mime_type);
   return path.join(CHAT_MEDIA_DIR, `${row.id}.preview-v2.${roomMediaExtensionForMime(row.media_preview_mime)}`);
 }
+function roomSharpV3PreviewMediaPath(row) {
+  if (!row.media_preview_mime) return roomMediaPath(row.id, row.mime_type);
+  return path.join(CHAT_MEDIA_DIR, `${row.id}.preview-v3.${roomMediaExtensionForMime(row.media_preview_mime)}`);
+}
 function roomThumbMediaPath(messageId) {
-  return path.join(CHAT_MEDIA_DIR, `${messageId}.thumb-q95-v3.jpg`);
+  return path.join(CHAT_MEDIA_DIR, `${messageId}.thumb-q95-v4.jpg`);
 }
 function roomDefaultMediaPath(row) {
   if (row.kind === 'video' || row.kind === 'voice') return roomPreviewMediaPath(row);
@@ -3628,7 +3632,9 @@ function deleteRoomMediaFiles(row) {
     ...(row.kind === 'image' ? [roomMediaImagePath(row)] : []),
     roomOldPreviewMediaPath(row),
     roomPreviousPreviewMediaPath(row),
+    roomSharpV3PreviewMediaPath(row),
     roomThumbMediaPath(row.id),
+    path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q95-v3.jpg`),
     path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q90-v2.jpg`),
     path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`),
     path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`),
@@ -3864,7 +3870,7 @@ function signedVideoUrl(row) {
 function signedImageUrl(row, variant, requireSharp = false) {
   if (!R2_CONFIG.configured || row.kind !== 'image' || row.media_storage !== 'r2') return null;
   const object = parseR2ImageObjects(row)?.[variant];
-  if (!object || (requireSharp && object.version !== 3)) return null;
+  if (!object || (requireSharp && object.version !== 4)) return null;
   try { return r2VideoStorage.presignGet(object.key, R2_CONFIG.signedUrlTtlSeconds); }
   catch { return null; }
 }
@@ -4928,7 +4934,7 @@ async function makeRoomImagePreviewOnce(messageId, sourcePath, mimeType, filterI
   const keepAlpha = ['image/png', 'image/gif', 'image/webp', 'image/svg+xml'].includes(mimeType);
   const previewMime = keepAlpha ? 'image/png' : 'image/jpeg';
   const ext = keepAlpha ? 'png' : 'jpg';
-  const outputPath = path.join(CHAT_MEDIA_DIR, `${messageId}.preview-v3.${ext}`);
+  const outputPath = path.join(CHAT_MEDIA_DIR, `${messageId}.preview-v4.${ext}`);
   const tempPath = `${outputPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
   const scale = keepAlpha ? "scale=w='min(2048,iw)':h='min(2048,ih)':force_original_aspect_ratio=decrease:flags=lanczos" : "scale=w='min(2048,iw)':h='min(2048,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos";
   const chain = roomFilterChain(filterId, intensity);
@@ -5500,9 +5506,11 @@ async function migrateOneImageToR2(row) {
     const filtered = String(row.media_format || '').includes('filtered');
     const previousPreviewPath = roomPreviousPreviewMediaPath(row);
     const oldPreviewPath = roomOldPreviewMediaPath(row);
-    const previewSource = filtered && fs.existsSync(previousPreviewPath)
-      ? previousPreviewPath
-      : filtered && fs.existsSync(oldPreviewPath) ? oldPreviewPath : originalPath;
+    const previewSource = filtered && fs.existsSync(roomSharpV3PreviewMediaPath(row))
+      ? roomSharpV3PreviewMediaPath(row)
+      : filtered && fs.existsSync(previousPreviewPath)
+        ? previousPreviewPath
+        : filtered && fs.existsSync(oldPreviewPath) ? oldPreviewPath : originalPath;
     const made = await makeRoomImagePreview(row.id, previewSource, roomMediaServedMimeType(row, previewSource) || originalMime);
     if (made) {
       previewPath = made.outputPath;
@@ -5528,7 +5536,7 @@ async function migrateOneImageToR2(row) {
     if (!preview) throw new Error('R2 image storage limit reached.');
     const thumb = await storeImageVariantInR2('thumb', thumbPath, 'image/jpeg', createdKeys);
     if (!thumb) throw new Error('R2 image storage limit reached.');
-    const objects = { original, preview: { ...preview, version: 3 }, thumb: { ...thumb, version: 3 } };
+    const objects = { original, preview: { ...preview, version: 4 }, thumb: { ...thumb, version: 4 } };
     const result = db.prepare(`
       UPDATE room_messages
       SET media_storage = 'r2', media_r2_image_json = ?, media_sha256 = ?,
@@ -5548,6 +5556,105 @@ async function migrateOneImageToR2(row) {
   if (updated) broadcastToRoom(row.room_id, { type: 'message_update', roomId: row.room_id, message: serializeRoomMessage(updated, roomMembers(row.room_id)) });
   return true;
 }
+
+// Old cloud photos can have blurry thumb and preview objects while the
+// full original lives only in R2 and no local copy remains. Fetch that
+// original, remake the sharp v4 variant, upload it back and point the row
+// at it. Filtered photos remake from the baked preview so the filter stays.
+const sharpRoomImageJobs = new Map();
+function ensureSharpRoomImageVariant(row, variant) {
+  const previous = sharpRoomImageJobs.get(row.id) || Promise.resolve();
+  const job = previous.catch(() => {}).then(() => ensureSharpRoomImageVariantOnce(row, variant));
+  sharpRoomImageJobs.set(row.id, job);
+  job.finally(() => { if (sharpRoomImageJobs.get(row.id) === job) sharpRoomImageJobs.delete(row.id); }).catch(() => {});
+  return job;
+}
+async function ensureSharpRoomImageVariantOnce(row, variant) {
+  if (!row || row.kind !== 'image' || !['thumb', 'preview'].includes(variant)) return null;
+  const currentRow = db.prepare('SELECT * FROM room_messages WHERE id = ?').get(row.id) || row;
+  const objects = parseR2ImageObjects(currentRow);
+  const existingPath = variant === 'thumb'
+    ? roomThumbMediaPath(row.id)
+    : [roomPreviewMediaPath(currentRow), path.join(CHAT_MEDIA_DIR, `${row.id}.preview-v4.jpg`), path.join(CHAT_MEDIA_DIR, `${row.id}.preview-v4.png`)]
+      .find(candidate => fs.existsSync(candidate));
+  let filePath = existingPath && fs.existsSync(existingPath) ? existingPath : null;
+  let mimeType = variant === 'thumb' ? 'image/jpeg' : currentRow.media_preview_mime || 'image/jpeg';
+  if (!filePath) {
+    const filtered = String(currentRow.media_format || '').includes('filtered');
+    let sourcePath = null;
+    let sourceMime = null;
+    let temporarySource = null;
+    if (filtered) {
+      sourcePath = [roomSharpV3PreviewMediaPath(currentRow), roomPreviousPreviewMediaPath(currentRow), roomOldPreviewMediaPath(currentRow)]
+        .find(candidate => fs.existsSync(candidate)) || null;
+      sourceMime = currentRow.media_preview_mime || currentRow.mime_type || 'image/jpeg';
+    } else if (fs.existsSync(roomMediaImagePath(currentRow))) {
+      sourcePath = roomMediaImagePath(currentRow);
+      sourceMime = roomMediaServedMimeType(currentRow, sourcePath) || currentRow.media_original_mime || currentRow.mime_type || 'image/jpeg';
+    }
+    if (!sourcePath && objects && R2_CONFIG.configured) {
+      const sourceVariant = filtered ? 'preview' : 'original';
+      const object = objects[sourceVariant];
+      const extension = roomMediaExtensionForMime(object.mimeType);
+      temporarySource = path.join(CHAT_MEDIA_DIR, `.sharp-source-${row.id}-${crypto.randomBytes(6).toString('hex')}.${extension}`);
+      try {
+        fs.mkdirSync(CHAT_MEDIA_DIR, { recursive: true, mode: 0o700 });
+        await r2VideoStorage.getFile(object.key, temporarySource, { bytes: object.bytes, sha256: object.sha256 });
+        sourcePath = temporarySource;
+        sourceMime = object.mimeType;
+      } catch {
+        try { fs.unlinkSync(temporarySource); } catch {}
+        temporarySource = null;
+      }
+    }
+    if (!sourcePath) return null;
+    try {
+      if (variant === 'thumb') {
+        filePath = await makeRoomImageThumbnail(row.id, sourcePath);
+        mimeType = 'image/jpeg';
+      } else {
+        const made = await makeRoomImagePreview(row.id, sourcePath, sourceMime);
+        if (made) {
+          filePath = made.outputPath;
+          mimeType = made.mimeType;
+          db.prepare('UPDATE room_messages SET media_preview_mime = ?, media_preview_bytes = ? WHERE id = ?')
+            .run(made.mimeType, made.bytes, row.id);
+        }
+      }
+    } finally {
+      if (temporarySource) { try { fs.unlinkSync(temporarySource); } catch {} }
+    }
+  }
+  if (!filePath || !fs.existsSync(filePath)) return null;
+  if (objects && objects[variant].version !== 4 && R2_CONFIG.configured) {
+    const createdKeys = [];
+    try {
+      const uploaded = await storeImageVariantInR2(variant, filePath, mimeType, createdKeys);
+      if (uploaded) {
+        const latestRow = db.prepare('SELECT * FROM room_messages WHERE id = ?').get(row.id) || currentRow;
+        const latestObjects = parseR2ImageObjects(latestRow) || objects;
+        const oldKey = latestObjects[variant].key;
+        const nextObjects = { ...latestObjects, [variant]: { ...uploaded, version: 4 } };
+        const result = db.prepare(`
+          UPDATE room_messages
+          SET media_r2_image_json = ?, media_local_until = ?, media_r2_attempts = 0, media_r2_next_attempt = 0
+          WHERE id = ? AND deleted = 0 AND kind = 'image' AND media_storage = 'r2'`)
+          .run(JSON.stringify(nextObjects), now() + IMAGE_R2_LOCAL_GRACE_MS, row.id);
+        if (result.changes && oldKey !== uploaded.key) {
+          await deleteR2ObjectIfUnreferenced(oldKey, row.id).catch(() => false);
+        } else if (!result.changes) {
+          for (const key of createdKeys) await deleteR2ObjectIfUnreferenced(key).catch(() => false);
+        }
+      }
+    } catch {
+      for (const key of createdKeys) await deleteR2ObjectIfUnreferenced(key).catch(() => false);
+      // The sharp local copy still serves now. A later storage job retries
+      // the upload because the cloud object version stays below 4.
+    }
+  }
+  return { filePath, mimeType };
+}
+
 let imageStorageJobRunning = false;
 async function runImageStorageJobs() {
   if (imageStorageJobRunning) return;
@@ -5585,6 +5692,31 @@ async function runImageStorageJobs() {
       }
     }
     if (!R2_CONFIG.configured || !R2_CONFIG.migrationEnabled) return;
+    // Upgrade old blurry cloud variants in the background, two photos per
+    // pass, so old chats are sharp even before the photo is opened.
+    const sharpRows = db.prepare(`
+      SELECT * FROM room_messages
+      WHERE kind = 'image' AND deleted = 0 AND media_status = 'ready'
+        AND media_storage = 'r2' AND media_r2_image_json IS NOT NULL
+        AND media_r2_next_attempt <= ?
+      ORDER BY created_at ASC, rowid ASC LIMIT 50`).all(now())
+      .filter(row => { const objects = parseR2ImageObjects(row); return objects && (objects.thumb.version !== 4 || objects.preview.version !== 4); })
+      .slice(0, 2);
+    for (const row of sharpRows) {
+      const objects = parseR2ImageObjects(row);
+      let upgraded = true;
+      for (const variant of ['thumb', 'preview']) {
+        if (objects[variant].version === 4) continue;
+        if (!await ensureSharpRoomImageVariant(row, variant).catch(() => null)) upgraded = false;
+      }
+      const latest = parseR2ImageObjects(db.prepare('SELECT * FROM room_messages WHERE id = ?').get(row.id));
+      if (!upgraded || !latest || latest.thumb.version !== 4 || latest.preview.version !== 4) {
+        const attempts = Math.max(0, Number(row.media_r2_attempts) || 0) + 1;
+        const delay = Math.min(6 * 60 * 60 * 1000, 60 * 1000 * 2 ** Math.min(6, attempts - 1));
+        db.prepare('UPDATE room_messages SET media_r2_attempts = ?, media_r2_next_attempt = ? WHERE id = ?')
+          .run(attempts, now() + delay, row.id);
+      }
+    }
     const rows = db.prepare(`
       SELECT * FROM room_messages
       WHERE kind = 'image' AND deleted = 0 AND media_status = 'ready'
@@ -8457,14 +8589,10 @@ const server = http.createServer(async (req, res) => {
           let stat;
           try { stat = await fs.promises.stat(thumbPath); }
           catch {
-            // Older photos gain a thumbnail on first view. The original stays as sent.
-            const thumbSource = row.kind === 'image' && String(row.media_format || '').includes('filtered') && fs.existsSync(roomPreviousPreviewMediaPath(row))
-              ? roomPreviousPreviewMediaPath(row)
-              : row.kind === 'image' && String(row.media_format || '').includes('filtered') && fs.existsSync(roomOldPreviewMediaPath(row))
-                ? roomOldPreviewMediaPath(row)
-                : fs.existsSync(roomMediaImagePath(row)) ? roomMediaImagePath(row) : roomPreviousPreviewMediaPath(row);
-            const made = row.kind === 'image' && row.mime_type && fs.existsSync(thumbSource)
-              ? await makeRoomImageThumbnail(row.id, thumbSource)
+            // Older photos gain a sharp thumbnail on first view. Cloud
+            // photos fetch the R2 original when no local copy remains.
+            const made = row.kind === 'image' && row.mime_type
+              ? (await ensureSharpRoomImageVariant(row, 'thumb'))?.filePath || null
               : row.kind === 'video' && row.mime_type
                 ? await makeVideoThumbnail(row.id, fs.existsSync(roomPreviewMediaPath(row)) ? roomPreviewMediaPath(row) : roomOriginalMediaPath(row))
                 : null;
@@ -8480,7 +8608,7 @@ const server = http.createServer(async (req, res) => {
             try { stat = await fs.promises.stat(thumbPath); }
             catch { return json(res, 404, { error: 'Thumbnail not found.' }); }
           }
-          const etag = `"thumb-q95-v3-${row.id}-${stat.size}"`;
+          const etag = `"thumb-q95-v4-${row.id}-${stat.size}"`;
           if (req.headers['if-none-match'] === etag) {
             res.writeHead(304, { ETag: etag, 'Cache-Control': 'private, max-age=604800, immutable' });
             return res.end();
@@ -8573,20 +8701,10 @@ const server = http.createServer(async (req, res) => {
             // The original file stays untouched.
             const oldPreviewPath = roomOldPreviewMediaPath(row);
             const previousPreviewPath = roomPreviousPreviewMediaPath(row);
-            const filtered = String(row.media_format || '').includes('filtered');
-            const previewSource = filtered && fs.existsSync(previousPreviewPath)
-              ? previousPreviewPath
-              : filtered && fs.existsSync(oldPreviewPath)
-                ? oldPreviewPath
-                : roomMediaImagePath(row);
-            if (fs.existsSync(previewSource)) {
-              const preview = await makeRoomImagePreview(row.id, previewSource, roomMediaServedMimeType(row, previewSource));
-              if (preview) {
-                filePath = preview.outputPath;
-                contentType = preview.mimeType;
-                db.prepare('UPDATE room_messages SET media_preview_mime = ?, media_preview_bytes = ? WHERE id = ?')
-                  .run(preview.mimeType, preview.bytes, row.id);
-              }
+            const sharpPreview = await ensureSharpRoomImageVariant(row, 'preview');
+            if (sharpPreview) {
+              filePath = sharpPreview.filePath;
+              contentType = sharpPreview.mimeType;
             }
             if (!fs.existsSync(filePath)) {
               const oldSignedPreview = signedImageUrl(row, 'preview');
@@ -8599,7 +8717,8 @@ const server = http.createServer(async (req, res) => {
                 });
                 return res.end();
               }
-              if (fs.existsSync(previousPreviewPath)) filePath = previousPreviewPath;
+              if (fs.existsSync(roomSharpV3PreviewMediaPath(row))) filePath = roomSharpV3PreviewMediaPath(row);
+              else if (fs.existsSync(previousPreviewPath)) filePath = previousPreviewPath;
               else if (fs.existsSync(oldPreviewPath)) filePath = oldPreviewPath;
             }
           }

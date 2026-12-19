@@ -23,9 +23,9 @@ export default function ThemeLogo({ size = 56, iconSlug }: { size?: number; mode
         flexGrow: 0,
         borderRadius: radius,
         overflow: 'hidden',
-        backgroundColor: '#E8C48F',
+        backgroundColor: iconSlug ? 'transparent' : '#E8C48F',
         borderWidth: Math.max(1, size * 0.025),
-        borderColor: '#8A5A2B',
+        borderColor: iconSlug ? 'transparent' : '#8A5A2B',
         alignItems: 'center',
         justifyContent: 'center',
       }}
@@ -35,7 +35,7 @@ export default function ThemeLogo({ size = 56, iconSlug }: { size?: number; mode
       ) : (
         <Image
           source={source}
-          defaultSource={PRIMARY_LOGO}
+          defaultSource={source}
           accessibilityLabel="Oakawol app icon logo"
           accessibilityRole="image"
           onError={() => setFailed(true)}

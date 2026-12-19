@@ -9,7 +9,7 @@ describe('primary app icon logo', () => {
     expect(source).toContain('width: size, height: size');
     expect(source).toContain('flexShrink: 0');
     expect(source).toContain('resizeMethod="resize"');
-    expect(source).toContain('defaultSource={PRIMARY_LOGO}');
+    expect(source).toContain('defaultSource={source}');
     expect(source).toContain('onError');
     expect(source).not.toContain('tintColor');
     const publish = readFileSync('scripts/publish-ota.mjs', 'utf8');
@@ -22,7 +22,11 @@ describe('primary app icon logo', () => {
 
   it('shows the primary logo on header splash onboarding profile and settings', () => {
     expect(readFileSync('app/_layout.tsx', 'utf8')).toContain('<ThemeLogo size={116} iconSlug={iconSlug} />');
-    expect(readFileSync('app/(tabs)/_layout.tsx', 'utf8')).toContain('width: 34, height: 34, marginRight: 8, flexShrink: 0');
+    const tabs = readFileSync('app/(tabs)/_layout.tsx', 'utf8');
+    expect(tabs).toContain('width: 34, height: 34, marginRight: 8, flexShrink: 0');
+    expect(tabs).toContain('<ThemeLogo size={34} iconSlug={iconSlug} />');
+    expect(tabs).toContain('useState<AppIconSlug>(DEFAULT_APP_ICON_SLUG)');
+    expect(tabs).toContain('getAppIconState()');
     expect(readFileSync('app/onboarding.tsx', 'utf8')).toContain('<ThemeLogo size={34} />');
     expect(readFileSync('client/screens/ProfileScreen.tsx', 'utf8')).toContain('<ThemeLogo size={52} />');
     expect(readFileSync('client/screens/SettingsScreen.tsx', 'utf8')).toContain('<AppVersionCard />');

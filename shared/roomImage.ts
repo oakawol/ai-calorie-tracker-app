@@ -186,8 +186,8 @@ export function roomImageFullLabel(message: { bytes?: number; originalBytes?: nu
 
 // Chat photo bubble size from the real photo shape, capped so a wide
 // screenshot stays wide and a tall photo cannot take the whole screen.
-// Extreme shapes clamp the box and the image renders contain inside it,
-// so nothing is cropped or zoomed in the bubble.
+// The box always keeps the exact photo aspect. Clamping the aspect made
+// tall screenshots sit inside a wider box with black side gaps.
 export function chatImageBubbleSize(
   width: number | null | undefined,
   height: number | null | undefined,
@@ -197,9 +197,9 @@ export function chatImageBubbleSize(
   if (!width || !height || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
     return { width: 236, height: 236 };
   }
-  const aspect = Math.min(1.9, Math.max(0.5, width / height));
+  const aspect = width / height;
   if (aspect >= maxWidth / maxHeight) {
-    return { width: maxWidth, height: Math.round(maxWidth / aspect) };
+    return { width: maxWidth, height: Math.max(1, Math.round(maxWidth / aspect)) };
   }
-  return { width: Math.round(maxHeight * aspect), height: maxHeight };
+  return { width: Math.max(1, Math.round(maxHeight * aspect)), height: maxHeight };
 }

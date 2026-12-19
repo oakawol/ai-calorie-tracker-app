@@ -1122,7 +1122,7 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false }:
   const [failed, setFailed] = useState(false);
   const [probedSize, setProbedSize] = useState<{ width: number; height: number } | null>(null);
   const bubbleSize = chatImageBubbleSize(message.width ?? probedSize?.width, message.height ?? probedSize?.height);
-  const bubbleBox = { width: bubbleSize.width, height: bubbleSize.height, maxWidth: '100%' as const, borderRadius: 22, backgroundColor: '#111111' };
+  const bubbleBox = { width: bubbleSize.width, aspectRatio: bubbleSize.width / bubbleSize.height, maxWidth: '100%' as const, borderRadius: 22, backgroundColor: '#111111' };
   useEffect(() => {
     // Older photos may have no stored dimensions. Probe the thumbnail
     // shape once so a wide screenshot is not forced into a square.

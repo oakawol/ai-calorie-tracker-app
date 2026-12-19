@@ -164,6 +164,21 @@ test('R2 put head and delete use signed S3 requests', async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('R2 getFile downloads and verifies bytes and sha256', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oakawol-r2-get-'));
+  const file = path.join(dir, 'original.jpg');
+  const bytes = Buffer.from('sharp-original-bytes');
+  const sha256 = (await import('node:crypto')).createHash('sha256').update(bytes).digest('hex');
+  const storage = new R2VideoStorage(config, async () => new Response(bytes, { status: 200 }), { retryDelayMs: 0 });
+  const key = 'images/original/2026/12/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpg';
+  const got = await storage.getFile(key, file, { bytes: bytes.length, sha256 });
+  assert.equal(got.bytes, bytes.length);
+  assert.ok(fs.readFileSync(file).equals(bytes));
+  await assert.rejects(() => storage.getFile(key, file, { bytes: bytes.length, sha256: 'b'.repeat(64) }));
+  assert.equal(fs.existsSync(file), false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('probe parsing finds codecs dimensions frame rate and audio bitrate', () => {
   const probe = parseVideoProbe({
     format: { duration: '12.5', format_name: 'mov,mp4,m4a,3gp,3g2,mj2' },

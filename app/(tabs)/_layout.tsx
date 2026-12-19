@@ -16,6 +16,8 @@ import { subscribeChatFullBleed, subscribeChatImmersive } from '../../shared/cha
 import { CHAT_CHROME_ANIMATION, chatChromeDurationMs } from '../../shared/navbarAnimations';
 import { isTabletLandscape, TABLET_CONTENT_MAX_WIDTH, tabletNavbarLeft, tabletNavbarWidth } from '../../shared/tabletLayout';
 import { navigationBarLayout } from '../../shared/appSettingsLogic';
+import { DEFAULT_APP_ICON_SLUG, type AppIconSlug } from '../../src/data/appIcons';
+import { getAppIconState } from '../../src/services/appIcon';
 const TABS = [
   { path: '/', label: 'Home', accent: 'orange', icon: LayoutDashboard },
   { path: '/log', label: 'Nutrition', accent: 'green', icon: Apple },
@@ -57,13 +59,13 @@ type ProfileChromeProps = {
   localPhotoUri: string | undefined;
 };
 
-const DesktopSidebar = React.memo(function DesktopSidebar({ colors, activeIndex, previewIndex, onTabPress, hasUser, displayName, userId, photoUpdatedAt, localPhotoUri }: {
-  colors: AppPalette; activeIndex: number; previewIndex: number | null;
+const DesktopSidebar = React.memo(function DesktopSidebar({ colors, activeIndex, previewIndex, onTabPress, hasUser, iconSlug, displayName, userId, photoUpdatedAt, localPhotoUri }: {
+  colors: AppPalette; activeIndex: number; previewIndex: number | null; iconSlug: AppIconSlug;
   onTabPress: (index: number, wasActive: boolean) => void; hasUser: boolean;
 } & ProfileChromeProps) {
   const navigation = renderTabNavItems(true, activeIndex, previewIndex, colors, onTabPress);
   return <View style={[styles.sidebar, { backgroundColor: colors.card, borderRightColor: colors.line }]}>
-      <View style={styles.brand}><ThemeLogo size={34} /><Text style={[styles.brandText,{fontSize:21,lineHeight:25,color:colors.text}]}>Oakawol<Text style={{ color: colors.coral }}> Calorie Tracker</Text></Text></View>
+      <View style={styles.brand}><ThemeLogo size={34} iconSlug={iconSlug} /><Text style={[styles.brandText,{fontSize:21,lineHeight:25,color:colors.text}]}>Oakawol<Text style={{ color: colors.coral }}> Calorie Tracker</Text></Text></View>
       <Text style={[styles.tagline, { color: colors.muted }]}>NUTRITION, IN BALANCE.</Text>
       <View style={{ gap: 8, marginTop: 42 }}>{navigation}</View>
       <View style={{ flex: 1 }} />
@@ -72,16 +74,16 @@ const DesktopSidebar = React.memo(function DesktopSidebar({ colors, activeIndex,
     </View>;
 });
 
-const TabHeader = React.memo(function TabHeader({ desktop, tabletLandscape, width, immersive, immersiveAnim, isDark, colors, currentLabel, streakCurrent, displayName, userId, photoUpdatedAt, localPhotoUri }: {
+const TabHeader = React.memo(function TabHeader({ desktop, tabletLandscape, width, immersive, immersiveAnim, isDark, colors, currentLabel, streakCurrent, iconSlug, displayName, userId, photoUpdatedAt, localPhotoUri }: {
   desktop: boolean; tabletLandscape: boolean; width: number; immersive: boolean;
   immersiveAnim: Animated.Value; isDark: boolean; colors: AppPalette;
-  currentLabel: string; streakCurrent: number;
+  currentLabel: string; streakCurrent: number; iconSlug: AppIconSlug;
 } & ProfileChromeProps) {
   return <>
       <View pointerEvents={immersive ? 'none' : 'auto'} accessibilityElementsHidden={immersive} importantForAccessibility={immersive ? 'no-hide-descendants' : 'auto'} style={{ height: desktop ? 72 : 58, overflow: desktop ? 'hidden' : 'visible', zIndex: 20, elevation: 20, backgroundColor: 'transparent' }}>
       <Animated.View pointerEvents={immersive ? 'none' : 'auto'} style={[styles.topbar, desktop ? { borderBottomColor: colors.line, height: '100%', overflow: 'hidden', backgroundColor: colors.bg } : { height: 52, marginTop: 3, marginHorizontal: 12, paddingHorizontal: 10, borderRadius: 26, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', backgroundColor: 'transparent', justifyContent: 'space-between', shadowColor: '#000000', shadowOpacity: 0.14, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 4, ...(tabletLandscape ? { width: '100%', maxWidth: TABLET_CONTENT_MAX_WIDTH - 68, alignSelf: 'center' } : {}), opacity: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }), transform: [{ translateY: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [0, CHAT_CHROME_ANIMATION.headerTranslateY] }) }] }]}>
         {!desktop && <GuardedBlurView intensity={65} tint={isDark ? 'dark' : 'light'} fallbackColor={isDark ? 'rgba(18,18,24,0.82)' : 'rgba(255,255,255,0.88)'} />}
-        {desktop ? <Text style={{ color: colors.muted, fontSize: 12 }}>My workspace <Text style={{ color: colors.muted }}>  /  </Text><Text style={{ color: colors.text }}>{currentLabel}</Text></Text> : <><View style={{ width: 34, height: 34, marginRight: 8, flexShrink: 0, flexGrow: 0 }}><ThemeLogo size={34} /></View><View accessibilityRole="header" accessibilityLabel="Oakawol Calorie Tracker" style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} maxFontSizeMultiplier={1.15} style={{ color: colors.text, fontWeight: '800', letterSpacing: -.5, fontSize: width < 350 ? 14.5 : 16.5, lineHeight: 19 }}>Oakawol<Text style={{ color: colors.coral }}> Calorie</Text></Text><Text numberOfLines={1} maxFontSizeMultiplier={1.15} style={{ color: colors.muted, fontWeight: '800', letterSpacing: 2.4, fontSize: 8.5, lineHeight: 11 }}>TRACKER</Text></View><View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: isDark ? 'rgba(255,138,61,0.14)' : 'rgba(232,93,4,0.10)', borderColor: isDark ? 'rgba(255,138,61,0.35)' : 'rgba(232,93,4,0.28)', borderWidth: StyleSheet.hairlineWidth, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5 }}><PhaseOneAnimation kind="streakFlame" size={23} active={!immersive} fallback={<Flame color={colors.orange} fill={colors.orange} size={15} />} /><Text accessibilityLabel={`${streakCurrent} day streak`} style={{ color: colors.text, fontSize: 13, fontWeight: '900' }}>{streakCurrent}<Text style={{ color: colors.muted, fontSize: 10, fontWeight: '700' }}>d</Text></Text></View><FeedbackPressable accessibilityLabel="Open your profile" hitSlop={6} onPress={() => router.navigate('/profile' as never)} style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)', borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.12)', borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}><ProfileAvatar name={displayName} userId={userId} photoUpdatedAt={photoUpdatedAt} localPhotoUri={localPhotoUri} size={34} /></FeedbackPressable></View></>}
+        {desktop ? <Text style={{ color: colors.muted, fontSize: 12 }}>My workspace <Text style={{ color: colors.muted }}>  /  </Text><Text style={{ color: colors.text }}>{currentLabel}</Text></Text> : <><View style={{ width: 34, height: 34, marginRight: 8, flexShrink: 0, flexGrow: 0 }}><ThemeLogo size={34} iconSlug={iconSlug} /></View><View accessibilityRole="header" accessibilityLabel="Oakawol Calorie Tracker" style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} maxFontSizeMultiplier={1.15} style={{ color: colors.text, fontWeight: '800', letterSpacing: -.5, fontSize: width < 350 ? 14.5 : 16.5, lineHeight: 19 }}>Oakawol<Text style={{ color: colors.coral }}> Calorie</Text></Text><Text numberOfLines={1} maxFontSizeMultiplier={1.15} style={{ color: colors.muted, fontWeight: '800', letterSpacing: 2.4, fontSize: 8.5, lineHeight: 11 }}>TRACKER</Text></View><View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: isDark ? 'rgba(255,138,61,0.14)' : 'rgba(232,93,4,0.10)', borderColor: isDark ? 'rgba(255,138,61,0.35)' : 'rgba(232,93,4,0.28)', borderWidth: StyleSheet.hairlineWidth, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5 }}><PhaseOneAnimation kind="streakFlame" size={23} active={!immersive} fallback={<Flame color={colors.orange} fill={colors.orange} size={15} />} /><Text accessibilityLabel={`${streakCurrent} day streak`} style={{ color: colors.text, fontSize: 13, fontWeight: '900' }}>{streakCurrent}<Text style={{ color: colors.muted, fontSize: 10, fontWeight: '700' }}>d</Text></Text></View><FeedbackPressable accessibilityLabel="Open your profile" hitSlop={6} onPress={() => router.navigate('/profile' as never)} style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)', borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.12)', borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}><ProfileAvatar name={displayName} userId={userId} photoUpdatedAt={photoUpdatedAt} localPhotoUri={localPhotoUri} size={34} /></FeedbackPressable></View></>}
       </Animated.View>
       </View>
   </>;
@@ -137,6 +139,8 @@ export default function TabLayout() {
   const pillX = useRef(new Animated.Value(0)).current;
   const immersiveAnim = useRef(new Animated.Value(0)).current;
   const [immersive, setImmersive] = useState(false);
+  const [headerIconSlug, setHeaderIconSlug] = useState<AppIconSlug>(DEFAULT_APP_ICON_SLUG);
+  useEffect(() => { let alive = true; getAppIconState().then(state => { if (alive) setHeaderIconSlug(state.current); }).catch(() => undefined); return () => { alive = false; }; }, [pathname]);
   const [fullBleed, setFullBleed] = useState(false);
   useEffect(() => subscribeChatFullBleed(setFullBleed), []);
   const immersiveSeenRef = useRef<boolean | null>(null);
@@ -241,9 +245,9 @@ export default function TabLayout() {
     localPhotoUri: n.profile.profilePhotoDataUri,
   };
   return <View style={{ flex: 1, flexDirection: desktop ? 'row' : 'column', backgroundColor: colors.bg }}>
-    {desktop && <DesktopSidebar colors={colors} activeIndex={activeIndex} previewIndex={previewIndex} onTabPress={onTabPress} hasUser={Boolean(n.user)} {...profileChrome} />}
+    {desktop && <DesktopSidebar colors={colors} activeIndex={activeIndex} previewIndex={previewIndex} onTabPress={onTabPress} hasUser={Boolean(n.user)} iconSlug={headerIconSlug} {...profileChrome} />}
     <View style={{ flex: 1, minWidth: 0, paddingTop: desktop ? 0 : insets.top }}>
-      <TabHeader desktop={desktop} tabletLandscape={tabletLandscape} width={width} immersive={immersive} immersiveAnim={immersiveAnim} isDark={isDark} colors={colors} currentLabel={currentLabel} streakCurrent={n.streak.current} {...profileChrome} />
+      <TabHeader desktop={desktop} tabletLandscape={tabletLandscape} width={width} immersive={immersive} immersiveAnim={immersiveAnim} isDark={isDark} colors={colors} currentLabel={currentLabel} streakCurrent={n.streak.current} iconSlug={headerIconSlug} {...profileChrome} />
       {n.error && <ErrorBannerRow message={n.error} onDismiss={n.dismissError} colors={colors} />}
       <View style={{ flex: 1, width: '100%', maxWidth: tabletLandscape ? TABLET_CONTENT_MAX_WIDTH : 1320, alignSelf: 'center', minHeight: 0, minWidth: 0, marginTop: !desktop && fullBleed ? -(58 + insets.top) : 0, paddingBottom: !desktop && !immersive && !fullBleed ? (navLayout.classic ? 78 + insets.bottom : Math.max(104, insets.bottom + 92)) : 0 }}>
         {n.ready ? <View style={{ flex: 1 }}><TabNavigator bg={colors.bg} /></View> : (

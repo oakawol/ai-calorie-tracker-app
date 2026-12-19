@@ -3652,6 +3652,109 @@ test('cloud image signed variants forward and delete reference checks', async t 
   assert.equal(objects.size, 0);
 });
 
+
+test('old cloud photo regenerates sharp thumb and preview from R2 original', async t => {
+  const { execFileSync } = await import('node:child_process');
+  const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'old-cloud-fixture-'));
+  t.after(() => fs.rmSync(fixtureDir, { recursive: true, force: true }));
+  const makeJpeg = (name, size) => {
+    const file = path.join(fixtureDir, name);
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', `testsrc=size=${size}:rate=1`, '-frames:v', '1', '-q:v', '3', file], { timeout: 60000 });
+    return fs.readFileSync(file);
+  };
+  let original; let blurry;
+  try { original = makeJpeg('original.jpg', '2400x1600'); blurry = makeJpeg('blurry.jpg', '320x213'); }
+  catch { t.skip('ffmpeg fixtures are not available'); return; }
+  const dimensions = buffer => {
+    const file = path.join(fixtureDir, `probe-${crypto.randomBytes(4).toString('hex')}.jpg`);
+    fs.writeFileSync(file, buffer);
+    const out = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', file], { timeout: 30000 }).toString().trim();
+    const [width, height] = out.split(',').map(Number);
+    return { width, height };
+  };
+  const objects = new Map();
+  const r2 = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const key = decodeURIComponent(url.pathname.replace(/^\/oakawol-videos\//, ''));
+    if (req.method === 'PUT') {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const bytes = Buffer.concat(chunks);
+      objects.set(key, { bytes, mimeType: req.headers['content-type'] || 'image/jpeg', sha256: req.headers['x-amz-meta-sha256'] || crypto.createHash('sha256').update(bytes).digest('hex') });
+      res.writeHead(200, { ETag: '"fake-etag"' });
+      return res.end();
+    }
+    const object = objects.get(key);
+    if (!object) { res.writeHead(404); return res.end(); }
+    if (req.method === 'HEAD') {
+      res.writeHead(200, { 'Content-Length': object.bytes.length, 'Content-Type': object.mimeType, 'x-amz-meta-sha256': object.sha256 });
+      return res.end();
+    }
+    if (req.method === 'DELETE') { objects.delete(key); res.writeHead(204); return res.end(); }
+    res.writeHead(200, { 'Content-Type': object.mimeType, 'Content-Length': object.bytes.length });
+    return res.end(object.bytes);
+  });
+  await new Promise(resolve => r2.listen(0, '127.0.0.1', resolve));
+  t.after(() => r2.close());
+  const endpoint = `http://127.0.0.1:${r2.address().port}`;
+  const { base, dbPath } = await startServer(t, {
+    R2_ACCOUNT_ID: '123456789abcdef0123456789abcdef0', R2_BUCKET: 'oakawol-videos',
+    R2_ACCESS_KEY_ID: 'test-access-key', R2_SECRET_ACCESS_KEY: 'test-secret-key',
+    R2_ENDPOINT: endpoint, R2_ALLOW_LOCAL_ENDPOINT: '1',
+    R2_MIGRATION_ENABLED: '0', R2_ORPHAN_CLEANUP_ENABLED: '0',
+  });
+  const roomId = '77777777-7777-4777-8777-777777777777';
+  const messageId = '88888888-8888-4888-8888-888888888888';
+  const variants = {
+    original: { key: `images/original/2026/12/${'d'.repeat(32)}.jpg`, bytes: original, mimeType: 'image/jpeg', version: 1 },
+    preview: { key: `images/preview/2026/12/${'e'.repeat(32)}.jpg`, bytes: blurry, mimeType: 'image/jpeg', version: 2 },
+    thumb: { key: `images/thumb/2026/12/${'f'.repeat(32)}.jpg`, bytes: blurry, mimeType: 'image/jpeg', version: 2 },
+  };
+  const stored = {};
+  for (const [variant, item] of Object.entries(variants)) {
+    const sha256 = crypto.createHash('sha256').update(item.bytes).digest('hex');
+    objects.set(item.key, { ...item, sha256 });
+    stored[variant] = { key: item.key, bytes: item.bytes.length, sha256, mimeType: item.mimeType, version: item.version };
+  }
+  const db = new DatabaseSync(dbPath);
+  const now = Date.now();
+  db.prepare('INSERT INTO rooms (id, name, invite_code, owner_id, created_at) VALUES (?, ?, ?, ?, ?)').run(roomId, 'Old cloud room', 'OLDCLOUD', 'user-1', now);
+  db.prepare('INSERT INTO room_members (room_id, user_id, display_name, joined_at) VALUES (?, ?, ?, ?)').run(roomId, 'user-1', 'Aviral', now);
+  db.prepare(`INSERT INTO room_messages
+    (id, room_id, user_id, sender_name, kind, text, mime_type, bytes, created_at, media_status, media_storage, media_sha256, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_r2_image_json)
+    VALUES (?, ?, ?, ?, 'image', '', 'image/jpeg', ?, ?, 'ready', 'r2', ?, 'image/jpeg', ?, 'image/jpeg', ?, ?)`)
+    .run(messageId, roomId, 'user-1', 'Aviral', original.length, now, stored.original.sha256, original.length, blurry.length, JSON.stringify(stored));
+  db.close();
+  const headers = { Authorization: `Bearer ${TOKEN}` };
+
+  const thumbResponse = await fetch(`${base}/rooms/${roomId}/messages/${messageId}/thumb`, { headers, redirect: 'manual' });
+  assert.equal(thumbResponse.status, 200);
+  const thumb = Buffer.from(await thumbResponse.arrayBuffer());
+  assert.ok(Math.max(...Object.values(dimensions(thumb))) > 720);
+
+  const previewResponse = await fetch(`${base}/rooms/${roomId}/messages/${messageId}/preview`, { headers, redirect: 'manual' });
+  assert.equal(previewResponse.status, 200);
+  const preview = Buffer.from(await previewResponse.arrayBuffer());
+  assert.ok(Math.max(...Object.values(dimensions(preview))) > 1600);
+
+  const checkDb = new DatabaseSync(dbPath);
+  const row = checkDb.prepare('SELECT media_r2_image_json FROM room_messages WHERE id = ?').get(messageId);
+  checkDb.close();
+  const upgraded = JSON.parse(row.media_r2_image_json);
+  assert.equal(upgraded.thumb.version, 4);
+  assert.equal(upgraded.preview.version, 4);
+  assert.notEqual(upgraded.thumb.key, variants.thumb.key);
+  assert.notEqual(upgraded.preview.key, variants.preview.key);
+  assert.equal(objects.has(variants.thumb.key), false);
+  assert.equal(objects.has(variants.preview.key), false);
+  assert.ok(objects.has(upgraded.thumb.key));
+  assert.ok(objects.has(upgraded.preview.key));
+
+  const signedThumb = await fetch(`${base}/rooms/${roomId}/messages/${messageId}/thumb`, { headers, redirect: 'manual' });
+  assert.equal(signedThumb.status, 307);
+  assert.ok(decodeURIComponent(signedThumb.headers.get('location')).includes(upgraded.thumb.key));
+});
+
 test('resumable video upload accepts parts and complete is idempotent', async t => {
   const { execFileSync } = await import('node:child_process');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'room-video-upload-fixture-'));
@@ -3798,7 +3901,7 @@ test('chat photo three copies thumb preview original and lazy preview backfill',
 
   // Simulate an older photo with no preview copy or fields. First preview
   // request backfills it and the original stays untouched.
-  fs.rmSync(path.join(dir, 'chat-media', `${image.id}.preview-v3.jpg`), { force: true });
+  fs.rmSync(path.join(dir, 'chat-media', `${image.id}.preview-v4.jpg`), { force: true });
   const db = new DatabaseSync(dbPath);
   db.prepare('UPDATE room_messages SET media_preview_mime = NULL, media_preview_bytes = NULL WHERE id = ?').run(image.id);
   db.close();

@@ -1022,7 +1022,7 @@ export function roomMediaCachedUriSync(roomId: string, message: RoomMessage): st
 
 export function roomImagePreviewCachedUriSync(roomId: string, message: RoomMessage): string | null {
   if (message.deleted || message.queued) return null;
-  return cachedChatMediaUriSync(roomId, `${message.id}-preview-v3`, 'photo');
+  return cachedChatMediaUriSync(roomId, `${message.id}-preview-v4`, 'photo');
 }
 
 export function roomMediaThumbCachedUriSync(roomId: string, message: RoomMessage): string | null {
@@ -1035,7 +1035,7 @@ export function removeCachedRoomMedia(roomId: string, message: RoomMessage): voi
   const kind = chatMediaCacheKind(message.kind);
   if (kind) {
     removeCachedChatMedia(roomId, message.id, kind);
-    if (kind === 'photo') removeCachedChatMedia(roomId, `${message.id}-preview-v3`, kind);
+    if (kind === 'photo') removeCachedChatMedia(roomId, `${message.id}-preview-v4`, kind);
   }
   for (const key of [...thumbCache.keys()]) {
     if (key.endsWith(`:${roomId}:${message.id}`)) thumbCache.delete(key);
@@ -1044,7 +1044,7 @@ export function removeCachedRoomMedia(roomId: string, message: RoomMessage): voi
 
 export function removeCachedRoomMediaById(roomId: string, messageId: string): void {
   removeCachedChatMedia(roomId, messageId, 'photo');
-  removeCachedChatMedia(roomId, `${messageId}-preview-v3`, 'photo');
+  removeCachedChatMedia(roomId, `${messageId}-preview-v4`, 'photo');
   removeCachedChatMedia(roomId, messageId, 'video');
   for (const key of [...thumbCache.keys()]) {
     if (key.endsWith(`:${roomId}:${messageId}`)) thumbCache.delete(key);
@@ -1160,7 +1160,7 @@ export function roomImageUsesSafePreview(message: RoomMessage): boolean {
 }
 
 export function roomImageDisplayCacheId(message: RoomMessage): string {
-  return roomImageUsesSafePreview(message) ? `${message.id}-preview-v3` : message.id;
+  return roomImageUsesSafePreview(message) ? `${message.id}-preview-v4` : message.id;
 }
 
 // The signature repairs a wrong extension from an older cache record.
@@ -1197,7 +1197,7 @@ export async function roomImageFileUri(roomId: string, message: RoomMessage, ref
 export async function roomImagePreviewFileUri(roomId: string, message: RoomMessage): Promise<string> {
   return loadCachedChatMedia({
     roomId,
-    messageId: `${message.id}-preview-v3`,
+    messageId: `${message.id}-preview-v4`,
     kind: 'photo',
     createdAt: message.createdAt,
     extension: roomImageExtension(message.previewMimeType || 'image/jpeg'),
