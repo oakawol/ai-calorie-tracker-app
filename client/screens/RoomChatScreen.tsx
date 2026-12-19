@@ -57,6 +57,8 @@ import { profilePhotoAvatarRef } from '../../shared/profilePhoto';
 import { applyTypingEvent, pruneTypers, typingLabel, type TyperPresence, type TypersByRoom } from '../../shared/typingPresence';
 import { applyVoiceRecordingEvent, pruneVoiceRecorders, voiceRecordingLabel, VOICE_RECORDING_HEARTBEAT_MS, type VoiceRecorderPresence, type VoiceRecordersByRoom } from '../../shared/voiceRecordingPresence';
 import { headerPresenceStatus, memberPresenceLabel } from '../../shared/presenceStatus';
+import { shouldShowAndroidLastSeenIsland } from '../../shared/androidLastSeenIsland';
+import AndroidLastSeenIsland from '../AndroidLastSeenIsland';
 import { HEADER_PRESENCE_ACTION_ANIMATION_MS, shouldHideHeaderPresenceActions } from '../../shared/headerPresenceActions';
 import { floatingChatGlass, floatingChatHeaderClearance, floatingChatHeaderLayout } from '../../shared/floatingChatHeader';
 import { formatFileSize, isHdRoomImage, meteringToLevel, normalizeWaveform, parseRichTextSegments, applyRoomReceipts, mergeRoomMessageReceiptState, roomTickState, ROOM_ALBUM_MAX_PHOTOS, type QueuedRoomEntry } from '../../shared/roomChatLogic';
@@ -2665,6 +2667,32 @@ export default function RoomChatScreen() {
     const timer = setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 60);
     return () => clearTimeout(timer);
   }, [activeRecorderCount, activeTyperCount]);
+  // Android only. The header pill can cut the full last seen label, so on
+  // chat open it drops down once like a Dynamic Island and shrinks back.
+  // The label is captured at open time so typing or presence updates while
+  // reading never replay it. iOS shows the full label already.
+  const [lastSeenIsland, setLastSeenIsland] = useState<{ roomId: string; label: string } | null>(null);
+  useEffect(() => {
+    if (!activeRoomId || Platform.OS !== 'android') {
+      setLastSeenIsland(null);
+      return;
+    }
+    const room = roomsRef.current.find(item => item.id === activeRoomId);
+    if (!room) {
+      setLastSeenIsland(null);
+      return;
+    }
+    const status = headerPresenceStatus({
+      members: room.members,
+      memberCount: room.memberCount,
+      me: meRef.current,
+    });
+    setLastSeenIsland(
+      shouldShowAndroidLastSeenIsland(Platform.OS, status.kind)
+        ? { roomId: activeRoomId, label: status.label }
+        : null,
+    );
+  }, [activeRoomId]);
 
   const act = async (fn: () => Promise<void>) => {
     if (busyRef.current) return;
@@ -5033,6 +5061,16 @@ export default function RoomChatScreen() {
           </FeedbackPressable>
         </HeaderPresenceActionSlot>
       </View>
+      {Platform.OS === 'android' && lastSeenIsland?.roomId === activeRoom.id ? (
+        <AndroidLastSeenIsland
+          key={lastSeenIsland.roomId}
+          label={lastSeenIsland.label}
+          top={insets.top + 8 + floatingHeader.pillHeight + 8}
+          backgroundColor={dm.surfaceStrong}
+          borderColor={dm.line}
+          textColor={dm.text}
+        />
+      ) : null}
       {showRoomSearch ? (
         <View style={[styles.searchBox, styles.floatingGlass, { position: 'absolute', top: floatingHeaderClearance - 4, left: floatingHeader.paddingHorizontal, right: floatingHeader.paddingHorizontal, height: 48, marginHorizontal: 0, marginBottom: 0, paddingVertical: 0, zIndex: 39, elevation: 11, backgroundColor: floatingGlass.pill, borderColor: dm.accent }]}>
           <Search size={17} color={floatingGlass.muted} />
