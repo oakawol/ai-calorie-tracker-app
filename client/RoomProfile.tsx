@@ -443,7 +443,7 @@ export default function RoomProfile({
   const empty = (
     <View style={{ alignItems: 'center', paddingHorizontal: 32, paddingVertical: 54, gap: 8 }}>
       {current.loading && !current.items.length ? (
-        <ActivityIndicator color="#F97316" />
+        <ActivityIndicator color={dm.accent} />
       ) : current.error ? (
         <>
           <Text style={{ color: dm.text, fontSize: 16, lineHeight: 21, fontWeight: '800', textAlign: 'center', includeFontPadding: true }}>Could not load</Text>
@@ -460,7 +460,7 @@ export default function RoomProfile({
 
   const footer = current.items.length ? (
     <View style={{ alignItems: 'center', paddingVertical: 22 }}>
-      {current.loading ? <ActivityIndicator color="#F97316" /> : (
+      {current.loading ? <ActivityIndicator color={dm.accent} /> : (
         <Text style={{ color: dm.muted, fontSize: 12, lineHeight: 16, includeFontPadding: true }}>
           {current.hasMore ? 'Scroll for more' : 'You are all caught up'}
         </Text>
@@ -486,7 +486,7 @@ export default function RoomProfile({
             {item.senderName}{sizeLabel(item.originalBytes || item.bytes) ? ` · ${sizeLabel(item.originalBytes || item.bytes)}` : ''} · Safe preview · Download · {dateLabel(item.createdAt)}
           </Text>
         </View>
-        {openingDocument === item.id ? <ActivityIndicator color="#F97316" /> : <Download size={21} color="#F97316" />}
+        {openingDocument === item.id ? <ActivityIndicator color={dm.accent} /> : <Download size={21} color={dm.accent} />}
       </FeedbackPressable>
     );
   };

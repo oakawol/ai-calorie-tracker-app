@@ -39,10 +39,10 @@ describe('more animations', () => {
     expect(read('app/(tabs)/_layout.tsx')).toContain('<FeedbackPressable key={tab.path}');
   });
 
-  it('slides the tab pill and crossfades screens', () => {
+  it('slides the tab pill without dead screen fade animations', () => {
     const layout = read('app/(tabs)/_layout.tsx');
-    expect(layout).toContain('screenFade');
-    expect(layout).toContain('screenSlide');
+    expect(layout).not.toContain('screenFade');
+    expect(layout).not.toContain('screenSlide');
     expect(layout).toContain('pillX');
   });
 

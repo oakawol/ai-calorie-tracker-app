@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Modal, ScrollView, Text, View } from 'react-native';
+import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Footprints, X } from 'lucide-react-native';
 import {
   HEALTH_PROVIDER_NAME, readStepsDetail,
@@ -7,7 +7,8 @@ import {
 } from '../src/services/healthKit';
 import { localDate, shiftDate } from '../shared/dates';
 import { hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
-import { Button, C, Progress, s } from './ui';
+import { Button, C, glassTokens, Progress, s } from './ui';
+import GuardedBlurView from './GuardedBlurView';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { useNutritionPick } from '../src/store';
 import { formatDistanceKm } from '../shared/appSettingsLogic';
@@ -160,8 +161,11 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
   const days = detailRange === 'day' ? 1 : detailRange === 'week' ? 7 : 30;
 
   return <Modal visible={visible} transparent statusBarTranslucent animationType="slide" onRequestClose={onClose}>
-    <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: C.bg }}>
-      <View style={{ backgroundColor: C.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderTopWidth: 1.5, borderColor: C.line, maxHeight: '92%', paddingTop: 14, overflow: 'hidden' }}><View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 999, backgroundColor: C.line, marginBottom: 12 }} />
+    <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.48)' }}>
+      <FeedbackPressable feedback={false} accessibilityLabel="Close steps detail" onPress={onClose} style={StyleSheet.absoluteFill} />
+      <View style={{ overflow: 'hidden', backgroundColor: glassTokens(C).surfaceStrong, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderTopWidth: StyleSheet.hairlineWidth, borderColor: glassTokens(C).border, maxHeight: '92%', paddingTop: 14 }}>
+        <GuardedBlurView intensity={65} tint={glassTokens(C).dark ? 'dark' : 'light'} fallbackColor={glassTokens(C).surfaceStrong} />
+        <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 999, backgroundColor: glassTokens(C).border, marginBottom: 12 }} />
         <View style={[s.row, { paddingHorizontal: 22, paddingBottom: 12 }]}>
           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
             <Text style={{ color: C.text, fontSize: 21, lineHeight: 27, fontWeight: '900', includeFontPadding: true }}>Steps detail</Text>
@@ -191,9 +195,15 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
 
         <ScrollView contentContainerStyle={{ padding: 22, paddingTop: 16, gap: 14 }}>
           {loading && !detail ? (
-            <View style={{ alignItems: 'center', gap: 10, paddingVertical: 28 }}>
-              <ActivityIndicator color={C.coral} />
-              <Text style={s.sub}>Loading steps from {HEALTH_PROVIDER_NAME}…</Text>
+            <View style={{ gap: 12, paddingVertical: 14 }}>
+              <View style={{ width: '44%', height: 30, borderRadius: 10, backgroundColor: glassTokens(C).inner }} />
+              <View style={{ width: '68%', height: 14, borderRadius: 7, backgroundColor: glassTokens(C).inner }} />
+              <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, height: 120, marginTop: 8 }}>
+                {[38, 64, 48, 86, 56, 72, 42, 60].map((pct, i) => (
+                  <View key={i} style={{ flex: 1, height: `${pct}%`, borderRadius: 8, backgroundColor: glassTokens(C).inner }} />
+                ))}
+              </View>
+              <Text style={[s.sub, { textAlign: 'center', marginTop: 4 }]}>Loading steps from {HEALTH_PROVIDER_NAME}…</Text>
             </View>
           ) : error ? (
             <View style={{ gap: 12 }}>

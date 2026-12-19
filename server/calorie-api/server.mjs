@@ -307,6 +307,9 @@ db.exec('CREATE UNIQUE INDEX IF NOT EXISTS room_messages_client_unique ON room_m
 db.exec('CREATE INDEX IF NOT EXISTS room_messages_video_storage ON room_messages(kind, media_status, media_storage, created_at)');
 db.exec('CREATE INDEX IF NOT EXISTS room_messages_media_sha256 ON room_messages(media_sha256) WHERE media_sha256 IS NOT NULL');
 db.exec('CREATE INDEX IF NOT EXISTS room_messages_link_preview_hash ON room_messages(link_preview_url_hash) WHERE link_preview_url_hash IS NOT NULL');
+db.exec('CREATE INDEX IF NOT EXISTS room_messages_room_unread ON room_messages(room_id, deleted, created_at, user_id)');
+db.exec('CREATE INDEX IF NOT EXISTS room_messages_room_kind_created ON room_messages(room_id, kind, deleted, created_at DESC)');
+db.exec('CREATE INDEX IF NOT EXISTS room_messages_room_album ON room_messages(room_id, album_id, album_index) WHERE album_id IS NOT NULL');
 // Shared room wallpaper and room icon columns, added in place so existing
 // rooms keep working. Wallpaper kind is preset or photo. Icon kind is
 // photo, preset or emoji.
@@ -3881,12 +3884,55 @@ function cleanStepsSnapshot(value) {
 function stepsSnapshotText(snapshot) {
   return `My steps today: ${snapshot.steps.toLocaleString('en-IN')} of ${snapshot.goal.toLocaleString('en-IN')} steps`;
 }
-function serializeRoomMessage(row, members, viewerId = null) {
+function buildRoomMessageContext(roomId, rows, members) {
+  const memberById = new Map(members.map(member => [member.user_id, member]));
+  const reactionsByMessageId = new Map();
+  const repliesById = new Map();
+  const avatarsByUserId = new Map();
+  const msgIds = [];
+  const replyIds = new Set();
+  const userIds = new Set();
+  for (const row of rows) {
+    if (!row) continue;
+    msgIds.push(row.id);
+    if (row.user_id) userIds.add(row.user_id);
+    if (!row.deleted && row.reply_to) replyIds.add(row.reply_to);
+  }
+  if (msgIds.length) {
+    const placeholders = msgIds.map(() => '?').join(',');
+    for (const r of db.prepare(`SELECT message_id, user_id, emoji FROM room_reactions WHERE message_id IN (${placeholders})`).all(...msgIds)) {
+      let list = reactionsByMessageId.get(r.message_id);
+      if (!list) { list = []; reactionsByMessageId.set(r.message_id, list); }
+      list.push({ userId: r.user_id, emoji: r.emoji });
+    }
+  }
+  if (replyIds.size) {
+    const list = [...replyIds];
+    const placeholders = list.map(() => '?').join(',');
+    for (const target of db.prepare(`SELECT id, user_id, sender_name, kind, text, deleted, duration_ms, bytes, media_name FROM room_messages WHERE room_id = ? AND id IN (${placeholders})`).all(roomId, ...list)) {
+      repliesById.set(target.id, target);
+      if (target.user_id) userIds.add(target.user_id);
+    }
+  }
+  if (userIds.size) {
+    const list = [...userIds];
+    const placeholders = list.map(() => '?').join(',');
+    for (const u of list) avatarsByUserId.set(u, undefined);
+    for (const p of db.prepare(`SELECT user_id, updated_at FROM profile_photos WHERE user_id IN (${placeholders})`).all(...list)) {
+      avatarsByUserId.set(p.user_id, `photo:${p.updated_at}`);
+    }
+  }
+  return { memberById, reactionsByMessageId, repliesById, avatarsByUserId };
+}
+function serializeRoomMessage(row, members, viewerId = null, ctx = null) {
+  const memberLookup = id => (ctx ? ctx.memberById.get(id) : members.find(member => member.user_id === id));
+  const avatarLookup = id => (ctx ? ctx.avatarsByUserId.get(id) : profilePhotoRef(id));
   if (row.deleted) {
+    const sender = memberLookup(row.user_id);
     return {
       id: row.id, roomId: row.room_id, userId: row.user_id,
-      senderName: members.some(member => member.user_id === row.user_id) ? memberName(members.find(member => member.user_id === row.user_id)) : row.sender_name,
-      senderAvatar: profilePhotoRef(row.user_id), kind: 'deleted', text: '', replyTo: null,
+      senderName: sender ? memberName(sender) : row.sender_name,
+      senderAvatar: avatarLookup(row.user_id), kind: 'deleted', text: '', replyTo: null,
       bytes: 0, durationMs: 0, createdAt: row.created_at, seq: row._seq ?? row.rowid ?? undefined, deleted: true,
       reactions: [], delivered: true, read: true, mediaStatus: 'ready', mentions: [],
     };
@@ -3896,12 +3942,16 @@ function serializeRoomMessage(row, members, viewerId = null) {
   const delivered = read || (others.length > 0 && others.every(member => Math.max(member.last_delivered_at || 0, member.last_read_at || 0) >= row.created_at));
   let reply = null;
   if (row.reply_to) {
-    const target = db.prepare('SELECT id, user_id, sender_name, kind, text, deleted, duration_ms, bytes, media_name FROM room_messages WHERE id = ? AND room_id = ?').get(row.reply_to, row.room_id);
-    if (target) reply = { id: target.id, userId: target.user_id, senderName: members.some(member => member.user_id === target.user_id) ? memberName(members.find(member => member.user_id === target.user_id)) : target.sender_name, kind: target.kind, text: target.deleted ? '' : target.text.slice(0, 200), deleted: target.deleted === 1, durationMs: target.duration_ms || 0, bytes: target.bytes || 0, fileName: target.media_name || undefined };
+    const target = ctx ? ctx.repliesById.get(row.reply_to) : db.prepare('SELECT id, user_id, sender_name, kind, text, deleted, duration_ms, bytes, media_name FROM room_messages WHERE id = ? AND room_id = ?').get(row.reply_to, row.room_id);
+    if (target) {
+      const replySender = memberLookup(target.user_id);
+      reply = { id: target.id, userId: target.user_id, senderName: replySender ? memberName(replySender) : target.sender_name, kind: target.kind, text: target.deleted ? '' : target.text.slice(0, 200), deleted: target.deleted === 1, durationMs: target.duration_ms || 0, bytes: target.bytes || 0, fileName: target.media_name || undefined };
+    }
   }
+  const sender = memberLookup(row.user_id);
   return {
-    id: row.id, roomId: row.room_id, userId: row.user_id, senderName: members.some(member => member.user_id === row.user_id) ? memberName(members.find(member => member.user_id === row.user_id)) : row.sender_name,
-    senderAvatar: profilePhotoRef(row.user_id), kind: row.deleted ? 'deleted' : row.kind,
+    id: row.id, roomId: row.room_id, userId: row.user_id, senderName: sender ? memberName(sender) : row.sender_name,
+    senderAvatar: avatarLookup(row.user_id), kind: row.deleted ? 'deleted' : row.kind,
     text: row.deleted ? '' : row.text, replyTo: reply,
     mimeType: (row.kind === 'image' ? normalizeRoomImageMimeType(row.mime_type) || row.mime_type : row.mime_type) || undefined, bytes: row.bytes, durationMs: row.duration_ms,
     originalMimeType: (row.kind === 'image' ? normalizeRoomImageMimeType(row.media_original_mime) || row.media_original_mime || normalizeRoomImageMimeType(row.mime_type) || row.mime_type : row.media_original_mime || row.mime_type) || undefined,
@@ -3910,7 +3960,7 @@ function serializeRoomMessage(row, members, viewerId = null) {
     previewBytes: row.media_preview_bytes || row.bytes,
     formatLabel: row.media_format || roomMediaFormatForMime(row.media_original_mime || row.mime_type)?.label || undefined,
     createdAt: row.created_at, seq: row._seq ?? row.rowid ?? undefined, editedAt: row.edited_at || undefined, deleted: row.deleted === 1,
-    reactions: messageReactions(row.id), delivered, read, mediaStatus: row.media_status || 'ready',
+    reactions: ctx ? (ctx.reactionsByMessageId.get(row.id) || []) : messageReactions(row.id), delivered, read, mediaStatus: row.media_status || 'ready',
     mediaStorage: ['video', 'image'].includes(row.kind) ? (row.media_storage === 'r2' ? 'cloud' : 'server') : undefined,
     voiceNote: row.kind === 'voice' && row.media_voice_note === 1 ? true : undefined,
     voiceCleaned: row.kind === 'voice' && row.media_cleaned === 1 ? true : undefined,
@@ -3995,17 +4045,31 @@ function roomSummary(room, userId, onlineIds) {
     .get(room.id, userId, me?.last_read_at ?? 0, userId).count;
   const mentionUnread = db.prepare('SELECT COUNT(*) AS count FROM room_messages WHERE room_id = ? AND user_id != ? AND created_at > ? AND deleted = 0 AND mentions_json LIKE ? AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)')
     .get(room.id, userId, me?.last_read_at ?? 0, `%"${userId}"%`, userId).count;
-  const firstUnread = unread > 0 ? unreadInfo(room.id, userId) : null;
+  const lastReadAt = me?.last_read_at ?? 0;
+  const firstUnread = unread > 0
+    ? db.prepare('SELECT id, created_at FROM room_messages WHERE room_id = ? AND user_id != ? AND created_at > ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) ORDER BY created_at ASC, rowid ASC LIMIT 1')
+        .get(room.id, userId, lastReadAt, userId)
+    : null;
   const pinIds = pinnedMessageIds(room.id, userId);
+  const recentPinIds = pinIds.slice(-10);
+  const pinnedRowById = new Map();
+  if (recentPinIds.length) {
+    const placeholders = recentPinIds.map(() => '?').join(',');
+    for (const pRow of db.prepare(`SELECT * FROM room_messages WHERE room_id = ? AND id IN (${placeholders})`).all(room.id, ...recentPinIds)) {
+      pinnedRowById.set(pRow.id, pRow);
+    }
+  }
+  const pinnedRows = recentPinIds.map(id => pinnedRowById.get(id)).filter(Boolean);
+  const summaryCtx = buildRoomMessageContext(room.id, last ? [last, ...pinnedRows] : pinnedRows, members);
   const mediaLoad = db.prepare("SELECT COUNT(*) AS imageCount, MAX(COALESCE(album_count, 0)) AS largestAlbum FROM room_messages WHERE room_id = ? AND kind = 'image' AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)").get(room.id, userId);
   return {
     id: room.id, name: room.name, inviteCode: room.invite_code, ownerId: room.owner_id,
     createdAt: room.created_at, memberCount: members.length,
     members: members.map(member => serializeMember(member, onlineIds)),
-    unread, mentionUnread, lastMessage: last ? serializeRoomMessage(last, members, userId) : null,
-    firstUnreadId: firstUnread ? firstUnread.firstUnreadId : null,
-    firstUnreadAt: firstUnread ? firstUnread.firstUnreadAt : null,
-    lastReadAt: me?.last_read_at ?? 0,
+    unread, mentionUnread, lastMessage: last ? serializeRoomMessage(last, members, userId, summaryCtx) : null,
+    firstUnreadId: firstUnread?.id ?? null,
+    firstUnreadAt: firstUnread?.created_at ?? null,
+    lastReadAt,
     wallpaper: serializeWallpaper(room),
     icon: serializeRoomIcon(room),
     pinned: me?.pinned === 1,
@@ -4015,10 +4079,7 @@ function roomSummary(room, userId, onlineIds) {
     imageCount: mediaLoad?.imageCount ?? 0,
     largeAlbum: (mediaLoad?.largestAlbum ?? 0) >= 10 || (mediaLoad?.imageCount ?? 0) >= 50,
     pinnedMessageIds: pinIds,
-    pinnedMessages: pinIds.slice(-10).map(id => {
-      const row = db.prepare('SELECT * FROM room_messages WHERE id = ? AND room_id = ?').get(id, room.id);
-      return row ? serializeRoomMessage(row, members, userId) : null;
-    }).filter(Boolean),
+    pinnedMessages: pinnedRows.map(row => serializeRoomMessage(row, members, userId, summaryCtx)),
   };
 }
 // Minimal WebSocket server. React Native ships a WebSocket client so the
@@ -4047,14 +4108,21 @@ function isExplicitlyBackground(userId) {
   if (!sockets?.size) return false;
   return ![...sockets].some(socket => socket.oakawolPresenceState?.foreground !== false);
 }
-function wsSend(socket, payload) {
-  if (socket.destroyed || !socket.writable) return false;
+function wsEncodeFrame(payload) {
   const data = Buffer.from(JSON.stringify(payload));
   let header;
   if (data.length < 126) { header = Buffer.from([0x81, data.length]); }
   else if (data.length < 65536) { header = Buffer.alloc(4); header[0] = 0x81; header[1] = 126; header.writeUInt16BE(data.length, 2); }
   else { header = Buffer.alloc(10); header[0] = 0x81; header[1] = 127; header.writeBigUInt64BE(BigInt(data.length), 2); }
-  try { socket.write(Buffer.concat([header, data])); return true; } catch { return false; }
+  return Buffer.concat([header, data]);
+}
+function wsSendRaw(socket, frame) {
+  if (socket.destroyed || !socket.writable) return false;
+  try { socket.write(frame); return true; } catch { return false; }
+}
+function wsSend(socket, payload) {
+  if (socket.destroyed || !socket.writable) return false;
+  return wsSendRaw(socket, wsEncodeFrame(payload));
 }
 function closeRoomSockets(userId, sessionHash = null) {
   for (const socket of [...(roomSockets.get(userId) || [])]) {
@@ -4072,11 +4140,12 @@ function broadcastToRoom(roomId, payload, exceptUserId = null) {
     && members.find(member => member.user_id === payload.message.userId)?.send_silently === 1) {
     payload.message.suppressNotification = true;
   }
+  const frame = wsEncodeFrame(payload);
   const reached = [];
   for (const member of members) {
     if (member.user_id === exceptUserId) continue;
     let sent = false;
-    for (const socket of roomSockets.get(member.user_id) || []) sent = wsSend(socket, payload) || sent;
+    for (const socket of roomSockets.get(member.user_id) || []) sent = wsSendRaw(socket, frame) || sent;
     if (sent) reached.push(member.user_id);
   }
   // A live authenticated socket is the recipient device. Persist its
@@ -7926,10 +7995,11 @@ const server = http.createServer(async (req, res) => {
           });
         }
         const pageRows = selected.slice(0, limit);
+        const libraryCtx = buildRoomMessageContext(roomId, pageRows, members);
         const hasMore = selected.length > limit || rows.length === scanLimit;
         const cursorRow = hasMore ? (selected.length > limit ? pageRows[pageRows.length - 1] : rows[rows.length - 1]) : null;
         return json(res, 200, {
-          items: pageRows.map(row => serializeRoomMessage(row, members)),
+          items: pageRows.map(row => serializeRoomMessage(row, members, null, libraryCtx)),
           hasMore,
           nextCursor: cursorRow ? `${cursorRow.created_at}:${cursorRow.library_rowid}` : null,
         });
@@ -8046,8 +8116,9 @@ const server = http.createServer(async (req, res) => {
             rows = [...rows, ...albumRows.filter(row => !seen.has(row.id))].sort((a, b) => a.created_at - b.created_at || a._seq - b._seq);
           }
           const membersAround = roomMembers(roomId);
+          const aroundCtx = buildRoomMessageContext(roomId, rows, membersAround);
           return json(res, 200, {
-            messages: rows.map(row => serializeRoomMessage(row, membersAround, user.id)),
+            messages: rows.map(row => serializeRoomMessage(row, membersAround, user.id, aroundCtx)),
             hasMore: hasMoreBefore,
             hasMoreAfter,
             pinnedMessageIds: pinnedMessageIds(roomId, user.id),
@@ -8063,7 +8134,9 @@ const server = http.createServer(async (req, res) => {
             : db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND ${hiddenClause} ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(roomId, user.id, fetchLimit);
         const hasMore = rows.length > limit;
         const members = roomMembers(roomId);
-        return json(res, 200, { messages: rows.slice(0, limit).reverse().map(row => serializeRoomMessage(row, members, user.id)), hasMore, pinnedMessageIds: pinnedMessageIds(roomId, user.id), ...unreadInfo(roomId, user.id) });
+        const pageRows = rows.slice(0, limit).reverse();
+        const messagesCtx = buildRoomMessageContext(roomId, pageRows, members);
+        return json(res, 200, { messages: pageRows.map(row => serializeRoomMessage(row, members, user.id, messagesCtx)), hasMore, pinnedMessageIds: pinnedMessageIds(roomId, user.id), ...unreadInfo(roomId, user.id) });
       }
       if (section === 'messages' && !messageId && req.method === 'POST') {
         // Coarse limit before buffering a large body. The strict
@@ -8230,15 +8303,18 @@ const server = http.createServer(async (req, res) => {
           if (row.deleted) return json(res, 404, { error: 'Link preview image not found.' });
           if (!rateLimit(`room-link-image:${user.id}`, 1200, 3600000)) return json(res, 429, { error: 'Too many link preview requests.' });
           const filePath = await linkPreviewAsset(row, action === 'link-favicon' ? 'favicon' : 'image');
-          if (!filePath || !fs.existsSync(filePath)) return json(res, 404, { error: 'Link preview image not found.' });
-          const buffer = fs.readFileSync(filePath);
+          if (!filePath) return json(res, 404, { error: 'Link preview image not found.' });
+          let stat;
+          try { stat = await fs.promises.stat(filePath); }
+          catch { return json(res, 404, { error: 'Link preview image not found.' }); }
           const extension = path.extname(filePath).slice(1).toLowerCase();
           const contentType = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif', ico: 'image/x-icon' }[extension] || 'application/octet-stream';
-          const etag = `"link-${action}-${path.basename(filePath)}-${buffer.length}"`;
+          const etag = `"link-${action}-${path.basename(filePath)}-${stat.size}"`;
           if (req.headers['if-none-match'] === etag) {
             res.writeHead(304, { ETag: etag, 'Cache-Control': 'private, max-age=604800, immutable' });
             return res.end();
           }
+          const buffer = await fs.promises.readFile(filePath);
           res.writeHead(200, {
             'Content-Type': contentType, 'Content-Length': buffer.length, ETag: etag,
             'Cache-Control': 'private, max-age=604800, immutable',
@@ -8255,8 +8331,9 @@ const server = http.createServer(async (req, res) => {
             res.writeHead(307, { Location: signedThumb.url, 'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff' });
             return res.end();
           }
-          let buffer;
-          try { buffer = fs.readFileSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`)); }
+          let thumbPath = path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`);
+          let stat;
+          try { stat = await fs.promises.stat(thumbPath); }
           catch {
             // Older photos gain a thumbnail on first view. The original stays as sent.
             const made = row.kind === 'image' && row.mime_type
@@ -8265,14 +8342,18 @@ const server = http.createServer(async (req, res) => {
                 ? await makeVideoThumbnail(row.id, fs.existsSync(roomPreviewMediaPath(row)) ? roomPreviewMediaPath(row) : roomOriginalMediaPath(row))
                 : null;
             if (!made) return json(res, 404, { error: 'Thumbnail not found.' });
-            try { buffer = fs.readFileSync(made); }
+            thumbPath = made;
+            try { stat = await fs.promises.stat(thumbPath); }
             catch { return json(res, 404, { error: 'Thumbnail not found.' }); }
           }
-          const etag = `"thumb-q80-${row.id}-${buffer.length}"`;
+          const etag = `"thumb-q80-${row.id}-${stat.size}"`;
           if (req.headers['if-none-match'] === etag) {
             res.writeHead(304, { ETag: etag, 'Cache-Control': 'private, max-age=604800, immutable' });
             return res.end();
           }
+          let buffer;
+          try { buffer = await fs.promises.readFile(thumbPath); }
+          catch { return json(res, 404, { error: 'Thumbnail not found.' }); }
           res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': buffer.length, ETag: etag, 'Cache-Control': 'private, max-age=604800, immutable', 'X-Content-Type-Options': 'nosniff' });
           return res.end(buffer);
         }

@@ -32,7 +32,7 @@ describe('Android framing guards', () => {
     const layout = readFileSync('app/(tabs)/_layout.tsx', 'utf8');
     expect(layout).not.toContain('screenFade.setValue(0.35)');
     expect(layout).not.toContain('? 18 : -18');
-    expect(layout).toContain('translateX: 0');
+    expect(layout).not.toContain('screenFade');
     expect(layout).not.toContain('Open notification settings');
   });
 });

@@ -12,6 +12,8 @@ import {
   View,
 } from 'react-native';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import GuardedBlurView from './GuardedBlurView';
+import { glassTokens } from './ui';
 import {
   Headphones,
   Music2,
@@ -590,7 +592,9 @@ function RoomMusicPartyInner({
       <Modal visible={expanded} transparent statusBarTranslucent animationType="slide" onRequestClose={() => onExpandedChange(false)}>
         <KeyboardAvoidingView style={styles.modalBackdrop} behavior={chatKeyboardBehavior(Platform.OS)}>
           <FeedbackPressable feedback={false} accessibilityLabel="Close music player" onPress={() => onExpandedChange(false)} style={{ flex: 1 }} />
-          <View style={[styles.sheet, { backgroundColor: colors.card, maxHeight: Math.round(windowHeight * 0.88) }]}>
+          <View style={[styles.sheet, { overflow: 'hidden', backgroundColor: glassTokens(colors).surfaceStrong, borderTopWidth: StyleSheet.hairlineWidth, borderColor: glassTokens(colors).border, maxHeight: Math.round(windowHeight * 0.88) }]}>
+            <GuardedBlurView intensity={65} tint={glassTokens(colors).dark ? 'dark' : 'light'} fallbackColor={glassTokens(colors).surfaceStrong} />
+            <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 999, backgroundColor: glassTokens(colors).border, marginTop: -4, marginBottom: 4 }} />
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Headphones size={20} color={colors.coral} />

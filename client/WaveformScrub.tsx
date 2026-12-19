@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, PanResponder, useColorScheme, View } from 'react-native';
+import { Animated, AppState, Easing, PanResponder, useColorScheme, View } from 'react-native';
 import { dmChatTheme } from '../shared/chatContrast';
 import { useReducedMotion } from './Motion';
 
@@ -35,14 +35,24 @@ export default React.memo(function WaveformScrub({ bars, progress, playing = fal
       }).start();
       return;
     }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, { toValue: 1, duration: 280, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-        Animated.timing(pulse, { toValue: 0, duration: 280, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
+    let loop: Animated.CompositeAnimation | null = null;
+    const startLoop = () => {
+      if (loop) return;
+      loop = Animated.loop(
+        Animated.sequence([
+          Animated.timing(pulse, { toValue: 1, duration: 280, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+          Animated.timing(pulse, { toValue: 0, duration: 280, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+        ]),
+      );
+      loop.start();
+    };
+    const stopLoop = () => { loop?.stop(); loop = null; };
+    if (AppState.currentState === 'active') startLoop();
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active') startLoop();
+      else stopLoop();
+    });
+    return () => { sub.remove(); stopLoop(); };
   }, [playing, pulse, reducedMotion]);
 
   const seekFromX = (x: number) => onSeekRef.current(Math.min(1, Math.max(0, x / Math.max(1, widthRef.current))));

@@ -151,14 +151,24 @@ export function AnimatedBell({ active, color, size = 21 }: { active: boolean; co
   const reduced = useReducedMotion();
   useEffect(() => {
     if (!active || reduced) { swing.setValue(0); return undefined; }
-    const loop = Animated.loop(Animated.sequence([
-      Animated.timing(swing, { toValue: 1, duration: 150, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
-      Animated.timing(swing, { toValue: -1, duration: 300, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
-      Animated.timing(swing, { toValue: 0, duration: 150, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
-      Animated.delay(1400),
-    ]));
-    loop.start();
-    return () => loop.stop();
+    let loop: Animated.CompositeAnimation | null = null;
+    const startLoop = () => {
+      if (loop) return;
+      loop = Animated.loop(Animated.sequence([
+        Animated.timing(swing, { toValue: 1, duration: 150, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+        Animated.timing(swing, { toValue: -1, duration: 300, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+        Animated.timing(swing, { toValue: 0, duration: 150, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+        Animated.delay(1400),
+      ]));
+      loop.start();
+    };
+    const stopLoop = () => { loop?.stop(); loop = null; swing.setValue(0); };
+    if (AppState.currentState === 'active') startLoop();
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active') startLoop();
+      else stopLoop();
+    });
+    return () => { sub.remove(); stopLoop(); };
   }, [active, reduced, swing]);
   return <Animated.View style={{ transform: [{ rotate: swing.interpolate({ inputRange: [-1, 1], outputRange: ['-14deg', '14deg'] }) }] }}><Bell size={size} color={color} /></Animated.View>;
 }

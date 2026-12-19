@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { router } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { sha256 } from '../shared/sha256';
@@ -391,10 +391,17 @@ export default function OnboardingScreen() {
             onPress={() => { if (n.user) return; void hapticTabSelect(); router.push('/auth'); }}
             style={{
               flexShrink: 0,
-              paddingHorizontal: windowWidth < 350 ? 11 : 15, paddingVertical: 8, borderRadius: 9,
-              backgroundColor: n.user ? colors.green : colors.coral, borderWidth: 2, borderColor: n.user ? colors.green : colors.orange,
-              shadowColor: n.user ? colors.green : '#000', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.3, shadowRadius: 4, elevation: 4,
-              transform: [{ rotate: '-1deg' }],
+              paddingHorizontal: windowWidth < 350 ? 12 : 16,
+              paddingVertical: 8,
+              borderRadius: 999,
+              backgroundColor: n.user ? colors.green : colors.coral,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: n.user ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.24)',
+              shadowColor: n.user ? colors.green : colors.coral,
+              shadowOffset: { width: 0, height: 3 },
+              shadowOpacity: 0.25,
+              shadowRadius: 8,
+              elevation: 4,
             }}
           >
             <Text style={{ color: colors.onAccent, fontSize: 13, lineHeight: 19, fontWeight: '900', letterSpacing: 0.3, includeFontPadding: true }}>{n.user ? 'Connected' : 'Sign in'}</Text>

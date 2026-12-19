@@ -24,10 +24,20 @@ export interface AvatarDownload {
   mimeType?: string | null;
 }
 
+const MEMORY_LIMIT = 150;
 let activeAccountId: string | null = null;
 const memory = new Map<string, string>();
 const fallbackMemory = new Map<string, string | null>();
 const pending = new Map<string, Promise<string>>();
+
+function setBounded<T>(map: Map<string, T>, key: string, value: T): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  if (map.size > MEMORY_LIMIT) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+}
 /**
  * One directory listing per account, reused by every avatar lookup.
  * Chat lists render many avatars. Listing the folder for each one blocked
@@ -151,7 +161,7 @@ export async function loadCachedAvatarUri(
   if (remembered) return remembered;
   const stored = exactFile(accountId, kind, id, version);
   if (stored) {
-    memory.set(key, stored.uri);
+    setBounded(memory, key, stored.uri);
     fallbackMemory.delete(key);
     return stored.uri;
   }
@@ -168,7 +178,7 @@ export async function loadCachedAvatarUri(
         binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
       }
       const uri = `data:${mimeType || 'image/jpeg'};base64,${btoa(binary)}`;
-      memory.set(key, uri);
+      setBounded(memory, key, uri);
       fallbackMemory.delete(key);
       return uri;
     }
@@ -178,7 +188,7 @@ export async function loadCachedAvatarUri(
     if (file.exists) file.delete();
     file.create();
     file.write(bytes);
-    memory.set(key, file.uri);
+    setBounded(memory, key, file.uri);
     fallbackMemory.delete(key);
     pruneOlderVersions(directory, kind, id, fileName);
     directoryIndex.delete(accountId);

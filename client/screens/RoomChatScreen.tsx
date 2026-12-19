@@ -186,14 +186,24 @@ function SocialBreathingAura({ children }: { children: React.ReactNode }) {
   const pulse = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     if (reduced || Platform.OS === 'android') { pulse.setValue(0.35); return; }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, { toValue: 1, duration: 2000, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-        Animated.timing(pulse, { toValue: 0, duration: 2000, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
+    let loop: Animated.CompositeAnimation | null = null;
+    const startLoop = () => {
+      if (loop) return;
+      loop = Animated.loop(
+        Animated.sequence([
+          Animated.timing(pulse, { toValue: 1, duration: 2000, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+          Animated.timing(pulse, { toValue: 0, duration: 2000, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+        ]),
+      );
+      loop.start();
+    };
+    const stopLoop = () => { loop?.stop(); loop = null; };
+    if (AppState.currentState === 'active') startLoop();
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active') startLoop();
+      else stopLoop();
+    });
+    return () => { sub.remove(); stopLoop(); };
   }, [pulse, reduced]);
   return (
     <View style={{ position: 'relative' }}>

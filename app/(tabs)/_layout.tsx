@@ -42,7 +42,7 @@ const slotForTab = (index: number) => (index >= 2 ? index + 1 : index);
 function renderTabNavItems(desktop: boolean, activeIndex: number, previewIndex: number | null, colors: AppPalette, onTabPress: (index: number, wasActive: boolean) => void) {
   return TABS.map((tab, index) => { const active = previewIndex !== null ? previewIndex === index : activeIndex === index; const Icon = tab.icon; const accent = colors[tab.accent];
     return <FeedbackPressable key={tab.path} accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={tab.label} onPress={() => onTabPress(index, active)}
-      style={[styles.navItem, desktop ? styles.desktopNav : styles.mobileNav, active && desktop && { backgroundColor: colors.cardInner }, false]}>
+      style={[styles.navItem, desktop ? styles.desktopNav : styles.mobileNav, active && desktop && { backgroundColor: colors.cardInner }]}>
       {active && desktop && <View style={[styles.navIndicator, { backgroundColor: accent }]} />}
       <PopValue trigger={active ? `${tab.path}:active` : `${tab.path}:idle`}><Icon color={active ? accent : colors.muted} size={desktop ? 19 : 20} strokeWidth={active ? 2.2 : 1.7} /></PopValue>
       <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.15} style={{ color: active ? accent : colors.muted, fontSize: desktop ? 13 : 10, lineHeight: desktop ? 17 : 13, fontWeight: active ? '700' : '500' }}>{tab.label}</Text>
@@ -135,25 +135,6 @@ export default function TabLayout() {
   const [barWidth, setBarWidth] = useState(0);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const pillX = useRef(new Animated.Value(0)).current;
-  const screenFade = useRef(new Animated.Value(1)).current;
-  const screenSlide = useRef(new Animated.Value(0)).current;
-  const lastPathRef = useRef(cleanPath);
-  useEffect(() => {
-    if (lastPathRef.current === cleanPath) return;
-    lastPathRef.current = cleanPath;
-    let alive = true;
-    void AccessibilityInfo.isReduceMotionEnabled().then(reduced => {
-      if (!alive) return;
-      if (reduced) { screenFade.setValue(1); screenSlide.setValue(0); return; }
-      screenFade.setValue(1);
-      screenSlide.setValue(0);
-      Animated.parallel([
-        Animated.timing(screenFade, { toValue: 1, duration: 240, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-        Animated.timing(screenSlide, { toValue: 0, duration: 240, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-      ]).start();
-    }).catch(() => { screenFade.setValue(1); screenSlide.setValue(0); });
-    return () => { alive = false; };
-  }, [activeIndex, cleanPath, screenFade, screenSlide]);
   const immersiveAnim = useRef(new Animated.Value(0)).current;
   const [immersive, setImmersive] = useState(false);
   const [fullBleed, setFullBleed] = useState(false);
@@ -265,7 +246,7 @@ export default function TabLayout() {
       <TabHeader desktop={desktop} tabletLandscape={tabletLandscape} width={width} immersive={immersive} immersiveAnim={immersiveAnim} isDark={isDark} colors={colors} currentLabel={currentLabel} streakCurrent={n.streak.current} {...profileChrome} />
       {n.error && <ErrorBannerRow message={n.error} onDismiss={n.dismissError} colors={colors} />}
       <View style={{ flex: 1, width: '100%', maxWidth: tabletLandscape ? TABLET_CONTENT_MAX_WIDTH : 1320, alignSelf: 'center', minHeight: 0, minWidth: 0, marginTop: !desktop && fullBleed ? -(58 + insets.top) : 0, paddingBottom: !desktop && !immersive && !fullBleed ? (navLayout.classic ? 78 + insets.bottom : Math.max(104, insets.bottom + 92)) : 0 }}>
-        {n.ready ? <Animated.View style={{ flex: 1, opacity: screenFade, transform: [{ translateX: 0 }] }}><TabNavigator bg={colors.bg} /></Animated.View> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 15 }}><ActivityIndicator color={colors.coral} /><Text style={{ color: colors.muted, fontSize: 13 }}>Getting your diary ready…</Text></View>}
+        {n.ready ? <View style={{ flex: 1 }}><TabNavigator bg={colors.bg} /></View> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 15 }}><ActivityIndicator color={colors.coral} /><Text style={{ color: colors.muted, fontSize: 13 }}>Getting your diary ready…</Text></View>}
       </View>
       {!desktop && <MobileTabBar tabletLandscape={tabletLandscape} colors={colors} isDark={isDark} immersive={immersive} immersiveAnim={immersiveAnim} pillX={pillX} tabWidth={tabWidth} activeIndex={activeIndex} previewIndex={previewIndex} onTabPress={onTabPress} panHandlers={pillPan.panHandlers} onBarLayout={onBarLayout} navClassic={navLayout.classic} navLeft={navLayout.left} navRight={navLayout.right} navBottom={navLayout.bottom} navBorderRadius={navLayout.borderRadius} navPadding={navLayout.padding} navPaddingBottom={navLayout.paddingBottom} tabletNavbarLeftValue={tabletNavbarLeft(width)} tabletNavbarWidthValue={tabletNavbarWidth(width)} />}
       {desktop && <FloatingAdd variant="floating" />}

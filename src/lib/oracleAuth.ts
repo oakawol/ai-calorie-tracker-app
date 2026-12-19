@@ -115,24 +115,28 @@ export async function oracleUploadPhoto(rawBase64: string): Promise<string> {
   if (!photo?.id) throw new Error('Your meal photo could not be saved. Please try again.');
   return photo.id;
 }
-const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 function bytesToBase64(bytes: Uint8Array): string {
-  let out = '';
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i]!, b = bytes[i + 1], c = bytes[i + 2];
-    out += BASE64_CHARS[a >> 2];
-    out += BASE64_CHARS[((a & 3) << 4) | ((b ?? 0) >> 4)];
-    out += b === undefined ? '=' : BASE64_CHARS[((b & 15) << 2) | ((c ?? 0) >> 6)];
-    out += c === undefined ? '=' : BASE64_CHARS[c & 63];
+  const chunks: string[] = [];
+  for (let i = 0; i < bytes.length; i += 32768) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + 32768)));
   }
-  return out;
+  return btoa(chunks.join(''));
+}
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = 20000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 export async function oracleDownloadPhotoDataUri(photoId: string): Promise<string> {
   const token = await getToken();
   if (!token) throw new Error('Sign in again.');
   let response: Response;
   try {
-    response = await fetch(`${CALORIE_API_URL}/photos/${encodeURIComponent(photoId)}`, { headers: { Authorization: `Bearer ${token}` } });
+    response = await fetchWithTimeout(`${CALORIE_API_URL}/photos/${encodeURIComponent(photoId)}`, { headers: { Authorization: `Bearer ${token}` } });
   } catch { throw new Error('Could not reach the Oakawol server.'); }
   if (!response.ok) throw new Error('This meal photo is not available.');
   const bytes = new Uint8Array(await response.arrayBuffer());
@@ -165,7 +169,7 @@ export async function oracleDownloadFoodSpriteDataUri(key: string): Promise<stri
   if (!token) throw new Error('Sign in again.');
   let response: Response;
   try {
-    response = await fetch(`${CALORIE_API_URL}/food-sprite/${encodeURIComponent(key)}`, { headers: { Authorization: `Bearer ${token}` } });
+    response = await fetchWithTimeout(`${CALORIE_API_URL}/food-sprite/${encodeURIComponent(key)}`, { headers: { Authorization: `Bearer ${token}` } });
   } catch { throw new Error('Could not reach the Oakawol server.'); }
   if (!response.ok) throw new Error('This food image is not available.');
   const mime = response.headers.get('content-type')?.split(';')[0] || 'image/png';
