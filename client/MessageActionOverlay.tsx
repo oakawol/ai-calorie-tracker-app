@@ -203,7 +203,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
           <View style={[styles.reactionPill, { overflow: 'hidden', backgroundColor: pillBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: glassBorder, shadowColor: dark ? '#000000' : '#777777' }]}>
             <GuardedBlurView intensity={60} tint={dark ? 'dark' : 'light'} fallbackColor={pillBackground} />
             {quickReactions.map((emoji, index) => (
-              <EnterMotion key={`${index}-${emoji}`} delay={index * 35}>
+              <EnterMotion key={`${index}-${emoji}`} delay={index * 35} style={{ flex: 1, maxWidth: 48 }}>
                 <HoldableReactionButton
                   emoji={emoji}
                   buttonStyle={styles.reactionButton}
@@ -278,9 +278,9 @@ const styles = StyleSheet.create({
   backdrop: { flex: 1, justifyContent: 'center', paddingHorizontal: 18, paddingVertical: 34 },
   backdropSheet: { justifyContent: 'flex-end', paddingHorizontal: 0, paddingBottom: 0 },
   content: { width: '100%', maxWidth: 430, alignSelf: 'center', gap: 12 },
-  reactionPill: { flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch', justifyContent: 'space-between', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 9, shadowOpacity: 0.24, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 8 },
-  reactionButton: { width: 43, height: 43, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  reactionEmoji: { fontSize: 31, lineHeight: 38 },
+  reactionPill: { flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch', justifyContent: 'space-between', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 9, shadowOpacity: 0.24, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 8 },
+  reactionButton: { flex: 1, maxWidth: 48, height: 43, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  reactionEmoji: { fontSize: 29, lineHeight: 36 },
   selectedBubble: { maxWidth: '84%', minWidth: 92, borderRadius: 24, paddingHorizontal: 16, paddingVertical: 12, shadowOpacity: 0.28, shadowRadius: 20, shadowOffset: { width: 0, height: 10 }, elevation: 10 },
   sender: { fontSize: 12, lineHeight: 16, fontWeight: '700', marginBottom: 3 },
   preview: { fontSize: 17, lineHeight: 23 },
