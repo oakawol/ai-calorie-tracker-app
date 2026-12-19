@@ -61,6 +61,6 @@ describe('scanner not food guard', () => {
     expect(server).toContain("'mixed', 'unclear', 'not_food'");
     expect(server).toContain("error?.code === 'photo_not_food'");
     expect(server).toContain('This photo does not show food');
-    expect(server).toContain('meal scan rejected reason=not_food');
+    expect(server).toContain("logScannerAttempt('meal scan', attempt.provider, attempt.model, 'rejected', 'photo_not_food', 'not_food')");
   });
 });
