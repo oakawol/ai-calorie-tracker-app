@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Redirect, Tabs, router, usePathname } from 'expo-router';
 import { AccessibilityInfo, ActivityIndicator, Animated, Easing, PanResponder, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,7 +10,7 @@ import PhaseOneAnimation from '../../client/PhaseOneAnimation';
 import FloatingAdd from '../../client/FloatingAdd';
 import { FeedbackBanner, FeedbackPressable, MotionPressable, PopValue } from '../../client/Motion';
 import { useNutritionActions, useNutritionData, useNutritionSession } from '../../src/store';
-import { useAppTheme } from '../../src/theme/ThemeContext';
+import { useAppTheme, type AppPalette } from '../../src/theme/ThemeContext';
 import { hapticRingTick, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { subscribeChatFullBleed, subscribeChatImmersive } from '../../shared/chatImmersive';
 import { CHAT_CHROME_ANIMATION, chatChromeDurationMs } from '../../shared/navbarAnimations';
@@ -22,9 +22,114 @@ const TABS = [
   { path: '/chat', label: 'Social', accent: 'purple', icon: MessagesSquare },
   { path: '/progress', label: 'Progress', accent: 'blue', icon: ChartNoAxesCombined },
 ] as const;
+const totalSlots = TABS.length + 1;
+const slotForTab = (index: number) => (index >= 2 ? index + 1 : index);
+
+/**
+ * Tab shell performance notes.
+ *
+ * The diary data object gets a new identity on every diary change, so this
+ * layout rerenders often. The header, navbar, sidebar and the Tabs navigator
+ * itself are memo components fed only primitive props (plus the stable
+ * palette object and stable callbacks), so a diary change rerenders this
+ * thin shell only and never the chrome or the mounted tab screens.
+ *
+ * Visited tabs stay attached while hidden (detachInactiveScreens false)
+ * with freeze still off, because freezing historically broke touches.
+ * Hidden loop animations gate themselves on focus instead. Switching back
+ * to a visited tab is then a visibility flip, not a remount.
+ */
+function renderTabNavItems(desktop: boolean, activeIndex: number, previewIndex: number | null, colors: AppPalette, onTabPress: (index: number, wasActive: boolean) => void) {
+  return TABS.map((tab, index) => { const active = previewIndex !== null ? previewIndex === index : activeIndex === index; const Icon = tab.icon; const accent = colors[tab.accent];
+    return <FeedbackPressable key={tab.path} accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={tab.label} onPress={() => onTabPress(index, active)}
+      style={[styles.navItem, desktop ? styles.desktopNav : styles.mobileNav, active && desktop && { backgroundColor: colors.cardInner }, false]}>
+      {active && desktop && <View style={[styles.navIndicator, { backgroundColor: accent }]} />}
+      <PopValue trigger={active ? `${tab.path}:active` : `${tab.path}:idle`}><Icon color={active ? accent : colors.muted} size={desktop ? 19 : 20} strokeWidth={active ? 2.2 : 1.7} /></PopValue>
+      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.15} style={{ color: active ? accent : colors.muted, fontSize: desktop ? 13 : 10, lineHeight: desktop ? 17 : 13, fontWeight: active ? '700' : '500' }}>{tab.label}</Text>
+    </FeedbackPressable>;
+  });
+}
+
+type ProfileChromeProps = {
+  displayName: string;
+  userId: string | undefined;
+  photoUpdatedAt: number | undefined;
+  localPhotoUri: string | undefined;
+};
+
+const DesktopSidebar = React.memo(function DesktopSidebar({ colors, activeIndex, previewIndex, onTabPress, hasUser, displayName, userId, photoUpdatedAt, localPhotoUri }: {
+  colors: AppPalette; activeIndex: number; previewIndex: number | null;
+  onTabPress: (index: number, wasActive: boolean) => void; hasUser: boolean;
+} & ProfileChromeProps) {
+  const navigation = renderTabNavItems(true, activeIndex, previewIndex, colors, onTabPress);
+  return <View style={[styles.sidebar, { backgroundColor: colors.card, borderRightColor: colors.line }]}>
+      <View style={styles.brand}><ThemeLogo size={34} /><Text style={[styles.brandText,{fontSize:21,lineHeight:25,color:colors.text}]}>Oakawol<Text style={{ color: colors.coral }}> Calorie Tracker</Text></Text></View>
+      <Text style={[styles.tagline, { color: colors.muted }]}>NUTRITION, IN BALANCE.</Text>
+      <View style={{ gap: 8, marginTop: 42 }}>{navigation}</View>
+      <View style={{ flex: 1 }} />
+      <View style={[styles.sidebarNote, { backgroundColor: colors.cardInner, borderColor: colors.line }]}><Sparkles color={colors.coral} size={18} /><Text style={{ color: colors.text, fontSize: 13, fontWeight: '600', marginTop: 10 }}>A little better, every day.</Text><Text style={{ color: colors.muted, fontSize: 11, lineHeight: 19, marginTop: 7 }}>Build habits that feel as good as your progress looks.</Text><FeedbackPressable onPress={() => router.navigate('/progress')} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 15 }}><Text style={{ color: colors.coral, fontSize: 11, fontWeight: '600' }}>See your progress</Text><ArrowUpRight color={colors.coral} size={13} /></FeedbackPressable></View>
+      <FeedbackPressable accessibilityLabel="Open profile" onPress={() => router.navigate('/profile')} style={[styles.profile, { borderTopColor: colors.line }]}><ProfileAvatar name={displayName} userId={userId} photoUpdatedAt={photoUpdatedAt} localPhotoUri={localPhotoUri} size={32} /><View style={{ flex: 1, gap: 4 }}><Text style={{ color: colors.text, fontSize: 12, fontWeight: '600' }}>{hasUser ? displayName : 'Your personal space'}</Text><Text style={{ color: colors.muted, fontSize: 10 }}>{hasUser ? 'Your account' : 'Local sample diary'}</Text></View><CircleUserRound size={16} color={colors.muted} /></FeedbackPressable>
+    </View>;
+});
+
+const TabHeader = React.memo(function TabHeader({ desktop, tabletLandscape, width, immersive, immersiveAnim, isDark, colors, currentLabel, streakCurrent, displayName, userId, photoUpdatedAt, localPhotoUri }: {
+  desktop: boolean; tabletLandscape: boolean; width: number; immersive: boolean;
+  immersiveAnim: Animated.Value; isDark: boolean; colors: AppPalette;
+  currentLabel: string; streakCurrent: number;
+} & ProfileChromeProps) {
+  return <>
+      <View pointerEvents={immersive ? 'none' : 'auto'} accessibilityElementsHidden={immersive} importantForAccessibility={immersive ? 'no-hide-descendants' : 'auto'} style={{ height: desktop ? 72 : 58, overflow: desktop ? 'hidden' : 'visible', zIndex: 20, elevation: 20, backgroundColor: 'transparent' }}>
+      <Animated.View pointerEvents={immersive ? 'none' : 'auto'} style={[styles.topbar, desktop ? { borderBottomColor: colors.line, height: '100%', overflow: 'hidden', backgroundColor: colors.bg } : { height: 52, marginTop: 3, marginHorizontal: 12, paddingHorizontal: 10, borderRadius: 26, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', backgroundColor: 'transparent', justifyContent: 'space-between', shadowColor: '#000000', shadowOpacity: 0.14, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 4, ...(tabletLandscape ? { width: '100%', maxWidth: TABLET_CONTENT_MAX_WIDTH - 68, alignSelf: 'center' } : {}), opacity: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }), transform: [{ translateY: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [0, CHAT_CHROME_ANIMATION.headerTranslateY] }) }] }]}>
+        {!desktop && <GuardedBlurView intensity={65} tint={isDark ? 'dark' : 'light'} fallbackColor={isDark ? 'rgba(18,18,24,0.82)' : 'rgba(255,255,255,0.88)'} />}
+        {desktop ? <Text style={{ color: colors.muted, fontSize: 12 }}>My workspace <Text style={{ color: colors.muted }}>  /  </Text><Text style={{ color: colors.text }}>{currentLabel}</Text></Text> : <><View style={{ width: 34, height: 34, marginRight: 8, flexShrink: 0, flexGrow: 0 }}><ThemeLogo size={34} /></View><View accessibilityRole="header" accessibilityLabel="Oakawol Calorie Tracker" style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} maxFontSizeMultiplier={1.15} style={{ color: colors.text, fontWeight: '800', letterSpacing: -.5, fontSize: width < 350 ? 14.5 : 16.5, lineHeight: 19 }}>Oakawol<Text style={{ color: colors.coral }}> Calorie</Text></Text><Text numberOfLines={1} maxFontSizeMultiplier={1.15} style={{ color: colors.muted, fontWeight: '800', letterSpacing: 2.4, fontSize: 8.5, lineHeight: 11 }}>TRACKER</Text></View><View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: isDark ? 'rgba(255,138,61,0.14)' : 'rgba(232,93,4,0.10)', borderColor: isDark ? 'rgba(255,138,61,0.35)' : 'rgba(232,93,4,0.28)', borderWidth: StyleSheet.hairlineWidth, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5 }}><PhaseOneAnimation kind="streakFlame" size={23} active={!immersive} fallback={<Flame color={colors.orange} fill={colors.orange} size={15} />} /><Text accessibilityLabel={`${streakCurrent} day streak`} style={{ color: colors.text, fontSize: 13, fontWeight: '900' }}>{streakCurrent}<Text style={{ color: colors.muted, fontSize: 10, fontWeight: '700' }}>d</Text></Text></View><FeedbackPressable accessibilityLabel="Open your profile" hitSlop={6} onPress={() => router.navigate('/profile' as never)} style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)', borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.12)', borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}><ProfileAvatar name={displayName} userId={userId} photoUpdatedAt={photoUpdatedAt} localPhotoUri={localPhotoUri} size={34} /></FeedbackPressable></View></>}
+      </Animated.View>
+      </View>
+  </>;
+});
+
+const MobileTabBar = React.memo(function MobileTabBar({ tabletLandscape, colors, isDark, immersive, immersiveAnim, pillX, tabWidth, activeIndex, previewIndex, onTabPress, panHandlers, onBarLayout, navClassic, navLeft, navRight, navBottom, navBorderRadius, navPadding, navPaddingBottom, tabletNavbarLeftValue, tabletNavbarWidthValue }: {
+  tabletLandscape: boolean; colors: AppPalette; isDark: boolean; immersive: boolean;
+  immersiveAnim: Animated.Value; pillX: Animated.Value; tabWidth: number;
+  activeIndex: number; previewIndex: number | null;
+  onTabPress: (index: number, wasActive: boolean) => void;
+  panHandlers: ReturnType<typeof PanResponder.create>['panHandlers'];
+  onBarLayout: (width: number) => void;
+  navClassic: boolean; navLeft: number; navRight: number; navBottom: number;
+  navBorderRadius: number; navPadding: number; navPaddingBottom: number;
+  tabletNavbarLeftValue: number; tabletNavbarWidthValue: number;
+}) {
+  const navLayout = { classic: navClassic, left: navLeft, right: navRight, bottom: navBottom, borderRadius: navBorderRadius, padding: navPadding, paddingBottom: navPaddingBottom };
+  const tabletNavbar = { left: tabletNavbarLeftValue, width: tabletNavbarWidthValue };
+  const navigation = renderTabNavItems(false, activeIndex, previewIndex, colors, onTabPress);
+  return <Animated.View pointerEvents={immersive ? 'none' : 'auto'} accessibilityElementsHidden={immersive} importantForAccessibility={immersive ? 'no-hide-descendants' : 'auto'} {...panHandlers} accessibilityLabel="Tab bar. Hold and slide to change tabs." onLayout={event => onBarLayout(event.nativeEvent.layout.width)} style={[styles.mobileBar, tabletLandscape && { left: tabletNavbar.left, right: undefined, width: tabletNavbar.width }, { left: tabletLandscape ? tabletNavbar.left : navLayout.left, right: tabletLandscape ? undefined : navLayout.right, bottom: navLayout.bottom, borderRadius: navLayout.borderRadius, padding: navLayout.padding, paddingBottom: navLayout.paddingBottom, borderTopWidth: 1, borderLeftWidth: navLayout.classic && !tabletLandscape ? 0 : 1, borderRightWidth: navLayout.classic && !tabletLandscape ? 0 : 1, borderBottomWidth: navLayout.classic ? 0 : 1, backgroundColor: 'transparent', borderColor: colors.line, overflow: 'hidden', opacity: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }), transform: [{ translateY: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [0, CHAT_CHROME_ANIMATION.navbarTranslateY] }) }] }]}>
+        <GuardedBlurView intensity={65} tint={isDark ? 'dark' : 'light'} fallbackColor={colors.card} />
+        {tabWidth > 0 && (activeIndex >= 0 || previewIndex !== null) && <Animated.View pointerEvents="none" style={[styles.mobilePill, { backgroundColor: isDark ? 'rgba(255,255,255,0.11)' : 'rgba(15,23,42,0.07)', borderColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.08)', borderWidth: StyleSheet.hairlineWidth, borderRadius: navLayout.classic ? 18 : 24, width: tabWidth, transform: [{ translateX: pillX }] }]} />}
+        {navigation[0]}
+        {navigation[1]}
+        <FloatingAdd variant="navbar" />
+        {navigation[2]}
+        {navigation[3]}
+      </Animated.View>;
+});
+
+const TabNavigator = React.memo(function TabNavigator({ bg }: { bg: string }) {
+  return <Tabs tabBar={() => null} backBehavior="history" detachInactiveScreens={false} screenOptions={{ headerShown: false, freezeOnBlur: false, lazy: true, animation: 'none', sceneStyle: { backgroundColor: bg } }}><Tabs.Screen name="index" options={{ title: 'Home' }} /><Tabs.Screen name="log" options={{ title: 'Nutrition' }} /><Tabs.Screen name="chat" options={{ title: 'Social' }} /><Tabs.Screen name="progress" options={{ title: 'Progress' }} /><Tabs.Screen name="profile" options={{ title: 'Profile' }} /><Tabs.Screen name="ai-chat" options={{ title: 'AI Coach' }} /></Tabs>;
+});
+
+const ErrorBannerRow = React.memo(function ErrorBannerRow({ message, onDismiss, colors }: {
+  message: string; onDismiss: () => void; colors: AppPalette;
+}) {
+  return <View style={{ paddingHorizontal: 12, paddingTop: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}><View style={{ flex: 1 }}><FeedbackBanner kind="error" message={message} /></View><MotionPressable accessibilityLabel="Dismiss error" onPress={onDismiss} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cardInner }}><X size={17} color={colors.danger} /></MotionPressable></View>;
+});
+
 export default function TabLayout() {
-  const { width, height } = useWindowDimensions(); const tabletLandscape = isTabletLandscape(width, height, Platform.OS); const desktop = width >= 900 && !tabletLandscape; const tabletNavbar = { left: tabletNavbarLeft(width), width: tabletNavbarWidth(width) };
-  const insets = useSafeAreaInsets(); const pathname = usePathname(); const nutritionData = useNutritionData(); const nutritionSession = useNutritionSession(); const nutritionActions = useNutritionActions(); const n = { ...nutritionData, ...nutritionSession, ...nutritionActions }; const { colors, isDark } = useAppTheme(); const navLayout = navigationBarLayout(n.appSettings.navigationStyle, insets.bottom);
+  const { width, height } = useWindowDimensions(); const tabletLandscape = isTabletLandscape(width, height, Platform.OS); const desktop = width >= 900 && !tabletLandscape;
+  const insets = useSafeAreaInsets(); const pathname = usePathname();
+  // Narrow shell reads only. The data object identity changes on every diary
+  // change, so only primitives from it are passed into the memo chrome below.
+  const data = useNutritionData(); const session = useNutritionSession(); const actions = useNutritionActions();
+  const { colors, isDark } = useAppTheme();
+  const navLayout = navigationBarLayout(data.appSettings.navigationStyle, insets.bottom);
   const cleanPath = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
   const activeIndex = TABS.findIndex(tab => tab.path === cleanPath);
   const [barWidth, setBarWidth] = useState(0);
@@ -90,15 +195,26 @@ export default function TabLayout() {
   }, [immersiveAnim]);
   const draggingRef = useRef(false);
   const previewRef = useRef(activeIndex);
-  const totalSlots = TABS.length + 1;
-  const slotForTab = (index: number) => (index >= 2 ? index + 1 : index);
   const tabWidth = barWidth > 12 ? (barWidth - 12) / totalSlots : 0;
+  const tabWidthRef = useRef(tabWidth);
+  tabWidthRef.current = tabWidth;
   useEffect(() => { setPreviewIndex(null); }, [cleanPath]);
   useEffect(() => {
     if (!tabWidth || draggingRef.current || activeIndex < 0) return;
     previewRef.current = activeIndex;
     Animated.spring(pillX, { toValue: slotForTab(activeIndex) * tabWidth, damping: 18, stiffness: 220, mass: 0.8, useNativeDriver: true }).start();
   }, [activeIndex, pillX, tabWidth]);
+  const onTabPress = useCallback((index: number, wasActive: boolean) => {
+    // Instant pill and label response on press, before navigation settles.
+    previewRef.current = index;
+    setPreviewIndex(index);
+    if (tabWidthRef.current) Animated.spring(pillX, { toValue: slotForTab(index) * tabWidthRef.current, damping: 18, stiffness: 220, mass: 0.8, useNativeDriver: true }).start();
+    if (!wasActive) void (tabletLandscape ? hapticStrongSelection() : hapticTabSelect());
+    router.navigate(TABS[index]!.path as never);
+  }, [pillX, tabletLandscape]);
+  const onBarLayout = useCallback((nextWidth: number) => {
+    setBarWidth(current => (current === nextWidth ? current : nextWidth));
+  }, []);
   const movePill = (locationX: number) => {
     if (!tabWidth) return;
     const x = Math.max(0, Math.min((totalSlots - 1) * tabWidth, locationX - 6 - tabWidth / 2));
@@ -115,7 +231,9 @@ export default function TabLayout() {
     draggingRef.current = false;
     const index = previewRef.current;
     if (tabWidth) Animated.spring(pillX, { toValue: slotForTab(index) * tabWidth, damping: 16, stiffness: 260, mass: 0.75, useNativeDriver: true }).start();
-    setPreviewIndex(null);
+    // Keep the preview on the chosen tab until the route lands, so the label
+    // never flickers back to the old tab. The cleanPath effect clears it.
+    setPreviewIndex(navigate ? index : null);
     if (navigate) {
       void hapticTabSelect();
       router.navigate(TABS[index]!.path as never);
@@ -133,45 +251,23 @@ export default function TabLayout() {
     onPanResponderTerminate: () => finishPillRef.current(false),
     onPanResponderTerminationRequest: () => false,
   })).current;
-  if (n.ready && !n.profile.onboardingCompleted && n.syncStatus !== 'error') return <Redirect href="/onboarding" />;
-  const current = TABS.find(tab => tab.path === cleanPath) ?? TABS[0];
-  const navigation = TABS.map((tab, index) => { const active = previewIndex !== null ? previewIndex === index : cleanPath === tab.path; const Icon = tab.icon; const accent = colors[tab.accent];
-    return <FeedbackPressable key={tab.path} accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={tab.label} onPress={() => { if (!active) void (tabletLandscape ? hapticStrongSelection() : hapticTabSelect()); router.navigate(tab.path as never); }}
-      style={[styles.navItem, desktop ? styles.desktopNav : styles.mobileNav, active && desktop && { backgroundColor: colors.cardInner }, false]}>
-      {active && desktop && <View style={[styles.navIndicator, { backgroundColor: accent }]} />}
-      <PopValue trigger={active ? `${tab.path}:active` : `${tab.path}:idle`}><Icon color={active ? accent : colors.muted} size={desktop ? 19 : 20} strokeWidth={active ? 2.2 : 1.7} /></PopValue>
-      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.15} style={{ color: active ? accent : colors.muted, fontSize: desktop ? 13 : 10, lineHeight: desktop ? 17 : 13, fontWeight: active ? '700' : '500' }}>{tab.label}</Text>
-    </FeedbackPressable>;
-  });
+  if (session.ready && !data.profile.onboardingCompleted && session.syncStatus !== 'error') return <Redirect href="/onboarding" />;
+  const currentLabel = (TABS.find(tab => tab.path === cleanPath) ?? TABS[0]).label;
+  const profileChrome = {
+    displayName: data.profile.displayName,
+    userId: session.user?.id,
+    photoUpdatedAt: data.profile.profilePhotoUpdatedAt,
+    localPhotoUri: data.profile.profilePhotoDataUri,
+  };
   return <View style={{ flex: 1, flexDirection: desktop ? 'row' : 'column', backgroundColor: colors.bg }}>
-    {desktop && <View style={[styles.sidebar, { backgroundColor: colors.card, borderRightColor: colors.line }]}>
-      <View style={styles.brand}><ThemeLogo size={34} /><Text style={[styles.brandText,{fontSize:21,lineHeight:25,color:colors.text}]}>Oakawol<Text style={{ color: colors.coral }}> Calorie Tracker</Text></Text></View>
-      <Text style={[styles.tagline, { color: colors.muted }]}>NUTRITION, IN BALANCE.</Text>
-      <View style={{ gap: 8, marginTop: 42 }}>{navigation}</View>
-      <View style={{ flex: 1 }} />
-      <View style={[styles.sidebarNote, { backgroundColor: colors.cardInner, borderColor: colors.line }]}><Sparkles color={colors.coral} size={18} /><Text style={{ color: colors.text, fontSize: 13, fontWeight: '600', marginTop: 10 }}>A little better, every day.</Text><Text style={{ color: colors.muted, fontSize: 11, lineHeight: 19, marginTop: 7 }}>Build habits that feel as good as your progress looks.</Text><FeedbackPressable onPress={() => router.navigate('/progress')} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 15 }}><Text style={{ color: colors.coral, fontSize: 11, fontWeight: '600' }}>See your progress</Text><ArrowUpRight color={colors.coral} size={13} /></FeedbackPressable></View>
-      <FeedbackPressable accessibilityLabel="Open profile" onPress={() => router.navigate('/profile')} style={[styles.profile, { borderTopColor: colors.line }]}><ProfileAvatar name={n.profile.displayName} userId={n.user?.id} photoUpdatedAt={n.profile.profilePhotoUpdatedAt} localPhotoUri={n.profile.profilePhotoDataUri} size={32} /><View style={{ flex: 1, gap: 4 }}><Text style={{ color: colors.text, fontSize: 12, fontWeight: '600' }}>{n.user ? n.profile.displayName : 'Your personal space'}</Text><Text style={{ color: colors.muted, fontSize: 10 }}>{n.user ? 'Your account' : 'Local sample diary'}</Text></View><CircleUserRound size={16} color={colors.muted} /></FeedbackPressable>
-    </View>}
+    {desktop && <DesktopSidebar colors={colors} activeIndex={activeIndex} previewIndex={previewIndex} onTabPress={onTabPress} hasUser={Boolean(session.user)} {...profileChrome} />}
     <View style={{ flex: 1, minWidth: 0, paddingTop: desktop ? 0 : insets.top }}>
-      <View pointerEvents={immersive ? 'none' : 'auto'} accessibilityElementsHidden={immersive} importantForAccessibility={immersive ? 'no-hide-descendants' : 'auto'} style={{ height: desktop ? 72 : 58, overflow: desktop ? 'hidden' : 'visible', zIndex: 20, elevation: 20, backgroundColor: 'transparent' }}>
-      <Animated.View pointerEvents={immersive ? 'none' : 'auto'} style={[styles.topbar, desktop ? { borderBottomColor: colors.line, height: '100%', overflow: 'hidden', backgroundColor: colors.bg } : { height: 52, marginTop: 3, marginHorizontal: 12, paddingHorizontal: 10, borderRadius: 26, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', backgroundColor: 'transparent', justifyContent: 'space-between', shadowColor: '#000000', shadowOpacity: 0.14, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 4, ...(tabletLandscape ? { width: '100%', maxWidth: TABLET_CONTENT_MAX_WIDTH - 68, alignSelf: 'center' } : {}), opacity: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }), transform: [{ translateY: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [0, CHAT_CHROME_ANIMATION.headerTranslateY] }) }] }]}>
-        {!desktop && <GuardedBlurView intensity={65} tint={isDark ? 'dark' : 'light'} fallbackColor={isDark ? 'rgba(18,18,24,0.82)' : 'rgba(255,255,255,0.88)'} />}
-        {desktop ? <Text style={{ color: colors.muted, fontSize: 12 }}>My workspace <Text style={{ color: colors.muted }}>  /  </Text><Text style={{ color: colors.text }}>{current.label}</Text></Text> : <><View style={{ width: 34, height: 34, marginRight: 8, flexShrink: 0, flexGrow: 0 }}><ThemeLogo size={34} /></View><View accessibilityRole="header" accessibilityLabel="Oakawol Calorie Tracker" style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} maxFontSizeMultiplier={1.15} style={{ color: colors.text, fontWeight: '800', letterSpacing: -.5, fontSize: width < 350 ? 14.5 : 16.5, lineHeight: 19 }}>Oakawol<Text style={{ color: colors.coral }}> Calorie</Text></Text><Text numberOfLines={1} maxFontSizeMultiplier={1.15} style={{ color: colors.muted, fontWeight: '800', letterSpacing: 2.4, fontSize: 8.5, lineHeight: 11 }}>TRACKER</Text></View><View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: isDark ? 'rgba(255,138,61,0.14)' : 'rgba(232,93,4,0.10)', borderColor: isDark ? 'rgba(255,138,61,0.35)' : 'rgba(232,93,4,0.28)', borderWidth: StyleSheet.hairlineWidth, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5 }}><PhaseOneAnimation kind="streakFlame" size={23} active={!immersive} fallback={<Flame color={colors.orange} fill={colors.orange} size={15} />} /><Text accessibilityLabel={`${n.streak.current} day streak`} style={{ color: colors.text, fontSize: 13, fontWeight: '900' }}>{n.streak.current}<Text style={{ color: colors.muted, fontSize: 10, fontWeight: '700' }}>d</Text></Text></View><FeedbackPressable accessibilityLabel="Open your profile" hitSlop={6} onPress={() => router.navigate('/profile' as never)} style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)', borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.12)', borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}><ProfileAvatar name={n.profile.displayName} userId={n.user?.id} photoUpdatedAt={n.profile.profilePhotoUpdatedAt} localPhotoUri={n.profile.profilePhotoDataUri} size={34} /></FeedbackPressable></View></>}
-      </Animated.View>
-      </View>
-      {n.error && <View style={{ paddingHorizontal: 12, paddingTop: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}><View style={{ flex: 1 }}><FeedbackBanner kind="error" message={n.error} /></View><MotionPressable accessibilityLabel="Dismiss error" onPress={n.dismissError} style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cardInner }}><X size={17} color={colors.danger} /></MotionPressable></View>}
+      <TabHeader desktop={desktop} tabletLandscape={tabletLandscape} width={width} immersive={immersive} immersiveAnim={immersiveAnim} isDark={isDark} colors={colors} currentLabel={currentLabel} streakCurrent={data.streak.current} {...profileChrome} />
+      {session.error && <ErrorBannerRow message={session.error} onDismiss={actions.dismissError} colors={colors} />}
       <View style={{ flex: 1, width: '100%', maxWidth: tabletLandscape ? TABLET_CONTENT_MAX_WIDTH : 1320, alignSelf: 'center', minHeight: 0, minWidth: 0, marginTop: !desktop && fullBleed ? -(58 + insets.top) : 0, paddingBottom: !desktop && !immersive && !fullBleed ? (navLayout.classic ? 78 + insets.bottom : Math.max(104, insets.bottom + 92)) : 0 }}>
-        {n.ready ? <Animated.View style={{ flex: 1, opacity: screenFade, transform: [{ translateX: 0 }] }}><Tabs tabBar={() => null} backBehavior="history" detachInactiveScreens screenOptions={{ headerShown: false, freezeOnBlur: false, lazy: true, animation: 'none', sceneStyle: { backgroundColor: colors.bg } }}><Tabs.Screen name="index" options={{ title: 'Home' }} /><Tabs.Screen name="log" options={{ title: 'Nutrition' }} /><Tabs.Screen name="chat" options={{ title: 'Social' }} /><Tabs.Screen name="progress" options={{ title: 'Progress' }} /><Tabs.Screen name="profile" options={{ title: 'Profile' }} /><Tabs.Screen name="ai-chat" options={{ title: 'AI Coach' }} /></Tabs></Animated.View> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 15 }}><ActivityIndicator color={colors.coral} /><Text style={{ color: colors.muted, fontSize: 13 }}>Getting your diary ready…</Text></View>}
+        {session.ready ? <Animated.View style={{ flex: 1, opacity: screenFade, transform: [{ translateX: 0 }] }}><TabNavigator bg={colors.bg} /></Animated.View> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 15 }}><ActivityIndicator color={colors.coral} /><Text style={{ color: colors.muted, fontSize: 13 }}>Getting your diary ready…</Text></View>}
       </View>
-      {!desktop && <Animated.View pointerEvents={immersive ? 'none' : 'auto'} accessibilityElementsHidden={immersive} importantForAccessibility={immersive ? 'no-hide-descendants' : 'auto'} {...pillPan.panHandlers} accessibilityLabel="Tab bar. Hold and slide to change tabs." onLayout={event => setBarWidth(event.nativeEvent.layout.width)} style={[styles.mobileBar, tabletLandscape && { left: tabletNavbar.left, right: undefined, width: tabletNavbar.width }, { left: tabletLandscape ? tabletNavbar.left : navLayout.left, right: tabletLandscape ? undefined : navLayout.right, bottom: navLayout.bottom, borderRadius: navLayout.borderRadius, padding: navLayout.padding, paddingBottom: navLayout.paddingBottom, borderTopWidth: 1, borderLeftWidth: navLayout.classic && !tabletLandscape ? 0 : 1, borderRightWidth: navLayout.classic && !tabletLandscape ? 0 : 1, borderBottomWidth: navLayout.classic ? 0 : 1, backgroundColor: 'transparent', borderColor: colors.line, overflow: 'hidden', opacity: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }), transform: [{ translateY: immersiveAnim.interpolate({ inputRange: [0, 1], outputRange: [0, CHAT_CHROME_ANIMATION.navbarTranslateY] }) }] }]}>
-        <GuardedBlurView intensity={65} tint={isDark ? 'dark' : 'light'} fallbackColor={colors.card} />
-        {tabWidth > 0 && (activeIndex >= 0 || previewIndex !== null) && <Animated.View pointerEvents="none" style={[styles.mobilePill, { backgroundColor: isDark ? 'rgba(255,255,255,0.11)' : 'rgba(15,23,42,0.07)', borderColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.08)', borderWidth: StyleSheet.hairlineWidth, borderRadius: navLayout.classic ? 18 : 24, width: tabWidth, transform: [{ translateX: pillX }] }]} />}
-        {navigation[0]}
-        {navigation[1]}
-        <FloatingAdd variant="navbar" />
-        {navigation[2]}
-        {navigation[3]}
-      </Animated.View>}
+      {!desktop && <MobileTabBar tabletLandscape={tabletLandscape} colors={colors} isDark={isDark} immersive={immersive} immersiveAnim={immersiveAnim} pillX={pillX} tabWidth={tabWidth} activeIndex={activeIndex} previewIndex={previewIndex} onTabPress={onTabPress} panHandlers={pillPan.panHandlers} onBarLayout={onBarLayout} navClassic={navLayout.classic} navLeft={navLayout.left} navRight={navLayout.right} navBottom={navLayout.bottom} navBorderRadius={navLayout.borderRadius} navPadding={navLayout.padding} navPaddingBottom={navLayout.paddingBottom} tabletNavbarLeftValue={tabletNavbarLeft(width)} tabletNavbarWidthValue={tabletNavbarWidth(width)} />}
       {desktop && <FloatingAdd variant="floating" />}
     </View>
   </View>;

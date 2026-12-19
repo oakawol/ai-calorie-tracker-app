@@ -17,6 +17,7 @@ import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../
 import { hapticGoalCelebration, hapticStrongSelection } from '../../src/utils/haptics';
 import WeeklyWrappedModal from '../WeeklyWrappedModal';
 import PixelGardenCard from '../PixelGardenCard';
+import Deferred from '../Deferred';
 import AmbientGlowBackdrop from '../AmbientGlowBackdrop';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
 import { EmptyState, EnterMotion, FeedbackBanner, MotionPressable, PopValue, useReducedMotion } from '../Motion';
@@ -147,6 +148,7 @@ export default function ProgressScreen() {
   const [photoBusy, setPhotoBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [goalCelebration, setGoalCelebration] = useState(0);
+  const focused = useIsFocused();
 
   const rangeStart = shiftDate(today, -range + 1);
   const data = useMemo(
@@ -263,6 +265,7 @@ export default function ProgressScreen() {
         ))}
       </View>
 
+      <Deferred cacheKey="progress-chart" minHeight={540}>
       <ProgressBreathingAura>
       <Card style={{ borderColor: isOled ? 'rgba(255,255,255,0.18)' : 'rgba(255,107,74,0.28)', padding: 0 }}>
         <LinearGradient
@@ -329,7 +332,9 @@ export default function ProgressScreen() {
         </LinearGradient>
       </Card>
       </ProgressBreathingAura>
+      </Deferred>
 
+      <Deferred cacheKey="progress-below-fold" minHeight={1500} delayMs={120}>
       <View style={[s.row, { flexWrap: 'wrap', alignItems: 'stretch' }]}>
         <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Footprints color={C.red} size={20} /><Text style={s.label}>Steps</Text></View>
@@ -344,7 +349,7 @@ export default function ProgressScreen() {
           <Progress value={todayWater / waterGoal} color={C.blue} />
         </Card>
         <Card style={{ flexGrow: 1, flexBasis: compact ? '100%' : '30%', minWidth: 0, gap: 10 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><PhaseOneAnimation kind="streakFlame" size={28} fallback={<Flame color={C.orange} size={20} />} /><Text style={s.label}>Streak</Text></View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><PhaseOneAnimation kind="streakFlame" size={28} active={focused} fallback={<Flame color={C.orange} size={20} />} /><Text style={s.label}>Streak</Text></View>
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{n.streak.current} days</Text>
           <Text style={s.sub}>Longest {n.streak.longest} days · {n.streak.freezes} freezes ready.</Text>
         </Card>
@@ -444,6 +449,7 @@ export default function ProgressScreen() {
       </Card>
 
       <PixelGardenCard calories={todayMacros.calories} calorieGoal={n.goals.calories} protein={todayMacros.protein} proteinGoal={n.goals.protein} waterMl={todayWater} waterGoalMl={waterGoal} mealsLogged={todayLogs.length} />
+      </Deferred>
       <WeeklyWrappedModal
         visible={wrappedOpen}
         onClose={() => setWrappedOpen(false)}

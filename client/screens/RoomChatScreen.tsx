@@ -1,6 +1,6 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator, Alert, Animated, AppState, BackHandler, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, ScrollView, Share, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, AppState, BackHandler, Easing, FlatList, Image, InteractionManager, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, ScrollView, Share, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
@@ -117,6 +117,9 @@ const WALLPAPERS = [
   { id: 'sunset', label: 'Sunset', bg: '#3A2130', dot: '#55304A' },
 ] as const;
 type Wallpaper = { kind: 'preset'; id: string } | { kind: 'photo'; uri: string };
+// Pinned bar is 44 high before Android font scaling. Reserve its full
+// height plus a clear gap so the first bubble never sits under it.
+const PINNED_BAR_CLEARANCE = 64;
 
 function timeLabel(at: number): string {
   const date = new Date(at);
@@ -246,6 +249,63 @@ const MemoChatRow = React.memo(function MemoChatRow({ item, renderRow }: {
   renderRow: (item: ChatDisplayItem) => React.ReactNode;
 }) {
   return <>{renderRow(item)}</>;
+});
+
+/**
+ * Run non-critical work only after the current interaction and one painted
+ * frame. Opening a chat and switching to Social must paint the shell first;
+ * music, media priming, profile sync and cache warming wait behind it.
+ * Returns a cancel function for effect cleanup and room switches.
+ */
+function runAfterInteractions(task: () => void): () => void {
+  let cancelled = false;
+  let frame = 0;
+  const handle = InteractionManager.runAfterInteractions(() => {
+    frame = requestAnimationFrame(() => { if (!cancelled) task(); });
+  });
+  return () => {
+    cancelled = true;
+    handle.cancel();
+    if (frame) cancelAnimationFrame(frame);
+  };
+}
+
+/** Run after the next painted frame (double rAF), never in the same commit. */
+function runAfterNextFrame(task: () => void): () => void {
+  let cancelled = false;
+  let inner = 0;
+  const outer = requestAnimationFrame(() => {
+    inner = requestAnimationFrame(() => { if (!cancelled) task(); });
+  });
+  return () => {
+    cancelled = true;
+    cancelAnimationFrame(outer);
+    if (inner) cancelAnimationFrame(inner);
+  };
+}
+
+type SocialRowRender = (room: ChatRoom, index: number) => React.ReactNode;
+
+/**
+ * Memoised Social row. Typing, recording, presence and live-state rerenders
+ * of the screen must not rerender every visible glass row. The row body is
+ * read through a ref so the latest closures are used, while memo compares
+ * only this room, its own typing/recording slice and the theme. Other
+ * rooms keep their slice identity when one room starts typing.
+ */
+const MemoSocialRow = React.memo(function MemoSocialRow({ room, index, actionsOpen, typers, recorders, me, colors, dm, renderRowRef }: {
+  room: ChatRoom;
+  index: number;
+  actionsOpen: boolean;
+  typers: TypersByRoom[string] | undefined;
+  recorders: VoiceRecordersByRoom[string] | undefined;
+  me: string;
+  colors: object;
+  dm: object;
+  renderRowRef: React.MutableRefObject<SocialRowRender>;
+}) {
+  void typers; void recorders; void me; void colors; void dm; void actionsOpen;
+  return <>{renderRowRef.current(room, index)}</>;
 });
 
 function HeaderPresenceActionSlot({ progress, size, gap, leadingGap = 0, hidden, children }: {
@@ -1965,14 +2025,27 @@ export default function RoomChatScreen() {
   }, [recording, activeRoomId, live]);
 
   const activeRoom = rooms.find(room => room.id === activeRoomId) ?? null;
+  // Chat open paints header, wallpaper tint and composer first. The message
+  // list, animated wallpaper and music party mount one frame later, so the
+  // tap never waits on bubble, media and blur mount cost in the same commit.
+  const [chatListReadyRoomId, setChatListReadyRoomId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!activeRoomId) { setChatListReadyRoomId(null); return undefined; }
+    if (chatListReadyRoomId === activeRoomId) return undefined;
+    return runAfterNextFrame(() => setChatListReadyRoomId(activeRoomId));
+  }, [activeRoomId, chatListReadyRoomId]);
+  const chatListReady = !!activeRoomId && chatListReadyRoomId === activeRoomId;
   const wallpaperKey = `reshape.chatWallpaper.${n.user?.id ?? 'guest'}`;
 
   useEffect(() => {
-    if (!signedIn || activeRoomId || showAiChat) return;
-    oracleChatConversations().then(result => {
-      const latest = result.conversations[0];
-      if (latest) setAiPreview({ text: latest.lastMessage ?? latest.title, time: latest.updatedAt });
-    }).catch(() => undefined);
+    if (!signedIn || activeRoomId || showAiChat) return undefined;
+    // AI Coach preview refresh waits behind the Social first frame.
+    return runAfterInteractions(() => {
+      oracleChatConversations().then(result => {
+        const latest = result.conversations[0];
+        if (latest) setAiPreview({ text: latest.lastMessage ?? latest.title, time: latest.updatedAt });
+      }).catch(() => undefined);
+    });
   }, [signedIn, activeRoomId, showAiChat]);
   useEffect(() => { activeRoomRef.current = activeRoomId; setActiveChatRoom(activeRoomId); setChatImmersive(!!activeRoomId); setChatFullBleed(!!activeRoomId || showAiChat); }, [activeRoomId, showAiChat]);
   useEffect(() => () => { setChatImmersive(false); setChatFullBleed(false); }, []);
@@ -2018,8 +2091,14 @@ export default function RoomChatScreen() {
   useEffect(() => {
     let alive = true;
     if (activeRoom?.wallpaper?.kind === 'photo') {
-      roomWallpaperDataUri(activeRoom.id).then(uri => { if (alive) setWallpaperPhotoUri(uri); }).catch(() => { if (alive) setWallpaperPhotoUri(null); });
-    } else setWallpaperPhotoUri(null);
+      const roomId = activeRoom.id;
+      // Wallpaper tint paints first. The photo data loads behind it.
+      const cancel = runAfterInteractions(() => {
+        roomWallpaperDataUri(roomId).then(uri => { if (alive) setWallpaperPhotoUri(uri); }).catch(() => { if (alive) setWallpaperPhotoUri(null); });
+      });
+      return () => { alive = false; cancel(); };
+    }
+    setWallpaperPhotoUri(null);
     return () => { alive = false; };
   }, [activeRoom?.id, activeRoom?.wallpaper?.kind, activeRoom?.wallpaper?.updatedAt]);
 
@@ -2084,10 +2163,14 @@ export default function RoomChatScreen() {
       if (accountRef.current && now - prefetchAtRef.current > 60000) {
         prefetchAtRef.current = now;
         const account = accountRef.current;
-        result.rooms.slice(0, ROOM_CACHE_PREFETCH_ROOMS).forEach(room => {
-          void roomMessages(room.id, undefined, undefined, ROOM_CACHE_FIRST_PAGE)
-            .then(page => saveCachedRoomMessages(account, room.id, page.messages, page.hasMore, page.pinnedMessageIds))
-            .catch(() => undefined);
+        const warmRooms = result.rooms.slice(0, ROOM_CACHE_PREFETCH_ROOMS);
+        // Cache warming is never on the tab-switch or chat-open path.
+        runAfterInteractions(() => {
+          warmRooms.forEach(room => {
+            void roomMessages(room.id, undefined, undefined, ROOM_CACHE_FIRST_PAGE)
+              .then(page => saveCachedRoomMessages(account, room.id, page.messages, page.hasMore, page.pinnedMessageIds))
+              .catch(() => undefined);
+          });
         });
       }
     } finally { setUpdatingRooms(false); }
@@ -2132,8 +2215,13 @@ export default function RoomChatScreen() {
     setMusicExpanded(false);
     musicRef.current = null;
     if (!isHeavyRoom(room)) {
-      roomMusicState(room.id).then(next => { if (openRoomTokenRef.current === token) applyMusic(next); }).catch(() => { if (openRoomTokenRef.current === token) { musicRef.current = null; setMusic(null); } });
-      void primeRoomMediaCacheFromLibrary(room.id).catch(() => undefined);
+      // Music state and media library priming wait behind the chat shell
+      // and first message frame. The token drops them on a room switch.
+      runAfterInteractions(() => {
+        if (openRoomTokenRef.current !== token) return;
+        roomMusicState(room.id).then(next => { if (openRoomTokenRef.current === token) applyMusic(next); }).catch(() => { if (openRoomTokenRef.current === token) { musicRef.current = null; setMusic(null); } });
+        void primeRoomMediaCacheFromLibrary(room.id).catch(() => undefined);
+      });
     }
     // Cached messages show instantly. Fresh messages refresh behind.
     const queuedHere = () => queueRef.current
@@ -2210,7 +2298,10 @@ export default function RoomChatScreen() {
   }, [accountId]);
 
   useEffect(() => {
-    if (signedIn) void updateRoomProfile(n.profile.displayName, ownAvatarRef).catch(() => undefined);
+    if (!signedIn) return undefined;
+    return runAfterInteractions(() => {
+      void updateRoomProfile(n.profile.displayName, ownAvatarRef).catch(() => undefined);
+    });
   }, [n.profile.displayName, ownAvatarRef, signedIn]);
 
   useEffect(() => {
@@ -2232,9 +2323,24 @@ export default function RoomChatScreen() {
         }
       }).catch(() => undefined);
     }
-    void updateRoomProfile(n.profile.displayName, ownAvatarRef).catch(() => undefined);
-    void registerChatNotifications().catch(() => undefined);
-    refreshRooms().catch(e => setError(e instanceof Error ? e.message : 'Could not load rooms.')).finally(() => setLoading(false));
+    // Tab switch paints the cached Social list first. Profile sync,
+    // notification registration and the rooms refresh run behind it.
+    // A cold start with no rooms still loads right away.
+    const loadRooms = () => refreshRooms()
+      .catch(e => setError(e instanceof Error ? e.message : 'Could not load rooms.'))
+      .finally(() => setLoading(false));
+    const cancelDeferredFocus = roomsRef.current.length
+      ? runAfterInteractions(() => {
+          void updateRoomProfile(n.profile.displayName, ownAvatarRef).catch(() => undefined);
+          void registerChatNotifications().catch(() => undefined);
+          void loadRooms();
+        })
+      : (() => {
+          void updateRoomProfile(n.profile.displayName, ownAvatarRef).catch(() => undefined);
+          void registerChatNotifications().catch(() => undefined);
+          void loadRooms();
+          return () => undefined;
+        })();
     const socket = connectRoomSocket(event => {
       if (event.type === 'message') {
         socketRef.current?.sendDelivered(event.roomId, event.message.createdAt);
@@ -2344,7 +2450,7 @@ export default function RoomChatScreen() {
       setLive(liveNow);
       if (!liveNow) return;
       void flushQueueRef.current();
-      void refreshRooms().catch(() => undefined);
+      runAfterInteractions(() => { void refreshRooms().catch(() => undefined); });
       const roomId = activeRoomRef.current;
       if (roomId) {
         void roomMusicState(roomId).then(next => {
@@ -2365,7 +2471,7 @@ export default function RoomChatScreen() {
       }
     });
     socketRef.current = socket;
-    return () => { socket.close(); socketRef.current = null; setChatImmersive(false); setChatFullBleed(false); setActiveChatRoom(null); };
+    return () => { cancelDeferredFocus(); socket.close(); socketRef.current = null; setChatImmersive(false); setChatFullBleed(false); setActiveChatRoom(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signedIn]));
 
@@ -2406,7 +2512,11 @@ export default function RoomChatScreen() {
     for (const message of messages) {
       if (message.deleted) removeCachedRoomMedia(activeRoomId, message);
     }
-    if (!isHeavyRoom(roomsRef.current.find(room => room.id === activeRoomId))) primeRoomMediaCache(activeRoomId, messages);
+    if (isHeavyRoom(roomsRef.current.find(room => room.id === activeRoomId))) return undefined;
+    // Thumbnail and media priming never compete with the open frame.
+    return runAfterInteractions(() => {
+      if (activeRoomRef.current === activeRoomId) primeRoomMediaCache(activeRoomId, messages);
+    });
   }, [activeRoomId, messages]);
 
   useEffect(() => { messagesRef.current = messages; }, [messages]);
@@ -2414,7 +2524,7 @@ export default function RoomChatScreen() {
   // Opening position. Unread chats land on the New messages divider.
   // Read chats land at the bottom. Runs once per room open.
   useEffect(() => {
-    if (!activeRoomId || !messages.length) return;
+    if (!activeRoomId || !messages.length || !chatListReady) return;
     const key = `${activeRoomId}:${unreadAnchor?.firstUnreadId ?? 'bottom'}`;
     if (positionedKeyRef.current === key) return;
     const timer = setTimeout(() => {
@@ -2422,7 +2532,7 @@ export default function RoomChatScreen() {
         const dividerIndex = displayItemsRef.current.findIndex(item => item.kind === 'unread');
         if (dividerIndex >= 0) {
           positionedKeyRef.current = key;
-          try { listRef.current?.scrollToIndex({ index: dividerIndex, animated: false, viewPosition: 0, viewOffset: floatingHeaderClearance + (showRoomSearch ? 60 : 0) }); } catch { /* list not ready */ }
+          try { listRef.current?.scrollToIndex({ index: dividerIndex, animated: false, viewPosition: 0, viewOffset: floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0) }); } catch { /* list not ready */ }
           return;
         }
         // First unread is older than the loaded page. Stay put until
@@ -2434,19 +2544,19 @@ export default function RoomChatScreen() {
     }, 90);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeRoomId, messages.length, unreadAnchor?.firstUnreadId, loading, updating]);
+  }, [activeRoomId, messages.length, unreadAnchor?.firstUnreadId, loading, updating, chatListReady, pinnedIds.length]);
 
   // New messages follow only when already at the bottom or sent by me.
   useEffect(() => {
     const grew = messages.length > prevMessageCountRef.current;
     prevMessageCountRef.current = messages.length;
-    if (!grew || !activeRoomId) return;
+    if (!grew || !activeRoomId || !chatListReady) return;
     const last = messages[messages.length - 1];
     if (atBottomRef.current || last?.userId === meRef.current) {
       const timer = setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 80);
       return () => clearTimeout(timer);
     }
-  }, [messages, activeRoomId]);
+  }, [messages, activeRoomId, chatListReady]);
 
   const handleViewableItems = useRef((info: { viewableItems: { item: ChatDisplayItem }[] }) => {
     const roomId = activeRoomRef.current;
@@ -4164,6 +4274,23 @@ export default function RoomChatScreen() {
     ({ item }: { item: ChatDisplayItem }) => <MemoChatRow item={item} renderRow={renderChatRow} />,
     [renderChatRow],
   );
+  const socialRowRenderRef = useRef<SocialRowRender>(() => null);
+  const renderSocialItem = useCallback(
+    ({ item: room, index }: { item: ChatRoom; index: number }) => (
+      <MemoSocialRow
+        room={room}
+        index={index}
+        actionsOpen={expandedRoomActionsId === room.id}
+        typers={typersByRoom[room.id]}
+        recorders={voiceRecorders[room.id]}
+        me={me}
+        colors={colors}
+        dm={dm}
+        renderRowRef={socialRowRenderRef}
+      />
+    ),
+    [colors, dm, expandedRoomActionsId, me, typersByRoom, voiceRecorders],
+  );
 
   if (!signedIn) {
     const openSignIn = () => {
@@ -4244,6 +4371,112 @@ export default function RoomChatScreen() {
     const isOled = colors.bg === '#000000';
     const glassCardBg = isOled ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.72)';
     const glassBorder = isOled ? 'rgba(255,255,255,0.13)' : 'rgba(15,23,42,0.10)';
+    // Latest row closure for MemoSocialRow. Memo compares room, index,
+    // actions, typing/recording slice and theme, so unrelated rerenders
+    // of this screen do not rerender every visible glass row.
+    socialRowRenderRef.current = (room, index) => {
+            const other = room.members.find(member => member.userId !== me);
+            const actionsOpen = expandedRoomActionsId === room.id;
+            return (
+              <StaggeredGlassRoom index={index}>
+                <View style={{ marginHorizontal: 14, borderRadius: 22, overflow: 'hidden', borderWidth: 1, borderColor: room.unread > 0 ? 'rgba(168,85,247,0.55)' : glassBorder, backgroundColor: glassCardBg }}>
+                  <GuardedBlurView tier="card" intensity={50} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.card} />
+                  <FeedbackPressable
+                    accessibilityLabel={`Open room ${roomDisplayTitle(room, me)}. Long press for chat notifications and quick actions`}
+                    onPress={() => {
+                      if (actionsOpen) { setExpandedRoomActionsId(null); return; }
+                      void openRoom(room);
+                    }}
+                    onLongPress={() => {
+                      void hapticStrongSelection();
+                      setExpandedRoomActionsId(current => (current === room.id ? null : room.id));
+                    }}
+                    style={[styles.roomRow, { marginHorizontal: 0, marginVertical: 0, backgroundColor: 'transparent', borderWidth: 0 }]}
+                  >
+                    <View style={[styles.roomAvatar, { backgroundColor: dm.surfaceStrong, borderColor: glassBorder }]}>
+                      <RoomIconView room={room} accountId={me} fallbackName={other ? memberDisplayName(other) : room.name} fallbackUserId={other?.userId} fallbackAvatarRef={other?.avatarId} size={44} />
+                      {room.members.some(member => member.online && member.userId !== me) && <View accessibilityLabel="Active now" style={[styles.onlineDot, { backgroundColor: dm.online, borderColor: colors.bg }]} />}
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: colors.text, fontSize: 16, fontWeight: room.unread > 0 ? '900' : '700' }}>{roomDisplayTitle(room, me)}</Text>
+                        {!!room.pinned && <Pin accessibilityLabel="Pinned room" size={13} color="#C084FC" />}
+                        {!!room.muted && <BellOff accessibilityLabel="Notifications off" size={15} color="#FF5C5C" strokeWidth={2.5} />}
+                        <View style={{ flex: 1 }} />
+                        <Text style={{ color: room.unread ? '#C084FC' : colors.muted, fontSize: 12, fontWeight: room.unread ? '800' : '500' }}>
+                          {room.lastMessage ? timeLabel(room.lastMessage.createdAt) : ''}
+                        </Text>
+                      </View>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 3 }}>
+                        {(() => {
+                          const roomRecorders = Object.values(voiceRecorders[room.id] ?? {});
+                          return roomRecorders.length ? (
+                            <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                              <RecordingMicPulse size={12} />
+                              <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: '#E5484D', fontSize: 13, fontWeight: '800' }}>{voiceRecordingLabel(roomRecorders)}</Text>
+                            </View>
+                          ) : (() => {
+                            const roomTypers = Object.values(typersByRoom[room.id] ?? {});
+                            return roomTypers.length ? (
+                              <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: dm.accent, fontSize: 13, fontWeight: '800' }}>{typingLabel(roomTypers)}</Text>
+                            ) : (
+                              <Text numberOfLines={1} style={{ flex: 1, color: room.unread > 0 ? colors.text : colors.muted, fontSize: 13, fontWeight: room.unread > 0 ? '700' : '400' }}>{previewText(room.lastMessage, me, room.memberCount)}</Text>
+                            );
+                          })();
+                        })()}
+                        <FeedbackPressable accessibilityRole="button" accessibilityLabel={`Chat notifications for ${roomDisplayTitle(room, me)}`} accessibilityState={{ selected: !room.muted }} hitSlop={8}
+                          onPress={event => { event.stopPropagation(); void hapticButtonPress(); setNotificationRoomId(room.id); }}
+                          style={{ width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: room.muted ? 'rgba(255,92,92,0.14)' : (isOled ? 'rgba(255,255,255,0.08)' : colors.cardInner), borderColor: glassBorder, borderWidth: 1 }}>
+                          {room.muted ? <BellOff size={15} color="#FF5C5C" strokeWidth={2.5} /> : <Bell size={15} color="#A855F7" strokeWidth={2.5} />}
+                        </FeedbackPressable>
+                        {(room.mentionUnread ?? 0) > 0 && (
+                          <View style={[styles.unreadBadge, { backgroundColor: dm.accent }]}>
+                            <Text style={{ color: '#fff', fontSize: 11, fontWeight: '900' }}>@</Text>
+                          </View>
+                        )}
+                        {room.unread > 0 && (
+                          <View accessibilityLabel={`${room.unread} unread messages`} style={[styles.unreadBadge, { backgroundColor: UNREAD_ACCENT }]}>
+                            <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>{room.unread > 99 ? '99+' : room.unread}</Text>
+                          </View>
+                        )}
+                      </View>
+                    </View>
+                  </FeedbackPressable>
+                  {actionsOpen && (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8, paddingHorizontal: 14, paddingBottom: 11, paddingTop: 6, borderTopWidth: 1, borderTopColor: glassBorder }}>
+                      <FeedbackPressable
+                        accessibilityLabel={room.pinned ? 'Unpin room' : 'Pin room'}
+                        onPress={() => void act(async () => { await pinChatRoom(room.id, !room.pinned); setExpandedRoomActionsId(null); await refreshRooms(); })}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999, backgroundColor: isOled ? 'rgba(255,255,255,0.08)' : colors.cardInner, borderWidth: 1, borderColor: glassBorder }}
+                      >
+                        <Pin size={12} color="#C084FC" />
+                        <Text style={{ color: '#C084FC', fontSize: 11, fontWeight: '800' }}>{room.pinned ? 'Unpin' : 'Pin'}</Text>
+                      </FeedbackPressable>
+                      <FeedbackPressable
+                        accessibilityLabel={room.muted ? 'Unmute room' : 'Mute room'}
+                        onPress={() => { void updateRoomNotifications(room, !room.muted, room.mentionNotifications !== false); setExpandedRoomActionsId(null); }}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999, backgroundColor: isOled ? 'rgba(255,255,255,0.08)' : colors.cardInner, borderWidth: 1, borderColor: glassBorder }}
+                      >
+                        {room.muted ? <Bell size={12} color={colors.text} /> : <BellOff size={12} color={colors.text} />}
+                        <Text style={{ color: colors.text, fontSize: 11, fontWeight: '800' }}>{room.muted ? 'Unmute' : 'Mute'}</Text>
+                      </FeedbackPressable>
+                      <FeedbackPressable
+                        accessibilityLabel="Leave room"
+                        onPress={() => Alert.alert(roomDisplayTitle(room, me), 'Leave this room?', [
+                          { text: 'Cancel', style: 'cancel' },
+                          { text: 'Leave room', style: 'destructive', onPress: () => void act(async () => { await leaveRoom(room.id); clearChatMediaRoomCache(room.id, accountRef.current); if (accountRef.current) await removeCachedRoom(accountRef.current, room.id); setExpandedRoomActionsId(null); await refreshRooms(); }) },
+                        ])}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999, backgroundColor: 'rgba(239,68,68,0.16)', borderWidth: 1, borderColor: 'rgba(239,68,68,0.40)' }}
+                      >
+                        <Trash2 size={12} color="#F87171" />
+                        <Text style={{ color: '#F87171', fontSize: 11, fontWeight: '800' }}>Leave</Text>
+                      </FeedbackPressable>
+                    </View>
+                  )}
+                </View>
+              </StaggeredGlassRoom>
+            );
+    };
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
         <AmbientGlowBackdrop
@@ -4391,8 +4624,8 @@ export default function RoomChatScreen() {
           onScroll={roomListScroll}
           scrollEventThrottle={16}
           bounces
-          initialNumToRender={12}
-          maxToRenderPerBatch={8}
+          initialNumToRender={8}
+          maxToRenderPerBatch={6}
           windowSize={3}
           updateCellsBatchingPeriod={16}
           removeClippedSubviews={false}
@@ -4415,109 +4648,8 @@ export default function RoomChatScreen() {
               </Text>
             </View></EnterMotion>
           ) : null}
-          renderItem={({ item: room, index }) => {
-            const other = room.members.find(member => member.userId !== me);
-            const actionsOpen = expandedRoomActionsId === room.id;
-            return (
-              <StaggeredGlassRoom index={index}>
-                <View style={{ marginHorizontal: 14, borderRadius: 22, overflow: 'hidden', borderWidth: 1, borderColor: room.unread > 0 ? 'rgba(168,85,247,0.55)' : glassBorder, backgroundColor: glassCardBg }}>
-                  <GuardedBlurView tier="card" intensity={50} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.card} />
-                  <FeedbackPressable
-                    accessibilityLabel={`Open room ${roomDisplayTitle(room, me)}. Long press for chat notifications and quick actions`}
-                    onPress={() => {
-                      if (actionsOpen) { setExpandedRoomActionsId(null); return; }
-                      void openRoom(room);
-                    }}
-                    onLongPress={() => {
-                      void hapticStrongSelection();
-                      setExpandedRoomActionsId(current => (current === room.id ? null : room.id));
-                    }}
-                    style={[styles.roomRow, { marginHorizontal: 0, marginVertical: 0, backgroundColor: 'transparent', borderWidth: 0 }]}
-                  >
-                    <View style={[styles.roomAvatar, { backgroundColor: dm.surfaceStrong, borderColor: glassBorder }]}>
-                      <RoomIconView room={room} accountId={me} fallbackName={other ? memberDisplayName(other) : room.name} fallbackUserId={other?.userId} fallbackAvatarRef={other?.avatarId} size={44} />
-                      {room.members.some(member => member.online && member.userId !== me) && <View accessibilityLabel="Active now" style={[styles.onlineDot, { backgroundColor: dm.online, borderColor: colors.bg }]} />}
-                    </View>
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: colors.text, fontSize: 16, fontWeight: room.unread > 0 ? '900' : '700' }}>{roomDisplayTitle(room, me)}</Text>
-                        {!!room.pinned && <Pin accessibilityLabel="Pinned room" size={13} color="#C084FC" />}
-                        {!!room.muted && <BellOff accessibilityLabel="Notifications off" size={15} color="#FF5C5C" strokeWidth={2.5} />}
-                        <View style={{ flex: 1 }} />
-                        <Text style={{ color: room.unread ? '#C084FC' : colors.muted, fontSize: 12, fontWeight: room.unread ? '800' : '500' }}>
-                          {room.lastMessage ? timeLabel(room.lastMessage.createdAt) : ''}
-                        </Text>
-                      </View>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 3 }}>
-                        {(() => {
-                          const roomRecorders = Object.values(voiceRecorders[room.id] ?? {});
-                          return roomRecorders.length ? (
-                            <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                              <RecordingMicPulse size={12} />
-                              <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: '#E5484D', fontSize: 13, fontWeight: '800' }}>{voiceRecordingLabel(roomRecorders)}</Text>
-                            </View>
-                          ) : (() => {
-                            const roomTypers = Object.values(typersByRoom[room.id] ?? {});
-                            return roomTypers.length ? (
-                              <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: dm.accent, fontSize: 13, fontWeight: '800' }}>{typingLabel(roomTypers)}</Text>
-                            ) : (
-                              <Text numberOfLines={1} style={{ flex: 1, color: room.unread > 0 ? colors.text : colors.muted, fontSize: 13, fontWeight: room.unread > 0 ? '700' : '400' }}>{previewText(room.lastMessage, me, room.memberCount)}</Text>
-                            );
-                          })();
-                        })()}
-                        <FeedbackPressable accessibilityRole="button" accessibilityLabel={`Chat notifications for ${roomDisplayTitle(room, me)}`} accessibilityState={{ selected: !room.muted }} hitSlop={8}
-                          onPress={event => { event.stopPropagation(); void hapticButtonPress(); setNotificationRoomId(room.id); }}
-                          style={{ width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: room.muted ? 'rgba(255,92,92,0.14)' : (isOled ? 'rgba(255,255,255,0.08)' : colors.cardInner), borderColor: glassBorder, borderWidth: 1 }}>
-                          {room.muted ? <BellOff size={15} color="#FF5C5C" strokeWidth={2.5} /> : <Bell size={15} color="#A855F7" strokeWidth={2.5} />}
-                        </FeedbackPressable>
-                        {(room.mentionUnread ?? 0) > 0 && (
-                          <View style={[styles.unreadBadge, { backgroundColor: dm.accent }]}>
-                            <Text style={{ color: '#fff', fontSize: 11, fontWeight: '900' }}>@</Text>
-                          </View>
-                        )}
-                        {room.unread > 0 && (
-                          <View accessibilityLabel={`${room.unread} unread messages`} style={[styles.unreadBadge, { backgroundColor: UNREAD_ACCENT }]}>
-                            <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>{room.unread > 99 ? '99+' : room.unread}</Text>
-                          </View>
-                        )}
-                      </View>
-                    </View>
-                  </FeedbackPressable>
-                  {actionsOpen && (
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8, paddingHorizontal: 14, paddingBottom: 11, paddingTop: 6, borderTopWidth: 1, borderTopColor: glassBorder }}>
-                      <FeedbackPressable
-                        accessibilityLabel={room.pinned ? 'Unpin room' : 'Pin room'}
-                        onPress={() => void act(async () => { await pinChatRoom(room.id, !room.pinned); setExpandedRoomActionsId(null); await refreshRooms(); })}
-                        style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999, backgroundColor: isOled ? 'rgba(255,255,255,0.08)' : colors.cardInner, borderWidth: 1, borderColor: glassBorder }}
-                      >
-                        <Pin size={12} color="#C084FC" />
-                        <Text style={{ color: '#C084FC', fontSize: 11, fontWeight: '800' }}>{room.pinned ? 'Unpin' : 'Pin'}</Text>
-                      </FeedbackPressable>
-                      <FeedbackPressable
-                        accessibilityLabel={room.muted ? 'Unmute room' : 'Mute room'}
-                        onPress={() => { void updateRoomNotifications(room, !room.muted, room.mentionNotifications !== false); setExpandedRoomActionsId(null); }}
-                        style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999, backgroundColor: isOled ? 'rgba(255,255,255,0.08)' : colors.cardInner, borderWidth: 1, borderColor: glassBorder }}
-                      >
-                        {room.muted ? <Bell size={12} color={colors.text} /> : <BellOff size={12} color={colors.text} />}
-                        <Text style={{ color: colors.text, fontSize: 11, fontWeight: '800' }}>{room.muted ? 'Unmute' : 'Mute'}</Text>
-                      </FeedbackPressable>
-                      <FeedbackPressable
-                        accessibilityLabel="Leave room"
-                        onPress={() => Alert.alert(roomDisplayTitle(room, me), 'Leave this room?', [
-                          { text: 'Cancel', style: 'cancel' },
-                          { text: 'Leave room', style: 'destructive', onPress: () => void act(async () => { await leaveRoom(room.id); clearChatMediaRoomCache(room.id, accountRef.current); if (accountRef.current) await removeCachedRoom(accountRef.current, room.id); setExpandedRoomActionsId(null); await refreshRooms(); }) },
-                        ])}
-                        style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999, backgroundColor: 'rgba(239,68,68,0.16)', borderWidth: 1, borderColor: 'rgba(239,68,68,0.40)' }}
-                      >
-                        <Trash2 size={12} color="#F87171" />
-                        <Text style={{ color: '#F87171', fontSize: 11, fontWeight: '800' }}>Leave</Text>
-                      </FeedbackPressable>
-                    </View>
-                  )}
-                </View>
-              </StaggeredGlassRoom>
-            );
-          }}
+          renderItem={renderSocialItem}
+
         />
         {!!toastText && (
           <View pointerEvents="none" style={{ position: 'absolute', left: 42, right: 42, bottom: 104, zIndex: 20, borderRadius: 20, paddingHorizontal: 18, paddingVertical: 13, backgroundColor: 'rgba(20,22,32,0.94)', alignItems: 'center' }}>
@@ -4688,8 +4820,8 @@ export default function RoomChatScreen() {
       void refreshRooms().catch(() => undefined);
     }}>
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg }} behavior={Platform.OS === 'android' ? chatKeyboardBehavior(Platform.OS) : undefined}>
-      {!heavyChat && !showWallpaperPhoto && activeTheme && <AnimatedChatWallpaper theme={activeTheme} />}
-      {!heavyChat && showWallpaperPhoto && <FastImage uri={wallpaperPhotoUri ?? ''} style={StyleSheet.absoluteFill} resizeMode="cover" />}
+      {chatListReady && !heavyChat && !showWallpaperPhoto && activeTheme && <AnimatedChatWallpaper theme={activeTheme} />}
+      {chatListReady && !heavyChat && showWallpaperPhoto && <FastImage uri={wallpaperPhotoUri ?? ''} style={StyleSheet.absoluteFill} resizeMode="cover" />}
       <LinearGradient
         pointerEvents="none"
         colors={[activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg, activeTheme?.bgColors[0] ?? presetWallpaper?.bg ?? dm.bg, 'transparent']}
@@ -4713,10 +4845,10 @@ export default function RoomChatScreen() {
             <View accessibilityLabel="Active now" style={{ position: 'absolute', right: 0, bottom: 0, width: 13, height: 13, borderRadius: 7, borderWidth: 2, backgroundColor: dm.online, borderColor: colors.bg }} />
           ) : null}
         </FeedbackPressable>
-        <FeedbackPressable accessibilityLabel="Open chat profile" onPress={() => setShowMembers(true)} style={[styles.floatingGlass, styles.floatingNamePill, { overflow: 'hidden', height: floatingHeader.pillHeight, marginLeft: floatingHeader.pillGap - 8, marginRight: -(floatingHeader.actionOverlap + 5), paddingLeft: 18, paddingRight: 10, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }]}>
+        <FeedbackPressable accessibilityLabel="Open chat profile" onPress={() => setShowMembers(true)} style={[styles.floatingGlass, styles.floatingNamePill, { overflow: 'hidden', flex: 1, flexShrink: 1, minWidth: 0, height: floatingHeader.pillHeight, marginLeft: floatingHeader.pillGap - 8, marginRight: -(floatingHeader.actionOverlap + 5), paddingLeft: 14, paddingRight: 8, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }]}>
           {!heavyChat && <GuardedBlurView intensity={48} tint={headerBlurTint} fallbackColor={floatingGlass.pill} />}
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 0 }}>
-            <Text numberOfLines={1} style={{ flexShrink: 1, color: floatingGlass.text, fontSize: floatingHeader.nameFontSize, lineHeight: 20, fontWeight: '800' }}>{roomDisplayTitle(activeRoom, me)}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 0, flexShrink: 1 }}>
+            <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.15} style={{ flex: 1, flexShrink: 1, minWidth: 0, color: floatingGlass.text, fontSize: floatingHeader.nameFontSize, lineHeight: 20, fontWeight: '800', includeFontPadding: false }}>{roomDisplayTitle(activeRoom, me)}</Text>
             <ChevronRight size={16} color={floatingGlass.text} strokeWidth={2.4} />
           </View>
           {(() => {
@@ -4730,8 +4862,8 @@ export default function RoomChatScreen() {
                 : undefined,
             });
             return (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 }}>
-                <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: floatingHeader.statusFontSize, lineHeight: 17, letterSpacing: 0, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '700', includeFontPadding: false }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0, flexShrink: 1 }}>
+                <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} style={{ flex: 1, flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: Platform.OS === 'android' ? 12.5 : Math.min(floatingHeader.statusFontSize, 13), lineHeight: 16, letterSpacing: 0, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '700', includeFontPadding: false }}>
                   {status.label}
                 </Text>
               </View>
@@ -4795,7 +4927,7 @@ export default function RoomChatScreen() {
               ))}
             </View>
             <Text style={{ fontSize: 13 }}>📌</Text>
-            <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: floatingGlass.text, fontSize: 13, fontWeight: '600' }}>
+            <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} style={{ flex: 1, minWidth: 0, color: floatingGlass.text, fontSize: 13, lineHeight: 17, fontWeight: '600', includeFontPadding: false }}>
               <Text style={{ color: dm.accent, fontWeight: '900' }}>Pinned </Text>
               {preview}
             </Text>
@@ -4805,10 +4937,11 @@ export default function RoomChatScreen() {
           </FeedbackPressable>
         );
       })()}
-      {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger, position: 'absolute', top: floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? 52 : 0), left: 18, right: 18, zIndex: 35, elevation: 8 }]}>{error}</Text>}
-      {updating && messages.length > 0 ? <UpdatingPill top={floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? 52 : 0)} /> : null}
-      {loading && !messages.length ? <SkeletonBubbles topPadding={floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? 52 : 0)} /> : null}
+      {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger, position: 'absolute', top: floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0), left: 18, right: 18, zIndex: 35, elevation: 8 }]}>{error}</Text>}
+      {updating && messages.length > 0 ? <UpdatingPill top={floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0)} /> : null}
+      {loading && !messages.length ? <SkeletonBubbles topPadding={floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0)} /> : null}
       <View style={{ flex: 1 }}>
+      {!chatListReady ? <View style={{ flex: 1 }} /> : (
       <FlatList
         onScroll={event => {
           messageScroll(event);
@@ -4821,14 +4954,14 @@ export default function RoomChatScreen() {
         viewabilityConfig={viewabilityConfig}
         scrollEventThrottle={16}
         bounces
-        initialNumToRender={8}
+        initialNumToRender={6}
         maxToRenderPerBatch={4}
         windowSize={3}
         removeClippedSubviews={false}
         ref={listRef}
         data={visibleDisplayItems}
         keyExtractor={item => item.kind === 'message' ? item.message.id : item.key}
-        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? 52 : 0), paddingBottom: 12 }}
+        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0), paddingBottom: 12 }}
         onScrollToIndexFailed={info => { listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: true }); }}
         ListHeaderComponent={hiddenHeavyItems > 0 ? (
           <FeedbackPressable accessibilityLabel="Show earlier messages" onPress={() => setHeavyDisplayLimit(current => current + 25)} style={[styles.loadOlder, { backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border, borderWidth: StyleSheet.hairlineWidth }]}>
@@ -4849,6 +4982,7 @@ export default function RoomChatScreen() {
         ) : null}
         renderItem={renderChatItem}
       />
+      )}
       {(!!activeAlbumUpload || uploadProgress !== null) && (() => {
         const remaining = activeAlbumUpload ? queue.filter(entry => entry.albumId === activeAlbumUpload.albumId).length : 0;
         const done = activeAlbumUpload ? Math.max(0, activeAlbumUpload.total - remaining) : 0;
@@ -4962,6 +5096,7 @@ export default function RoomChatScreen() {
         onDeleteForMe={() => undefined}
         onUnsend={() => undefined}
       />
+      {chatListReady && (
       <RoomMusicParty
         roomId={activeRoom.id}
         me={me}
@@ -4971,6 +5106,7 @@ export default function RoomChatScreen() {
         expanded={musicExpanded}
         onExpandedChange={setMusicExpanded}
       />
+      )}
       {showEmoji && (
         <View style={[styles.emojiRow, { backgroundColor: colors.card, borderColor: colors.line }]}>
           {EMOJIS.map((emoji, index) => (

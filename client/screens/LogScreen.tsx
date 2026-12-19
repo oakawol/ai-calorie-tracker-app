@@ -10,6 +10,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import FoodCamera from '../FoodCamera';
 import { FoodLibrary } from '../FoodLibrary';
+import Deferred from '../Deferred';
 import { waterTotalMl } from '../HydrationCard';
 import MicronutrientsCard, { microSummary, useFoodCatalogueReady } from '../MicronutrientsCard';
 import PrivateMealPhoto from '../PrivateMealPhoto';
@@ -1267,7 +1268,7 @@ export default function LogScreen() {
           onCancel: () => setMessage('AI meal check cancelled.'),
         });
       }}
-      emptyContent={<>
+      emptyContent={<Deferred cacheKey="log-search-library" minHeight={640}>
         {!!n.savedFoods.length && <><Text style={s.label}>Saved meals</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingRight: 8 }}>
             {n.savedFoods.slice(0, 10).map(routine => <FeedbackPressable key={routine.id} accessibilityRole="button" accessibilityLabel={'Preview saved ' + routine.name}
@@ -1292,7 +1293,7 @@ export default function LogScreen() {
         <FoodLibrary meal={meal} onPreview={openPreview} onTabChange={setLibraryTab} />
         {libraryTab === 'Discover' && <Text style={s.sub}>Long press a food or tap the heart to add it to Saved ❤️</Text>}
 
-      </>}
+      </Deferred>}
     />}
 
     {!modeTransitioning && mode === 'Voice' && <VoiceMealCard
@@ -1606,18 +1607,24 @@ export default function LogScreen() {
             <Text style={{ color: C.text, fontSize: 21, lineHeight: 28, fontWeight: '900' }}>Nutrition summary</Text>
             {nutritionSummaryCards}
             {fasting}
+            <Deferred cacheKey="log-micronutrients" minHeight={320}>
             <MicronutrientsCard entries={entries} />
+            </Deferred>
           </View>
           <View style={{ flex: 0.92, minWidth: 0, gap: 12 }}>
             <Text style={{ color: C.text, fontSize: 21, lineHeight: 28, fontWeight: '900' }}>Meals</Text>
+            <Deferred cacheKey="log-meals" minHeight={760}>
             {nutritionMealCards}
+            </Deferred>
           </View>
         </View>
       : <>
           {nutritionSummaryCards}
+          <Deferred cacheKey="log-below-fold" minHeight={1150} delayMs={80}>
           {fasting}
           {nutritionMealCards}
           <MicronutrientsCard entries={entries} />
+          </Deferred>
         </>}
     <Text style={[s.sub, { fontSize: 12 }]}>Fiber, sugar and micronutrients use entered values and ingredient quantities. Unknown nutrients stay blank.</Text>
   </>;

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Text, useWindowDimensions, View } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
+import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
+import { useIsFocused } from 'expo-router';
 import Svg, { Rect } from 'react-native-svg';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { computeDailyQuests, type CropStage, type DailyQuest } from '../src/utils/dailyQuests';
@@ -22,14 +23,19 @@ const PixelCrop = React.memo(function PixelCrop({ stage, color }: { stage: CropS
   const soilTop = '#7C5846';
   const pulse = useSharedValue(1);
   const reducedMotion = useReducedMotion();
+  const focused = useIsFocused();
 
   useEffect(() => {
-    if (stage === 3 && !reducedMotion) {
+    // Visited tabs stay attached while hidden, so the harvest pulse must
+    // stop on blur instead of looping behind another tab.
+    if (stage === 3 && !reducedMotion && focused) {
       pulse.value = withRepeat(withSequence(withTiming(1.08, { duration: 900 }), withTiming(1, { duration: 900 })), -1, true);
     } else {
+      cancelAnimation(pulse);
       pulse.value = 1;
     }
-  }, [pulse, reducedMotion, stage]);
+    return () => cancelAnimation(pulse);
+  }, [focused, pulse, reducedMotion, stage]);
 
   const animStyle = useAnimatedStyle(() => ({ transform: [{ scale: pulse.value }] }));
 

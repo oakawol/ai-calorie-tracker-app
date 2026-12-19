@@ -10,6 +10,7 @@ import {
   Flame, Footprints, Gift, ListChecks, MoonStar, Plus, Sparkles,
 } from 'lucide-react-native';
 import HydrationCard, { waterTotalMl } from '../HydrationCard';
+import Deferred from '../Deferred';
 import { LowChips, microSummary, useFoodCatalogueReady } from '../MicronutrientsCard';
 import StepsDetailModal from '../StepsDetailModal';
 import FestivalHomeDecoration from '../FestivalHomeDecoration';
@@ -346,6 +347,7 @@ export default function TodayScreen() {
         {n.dynamicExtraCalories > 0 && <Text style={[s.sub, { textAlign: 'center' }]}>Dynamic Calories added {n.dynamicExtraCalories.toLocaleString()} kcal from real extra steps.</Text>}
       </Card>
 
+      <Deferred cacheKey="today-hydration-targets" minHeight={430}>
       <HydrationCard date={today} />
 
       <Card>
@@ -359,7 +361,9 @@ export default function TodayScreen() {
           {targets.map(target => <TargetRing key={target.label} {...target} />)}
         </View>
       </Card>
+      </Deferred>
 
+      <Deferred cacheKey="today-below-fold" minHeight={980} delayMs={120}>
       <Card>
         <View style={s.row}>
           <Text style={s.label}>Routines</Text>
@@ -497,6 +501,7 @@ export default function TodayScreen() {
       </View>
 
       <Text numberOfLines={2} style={[s.sub, { fontSize: 11.5, lineHeight: 16, textAlign: 'center', paddingHorizontal: 18 }]}>“{dailyQuote(today)}”</Text>
+      </Deferred>
 
       <View style={{ height: 18 }} />
     </Page>
