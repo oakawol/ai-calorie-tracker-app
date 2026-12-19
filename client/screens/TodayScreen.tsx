@@ -105,7 +105,7 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
     return () => { alive = false; fillAnim.stopAnimation(); };
   }, [fill, fillAnim, focused]);
   const isDarkTheme = C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1');
-  const glassCardBg = isDarkTheme ? 'rgba(20, 20, 28, 0.62)' : 'rgba(255, 255, 255, 0.72)';
+  const glassCardBg = Platform.OS === 'android' ? (isDarkTheme ? 'rgba(20, 20, 28, 0.94)' : 'rgba(255, 255, 255, 0.94)') : isDarkTheme ? 'rgba(20, 20, 28, 0.62)' : 'rgba(255, 255, 255, 0.72)';
   const glassInnerBg = isDarkTheme ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.045)';
   const glassBorder = isDarkTheme ? 'rgba(255, 255, 255, 0.11)' : 'rgba(15, 23, 42, 0.08)';
   return <FeedbackPressable accessibilityRole="button" accessibilityLabel="Open steps detail" accessibilityValue={{ min: 0, max: 100, now: percent, text: percent + ' percent of steps goal' }}

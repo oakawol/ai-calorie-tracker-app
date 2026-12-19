@@ -18,7 +18,7 @@ export default function AmbientGlowBackdrop({
   const mid = Platform.OS === 'android' ? (isOled ? 0.04 : 0.02) : (isOled ? 0.08 : 0.04);
 
   return (
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+    <View pointerEvents="none" renderToHardwareTextureAndroid style={StyleSheet.absoluteFill}>
       <Svg width="100%" height="100%" preserveAspectRatio="none">
         <Defs>
           <RadialGradient id={`${uid}-tl`} cx="12%" cy="10%" r="48%" fx="12%" fy="10%">
@@ -38,8 +38,8 @@ export default function AmbientGlowBackdrop({
           </RadialGradient>
         </Defs>
         <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${uid}-tl)`} />
-        <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${uid}-mr)`} />
-        <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${uid}-bl)`} />
+        {Platform.OS !== 'android' && <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${uid}-mr)`} />}
+        {Platform.OS !== 'android' && <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${uid}-bl)`} />}
       </Svg>
     </View>
   );

@@ -11,11 +11,16 @@ import { MotionPressable, useReducedMotion } from './Motion';
 
 export function glassTokens(colors: AppPalette = getCurrentPalette()) {
   const dark = colors.bg === '#000000' || colors.bg.startsWith('#0') || colors.bg.startsWith('#1');
+  // Android scroll: near opaque card surfaces. Translucent cards over the
+  // ambient glow force the GPU to blend every card pixel with the backdrop
+  // on every scroll frame, which reads as 60Hz judder on cheap phones.
+  // iOS keeps the lighter frosted surface with real blur chrome.
+  const android = Platform.OS === 'android';
   return dark
     ? {
         dark: true,
-        surface: 'rgba(16, 18, 26, 0.46)',
-        surfaceStrong: 'rgba(16, 18, 26, 0.68)',
+        surface: android ? 'rgba(16, 18, 26, 0.92)' : 'rgba(16, 18, 26, 0.46)',
+        surfaceStrong: android ? 'rgba(16, 18, 26, 0.97)' : 'rgba(16, 18, 26, 0.68)',
         inner: 'rgba(255, 255, 255, 0.065)',
         border: 'rgba(255, 255, 255, 0.18)',
         blur: 72,
@@ -23,8 +28,8 @@ export function glassTokens(colors: AppPalette = getCurrentPalette()) {
       }
     : {
         dark: false,
-        surface: 'rgba(255, 255, 255, 0.58)',
-        surfaceStrong: 'rgba(255, 255, 255, 0.78)',
+        surface: android ? 'rgba(255, 255, 255, 0.94)' : 'rgba(255, 255, 255, 0.58)',
+        surfaceStrong: android ? 'rgba(255, 255, 255, 0.98)' : 'rgba(255, 255, 255, 0.78)',
         inner: 'rgba(15, 23, 42, 0.045)',
         border: 'rgba(15, 23, 42, 0.09)',
         blur: 72,
@@ -129,7 +134,7 @@ export function Page({ children, onScrollActivity, footer, safeArea = false, scr
         style={{ backgroundColor: 'transparent' }}
         contentContainerStyle={[s.page, width < 700 && { paddingHorizontal: width < 350 ? 14 : width < 400 ? 16 : 18, paddingTop: 20, gap: width < 350 ? 14 : 16, paddingBottom: safeArea ? Math.max(156, insets.bottom + 132) : footer ? 140 : 132 }, tabletLandscape && { width: '100%', maxWidth: TABLET_CONTENT_MAX_WIDTH, alignSelf: 'center', paddingHorizontal: 34, paddingTop: 20, gap: 16, paddingBottom: Math.max(148, insets.bottom + 124) }]}
         onScroll={onScroll}
-        scrollEventThrottle={16}
+        scrollEventThrottle={onScrollActivity || onScrollOffset ? 32 : 64}
         bounces
         alwaysBounceVertical
         removeClippedSubviews={false}

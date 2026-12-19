@@ -1422,7 +1422,7 @@ export default function LogScreen() {
   </>;
 
   const isOled = C.bg === '#000000';
-  const glassCardBg = isOled ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.74)';
+  const glassCardBg = Platform.OS === 'android' ? (isOled ? 'rgba(22,24,34,0.94)' : 'rgba(255,255,255,0.94)') : isOled ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.74)';
   const glassBorder = isOled ? 'rgba(255,255,255,0.13)' : 'rgba(15,23,42,0.10)';
 
   const nutrientCard = (label: string, value: string, target: string, fraction: number, color: string, hero = false, index = 0) => {

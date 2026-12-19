@@ -4369,7 +4369,7 @@ export default function RoomChatScreen() {
 
   if (!activeRoom) {
     const isOled = colors.bg === '#000000';
-    const glassCardBg = isOled ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.72)';
+    const glassCardBg = Platform.OS === 'android' ? (isOled ? 'rgba(22,24,34,0.94)' : 'rgba(255,255,255,0.94)') : isOled ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.72)';
     const glassBorder = isOled ? 'rgba(255,255,255,0.13)' : 'rgba(15,23,42,0.10)';
     // Latest row closure for MemoSocialRow. Memo compares room, index,
     // actions, typing/recording slice and theme, so unrelated rerenders
@@ -4622,7 +4622,7 @@ export default function RoomChatScreen() {
         {loading && !rooms.length ? <SkeletonBubbles /> : null}
         <FlatList
           onScroll={roomListScroll}
-          scrollEventThrottle={16}
+          scrollEventThrottle={64}
           bounces
           initialNumToRender={8}
           maxToRenderPerBatch={6}
@@ -4947,12 +4947,12 @@ export default function RoomChatScreen() {
           messageScroll(event);
           const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
           atBottomRef.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 90;
-          if (atBottomRef.current) setNewBelowCount(0);
+          if (atBottomRef.current) setNewBelowCount(current => current === 0 ? current : 0);
         }}
         keyboardDismissMode="interactive"
         onViewableItemsChanged={handleViewableItems}
         viewabilityConfig={viewabilityConfig}
-        scrollEventThrottle={16}
+        scrollEventThrottle={64}
         bounces
         initialNumToRender={6}
         maxToRenderPerBatch={4}

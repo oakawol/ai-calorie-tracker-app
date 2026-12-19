@@ -1534,7 +1534,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         onScroll={handleCoachScroll}
-        scrollEventThrottle={16}
+        scrollEventThrottle={64}
         bounces
         initialNumToRender={12}
         maxToRenderPerBatch={8}
@@ -1770,7 +1770,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
               data={visibleConversations}
               keyExtractor={conversation => conversation.id}
               onScroll={drawerScroll}
-              scrollEventThrottle={16}
+              scrollEventThrottle={64}
               bounces
               initialNumToRender={10}
               maxToRenderPerBatch={6}

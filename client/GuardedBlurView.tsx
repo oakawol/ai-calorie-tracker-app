@@ -62,6 +62,9 @@ export interface GuardedBlurViewProps {
 }
 
 function GuardedBlurView({ intensity = 65, tint = 'dark', fallbackColor, tier = 'chrome' }: GuardedBlurViewProps) {
+  // Android cards already carry a near opaque surface, so a second tint
+  // layer per card is pure overdraw during scroll. Render nothing.
+  if (tier === 'card' && Platform.OS === 'android') return null;
   if (tier === 'card' || Platform.OS === 'android') {
     // Blur budget: real blur is chrome only (header, navbar, composer,
     // modal). Cards and list rows use a translucent tint on every
