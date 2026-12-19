@@ -3791,6 +3791,20 @@ export default function RoomChatScreen() {
         })
         .catch(() => undefined);
     }
+    if (album && album.length > 1) {
+      const idx = album.findIndex(item => item.id === message.id);
+      if (idx >= 0) {
+        const neighbors = [album[idx - 1], album[idx + 1]].filter((item): item is RoomMessage => !!item && !item.queued);
+        for (const neighbor of neighbors) {
+          if (!roomMediaThumbCachedUriSync(roomId, neighbor)) {
+            void roomImageThumbDataUri(roomId, neighbor.id, neighbor).catch(() => undefined);
+          }
+          if (!roomImagePreviewCachedUriSync(roomId, neighbor)) {
+            void roomImagePreviewFileUri(roomId, neighbor).catch(() => undefined);
+          }
+        }
+      }
+    }
     roomImageFileInfo(roomId, message, refresh)
       .then(info => {
         if (!isCurrent()) return;

@@ -4969,8 +4969,8 @@ async function makeRoomImageThumbnail(messageId, sourcePath) {
     try {
       await runFfmpeg([
         '-y', '-autorotate', '1', '-i', sourcePath, '-frames:v', '1',
-        '-vf', "scale=w='min(1080,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos",
-        '-q:v', '2', '-map_metadata', '-1', tempPath,
+        '-vf', "scale=w='min(720,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos",
+        '-q:v', '4', '-map_metadata', '-1', tempPath,
       ], 60000);
       if (!fs.statSync(tempPath).size) throw new Error('empty thumbnail');
       fs.renameSync(tempPath, thumbPath);
@@ -4995,6 +4995,19 @@ async function makeRoomImagePreview(messageId, sourcePath, mimeType, filterId = 
   return job;
 }
 async function makeRoomImagePreviewOnce(messageId, sourcePath, mimeType, filterId = 'original', intensity = 1, lensOverlayPath = null) {
+  if (mimeType === 'image/gif' && filterId === 'original' && !lensOverlayPath) {
+    try {
+      const outputPath = path.join(CHAT_MEDIA_DIR, `${messageId}.preview-v4.gif`);
+      const tempPath = `${outputPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}.gif`;
+      await fs.promises.copyFile(sourcePath, tempPath);
+      const bytes = (await fs.promises.stat(tempPath)).size;
+      if (!bytes) throw new Error('empty preview');
+      await fs.promises.rename(tempPath, outputPath);
+      return { outputPath, mimeType: 'image/gif', bytes };
+    } catch {
+      return null;
+    }
+  }
   const keepAlpha = ['image/png', 'image/gif', 'image/webp', 'image/svg+xml'].includes(mimeType);
   const previewMime = keepAlpha ? 'image/png' : 'image/jpeg';
   const ext = keepAlpha ? 'png' : 'jpg';
@@ -5010,13 +5023,13 @@ async function makeRoomImagePreviewOnce(messageId, sourcePath, mimeType, filterI
       await runFfmpeg([
         '-y', '-autorotate', '1', '-i', sourcePath, '-i', lensOverlayPath, '-filter_complex', graph,
         '-frames:v', '1', '-map_metadata', '-1',
-        ...(keepAlpha ? ['-compression_level', '9'] : ['-q:v', '2']),
+        ...(keepAlpha ? ['-compression_level', '3'] : ['-q:v', '3']),
         tempPath,
       ], 120000);
     } else {
       await runFfmpeg([
         '-y', '-autorotate', '1', '-i', sourcePath, '-frames:v', '1', '-vf', filter, '-map_metadata', '-1',
-        ...(keepAlpha ? ['-compression_level', '9'] : ['-q:v', '2']),
+        ...(keepAlpha ? ['-compression_level', '3'] : ['-q:v', '3']),
         tempPath,
       ], 120000);
     }

@@ -3730,7 +3730,7 @@ test('old cloud photo regenerates sharp thumb and preview from R2 original', asy
   const thumbResponse = await fetch(`${base}/rooms/${roomId}/messages/${messageId}/thumb`, { headers, redirect: 'manual' });
   assert.equal(thumbResponse.status, 200);
   const thumb = Buffer.from(await thumbResponse.arrayBuffer());
-  assert.ok(Math.max(...Object.values(dimensions(thumb))) > 720);
+  assert.ok(Math.max(...Object.values(dimensions(thumb))) === 720);
 
   const previewResponse = await fetch(`${base}/rooms/${roomId}/messages/${messageId}/preview`, { headers, redirect: 'manual' });
   assert.equal(previewResponse.status, 200);
@@ -3882,7 +3882,7 @@ test('chat photo three copies thumb preview original and lazy preview backfill',
 
   const thumb = Buffer.from(await (await fetch(`${base}/rooms/${room.id}/messages/${image.id}/thumb`, { headers: h2 })).arrayBuffer());
   const thumbSize = dimensions(thumb);
-  assert.ok(Math.max(thumbSize.width, thumbSize.height) <= 1080 && Math.max(thumbSize.width, thumbSize.height) > 720, `thumb ${thumbSize.width}x${thumbSize.height}`);
+  assert.ok(Math.max(thumbSize.width, thumbSize.height) <= 720 && Math.max(thumbSize.width, thumbSize.height) > 480, `thumb ${thumbSize.width}x${thumbSize.height}`);
 
   const previewResponse = await fetch(`${base}/rooms/${room.id}/messages/${image.id}/preview`, { headers: h2 });
   assert.equal(previewResponse.status, 200);

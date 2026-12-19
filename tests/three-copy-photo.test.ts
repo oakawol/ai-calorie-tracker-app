@@ -8,13 +8,14 @@ const server = read('server/calorie-api/server.mjs');
 const mediaCache = read('src/lib/chatMediaCache.ts');
 
 describe('three copy chat photo', () => {
-  it('server makes a near original 1080px thumbnail and a 2048px preview on upload', () => {
-    expect(server).toContain("scale=w='min(1080,iw)':h='min(1080,ih)'");
+  it('server makes a fast 720px thumbnail and a 2048px preview on upload', () => {
+    expect(server).toContain("scale=w='min(720,iw)':h='min(720,ih)'");
     expect(server).toContain("scale=w='min(2048,iw)':h='min(2048,ih)'");
     expect(server).toContain('makeRoomImagePreview(row.id, finalPath, mimeType');
     expect(server).toContain('makeRoomImageThumbnail(row.id, finalPath)');
     expect(server).toContain('media_preview_mime = ?, media_preview_bytes = ?');
-    expect(server).toContain("'-q:v', '2'");
+    expect(server).toContain("'-q:v', '4'");
+    expect(server).toContain("'-q:v', '3'");
     expect(server).toContain('preview: { ...preview, version: 4 }');
     expect(roomChat).toContain('-preview-v4');
     expect(mediaCache).toContain('${kind}-thumb-v4');
