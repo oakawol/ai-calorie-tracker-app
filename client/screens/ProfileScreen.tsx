@@ -37,6 +37,7 @@ export default function ProfileScreen() {
   const [savedGoalProfile, setSavedGoalProfile] = useState<Profile>(n.profile);
   const goalDirty = !sameGoalProfile(p, savedGoalProfile);
   const [message, setMessage] = useState('');
+  const [messageIsError, setMessageIsError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteText, setDeleteText] = useState('');
@@ -119,6 +120,7 @@ export default function ProfileScreen() {
       setWaterGoal(journeySource.waterGoal);
       setWeightGoal(journeySource.weightGoal);
       setMessage('');
+      setMessageIsError(false);
       setRawFields({});
       setConfirmDelete(false);
       setDeleteText('');
@@ -161,10 +163,13 @@ export default function ProfileScreen() {
   const act = async (fn: () => Promise<unknown>, success: string) => {
     setBusy(true);
     setMessage('');
+    setMessageIsError(false);
     try {
       const result = await fn();
+      setMessageIsError(false);
       setMessage(typeof result === 'string' ? result : success);
     } catch (e) {
+      setMessageIsError(true);
       setMessage(e instanceof Error ? e.message : 'Something went wrong.');
     } finally {
       setBusy(false);
@@ -229,10 +234,11 @@ export default function ProfileScreen() {
 
   const saveJourney = () => {
     const parsed = [fatLossRate, proteinGoal, fiberGoal, stepsGoal, waterGoal, weightGoal].map(value => Number(value));
-    if (parsed.some(value => !Number.isFinite(value) || value <= 0)) { setMessage('Enter valid positive numbers for every journey target.'); return; }
+    if (parsed.some(value => !Number.isFinite(value) || value <= 0)) { setMessageIsError(true); setMessage('Enter valid positive numbers for every journey target.'); return; }
     const targetKg = weightKgFromInput(Number(weightGoal), unitSystem);
     const waterMl = waterUnit === 'floz' ? waterMlFromInput(Number(waterGoal), waterUnit) : Number(waterGoal) * 1000;
     if (Number(proteinGoal) > 500 || Number(fiberGoal) > 200 || Number(stepsGoal) > 30000 || waterMl > 10000 || targetKg < 30 || targetKg > 400 || weeklyRateKgFromInput(Number(fatLossRate), unitSystem) > 1) {
+      setMessageIsError(true);
       setMessage('Check your journey targets. Protein up to 500 g, fiber up to 200 g, steps up to 30,000, water up to 10 litres and weight goal between 30 and 400 kg.');
       return;
     }
@@ -287,7 +293,7 @@ export default function ProfileScreen() {
         </View>
       </Card>
 
-      {!!message && <View style={{ backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.green, borderRadius: 14, padding: 12 }}><Text accessibilityRole="alert" style={[s.sub, { color: C.text }]}>{message}</Text></View>}
+      {!!message && <View style={{ backgroundColor: C.cardInner, borderWidth: 1, borderColor: messageIsError ? C.danger : C.green, borderRadius: 14, padding: 12 }}><Text accessibilityRole="alert" style={[s.sub, { color: messageIsError ? C.danger : C.text }]}>{message}</Text></View>}
       <ProfileSection id="profile-photo" title="Profile photo" summary={hasProfilePhoto ? 'Your photo is showing in header, Social and chat' : 'Add your photo or keep your initials'} icon={<ImagePlus color={C.periwinkle} size={22} />} {...sectionProps('profile-photo')}>
         <ProfilePhotoEditor embedded />
       </ProfileSection>
@@ -344,7 +350,7 @@ export default function ProfileScreen() {
               void (async () => {
                 await n.updateProfile({ dynamicCalories: value });
                 await n.updateAppSettings({ dynamicCalories: value });
-              })().catch((error) => setMessage(error instanceof Error ? error.message : 'Dynamic Calories could not save.'));
+              })().catch((error) => { setMessageIsError(true); setMessage(error instanceof Error ? error.message : 'Dynamic Calories could not save.'); });
             }}
             trackColor={{ true: C.green, false: C.line }}
             thumbColor="#FFFFFF"
@@ -425,6 +431,10 @@ export default function ProfileScreen() {
               for (const field of GOAL_FIELDS) {
                 if (field !== 'displayName') (merged as unknown as Record<string, unknown>)[field] = p[field];
               }
+              if (!Number.isFinite(merged.age) || merged.age < 13 || merged.age > 120) throw new Error('Enter an age between 13 and 120.');
+              if (!Number.isFinite(merged.height) || merged.height < 100 || merged.height > 250) throw new Error('Enter a height between 100 and 250 cm.');
+              if (!Number.isFinite(merged.weight) || merged.weight < 30 || merged.weight > 400) throw new Error('Enter a weight between 30 and 400 kg.');
+              if (!Number.isFinite(merged.targetWeight) || merged.targetWeight < 30 || merged.targetWeight > 400) throw new Error('Enter a target weight between 30 and 400 kg.');
               await n.updateGoals(calculateGoals(merged), merged);
               setP(merged);
               setSavedGoalProfile(merged);
@@ -497,7 +507,7 @@ export default function ProfileScreen() {
           )}
         </ProfileSection>
       </>)}
-      {!!message && <View style={{ backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.green, borderRadius: 14, padding: 12 }}><Text accessibilityRole="alert" style={[s.sub, { color: C.text }]}>{message}</Text></View>}
+      {!!message && <View style={{ backgroundColor: C.cardInner, borderWidth: 1, borderColor: messageIsError ? C.danger : C.green, borderRadius: 14, padding: 12 }}><Text accessibilityRole="alert" style={[s.sub, { color: messageIsError ? C.danger : C.text }]}>{message}</Text></View>}
       <View style={{ height: 64 }} />
     </Page>
   );

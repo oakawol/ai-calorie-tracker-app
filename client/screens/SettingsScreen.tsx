@@ -285,9 +285,13 @@ export default function SettingsScreen() {
     if (openSection !== 'Chat Media') return;
     setChatMediaStats(chatMediaCacheStats(n.user?.id));
     let alive = true;
-    void videoStorageStatus().then(status => {
-      if (alive) setCloudVideoStorage(status);
-    });
+    void videoStorageStatus()
+      .then(status => {
+        if (alive) setCloudVideoStorage(status);
+      })
+      .catch(() => {
+        if (alive) setCloudVideoStorage(null);
+      });
     return () => { alive = false; };
   }, [n.user?.id, openSection]);
 

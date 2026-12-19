@@ -240,7 +240,7 @@ export default React.memo(function IndoreWeather() {
                   <View key={i} style={{ flex: 1, height: 62, borderRadius: 14, backgroundColor: glassTokens(C).inner }} />
                 ))}
               </View>
-              <Text style={{ color: C.muted, fontSize: 12.5, lineHeight: 18, fontWeight: '700', textAlign: 'center' }}>No temperature is shown until real weather arrives.</Text>
+              <Text style={{ color: C.muted, fontSize: 12.5, lineHeight: 18, fontWeight: '700', textAlign: 'center' }}>Loading weather · No temperature is shown until real weather arrives.</Text>
             </View> : <View style={{ alignItems: 'center', gap: 10, paddingVertical: 24 }}>
               <Cloud color={C.muted} size={38} />
               <Text style={{ color: C.text, fontSize: 17, lineHeight: 22, fontWeight: '900', textAlign: 'center' }}>Weather unavailable</Text>

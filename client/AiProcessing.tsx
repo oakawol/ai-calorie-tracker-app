@@ -396,6 +396,8 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
   const jobsRef = useRef(new Map<string, InternalJob>());
   const [jobs, setJobs] = useState<AiJobSnapshot[]>([]);
   const [aiCoachChatOpenCount, setAiCoachChatOpenCount] = useState(0);
+  const aiCoachChatOpenRef = useRef(false);
+  aiCoachChatOpenRef.current = aiCoachChatOpenCount > 0;
 
   const setAiCoachChatOpen = useCallback((open: boolean) => {
     setAiCoachChatOpenCount(current => Math.max(0, current + (open ? 1 : -1)));
@@ -517,7 +519,7 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
         current.status = 'ready';
         if (current.showTimer) clearTimeout(current.showTimer);
         void hapticGoalCelebration();
-        if (current.foreground) deliverResult(current);
+        if (current.foreground && !aiCoachChatOpenRef.current) deliverResult(current);
         else sync();
       })
       .catch(error => {

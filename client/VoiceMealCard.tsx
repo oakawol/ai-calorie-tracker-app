@@ -126,16 +126,11 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   const audioModeSetRef = useRef(false);
   const recorderRef = useRef(recorder);
   recorderRef.current = recorder;
-  useEffect(() => () => {
-    if (rerecordTimerRef.current) clearTimeout(rerecordTimerRef.current);
-    if (finishTimerRef.current) clearTimeout(finishTimerRef.current);
-  }, []);
-
-  const liveText = useMemo(() => liveTranscriptText(finalRef.current, interimRef.current), [transcript, stage]);
-  const displayText = stage === 'listening' ? (liveText || transcript) : transcript;
-  const mealLabel = MEALS.find(item => item.id === meal)?.label ?? 'Lunch';
-
+  const lastLevelAtRef = useRef(0);
   const pushLevel = useCallback((level: number) => {
+    const now = Date.now();
+    if (now - lastLevelAtRef.current < 75) return;
+    lastLevelAtRef.current = now;
     setLevels(current => [...current.slice(-27), Math.max(0.06, Math.min(1, level))]);
   }, []);
 
@@ -275,6 +270,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   const finishLive = useCallback((generation: number, forceFallback = false) => {
     if (generation !== generationRef.current || liveFinishedRef.current) return;
     liveFinishedRef.current = true;
+    if (finishTimerRef.current) { clearTimeout(finishTimerRef.current); finishTimerRef.current = null; }
     clearTimer();
     stopNative();
     closeSocket();
@@ -297,6 +293,24 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     setBusy(false);
     setError('No meal was understood. Please record again.');
   }, [clearAudio, clearTimer, closeSocket, stopNative, transcribeRecorded]);
+
+  const liveText = useMemo(() => liveTranscriptText(finalRef.current, interimRef.current), [transcript, stage]);
+  const displayText = stage === 'listening' ? (liveText || transcript) : transcript;
+  const mealLabel = MEALS.find(item => item.id === meal)?.label ?? 'Lunch';
+
+  useEffect(() => () => {
+    generationRef.current += 1;
+    if (rerecordTimerRef.current) { clearTimeout(rerecordTimerRef.current); rerecordTimerRef.current = null; }
+    if (finishTimerRef.current) { clearTimeout(finishTimerRef.current); finishTimerRef.current = null; }
+    clearTimer();
+    stopNative();
+    closeSocket();
+    try { if (recorderRef.current.isRecording) void recorderRef.current.stop().catch(() => undefined); } catch { /* gone */ }
+    if (audioModeSetRef.current) {
+      audioModeSetRef.current = false;
+      void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+    }
+  }, [clearTimer, closeSocket, stopNative]);
 
   const flushMic = useCallback(() => {
     const socket = socketRef.current;
@@ -360,8 +374,8 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       pushLevel(pcm16WaveformLevel(copy));
       if (sendBytesRef.current >= 3200) flushMic();
     });
-    const inputSub = native.addExpoTwoWayAudioEventListener('onInputVolumeLevelData', event => {
-      if (generation === generationRef.current) pushLevel(Number(event.data) || 0);
+    const inputSub = native.addExpoTwoWayAudioEventListener('onInputVolumeLevelData', () => {
+      // Waveform level is already driven (throttled) from onMicrophoneData.
     });
     const interruptionSub = native.addExpoTwoWayAudioEventListener('onAudioInterruption', event => {
       if (generation === generationRef.current && (event.data === 'began' || event.data === 'blocked')) {

@@ -448,7 +448,7 @@ export default function ProgressScreen() {
         waterLitres={n.waterLogs.filter((log) => log.date >= shiftDate(today, -6) && log.date <= today).reduce((sum, log) => sum + log.amountMl, 0) / 1000}
       />
 
-      <Modal visible={open} transparent statusBarTranslucent animationType="fade" onRequestClose={() => setOpen(false)}>
+      <Modal visible={open} transparent statusBarTranslucent animationType="fade" onRequestClose={() => { setOpen(false); setError(''); }}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.56)', justifyContent: 'center', paddingHorizontal: compact ? 14 : 24, paddingTop: insets.top + 14, paddingBottom: insets.bottom + 14 }}>
           <Card style={{ width: '100%', maxWidth: 440, alignSelf: 'center' }}>
             <Text style={s.label}>A moment to check in</Text>
@@ -461,19 +461,19 @@ export default function ProgressScreen() {
               setSavingWeight(true);
               void n.addWeight(value).then(() => { const reached = n.profile.goal === 'lose' ? value <= n.profile.targetWeight : n.profile.goal === 'gain' ? value >= n.profile.targetWeight : Math.abs(value - n.profile.targetWeight) < 0.05; if (reached) { setGoalCelebration(count => count + 1); void hapticGoalCelebration(); void playCelebrationChime(); } setOpen(false); setWeight(''); setError(''); }).catch((saveError) => setError(saveError instanceof Error ? saveError.message : String(saveError))).finally(() => setSavingWeight(false));
             }} />
-            <Button title="Cancel" secondary onPress={() => setOpen(false)} />
+            <Button title="Cancel" secondary onPress={() => { setOpen(false); setError(''); }} />
           </Card>
         </KeyboardAvoidingView>
       </Modal>
 
-      <Modal visible={cameraOpen} animationType="slide" onRequestClose={() => setCameraOpen(false)}>
+      <Modal visible={cameraOpen} animationType="slide" onRequestClose={() => { setCameraOpen(false); setError(''); }}>
         <View style={{ flex: 1, backgroundColor: C.bg, paddingHorizontal: compact ? 16 : 20, paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16, gap: 14, justifyContent: 'center' }}>
           <Text style={s.label}>Progress photo</Text>
           <Text style={s.sub}>Same light and same pose each time makes change easy to see.</Text>
           {permission?.granted && <CameraView ref={camera} style={{ height: Math.min(460, Math.max(200, Math.min(width * 1.18, windowHeight - insets.top - insets.bottom - 250))), width: '100%', borderRadius: 20, overflow: 'hidden' }} facing="back" />}
           {!!error && <FeedbackBanner kind="error" message={error} />}
           <Button title={photoBusy ? 'Saving photo' : 'Capture and save'} disabled={photoBusy} onPress={() => void capturePhoto()} />
-          <Button title="Cancel" secondary onPress={() => setCameraOpen(false)} />
+          <Button title="Cancel" secondary onPress={() => { setCameraOpen(false); setError(''); }} />
         </View>
       </Modal>
     </Page>

@@ -72,7 +72,7 @@ describe('Meal card image generation layout', () => {
   it('keeps food row height and text width stable', () => {
     const log = readFileSync('client/screens/LogScreen.tsx', 'utf8');
     expect(log).toContain('minHeight: 72');
-    expect(log).toContain("width: 76, flexShrink: 0");
+    expect(log).toContain("minWidth: 76, flexShrink: 0");
     expect(log).toContain('<Text numberOfLines={2} style={s.label}>{entry.name}</Text>');
   });
 });

@@ -96,6 +96,10 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
   useEffect(() => {
     if (!visible) {
       prevVisibleRef.current = false;
+      if (focusTimer.current) {
+        clearTimeout(focusTimer.current);
+        focusTimer.current = null;
+      }
       return;
     }
     const justOpened = !prevVisibleRef.current;
@@ -110,10 +114,6 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
         const timer = setTimeout(() => { void pickGallery(); }, 350);
         return () => clearTimeout(timer);
       }
-    }
-    if (!visible && focusTimer.current) {
-      clearTimeout(focusTimer.current);
-      focusTimer.current = null;
     }
     if (permission && !permission.granted && permission.canAskAgain) {
       void requestPermission().catch(() => undefined);
@@ -307,6 +307,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
             } finally { pickingRef.current = false; setBusy(false); }
           })();
         };
+        input.oncancel = () => { pickingRef.current = false; setBusy(false); };
         input.click();
         return;
       }
