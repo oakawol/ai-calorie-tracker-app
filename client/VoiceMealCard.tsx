@@ -113,6 +113,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
   const readyRef = useRef(false);
   const stoppingRef = useRef(false);
   const liveFinishedRef = useRef(false);
+  const liveFailedRef = useRef(false);
   const fallbackStartedRef = useRef(false);
   const recordedPayloadRef = useRef<VoiceAudioPayload | null>(null);
   const pendingActionRef = useRef<'transcribe' | 'parse' | null>(null);
@@ -177,6 +178,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     interimRef.current = '';
     stoppingRef.current = false;
     liveFinishedRef.current = false;
+    liveFailedRef.current = false;
     fallbackStartedRef.current = false;
     pendingActionRef.current = null;
     setStage('idle');
@@ -200,7 +202,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', value => {
-      if (value !== 'active' && stage === 'listening') reset();
+      if (value === 'background' && stage === 'listening') reset();
     });
     return () => sub.remove();
   }, [reset, stage]);
@@ -295,6 +297,16 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     socket.send(JSON.stringify({ type: 'audio', data: bytesToBase64(joined) }));
   }, []);
 
+  const markLiveUnavailable = useCallback((generation: number) => {
+    if (generation !== generationRef.current || stoppingRef.current || liveFailedRef.current) return;
+    // Live words are optional. A socket, upstream or interruption failure
+    // must never stop the microphone: PCM keeps recording on the phone and
+    // Stop transcribes the recorded audio instead.
+    liveFailedRef.current = true;
+    readyRef.current = false;
+    closeSocket();
+  }, [closeSocket]);
+
   const startLive = useCallback(async (generation: number) => {
     const nativeLoad = loadNativeAudio();
     const expoLoad = loadExpoAudio();
@@ -339,7 +351,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     });
     const interruptionSub = native.addExpoTwoWayAudioEventListener('onAudioInterruption', event => {
       if (generation === generationRef.current && (event.data === 'began' || event.data === 'blocked')) {
-        finishLive(generation, true);
+        markLiveUnavailable(generation);
       }
     });
     subscriptionsRef.current = [micSub, inputSub, interruptionSub].filter(Boolean) as Array<{ remove?: () => void }>;
@@ -358,7 +370,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     socketRef.current = socket;
     socket.onopen = () => {
       if (generation !== generationRef.current || socketRef.current !== socket) return;
-      try { socket.send(JSON.stringify({ type: 'auth', token })); } catch { finishLive(generation, false); }
+      try { socket.send(JSON.stringify({ type: 'auth', token })); } catch { markLiveUnavailable(generation); }
     };
     socket.onmessage = event => {
       if (generation !== generationRef.current) return;
@@ -386,19 +398,16 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
         if (typeof payload.transcript === 'string' && payload.transcript.trim()) {
           finalRef.current = appendFinalTranscript(finalRef.current, payload.transcript);
         }
-        finishLive(generation, false);
+        if (stoppingRef.current) finishLive(generation, false);
+        else markLiveUnavailable(generation);
         return;
       }
-      if (type === 'error') finishLive(generation, true);
+      if (type === 'error') markLiveUnavailable(generation);
     };
-    socket.onerror = () => {
-      if (generation === generationRef.current && !stoppingRef.current) finishLive(generation, true);
-    };
-    socket.onclose = () => {
-      if (generation === generationRef.current && !stoppingRef.current) finishLive(generation, true);
-    };
+    socket.onerror = () => markLiveUnavailable(generation);
+    socket.onclose = () => markLiveUnavailable(generation);
     return true;
-  }, [finishLive, flushMic, pushLevel, stopNative]);
+  }, [finishLive, flushMic, markLiveUnavailable, pushLevel, stopNative]);
 
   const startRecorded = useCallback(async (generation: number) => {
     const permission = await AudioModule.requestRecordingPermissionsAsync();
@@ -423,6 +432,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     interimRef.current = '';
     stoppingRef.current = false;
     liveFinishedRef.current = false;
+    liveFailedRef.current = false;
     fallbackStartedRef.current = false;
     pendingActionRef.current = null;
     setTranscript('');
@@ -471,6 +481,11 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     const generation = generationRef.current;
     clearTimer();
     void hapticStrongSelection();
+    if (liveMode && liveFailedRef.current) {
+      stopNative();
+      await transcribeRecorded(generation);
+      return;
+    }
     if (liveMode) {
       flushMic();
       try { socketRef.current?.send(JSON.stringify({ type: 'audio_end' })); } catch { /* fallback below */ }

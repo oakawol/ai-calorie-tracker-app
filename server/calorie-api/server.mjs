@@ -6213,7 +6213,7 @@ function handleTranscribeLiveSocket(req, socket) {
           clearTimeout(setupTimer);
           send({ type: 'ready', model: GEMINI_TRANSCRIBE_LIVE_MODEL, maxSeconds: 180 });
           armIdle();
-          maxTimer = setTimeout(() => finish('time_limit', 'Voice logging reached 3 minutes.'), 65000);
+          maxTimer = setTimeout(() => finish('time_limit', 'Voice logging reached 3 minutes.'), 185000);
           maxTimer.unref?.();
           return;
         }
@@ -6254,7 +6254,11 @@ function handleTranscribeLiveSocket(req, socket) {
       if (!row || row.expires_at < now()) { finish('auth_error', 'Sign in again to use voice logging.'); return; }
       if (!GEMINI_API_KEY) { finish('not_configured', 'Voice logging is not switched on on the server yet.'); return; }
       user = { id: row.id, email: row.email };
-      if (transcribeLiveSockets.has(user.id)) { finish('already_active', 'Voice logging is already open on another screen.'); return; }
+      const previousLiveSocket = transcribeLiveSockets.get(user.id);
+      if (previousLiveSocket && previousLiveSocket !== socket) {
+        transcribeLiveSockets.delete(user.id);
+        try { previousLiveSocket.destroy(); } catch { /* stale socket */ }
+      }
       if (transcribeLiveSockets.size >= 3) { finish('busy', 'Voice logging is busy right now. Please try again shortly.'); return; }
       if (!rateLimit(`transcribe-live-user-hour:${user.id}`, 40, 3600000) ||
           !rateLimit(`transcribe-live-user-day:${user.id}`, 200, 86400000) ||
