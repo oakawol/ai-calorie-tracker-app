@@ -1700,7 +1700,7 @@ function cleanPhotoEstimate(estimate, kind) {
   }
   return clean;
 }
-async function cohereVisionJson(prompt, images) {
+async function cohereVisionJson(prompt, images, maxTokens = 1600) {
   if (!COHERE_API_KEY) throw new ScannerError(503, 'Command A Vision is not configured on the server.', 'scanner_not_configured');
   let response;
   try {
@@ -1718,7 +1718,7 @@ async function cohereVisionJson(prompt, images) {
           ]),
         ] }],
         temperature: 0.1,
-        max_tokens: 1600,
+        max_tokens: maxTokens,
         response_format: { type: 'json_object' },
       }),
     });
@@ -1744,7 +1744,7 @@ async function cohereVisionEstimate(prompt, images, options = {}) {
   console.log(`meal scan provider=cohere model=${COHERE_VISION_MODEL}`);
   return validated;
 }
-async function vercelVisionJson(prompt, images) {
+async function vercelVisionJson(prompt, images, maxTokens = 2400) {
   if (!AI_GATEWAY_API_KEY) throw new ScannerError(503, 'Qwen3.7 Flash is not configured on the server.', 'scanner_not_configured');
   let response;
   try {
@@ -1833,7 +1833,7 @@ function parseModelJsonAnswer(answer) {
   }
   throw new ScannerError(502, 'No meal estimate was returned. Try a clearer photo.', 'scanner_no_estimate');
 }
-async function pollinationsChatJson(content, reasoningEffort = 'medium') {
+async function pollinationsChatJson(content, reasoningEffort = 'medium', maxTokens = 2400) {
   if (!POLLINATIONS_API_KEY) throw new ScannerError(503, 'GPT-6 Luna is not configured on the server.', 'scanner_not_configured');
   let response;
   try {
@@ -1845,7 +1845,7 @@ async function pollinationsChatJson(content, reasoningEffort = 'medium') {
         model: POLLINATIONS_MODEL,
         messages: [{ role: 'user', content }],
         temperature: 0.1,
-        max_tokens: 2400,
+        max_tokens: maxTokens,
         reasoning_effort: reasoningEffort,
         response_format: { type: 'json_object' },
       }),
@@ -1863,14 +1863,14 @@ async function pollinationsChatJson(content, reasoningEffort = 'medium') {
   const payload = await response.json().catch(() => null);
   return parseModelJsonAnswer(payload?.choices?.[0]?.message?.content);
 }
-async function pollinationsVisionJson(prompt, images) {
+async function pollinationsVisionJson(prompt, images, reasoningEffort = 'medium', maxTokens = 2400) {
   return pollinationsChatJson([
     { type: 'text', text: `${prompt}\nReturn only the JSON object. No markdown. No explanation.` },
     ...images.flatMap((image, index) => [
       { type: 'text', text: image.role === 'front' ? 'Image 1 is the front of the pack.' : image.role === 'back_label' ? 'Image 2 is the back nutrition label.' : `Image ${index + 1}.` },
       { type: 'image_url', image_url: { url: `data:${image.mimeType};base64,${image.imageBase64}` } },
     ]),
-  ]);
+  ], reasoningEffort, maxTokens);
 }
 async function pollinationsVisionEstimate(prompt, images, options = {}) {
   const estimate = await pollinationsVisionJson(prompt, images);
@@ -1925,6 +1925,70 @@ function cleanPacketIdentity(value) {
     ...(Array.isArray(value.claims) ? { claims: value.claims.filter(claim => typeof claim === 'string' && claim.trim()).map(claim => claim.trim().slice(0, 120)).slice(0, 8) } : {}),
     ...(number('printed_per_serve_calories', 20000) ? { printed_per_serve_calories: Math.round(number('printed_per_serve_calories', 20000)) } : {}),
   };
+}
+
+const SCANNER_IDENTITY_PROMPT = `Identify the food in this photo as fast as possible. Do not estimate nutrition, calories, macros, portion weight or pack weight.
+First check food is visible. If only a person, animal, object, clothing, scenery, document or screen is visible, return food_type "not_food", food_name "Not food", description "This photo does not show food." and confidence "high". Never guess a dish from colours or clothing. A person near visible food is still food.
+For packaged food, food_name must be the exact printed brand, product and variant. For a home meal, name the visible dishes plainly. description is one short friendly sentence about what it is, with no nutrition numbers and no macro claims.
+Return only JSON with food_type, food_name, brand, product_variant, description and confidence. Omit brand and product_variant when none.`;
+const SCANNER_IDENTITY_SCHEMA = {
+  type: 'object',
+  properties: {
+    food_type: { type: 'string', enum: ['packet', 'back_label', 'home_meal', 'mixed', 'unclear', 'not_food'] },
+    food_name: { type: 'string' }, brand: { type: 'string' }, product_variant: { type: 'string' },
+    description: { type: 'string' }, confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+  },
+  required: ['food_type', 'food_name', 'description', 'confidence'],
+};
+function cleanScannerIdentity(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value.food_type === 'not_food') return null;
+  const bad = new Set(['null', 'undefined', 'unknown', 'none', 'nan', 'not food', 'meal', 'food']);
+  const text = (field, max) => {
+    if (typeof value[field] !== 'string') return '';
+    const clean = value[field].replace(/\s+/g, ' ').trim().slice(0, max);
+    return clean && !bad.has(clean.toLowerCase()) ? clean : '';
+  };
+  const brand = text('brand', 120);
+  const foodName = text('food_name', 300) || [brand, text('product_variant', 120)].filter(Boolean).join(' ');
+  if (!foodName) return null;
+  let description = text('description', 220);
+  if (/\b\d+(?:\.\d+)?\s*(?:kcal|calories?|g|mg)\b|\b(?:protein|carbs?|fat|fiber|sugar|sodium)\b/i.test(description)) description = '';
+  if (!description) description = `That looks like ${foodName}. Loading the exact macros in the background.`;
+  return {
+    foodName,
+    description,
+    ...(text('food_type', 40) ? { foodType: text('food_type', 40) } : {}),
+    ...(brand ? { brand } : {}),
+    confidence: ['high', 'medium', 'low'].includes(value.confidence) ? value.confidence : 'medium',
+  };
+}
+async function photoIdentity(images) {
+  const parts = [
+    { text: SCANNER_IDENTITY_PROMPT },
+    ...images.flatMap((image, index) => [
+      { text: image.role === 'front' ? 'Image 1 is the front of the pack.' : image.role === 'back_label' ? 'Image 2 is the back nutrition label.' : `Image ${index + 1}.` },
+      { inlineData: { mimeType: image.mimeType, data: image.imageBase64 } },
+    ]),
+  ];
+  const attempts = [
+    ...(POLLINATIONS_API_KEY ? [{ provider: 'pollinations', model: POLLINATIONS_MODEL, run: () => pollinationsVisionJson(SCANNER_IDENTITY_PROMPT, images, 'low', 220) }] : []),
+    ...(AI_GATEWAY_API_KEY ? [{ provider: 'vercel', model: AI_GATEWAY_MODEL, run: () => vercelVisionJson(SCANNER_IDENTITY_PROMPT, images, 220) }] : []),
+    { provider: 'gemini', model: GEMINI_MODEL, run: () => geminiJson(parts, SCANNER_IDENTITY_SCHEMA, GEMINI_MODEL) },
+    { provider: 'cohere', model: COHERE_VISION_MODEL, run: () => cohereVisionJson(SCANNER_IDENTITY_PROMPT, images, 220) },
+  ];
+  for (const attempt of attempts) {
+    try {
+      const identity = cleanScannerIdentity(await attempt.run());
+      if (identity) {
+        console.log(`meal scan identity fast provider=${attempt.provider} model=${attempt.model}`);
+        return identity;
+      }
+      logScannerAttempt('meal scan identity fast', attempt.provider, attempt.model, 'rejected', 'identity_not_found', 'not_food_or_unknown');
+    } catch (error) {
+      logScannerAttemptFailure('meal scan identity fast', attempt.provider, attempt.model, error);
+    }
+  }
+  return null;
 }
 async function packetIdentityRescue(images, kind) {
   const parts = [
@@ -2035,15 +2099,15 @@ async function photoEstimate(prompt, images, kind = 'photo') {
   throw new ScannerError(502, 'Meal scanning could not finish. Please tap Analyze meal again. If it still fails, try a clearer photo.', 'scanner_retry');
 }
 
-function scannerGate(req, res, user, ip) {
+function scannerGate(req, res, user, ip, countScan = true) {
   if (!user) { json(res, 401, { error: 'Sign in with your Oakawol email account to use the server scanner, or add your own Gemini key in Settings.', code: 'scanner_sign_in_required' }); return false; }
   if (!GEMINI_API_KEY && !COHERE_API_KEY && !AI_GATEWAY_API_KEY && !POLLINATIONS_API_KEY) {
     json(res, 503, { error: 'Server scanner is not configured yet. Use your own Gemini key in Settings for now.', code: 'scanner_not_configured' });
     return false;
   }
-  if (!rateLimit(`scanner-ip:${ip}`, SCANNER_IP_HOURLY_LIMIT, 3600000) ||
+  if (countScan && (!rateLimit(`scanner-ip:${ip}`, SCANNER_IP_HOURLY_LIMIT, 3600000) ||
       !rateLimit(`scanner-user-hour:${user.id}`, SCANNER_USER_HOURLY_LIMIT, 3600000) ||
-      !rateLimit(`scanner-user-day:${user.id}`, SCANNER_USER_DAILY_LIMIT, 86400000)) {
+      !rateLimit(`scanner-user-day:${user.id}`, SCANNER_USER_DAILY_LIMIT, 86400000))) {
     json(res, 429, { error: 'Too many scans. Wait a while and try again, or use your own Gemini key in Settings.', code: 'scanner_rate_limited' });
     return false;
   }
@@ -9221,6 +9285,25 @@ const server = http.createServer(async (req, res) => {
       } catch (error) {
         if (error instanceof ScannerError) return json(res, error.status, { error: error.message, code: error.code });
         if (error?.message === 'too large') return json(res, 413, { error: 'That message is too long.', code: 'chat_too_large' });
+        throw error;
+      }
+    }
+    if (req.method === 'POST' && url.pathname === '/scanner/identity') {
+      if (!scannerGate(req, res, user, ip, false)) return;
+      if (!rateLimit(`scanner-identity-user-hour:${user.id}`, SCANNER_USER_HOURLY_LIMIT * 2, 3600000) ||
+          !rateLimit(`scanner-identity-ip:${ip}`, SCANNER_IP_HOURLY_LIMIT * 2, 3600000)) {
+        return json(res, 429, { error: 'Too many scans. Wait a while and try again.', code: 'scanner_rate_limited' });
+      }
+      try {
+        const body = await readBody(req, SCANNER_BODY_MAX_BYTES);
+        if (!body || typeof body !== 'object' || Array.isArray(body)) return json(res, 400, { error: 'Send a JSON meal scan request.' });
+        const mimeType = String(body.mimeType || 'image/jpeg');
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) return json(res, 400, { error: 'Use a JPEG, PNG, or WebP meal photo.' });
+        const identity = await photoIdentity([{ mimeType, imageBase64: decodeScannerMedia(body.imageBase64, 'meal photo') }]);
+        return json(res, 200, identity ?? { foodName: '', description: '', confidence: 'low' });
+      } catch (error) {
+        if (error instanceof ScannerError) return json(res, error.status, { error: error.message, code: error.code });
+        if (error?.message === 'too large') return json(res, 413, { error: 'The scan request is too large. Use a smaller photo.', code: 'scanner_request_too_large' });
         throw error;
       }
     }

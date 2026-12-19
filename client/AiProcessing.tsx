@@ -18,6 +18,8 @@ import {
   backgroundAiJobs,
   findDuplicateAiJob,
   foregroundAiJob,
+  type AiJobIdentity,
+  type AiJobMacroPreview,
   type AiJobSnapshot,
 } from '../shared/aiProcessing';
 import { useAppTheme } from '../src/theme/ThemeContext';
@@ -33,7 +35,9 @@ export interface AiJobOptions<T> {
   readyLabel?: string;
   showAfterMs?: number;
   resultRoute?: string;
-  task: (signal: AbortSignal) => Promise<T>;
+  stayOnScreen?: boolean;
+  macroPreview?: (result: T) => AiJobMacroPreview;
+  task: (signal: AbortSignal, reportIdentity: (identity: AiJobIdentity) => void) => Promise<T>;
   onResult: (result: T) => void | Promise<void>;
   onError?: (error: Error) => void;
   onCancel?: () => void;
@@ -55,6 +59,7 @@ interface InternalJob extends AiJobSnapshot {
   consumed: boolean;
   errorReported: boolean;
   resultRoute?: string;
+  macroPreviewFor?: (result: never) => AiJobMacroPreview;
   showTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -164,7 +169,9 @@ function AiStatusText({ job, compact }: { job: AiJobSnapshot; compact: boolean }
   }, [job.status]);
   const status = job.status === 'error'
     ? 'AI could not finish this one.'
-    : aiStatusAt(job.statuses, now - job.createdAt);
+    : job.status === 'ready' && job.macroPreview
+      ? 'Macros are ready. Check them, then continue.'
+      : aiStatusAt(job.statuses, now - job.createdAt);
   return (
     <Text
       maxFontSizeMultiplier={1.25}
@@ -180,11 +187,13 @@ function AiSheet({
   onBackground,
   onCancel,
   onClose,
+  onContinue,
 }: {
   job: AiJobSnapshot;
   onBackground: () => void;
   onCancel: () => void;
   onClose: () => void;
+  onContinue: () => void;
 }) {
   const { colors, isDark } = useAppTheme();
   const insets = useSafeAreaInsets();
@@ -274,7 +283,42 @@ function AiSheet({
           </FeedbackPressable>
         </View>
 
-        <AiBlob size={blobSize} danger={job.status === 'error'} />
+        <AiBlob size={job.identity || job.macroPreview ? Math.min(blobSize, 124) : blobSize} danger={job.status === 'error'} />
+
+        {!!(job.macroPreview || job.identity) && (
+          <View accessibilityLiveRegion="polite" style={{ width: '100%', gap: 8, borderColor: colors.coral, borderWidth: 1.5, borderRadius: 22, padding: 16, backgroundColor: colors.cardInner }}>
+            <Text maxFontSizeMultiplier={1.25} style={{ color: colors.text, fontSize: 20, lineHeight: 26, fontWeight: '900', includeFontPadding: true }}>
+              {job.macroPreview?.foodName ?? job.identity?.foodName}
+            </Text>
+            {!!(job.macroPreview?.description ?? job.identity?.description) && (
+              <Text maxFontSizeMultiplier={1.3} style={{ color: colors.muted, fontSize: 14, lineHeight: 20, fontWeight: '600', includeFontPadding: true }}>
+                {job.macroPreview?.description ?? job.identity?.description}
+              </Text>
+            )}
+            {!!job.macroPreview?.serving && (
+              <Text maxFontSizeMultiplier={1.25} style={{ color: colors.muted, fontSize: 13, lineHeight: 18, fontWeight: '700', includeFontPadding: true }}>{job.macroPreview.serving}</Text>
+            )}
+            {job.macroPreview ? (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {([
+                  [`${Math.round(job.macroPreview.calories)}`, 'Calories'],
+                  [`${job.macroPreview.protein} g`, 'Protein'],
+                  [`${job.macroPreview.carbs} g`, 'Carbs'],
+                  [`${job.macroPreview.fat} g`, 'Fat'],
+                  ...(job.macroPreview.fiber !== undefined ? [[`${job.macroPreview.fiber} g`, 'Fiber']] : []),
+                  ...(job.macroPreview.sugar !== undefined ? [[`${job.macroPreview.sugar} g`, 'Sugar']] : []),
+                ] as [string, string][]).map(([value, label]) => (
+                  <View key={label} style={{ flexGrow: 1, flexBasis: '30%', minWidth: 82, alignItems: 'center', gap: 2, borderRadius: 16, paddingVertical: 10, backgroundColor: colors.card }}>
+                    <Text maxFontSizeMultiplier={1.2} style={{ color: colors.text, fontSize: 17, lineHeight: 22, fontWeight: '900', includeFontPadding: true }}>{value}</Text>
+                    <Text maxFontSizeMultiplier={1.2} style={{ color: colors.muted, fontSize: 11, lineHeight: 15, fontWeight: '700', includeFontPadding: true }}>{label}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <Text maxFontSizeMultiplier={1.25} style={{ color: colors.coral, fontSize: 13, lineHeight: 18, fontWeight: '800', includeFontPadding: true }}>Loading the exact macros in the background.</Text>
+            )}
+          </View>
+        )}
 
         <View accessibilityLiveRegion="polite" style={{ width: '100%', alignItems: 'center', gap: 6, paddingHorizontal: 4 }}>
           <AiStatusText job={job} compact={compact} />
@@ -283,7 +327,7 @@ function AiSheet({
               {job.error}
             </Text>
           )}
-          {job.status === 'processing' && (
+          {job.status === 'processing' && !job.stayOnScreen && (
             <Text maxFontSizeMultiplier={1.3} style={{ color: colors.muted, fontSize: 12.5, lineHeight: 18, textAlign: 'center', includeFontPadding: true }}>
               Send it to the background and a pill will appear when the result is ready.
             </Text>
@@ -292,7 +336,7 @@ function AiSheet({
 
         {job.status === 'processing' ? (
           <View style={{ width: '100%', gap: 8 }}>
-            <FeedbackPressable
+            {!job.stayOnScreen && <FeedbackPressable
               accessibilityRole="button"
               accessibilityLabel="Process in Background"
               onPress={onBackground}
@@ -305,7 +349,7 @@ function AiSheet({
               <Text maxFontSizeMultiplier={1.2} style={{ color: colors.onAccent, fontSize: 16, lineHeight: 22, fontWeight: '900', textAlign: 'center', includeFontPadding: true }}>
                 Process in Background
               </Text>
-            </FeedbackPressable>
+            </FeedbackPressable>}
             <FeedbackPressable
               accessibilityRole="button"
               accessibilityLabel="Cancel processing"
@@ -323,15 +367,15 @@ function AiSheet({
         ) : (
           <FeedbackPressable
             accessibilityRole="button"
-            accessibilityLabel="Close"
-            onPress={onClose}
+            accessibilityLabel={job.macroPreview ? 'Continue to confirm' : 'Close'}
+            onPress={job.macroPreview ? onContinue : onClose}
             style={({ pressed }) => ({
               width: '100%', minHeight: 54, borderRadius: 999, alignItems: 'center', justifyContent: 'center',
               paddingHorizontal: 20, backgroundColor: colors.coral, opacity: pressed ? 0.82 : 1,
             })}
           >
             <Text maxFontSizeMultiplier={1.2} style={{ color: colors.onAccent, fontSize: 16, lineHeight: 22, fontWeight: '900', includeFontPadding: true }}>
-              Close
+              {job.macroPreview ? 'Continue to confirm' : 'Close'}
             </Text>
           </FeedbackPressable>
         )}
@@ -414,6 +458,9 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
       status: job.status,
       foreground: job.foreground,
       error: job.error,
+      identity: job.identity,
+      macroPreview: job.macroPreview,
+      stayOnScreen: job.stayOnScreen,
       createdAt: job.createdAt,
     })));
   }, []);
@@ -492,6 +539,8 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
       consumed: false,
       errorReported: false,
       resultRoute: options.resultRoute,
+      stayOnScreen: options.stayOnScreen,
+      macroPreviewFor: options.macroPreview as InternalJob['macroPreviewFor'],
     };
 
     if (job.foreground) {
@@ -511,16 +560,24 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
     }
 
     void Promise.resolve()
-      .then(() => options.task(job.controller.signal))
+      .then(() => options.task(job.controller.signal, identity => {
+        const current = jobsRef.current.get(id);
+        if (!current || current.cancelled || current.consumed || current.status !== 'processing') return;
+        current.identity = identity;
+        sync();
+      }))
       .then(result => {
         const current = jobsRef.current.get(id);
         if (!current || current.cancelled || current.consumed) return;
         current.result = result;
         current.status = 'ready';
+        if (current.stayOnScreen && current.macroPreviewFor) {
+          try { current.macroPreview = current.macroPreviewFor(result as never); } catch { /* Result still opens normally. */ }
+        }
         if (current.showTimer) clearTimeout(current.showTimer);
         void hapticGoalCelebration();
         const deliverInsideChat = aiCoachChatOpenRef.current && current.key.startsWith('ai-chat');
-        if (deliverInsideChat || (current.foreground && !aiCoachChatOpenRef.current)) deliverResult(current);
+        if (deliverInsideChat || (current.foreground && !aiCoachChatOpenRef.current && !(current.stayOnScreen && current.macroPreview))) deliverResult(current);
         else sync();
       })
       .catch(error => {
@@ -605,6 +662,7 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
           onBackground={() => backgroundJob(foreground.id)}
           onCancel={() => cancelJob(foreground.id)}
           onClose={() => removeJob(foreground.id)}
+          onContinue={() => openJob(foreground.id)}
         />
       )}
     </AiProcessingContext.Provider>

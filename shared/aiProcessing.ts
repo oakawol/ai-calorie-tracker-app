@@ -1,5 +1,18 @@
 export type AiJobStatus = 'processing' | 'ready' | 'error';
 
+export interface AiJobIdentity { foodName: string; description: string }
+export interface AiJobMacroPreview {
+  foodName: string;
+  description?: string;
+  serving?: string;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  fiber?: number;
+  sugar?: number;
+}
+
 export interface AiJobSnapshot {
   id: string;
   key: string;
@@ -10,6 +23,9 @@ export interface AiJobSnapshot {
   status: AiJobStatus;
   foreground: boolean;
   error?: string;
+  identity?: AiJobIdentity;
+  macroPreview?: AiJobMacroPreview;
+  stayOnScreen?: boolean;
   createdAt: number;
 }
 

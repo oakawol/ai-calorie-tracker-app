@@ -3,6 +3,8 @@ import { cleanIngredientEstimates, ingredientTotals, normalizeEstimateIngredient
 import { cleanPacketSearchCandidate, mergePacketSearchEstimate, packetIdentityMatches, packetSearchPrompt } from '../../shared/packetSearch';
 import { oracleScannerRequest } from '../lib/oracleAuth';
 import { getScannerCredentials } from '../lib/scannerSettings';
+import { cleanScannerIdentity, SCANNER_IDENTITY_PROMPT, type ScannerIdentity } from '../../shared/scannerIdentity';
+export type { ScannerIdentity };
 
 export const AI_MEAL_PROMPT = `You are a precision nutritionist AI. Analyze the meal in this image and estimate its nutritional content.
 First check whether any edible food, drink, packaged food or nutrition label is actually visible. If the photo shows only a person, animal, object, clothing, scenery, document, screen or anything else with no food, return food_type "not_food", food_name "Not food", serving_description "none", estimated_calories 0, protein_g 0, carbs_g 0, fat_g 0 and confidence "high". Never guess a dish from colours, clothing or background. A person holding or sitting near visible food is still food: classify and estimate only the visible food. A user hint never turns a non food photo into food.
@@ -585,6 +587,84 @@ async function scanPhotos(images: ScanPhotoInput[], prompt: string, serverBody: 
 
 async function scanPhoto(imageBase64: string, mimeType: string, prompt: string, serverBody: Record<string, unknown>, externalSignal?: AbortSignal): Promise<ScannerEstimate> {
   return scanPhotos([{ base64: imageBase64, mimeType }], prompt, serverBody, 'Analyze meal', externalSignal);
+}
+
+
+const IDENTITY_SCHEMA = {
+  type: 'object',
+  properties: {
+    food_type: { type: 'string', enum: ['packet', 'back_label', 'home_meal', 'mixed', 'unclear', 'not_food'] },
+    food_name: { type: 'string' }, brand: { type: 'string' }, product_variant: { type: 'string' },
+    description: { type: 'string' }, confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+  },
+  required: ['food_type', 'food_name', 'description', 'confidence'],
+};
+
+/** Stage one only: name and one line. Stage two still owns every macro. */
+export async function identifyMealPhoto(imageBase64: string, mimeType = 'image/jpeg', signal?: AbortSignal): Promise<ScannerIdentity | null> {
+  const images = [{ base64: imageBase64, mimeType }];
+  validateImages(images);
+  const { mode, apiKey, openAiKey, openAiBaseUrl, openAiModel } = await getScannerCredentials();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  const abortFromCaller = () => controller.abort();
+  if (signal?.aborted) controller.abort();
+  else signal?.addEventListener('abort', abortFromCaller, { once: true });
+  try {
+    if (mode === 'proxy') {
+      return cleanScannerIdentity(await oracleScannerRequest('/scanner/identity', { imageBase64, mimeType }, controller.signal));
+    }
+    if (mode === 'openai') {
+      if (!openAiKey) return null;
+      const response = await fetch(`${openAiBaseUrl}/chat/completions`, {
+        method: 'POST', signal: controller.signal,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${openAiKey}` },
+        body: JSON.stringify({
+          model: openAiModel, max_tokens: 220, response_format: { type: 'json_object' },
+          messages: [{ role: 'user', content: [
+            { type: 'text', text: SCANNER_IDENTITY_PROMPT },
+            { type: 'image_url', image_url: { url: `data:${mimeType};base64,${imageBase64}` } },
+          ] }],
+        }),
+      });
+      if (!response.ok) return null;
+      const payload: unknown = await response.json().catch(() => null);
+      const choices = isRecord(payload) && Array.isArray(payload.choices) ? payload.choices : [];
+      const message = isRecord(choices[0]) && isRecord(choices[0].message) ? choices[0].message : null;
+      const content = typeof message?.content === 'string' ? message.content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim() : '';
+      try { return cleanScannerIdentity(JSON.parse(content)); } catch { return null; }
+    }
+    if (!apiKey) return null;
+    for (const model of GEMINI_MODELS) {
+      try {
+        const response = await fetch(geminiEndpoint(model), {
+          method: 'POST', signal: controller.signal,
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: SCANNER_IDENTITY_PROMPT }, { inlineData: { mimeType, data: imageBase64 } }] }],
+            generationConfig: { maxOutputTokens: 220, responseMimeType: 'application/json', responseJsonSchema: IDENTITY_SCHEMA },
+          }),
+        });
+        if (!response.ok) continue;
+        const payload: unknown = await response.json().catch(() => null);
+        const candidates = isRecord(payload) && Array.isArray(payload.candidates) ? payload.candidates : [];
+        const content = isRecord(candidates[0]) && isRecord(candidates[0].content) ? candidates[0].content : null;
+        const parts: unknown[] = content && Array.isArray(content.parts) ? content.parts : [];
+        const answer = parts.filter(part => isRecord(part) && part.thought !== true)
+          .map(part => isRecord(part) && typeof part.text === 'string' ? part.text : '').join('');
+        const identity = cleanScannerIdentity(JSON.parse(answer));
+        if (identity) return identity;
+      } catch {
+        if (controller.signal.aborted) return null;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener('abort', abortFromCaller);
+  }
 }
 
 export async function scanMealPhoto(imageBase64: string, mimeType = 'image/jpeg', hint?: string, signal?: AbortSignal): Promise<ScannerEstimate> {

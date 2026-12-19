@@ -27,7 +27,7 @@ import { scaleIngredientEstimates } from '../../shared/ingredientEstimate';
 import { approxQuantityGrams, quantityBase, quantityForMultiplier, quantityMultiplier, type QuantityUnit } from '../../shared/quantityUnits';
 import { fiberGoalG, mealForNow, scaleMacros, sumMacros, waterGoalMl } from '../../shared/nutrition';
 import type { Food, FoodHistoryEntry, FoodLog, IndianFood, Macros, MealType, SavedFood, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
-import { scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
+import { identifyMealPhoto, scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
 import { getLoadedBundledFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
 import { BarcodeNotFoundError, cacheBarcodeFood, getFoodByBarcode, searchFoods } from '../../src/services/openFoodFacts';
 import { estimateVoiceMeal } from '../../src/services/voiceMealLogger';
@@ -1118,6 +1118,28 @@ export default function LogScreen() {
     });
     setMessage(target === 'front' ? 'Front photo removed.' : 'Back label removed.');
   };
+  const macroPreviewFromEstimate = (estimate: ScannerEstimate) => ({
+    foodName: estimate.food_name,
+    serving: estimate.serving_description,
+    calories: estimate.estimated_calories,
+    protein: estimate.protein_g,
+    carbs: estimate.carbs_g,
+    fat: estimate.fat_g,
+    ...(estimate.fiber_g !== undefined ? { fiber: estimate.fiber_g } : {}),
+    ...(estimate.sugar_g !== undefined ? { sugar: estimate.sugar_g } : {}),
+  });
+  const withFastIdentity = <T,>(
+    base64: string,
+    task: (signal: AbortSignal) => Promise<T>,
+  ) => async (signal: AbortSignal, reportIdentity: (identity: { foodName: string; description: string }) => void): Promise<T> => {
+    // Stage one names the food on this same screen. Stage two keeps running
+    // behind it for OCR, exact search and macros. Identity failure is silent.
+    void identifyMealPhoto(base64, 'image/jpeg', signal)
+      .then(identity => { if (identity) reportIdentity(identity); })
+      .catch(() => undefined);
+    return task(signal);
+  };
+
   const analyzePacketPhotos = () => {
     const front = packetPhotos.front;
     const back = packetPhotos.back;
@@ -1138,12 +1160,14 @@ export default function LogScreen() {
       ],
       readyLabel: 'Packet result is ready',
       resultRoute: '/log',
-      task: signal => scanPacketPhotos(
+      stayOnScreen: true,
+      macroPreview: macroPreviewFromEstimate,
+      task: withFastIdentity(front.base64, signal => scanPacketPhotos(
         { base64: front.base64, role: 'front' },
         { base64: back.base64, role: 'back_label' },
         hint,
         signal,
-      ),
+      )),
       onResult: estimate => {
         const item = foodFromEstimate(estimate, { packet: true, dataUri: front.dataUri });
         setPendingPhoto(front); pendingPhotoOwnerRef.current = item.id;
@@ -1185,11 +1209,13 @@ export default function LogScreen() {
       ],
       readyLabel: readingLabel ? 'Label result is ready' : 'Meal macros are ready',
       resultRoute: '/log',
+      stayOnScreen: true,
+      macroPreview: macroPreviewFromEstimate,
       // AI label reading is the last barcode fallback. It runs only after the
       // saved list and Open Food Facts had no usable record for this barcode.
-      task: signal => readingLabel
+      task: withFastIdentity(base64, signal => readingLabel
         ? scanBarcodeLabelPhoto(base64, barcodeCode, 'image/jpeg', signal)
-        : scanMealPhoto(base64, 'image/jpeg', hint, signal),
+        : scanMealPhoto(base64, 'image/jpeg', hint, signal)),
       onResult: estimate => {
         const item = foodFromEstimate(estimate, {
           barcodeCode: barcodeCode || undefined,
