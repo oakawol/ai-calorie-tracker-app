@@ -27,7 +27,7 @@ export function lastSeenLabel(at?: number, now = Date.now()): string {
   const today = new Date(now);
   const time = date.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
   const dayGap = Math.round((startOfDay(today) - startOfDay(date)) / 86400000);
-  if (dayGap <= 0) return `Last seen ${time}`;
+  if (dayGap <= 0) return `Last seen today ${time}`;
   if (dayGap === 1) return `Last seen yesterday ${time}`;
   const sameYear = date.getFullYear() === today.getFullYear();
   const day = date.toLocaleDateString('en-IN', sameYear

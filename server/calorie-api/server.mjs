@@ -8293,7 +8293,7 @@ const server = http.createServer(async (req, res) => {
           const body = await readBody(req);
           const emoji = typeof body.emoji === 'string' ? body.emoji : '';
           const burst = Boolean(body.burst) && Boolean(emoji);
-          if (emoji && !ROOM_REACTIONS.has(emoji)) return json(res, 400, { error: 'That reaction is not valid.' });
+          if (emoji && (emoji.length > 16 || /[\u0000-\u001f<>]/.test(emoji))) return json(res, 400, { error: 'That reaction is not valid.' });
           if (!emoji) db.prepare('DELETE FROM room_reactions WHERE message_id = ? AND user_id = ?').run(messageId, user.id);
           else db.prepare('INSERT INTO room_reactions (message_id, user_id, emoji) VALUES (?, ?, ?) ON CONFLICT(message_id, user_id) DO UPDATE SET emoji = excluded.emoji').run(messageId, user.id, emoji);
           const message = serializeRoomMessage(row, roomMembers(roomId), user.id);

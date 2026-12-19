@@ -4863,7 +4863,7 @@ export default function RoomChatScreen() {
             });
             return (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0, flexShrink: 1 }}>
-                <Text numberOfLines={1} ellipsizeMode="tail" adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.1} style={{ flex: 1, flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: Platform.OS === 'android' ? 12.5 : Math.min(floatingHeader.statusFontSize, 13), lineHeight: 16, letterSpacing: 0, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '700', includeFontPadding: false }}>
+                <Text numberOfLines={1} ellipsizeMode="tail" adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.1} style={{ flex: 1, flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: Platform.OS === 'android' ? 14 : Math.min(floatingHeader.statusFontSize, 13), lineHeight: 17, letterSpacing: 0, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '700', includeFontPadding: false }}>
                   {status.label}
                 </Text>
               </View>

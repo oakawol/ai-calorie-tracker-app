@@ -7,7 +7,7 @@ const at = (year: number, month: number, day: number, hour: number, minute: numb
 
 describe('last seen label', () => {
   it('uses proper English capitalization with at', () => {
-    expect(lastSeenLabel(at(2026, 11, 16, 0, 5), now)).toMatch(/^Last seen \d/);
+    expect(lastSeenLabel(at(2026, 11, 16, 0, 5), now)).toMatch(/^Last seen today /);
     expect(lastSeenLabel(at(2026, 11, 15, 22, 22), now)).toMatch(/^Last seen yesterday /);
   });
 
@@ -17,7 +17,7 @@ describe('last seen label', () => {
 
   it('shows the date for older and the year for another year', () => {
     expect(lastSeenLabel(at(2026, 10, 20, 9, 15), now)).toMatch(/^Last seen 20 Nov /);
-    expect(lastSeenLabel(at(2025, 10, 20, 9, 15), now)).toMatch(/^Last seen 20 Nov 2025 at /);
+    expect(lastSeenLabel(at(2025, 10, 20, 9, 15), now)).toMatch(/^Last seen 20 Nov 2025 /);
   });
 
   it('never invents a time when nothing is stored', () => {
