@@ -8,9 +8,10 @@ import { hapticButtonPress, hapticRingTick, hapticStrongSelection, hapticTabSele
 import GuardedBlurView from './GuardedBlurView';
 import { EnterMotion, FeedbackPressable } from './Motion';
 import ReactionBurstOverlay from './ReactionBurstOverlay';
+import EmojiReactionPicker from './EmojiReactionPicker';
+import { addRecentReaction, DEFAULT_QUICK_REACTIONS, loadReactionPrefs, saveQuickReactions, saveRecentReactions } from '../src/lib/emojiReactions';
 
 export const MESSAGE_REACTIONS = ['❤️', '😂', '😮', '😢', '😡', '👍'];
-const MORE_REACTIONS = ['🙏', '🔥', '👏', '🎉', '💪', '🥗', '🍎', '☕', '🤔', '😴', '🥹', '🫶'];
 
 function previewLabel(message: RoomMessage): string {
   if (message.kind === 'image') return message.text || 'Photo';
@@ -123,7 +124,9 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   const dm = dmChatTheme(scheme);
   const dark = scheme !== 'light';
   const progress = useRef(new Animated.Value(0)).current;
-  const [showMore, setShowMore] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [quickReactions, setQuickReactions] = useState<string[]>(DEFAULT_QUICK_REACTIONS);
+  const [recentReactions, setRecentReactions] = useState<string[]>([]);
   const [chargingEmoji, setChargingEmoji] = useState<string | null>(null);
   const reactionClaimedRef = useRef(false);
   const claimReaction = () => {
@@ -135,12 +138,32 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
 
   useEffect(() => {
     reactionClaimedRef.current = false;
-    setShowMore(false);
+    setPickerOpen(false);
     setChargingEmoji(null);
     progress.setValue(0);
     if (!visible) return;
     Animated.spring(progress, { toValue: 1, damping: 18, stiffness: 260, mass: 0.78, useNativeDriver: true }).start();
   }, [progress, visible, message?.id]);
+
+  useEffect(() => {
+    if (!visible) return;
+    let alive = true;
+    void loadReactionPrefs().then(prefs => {
+      if (!alive) return;
+      setQuickReactions(prefs.quick);
+      setRecentReactions(prefs.recent);
+    });
+    return () => { alive = false; };
+  }, [visible]);
+
+  const handleReact = (emoji: string, options?: { burst?: boolean }) => {
+    setRecentReactions(current => {
+      const next = addRecentReaction(current, emoji);
+      saveRecentReactions(next);
+      return next;
+    });
+    onReact(emoji, options);
+  };
 
   if (!visible || !message) return null;
   const align = own ? 'flex-end' : 'flex-start';
@@ -160,46 +183,41 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-      <View style={[styles.backdrop, { backgroundColor: dark ? 'rgba(18,18,24,0.54)' : 'rgba(245,245,248,0.58)' }]}>
+      <FeedbackPressable
+        feedback={false}
+        accessibilityLabel="Close message options"
+        onPress={onClose}
+        style={[styles.backdrop, pickerOpen && styles.backdropSheet, { backgroundColor: dark ? 'rgba(18,18,24,0.54)' : 'rgba(245,245,248,0.58)' }]}
+      >
         <GuardedBlurView intensity={48} tint={dark ? 'dark' : 'light'} fallbackColor={dark ? 'rgba(18,18,24,0.78)' : 'rgba(245,245,248,0.82)'} />
-        <FeedbackPressable feedback={false} accessibilityLabel="Close message options" onPress={onClose} style={StyleSheet.absoluteFill} />
-        <Animated.View style={[styles.content, { alignItems: align }, liftStyle]}>
+        {pickerOpen ? (
+          <EmojiReactionPicker
+            quick={quickReactions}
+            recent={recentReactions}
+            onQuickChange={next => { setQuickReactions(next); saveQuickReactions(next); }}
+            onSelect={emoji => { if (claimReaction()) handleReact(emoji); }}
+            onClose={() => setPickerOpen(false)}
+          />
+        ) : (
+        <Animated.View onStartShouldSetResponder={() => true} style={[styles.content, { alignItems: align }, liftStyle]}>
           <View style={[styles.reactionPill, { overflow: 'hidden', backgroundColor: pillBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: glassBorder, shadowColor: dark ? '#000000' : '#777777' }]}>
             <GuardedBlurView intensity={60} tint={dark ? 'dark' : 'light'} fallbackColor={pillBackground} />
-            {MESSAGE_REACTIONS.map((emoji, index) => (
-              <EnterMotion key={emoji} delay={index * 35}>
+            {quickReactions.map((emoji, index) => (
+              <EnterMotion key={`${index}-${emoji}`} delay={index * 35}>
                 <HoldableReactionButton
                   emoji={emoji}
                   buttonStyle={styles.reactionButton}
                   emojiStyle={styles.reactionEmoji}
-                  onReact={onReact}
+                  onReact={handleReact}
                   onChargeChange={setChargingEmoji}
                   claimReaction={claimReaction}
                 />
               </EnterMotion>
             ))}
-            <FeedbackPressable accessibilityLabel="More reactions" onPress={() => { void hapticButtonPress(); setShowMore(current => !current); }} style={styles.reactionButton}>
+            <FeedbackPressable accessibilityLabel="More reactions" onPress={() => { void hapticButtonPress(); setPickerOpen(true); }} style={styles.reactionButton}>
               <Plus size={27} color={mutedColor} strokeWidth={2.2} />
             </FeedbackPressable>
           </View>
-
-          {showMore && (
-            <View style={[styles.morePill, { overflow: 'hidden', backgroundColor: pillBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: glassBorder }]}>
-              <GuardedBlurView intensity={60} tint={dark ? 'dark' : 'light'} fallbackColor={pillBackground} />
-              {MORE_REACTIONS.map((emoji, index) => (
-                <EnterMotion key={emoji} delay={index * 25}>
-                  <HoldableReactionButton
-                    emoji={emoji}
-                    buttonStyle={styles.moreButton}
-                    emojiStyle={styles.moreEmoji}
-                    onReact={onReact}
-                    onChargeChange={setChargingEmoji}
-                    claimReaction={claimReaction}
-                  />
-                </EnterMotion>
-              ))}
-            </View>
-          )}
 
           {!reactionsOnly && <View style={[styles.selectedBubble, { alignSelf: align, backgroundColor: own ? dm.own : dm.other, shadowColor: dark ? '#000000' : '#888888' }]}>
             {!own && <Text numberOfLines={1} style={[styles.sender, { color: dm.muted }]}>{message.senderName}</Text>}
@@ -249,21 +267,20 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
             </FeedbackPressable>
           </View>}
         </Animated.View>
+        )}
         <ReactionBurstOverlay chargingEmoji={chargingEmoji} />
-      </View>
+      </FeedbackPressable>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
   backdrop: { flex: 1, justifyContent: 'center', paddingHorizontal: 18, paddingVertical: 34 },
+  backdropSheet: { justifyContent: 'flex-end', paddingHorizontal: 0, paddingBottom: 0 },
   content: { width: '100%', maxWidth: 430, alignSelf: 'center', gap: 12 },
   reactionPill: { flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch', justifyContent: 'space-between', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 9, shadowOpacity: 0.24, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 8 },
   reactionButton: { width: 43, height: 43, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   reactionEmoji: { fontSize: 31, lineHeight: 38 },
-  morePill: { flexDirection: 'row', flexWrap: 'wrap', alignSelf: 'stretch', justifyContent: 'center', borderRadius: 28, paddingHorizontal: 10, paddingVertical: 8 },
-  moreButton: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
-  moreEmoji: { fontSize: 28, lineHeight: 35 },
   selectedBubble: { maxWidth: '84%', minWidth: 92, borderRadius: 24, paddingHorizontal: 16, paddingVertical: 12, shadowOpacity: 0.28, shadowRadius: 20, shadowOffset: { width: 0, height: 10 }, elevation: 10 },
   sender: { fontSize: 12, lineHeight: 16, fontWeight: '700', marginBottom: 3 },
   preview: { fontSize: 17, lineHeight: 23 },

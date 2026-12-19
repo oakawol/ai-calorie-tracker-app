@@ -3645,3 +3645,77 @@ test('resumable video upload accepts parts and complete is idempotent', async t 
   assert.equal(health.videoCompression.resumableUpload, true);
   assert.equal(health.videoCompression.quality, 'best');
 });
+
+test('chat photo three copies thumb preview original and lazy preview backfill', async t => {
+  const { execFileSync } = await import('node:child_process');
+  const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'three-copy-fixture-'));
+  t.after(() => fs.rmSync(fixtureDir, { recursive: true, force: true }));
+  const sourcePath = path.join(fixtureDir, 'big.jpg');
+  try {
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=2400x1600:rate=1', '-frames:v', '1', '-q:v', '3', sourcePath], { timeout: 60000 });
+  } catch {
+    t.skip('ffmpeg fixtures are not available');
+    return;
+  }
+  const original = fs.readFileSync(sourcePath);
+  const dimensions = buffer => {
+    const file = path.join(fixtureDir, `probe-${crypto.randomBytes(4).toString('hex')}.jpg`);
+    fs.writeFileSync(file, buffer);
+    const out = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', file], { timeout: 30000 }).toString().trim();
+    const [width, height] = out.split(',').map(Number);
+    return { width, height };
+  };
+
+  const { base, dir, dbPath } = await startServer(t);
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const h2 = { Authorization: `Bearer ${TOKEN2}` };
+  const h3 = { Authorization: `Bearer ${TOKEN3}` };
+  const created = await (await fetch(`${base}/rooms`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ name: 'Three copy room', displayName: 'Aviral' }),
+  })).json();
+  const room = created.room;
+  await fetch(`${base}/rooms/join`, {
+    method: 'POST', headers: { ...h2, 'Content-Type': 'application/json' }, body: JSON.stringify({ code: room.inviteCode, displayName: 'Dost' }),
+  });
+
+  const upload = await fetch(`${base}/rooms/${room.id}/messages/image?name=big.jpg&width=2400&height=1600`, {
+    method: 'POST', headers: { 'Content-Type': 'image/jpeg', Authorization: `Bearer ${TOKEN}` }, body: original,
+  });
+  assert.equal(upload.status, 201);
+  const image = (await upload.json()).message;
+  assert.equal(image.originalBytes, original.length);
+  assert.ok(image.previewBytes > 0 && image.previewBytes < original.length);
+
+  const thumb = Buffer.from(await (await fetch(`${base}/rooms/${room.id}/messages/${image.id}/thumb`, { headers: h2 })).arrayBuffer());
+  const thumbSize = dimensions(thumb);
+  assert.ok(Math.max(thumbSize.width, thumbSize.height) <= 320, `thumb ${thumbSize.width}x${thumbSize.height}`);
+
+  const previewResponse = await fetch(`${base}/rooms/${room.id}/messages/${image.id}/preview`, { headers: h2 });
+  assert.equal(previewResponse.status, 200);
+  const preview = Buffer.from(await previewResponse.arrayBuffer());
+  assert.equal(preview.length, image.previewBytes);
+  const previewSize = dimensions(preview);
+  assert.ok(Math.max(previewSize.width, previewSize.height) <= 1080, `preview ${previewSize.width}x${previewSize.height}`);
+  assert.ok(Math.max(previewSize.width, previewSize.height) > 320);
+
+  const servedOriginal = Buffer.from(await (await fetch(`${base}/rooms/${room.id}/messages/${image.id}/original`, { headers: h2 })).arrayBuffer());
+  assert.ok(servedOriginal.equals(original));
+
+  // A non member gets nothing, same as the original.
+  assert.equal((await fetch(`${base}/rooms/${room.id}/messages/${image.id}/preview`, { headers: h3 })).status, 404);
+  assert.equal((await fetch(`${base}/rooms/${room.id}/messages/${image.id}/thumb`, { headers: h3 })).status, 404);
+
+  // Simulate an older photo with no preview copy or fields. First preview
+  // request backfills it and the original stays untouched.
+  fs.rmSync(path.join(dir, 'chat-media', `${image.id}.preview.jpg`), { force: true });
+  const db = new DatabaseSync(dbPath);
+  db.prepare('UPDATE room_messages SET media_preview_mime = NULL, media_preview_bytes = NULL WHERE id = ?').run(image.id);
+  db.close();
+  const backfilledResponse = await fetch(`${base}/rooms/${room.id}/messages/${image.id}/preview`, { headers: h2 });
+  assert.equal(backfilledResponse.status, 200);
+  const backfilled = Buffer.from(await backfilledResponse.arrayBuffer());
+  assert.ok(backfilled.length > 0 && backfilled.length < original.length);
+  assert.ok(Math.max(...Object.values(dimensions(backfilled))) <= 1080);
+  const afterOriginal = Buffer.from(await (await fetch(`${base}/rooms/${room.id}/messages/${image.id}/original`, { headers: h2 })).arrayBuffer());
+  assert.ok(afterOriginal.equals(original));
+});

@@ -4629,9 +4629,10 @@ async function makeVideoThumbnail(messageId, sourcePath) {
   }
   return fs.existsSync(thumbPath) ? thumbPath : null;
 }
-// A separate quality 80 thumbnail serves the chat bubble preview only.
-// The original photo file is never resized or recompressed.
-// Tap and hold save always read the original full HD file.
+// Three copies of every chat photo. A 320px thumbnail serves the chat
+// bubble and album grid. A 1080px preview shows instantly full screen.
+// The original photo file is never resized or recompressed and replaces
+// the preview once loaded. Save always reads the original full HD file.
 const roomThumbJobs = new Map();
 async function makeRoomImageThumbnail(messageId, sourcePath) {
   const thumbPath = path.join(CHAT_MEDIA_DIR, `${messageId}.thumb-q80.jpg`);
@@ -4642,7 +4643,7 @@ async function makeRoomImageThumbnail(messageId, sourcePath) {
     try {
       await runFfmpeg([
         '-y', '-autorotate', '1', '-i', sourcePath, '-frames:v', '1',
-        '-vf', "scale=w='min(720,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+        '-vf', "scale=w='min(320,iw)':h='min(320,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
         '-q:v', '7', '-map_metadata', '-1', tempPath,
       ], 60000);
       if (!fs.statSync(tempPath).size) throw new Error('empty thumbnail');
@@ -4658,13 +4659,22 @@ async function makeRoomImageThumbnail(messageId, sourcePath) {
   roomThumbJobs.set(messageId, job);
   return job;
 }
+const roomPreviewJobs = new Map();
 async function makeRoomImagePreview(messageId, sourcePath, mimeType, filterId = 'original', intensity = 1, lensOverlayPath = null) {
+  const jobKey = `${messageId}:${filterId}:${intensity}:${lensOverlayPath ? 'lens' : 'plain'}`;
+  if (roomPreviewJobs.has(jobKey)) return roomPreviewJobs.get(jobKey);
+  const job = makeRoomImagePreviewOnce(messageId, sourcePath, mimeType, filterId, intensity, lensOverlayPath)
+    .finally(() => roomPreviewJobs.delete(jobKey));
+  roomPreviewJobs.set(jobKey, job);
+  return job;
+}
+async function makeRoomImagePreviewOnce(messageId, sourcePath, mimeType, filterId = 'original', intensity = 1, lensOverlayPath = null) {
   const keepAlpha = ['image/png', 'image/gif', 'image/webp', 'image/svg+xml'].includes(mimeType);
   const previewMime = keepAlpha ? 'image/png' : 'image/jpeg';
   const ext = keepAlpha ? 'png' : 'jpg';
   const outputPath = path.join(CHAT_MEDIA_DIR, `${messageId}.preview.${ext}`);
   const tempPath = `${outputPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
-  const scale = keepAlpha ? "scale=w='min(4096,iw)':h='min(4096,ih)':force_original_aspect_ratio=decrease" : "scale=w='min(4096,iw)':h='min(4096,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
+  const scale = keepAlpha ? "scale=w='min(1080,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease" : "scale=w='min(1080,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
   const chain = roomFilterChain(filterId, intensity);
   const filter = chain ? `${scale},${chain}` : scale;
   try {
@@ -4674,13 +4684,13 @@ async function makeRoomImagePreview(messageId, sourcePath, mimeType, filterId = 
       await runFfmpeg([
         '-y', '-autorotate', '1', '-i', sourcePath, '-i', lensOverlayPath, '-filter_complex', graph,
         '-frames:v', '1', '-map_metadata', '-1',
-        ...(keepAlpha ? ['-compression_level', '6'] : ['-q:v', '2']),
+        ...(keepAlpha ? ['-compression_level', '6'] : ['-q:v', '5']),
         tempPath,
       ], 120000);
     } else {
       await runFfmpeg([
         '-y', '-autorotate', '1', '-i', sourcePath, '-frames:v', '1', '-vf', filter, '-map_metadata', '-1',
-        ...(keepAlpha ? ['-compression_level', '6'] : ['-q:v', '2']),
+        ...(keepAlpha ? ['-compression_level', '6'] : ['-q:v', '5']),
         tempPath,
       ], 120000);
     }
@@ -8145,7 +8155,10 @@ const server = http.createServer(async (req, res) => {
             : action === 'preview'
               ? row.media_preview_mime || row.mime_type
               : roomDefaultMediaMime(row);
-          if (!fs.existsSync(filePath) && action === 'preview' && row.kind === 'image') {
+          if (action === 'preview' && row.kind === 'image' && (!row.media_preview_mime || !fs.existsSync(filePath))) {
+            // Older photos gain a 1080px preview on first full screen view.
+            // Membership was checked above, same as the original. The
+            // original file stays untouched.
             const preview = await makeRoomImagePreview(row.id, roomMediaImagePath(row), roomMediaServedMimeType(row, roomMediaImagePath(row)));
             if (preview) {
               filePath = preview.outputPath;

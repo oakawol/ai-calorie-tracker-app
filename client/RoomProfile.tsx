@@ -540,8 +540,8 @@ export default function RoomProfile({
             onEndReached={() => void loadLibrary('media')}
             onEndReachedThreshold={0.45}
             initialNumToRender={18}
-            maxToRenderPerBatch={12}
-            windowSize={7}
+            maxToRenderPerBatch={8}
+            windowSize={5}
             removeClippedSubviews={false}
             renderItem={({ item }) => (
               <MediaThumb
@@ -564,8 +564,8 @@ export default function RoomProfile({
             onEndReached={() => void loadLibrary('documents')}
             onEndReachedThreshold={0.45}
             initialNumToRender={14}
-            maxToRenderPerBatch={10}
-            windowSize={7}
+            maxToRenderPerBatch={8}
+            windowSize={5}
             removeClippedSubviews={false}
             renderItem={renderDocument}
           />
@@ -581,8 +581,8 @@ export default function RoomProfile({
             onEndReached={() => void loadLibrary('links')}
             onEndReachedThreshold={0.45}
             initialNumToRender={14}
-            maxToRenderPerBatch={10}
-            windowSize={7}
+            maxToRenderPerBatch={8}
+            windowSize={5}
             removeClippedSubviews={false}
             renderItem={renderLink}
           />

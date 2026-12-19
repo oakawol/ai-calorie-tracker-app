@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const ui = readFileSync('client/ui.tsx', 'utf8');
+const blur = readFileSync('client/GuardedBlurView.tsx', 'utf8');
+const today = readFileSync('client/screens/TodayScreen.tsx', 'utf8');
 const log = readFileSync('client/screens/LogScreen.tsx', 'utf8');
 
 describe('nutrition and home list rendering', () => {
@@ -20,5 +22,13 @@ describe('nutrition and home list rendering', () => {
   it('renders the first search results first with a show all step', () => {
     expect(log).toContain('indianResults.slice(0, 12)');
     expect(log).toContain('Show all ${indianResults.length} foods');
+  });
+});
+
+describe('blur budget', () => {
+  it('keeps real blur for chrome only and tints cards and rows', () => {
+    expect(blur).toContain("tier === 'card' || Platform.OS === 'android'");
+    expect(ui).toContain('tier="card"');
+    expect(today).not.toContain('<GuardedBlurView intensity={45}');
   });
 });

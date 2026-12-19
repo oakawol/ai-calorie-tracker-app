@@ -1,0 +1,259 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, PanResponder, StyleSheet, Text, TextInput, useColorScheme, View } from 'react-native';
+import { Car, Clock, Flag, Lightbulb, PawPrint, Search, Shapes, Smile, Trophy, UtensilsCrossed } from 'lucide-react-native';
+import { EMOJI_CATEGORIES, EMOJI_DATA } from '../shared/emojiData';
+import { replaceQuickReaction, searchEmojis } from '../src/lib/emojiReactions';
+import { hapticButtonPress, hapticTabSelect } from '../src/utils/haptics';
+import { FeedbackPressable } from './Motion';
+
+const COLUMNS = 6;
+const HEADER_HEIGHT = 46;
+const ROW_HEIGHT = 62;
+
+type Row =
+  | { kind: 'header'; key: string; title: string; category: number }
+  | { kind: 'emojis'; key: string; emojis: string[] };
+
+function chunk(emojis: string[], keyPrefix: string): Row[] {
+  const rows: Row[] = [];
+  for (let i = 0; i < emojis.length; i += COLUMNS) {
+    rows.push({ kind: 'emojis', key: `${keyPrefix}-${i}`, emojis: emojis.slice(i, i + COLUMNS) });
+  }
+  return rows;
+}
+
+const CATEGORY_ICONS = [Smile, PawPrint, UtensilsCrossed, Trophy, Car, Lightbulb, Shapes, Flag];
+
+export default function EmojiReactionPicker({ quick, recent, onQuickChange, onSelect, onClose }: {
+  quick: string[];
+  recent: string[];
+  onQuickChange: (quick: string[]) => void;
+  onSelect: (emoji: string) => void;
+  onClose: () => void;
+}) {
+  const dark = useColorScheme() !== 'light';
+  const [query, setQuery] = useState('');
+  const [customizing, setCustomizing] = useState(false);
+  const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
+  const [activeCategory, setActiveCategory] = useState(-1);
+  const listRef = useRef<FlatList<Row>>(null);
+  const pendingCategoryRef = useRef<number | null>(null);
+
+  const dragResponder = useRef(PanResponder.create({
+    onMoveShouldSetPanResponder: (_event, gesture) => gesture.dy > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+    onPanResponderRelease: (_event, gesture) => { if (gesture.dy > 64) onClose(); },
+  })).current;
+
+  const rows = useMemo<Row[]>(() => {
+    const trimmed = query.trim();
+    if (trimmed) {
+      const results = searchEmojis(trimmed).map(entry => entry[0]);
+      return [
+        { kind: 'header', key: 'search-header', title: results.length ? 'Results' : 'No emojis found', category: -2 },
+        ...chunk(results, 'search'),
+      ];
+    }
+    const built: Row[] = [];
+    if (recent.length) {
+      built.push({ kind: 'header', key: 'recent-header', title: 'Recent', category: -1 });
+      built.push(...chunk(recent, 'recent'));
+    }
+    EMOJI_CATEGORIES.forEach((title, category) => {
+      built.push({ kind: 'header', key: `cat-${category}`, title, category });
+      built.push(...chunk(EMOJI_DATA.filter(entry => entry[2] === category).map(entry => entry[0]), `cat-${category}`));
+    });
+    return built;
+  }, [query, recent]);
+
+  const offsets = useMemo(() => {
+    const result: number[] = [];
+    let total = 0;
+    for (const row of rows) {
+      result.push(total);
+      total += row.kind === 'header' ? HEADER_HEIGHT : ROW_HEIGHT;
+    }
+    return result;
+  }, [rows]);
+
+  const jumpToCategory = (category: number) => {
+    void hapticTabSelect();
+    setActiveCategory(category);
+    if (query.trim()) {
+      pendingCategoryRef.current = category;
+      setQuery('');
+      return;
+    }
+    const index = rows.findIndex(row => row.kind === 'header' && row.category === category);
+    if (index >= 0) listRef.current?.scrollToIndex({ index, animated: false, viewPosition: 0 });
+    else listRef.current?.scrollToOffset({ offset: 0, animated: false });
+  };
+
+  useEffect(() => {
+    if (query.trim() || pendingCategoryRef.current == null) return;
+    const category = pendingCategoryRef.current;
+    pendingCategoryRef.current = null;
+    const index = rows.findIndex(row => row.kind === 'header' && row.category === category);
+    if (index >= 0) listRef.current?.scrollToIndex({ index, animated: false, viewPosition: 0 });
+  }, [query, rows]);
+
+  const pickEmoji = (emoji: string) => {
+    if (customizing) {
+      if (selectedSlot == null) return;
+      void hapticButtonPress();
+      onQuickChange(replaceQuickReaction(quick, selectedSlot, emoji));
+      setSelectedSlot(null);
+      return;
+    }
+    void hapticTabSelect();
+    onSelect(emoji);
+  };
+
+  const bg = dark ? '#0A0A0F' : '#FFFFFF';
+  const barBg = dark ? '#1C1C24' : '#F1F1F5';
+  const text = dark ? '#FFFFFF' : '#111111';
+  const muted = dark ? '#9A9AA5' : '#6B7280';
+  const searchBg = dark ? '#2A2D33' : '#ECECF1';
+
+  return (
+    <View
+      style={[styles.sheet, { backgroundColor: bg }]}
+      onStartShouldSetResponder={() => true}
+      accessibilityLabel="Emoji reactions"
+    >
+      <View {...dragResponder.panHandlers} style={styles.handleZone}>
+        <View style={[styles.handle, { backgroundColor: dark ? '#5A5A64' : '#C9C9D2' }]} />
+      </View>
+      <View style={[styles.searchPill, { backgroundColor: searchBg }]}>
+        <Search size={21} color={muted} strokeWidth={2.2} />
+        <TextInput
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Search"
+          placeholderTextColor={muted}
+          style={[styles.searchInput, { color: text }]}
+          returnKeyType="search"
+          autoCorrect={false}
+          accessibilityLabel="Search emoji"
+        />
+      </View>
+
+      <View style={styles.sectionHead}>
+        <Text style={[styles.sectionTitle, { color: text }]}>Your Reactions</Text>
+        <FeedbackPressable
+          accessibilityLabel={customizing ? 'Done customizing reactions' : 'Customize reactions'}
+          onPress={() => { void hapticButtonPress(); setCustomizing(current => !current); setSelectedSlot(null); }}
+        >
+          <Text style={styles.customize}>{customizing ? 'Done' : 'Customize'}</Text>
+        </FeedbackPressable>
+      </View>
+      {customizing && (
+        <Text style={[styles.hint, { color: muted }]}>
+          {selectedSlot == null ? 'Tap a reaction slot, then tap any emoji below.' : 'Now tap any emoji below to put it in that slot.'}
+        </Text>
+      )}
+      <View style={styles.quickRow}>
+        {quick.map((emoji, slot) => (
+          <FeedbackPressable
+            key={`${slot}-${emoji}`}
+            accessibilityLabel={customizing ? `Reaction slot ${slot + 1} ${emoji}` : `React ${emoji}`}
+            onPress={() => {
+              if (customizing) { void hapticTabSelect(); setSelectedSlot(slot); return; }
+              void hapticTabSelect();
+              onSelect(emoji);
+            }}
+            style={[
+              styles.quickButton,
+              customizing && selectedSlot === slot && styles.quickSelected,
+              customizing && selectedSlot !== slot && styles.quickDim,
+            ]}
+          >
+            <Text style={styles.quickEmoji}>{emoji}</Text>
+          </FeedbackPressable>
+        ))}
+      </View>
+
+      <FlatList
+        ref={listRef}
+        data={rows}
+        keyExtractor={row => row.key}
+        style={styles.list}
+        contentContainerStyle={styles.listContent}
+        initialNumToRender={14}
+        maxToRenderPerBatch={10}
+        windowSize={5}
+        keyboardShouldPersistTaps="handled"
+        getItemLayout={(_data, index) => ({
+          length: rows[index]?.kind === 'header' ? HEADER_HEIGHT : ROW_HEIGHT,
+          offset: offsets[index] ?? 0,
+          index,
+        })}
+        onScrollToIndexFailed={({ index }) => {
+          listRef.current?.scrollToOffset({ offset: offsets[index] ?? 0, animated: false });
+        }}
+        renderItem={({ item }) => item.kind === 'header' ? (
+          <Text style={[styles.listHeader, { color: text }]}>{item.title}</Text>
+        ) : (
+          <View style={styles.emojiRow}>
+            {item.emojis.map(emoji => (
+              <FeedbackPressable
+                key={emoji}
+                accessibilityLabel={`Emoji ${emoji}`}
+                onPress={() => pickEmoji(emoji)}
+                style={({ pressed }) => [styles.emojiButton, pressed && styles.emojiPressed]}
+              >
+                <Text style={styles.emoji}>{emoji}</Text>
+              </FeedbackPressable>
+            ))}
+            {item.emojis.length < COLUMNS && <View style={{ flex: COLUMNS - item.emojis.length }} />}
+          </View>
+        )}
+      />
+
+      <View style={[styles.categoryBar, { backgroundColor: barBg }]}>
+        <FeedbackPressable
+          accessibilityLabel="Recent emojis"
+          onPress={() => jumpToCategory(-1)}
+          style={[styles.categoryButton, activeCategory === -1 && { backgroundColor: dark ? '#34343F' : '#FFFFFF' }]}
+        >
+          <Clock size={23} color={activeCategory === -1 ? text : muted} strokeWidth={2.1} />
+        </FeedbackPressable>
+        {CATEGORY_ICONS.map((Icon, category) => (
+          <FeedbackPressable
+            key={EMOJI_CATEGORIES[category]}
+            accessibilityLabel={EMOJI_CATEGORIES[category]}
+            onPress={() => jumpToCategory(category)}
+            style={[styles.categoryButton, activeCategory === category && { backgroundColor: dark ? '#34343F' : '#FFFFFF' }]}
+          >
+            <Icon size={23} color={activeCategory === category ? text : muted} strokeWidth={2.1} />
+          </FeedbackPressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  sheet: { width: '100%', maxWidth: 560, alignSelf: 'center', height: '78%', borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingTop: 8, overflow: 'hidden' },
+  handleZone: { alignItems: 'center', paddingVertical: 8 },
+  handle: { width: 44, height: 5, borderRadius: 3 },
+  searchPill: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 18, borderRadius: 999, paddingHorizontal: 18, height: 52 },
+  searchInput: { flex: 1, fontSize: 18, paddingVertical: 0 },
+  sectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22, marginTop: 20 },
+  sectionTitle: { fontSize: 21, fontWeight: '700' },
+  customize: { color: '#7C8CF8', fontSize: 17, fontWeight: '600' },
+  hint: { paddingHorizontal: 22, marginTop: 6, fontSize: 14 },
+  quickRow: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 18, marginTop: 10 },
+  quickButton: { width: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center' },
+  quickSelected: { borderWidth: 2, borderColor: '#7C8CF8', backgroundColor: 'rgba(124,140,248,0.18)' },
+  quickDim: { opacity: 0.55 },
+  quickEmoji: { fontSize: 40, lineHeight: 48 },
+  list: { flex: 1, marginTop: 6 },
+  listContent: { paddingHorizontal: 14, paddingBottom: 12 },
+  listHeader: { height: HEADER_HEIGHT, fontSize: 21, fontWeight: '700', paddingHorizontal: 8, paddingTop: 14 },
+  emojiRow: { height: ROW_HEIGHT, flexDirection: 'row' },
+  emojiButton: { flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 16 },
+  emojiPressed: { backgroundColor: 'rgba(127,127,140,0.22)', transform: [{ scale: 0.9 }] },
+  emoji: { fontSize: 40, lineHeight: 48 },
+  categoryBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 12, paddingTop: 10, paddingBottom: 22 },
+  categoryButton: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+});

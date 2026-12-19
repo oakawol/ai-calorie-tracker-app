@@ -10,7 +10,7 @@ describe('fullscreen photo v2', () => {
   it('fills the whole phone with transparent glass controls', () => {
     expect(viewer).toContain('presentationStyle="fullScreen"');
     expect(viewer).toContain("position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, overflow: 'hidden'");
-    expect(viewer.match(/resizeMode="cover"/g)).toHaveLength(2);
+    expect(viewer.match(/resizeMode="cover"/g)).toHaveLength(3);
     expect(viewer).toContain("backgroundColor: 'rgba(255,255,255,0.16)'");
     expect(viewer).toContain("borderColor: 'rgba(255,255,255,0.42)'");
     expect(viewer).toContain('of ${fullImage.album.length}');

@@ -110,7 +110,7 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
   return <FeedbackPressable accessibilityRole="button" accessibilityLabel="Open steps detail" accessibilityValue={{ min: 0, max: 100, now: percent, text: percent + ' percent of steps goal' }}
     onPress={() => { void hapticTabSelect(); onPress(); }}
     style={({ pressed }) => ({ borderRadius: 24, overflow: 'hidden', borderWidth: 1, borderColor: glassBorder, backgroundColor: glassCardBg, shadowOpacity: 0, elevation: 0, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
-    <GuardedBlurView intensity={45} tint={isDarkTheme ? 'dark' : 'light'} fallbackColor={glassCardBg} />
+    <GuardedBlurView tier="card" intensity={45} tint={isDarkTheme ? 'dark' : 'light'} fallbackColor={glassCardBg} />
     <View style={{ padding: compact ? 13 : 16, gap: 11, backgroundColor: 'transparent' }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: compact ? 9 : 12 }}>
         <View
@@ -489,7 +489,7 @@ export default function TodayScreen() {
         {([['resources', 'Resources', BookOpen, C.blue], ['rewards', 'Rewards', Gift, C.yellow]] as const).map(([id, label, Icon, color]) => <FeedbackPressable key={id}
           accessibilityRole="button" accessibilityLabel={'Open ' + label} onPress={() => { void hapticTabSelect(); setSheet(id); }}
           style={{ flex: 1, minWidth: 0, overflow: 'hidden', backgroundColor: C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? 'rgba(20, 20, 28, 0.62)' : 'rgba(255, 255, 255, 0.72)', borderColor: C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? 'rgba(255, 255, 255, 0.11)' : 'rgba(15, 23, 42, 0.08)', borderWidth: 1, borderRadius: 22, padding: compact ? 14 : 18, gap: 8 }}>
-          <GuardedBlurView intensity={45} tint={C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? 'dark' : 'light'} fallbackColor={C.card} />
+          <GuardedBlurView tier="card" intensity={45} tint={C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? 'dark' : 'light'} fallbackColor={C.card} />
           <Icon color={color} size={23} />
           <Text style={{ color: C.text, fontSize: 16, fontWeight: '800' }}>{label}</Text>
           <Text style={[s.sub, { fontSize: 12 }]}>{id === 'resources' ? 'Simple honest tips' : 'Streak and freezes'}</Text>

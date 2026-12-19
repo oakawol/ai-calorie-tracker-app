@@ -62,11 +62,13 @@ export interface GuardedBlurViewProps {
 }
 
 function GuardedBlurView({ intensity = 65, tint = 'dark', fallbackColor, tier = 'chrome' }: GuardedBlurViewProps) {
-  if (Platform.OS === 'android') {
-    // Card parents already carry a translucent glass surface. A full tint
-    // on top made Android cards nearly solid and killed the frosted look.
-    const androidOpacity = tier === 'card' ? 0.28 : fallbackColor.startsWith('rgba') ? 1 : 0.72;
-    return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: fallbackColor, opacity: androidOpacity }]} />;
+  if (tier === 'card' || Platform.OS === 'android') {
+    // Blur budget: real blur is chrome only (header, navbar, composer,
+    // modal). Cards and list rows use a translucent tint on every
+    // platform. Parents already carry a glass surface, so a light tint
+    // keeps the dark frosted look without a blur layer per card or row.
+    const tintOpacity = tier === 'card' ? 0.28 : fallbackColor.startsWith('rgba') ? 1 : 0.72;
+    return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: fallbackColor, opacity: tintOpacity }]} />;
   }
   const BlurView = loadBlurView();
   if (BlurView) {

@@ -287,7 +287,7 @@ function QuantitySlider({ value, min, max, step, onChange }: { value: number; mi
     onLayout={event => setWidth(event.nativeEvent.layout.width)}
     style={{ height: 48, justifyContent: 'center' }}>
     <View pointerEvents="none" style={{ height: 10, borderRadius: 999, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, overflow: 'hidden' }}>
-      <Animated.View style={{ width: animatedFraction.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }), height: 10, backgroundColor: C.coral }} />
+      <Animated.View style={{ width: '100%', height: 10, backgroundColor: C.coral, transformOrigin: 'left center', transform: [{ scaleX: animatedFraction }] }} />
     </View>
     <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, width: 32, height: 32, borderRadius: 11, backgroundColor: C.coral, borderColor: C.line, borderWidth: 1, alignItems: 'center', justifyContent: 'center', transform: [{ translateX: animatedFraction.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(0, width - 32)] }) }] }}>
       <Check color={C.onAccent} size={15} strokeWidth={3.4} />

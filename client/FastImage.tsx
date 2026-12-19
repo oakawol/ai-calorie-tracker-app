@@ -23,6 +23,7 @@ type ExpoImageComponent = React.ComponentType<{
   cachePolicy?: 'none' | 'disk' | 'memory' | 'memory-disk';
   recyclingKey?: string;
   transition?: number;
+  allowDownscaling?: boolean;
   accessibilityLabel?: string;
   onLoad?: () => void;
 }>;
@@ -83,6 +84,7 @@ function FastImage({ uri, source, style, resizeMode = 'cover', accessibilityLabe
         cachePolicy={cachePolicy}
         recyclingKey={recyclingKey ?? uri ?? undefined}
         transition={0}
+        allowDownscaling
         accessibilityLabel={accessibilityLabel}
         onLoad={onLoad}
       />
@@ -94,6 +96,7 @@ function FastImage({ uri, source, style, resizeMode = 'cover', accessibilityLabe
       source={source ?? { uri: uri ?? '' }}
       style={style as StyleProp<ImageStyle>}
       resizeMode={resizeMode}
+      resizeMethod="resize"
       accessibilityLabel={accessibilityLabel}
       onLoad={onLoad}
     />

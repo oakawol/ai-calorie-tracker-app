@@ -1536,9 +1536,9 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         onScroll={handleCoachScroll}
         scrollEventThrottle={16}
         bounces
-        initialNumToRender={20}
-        maxToRenderPerBatch={10}
-        windowSize={7}
+        initialNumToRender={12}
+        maxToRenderPerBatch={8}
+        windowSize={5}
         updateCellsBatchingPeriod={16}
         removeClippedSubviews={false}
         onEndReached={isInverted && hasMoreHistory ? () => { void loadEarlierMessages(); } : undefined}
@@ -1772,9 +1772,9 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
               onScroll={drawerScroll}
               scrollEventThrottle={16}
               bounces
-              initialNumToRender={12}
-              maxToRenderPerBatch={8}
-              windowSize={7}
+              initialNumToRender={10}
+              maxToRenderPerBatch={6}
+              windowSize={5}
         updateCellsBatchingPeriod={16}
               removeClippedSubviews={false}
               contentContainerStyle={{ gap: 8, paddingBottom: 30 }}

@@ -17,7 +17,7 @@ import { ANIMATED_CHAT_THEMES, findChatTheme } from '../../shared/chatThemes';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
   actOnRoomGame, connectRoomSocket, createRoom, createRoomGame, deleteRoomMessage, deleteRoomMessageForMe, undoDeleteRoomMessageForMe, downloadRoomDocument, downloadRoomOriginal, roomDocumentPreview, uploadRoomAudio, roomImagePreviewFileUri, roomImageUsesSafePreview, type RoomDocumentPreview, editRoomMessage, joinRoom, leaveRoom, pasteClipboardText, copyClipboardText, roomLinkPreviewImageUri, listRooms,
-  markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, setChatSilentSend, removeRoomIcon, pinChatRoom, pinRoomMessage, reactToMessage, roomIconBytes, roomImageBase64, roomImageDataUri, roomImageFileInfo, roomImageFileUri, roomImageLocalBase64, roomImageLocalInfo, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, primeRoomMediaCache, primeRoomMediaCacheFromLibrary, removeCachedRoomMedia, removeCachedRoomMediaById, roomMediaCachedUriSync, roomMediaThumbCachedUriSync, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
+  markRoomRead, queueRoomDelivered, clearRoomThumbCache, muteChatRoom, setChatSilentSend, removeRoomIcon, pinChatRoom, pinRoomMessage, reactToMessage, roomIconBytes, roomImageBase64, roomImageDataUri, roomImageFileInfo, roomImageFileUri, roomImageLocalBase64, roomImageLocalInfo, roomImageThumbDataUri, roomMessages, roomMessagesAround, roomMusicState, roomVideoSource, roomVideoThumbDataUri, primeRoomMediaCache, primeRoomMediaCacheFromLibrary, removeCachedRoomMedia, removeCachedRoomMediaById, roomMediaCachedUriSync, roomMediaThumbCachedUriSync, roomImagePreviewCachedUriSync, roomVoiceFileUri, roomWallpaperDataUri, sendRoomMessage, setRoomIconEmoji, setRoomIconPhoto, setRoomWallpaperPhoto, setRoomWallpaperPreset, uploadRoomDocument, uploadRoomImage, uploadRoomVideo, ROOM_IMAGE_MAX_BYTES,
   updateRoomProfile, type ChatGameAction, type ChatGameType, type ChatRoom, type RoomMediaFilter, type RoomMessage, type RoomMusicState, type RoomSocket, type RoomWallpaperPresetId,
 } from '../../src/lib/roomChat';
 import { consumePendingChatRoom, registerChatNotifications, setActiveChatRoom } from '../../src/services/chatNotifications';
@@ -99,6 +99,7 @@ interface PickedAlbumPhoto { uri: string; displayUri?: string; exif?: unknown; m
 interface FullImageState {
   message: RoomMessage;
   album?: RoomMessage[];
+  thumbUri: string | null;
   previewUri: string | null;
   uri: string | null;
   originalLoaded: boolean;
@@ -1795,6 +1796,7 @@ export default function RoomChatScreen() {
   const [fullImageControlsVisible, setFullImageControlsVisible] = useState(true);
   const fullImageControlsVisibleRef = useRef(true);
   const fullImageControlsOpacity = useRef(new Animated.Value(1)).current;
+  const fullImageOriginalOpacity = useRef(new Animated.Value(0)).current;
   const fullImageTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fullImageLastTapRef = useRef(0);
   const [fullImageSaveState, setFullImageSaveState] = useState<FullImageSaveState>('idle');
@@ -3453,14 +3455,22 @@ export default function RoomChatScreen() {
     });
     const usingPreview = !message.queued && roomImageUsesSafePreview(message);
     const localNeedsPreview = Boolean(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType));
+    // Three copies, same size and crop on screen. The 320px thumbnail
+    // shows first, the 1080px preview replaces it, then the untouched
+    // original crossfades over the preview with no blink or jump.
+    const thumbUri = message.queued && message.localUri && !localNeedsPreview && !localPhotoNeedsOrientedDisplay(message)
+      ? message.localUri
+      : roomMediaThumbCachedUriSync(roomId, message);
     const previewUri = previewOverride !== undefined
       ? previewOverride
-      : message.queued && message.localUri && !localNeedsPreview && !localPhotoNeedsOrientedDisplay(message)
-        ? message.localUri
-        : roomMediaThumbCachedUriSync(roomId, message);
+      : usingPreview || message.queued
+        ? null
+        : roomImagePreviewCachedUriSync(roomId, message);
+    fullImageOriginalOpacity.setValue(0);
     setFullImage({
       message,
       album,
+      thumbUri,
       previewUri,
       uri: null,
       originalLoaded: false,
@@ -3501,8 +3511,18 @@ export default function RoomChatScreen() {
         });
       return;
     }
-    if (!previewUri) {
+    if (!thumbUri) {
       roomImageThumbDataUri(roomId, message.id, message)
+        .then(uri => {
+          if (!isCurrent()) return;
+          setFullImage(current => current?.message.id === message.id && !current.originalLoaded
+            ? { ...current, thumbUri: uri }
+            : current);
+        })
+        .catch(() => undefined);
+    }
+    if (!usingPreview && previewOverride === undefined && !previewUri) {
+      roomImagePreviewFileUri(roomId, message)
         .then(uri => {
           if (!isCurrent()) return;
           setFullImage(current => current?.message.id === message.id && !current.originalLoaded
@@ -3580,6 +3600,13 @@ export default function RoomChatScreen() {
 
   const handleFullImageLoad = (messageId: string) => {
     if (fullImage?.message.id !== messageId) return;
+    // Soft crossfade from preview to original. Same photo, same crop,
+    // so it only looks like the photo becoming sharp.
+    Animated.timing(fullImageOriginalOpacity, {
+      toValue: 1,
+      duration: reducedMotion ? 0 : 220,
+      useNativeDriver: true,
+    }).start();
     setFullImage(current => current?.message.id === messageId ? {
       ...current,
       originalLoaded: true,
@@ -5535,6 +5562,15 @@ export default function RoomChatScreen() {
           >
             {!!fullImage && (
               <Animated.View style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, transform: [{ translateX: fullImageTranslateX }, { translateY: fullImageTranslateY }, { scale: fullImageScale }] }}>
+                {!!fullImage.thumbUri && fullImage.thumbUri !== fullImage.uri && fullImage.status !== 'unsupported' && (
+                  <Image
+                    source={{ uri: fullImage.thumbUri }}
+                    style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
+                    resizeMode="cover"
+                    fadeDuration={0}
+                    onError={() => setFullImage(current => current?.message.id === fullImage.message.id ? { ...current, thumbUri: null } : current)}
+                  />
+                )}
                 {!!fullImage.previewUri && fullImage.previewUri !== fullImage.uri && fullImage.status !== 'unsupported' && (
                   <Image
                     source={{ uri: fullImage.previewUri }}
@@ -5545,10 +5581,10 @@ export default function RoomChatScreen() {
                   />
                 )}
                 {!!fullImage.uri && (fullImage.status === 'loading' || fullImage.status === 'ready') && (
-                  <Image
+                  <Animated.Image
                     key={`${fullImage.message.id}-${fullImage.attempt}-${fullImage.uri}`}
                     source={{ uri: fullImage.uri }}
-                    style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: fullImage.originalLoaded ? 1 : 0 }}
+                    style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: fullImageOriginalOpacity }}
                     resizeMode="cover"
                     fadeDuration={0}
                     onLoad={() => handleFullImageLoad(fullImage.message.id)}
@@ -5557,7 +5593,7 @@ export default function RoomChatScreen() {
                 )}
               </Animated.View>
             )}
-            {!!fullImage && fullImage.status === 'loading' && !fullImage.previewUri && !fullImage.originalLoaded && (
+            {!!fullImage && fullImage.status === 'loading' && !fullImage.thumbUri && !fullImage.previewUri && !fullImage.originalLoaded && (
               <View pointerEvents="none" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 24 }}>
                 <ActivityIndicator color={colors.text} />
                 <Text style={{ color: colors.text, fontWeight: '700', textAlign: 'center', includeFontPadding: true }}>Loading photo</Text>

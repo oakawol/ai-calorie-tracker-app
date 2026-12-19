@@ -1020,6 +1020,11 @@ export function roomMediaCachedUriSync(roomId: string, message: RoomMessage): st
   return cachedChatMediaUriSync(roomId, message.id, kind);
 }
 
+export function roomImagePreviewCachedUriSync(roomId: string, message: RoomMessage): string | null {
+  if (message.deleted || message.queued) return null;
+  return cachedChatMediaUriSync(roomId, `${message.id}-preview`, 'photo');
+}
+
 export function roomMediaThumbCachedUriSync(roomId: string, message: RoomMessage): string | null {
   const kind = chatMediaCacheKind(message.kind);
   if (!kind || message.deleted || message.queued) return null;
@@ -1134,9 +1139,20 @@ export async function roomImageThumbDataUri(roomId: string, messageId: string, m
   return cachedThumb(roomId, message, messageId);
 }
 
-// Full view uses the oriented server preview for camera formats.
-// Gallery save still uses the exact stored original file.
+// Full view shows the 1080px server preview first, then the untouched
+// original crossfades over it. Camera formats and filtered photos keep
+// the oriented preview as the final display copy. Gallery save still
+// uses the exact stored original file.
 // An older photo downloads once here and then stays in the phone cache.
+// The server sends previewBytes as the original size when an older photo
+// has no preview yet. Trusting that number would reject the real 1080px
+// preview download for a size mismatch, so only a different size counts.
+export function trustedRoomPreviewBytes(message: RoomMessage): number {
+  const preview = message.previewBytes || 0;
+  const original = message.originalBytes || message.bytes || 0;
+  return preview > 0 && preview !== original ? preview : 0;
+}
+
 export function roomImageUsesSafePreview(message: RoomMessage): boolean {
   return roomImageUsesOrientedPreview(message.originalMimeType || message.mimeType)
     || Boolean(message.formatLabel?.toLowerCase().includes('filtered'));
@@ -1160,7 +1176,7 @@ export async function roomImageFileUri(roomId: string, message: RoomMessage, ref
       safePreview ? message.previewMimeType || 'image/jpeg' : message.originalMimeType || message.mimeType,
       safePreview ? null : message.fileName,
     ),
-    expectedBytes: safePreview ? message.previewBytes || 0 : message.originalBytes || message.bytes,
+    expectedBytes: safePreview ? trustedRoomPreviewBytes(message) : message.originalBytes || message.bytes,
     touch: true,
     refresh,
     resolveFormat: download => roomImageCacheFormat(
@@ -1184,7 +1200,7 @@ export async function roomImagePreviewFileUri(roomId: string, message: RoomMessa
     kind: 'photo',
     createdAt: message.createdAt,
     extension: roomImageExtension(message.previewMimeType || 'image/jpeg'),
-    expectedBytes: message.previewBytes || 0,
+    expectedBytes: trustedRoomPreviewBytes(message),
     touch: true,
     resolveFormat: download => roomImageCacheFormat(download.bytes, download.mimeType),
     repairFormat: header => roomImageCacheFormat(header, message.previewMimeType || 'image/jpeg'),
