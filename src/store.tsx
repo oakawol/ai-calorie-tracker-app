@@ -248,7 +248,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           if (userRef.current?.id !== owner) return;
           if (seq === oracleSyncSeq.current && dataRef.current === dataToSave) {
             await AsyncStorage.removeItem(dirtyKey(owner)).catch(() => undefined);
-            setSyncStatus('synced');
+            setSyncStatus('synced'); setError(null);
           } else {
             oracleSyncPending.current = true;
           }
@@ -257,7 +257,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
             setSyncStatus('error');
             const status = (error as { status?: number })?.status;
             const retryable = status === undefined || status === 408 || status === 429 || status >= 500;
-            if (retryable) scheduleOracleSync(dataRef.current, mealAddRetryDelayMs(attempt), attempt + 1, true);
+            if (retryable) { setError(null); scheduleOracleSync(dataRef.current, mealAddRetryDelayMs(attempt), attempt + 1, true); }
           }
         } finally {
           oracleSyncRunning.current = false;
@@ -269,6 +269,8 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       })();
     }, delay);
   };
+  const scheduleOracleSyncRef = useRef(scheduleOracleSync);
+  scheduleOracleSyncRef.current = scheduleOracleSync;
   const cancelOracleSync = useCallback(() => {
     oracleSyncSeq.current += 1;
     oracleSyncPending.current = false;
@@ -288,10 +290,10 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         return { ...food, image: undefined, photoId };
       } catch { failures += 1; return food; }
     };
-    const logs = await Promise.all(data.logs.map(convert));
-    const foodHistory = await Promise.all(data.foodHistory.map(convert));
-    const savedFoods = await Promise.all(data.savedFoods.map(async routine => ({ ...routine, foods: await Promise.all(routine.foods.map(convert)) })));
-    const progressPhotos = await Promise.all((data.progressPhotos ?? []).map(async photo => {
+    const logs: typeof data.logs = []; for (const log of data.logs) logs.push(await convert(log));
+    const foodHistory: typeof data.foodHistory = []; for (const entry of data.foodHistory) foodHistory.push(await convert(entry));
+    const savedFoods: typeof data.savedFoods = []; for (const routine of data.savedFoods) { const foods: typeof routine.foods = []; for (const food of routine.foods) foods.push(await convert(food)); savedFoods.push({ ...routine, foods }); }
+    const progressPhotos: NonNullable<typeof data.progressPhotos> = []; for (const photo of data.progressPhotos ?? []) progressPhotos.push(await (async photo => {
       const base64 = inlinePhotoBase64(photo.image);
       if (!base64 || photo.photoId) return photo;
       try {
@@ -299,7 +301,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         if (!photoId) { photoId = await oracleUploadPhoto(base64); cache.set(base64, photoId); }
         return { ...photo, image: undefined, photoId };
       } catch { failures += 1; return photo; }
-    }));
+    })(photo));
     let profile = data.profile;
     const profileBase64 = inlinePhotoBase64(profile.profilePhotoDataUri);
     if (profileBase64) {
@@ -363,7 +365,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         await persist(migrated.data, accountKey(oracleUser.id));
         if (turn !== revision.current) return;
         apply(migrated.data);
-        if (migrated.failures > 0) { setSyncStatus('error'); setError('Your diary is on this device. A meal photo could not upload to your private Oakawol storage yet.'); return; }
+        if (migrated.failures > 0) { diaryLoadedRef.current = true; setError(null); setSyncStatus('syncing'); scheduleOracleSyncRef.current(migrated.data, 1500, 0, true); return; }
         diaryUpdatedAtRef.current = await oracleSaveDiary(migrated.data, dirty && cached ? null : diaryUpdatedAtRef.current);
         if (turn !== revision.current) return;
         await AsyncStorage.removeItem(dirtyKey(oracleUser.id)).catch(() => undefined);
@@ -383,7 +385,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       }
       const diaryToday = diaryDateFor(new Date(), dataRef.current.appSettings.dayCutoffHour);
       todayRef.current = diaryToday; setToday(diaryToday); setSelectedDate(diaryToday);
-      if (turn === revision.current) setSyncStatus('synced');
+      if (turn === revision.current) { setSyncStatus('synced'); setError(null); }
     } catch {
       if (turn === revision.current) { setSyncStatus('error'); setError('Your diary is on this device. Oakawol cloud sync could not load right now.'); }
     } finally { if (turn === revision.current) setReady(true); }

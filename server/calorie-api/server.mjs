@@ -9513,11 +9513,11 @@ const server = http.createServer(async (req, res) => {
       if (!rateLimit(`profile-photo:${user.id}`, 30, 3600000) || !rateLimit(`profile-photo-ip:${ip}`, 60, 3600000)) {
         return json(res, 429, { error: 'Too many profile photo uploads. Wait a few minutes.' });
       }
-      const body = await readBody(req, 800 * 1024);
+      const body = await readBody(req, 6 * 1024 * 1024);
       if (body.mimeType !== 'image/jpeg' || typeof body.imageBase64 !== 'string') return json(res, 400, { error: 'Upload a square JPEG profile photo.' });
       if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body.imageBase64) || body.imageBase64.length % 4 !== 0) return json(res, 400, { error: 'The profile photo could not be read.' });
       let buffer = Buffer.from(body.imageBase64, 'base64');
-      if (buffer.length < 1024 || buffer.length > 512 * 1024) return json(res, 413, { error: 'The profile photo is too large after compression.' });
+      if (buffer.length < 1024 || buffer.length > 4 * 1024 * 1024) return json(res, 413, { error: 'The profile photo is too large after compression.' });
       buffer = (await normalizeOrientedImageBuffer(buffer, 'image/jpeg', 512)).buffer;
       if (buffer.length < 1024 || buffer.length > 512 * 1024) return json(res, 413, { error: 'The profile photo is too large after compression.' });
       const info = jpegInfo(buffer);
@@ -9568,12 +9568,12 @@ const server = http.createServer(async (req, res) => {
       if (!rateLimit(`photo-upload:${user.id}`, 60, 3600000) || !rateLimit(`photo-upload-ip:${ip}`, 120, 3600000)) {
         return json(res, 429, { error: 'Too many photo uploads. Wait a few minutes.' });
       }
-      const body = await readBody(req, Math.ceil(PHOTO_MAX_BYTES * 1.4) + 65536);
+      const body = await readBody(req, 12 * 1024 * 1024);
       if (body.mimeType !== 'image/jpeg' || typeof body.imageBase64 !== 'string') return json(res, 400, { error: 'Upload a compressed JPEG meal photo.' });
       if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body.imageBase64) || body.imageBase64.length % 4 !== 0) return json(res, 400, { error: 'The meal photo could not be read.' });
       let buffer = Buffer.from(body.imageBase64, 'base64');
-      if (buffer.length < 1024 || buffer.length > PHOTO_MAX_BYTES) return json(res, 413, { error: 'The meal photo is too large after compression.' });
-      for (const [side, quality] of [[1280, 2], [1280, 5], [1024, 7], [800, 10]]) {
+      if (buffer.length < 1024 || buffer.length > 8 * 1024 * 1024) return json(res, 413, { error: 'The meal photo is too large after compression.' });
+      for (const [side, quality] of [[1280, 2], [1280, 5], [1024, 7], [800, 10], [640, 12]]) {
         buffer = (await normalizeOrientedImageBuffer(buffer, 'image/jpeg', side, quality)).buffer;
         if (buffer.length <= PHOTO_MAX_BYTES) break;
       }

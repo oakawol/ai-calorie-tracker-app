@@ -103,7 +103,14 @@ export async function oracleUploadPhoto(rawBase64: string): Promise<string> {
   catch { throw new Error('That photo could not be saved. Try another photo, or take a fresh camera photo.'); }
   let body: Record<string, unknown>;
   try {
-    body = await call('/photos', { method: 'POST', body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64 }) }, true);
+    try {
+      body = await call('/photos', { method: 'POST', body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64 }) }, true, 60000);
+    } catch (firstError) {
+      const status = (firstError as { status?: number })?.status;
+      if (status !== undefined && status !== 408 && status !== 429 && status < 500) throw firstError;
+      await new Promise(resolve => setTimeout(resolve, 1200));
+      body = await call('/photos', { method: 'POST', body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64 }) }, true, 60000);
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
     if (/jpeg|photo/i.test(message) && !/storage is full|too many/i.test(message)) {
