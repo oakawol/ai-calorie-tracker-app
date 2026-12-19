@@ -45,7 +45,7 @@ describe('premium chat upgrade source contracts', () => {
     expect(room).toContain('wallpaperContrast');
     expect(room).not.toContain("GuardedBlurView intensity={56} tint={colorScheme === 'light' ? 'light' : 'dark'} fallbackColor={colorScheme === 'light' ? 'rgba(255,255,255,0.78)' : 'rgba(26,26,34,0.72)'} />\n          <LinearGradient colors={colors.bg");
     expect(room).toContain('removeClippedSubviews={false}');
-    expect(room).toContain('initialNumToRender={Platform.OS === 'android' ? 6 : 8}');
+    expect(room).toContain("initialNumToRender={Platform.OS === 'android' ? 6 : 8}");
     expect(room).toContain('windowSize={3}');
     expect(room).toContain('reactionSeqRef');
     expect(room).toContain('pinSeqRef');
