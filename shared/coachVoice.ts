@@ -7,9 +7,15 @@ export function bytesToBase64(bytes: Uint8Array): string {
 }
 
 export function base64ToBytes(value: string): Uint8Array {
-  const clean = value.replace(/[^A-Za-z0-9+/=]/g, '');
-  if (!clean) return new Uint8Array();
-  const binary = atob(clean);
+  if (!value) return new Uint8Array();
+  let binary: string;
+  try {
+    binary = atob(value);
+  } catch {
+    const clean = value.replace(/[^A-Za-z0-9+/=]/g, '');
+    if (!clean) return new Uint8Array();
+    binary = atob(clean);
+  }
   const out = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) {
     out[index] = binary.charCodeAt(index);
@@ -257,7 +263,7 @@ function solveEchoCoefficients(matrix: number[][], vector: number[]): number[] {
  * colour, fractional delay and short room reflections. Normal user words
  * stay in the residual and interrupt at once. No wake word is involved.
  */
-export function subtractEchoReference(mic: Uint8Array, reference: Uint8Array): EchoSubtractionResult {
+export function subtractEchoReference(mic: Uint8Array, reference: Uint8Array, fast = false): EchoSubtractionResult {
   const micSamples = pcm16Samples(mic);
   const referenceSamples = pcm16Samples(reference);
   const originalLevel = pcm16Level(mic);
@@ -269,7 +275,8 @@ export function subtractEchoReference(mic: Uint8Array, reference: Uint8Array): E
     let dot = 0;
     let referenceEnergy = 0;
     let micEnergy = 0;
-    for (let index = 0; index < micSamples.length; index += 2) {
+    const stride = fast ? 4 : 2;
+    for (let index = 0; index < micSamples.length; index += stride) {
       const micValue = micSamples[index] ?? 0;
       const referenceValue = referenceSamples[offset + index] ?? 0;
       dot += micValue * referenceValue;
@@ -282,11 +289,12 @@ export function subtractEchoReference(mic: Uint8Array, reference: Uint8Array): E
   };
   let bestOffset = 0;
   let bestScore = 0;
-  for (let offset = 0; offset <= maxOffset; offset += 16) {
+  const searchStep = fast ? 32 : 16;
+  for (let offset = 0; offset <= maxOffset; offset += searchStep) {
     const score = singleTapScore(offset);
     if (score > bestScore) { bestScore = score; bestOffset = offset; }
   }
-  if (maxOffset % 16 !== 0) {
+  if (maxOffset % searchStep !== 0) {
     const score = singleTapScore(maxOffset);
     if (score > bestScore) { bestScore = score; bestOffset = maxOffset; }
   }
@@ -311,7 +319,7 @@ export function subtractEchoReference(mic: Uint8Array, reference: Uint8Array): E
   const matrix = Array.from({ length: size }, () => new Array<number>(size).fill(0));
   const vector = new Array<number>(size).fill(0);
   let micEnergy = 0;
-  for (let index = 0; index < micSamples.length; index += 2) {
+  for (let index = 0; index < micSamples.length; index += fast ? 4 : 2) {
     const micValue = micSamples[index] ?? 0;
     micEnergy += micValue * micValue;
     const values = taps.map(tap => referenceSamples[bestOffset + tap + index] ?? 0);
@@ -343,7 +351,7 @@ export function subtractEchoReference(mic: Uint8Array, reference: Uint8Array): E
     residualSamples[index] = residual;
     residualEnergy += residual * residual;
   }
-  const fullMicEnergy = micEnergy * 2;
+  const fullMicEnergy = micEnergy * (fast ? 4 : 2);
   const explained = fullMicEnergy > 0 ? 1 - residualEnergy / fullMicEnergy : 0;
   const correlation = Math.sqrt(Math.max(0, Math.min(1, explained)));
   if (correlation < 0.30) {

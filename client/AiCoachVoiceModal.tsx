@@ -126,6 +126,9 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
   const manualCloseRef = useRef(false);
   const reconnectsRef = useRef(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fatalRef = useRef(false);
+  const scheduleReconnectRef = useRef<(() => boolean) | null>(null);
+  const lastVolumeAtRef = useRef(0);
   const socketGenerationRef = useRef(0);
   const captionRef = useRef('');
   const captionRoleRef = useRef<'user' | 'assistant'>('assistant');
@@ -188,15 +191,22 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
 
   const flushMic = useCallback(() => {
     if (!readyRef.current || mutedRef.current || !micBytesRef.current) return;
+    const liveSocket = socketRef.current as (WebSocket & { bufferedAmount?: number }) | null;
+    if ((liveSocket?.bufferedAmount ?? 0) > 262144) {
+      // Stale mic audio only adds delay. Drop it and stay live.
+      micBufferRef.current = [];
+      micBytesRef.current = 0;
+      return;
+    }
     const joined = new Uint8Array(micBytesRef.current);
     let offset = 0;
     for (const chunk of micBufferRef.current) { joined.set(chunk, offset); offset += chunk.length; }
     micBufferRef.current = [];
     micBytesRef.current = 0;
     if (!sendSocket({ type: 'audio', data: bytesToBase64(joined) })) {
-      // Socket dropped mid-call. Do not pretend the coach heard this.
+      // Socket dropped mid-call. Reconnect instead of ending the call.
       readyRef.current = false;
-      if (!manualCloseRef.current) {
+      if (!manualCloseRef.current && !scheduleReconnectRef.current?.()) {
         setState('error');
         setError('Voice chat lost connection. Tap Retry to talk again.');
       }
@@ -314,6 +324,23 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
       setError('Sign in again to use voice chat.');
       return;
     }
+    const scheduleReconnect = () => {
+      if (manualCloseRef.current || fatalRef.current || !visibleRef.current) return false;
+      if (reconnectTimerRef.current) return true;
+      if (reconnectsRef.current >= 10) return false;
+      reconnectsRef.current += 1;
+      readyRef.current = false;
+      micBufferRef.current = [];
+      micBytesRef.current = 0;
+      setState('reconnecting');
+      const delay = Math.min(5000, 600 * 2 ** Math.min(3, reconnectsRef.current - 1));
+      reconnectTimerRef.current = setTimeout(() => {
+        reconnectTimerRef.current = null;
+        if (!manualCloseRef.current && !fatalRef.current && visibleRef.current) void connect(true);
+      }, delay);
+      return true;
+    };
+    scheduleReconnectRef.current = scheduleReconnect;
     setState(reconnecting ? 'reconnecting' : 'connecting');
     setError('');
     const url = `${CALORIE_API_URL.replace(/^http/, 'ws')}/chat/voice/socket`;
@@ -323,9 +350,11 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     connectTimerRef.current = setTimeout(() => {
       if (generation !== socketGenerationRef.current || readyRef.current || manualCloseRef.current) return;
       try { socket.close(); } catch { /* gone */ }
+      if (scheduleReconnect()) return;
+      stopNative();
       setState('error');
       setError('Voice chat could not connect. Check your internet and tap Retry.');
-    }, 20000);
+    }, 12000);
     socket.onopen = () => {
       socket.send(JSON.stringify({
         type: 'auth', token, context: contextRef.current,
@@ -345,6 +374,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
       }
       if (type === 'ready') {
         readyRef.current = true;
+        reconnectsRef.current = 0;
         if (connectTimerRef.current) clearTimeout(connectTimerRef.current);
         connectTimerRef.current = null;
         if (typeof payload.conversationId === 'string') activeConversationRef.current = payload.conversationId;
@@ -379,7 +409,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
           { startMs: playback.startMs, endMs: playback.endMs, bytes },
         ];
         try { nativeRef.current?.playPCMData(bytes); } catch { /* native gone */ }
-        setState('speaking');
+        if (stateRef.current !== 'speaking') setState('speaking');
         return;
       }
       if (type === 'caption' && typeof payload.text === 'string') {
@@ -491,16 +521,8 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
           return;
         }
         const code = String(payload.code || '');
-        if (!manualCloseRef.current && code === 'reconnect' && reconnectsRef.current < 6) {
-          reconnectsRef.current += 1;
-          setState('reconnecting');
-          if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
-          reconnectTimerRef.current = setTimeout(() => {
-            reconnectTimerRef.current = null;
-            if (!manualCloseRef.current && visibleRef.current) void connect(true);
-          }, 750);
-          return;
-        }
+        if (!manualCloseRef.current && code === 'reconnect' && scheduleReconnect()) return;
+        fatalRef.current = true;
         if (!manualCloseRef.current) {
           stopNative();
           setState('error');
@@ -512,24 +534,20 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     };
     socket.onerror = () => {
       if (generation !== socketGenerationRef.current || manualCloseRef.current) return;
-      const wasReady = readyRef.current;
-      readyRef.current = false;
-      stopNative();
-      setState('error');
-      setError(wasReady
-        ? 'Voice chat lost connection. Tap Retry to talk again.'
-        : 'Voice chat could not connect. Check your internet and tap Retry.');
+      try { socket.close(); } catch { /* gone */ }
     };
     socket.onclose = () => {
       if (generation !== socketGenerationRef.current) return;
       const wasReady = readyRef.current;
       readyRef.current = false;
       if (socketRef.current === socket) socketRef.current = null;
-      if (wasReady && !manualCloseRef.current && visibleRef.current) {
-        stopNative();
-        setState('error');
-        setError('Voice chat lost connection. Tap Retry to talk again.');
-      }
+      if (manualCloseRef.current || fatalRef.current || !visibleRef.current) return;
+      if (scheduleReconnect()) return;
+      stopNative();
+      setState('error');
+      setError(wasReady
+        ? 'Voice chat lost connection. Tap Retry to talk again.'
+        : 'Voice chat could not connect. Check your internet and tap Retry.');
     };
   }, [finishClose, onConversation, releasePendingUserCaption, rememberTranscript, stopNative]);
 
@@ -539,6 +557,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     manualCloseRef.current = false;
     closeFinishedRef.current = false;
     reconnectsRef.current = 0;
+    fatalRef.current = false;
     lastActionTranscriptRef.current = '';
     lastActionAtRef.current = 0;
     captionRef.current = '';
@@ -613,19 +632,23 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
         const echoWindow = actualPlayback || nowMs < echoTailUntilRef.current || nowMs < speakingUntilRef.current;
         // Mic always listens. Only AI speaker echo is subtracted. Any normal
         // words in one clear chunk interrupt. No wake word is needed.
-        const referenceChunks = echoReferenceRef.current.filter(chunk =>
-          chunk.startMs <= nowMs + 100 && chunk.endMs >= nowMs - 1800);
-        echoReferenceRef.current = echoReferenceRef.current.filter(chunk => chunk.endMs >= nowMs - 4000);
-        const referenceBytes = referenceChunks.reduce((sum, chunk) => sum + chunk.bytes.length, 0);
-        const reference = new Uint8Array(referenceBytes);
-        let referenceOffset = 0;
-        for (const chunk of referenceChunks) {
-          reference.set(chunk.bytes, referenceOffset);
-          referenceOffset += chunk.bytes.length;
-        }
         const originalLevel = pcm16Level(bytes);
+        let reference = new Uint8Array();
+        if (echoWindow) {
+          const windowMs = Platform.OS === 'android' ? 900 : 1800;
+          const referenceChunks = echoReferenceRef.current.filter(chunk =>
+            chunk.startMs <= nowMs + 100 && chunk.endMs >= nowMs - windowMs);
+          echoReferenceRef.current = echoReferenceRef.current.filter(chunk => chunk.endMs >= nowMs - 4000);
+          const referenceBytes = referenceChunks.reduce((sum, chunk) => sum + chunk.bytes.length, 0);
+          reference = new Uint8Array(referenceBytes);
+          let referenceOffset = 0;
+          for (const chunk of referenceChunks) {
+            reference.set(chunk.bytes, referenceOffset);
+            referenceOffset += chunk.bytes.length;
+          }
+        }
         const cleaned = echoWindow && reference.length
-          ? subtractEchoReference(bytes, reference)
+          ? subtractEchoReference(bytes, reference, Platform.OS === 'android')
           : { bytes, echoRemoved: false, correlation: 0, residualLevel: originalLevel, delaySamples: 0 };
         const bargeIn = actualPlayback && shouldLocalBargeIn(cleaned, originalLevel);
         if (echoWindow && !bargeIn) {
@@ -635,6 +658,9 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
         }
         micBufferRef.current.push(cleaned.bytes);
         micBytesRef.current += cleaned.bytes.length;
+        while (micBytesRef.current > 9600 && micBufferRef.current.length > 1) {
+          micBytesRef.current -= micBufferRef.current.shift()?.length ?? 0;
+        }
         if (bargeIn) {
           playbackEndRef.current = 0;
           echoTailUntilRef.current = 0;
@@ -649,13 +675,19 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
           flushMic();
           return;
         }
-        if (micBytesRef.current >= 3200) flushMic();
+        if (micBytesRef.current >= (Platform.OS === 'android' ? 4800 : 3200)) flushMic();
       });
+      const pushVolume = (value: unknown) => {
+        const nowMs = Date.now();
+        if (nowMs - lastVolumeAtRef.current < 90) return;
+        lastVolumeAtRef.current = nowMs;
+        volume.setValue(Math.max(0, Math.min(1, Number(value) || 0)));
+      };
       const inputSub = native.addExpoTwoWayAudioEventListener('onInputVolumeLevelData', event => {
-        volume.setValue(Math.max(0, Math.min(1, Number(event.data) || 0)));
+        pushVolume(event.data);
       });
       const outputSub = native.addExpoTwoWayAudioEventListener('onOutputVolumeLevelData', event => {
-        volume.setValue(Math.max(0, Math.min(1, Number(event.data) || 0)));
+        pushVolume(event.data);
       });
       const interruptionSub = native.addExpoTwoWayAudioEventListener('onAudioInterruption', event => {
         if (event.data === 'began' || event.data === 'blocked') {
@@ -819,6 +851,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     setSettingsOpen(false);
     await AsyncStorage.setItem(voiceSettingsKey(accountId), JSON.stringify({ voiceName, language })).catch(() => undefined);
     manualCloseRef.current = false;
+    fatalRef.current = false;
     reconnectsRef.current = 0;
     void hapticStrongSelection();
     try { socketRef.current?.send(JSON.stringify({ type: 'end' })); } catch { /* gone */ }

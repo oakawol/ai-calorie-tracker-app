@@ -79,6 +79,9 @@ describe('AI Coach voice conversation', () => {
     expect(isNormalVoiceLevel(echoResult.residualLevel)).toBe(false);
     const userPlusEcho = makePcm(referenceSamples.slice(1600, 3200).map((value, index) =>
       value * 0.45 + 0.16 * Math.sin(index / 5.3) + 0.07 * Math.sin(index / 2.1)));
+    const fastEcho = subtractEchoReference(echoOnly, makePcm(referenceSamples), true);
+    expect(fastEcho.echoRemoved).toBe(true);
+    expect(isNormalVoiceLevel(fastEcho.residualLevel)).toBe(false);
     const userResult = subtractEchoReference(userPlusEcho, makePcm(referenceSamples));
     expect(userResult.echoRemoved).toBe(true);
     expect(isNormalVoiceLevel(userResult.residualLevel)).toBe(true);
@@ -111,7 +114,10 @@ describe('AI Coach voice conversation', () => {
     expect(modal).not.toContain('function CaptionWord');
     expect(modal).not.toContain('Mic gated');
     expect(modal).not.toContain('strongMicChunks');
-    expect(modal).toContain('subtractEchoReference(bytes, reference)');
+    expect(modal).toContain("subtractEchoReference(bytes, reference, Platform.OS === 'android')");
+    expect(modal).toContain('scheduleReconnect');
+    expect(modal).toContain('micBytesRef.current > 9600');
+    expect(modal).toContain('bufferedAmount');
     expect(modal).toContain('shouldLocalBargeIn(cleaned, originalLevel)');
     expect(modal).toContain('assistantCompleteRef');
     expect(modal).toContain('assistantCaptionRef');
