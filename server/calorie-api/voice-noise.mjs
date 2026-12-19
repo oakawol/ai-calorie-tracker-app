@@ -42,11 +42,11 @@ export function escapeFfmpegFilterPath(value) {
 }
 
 export function rnnoiseFilter(modelPath) {
-  return `arnndn=m='${escapeFfmpegFilterPath(modelPath)}'`;
+  return `highpass=f=65,arnndn=m='${escapeFfmpegFilterPath(modelPath)}'`;
 }
 
 export function afftdnFilter() {
-  return 'afftdn=nr=14:nf=-32:tn=1';
+  return 'highpass=f=65,afftdn=nr=16:nf=-34:tn=1';
 }
 
 function run(command, args, timeoutMs) {
@@ -91,7 +91,7 @@ export async function cleanChatVoiceNote({
   try {
     await runCommand('ffmpeg', [
       '-v', 'error', '-y', '-threads', '2', '-i', sourcePath,
-      '-map', '0:a:0', '-vn', '-ac', '1', '-ar', '48000',
+      '-map', '0:a:0', '-vn', '-af', 'highpass=f=65', '-ac', '1', '-ar', '48000',
       '-map_metadata', '-1', decodedPath,
     ], decodeTimeoutMs);
     if (!usableFile(decodedPath)) throw new Error('decoded voice note is empty');

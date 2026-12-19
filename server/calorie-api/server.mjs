@@ -5175,9 +5175,9 @@ async function makeRoomAudioPreview(messageId, sourcePath, probe, cleaned = null
       const seconds = Math.max(0.1, (cleaned.durationMs || 0) / 1000);
       await runFfmpeg([
         '-y', '-threads', '2', '-i', cleaned.path, '-map', '0:a:0', '-vn',
-        '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,apad',
+        '-af', 'equalizer=f=3500:t=q:w=1:g=1.5,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,apad',
         '-t', String(seconds),
-        '-c:a', 'aac', '-b:a', '96k', '-ac', '1', '-ar', '48000',
+        '-c:a', 'aac', '-b:a', '128k', '-ac', '1', '-ar', '48000',
         '-map_metadata', '-1', '-movflags', '+faststart', tempPath,
       ], 600000);
     } else {

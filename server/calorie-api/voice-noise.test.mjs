@@ -25,8 +25,8 @@ test('plan prefers deepfilternet then rnnoise then afftdn', () => {
 
 test('filter paths are escaped for ffmpeg', () => {
   assert.equal(escapeFfmpegFilterPath("C:\\models\\a'b.rnnn"), "C\\:\\\\models\\\\a\\'b.rnnn");
-  assert.match(rnnoiseFilter('/srv/models/rnnoise-std.rnnn'), /^arnndn=m='\/srv\/models\/rnnoise-std\.rnnn'$/);
-  assert.match(afftdnFilter(), /^afftdn=/);
+  assert.match(rnnoiseFilter('/srv/models/rnnoise-std.rnnn'), /^highpass=f=65,arnndn=m='\/srv\/models\/rnnoise-std\.rnnn'$/);
+  assert.match(afftdnFilter(), /^highpass=f=65,afftdn=/);
 });
 
 test('cleaning falls back to rnnoise and deletes temp files', async () => {

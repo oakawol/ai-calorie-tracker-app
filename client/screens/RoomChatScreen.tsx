@@ -1516,26 +1516,6 @@ function ReplyComposerCard({ roomId, message, editing, onCancel }: {
 }
 
 
-// Small pill shown while fresh messages load behind the cached chat.
-function UpdatingPill({ top = 8 }: { top?: number }) {
-  const dm = dmChatTheme(useColorScheme());
-  const pulse = useRef(new Animated.Value(0.35)).current;
-  useEffect(() => {
-    const loop = Animated.loop(Animated.sequence([
-      Animated.timing(pulse, { toValue: 1, duration: 520, useNativeDriver: true }),
-      Animated.timing(pulse, { toValue: 0.35, duration: 520, useNativeDriver: true }),
-    ]));
-    loop.start();
-    return () => loop.stop();
-  }, [pulse]);
-  return (
-    <View pointerEvents="none" style={{ position: 'absolute', top, alignSelf: 'center', zIndex: 35, elevation: 8, flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: dm.surfaceStrong, borderColor: dm.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
-      <Animated.View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: dm.accent, opacity: pulse }} />
-      <Text style={{ color: dm.text, fontSize: 12, fontWeight: '800' }}>Updating…</Text>
-    </View>
-  );
-}
-
 // Skeleton bubbles show only on a first open with no cache at all.
 function SkeletonBubbles({ topPadding = 14 }: { topPadding?: number }) {
   const dm = dmChatTheme(useColorScheme());
@@ -1798,7 +1778,6 @@ export default function RoomChatScreen() {
   const [roomSearch, setRoomSearch] = useState('');
   const [loading, setLoading] = useState(false);
   const [updating, setUpdating] = useState(false);
-  const [updatingRooms, setUpdatingRooms] = useState(false);
   const [freshIds, setFreshIds] = useState<Set<string>>(new Set());
   const [unreadAnchor, setUnreadAnchor] = useState<(UnreadAnchor & { roomId: string }) | null>(null);
   const [unreadHighlight, setUnreadHighlight] = useState<Set<string>>(new Set());
@@ -1968,7 +1947,21 @@ export default function RoomChatScreen() {
   const displayItemsRef = useRef<ChatDisplayItem[]>([]);
   const applyRoomsRef = useRef<(next: ChatRoom[], nextMe?: string) => void>(() => undefined);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const recorder = useAudioRecorder({ ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true });
+  const recorder = useAudioRecorder({
+    ...RecordingPresets.HIGH_QUALITY,
+    sampleRate: 48000,
+    numberOfChannels: 1,
+    bitRate: 128000,
+    isMeteringEnabled: true,
+    android: {
+      ...RecordingPresets.HIGH_QUALITY.android,
+      audioSource: 'voice_communication',
+    },
+    web: {
+      ...RecordingPresets.HIGH_QUALITY.web,
+      bitsPerSecond: 128000,
+    },
+  });
   const [recording, setRecording] = useState(false);
   const [recordPaused, setRecordPaused] = useState(false);
   const recordDataRef = useRef<{ durationMs: number; samples: number[] }>({ durationMs: 0, samples: [] });
@@ -2199,29 +2192,26 @@ export default function RoomChatScreen() {
 
   const refreshRooms = useCallback(async () => {
     if (!signedIn) return;
-    setUpdatingRooms(true);
-    try {
-      const result = await listRooms();
-      applyRooms(result.rooms, result.me);
-      result.rooms
-        .filter(room => room.lastMessage && room.lastMessage.userId !== result.me)
-        .forEach(room => queueRoomDelivered(room.id, room.lastMessage!.createdAt));
-      // Warm the recent DM caches so the next tap opens instantly.
-      const now = Date.now();
-      if (accountRef.current && now - prefetchAtRef.current > 60000) {
-        prefetchAtRef.current = now;
-        const account = accountRef.current;
-        const warmRooms = result.rooms.slice(0, ROOM_CACHE_PREFETCH_ROOMS);
-        // Cache warming is never on the tab-switch or chat-open path.
-        runAfterInteractions(() => {
-          warmRooms.forEach(room => {
-            void roomMessages(room.id, undefined, undefined, ROOM_CACHE_FIRST_PAGE)
-              .then(page => saveCachedRoomMessages(account, room.id, page.messages, page.hasMore, page.pinnedMessageIds))
-              .catch(() => undefined);
-          });
+    const result = await listRooms();
+    applyRooms(result.rooms, result.me);
+    result.rooms
+      .filter(room => room.lastMessage && room.lastMessage.userId !== result.me)
+      .forEach(room => queueRoomDelivered(room.id, room.lastMessage!.createdAt));
+    // Warm the recent DM caches so the next tap opens instantly.
+    const now = Date.now();
+    if (accountRef.current && now - prefetchAtRef.current > 60000) {
+      prefetchAtRef.current = now;
+      const account = accountRef.current;
+      const warmRooms = result.rooms.slice(0, ROOM_CACHE_PREFETCH_ROOMS);
+      // Cache warming is never on the tab-switch or chat-open path.
+      runAfterInteractions(() => {
+        warmRooms.forEach(room => {
+          void roomMessages(room.id, undefined, undefined, ROOM_CACHE_FIRST_PAGE)
+            .then(page => saveCachedRoomMessages(account, room.id, page.messages, page.hasMore, page.pinnedMessageIds))
+            .catch(() => undefined);
         });
-      }
-    } finally { setUpdatingRooms(false); }
+      });
+    }
   }, [signedIn, applyRooms]);
 
   const openRoom = useCallback(async (room: ChatRoom) => {
@@ -4780,7 +4770,6 @@ export default function RoomChatScreen() {
           </SocialBreathingAura>
         </View>
         {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger }]}>{error}</Text>}
-        {updatingRooms && rooms.length > 0 ? <UpdatingPill /> : null}
         {loading && !rooms.length ? <SkeletonBubbles /> : null}
         <FlatList
           onScroll={roomListScroll}
@@ -5100,7 +5089,6 @@ export default function RoomChatScreen() {
         );
       })()}
       {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: colors.danger, position: 'absolute', top: floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0), left: 18, right: 18, zIndex: 35, elevation: 8 }]}>{error}</Text>}
-      {updating && messages.length > 0 ? <UpdatingPill top={floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0)} /> : null}
       {loading && !messages.length ? <SkeletonBubbles topPadding={floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0)} /> : null}
       <View style={{ flex: 1 }}>
       {!chatListReady ? <View style={{ flex: 1 }} /> : (
