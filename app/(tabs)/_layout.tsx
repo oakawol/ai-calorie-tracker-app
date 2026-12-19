@@ -35,7 +35,6 @@ export default function TabLayout() {
   const lastPathRef = useRef(cleanPath);
   useEffect(() => {
     if (lastPathRef.current === cleanPath) return;
-    const fromIndex = Math.max(0, TABS.findIndex(tab => tab.path === lastPathRef.current));
     lastPathRef.current = cleanPath;
     let alive = true;
     void AccessibilityInfo.isReduceMotionEnabled().then(reduced => {

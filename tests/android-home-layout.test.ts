@@ -40,7 +40,7 @@ describe('Android framing guards', () => {
 describe('AI Coach avatar consistency', () => {
   it('uses Orbit pfp on Social card like inside AI Coach', () => {
     const social = readFileSync('client/screens/RoomChatScreen.tsx', 'utf8');
-    expect(social).toContain('<OrbitCoachBot state="listening" volume={new Animated.Value(0)} reducedMotion={false} size={50} />');
+    expect(social).toContain('<OrbitCoachBot state="listening" volume={coachVolume} reducedMotion={reducedMotion} size={50} />');
     expect(social).not.toContain('<PixelAvatar spriteId={spriteId} size={50}');
   });
 });

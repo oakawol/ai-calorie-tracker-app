@@ -24,6 +24,9 @@ export default function MessageSwipe({ disabled = false, onReply, onReact, onLoc
   callbacks.current = { onReply, onReact, onLockChange };
   const lockedRef = useRef(false);
   const pan = useRef(PanResponder.create({
+    // A vertical scroll never grants this responder, so release/terminate
+    // never run and the axis would stay latched vertical forever.
+    onStartShouldSetPanResponderCapture: () => { axis.current = 'none'; return false; },
     // Capture phase decides before the chat list can start scrolling.
     onMoveShouldSetPanResponderCapture: (_event, gesture) => {
       axis.current = messageSwipeAxis(gesture.dx, gesture.dy, axis.current);

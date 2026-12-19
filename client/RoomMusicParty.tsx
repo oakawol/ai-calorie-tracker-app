@@ -330,13 +330,9 @@ function RoomMusicPartyInner({
     setError('');
     try {
       await fn();
-      if (roomIdRef.current !== targetRoomId) {
-        // Stale completion may have written search/notice/joined state for
-        // the old room into this room. Joined state is room scoped above.
-        setSearchResults([]);
-        setNotice('');
-        setError('');
-      }
+      // No stale wipe here. Room change already resets search, notice
+      // and error, and wiping again would erase what the user already
+      // did in the new room. Inner setters guard by room instead.
     } catch (e) {
       if (roomIdRef.current === targetRoomId) {
         setError(e instanceof Error ? e.message : 'Music action could not be completed.');
@@ -360,12 +356,13 @@ function RoomMusicPartyInner({
       void runAction('add', async () => {
         const updated = await addRoomMusicSong(roomId, q);
         onMusic(updated);
-        setSearchQuery('');
+        if (roomIdRef.current === roomId) setSearchQuery('');
       });
       return;
     }
     void runAction('search', async () => {
       const result = await searchRoomMusic(roomId, q);
+      if (roomIdRef.current !== roomId) return;
       setSearchResults(result.results.filter((song, index, all) => all.findIndex(other => other.songId === song.songId) === index));
       if (!result.results.length) setNotice('No songs found on JioSaavn. Try another search.');
       else setNotice('');
@@ -379,11 +376,11 @@ function RoomMusicPartyInner({
         const res = await requestRoomMusic(roomId, { input: song.songId, song });
         onMusic(res.music);
         setJoinedOpenRoomId(roomId);
-        setNotice(res.notice || musicRequestNotice(res.recipientCount) || '');
+        if (roomIdRef.current === roomId) setNotice(res.notice || musicRequestNotice(res.recipientCount) || '');
       } else {
         const updated = await addRoomMusicSong(roomId, song.songId, song);
         onMusic(updated);
-        setNotice(`Added "${song.title}" to queue.`);
+        if (roomIdRef.current === roomId) setNotice(`Added "${song.title}" to queue.`);
       }
     });
   }, [onMusic, roomId, runAction]);
@@ -645,7 +642,7 @@ function RoomMusicPartyInner({
                           void hapticStrongSelection();
                           const res = await requestRoomMusic(roomId, { queueId: currentSong.id });
                           onMusic(res.music);
-                          setNotice(res.notice || 'Sent listen-along invite to room!');
+                          if (roomIdRef.current === roomId) setNotice(res.notice || 'Sent listen-along invite to room!');
                         })}
                         style={[styles.pillBtn, { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line, flexDirection: 'row', gap: 5 }]}
                       >

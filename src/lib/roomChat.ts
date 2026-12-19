@@ -525,6 +525,31 @@ function dedupRoomFileDownload(key: string, work: () => Promise<string>): Promis
   return job;
 }
 
+
+// Write to a temp file first, rename into place only when complete.
+// A crash or failed write never leaves a partial file at the final
+// name, and the temp file is cleaned up on failure.
+async function writeRoomFileAtomic(
+  FileClass: typeof import('expo-file-system').File,
+  directory: ConstructorParameters<typeof import('expo-file-system').File>[0],
+  finalName: string,
+  bytes: Uint8Array,
+): Promise<string> {
+  const file = new FileClass(directory, finalName);
+  const temp = new FileClass(directory, `.tmp-${finalName}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  try {
+    temp.create();
+    temp.write(bytes);
+    if ((temp.size ?? 0) !== bytes.length) throw new Error('This file could not be saved on this phone. Please try again.');
+    if (file.exists) file.delete();
+    temp.rename(finalName);
+  } catch (error) {
+    try { if (temp.exists) temp.delete(); } catch { /* cleanup only */ }
+    throw error;
+  }
+  return file.uri;
+}
+
 export async function downloadRoomOriginal(roomId: string, message: RoomMessage): Promise<string> {
   return dedupRoomFileDownload(`original:${roomId}:${message.id}`, () => downloadRoomOriginalOnce(roomId, message));
 }
@@ -536,13 +561,12 @@ async function downloadRoomOriginalOnce(roomId: string, message: RoomMessage): P
   const format = classifyRoomMediaFile(message.originalMimeType || message.mimeType, message.fileName);
   const fallbackName = `original.${format?.extension || 'bin'}`;
   const safeName = (message.fileName || fallbackName).replace(/[^\w. -]/g, '_').slice(-100);
-  const file = new File(dir, `${message.id}-${safeName}`);
+  const finalName = `${message.id}-${safeName}`;
+  const file = new File(dir, finalName);
   const expected = message.originalBytes || message.bytes;
   if (!file.exists || (expected > 0 && file.size !== expected)) {
     const { bytes } = await roomMediaBytes(roomId, message.id, 'original');
-    if (file.exists) file.delete();
-    file.create();
-    file.write(bytes);
+    return writeRoomFileAtomic(File, dir, finalName, bytes);
   }
   return file.uri;
 }
@@ -553,15 +577,14 @@ export async function downloadRoomDocument(roomId: string, message: RoomMessage)
     const dir = new Directory(Paths.document, 'room-documents');
     if (!dir.exists) dir.create({ intermediates: true });
     const safeName = (message.fileName || 'document.bin').replace(/[^\w. -]/g, '_').slice(-100);
-    const file = new File(dir, `${message.id}-${safeName}`);
+    const finalName = `${message.id}-${safeName}`;
+    const file = new File(dir, finalName);
     const expected = message.originalBytes || message.bytes;
     // A partial file from a crash was trusted forever: exists was the
     // only check, with no size validation like originals have.
     if (!file.exists || (expected > 0 && file.size !== expected)) {
       const { bytes } = await roomMediaBytes(roomId, message.id, 'original');
-      if (file.exists) file.delete();
-      file.create();
-      file.write(bytes);
+      return writeRoomFileAtomic(File, dir, finalName, bytes);
     }
     return file.uri;
   });
@@ -1379,9 +1402,12 @@ export function primeRoomMediaCache(roomId: string, messages: RoomMessage[], opt
       if (!kind) continue;
       if (phase === 'media') {
         const bytes = kind === 'photo'
-          ? roomImageUsesSafePreview(message) ? message.previewBytes || 0 : message.originalBytes || message.bytes
-          : message.previewBytes || message.bytes;
-        if (bytes > AUTO_MEDIA_PRIME_MAX_BYTES) continue;
+          ? roomImageUsesSafePreview(message)
+            ? message.previewBytes || message.originalBytes || message.bytes || 0
+            : message.originalBytes || message.bytes || 0
+          : message.previewBytes || message.originalBytes || message.bytes || 0;
+        // Unknown size is not zero size. Skip auto prime, tap loads it.
+        if (!bytes || bytes > AUTO_MEDIA_PRIME_MAX_BYTES) continue;
       }
       const mediaCacheId = kind === 'photo' ? roomImageDisplayCacheId(message) : message.id;
       const saved = phase === 'thumb'
@@ -1492,13 +1518,12 @@ export async function roomVoiceFileUri(roomId: string, message: RoomMessage): Pr
 
 async function roomVoiceFileUriOnce(roomId: string, message: RoomMessage): Promise<string> {
   const { File, Paths } = await import('expo-file-system');
-  const file = new File(Paths.cache, `room-voice-${message.id}.m4a`);
+  const finalName = `room-voice-${message.id}.m4a`;
+  const file = new File(Paths.cache, finalName);
   const expected = message.previewBytes || message.bytes;
   if (!file.exists || (expected > 0 && file.size !== expected)) {
     const { bytes } = await roomMediaBytes(roomId, message.id, 'preview');
-    if (file.exists) file.delete();
-    file.create();
-    file.write(bytes);
+    return writeRoomFileAtomic(File, Paths.cache, finalName, bytes);
   }
   return file.uri;
 }
@@ -1558,12 +1583,17 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
     const url = `${CALORIE_API_URL.replace(/^http/, 'ws')}/rooms/socket`;
     const current = new WebSocket(url);
     socket = current;
+    let authTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearAuthTimer = () => {
+      if (authTimer) { clearTimeout(authTimer); authTimer = null; }
+    };
     current.onopen = () => {
       if (socket !== current) return;
       current.send(JSON.stringify({ type: 'auth', token }));
       // Heartbeat only starts after ready. A socket that opens but
       // never answers auth was a zombie: no retry, no live state.
-      setTimeout(() => {
+      authTimer = setTimeout(() => {
+        authTimer = null;
         if (socket === current && !ready) {
           try { current.close(); } catch { /* reconnect handles it */ }
         }
@@ -1577,6 +1607,7 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
           lastPongAt = Date.now();
         }
         if (parsed.type === 'ready') {
+          clearAuthTimer();
           attempts = 0;
           ready = true;
           lastPongAt = Date.now();
@@ -1594,6 +1625,7 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
           }, 25000);
         }
         if (parsed.type === 'auth_error') {
+          clearAuthTimer();
           closed = true;
           onEvent(parsed);
           try { current.close(); } catch { /* ignore */ }
@@ -1613,6 +1645,7 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
       try { current.close(); } catch { /* already closed */ }
     };
     current.onclose = () => {
+      clearAuthTimer();
       if (socket !== current) return;
       socket = null;
       ready = false;

@@ -4512,7 +4512,9 @@ function runFfmpegOnce(args, timeoutMs) {
   });
 }
 async function runFfmpeg(args, timeoutMs = 15 * 60 * 1000) {
-  if (ffmpegActive >= 3) await new Promise(resolve => ffmpegWaiters.push(resolve));
+  // While, not if: a woken waiter must recheck, or a new arrival in
+  // the same tick can take the freed slot and push active jobs past 3.
+  while (ffmpegActive >= 3) await new Promise(resolve => ffmpegWaiters.push(resolve));
   ffmpegActive += 1;
   try {
     try { await runFfmpegOnce(args, timeoutMs); }
@@ -7858,6 +7860,13 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { messages: rows.slice(0, limit).reverse().map(row => serializeRoomMessage(row, members, user.id)), hasMore, pinnedMessageIds: pinnedMessageIds(roomId, user.id), ...unreadInfo(roomId, user.id) });
       }
       if (section === 'messages' && !messageId && req.method === 'POST') {
+        // Coarse limit before buffering a large body. The strict
+        // 120 per minute check stays after dedup below so a duplicate
+        // resend is still deduped and legit sends keep their budget.
+        if (!rateLimit(`room-message-body:${user.id}`, 240, 60000)
+          || !rateLimit(`room-message-body-ip:${ip}`, 600, 60000)) {
+          return json(res, 429, { error: 'Too many messages too quickly. Please wait a minute.' });
+        }
         const body = await readBody(req, Math.ceil((ROOM_IMAGE_MAX_BYTES + ROOM_LENS_OVERLAY_MAX_BYTES) * 1.4) + 65536);
         const kind = ['text', 'image', 'voice', 'steps'].includes(body.kind) ? body.kind : null;
         if (!kind) return json(res, 400, { error: 'That message type is not valid.' });

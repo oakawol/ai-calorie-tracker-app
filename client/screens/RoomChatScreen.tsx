@@ -565,6 +565,10 @@ function LinkPreviewCard({ roomId, message, own, onLongPress }: { roomId: string
     </FeedbackPressable>
   );
 }
+function isHeavyRoom(room?: ChatRoom | null): boolean {
+  return Boolean(room?.largeAlbum) || (room?.imageCount ?? 0) >= 50;
+}
+
 function RoomIconView({ room, accountId, fallbackName, fallbackUserId, fallbackAvatarRef, size }: { room: ChatRoom; accountId?: string; fallbackName?: string; fallbackUserId?: string; fallbackAvatarRef?: string; size: number }) {
   const icon = room.icon;
   const version = icon?.kind === 'photo' ? icon.updatedAt || 1 : 0;
@@ -1083,6 +1087,7 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false }:
 function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { roomId: string; message: RoomMessage; style: object; overlay?: string; onPress: () => void; onLongPress: () => void }) {
   const localNeedsOrientation = localPhotoNeedsOrientedDisplay(message);
   const [uri, setUri] = useState<string | null>(() => localNeedsOrientation ? null : message.localUri ?? roomMediaThumbCachedUriSync(roomId, message));
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let alive = true;
     if (message.localUri) {
@@ -1099,9 +1104,10 @@ function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { 
     const saved = roomMediaThumbCachedUriSync(roomId, message);
     if (saved) { setUri(saved); return () => { alive = false; }; }
     setUri(null);
+    setFailed(false);
     roomImageThumbDataUri(roomId, message.id, message)
-      .then(value => { if (alive) setUri(value); })
-      .catch(() => undefined);
+      .then(value => { if (alive) { setUri(value); if (!value) setFailed(true); } })
+      .catch(() => { if (alive) setFailed(true); });
     return () => { alive = false; };
   }, [roomId, message.id, message.localUri]);
   return (
@@ -1109,8 +1115,17 @@ function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { 
       {!!uri && !(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType)) && <FastImage uri={uri} recyclingKey={message.id} cachePolicy="disk" style={{ width: '100%', height: '100%' }} resizeMode="cover" />}
       {(!uri || (message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType))) && (
         <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-          <ActivityIndicator color="#FFFFFF" />
-          <Text style={{ color: '#FFFFFF', fontSize: 11, lineHeight: 14, fontWeight: '900' }}>{message.formatLabel || 'Photo'}</Text>
+          {failed && !message.localUri ? (
+            <>
+              <Text style={{ color: '#FFFFFF', fontSize: 20, lineHeight: 24 }}>📷</Text>
+              <Text style={{ color: 'rgba(255,255,255,0.75)', fontSize: 11, lineHeight: 14, fontWeight: '900' }}>Tap to view</Text>
+            </>
+          ) : (
+            <>
+              <ActivityIndicator color="#FFFFFF" />
+              <Text style={{ color: '#FFFFFF', fontSize: 11, lineHeight: 14, fontWeight: '900' }}>{message.formatLabel || 'Photo'}</Text>
+            </>
+          )}
         </View>
       )}
       {!!overlay && (
@@ -1708,6 +1723,7 @@ export default function RoomChatScreen() {
   const [gameBusyId, setGameBusyId] = useState<string | null>(null);
   const gameInFlightRef = useRef<Set<string>>(new Set());
   const attachAnim = useRef(new Animated.Value(0)).current;
+  const coachVolume = useRef(new Animated.Value(0)).current;
   const reducedMotion = useReducedMotion();
   useEffect(() => {
     if (showAttach) {
@@ -2113,7 +2129,7 @@ export default function RoomChatScreen() {
     setMusic(null);
     setMusicExpanded(false);
     musicRef.current = null;
-    if (!room.largeAlbum) {
+    if (!isHeavyRoom(room)) {
       roomMusicState(room.id).then(next => { if (openRoomTokenRef.current === token) applyMusic(next); }).catch(() => { if (openRoomTokenRef.current === token) { musicRef.current = null; setMusic(null); } });
       void primeRoomMediaCacheFromLibrary(room.id).catch(() => undefined);
     }
@@ -2220,7 +2236,7 @@ export default function RoomChatScreen() {
     const socket = connectRoomSocket(event => {
       if (event.type === 'message') {
         socketRef.current?.sendDelivered(event.roomId, event.message.createdAt);
-        if (!event.message.deleted && !roomsRef.current.find(room => room.id === event.roomId)?.largeAlbum) primeRoomMediaCache(event.roomId, [event.message], { media: false });
+        if (!event.message.deleted && !isHeavyRoom(roomsRef.current.find(room => room.id === event.roomId))) primeRoomMediaCache(event.roomId, [event.message], { media: false });
         if (activeRoomRef.current === event.roomId) {
           setMessages(current => {
             if (current.some(item => item.id === event.message.id)) {
@@ -2388,7 +2404,7 @@ export default function RoomChatScreen() {
     for (const message of messages) {
       if (message.deleted) removeCachedRoomMedia(activeRoomId, message);
     }
-    if (!roomsRef.current.find(room => room.id === activeRoomId)?.largeAlbum) primeRoomMediaCache(activeRoomId, messages);
+    if (!isHeavyRoom(roomsRef.current.find(room => room.id === activeRoomId))) primeRoomMediaCache(activeRoomId, messages);
   }, [activeRoomId, messages]);
 
   useEffect(() => { messagesRef.current = messages; }, [messages]);
@@ -3271,9 +3287,16 @@ export default function RoomChatScreen() {
       }
       if (displayIndex < 0) return false;
       setHighlightId(messageId);
-      setTimeout(() => {
-        try { listRef.current?.scrollToIndex({ index: displayIndex, animated: true, viewPosition: 0.35 }); } catch { /* list not ready */ }
-      }, 60);
+      // Heavy chat renders only the last heavyDisplayLimit items, so the
+      // full-list index is shifted. Wait for the expanded limit to render,
+      // then index into the visible items the FlatList actually has.
+      requestAnimationFrame(() => setTimeout(() => {
+        const visibleIndex = displayItemsRef.current.findIndex(item =>
+          item.kind === 'message' ? item.message.id === messageId
+          : item.kind === 'album' || item.kind === 'stack' ? item.messages.some(entry => entry.id === messageId)
+          : false);
+        try { listRef.current?.scrollToIndex({ index: visibleIndex >= 0 ? visibleIndex : displayIndex, animated: true, viewPosition: 0.35 }); } catch { /* list not ready */ }
+      }, 80));
       setTimeout(() => setHighlightId(null), 2400);
       return true;
     };
@@ -4142,7 +4165,7 @@ export default function RoomChatScreen() {
           >
           <LinearGradient colors={colors.bg === '#000000' ? ['#1B1033', '#111111', '#2A1408'] : ['#F3E8FF', '#FFFFFF', '#FFF1E6']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ borderRadius: 23, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 13 }}>
               <View style={{ width: 64, height: 64, borderRadius: 32, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: colors.cardInner }}>
-                <OrbitCoachBot state="listening" volume={new Animated.Value(0)} reducedMotion={false} size={56} />
+                <OrbitCoachBot state="listening" volume={coachVolume} reducedMotion={reducedMotion} size={56} />
                 <View style={{ position: 'absolute', right: -1, bottom: 2, width: 15, height: 15, borderRadius: 8, backgroundColor: '#22C55E', borderWidth: 2, borderColor: colors.bg }} />
               </View>
               <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
@@ -4285,7 +4308,7 @@ export default function RoomChatScreen() {
                 >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                   <View style={{ width: 58, height: 58, borderRadius: 29, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: isOled ? 'rgba(0,0,0,0.45)' : colors.cardInner, alignItems: 'center', justifyContent: 'center' }}>
-                    <OrbitCoachBot state="listening" volume={new Animated.Value(0)} reducedMotion={false} size={50} />
+                    <OrbitCoachBot state="listening" volume={coachVolume} reducedMotion={reducedMotion} size={50} />
                     <View style={{ position: 'absolute', right: -1, bottom: 1, width: 14, height: 14, borderRadius: 7, backgroundColor: '#22C55E', borderWidth: 2, borderColor: colors.bg }} />
                   </View>
                   <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
@@ -5618,7 +5641,7 @@ export default function RoomChatScreen() {
                   multiline
                   maxLength={2000}
                   returnKeyType="send"
-                  blurOnSubmit={false}
+                  blurOnSubmit
                   onSubmitEditing={sendFullImageReply}
                   accessibilityLabel="Reply to this photo"
                   style={{ flex: 1, minWidth: 0, maxHeight: 104, color: '#FFFFFF', fontSize: 16, lineHeight: 21, paddingTop: 9, paddingBottom: 9, paddingRight: 8, includeFontPadding: true }}

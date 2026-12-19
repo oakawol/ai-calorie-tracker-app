@@ -396,6 +396,13 @@ async function loadCachedFile(options: {
       if ((tempFile.size ?? 0) !== bytes.length) {
         throw new Error('This media could not be saved on this phone. Please try again.');
       }
+      // Recheck generations right before rename. A delete or clear
+      // during the write must not resurrect the file at the final name.
+      if ((accountGenerations.get(accountId) ?? 0) !== accountGeneration
+        || (roomGenerations.get(`${accountId}|${options.roomId}`) ?? 0) !== roomGeneration
+        || (removedGenerations.get(key) ?? 0) !== removedGeneration) {
+        throw new Error('Chat media cache was cleared.');
+      }
       // The final name appears only after the whole file is on the phone.
       // A viewer can never open a partly written original from the cache.
       deleteIdentityFiles(accountId, options.roomId, options.kind, options.messageId, thumb);
@@ -404,8 +411,8 @@ async function loadCachedFile(options: {
       deleteFile(tempFile);
       throw error;
     }
-    setMemory(key, tempFile.uri);
-    misses.delete(key);
+    // Memory is set only after prune confirms the file survived.
+    // A stale temp uri in memory served a broken image after prune.
     pruneDirectory(accountId, options.roomId, options.kind, thumb);
     const ready = storedFile(accountId, options.roomId, options.kind, options.messageId, thumb);
     if (!ready) throw new Error('This media could not be saved on this phone. Please try again.');
