@@ -67,3 +67,15 @@ describe('Home today audit fixes', () => {
     expect([...read].filter(field => !picked.has(field))).toEqual([]);
   });
 });
+
+describe('Home macro tiles', () => {
+  it('shows protein fiber carbs fats sugar and water as compact equal tiles', () => {
+    for (const label of ['Protein', 'Fiber', 'Carbs', 'Fats', 'Sugar', 'Water']) {
+      expect(today).toContain(`['${label}'`);
+    }
+    expect(today).toContain("flexBasis: '47%'");
+    expect(today).toContain('height: 68');
+    expect(today).toContain("!['Carbs', 'Fat', 'Sugar'].includes(item.label)");
+    expect(today).toContain("'Unknown / 50 g'");
+  });
+});

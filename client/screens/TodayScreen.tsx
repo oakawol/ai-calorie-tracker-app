@@ -305,6 +305,18 @@ export default function TodayScreen() {
   const fiberDisplay = entries.length && fiberRow && !fiberRow.known
     ? 'Unknown / ' + fiberGoal + ' g'
     : Math.round(micros.fiberG) + ' / ' + fiberGoal + ' g';
+  const sugarRow = micros.rows.find(row => row.key === 'sugar_g');
+  const sugarDisplay = entries.length && sugarRow && !sugarRow.known
+    ? 'Unknown / 50 g'
+    : Math.round(micros.sugarG) + ' / 50 g';
+  const homeMacros = [
+    ['Protein', total.protein, goal.protein, C.peach, Math.round(total.protein) + ' / ' + goal.protein + ' g'],
+    ['Fiber', micros.fiberG, fiberGoal, C.green, fiberDisplay],
+    ['Carbs', total.carbs, goal.carbs, C.blue, Math.round(total.carbs) + ' / ' + goal.carbs + ' g'],
+    ['Fats', total.fat, goal.fat, C.yellow, Math.round(total.fat) + ' / ' + goal.fat + ' g'],
+    ['Sugar', micros.sugarG, 50, C.pink, sugarDisplay],
+    ['Water', waterTotal, waterGoal, C.blue, formatWaterPairMl(waterTotal, waterGoal, n.appSettings.waterUnit)],
+  ] as const;
 
   // Stable so the memoised routines card below only rerenders when its own
   // picked slices (routines, todayDate) change, not on every Home render.
@@ -348,17 +360,18 @@ export default function TodayScreen() {
           ))}
         </View>
         <View style={{ width: '100%', gap: 10, paddingTop: 4 }}>
-          {([['Protein', total.protein, goal.protein, C.peach, Math.round(total.protein) + ' / ' + goal.protein + ' g'],
-            ['Fiber', micros.fiberG, fiberGoal, C.green, fiberDisplay]] as const).map(([label, value, target, color, display]) => (
-            <View key={label} style={{ gap: 5 }}>
-              <View style={s.row}>
-                <Text style={{ color: C.text, fontSize: 13.5, fontWeight: '700' }}>{label}</Text>
-                <Text style={s.sub}>{display}</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {homeMacros.map(([label, value, target, color, display]) => (
+              <View key={label} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0, height: 68, justifyContent: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 14, backgroundColor: C.cardInner }}>
+                <View style={s.row}>
+                  <Text numberOfLines={1} style={{ color: C.text, fontSize: 13, fontWeight: '700' }}>{label}</Text>
+                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={[s.sub, { fontSize: 12 }]}>{display}</Text>
+                </View>
+                <Progress value={target ? value / target : 0} color={color} />
               </View>
-              <Progress value={target ? value / target : 0} color={color} />
-            </View>
-          ))}
-          {extraNutrients.map(item => (
+            ))}
+          </View>
+          {extraNutrients.filter(item => !['Carbs', 'Fat', 'Sugar'].includes(item.label)).map(item => (
             <View key={item.label} style={{ gap: 5 }}>
               <View style={s.row}>
                 <Text style={{ color: C.text, fontSize: 13.5, fontWeight: '700' }}>{item.label}</Text>

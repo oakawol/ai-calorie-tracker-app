@@ -78,6 +78,7 @@ export interface Profile {
   waterGoalMl?: number; proteinGoalG?: number; fiberGoalG?: number; startWeight?: number; journeyStartDate?: string;
 }
 export interface ScannerEstimate {
+  food_type?: 'packet' | 'back_label' | 'home_meal' | 'mixed' | 'unclear' | 'not_food';
   food_name: string; serving_description: string; estimated_calories: number;
   protein_g: number; carbs_g: number; fat_g: number; confidence: 'high' | 'medium' | 'low';
   brand?: string; product_variant?: string; price_inr?: number; claims?: string[];
