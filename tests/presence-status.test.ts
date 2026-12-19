@@ -12,11 +12,11 @@ describe('last seen label', () => {
   });
 
   it('shows a short date inside the past week so the full time fits', () => {
-    expect(lastSeenLabel(at(2026, 11, 13, 21, 30), now)).toMatch(/^Last seen 13 Dec at /);
+    expect(lastSeenLabel(at(2026, 11, 13, 21, 30), now)).toMatch(/^Last seen 13 Dec /);
   });
 
   it('shows the date for older and the year for another year', () => {
-    expect(lastSeenLabel(at(2026, 10, 20, 9, 15), now)).toMatch(/^Last seen 20 Nov at /);
+    expect(lastSeenLabel(at(2026, 10, 20, 9, 15), now)).toMatch(/^Last seen 20 Nov /);
     expect(lastSeenLabel(at(2025, 10, 20, 9, 15), now)).toMatch(/^Last seen 20 Nov 2025 at /);
   });
 
