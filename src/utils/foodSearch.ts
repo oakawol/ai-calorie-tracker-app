@@ -174,8 +174,9 @@ export function searchIndianFoods(query: string, foods: readonly IndianFood[], l
   const history = foodHistoryIndex(logs);
   return foods.map(food => {
     const names = foodNames(food);
+    const primary = effective ? relevance(names[0]!, effective) : 0;
     let match = effective ? Math.max(
-      relevance(names[0]!, effective) ? relevance(names[0]!, effective) + 6 : 0,
+      primary ? primary + 6 : 0,
       ...names.slice(1, -1).map(name => relevance(name, effective)),
       // Category text may surface a dish but never outrank a real name match.
       Math.min(relevance(names[names.length - 1]!, effective), 74),

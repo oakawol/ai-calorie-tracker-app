@@ -599,7 +599,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       void refreshConversations()
         .then(async list => {
           if (!active) return;
-          if (list.length && !activeId) await openConversation(list[0]!.id);
+          if (list.length && !activeIdRef.current) await openConversation(list[0]!.id);
         })
         .catch(e => { if (active) setError(e instanceof Error ? e.message : 'Chats could not be loaded.'); })
         .finally(() => { if (active) setLoading(false); });
@@ -720,13 +720,16 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   }
 
   async function ensureActionConversationKey(startKey: string): Promise<string> {
-    if (activeId) return activeId;
+    if (activeIdRef.current) return activeIdRef.current;
+    const ownerAtStart = owner;
     try {
       const conversation = await oracleCreateChatConversation();
+      if (owner !== ownerAtStart) return startKey;
       const local = localMessagesRef.current.get(startKey) ?? [];
       if (local.length) localMessagesRef.current.set(conversation.id, mergeChatMessages(localMessagesRef.current.get(conversation.id) ?? [], local));
       localMessagesRef.current.delete(startKey);
       setConversations(current => current.some(item => item.id === conversation.id) ? current : [conversation, ...current]);
+      activeIdRef.current = conversation.id;
       setActiveId(conversation.id);
       return conversation.id;
     } catch {

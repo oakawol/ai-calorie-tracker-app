@@ -150,6 +150,7 @@ function RoomMusicPartyInner({
   const actionSeqRef = useRef(0);
   const mountedRef = useRef(true);
   const playerRef = useRef<{ pause: () => void } | null>(null);
+  const configuredAudioModeRef = useRef(false);
   // Declared before useAudioPlayer so this cleanup pauses the player
   // before the hook releases the shared native object on unmount.
   useEffect(() => {
@@ -157,7 +158,10 @@ function RoomMusicPartyInner({
     return () => {
       mountedRef.current = false;
       try { playerRef.current?.pause(); } catch { /* already released */ }
-      void setAudioModeAsync({ shouldPlayInBackground: false }).catch(() => undefined);
+      if (configuredAudioModeRef.current) {
+        configuredAudioModeRef.current = false;
+        void setAudioModeAsync({ shouldPlayInBackground: false }).catch(() => undefined);
+      }
     };
   }, []);
   // A music payload for another room must never drive this room's queue,
@@ -240,6 +244,7 @@ function RoomMusicPartyInner({
 
   useEffect(() => {
     if (!joined || !currentSong?.streamUrl || music?.status !== 'playing') return;
+    configuredAudioModeRef.current = true;
     void setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true }).catch(() => undefined);
   }, [currentSong?.streamUrl, joined, music?.status]);
 

@@ -314,10 +314,10 @@ export default function RoomProfile({
     }
   };
 
-  const openVideo = (message: RoomMessage) => {
+  const openVideo = useCallback((message: RoomMessage) => {
     void hapticButtonPress();
     setVideoMessage(message);
-  };
+  }, []);
 
   const current = library[tab];
   const linkEntries = useMemo(() => current.items.flatMap(message => {
@@ -674,13 +674,15 @@ export default function RoomProfile({
                   {!!member.nickname && (
                     <FeedbackPressable
                       accessibilityLabel={`Remove nickname for ${member.displayName}`}
-                      disabled={savingNickname === member.userId}
+                      disabled={!!savingNickname}
                       onPress={() => {
-                        if (savingNickname === member.userId) return;
+                        if (savingNickname) return;
+                        const targetRoomId = room.id;
                         setSavingNickname(member.userId);
                         setNicknameDrafts(state => ({ ...state, [member.userId]: '' }));
-                        void setRoomNickname(room.id, member.userId, '')
+                        void setRoomNickname(targetRoomId, member.userId, '')
                           .then(result => {
+                            if (roomIdRef.current !== targetRoomId) return;
                             onNicknameSaved(result.room, result.members);
                             onToast('Nickname removed');
                           })

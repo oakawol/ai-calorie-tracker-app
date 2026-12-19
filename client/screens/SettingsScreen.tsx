@@ -49,8 +49,9 @@ const ToggleRow = React.memo(function ToggleRow({ label, detail, value, onChange
           accessibilityLabel={label}
           value={value}
           onValueChange={(next) => { void hapticStrongSelection(); onChange(next); }}
-          trackColor={{ true: C.green, false: C.cardInner }}
-          thumbColor={C.text}
+          trackColor={{ true: C.green, false: C.line }}
+          thumbColor="#FFFFFF"
+          ios_backgroundColor={C.line}
         />
         <Text style={{ color: value ? C.green : C.muted, fontSize: 12, fontWeight: '800' }}>{value ? 'On' : 'Off'}</Text>
       </View>

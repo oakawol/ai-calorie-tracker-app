@@ -275,12 +275,13 @@ function QuantitySlider({ value, min, max, step, onChange }: { value: number; mi
     draggingRef.current = false;
     if (pendingRef.current !== null) commit(pendingRef.current, true);
   };
+  const grantXRef = useRef(0);
   const pan = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: event => { draggingRef.current = true; setFromX(event.nativeEvent.locationX); },
-    onPanResponderMove: event => setFromX(event.nativeEvent.locationX),
+    onPanResponderGrant: event => { draggingRef.current = true; grantXRef.current = event.nativeEvent.locationX; setFromX(event.nativeEvent.locationX); },
+    onPanResponderMove: (_event, gesture) => setFromX(grantXRef.current + gesture.dx),
     onPanResponderRelease: finish,
     onPanResponderTerminate: finish,
   }), []);

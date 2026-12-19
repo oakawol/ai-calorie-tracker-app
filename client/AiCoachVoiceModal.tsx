@@ -125,6 +125,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
   const mutedRef = useRef(false);
   const manualCloseRef = useRef(false);
   const reconnectsRef = useRef(0);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const socketGenerationRef = useRef(0);
   const captionRef = useRef('');
   const captionRoleRef = useRef<'user' | 'assistant'>('assistant');
@@ -255,6 +256,8 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     pendingUserFinalRef.current = false;
     if (connectTimerRef.current) clearTimeout(connectTimerRef.current);
     connectTimerRef.current = null;
+    if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+    reconnectTimerRef.current = null;
     for (const sub of subscriptionsRef.current) { try { sub.remove?.(); } catch { /* gone */ } }
     subscriptionsRef.current = [];
     try { nativeRef.current?.toggleRecording(false); } catch { /* gone */ }
@@ -306,6 +309,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     const token = await oracleSessionToken();
     if (generation !== socketGenerationRef.current) return;
     if (!token) {
+      stopNative();
       setState('error');
       setError('Sign in again to use voice chat.');
       return;
@@ -490,10 +494,15 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
         if (!manualCloseRef.current && code === 'reconnect' && reconnectsRef.current < 6) {
           reconnectsRef.current += 1;
           setState('reconnecting');
-          setTimeout(() => { if (!manualCloseRef.current) void connect(true); }, 750);
+          if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+          reconnectTimerRef.current = setTimeout(() => {
+            reconnectTimerRef.current = null;
+            if (!manualCloseRef.current && visibleRef.current) void connect(true);
+          }, 750);
           return;
         }
         if (!manualCloseRef.current) {
+          stopNative();
           setState('error');
           setError(typeof payload.message === 'string' && payload.message
             ? payload.message
@@ -505,6 +514,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
       if (generation !== socketGenerationRef.current || manualCloseRef.current) return;
       const wasReady = readyRef.current;
       readyRef.current = false;
+      stopNative();
       setState('error');
       setError(wasReady
         ? 'Voice chat lost connection. Tap Retry to talk again.'
@@ -516,11 +526,12 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
       readyRef.current = false;
       if (socketRef.current === socket) socketRef.current = null;
       if (wasReady && !manualCloseRef.current && visibleRef.current) {
+        stopNative();
         setState('error');
         setError('Voice chat lost connection. Tap Retry to talk again.');
       }
     };
-  }, [finishClose, onConversation, releasePendingUserCaption, rememberTranscript]);
+  }, [finishClose, onConversation, releasePendingUserCaption, rememberTranscript, stopNative]);
 
   const start = useCallback(async () => {
     const generation = startGenerationRef.current + 1;

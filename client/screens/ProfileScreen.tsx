@@ -234,7 +234,14 @@ export default function ProfileScreen() {
 
   const saveJourney = () => {
     const parsed = [fatLossRate, proteinGoal, fiberGoal, stepsGoal, waterGoal, weightGoal].map(value => Number(value));
-    if (parsed.some(value => !Number.isFinite(value) || value <= 0)) { setMessageIsError(true); setMessage('Enter valid positive numbers for every journey target.'); return; }
+    const allowZeroRate = n.profile.goal === 'maintain';
+    const invalid = parsed.some((value, index) => {
+      if (!Number.isFinite(value)) return true;
+      if (index === 0 && allowZeroRate) return value < 0;
+      if (index === 3) return value < 0;
+      return value <= 0;
+    });
+    if (invalid) { setMessageIsError(true); setMessage('Enter valid positive numbers for every journey target.'); return; }
     const targetKg = weightKgFromInput(Number(weightGoal), unitSystem);
     const waterMl = waterUnit === 'floz' ? waterMlFromInput(Number(waterGoal), waterUnit) : Number(waterGoal) * 1000;
     if (Number(proteinGoal) > 500 || Number(fiberGoal) > 200 || Number(stepsGoal) > 30000 || waterMl > 10000 || targetKg < 30 || targetKg > 400 || weeklyRateKgFromInput(Number(fatLossRate), unitSystem) > 1) {
@@ -243,11 +250,17 @@ export default function ProfileScreen() {
       return;
     }
     void act(async () => {
+    const rawRate = Number(fatLossRate);
+    const weeklyRateKg = n.profile.goal === 'maintain'
+      ? Math.min(1, Math.max(0, weeklyRateKgFromInput(Number.isFinite(rawRate) ? rawRate : 0, unitSystem)))
+      : n.profile.goal === 'gain'
+        ? snapPace(weeklyRateKgFromInput(rawRate || weeklyRateValueKg(0.3, unitSystem), unitSystem), 'gain')
+        : Math.min(1, Math.max(0.05, weeklyRateKgFromInput(rawRate || weeklyRateValueKg(0.5, unitSystem), unitSystem)));
     const patch: Partial<Profile> = {
-      weeklyRateKg: n.profile.goal === 'gain' ? snapPace(weeklyRateKgFromInput(Number(fatLossRate) || weeklyRateValueKg(0.3, unitSystem), unitSystem), 'gain') : Math.min(1, Math.max(0.05, weeklyRateKgFromInput(Number(fatLossRate) || weeklyRateValueKg(0.5, unitSystem), unitSystem))),
+      weeklyRateKg,
       proteinGoalG: Math.max(20, Math.round(Number(proteinGoal) || n.goals.protein)),
       fiberGoalG: Math.max(5, Math.round(Number(fiberGoal) || 30)),
-      dailyStepsGoal: Math.max(0, Math.round(Number(stepsGoal) || 8000)),
+      dailyStepsGoal: Math.max(0, Math.round(Number(stepsGoal) || 0)),
       waterGoalMl: Math.max(250, Math.round(waterUnit === 'floz' ? waterMlFromInput(Number(waterGoal) || waterValueMl(2500, waterUnit), waterUnit) : (Number(waterGoal) || 2.5) * 1000)),
       targetWeight: Math.max(30, weightKgFromInput(Number(weightGoal) || weightValueKg(n.profile.targetWeight, unitSystem), unitSystem)),
     };

@@ -466,7 +466,7 @@ export default function ProgressScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
-      <Modal visible={cameraOpen} animationType="slide" onRequestClose={() => { setCameraOpen(false); setError(''); }}>
+      <Modal visible={cameraOpen} statusBarTranslucent animationType="slide" onRequestClose={() => { setCameraOpen(false); setError(''); }}>
         <View style={{ flex: 1, backgroundColor: C.bg, paddingHorizontal: compact ? 16 : 20, paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16, gap: 14, justifyContent: 'center' }}>
           <Text style={s.label}>Progress photo</Text>
           <Text style={s.sub}>Same light and same pose each time makes change easy to see.</Text>

@@ -148,7 +148,7 @@ export default function WeeklyReportScreen() {
   const heatRows: { label: string; ratio: (date: string) => number | null }[] = [
     { label: 'Calories', ratio: (date) => { const day = dayMacros.find((item) => item.date === date); return day?.logged ? day.macros.calories / n.baseGoals.calories : null; } },
     { label: 'Protein', ratio: (date) => { const day = dayMacros.find((item) => item.date === date); return day?.logged ? day.macros.protein / proteinGoal : null; } },
-    { label: 'Steps', ratio: (date) => typeof stepsByDay[date] === 'number' ? stepsByDay[date]! / (n.profile.dailyStepsGoal ?? 8000) : null },
+    { label: 'Steps', ratio: (date) => { const goal = n.profile.dailyStepsGoal ?? 8000; return typeof stepsByDay[date] === 'number' && goal > 0 ? stepsByDay[date]! / goal : null; } },
     { label: 'Water', ratio: (date) => { const water = n.waterLogs.filter((log) => log.date === date).reduce((sum, log) => sum + log.amountMl, 0); return water > 0 ? water / waterGoal : null; } },
   ];
   const heatColor = (ratio: number | null) => {
@@ -162,10 +162,10 @@ export default function WeeklyReportScreen() {
     loggedDays.length
       ? `You logged food on ${loggedDays.length} of 7 days with ${weekLogs.length} meals. Consistency is the soil everything grows in.`
       : 'No meals were logged this week. One honest log restarts the garden.',
-    avgProtein
+    loggedDays.length > 0
       ? `Protein averaged ${avgProtein} g on logged days against a ${proteinGoal} g goal. ${avgProtein >= proteinGoal ? 'That protects muscle while weight moves.' : 'A protein first breakfast is the easiest lift.'}`
       : 'Protein data is missing because meals are missing.',
-    averageSteps ? `Average steps were ${averageSteps.toLocaleString()} on measured days. Real movement kept the week alive.` : `Steps were not measured this week. Connect ${HEALTH_PROVIDER_NAME} to see real movement.`,
+    averageSteps !== null ? `Average steps were ${averageSteps.toLocaleString()} on measured days. Real movement kept the week alive.` : `Steps were not measured this week. Connect ${HEALTH_PROVIDER_NAME} to see real movement.`,
   ];
   const nextActions = [
     loggedDays.length < 5 ? 'Log every meal on at least 5 days, even roughly.' : 'Keep the logging streak and add one photo meal for accuracy.',
@@ -183,7 +183,7 @@ export default function WeeklyReportScreen() {
     `Average calories ${avgCalories} kcal vs goal ${n.baseGoals.calories} kcal`,
     `Average protein ${avgProtein} g vs goal ${proteinGoal} g`,
     `Water ${formatWaterMl(weekWater, waterUnit, 'compact')} this week`,
-    averageSteps ? `Average steps ${averageSteps} · weekly steps ${weeklySteps}` : `Steps unavailable without ${HEALTH_PROVIDER_NAME}`,
+    averageSteps !== null ? `Average steps ${averageSteps} · weekly steps ${weeklySteps}` : `Steps unavailable without ${HEALTH_PROVIDER_NAME}`,
     `Weight start ${formatWeightKg(startWeight, unitSystem)} · latest ${formatWeightKg(latestWeight, unitSystem)} · goal ${formatWeightKg(goalWeight, unitSystem)}`,
     `Next week: ${nextActions.join(' ')}`,
   ].join('\n');

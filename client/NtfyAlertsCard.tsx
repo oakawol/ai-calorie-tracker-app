@@ -73,16 +73,21 @@ export default function NtfyAlertsCard({ signedIn }: { signedIn: boolean }) {
   }, [signedIn]);
 
   useEffect(() => {
-    if (Platform.OS === 'android' && signedIn) {
+    let active = true;
+    if (!signedIn) {
+      setStatus(null);
+      setAndroidAlerts(false);
+    } else if (Platform.OS === 'android') {
       void registerChatNotifications({ ask: false })
-        .then(result => setAndroidAlerts(result.push))
+        .then(result => { if (active) setAndroidAlerts(result.push); })
         .catch(() => undefined);
     }
     setDetails(null);
     setCopied(null);
     setTestSent(false);
     setMessage('');
-    void refresh();
+    if (signedIn) void refresh();
+    return () => { active = false; };
   }, [refresh, signedIn]);
 
   async function run(key: string, task: () => Promise<void>) {
@@ -253,7 +258,8 @@ export default function NtfyAlertsCard({ signedIn }: { signedIn: boolean }) {
             void hapticButtonPress();
             void run('android-test', async () => {
               const result = await sendTestChatPush();
-              setAndroidAlerts(result.accepted > 0);
+              if (result.accepted > 0) setAndroidAlerts(true);
+              else if (result.reason === 'permission-denied' || result.reason === 'no-session') setAndroidAlerts(false);
               const failure = result.failures ? Object.keys(result.failures)[0] : undefined;
               setMessage(result.accepted > 0
                 ? 'Test alert sent. It should arrive in a few seconds.'

@@ -260,15 +260,23 @@ function requestPinned(target, { maxBytes, accept, timeoutMs, stopAtHeadEnd = fa
           truncated: total > maxBytes,
         });
       };
-      const stream = String(response.headers['content-encoding'] || '').toLowerCase().includes('gzip')
+      const isGzip = String(response.headers['content-encoding'] || '').toLowerCase().includes('gzip');
+      const stream = isGzip
         ? response.pipe(zlib.createGunzip())
         : response;
+      let tail = '';
       stream.on('data', chunk => {
         total += chunk.length;
         if (total <= maxBytes) chunks.push(chunk);
-        const headDone = stopAtHeadEnd && Buffer.concat(chunks).includes('</head>');
+        let headDone = false;
+        if (stopAtHeadEnd) {
+          const probe = tail + chunk.toString('latin1').toLowerCase();
+          headDone = probe.includes('</head>');
+          tail = probe.slice(-7);
+        }
         if (total > maxBytes || headDone) {
           finish();
+          if (isGzip) { response.unpipe(stream); stream.destroy(); }
           req.destroy();
         }
       });
@@ -320,7 +328,13 @@ export async function fetchPublicLinkResource(value, options = {}) {
         error.permanent = true;
         throw error;
       }
-      target = new URL(location, resolved.parsed).toString();
+      try {
+        target = new URL(location, resolved.parsed).toString();
+      } catch {
+        const error = new Error('link redirect failed');
+        error.permanent = true;
+        throw error;
+      }
       continue;
     }
     return { ...response, finalUrl: resolved.parsed.toString() };

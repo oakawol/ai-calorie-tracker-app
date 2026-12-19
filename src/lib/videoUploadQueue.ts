@@ -290,9 +290,7 @@ function bindTask(record: VideoUploadRecord, task: NativeTask): void {
         const next = await updateRecord(record.accountId, record.clientMessageId, {
           state: 'failed',
           attempts: current.attempts + 1,
-          error: typeof event.error === 'string' && event.error
-            ? 'Video upload will resume automatically.'
-            : 'Video upload will resume automatically.',
+          error: 'Video upload will resume automatically.',
         });
         if (next) scheduleRetry(next);
       }

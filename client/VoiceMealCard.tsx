@@ -457,6 +457,7 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
     if (generation !== generationRef.current) return;
     if (!permission.granted) throw new Error('Microphone access was declined. Type your meal below instead.');
     await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+    audioModeSetRef.current = true;
     await recorder.prepareToRecordAsync();
     if (generation !== generationRef.current) return;
     recorder.recordForDuration(180);
@@ -539,13 +540,15 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
         }
       } catch { endSent = false; }
       stopNative();
+      if (!endSent) {
+        finishLive(generation, true);
+        return;
+      }
       setStage('fallback');
       if (finishTimerRef.current) clearTimeout(finishTimerRef.current);
       finishTimerRef.current = setTimeout(() => {
         finishTimerRef.current = null;
-        // If the end signal never reached the server, live words may be
-        // missing the tail. Transcribe the full phone recording instead.
-        if (generation === generationRef.current) finishLive(generation, !endSent);
+        if (generation === generationRef.current) finishLive(generation, false);
       }, 2200);
       return;
     }

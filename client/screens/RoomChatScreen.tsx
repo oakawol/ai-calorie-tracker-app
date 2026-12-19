@@ -1770,7 +1770,7 @@ export default function RoomChatScreen() {
       weightKg: latestWeight, goalWeightKg: n.profile.targetWeight,
       streakDays: n.streak.current,
     });
-  }, [n.goals, n.logs, n.profile, n.streak.current, n.waterLogs, n.weights]);
+  }, [n.goals, n.logs, n.profile, n.streak.current, n.todayDate, n.waterLogs, n.weights]);
   const { spriteId } = useUserPixelSprite(n.user?.id ?? n.profile.displayName, n.profile.avatarId);
   const ownAvatarRef = profilePhotoAvatarRef(n.profile.profilePhotoUpdatedAt);
   const [rooms, setRooms] = useState<ChatRoom[]>([]);
@@ -1984,11 +1984,13 @@ export default function RoomChatScreen() {
   }, []);
   useEffect(() => {
     if (!accountId) { setVideoUploads([]); return; }
+    const refreshedDoneIds = new Set<string>();
     const unsubscribe = subscribeVideoUploads(records => {
       const mine = records.filter(record => record.accountId === accountId);
       setVideoUploads(mine);
-      const done = mine.find(record => record.state === 'done' && record.roomId === activeRoomRef.current);
+      const done = mine.find(record => record.state === 'done' && record.roomId === activeRoomRef.current && !refreshedDoneIds.has(record.clientMessageId));
       if (done) {
+        refreshedDoneIds.add(done.clientMessageId);
         void roomMessages(done.roomId, undefined, undefined, ROOM_CACHE_FIRST_PAGE).then(result => {
           if (activeRoomRef.current !== done.roomId) return;
           setMessages(current => {

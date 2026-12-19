@@ -164,11 +164,17 @@ async function sendFcm(message, config, fetchImpl, payload = fcmPayload(message)
   });
   const body = await response.json().catch(() => ({}));
   const errorCode = body?.error?.details?.find?.(item => item?.errorCode)?.errorCode || body?.error?.status || '';
+  const errorMessage = String(body?.error?.message || '');
+  const invalidToken = response.status !== 401 && (
+    errorCode === 'UNREGISTERED'
+    || errorCode === 'NOT_FOUND'
+    || (errorCode === 'INVALID_ARGUMENT' && /registration token/i.test(errorMessage))
+  );
   return {
     ok: response.ok,
     status: response.status,
     errorCode: response.ok ? '' : (errorCode || `HTTP_${response.status}`),
-    invalidToken: ['UNREGISTERED', 'INVALID_ARGUMENT', 'NOT_FOUND'].includes(errorCode) && response.status !== 401,
+    invalidToken,
   };
 }
 
@@ -230,13 +236,14 @@ function sendApns(message, config, payload = apnsPayload(message)) {
       finish({ ok: false, invalidToken: false });
       return;
     }
+    const isBackground = !payload?.aps?.alert && payload?.aps?.['content-available'] === 1;
     const request = client.request({
       ':method': 'POST',
       ':path': `/3/device/${encodeURIComponent(message.to)}`,
       authorization: `bearer ${authorization}`,
       'apns-topic': config.bundleId,
-      'apns-push-type': 'alert',
-      'apns-priority': '10',
+      'apns-push-type': isBackground ? 'background' : 'alert',
+      'apns-priority': isBackground ? '5' : '10',
       'apns-expiration': String(Math.floor(Date.now() / 1000) + Number(message.ttl || 86400)),
       'content-type': 'application/json',
     });

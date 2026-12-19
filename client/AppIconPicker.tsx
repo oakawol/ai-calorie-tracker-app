@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { FlatList, Platform, Text, View } from 'react-native';
 import FastImage from './FastImage';
@@ -54,13 +54,14 @@ export default function AppIconPicker() {
   // sync changes the icon, so re-read the real state on every focus.
   useFocusEffect(refresh);
   if (Platform.OS === 'web') return null;
+  const busyRef = useRef(false);
   const choose = async (slug: AppIconSlug, label: string) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     void hapticTabSelect();
     try {
       const changed = await chooseManualAppIcon(slug);
       if (!changed) {
-        // Choice and auto-off are saved for the new build; show that state
-        // instead of leaving the old icon and Auto ON on screen.
         setSelected(slug); setAuto(false);
         setMessage('The icon will change after you install the new APK or IPA.');
         return;
@@ -71,9 +72,13 @@ export default function AppIconPicker() {
     } catch {
       refresh();
       setMessage('The icon did not change. Reopen the app and try again.');
+    } finally {
+      busyRef.current = false;
     }
   };
   const toggleAuto = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     void hapticTabSelect();
     const next = !auto;
     try {
@@ -81,7 +86,7 @@ export default function AppIconPicker() {
       const state = await getAppIconState();
       setAuto(state.auto); setSelected(state.current);
       setMessage(next ? 'Auto is on. The icon will change for festivals and return to your previous icon afterwards.' : 'Auto is off. Your chosen icon will stay.');
-    } catch { setMessage('The auto setting could not be saved. Please try again.'); }
+    } catch { setMessage('The auto setting could not be saved. Please try again.'); } finally { busyRef.current = false; }
   };
   return (
     <View style={{ gap: 10 }}>

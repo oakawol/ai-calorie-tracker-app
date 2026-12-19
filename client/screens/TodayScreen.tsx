@@ -280,7 +280,7 @@ export default function TodayScreen() {
       const parsed: unknown = raw ? JSON.parse(raw) : [];
       const seen = new Set<string>(Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []);
       const next = completedGoals.split('|').find(label => !seen.has(label));
-      if (!next) return;
+      if (!next || !alive) return;
       seen.add(next);
       await AsyncStorage.setItem(storageKey, JSON.stringify([...seen]));
       if (!alive) return;

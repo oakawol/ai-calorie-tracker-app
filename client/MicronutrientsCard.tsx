@@ -55,7 +55,7 @@ export function LowChips({ low, onPress }: { low: MicroRow[]; onPress?: () => vo
     {low.map(row => <FeedbackPressable key={row.key} accessibilityRole="button" accessibilityLabel={'Low nutrient ' + row.label + ' ' + row.pctLabel.replace('≥', 'at least ').replace('%', ' percent')} onPress={onPress}
       style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6 }}>
       <Text style={{ color: C.text, fontSize: 12, fontWeight: '800' }}>{row.label}</Text>
-      <Text style={{ color: (row.exactPct ?? 0) >= 50 ? '#1F6B43' : '#B94727', fontSize: 12, fontWeight: '900' }}>{row.pctLabel}</Text>
+      <Text style={{ color: (row.exactPct ?? 0) >= 50 ? C.green : C.coral, fontSize: 12, fontWeight: '900' }}>{row.pctLabel}</Text>
     </FeedbackPressable>)}
   </View>;
 }

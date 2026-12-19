@@ -519,7 +519,8 @@ export function AiProcessingProvider({ children }: { children: React.ReactNode }
         current.status = 'ready';
         if (current.showTimer) clearTimeout(current.showTimer);
         void hapticGoalCelebration();
-        if (current.foreground && !aiCoachChatOpenRef.current) deliverResult(current);
+        const deliverInsideChat = aiCoachChatOpenRef.current && current.key.startsWith('ai-chat');
+        if (deliverInsideChat || (current.foreground && !aiCoachChatOpenRef.current)) deliverResult(current);
         else sync();
       })
       .catch(error => {

@@ -40,7 +40,7 @@ export default React.memo(function HydrationCard({ date }: { date?: string }) {
   const glass = n.appSettings.glassSizeMl > 0 ? Math.round(n.appSettings.glassSizeMl) : 250;
   const waterUnit = n.appSettings.waterUnit;
   const logs = n.waterLogs.filter(l => l.date === day);
-  const latest = [...logs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  const latest = logs.reduce<typeof logs[number] | undefined>((best, item) => (!best || item.createdAt.localeCompare(best.createdAt) > 0 ? item : best), undefined);
   const act = async (fn: () => Promise<void>) => {
     // The disabled state only lands after a rerender, so a rapid double
     // tap could add two glasses. The ref closes that window.

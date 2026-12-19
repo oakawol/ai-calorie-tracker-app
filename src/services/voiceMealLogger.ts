@@ -258,7 +258,7 @@ async function estimateWithOwnKey(input: VoiceMealInput, apiKey: string, signal:
           }
           if (gated.serving_grams) scaled.serving_grams = Math.round(gated.serving_grams * count * 10) / 10;
           scaled.quantity = `${count} packs`;
-          scaled.serving_description = `${count} packs (${scaled.serving_grams} g)`;
+          scaled.serving_description = scaled.serving_grams ? `${count} packs (${scaled.serving_grams} g)` : `${count} packs`;
           gated = scaled as unknown as ScannerEstimate;
         }
       }

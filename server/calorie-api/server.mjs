@@ -6108,7 +6108,15 @@ function handleCoachVoiceSocket(req, socket) {
       buffer = buffer.subarray(offset + maskLength + length);
       if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
       if (opcode === 0x8) { finish('ended'); return; }
-      if (opcode === 0x9) { try { socket.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); } catch { /* gone */ } continue; }
+      if (opcode === 0x9) {
+        if (payload.length <= 125) {
+          try { socket.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); } catch { /* gone */ }
+        } else {
+          finish('ended');
+          return;
+        }
+        continue;
+      }
       if (opcode === 0x0a) continue;
       if (opcode !== 0x0) { fragmentOpcode = opcode; fragments = [payload]; }
       else fragments.push(payload);
@@ -6594,7 +6602,15 @@ function handleTranscribeLiveSocket(req, socket) {
       buffer = buffer.subarray(offset + maskLength + length);
       if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
       if (opcode === 0x8) { finish('ended'); return; }
-      if (opcode === 0x9) { try { socket.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); } catch { /* gone */ } continue; }
+      if (opcode === 0x9) {
+        if (payload.length <= 125) {
+          try { socket.write(Buffer.concat([Buffer.from([0x8a, payload.length]), payload])); } catch { /* gone */ }
+        } else {
+          finish('ended');
+          return;
+        }
+        continue;
+      }
       if (opcode === 0x0a) continue;
       if (opcode !== 0x0) { fragmentOpcode = opcode; fragments = [payload]; }
       else fragments.push(payload);
@@ -6723,11 +6739,15 @@ async function completeVideoUploadInternal(row) {
     media_source_temporary: 1,
   };
   const assembledPath = path.join(CHAT_MEDIA_DIR, `${messageRow.id}.assembled-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
+  let out = null;
   try {
     fs.mkdirSync(CHAT_MEDIA_DIR, { recursive: true, mode: 0o700 });
-    const out = fs.createWriteStream(assembledPath, { mode: 0o600 });
+    out = fs.createWriteStream(assembledPath, { mode: 0o600 });
+    let writeError = null;
+    out.on('error', err => { writeError = err; });
     let assembledBytes = 0;
     for (let part = 1; part <= row.part_count; part += 1) {
+      if (writeError) throw writeError;
       const partPath = videoUploadPartPath(row.id, part);
       const expected = Math.min(row.part_bytes, row.total_bytes - (part - 1) * row.part_bytes);
       const stat = fs.statSync(partPath);
@@ -6741,6 +6761,7 @@ async function completeVideoUploadInternal(row) {
         input.on('end', resolve);
         input.pipe(out, { end: false });
       });
+      if (writeError) throw writeError;
       const expectedHash = videoUploadPartHashes(row)[String(part)];
       if (expectedHash && partHash.digest('hex') !== expectedHash) {
         try { fs.unlinkSync(partPath); } catch {}
@@ -6756,9 +6777,11 @@ async function completeVideoUploadInternal(row) {
       }
     }
     await new Promise((resolve, reject) => {
-      out.on('error', reject);
+      if (writeError) { reject(writeError); return; }
+      out.once('error', reject);
       out.end(resolve);
     });
+    out = null;
     if (assembledBytes !== row.total_bytes) throw new Error('Video upload size does not match.');
     const head = readRoomMediaHead(assembledPath);
     const detected = detectRoomMediaFormat(head, null, null, 'video')
@@ -6809,6 +6832,7 @@ async function completeVideoUploadInternal(row) {
     });
     return messageRow;
   } catch (error) {
+    if (out) try { out.destroy(); } catch {}
     try { fs.unlinkSync(assembledPath); } catch {}
     db.prepare("UPDATE room_video_uploads SET state = 'failed', updated_at = ? WHERE id = ? AND state != 'complete'")
       .run(now(), row.id);
@@ -9109,7 +9133,7 @@ const server = http.createServer(async (req, res) => {
       const row = db.prepare('SELECT mime_type FROM food_sprites WHERE key = ?').get(foodSpriteMatch[1]);
       if (!row) return json(res, 404, { error: 'Food image not found.' });
       let buffer;
-      try { buffer = fs.readFileSync(foodSpritePath(foodSpriteMatch[1], row.mime_type)); }
+      try { buffer = await fs.promises.readFile(foodSpritePath(foodSpriteMatch[1], row.mime_type)); }
       catch { return json(res, 404, { error: 'Food image not found.' }); }
       res.writeHead(200, {
         'Content-Type': row.mime_type,

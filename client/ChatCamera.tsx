@@ -717,7 +717,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
                 <TopControl label="Close camera" onPress={handleClose}><X size={34} color="#FFFFFF" /></TopControl>
               </View>
               {recording ? (
-                <View pointerEvents="none" style={[styles.recordBadgeWrap, { top: insets.top + 62 }]}>
+                <View pointerEvents="none" style={[styles.recordBadgeWrap, { top: 108 }]}>
                   <View style={styles.recordBadge}>
                     <View style={[styles.recordDot, { opacity: recordSeconds % 2 === 0 ? 1 : 0.35 }]} />
                     <Text style={styles.recordText}>{formatClock(recordSeconds)}</Text>
