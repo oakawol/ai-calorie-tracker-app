@@ -2,6 +2,10 @@
 
 A dark, mobile-first nutrition tracker built with Expo SDK 55, React Native, Expo Router, and strict TypeScript. Runs on iOS, Android, and the web.
 
+[![Made with pollinations.ai](https://raw.githubusercontent.com/pollinations/pollinations/main/packages/ui/src/brand/badge-made-with.svg)](https://pollinations.ai/?ref=badge)
+
+Food photo logging, typed food logging, voice transcript parsing and packaged food extraction use GPT-6 Luna through Pollinations first, with fallbacks for reliability. Try the app at [calorie.oakawol.online](https://calorie.oakawol.online).
+
 ## One repository for Android and iOS
 
 This is the only active repository for Oakawol Calorie Tracker. Android and iOS share this codebase. Platform settings live in app.json and app.config.js. GitHub Actions builds the Android APK and the iOS IPA from this repository. Background OTA publishing also exports Android and iOS from this repository. The separate Android repository is archived and read only.
