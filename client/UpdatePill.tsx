@@ -47,10 +47,10 @@ export default function UpdatePill() {
   }, [state]);
 
   useEffect(() => {
-    if (state !== 'checking' && state !== 'downloading' && state !== 'available') return;
+    if (!supported || (state !== 'downloading' && state !== 'available') || dismissedKey === `${updateKey}:${state}`) return;
     const timer = setInterval(() => setDots(value => (value % 3) + 1), 420);
     return () => clearInterval(timer);
-  }, [state]);
+  }, [dismissedKey, state, supported, updateKey]);
 
   // Background checks run every 2 minutes. Showing Checking each time
   // flashes the pill over the header for no reason.

@@ -61,9 +61,30 @@ function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'imag
     }
     return <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}><FoodSprite name={food.name} category={food.category} brand={food.brand} barcode={food.barcode} size={size - 2} /></View>;
   }
+  const wasCachedRef = useRef(Boolean(uri));
+  const animRef = useRef<Animated.CompositeAnimation | null>(null);
+  useEffect(() => () => { animRef.current?.stop(); }, []);
   return (
     <Animated.View style={{ width: size, height: size, borderRadius: 11, overflow: 'hidden', opacity, transform: [{ scale: revealScale }] }}>
-      <FastImage uri={source} onLoad={() => { if (food.generatedSpriteKey && !food.photoId) { opacity.setValue(0); revealScale.setValue(0.9); Animated.parallel([Animated.timing(opacity, { toValue: 1, duration: 380, useNativeDriver: true }), Animated.spring(revealScale, { toValue: 1, speed: 20, bounciness: 6, useNativeDriver: true })]).start(); } }} style={{ width: size, height: size }} accessibilityLabel={'Photo of ' + food.name} />
+      <FastImage
+        uri={source}
+        onLoad={() => {
+          if (food.generatedSpriteKey && !food.photoId && !wasCachedRef.current) {
+            wasCachedRef.current = true;
+            animRef.current?.stop();
+            opacity.setValue(0);
+            revealScale.setValue(0.9);
+            const anim = Animated.parallel([
+              Animated.timing(opacity, { toValue: 1, duration: 380, useNativeDriver: true }),
+              Animated.spring(revealScale, { toValue: 1, speed: 20, bounciness: 6, useNativeDriver: true }),
+            ]);
+            animRef.current = anim;
+            anim.start();
+          }
+        }}
+        style={{ width: size, height: size }}
+        accessibilityLabel={'Photo of ' + food.name}
+      />
     </Animated.View>
   );
 }

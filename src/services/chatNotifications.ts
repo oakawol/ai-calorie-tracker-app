@@ -306,19 +306,36 @@ async function registerChatNotificationsOnce(options?: { ask?: boolean }): Promi
  * silent failure used to leave the phone with no token on the server,
  * so closed app chat alerts never arrived and senders stayed one tick.
  */
+let registerGeneration = 0;
+let registerInFlight: Promise<{ permission: boolean; push: boolean; reason: ChatPushReason }> | null = null;
 export async function registerChatNotifications(options?: { ask?: boolean }): Promise<{ permission: boolean; push: boolean; reason: ChatPushReason }> {
-  await ensureChatDeliveredTask();
-  void flushPendingDeliveredAcks().catch(() => undefined);
-  let result = await registerChatNotificationsOnce(options);
-  for (const delay of [1500, 4000]) {
-    if (result.push || (result.reason !== 'token-error' && result.reason !== 'server-error' && result.reason !== 'no-session')) break;
-    await new Promise(resolve => setTimeout(resolve, delay));
-    result = await registerChatNotificationsOnce({ ask: false });
+  if (registerInFlight && !options?.ask) return registerInFlight;
+  const generation = registerGeneration;
+  const job = (async () => {
+    await ensureChatDeliveredTask();
+    void flushPendingDeliveredAcks().catch(() => undefined);
+    let result = await registerChatNotificationsOnce(options);
+    for (const delay of [1500, 4000]) {
+      if (generation !== registerGeneration) return result;
+      if (result.push || (result.reason !== 'token-error' && result.reason !== 'server-error' && result.reason !== 'no-session')) break;
+      await new Promise(resolve => setTimeout(resolve, delay));
+      if (generation !== registerGeneration) return result;
+      result = await registerChatNotificationsOnce({ ask: false });
+    }
+    return result;
+  })();
+  registerInFlight = job;
+  try {
+    return await job;
+  } finally {
+    if (registerInFlight === job) registerInFlight = null;
   }
-  return result;
 }
 
 export async function unregisterChatNotifications(): Promise<void> {
+  registerGeneration += 1;
+  registerInFlight = null;
+  seenMusicInvites.clear();
   await clearPendingDeliveredAcks();
   let token = lastRegisteredToken;
   let tokenType = lastRegisteredTokenType;
@@ -411,7 +428,6 @@ export async function notifyMusicInvite(roomId: string, invite: RoomMusicInvite,
   if (myUserId && invite.hostUserId === myUserId) return;
   if (myUserId && [...invite.accepted, ...invite.declined].some(person => person.userId === myUserId)) return;
   if (seenMusicInvites.has(invite.id)) return;
-  seenMusicInvites.add(invite.id);
   try {
     const module = await notifications();
     if (!await permissionGranted(module, false)) return;
@@ -426,6 +442,11 @@ export async function notifyMusicInvite(roomId: string, invite: RoomMusicInvite,
       },
       trigger: null,
     });
+    seenMusicInvites.add(invite.id);
+    if (seenMusicInvites.size > 200) {
+      const oldest = seenMusicInvites.values().next().value;
+      if (oldest !== undefined) seenMusicInvites.delete(oldest);
+    }
   } catch { /* notification is best effort */ }
 }
 

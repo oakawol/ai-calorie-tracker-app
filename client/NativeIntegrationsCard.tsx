@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Platform, Text, useWindowDimensions, View } from 'react-native';
 import { ArrowDown, ArrowUp, Bell, Check, HeartPulse, RotateCcw, Smartphone } from 'lucide-react-native';
 import { useNutritionPick } from '../src/store';
@@ -58,8 +58,13 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
   const [message, setMessage] = useState('');
   const [backgroundSteps, setBackgroundSteps] = useState<BackgroundStepsStatus | null>(null);
 
+  const busyRef = useRef(false);
+  const accountRef = useRef(account);
+  accountRef.current = account;
   async function refreshBackgroundSteps() {
-    setBackgroundSteps(await getBackgroundStepsStatus(account).catch(() => null));
+    const targetAccount = account;
+    const status = await getBackgroundStepsStatus(targetAccount).catch(() => null);
+    if (accountRef.current === targetAccount) setBackgroundSteps(status);
   }
 
   // Account change reloads everything. A settings change only re-reads the
@@ -94,9 +99,11 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
   }, [account, automaticReminders, reminderFrequency, sleepingTime, wakingTime]);
 
   async function act(fn: () => Promise<void>) {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setMessage('');
-    try { await fn(); } catch (e) { setMessage(e instanceof Error ? e.message : 'Please try again.'); } finally { setBusy(false); }
+    try { await fn(); } catch (e) { setMessage(e instanceof Error ? e.message : 'Please try again.'); } finally { busyRef.current = false; setBusy(false); }
   }
 
   const savedPriority = (Array.isArray(n.appSettings.healthSourcePriority) ? n.appSettings.healthSourcePriority : []).filter(source => DEFAULT_PRIORITY.includes(source));

@@ -1,6 +1,6 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Modal, Share, Text, TextInput, View } from 'react-native';
+import { Modal, ScrollView, Share, Text, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { FileText, Sprout, Star, X } from 'lucide-react-native';
@@ -50,8 +50,8 @@ export default function WeeklyReportScreen() {
   const [feedbackSaved, setFeedbackSaved] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
 
-  const weekLogs = n.logs.filter((log) => days.includes(log.date));
-  const loggedDays = days.filter((date) => weekLogs.some((log) => log.date === date));
+  const weekLogs = useMemo(() => n.logs.filter((log) => days.includes(log.date)), [n.logs, days]);
+  const loggedDays = useMemo(() => days.filter((date) => weekLogs.some((log) => log.date === date)), [days, weekLogs]);
   const totals = sumMacros(weekLogs);
   const avgCalories = loggedDays.length ? Math.round(totals.calories / loggedDays.length) : 0;
   const avgProtein = loggedDays.length ? Math.round(totals.protein / loggedDays.length) : 0;
@@ -122,8 +122,9 @@ export default function WeeklyReportScreen() {
   }, [days, n.user?.id]);
 
   useEffect(() => {
+    let active = true;
     void AsyncStorage.getItem(FEEDBACK_KEY).then((raw) => {
-      if (!raw) return;
+      if (!active || !raw) return;
       try {
         const parsed = JSON.parse(raw) as { rating?: number; feedback?: string; weekEnd?: string };
         if (parsed.weekEnd === today) {
@@ -135,6 +136,7 @@ export default function WeeklyReportScreen() {
         return;
       }
     }).catch(() => undefined);
+    return () => { active = false; };
   }, [today]);
 
   const knownSteps = days.map((date) => stepsByDay[date]).filter((value): value is number => typeof value === 'number');
@@ -407,7 +409,8 @@ export default function WeeklyReportScreen() {
             />
             <Button title={feedbackSaved ? 'Feedback saved. Thank you' : 'Send feedback'} disabled={!rating || feedbackSaved} onPress={() => {
               void AsyncStorage.setItem(FEEDBACK_KEY, JSON.stringify({ rating, feedback, weekEnd: today }))
-                .then(() => setFeedbackSaved(true));
+                .then(() => setFeedbackSaved(true))
+                .catch(() => undefined);
             }} />
             {feedbackSaved && <Text style={s.sub}>Thanks. Your rating stays on this device with this week report.</Text>}
           </Card>
@@ -427,15 +430,17 @@ export default function WeeklyReportScreen() {
       )}
 
       <Modal visible={reportOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setReportOpen(false)}>
-        <View style={{ flex: 1, backgroundColor: C.bg, justifyContent: 'flex-end', padding: 14 }}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'flex-end', padding: 14 }}>
           <Card style={{ maxHeight: '90%' }}>
             <View style={s.row}>
               <Text style={s.label}>Weekly report summary</Text>
               <FeedbackPressable accessibilityLabel="Close report" onPress={() => setReportOpen(false)}><X color={C.muted} size={22} /></FeedbackPressable>
             </View>
-            <Text style={[s.sub, { color: C.text, lineHeight: 23 }]}>{reportText}</Text>
-            <Text style={s.sub}>This build has no in app PDF printer library, so sharing sends this exact text summary. The Monday email remains the PDF route for signed in accounts.</Text>
-            <Button title="Share report summary" onPress={() => void Share.share({ message: reportText })} />
+            <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: 10 }} showsVerticalScrollIndicator={false}>
+              <Text style={[s.sub, { color: C.text, lineHeight: 23 }]}>{reportText}</Text>
+              <Text style={s.sub}>This build has no in app PDF printer library, so sharing sends this exact text summary. The Monday email remains the PDF route for signed in accounts.</Text>
+            </ScrollView>
+            <Button title="Share report summary" onPress={() => void Share.share({ message: reportText }).catch(() => undefined)} />
           </Card>
         </View>
       </Modal>

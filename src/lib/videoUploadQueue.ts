@@ -189,6 +189,8 @@ async function createSession(record: VideoUploadRecord): Promise<{ uploadId: str
 }
 
 async function finishRecord(record: VideoUploadRecord, messageId?: string): Promise<void> {
+  const retry = retryTimers.get(record.clientMessageId);
+  if (retry) { clearTimeout(retry); retryTimers.delete(record.clientMessageId); }
   await updateRecord(record.accountId, record.clientMessageId, {
     state: 'done',
     bytesUploaded: record.sourceBytes,
@@ -274,9 +276,11 @@ function bindTask(record: VideoUploadRecord, task: NativeTask): void {
         });
         if (next) scheduleRetry(next);
       } finally {
-        native?.completeHandler(record.clientMessageId);
-        boundTaskIds.delete(record.clientMessageId);
-        tasks.delete(record.clientMessageId);
+        if (tasks.get(record.clientMessageId) === task) {
+          native?.completeHandler(record.clientMessageId);
+          boundTaskIds.delete(record.clientMessageId);
+          tasks.delete(record.clientMessageId);
+        }
       }
     })
     .error(async event => {
@@ -292,9 +296,11 @@ function bindTask(record: VideoUploadRecord, task: NativeTask): void {
         });
         if (next) scheduleRetry(next);
       }
-      native?.completeHandler(record.clientMessageId);
-      boundTaskIds.delete(record.clientMessageId);
-      tasks.delete(record.clientMessageId);
+      if (tasks.get(record.clientMessageId) === task) {
+        native?.completeHandler(record.clientMessageId);
+        boundTaskIds.delete(record.clientMessageId);
+        tasks.delete(record.clientMessageId);
+      }
     });
 }
 
@@ -409,6 +415,8 @@ export async function startVideoUpload(input: StartVideoUploadInput): Promise<Vi
 }
 
 export async function pauseVideoUpload(record: VideoUploadRecord): Promise<void> {
+  const retry = retryTimers.get(record.clientMessageId);
+  if (retry) { clearTimeout(retry); retryTimers.delete(record.clientMessageId); }
   await updateRecord(record.accountId, record.clientMessageId, { state: 'paused', pausedByUser: true });
   await tasks.get(record.clientMessageId)?.pause().catch(() => undefined);
 }
@@ -425,6 +433,8 @@ export async function resumeVideoUpload(record: VideoUploadRecord): Promise<void
 }
 
 export async function cancelVideoUpload(record: VideoUploadRecord): Promise<void> {
+  const retry = retryTimers.get(record.clientMessageId);
+  if (retry) { clearTimeout(retry); retryTimers.delete(record.clientMessageId); }
   await updateRecord(record.accountId, record.clientMessageId, { state: 'cancelled', pausedByUser: true });
   await tasks.get(record.clientMessageId)?.stop().catch(() => undefined);
   tasks.delete(record.clientMessageId);

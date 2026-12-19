@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Platform, Text, TextInput, useColorScheme, View } from 'react-native';
+import { Platform, Text, TextInput, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Gamepad2, RotateCcw, Trophy } from 'lucide-react-native';
 import { useAppTheme } from '../src/theme/ThemeContext';
@@ -45,8 +45,7 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
   busy: boolean;
   onAction: (action: ChatGameAction) => void;
 }) {
-  const { colors } = useAppTheme();
-  const dark = useColorScheme() !== 'light';
+  const { colors, isDark: dark } = useAppTheme();
   const [guess, setGuess] = useState('');
   // A typed guess must not leak into the rematch round, another account,
   // or the next turn on the same card. Clearing on guesses.length (not on
