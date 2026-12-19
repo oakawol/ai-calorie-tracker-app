@@ -4994,7 +4994,7 @@ export default function RoomChatScreen() {
             <View accessibilityLabel="Active now" style={{ position: 'absolute', right: 0, bottom: 0, width: 13, height: 13, borderRadius: 7, borderWidth: 2, backgroundColor: dm.online, borderColor: colors.bg }} />
           ) : null}
         </FeedbackPressable>
-        <FeedbackPressable accessibilityLabel="Open chat profile" onPress={() => setShowMembers(true)} style={[styles.floatingGlass, styles.floatingNamePill, { overflow: 'hidden', flex: 1, flexShrink: 1, minWidth: 0, height: floatingHeader.pillHeight, marginLeft: floatingHeader.pillGap - 8, marginRight: -(floatingHeader.actionOverlap + 5), paddingLeft: 14, paddingRight: 8, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }]}>
+        <FeedbackPressable accessibilityLabel="Open chat profile" onPress={() => setShowMembers(true)} style={[styles.floatingGlass, styles.floatingNamePill, { overflow: 'hidden', flex: 1, flexShrink: 1, minWidth: 0, height: floatingHeader.pillHeight, marginLeft: floatingHeader.pillGap - 8, marginRight: -(floatingHeader.actionOverlap + 5), paddingLeft: 10, paddingRight: 6, backgroundColor: floatingGlass.pill, borderColor: floatingGlass.border }]}>
           {!heavyChat && <GuardedBlurView intensity={48} tint={headerBlurTint} fallbackColor={floatingGlass.pill} />}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 0, flexShrink: 1 }}>
             <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.15} style={{ flex: 1, flexShrink: 1, minWidth: 0, color: floatingGlass.text, fontSize: floatingHeader.nameFontSize, lineHeight: 20, fontWeight: '800', includeFontPadding: false }}>{roomDisplayTitle(activeRoom, me)}</Text>
@@ -5012,7 +5012,7 @@ export default function RoomChatScreen() {
             });
             return (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0, flexShrink: 1 }}>
-                <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} style={{ flex: 1, flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: Platform.OS === 'android' ? 14 : Math.min(floatingHeader.statusFontSize, 13), lineHeight: 17, letterSpacing: 0, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '700', includeFontPadding: false }}>
+                <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} style={{ flex: 1, flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: Platform.OS === 'android' ? 13 : Math.min(floatingHeader.statusFontSize, 13), lineHeight: 17, letterSpacing: 0, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '700', includeFontPadding: false }}>
                   {status.label}
                 </Text>
               </View>
