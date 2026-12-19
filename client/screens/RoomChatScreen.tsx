@@ -4640,7 +4640,6 @@ export default function RoomChatScreen() {
         <View style={styles.listHeader}>
           <View style={{ flex: 1 }}>
             <Text style={[styles.bigTitle, { color: colors.text }]}>Social</Text>
-            {!live && <Text style={{ color: colors.muted, fontSize: 12 }}>Connecting… 🐣</Text>}
           </View>
           <FeedbackPressable accessibilityLabel="Join room with invite code" onPress={() => setShowJoin(true)} style={[styles.headerButton, { backgroundColor: glassCardBg, borderColor: glassBorder, overflow: 'hidden' }]}>
             <GuardedBlurView tier="card" intensity={45} tint={isOled ? 'dark' : 'light'} fallbackColor={colors.cardInner} />

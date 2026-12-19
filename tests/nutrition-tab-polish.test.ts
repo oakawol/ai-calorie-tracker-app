@@ -15,7 +15,7 @@ describe('nutrition tab polish',()=>{
   const log=read('client/screens/LogScreen.tsx');
   const micro=read('client/MicronutrientsCard.tsx');
   const summary=read('shared/microSummary.ts');
-  expect(log).toContain("minHeight: hero ? undefined : 126");
+  expect(log).toContain("height: hero ? undefined : 108");
   expect(log).toContain("mealSectionOpen[sectionKey] ?? foods.length > 0");
   expect(log).toContain('ChevronDown');
   expect(log).not.toContain('Fiber, sugar and micronutrients use entered values');

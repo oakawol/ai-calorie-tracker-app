@@ -1492,8 +1492,7 @@ export default function LogScreen() {
           overflow: 'hidden',
           padding: hero ? 0 : 13,
           gap: hero ? 0 : 6,
-          minHeight: hero ? undefined : 126,
-          height: hero ? undefined : '100%',
+          height: hero ? undefined : 108,
         }}
       >
         <GuardedBlurView tier="card" intensity={hero ? 58 : 46} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
@@ -1529,7 +1528,7 @@ export default function LogScreen() {
       );
     }
     return (
-      <StaggeredGlassBlock key={label} index={index} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0, alignSelf: 'stretch' }}>
+      <StaggeredGlassBlock key={label} index={index} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0 }}>
         {inner}
       </StaggeredGlassBlock>
     );
@@ -1593,7 +1592,7 @@ export default function LogScreen() {
     })}
   </ScrollView>;
 
-  const nutritionSummaryCards = <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'stretch' }}>
+  const nutritionSummaryCards = <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' }}>
     {nutrientCard('Calories', Math.round(total.calories).toLocaleString() + ' kcal', 'of ' + selectedGoals.calories.toLocaleString() + ' kcal · ' + (total.calories > selectedGoals.calories ? Math.round(total.calories - selectedGoals.calories).toLocaleString() + ' over' : Math.round(selectedGoals.calories - total.calories).toLocaleString() + ' left'), selectedGoals.calories ? total.calories / selectedGoals.calories : 0, C.blue, true, 0)}
     {nutrientCard('Protein', Math.round(total.protein) + ' g', 'of ' + selectedGoals.protein + ' g', selectedGoals.protein ? total.protein / selectedGoals.protein : 0, C.peach, false, 1)}
     {nutrientCard('Fiber', micros.rows.find(row => row.key === 'fiber_g')?.known ? Math.round(micros.fiberG) + ' g' : 'Unknown', micros.rows.find(row => row.key === 'fiber_g')?.known ? 'of ' + fiberGoal + ' g · ' + micros.rows.find(row => row.key === 'fiber_g')!.coveragePct + '% known' : 'not enough data', fiberGoal ? micros.fiberG / fiberGoal : 0, C.green, false, 2)}
