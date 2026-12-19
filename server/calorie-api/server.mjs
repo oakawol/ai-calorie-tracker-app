@@ -3596,9 +3596,17 @@ function roomOriginalMediaPath(row) {
 }
 function roomPreviewMediaPath(row) {
   if (row.media_preview_mime) {
-    return path.join(CHAT_MEDIA_DIR, `${row.id}.preview.${roomMediaExtensionForMime(row.media_preview_mime)}`);
+    const suffix = row.kind === 'image' ? 'preview-v2' : 'preview';
+    return path.join(CHAT_MEDIA_DIR, `${row.id}.${suffix}.${roomMediaExtensionForMime(row.media_preview_mime)}`);
   }
   return roomMediaPath(row.id, row.mime_type);
+}
+function roomOldPreviewMediaPath(row) {
+  if (!row.media_preview_mime) return roomMediaPath(row.id, row.mime_type);
+  return path.join(CHAT_MEDIA_DIR, `${row.id}.preview.${roomMediaExtensionForMime(row.media_preview_mime)}`);
+}
+function roomThumbMediaPath(messageId) {
+  return path.join(CHAT_MEDIA_DIR, `${messageId}.thumb-q90-v2.jpg`);
 }
 function roomDefaultMediaPath(row) {
   if (row.kind === 'video' || row.kind === 'voice') return roomPreviewMediaPath(row);
@@ -3614,6 +3622,8 @@ function deleteRoomMediaFiles(row) {
     roomOriginalMediaPath(row),
     roomPreviewMediaPath(row),
     ...(row.kind === 'image' ? [roomMediaImagePath(row)] : []),
+    roomOldPreviewMediaPath(row),
+    roomThumbMediaPath(row.id),
     path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`),
     path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`),
   ]);
@@ -3623,7 +3633,7 @@ function copyRoomMediaFiles(source, copy) {
   const pairs = [
     [roomOriginalMediaPath(source), roomOriginalMediaPath(copy)],
     [roomPreviewMediaPath(source), roomPreviewMediaPath(copy)],
-    [path.join(CHAT_MEDIA_DIR, `${source.id}.thumb-q80.jpg`), path.join(CHAT_MEDIA_DIR, `${copy.id}.thumb-q80.jpg`)],
+    [roomThumbMediaPath(source.id), roomThumbMediaPath(copy.id)],
   ];
   let copiedOriginal = false;
   for (const [from, to] of pairs) {
@@ -3700,7 +3710,7 @@ function parseR2ImageObjects(row) {
     for (const variant of ['original', 'preview', 'thumb']) {
       const item = parsed?.[variant];
       if (!item || !validR2ImageKey(item.key || '') || !(Number(item.bytes) > 0) || !/^[a-f0-9]{64}$/.test(item.sha256 || '')) return null;
-      objects[variant] = { key: item.key, bytes: Number(item.bytes), sha256: item.sha256, mimeType: String(item.mimeType || 'image/jpeg') };
+      objects[variant] = { key: item.key, bytes: Number(item.bytes), sha256: item.sha256, mimeType: String(item.mimeType || 'image/jpeg'), version: Number(item.version) || 1 };
     }
     return objects;
   } catch { return null; }
@@ -3845,10 +3855,10 @@ function signedVideoUrl(row) {
   try { return r2VideoStorage.presignGet(row.media_r2_key, R2_CONFIG.signedUrlTtlSeconds); }
   catch { return null; }
 }
-function signedImageUrl(row, variant) {
+function signedImageUrl(row, variant, requireSharp = false) {
   if (!R2_CONFIG.configured || row.kind !== 'image' || row.media_storage !== 'r2') return null;
   const object = parseR2ImageObjects(row)?.[variant];
-  if (!object) return null;
+  if (!object || (requireSharp && object.version !== 2)) return null;
   try { return r2VideoStorage.presignGet(object.key, R2_CONFIG.signedUrlTtlSeconds); }
   catch { return null; }
 }
@@ -4853,14 +4863,14 @@ function readMp4FastStart(filePath) {
   }
 }
 async function makeVideoThumbnail(messageId, sourcePath) {
-  const thumbPath = path.join(CHAT_MEDIA_DIR, `${messageId}.thumb-q80.jpg`);
-  const filter = "scale=w='min(720,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
+  const thumbPath = roomThumbMediaPath(messageId);
+  const filter = "scale=w='min(720,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos";
   const tempPath = `${thumbPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}.jpg`;
   try {
     try {
-      await runFfmpeg(['-y', '-ss', '1', '-i', sourcePath, '-frames:v', '1', '-vf', filter, '-q:v', '7', tempPath], 60000);
+      await runFfmpeg(['-y', '-ss', '1', '-i', sourcePath, '-frames:v', '1', '-vf', filter, '-q:v', '4', tempPath], 60000);
     } catch {
-      await runFfmpeg(['-y', '-i', sourcePath, '-frames:v', '1', '-vf', filter, '-q:v', '7', tempPath], 60000);
+      await runFfmpeg(['-y', '-i', sourcePath, '-frames:v', '1', '-vf', filter, '-q:v', '4', tempPath], 60000);
     }
     if (!fs.statSync(tempPath).size) throw new Error('empty thumbnail');
     fs.renameSync(tempPath, thumbPath);
@@ -4869,13 +4879,13 @@ async function makeVideoThumbnail(messageId, sourcePath) {
   }
   return fs.existsSync(thumbPath) ? thumbPath : null;
 }
-// Three copies of every chat photo. A 256px thumbnail serves the chat
-// bubble and album grid. A 1080px preview shows instantly full screen.
+// Three copies of every chat photo. A sharp 720px thumbnail serves the
+// bubble and album grid. A 1600px preview shows instantly full screen.
 // The original photo file is never resized or recompressed and replaces
 // the preview once loaded. Save always reads the original full HD file.
 const roomThumbJobs = new Map();
 async function makeRoomImageThumbnail(messageId, sourcePath) {
-  const thumbPath = path.join(CHAT_MEDIA_DIR, `${messageId}.thumb-q80.jpg`);
+  const thumbPath = roomThumbMediaPath(messageId);
   if (fs.existsSync(thumbPath)) return thumbPath;
   if (roomThumbJobs.has(messageId)) return roomThumbJobs.get(messageId);
   const job = (async () => {
@@ -4883,8 +4893,8 @@ async function makeRoomImageThumbnail(messageId, sourcePath) {
     try {
       await runFfmpeg([
         '-y', '-autorotate', '1', '-i', sourcePath, '-frames:v', '1',
-        '-vf', "scale=w='min(256,iw)':h='min(256,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-        '-q:v', '7', '-map_metadata', '-1', tempPath,
+        '-vf', "scale=w='min(720,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos",
+        '-q:v', '4', '-map_metadata', '-1', tempPath,
       ], 60000);
       if (!fs.statSync(tempPath).size) throw new Error('empty thumbnail');
       fs.renameSync(tempPath, thumbPath);
@@ -4912,9 +4922,9 @@ async function makeRoomImagePreviewOnce(messageId, sourcePath, mimeType, filterI
   const keepAlpha = ['image/png', 'image/gif', 'image/webp', 'image/svg+xml'].includes(mimeType);
   const previewMime = keepAlpha ? 'image/png' : 'image/jpeg';
   const ext = keepAlpha ? 'png' : 'jpg';
-  const outputPath = path.join(CHAT_MEDIA_DIR, `${messageId}.preview.${ext}`);
+  const outputPath = path.join(CHAT_MEDIA_DIR, `${messageId}.preview-v2.${ext}`);
   const tempPath = `${outputPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}.${ext}`;
-  const scale = keepAlpha ? "scale=w='min(1080,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease" : "scale=w='min(1080,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
+  const scale = keepAlpha ? "scale=w='min(1600,iw)':h='min(1600,ih)':force_original_aspect_ratio=decrease:flags=lanczos" : "scale=w='min(1600,iw)':h='min(1600,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos";
   const chain = roomFilterChain(filterId, intensity);
   const filter = chain ? `${scale},${chain}` : scale;
   try {
@@ -4924,13 +4934,13 @@ async function makeRoomImagePreviewOnce(messageId, sourcePath, mimeType, filterI
       await runFfmpeg([
         '-y', '-autorotate', '1', '-i', sourcePath, '-i', lensOverlayPath, '-filter_complex', graph,
         '-frames:v', '1', '-map_metadata', '-1',
-        ...(keepAlpha ? ['-compression_level', '6'] : ['-q:v', '5']),
+        ...(keepAlpha ? ['-compression_level', '6'] : ['-q:v', '3']),
         tempPath,
       ], 120000);
     } else {
       await runFfmpeg([
         '-y', '-autorotate', '1', '-i', sourcePath, '-frames:v', '1', '-vf', filter, '-map_metadata', '-1',
-        ...(keepAlpha ? ['-compression_level', '6'] : ['-q:v', '5']),
+        ...(keepAlpha ? ['-compression_level', '6'] : ['-q:v', '3']),
         tempPath,
       ], 120000);
     }
@@ -5493,7 +5503,7 @@ async function migrateOneImageToR2(row) {
     }
   }
   if (!previewMime) previewMime = originalMime;
-  let thumbPath = path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`);
+  let thumbPath = roomThumbMediaPath(row.id);
   if (!fs.existsSync(thumbPath)) thumbPath = await makeRoomImageThumbnail(row.id, originalPath);
   if (!thumbPath || !fs.existsSync(thumbPath)) throw new Error('Chat image thumbnail could not be made.');
   const createdKeys = [];
@@ -5506,7 +5516,7 @@ async function migrateOneImageToR2(row) {
     if (!preview) throw new Error('R2 image storage limit reached.');
     const thumb = await storeImageVariantInR2('thumb', thumbPath, 'image/jpeg', createdKeys);
     if (!thumb) throw new Error('R2 image storage limit reached.');
-    const objects = { original, preview, thumb };
+    const objects = { original, preview: { ...preview, version: 2 }, thumb: { ...thumb, version: 2 } };
     const result = db.prepare(`
       UPDATE room_messages
       SET media_storage = 'r2', media_r2_image_json = ?, media_sha256 = ?,
@@ -8426,27 +8436,37 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'GET' && action === 'thumb') {
           if (!memoryRateLimit(`room-thumb:${user.id}`, 2400, 3600000)) return json(res, 429, { error: 'Too many photo previews.' });
           if (row.deleted) return json(res, 404, { error: 'Thumbnail not found.' });
-          const signedThumb = signedImageUrl(row, 'thumb');
+          const signedThumb = signedImageUrl(row, 'thumb', true);
           if (signedThumb) {
             res.writeHead(307, { Location: signedThumb.url, 'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff' });
             return res.end();
           }
-          let thumbPath = path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`);
+          let thumbPath = roomThumbMediaPath(row.id);
           let stat;
           try { stat = await fs.promises.stat(thumbPath); }
           catch {
             // Older photos gain a thumbnail on first view. The original stays as sent.
-            const made = row.kind === 'image' && row.mime_type
-              ? await makeRoomImageThumbnail(row.id, roomMediaImagePath(row))
+            const thumbSource = row.kind === 'image' && String(row.media_format || '').includes('filtered') && fs.existsSync(roomOldPreviewMediaPath(row))
+              ? roomOldPreviewMediaPath(row)
+              : fs.existsSync(roomMediaImagePath(row)) ? roomMediaImagePath(row) : roomOldPreviewMediaPath(row);
+            const made = row.kind === 'image' && row.mime_type && fs.existsSync(thumbSource)
+              ? await makeRoomImageThumbnail(row.id, thumbSource)
               : row.kind === 'video' && row.mime_type
                 ? await makeVideoThumbnail(row.id, fs.existsSync(roomPreviewMediaPath(row)) ? roomPreviewMediaPath(row) : roomOriginalMediaPath(row))
                 : null;
-            if (!made) return json(res, 404, { error: 'Thumbnail not found.' });
+            if (!made) {
+              const oldSignedThumb = signedImageUrl(row, 'thumb');
+              if (oldSignedThumb) {
+                res.writeHead(307, { Location: oldSignedThumb.url, 'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff' });
+                return res.end();
+              }
+              return json(res, 404, { error: 'Thumbnail not found.' });
+            }
             thumbPath = made;
             try { stat = await fs.promises.stat(thumbPath); }
             catch { return json(res, 404, { error: 'Thumbnail not found.' }); }
           }
-          const etag = `"thumb-q80-${row.id}-${stat.size}"`;
+          const etag = `"thumb-q90-v2-${row.id}-${stat.size}"`;
           if (req.headers['if-none-match'] === etag) {
             res.writeHead(304, { ETag: etag, 'Cache-Control': 'private, max-age=604800, immutable' });
             return res.end();
@@ -8511,7 +8531,7 @@ const server = http.createServer(async (req, res) => {
           }
           if (row.kind === 'image') {
             const variant = action === 'preview' ? 'preview' : 'original';
-            const signed = signedImageUrl(row, variant);
+            const signed = signedImageUrl(row, variant, variant === 'preview');
             if (signed) {
               res.writeHead(307, {
                 Location: signed.url,
@@ -8533,15 +8553,34 @@ const server = http.createServer(async (req, res) => {
               ? row.media_preview_mime || row.mime_type
               : roomDefaultMediaMime(row);
           if (action === 'preview' && row.kind === 'image' && (!row.media_preview_mime || !fs.existsSync(filePath))) {
-            // Older photos gain a 1080px preview on first full screen view.
-            // Membership was checked above, same as the original. The
-            // original file stays untouched.
-            const preview = await makeRoomImagePreview(row.id, roomMediaImagePath(row), roomMediaServedMimeType(row, roomMediaImagePath(row)));
-            if (preview) {
-              filePath = preview.outputPath;
-              contentType = preview.mimeType;
-              db.prepare('UPDATE room_messages SET media_preview_mime = ?, media_preview_bytes = ? WHERE id = ?')
-                .run(preview.mimeType, preview.bytes, row.id);
+            // Older photos gain a sharp 1600px preview on first full
+            // screen view. Filtered photos keep their baked preview
+            // because the filter choice is not stored for a remake.
+            // The original file stays untouched.
+            const oldPreviewPath = roomOldPreviewMediaPath(row);
+            if (String(row.media_format || '').includes('filtered') && fs.existsSync(oldPreviewPath)) {
+              filePath = oldPreviewPath;
+            } else if (fs.existsSync(roomMediaImagePath(row))) {
+              const preview = await makeRoomImagePreview(row.id, roomMediaImagePath(row), roomMediaServedMimeType(row, roomMediaImagePath(row)));
+              if (preview) {
+                filePath = preview.outputPath;
+                contentType = preview.mimeType;
+                db.prepare('UPDATE room_messages SET media_preview_mime = ?, media_preview_bytes = ? WHERE id = ?')
+                  .run(preview.mimeType, preview.bytes, row.id);
+              }
+            }
+            if (!fs.existsSync(filePath)) {
+              const oldSignedPreview = signedImageUrl(row, 'preview');
+              if (oldSignedPreview) {
+                res.writeHead(307, {
+                  Location: oldSignedPreview.url,
+                  'Cache-Control': 'private, no-store, max-age=0',
+                  'X-Content-Type-Options': 'nosniff',
+                  'Content-Security-Policy': "sandbox; default-src 'none'",
+                });
+                return res.end();
+              }
+              if (fs.existsSync(oldPreviewPath)) filePath = oldPreviewPath;
             }
           }
           if (!fs.existsSync(filePath)) {
@@ -9425,6 +9464,7 @@ const server = http.createServer(async (req, res) => {
       closeTranscribeLiveSockets(user.id);
       for (const row of roomMediaRows) {
         deleteRoomMediaFiles(row);
+        try { fs.unlinkSync(roomThumbMediaPath(row.id)); } catch {}
         try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb-q80.jpg`)); } catch {}
             try { fs.unlinkSync(path.join(CHAT_MEDIA_DIR, `${row.id}.thumb.jpg`)); } catch {}
         if (row.media_r2_key) void deleteR2VideoIfUnreferenced(row.media_r2_key);

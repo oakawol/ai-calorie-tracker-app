@@ -7,9 +7,9 @@ const roomChat = read('src/lib/roomChat.ts');
 const server = read('server/calorie-api/server.mjs');
 
 describe('three copy chat photo', () => {
-  it('server makes a 256px thumbnail and a 1080px preview on upload', () => {
-    expect(server).toContain("scale=w='min(256,iw)':h='min(256,ih)'");
-    expect(server).toContain("scale=w='min(1080,iw)':h='min(1080,ih)'");
+  it('server makes a sharp 720px thumbnail and a 1600px preview on upload', () => {
+    expect(server).toContain("scale=w='min(720,iw)':h='min(720,ih)'");
+    expect(server).toContain("scale=w='min(1600,iw)':h='min(1600,ih)'");
     expect(server).toContain('makeRoomImagePreview(row.id, finalPath, mimeType');
     expect(server).toContain('makeRoomImageThumbnail(row.id, finalPath)');
     expect(server).toContain('media_preview_mime = ?, media_preview_bytes = ?');
@@ -17,7 +17,7 @@ describe('three copy chat photo', () => {
 
   it('older photos gain a preview lazily on first preview request', () => {
     expect(server).toContain("action === 'preview' && row.kind === 'image' && (!row.media_preview_mime || !fs.existsSync(filePath))");
-    expect(server).toContain('Older photos gain a 1080px preview on first full screen view');
+    expect(server).toContain('Older photos gain a sharp 1600px preview on first');
   });
 
   it('viewer layers thumbnail then preview then original', () => {

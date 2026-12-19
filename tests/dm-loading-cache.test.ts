@@ -79,8 +79,8 @@ describe('DM loading screen wiring', () => {
   const roomChat = fs.readFileSync(path.join(process.cwd(), 'src/lib/roomChat.ts'), 'utf8');
   const server = fs.readFileSync(path.join(process.cwd(), 'server/calorie-api/server.mjs'), 'utf8');
 
-  it('shows Updating pill and skeleton only with no cache', () => {
-    expect(screen).toContain('Updating…');
+  it('updates in background with skeleton only with no cache', () => {
+    expect(screen).not.toContain('Updating…');
     expect(screen).toContain('SkeletonBubbles');
     expect(screen).toContain('loadCachedRoomMessages');
     expect(screen).toContain('loadCachedRooms');
@@ -93,14 +93,14 @@ describe('DM loading screen wiring', () => {
     expect(roomChat).toContain('clearRoomThumbCache');
   });
 
-  it('photo preview derivative is quality 80 and original stays for tap and save', () => {
-    expect(server).toContain('.thumb-q80.jpg');
+  it('photo preview derivative is sharp and original stays for tap and save', () => {
+    expect(server).toContain('.thumb-q90-v2.jpg');
     expect(server).toContain('scale=w=\'min(720,iw)\':h=\'min(720,ih)\':force_original_aspect_ratio=decrease');
-    expect(server).toContain("'-q:v', '7'");
+    expect(server).toContain("'-q:v', '4'");
     expect(server).toContain('.original.');
-    expect(server).toContain('.preview.');
+    expect(server).toContain('.preview-v2.');
     expect(server).toContain('private, max-age=604800, immutable');
-    expect(server).toContain('thumb-q80-${row.id}');
+    expect(server).toContain('thumb-q90-v2-${row.id}');
     // Original media route still serves the untouched file.
     expect(screen).toContain('roomImageFileUri');
   });

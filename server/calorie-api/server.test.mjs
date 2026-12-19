@@ -3779,14 +3779,14 @@ test('chat photo three copies thumb preview original and lazy preview backfill',
 
   const thumb = Buffer.from(await (await fetch(`${base}/rooms/${room.id}/messages/${image.id}/thumb`, { headers: h2 })).arrayBuffer());
   const thumbSize = dimensions(thumb);
-  assert.ok(Math.max(thumbSize.width, thumbSize.height) <= 256, `thumb ${thumbSize.width}x${thumbSize.height}`);
+  assert.ok(Math.max(thumbSize.width, thumbSize.height) <= 720 && Math.max(thumbSize.width, thumbSize.height) > 256, `thumb ${thumbSize.width}x${thumbSize.height}`);
 
   const previewResponse = await fetch(`${base}/rooms/${room.id}/messages/${image.id}/preview`, { headers: h2 });
   assert.equal(previewResponse.status, 200);
   const preview = Buffer.from(await previewResponse.arrayBuffer());
   assert.equal(preview.length, image.previewBytes);
   const previewSize = dimensions(preview);
-  assert.ok(Math.max(previewSize.width, previewSize.height) <= 1080, `preview ${previewSize.width}x${previewSize.height}`);
+  assert.ok(Math.max(previewSize.width, previewSize.height) <= 1600 && Math.max(previewSize.width, previewSize.height) > 1080, `preview ${previewSize.width}x${previewSize.height}`);
   assert.ok(Math.max(previewSize.width, previewSize.height) > 320);
 
   const servedOriginal = Buffer.from(await (await fetch(`${base}/rooms/${room.id}/messages/${image.id}/original`, { headers: h2 })).arrayBuffer());
@@ -3798,7 +3798,7 @@ test('chat photo three copies thumb preview original and lazy preview backfill',
 
   // Simulate an older photo with no preview copy or fields. First preview
   // request backfills it and the original stays untouched.
-  fs.rmSync(path.join(dir, 'chat-media', `${image.id}.preview.jpg`), { force: true });
+  fs.rmSync(path.join(dir, 'chat-media', `${image.id}.preview-v2.jpg`), { force: true });
   const db = new DatabaseSync(dbPath);
   db.prepare('UPDATE room_messages SET media_preview_mime = NULL, media_preview_bytes = NULL WHERE id = ?').run(image.id);
   db.close();
@@ -3806,7 +3806,7 @@ test('chat photo three copies thumb preview original and lazy preview backfill',
   assert.equal(backfilledResponse.status, 200);
   const backfilled = Buffer.from(await backfilledResponse.arrayBuffer());
   assert.ok(backfilled.length > 0 && backfilled.length < original.length);
-  assert.ok(Math.max(...Object.values(dimensions(backfilled))) <= 1080);
+  assert.ok(Math.max(...Object.values(dimensions(backfilled))) <= 1600);
   const afterOriginal = Buffer.from(await (await fetch(`${base}/rooms/${room.id}/messages/${image.id}/original`, { headers: h2 })).arrayBuffer());
   assert.ok(afterOriginal.equals(original));
 });

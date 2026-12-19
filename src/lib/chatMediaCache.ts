@@ -93,7 +93,7 @@ function mediaDirectory(
   const account = accountDirectory(accountId);
   if (!account) return null;
   try {
-    return new Directory(account, chatMediaCacheRoomFolder(roomId), thumb ? `${kind}-thumb` : kind);
+    return new Directory(account, chatMediaCacheRoomFolder(roomId), thumb ? `${kind}-thumb-v2` : kind);
   } catch {
     return null;
   }
@@ -546,7 +546,7 @@ export function chatMediaCacheStats(
         else videos += originals.length;
         if (originals.length) roomHasMedia = true;
         bytes += originals.reduce((sum, file) => sum + (file.size ?? 0), 0);
-        bytes += listFiles(new Directory(room, `${kind}-thumb`))
+        bytes += listFiles(new Directory(room, `${kind}-thumb-v2`))
           .reduce((sum, file) => sum + (file.size ?? 0), 0);
       }
       if (roomHasMedia) chats += 1;

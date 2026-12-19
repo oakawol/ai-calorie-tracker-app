@@ -11,9 +11,9 @@ describe('OTA optimizations', () => {
     expect(roomChat).toContain('renderRowRef.current(item)');
   });
 
-  it('server chat thumbnail is 256px', () => {
+  it('server chat thumbnail is sharp 720px', () => {
     const server = read('server/calorie-api/server.mjs');
-    expect(server).toContain("scale=w='min(256,iw)':h='min(256,ih)'");
+    expect(server).toContain("scale=w='min(720,iw)':h='min(720,ih)'");
   });
 
   it('prefetch only visible photos', () => {

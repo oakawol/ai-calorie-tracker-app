@@ -1138,7 +1138,7 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false }:
       if (localNeedsPreview) { setUri(null); return () => { alive = false; }; }
       if (localNeedsOrientation) {
         setUri(null);
-        orientedPhotoDisplayUri(message.localUri, { maxSide: 720, quality: 0.82 })
+        orientedPhotoDisplayUri(message.localUri, { maxSide: 1080, quality: 0.9 })
           .then(value => { if (alive) setUri(value); })
           .catch(() => { if (alive) setUri(message.localUri ?? null); });
         return () => { alive = false; };
@@ -1149,7 +1149,7 @@ function ImageBubble({ roomId, message, onOpen, onLongPress, safeMode = false }:
     const saved = roomMediaThumbCachedUriSync(roomId, message);
     if (saved) { setUri(saved); return () => { alive = false; }; }
     setUri(null);
-    // Bubble shows the saved quality 80 thumbnail. Tap opens the original.
+    // Bubble shows the sharp 720px thumbnail. Tap opens the original.
     roomImageThumbDataUri(roomId, message.id, message)
       .then(value => { if (!alive) return; if (value) setUri(value); else setFailed(true); })
       .catch(() => { if (alive) setFailed(true); });
@@ -1198,7 +1198,7 @@ function AlbumTile({ roomId, message, style, overlay, onPress, onLongPress }: { 
     if (message.localUri) {
       if (localNeedsOrientation) {
         setUri(null);
-        orientedPhotoDisplayUri(message.localUri, { maxSide: 720, quality: 0.82 })
+        orientedPhotoDisplayUri(message.localUri, { maxSide: 720, quality: 0.88 })
           .then(value => { if (alive) setUri(value); })
           .catch(() => { if (alive) setUri(message.localUri ?? null); });
         return () => { alive = false; };
@@ -3715,8 +3715,8 @@ export default function RoomChatScreen() {
     });
     const usingPreview = !message.queued && roomImageUsesSafePreview(message);
     const localNeedsPreview = Boolean(message.localUri && roomImageNeedsSafePreview(message.originalMimeType || message.mimeType));
-    // Three copies, same size and crop on screen. The 320px thumbnail
-    // shows first, the 1080px preview replaces it, then the untouched
+    // Three copies, same size and crop on screen. The 720px thumbnail
+    // shows first, the 1600px preview replaces it, then the untouched
     // original crossfades over the preview with no blink or jump.
     const thumbUri = message.queued && message.localUri && !localNeedsPreview && !localPhotoNeedsOrientedDisplay(message)
       ? message.localUri
@@ -5624,7 +5624,7 @@ export default function RoomChatScreen() {
               maxLength={2000}
               style={[styles.input, { color: colors.text, borderColor: colors.line, backgroundColor: colors.cardInner }]}
             />
-            <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 16 }}>Chat preview loads fast at quality 80. Tap any photo for the original.</Text>
+            <Text style={{ color: colors.muted, fontSize: 12, lineHeight: 16 }}>Chat preview is sharp and loads fast. Tap any photo for the original.</Text>
             <FeedbackPressable
               accessibilityLabel={`Send ${albumDraft.photos.length} photos`}
               disabled={albumDraft.photos.length < 2 || busy}
