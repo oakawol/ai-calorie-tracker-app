@@ -24,6 +24,9 @@ function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'imag
   const [uri, setUri] = useState<string | null>(() => remoteKey ? cache.get(remoteKey) ?? (food.generatedSpriteKey && !food.photoId ? cachedFoodImageUri(food.generatedSpriteKey) : null) : null);
   const opacity = useRef(new Animated.Value(1)).current;
   const revealScale = useRef(new Animated.Value(1)).current;
+  const wasCachedRef = useRef(Boolean(uri));
+  const animRef = useRef<Animated.CompositeAnimation | null>(null);
+  useEffect(() => () => { animRef.current?.stop(); }, []);
   useEffect(() => {
     let active = true;
     if (!remoteKey) { setUri(null); return; }
@@ -61,9 +64,6 @@ function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'imag
     }
     return <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}><FoodSprite name={food.name} category={food.category} brand={food.brand} barcode={food.barcode} size={size - 2} /></View>;
   }
-  const wasCachedRef = useRef(Boolean(uri));
-  const animRef = useRef<Animated.CompositeAnimation | null>(null);
-  useEffect(() => () => { animRef.current?.stop(); }, []);
   return (
     <Animated.View style={{ width: size, height: size, borderRadius: 11, overflow: 'hidden', opacity, transform: [{ scale: revealScale }] }}>
       <FastImage
