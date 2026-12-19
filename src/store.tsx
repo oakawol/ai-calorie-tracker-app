@@ -224,7 +224,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         try {
           const source = dataRef.current;
           const migrated = await migrateInlinePhotos(source);
-          if (migrated.failures > 0) throw new Error('photo upload failed');
+          if (migrated.failures > 0) throw migrated.firstError ?? new Error('photo upload failed');
           if (userRef.current?.id !== owner) return;
           let dataToSave = migrated.data;
           if (migrated.data !== source) {
@@ -258,6 +258,13 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
             const status = (error as { status?: number })?.status;
             const retryable = status === undefined || status === 408 || status === 429 || status >= 500;
             if (retryable) { setError(null); scheduleOracleSync(dataRef.current, mealAddRetryDelayMs(attempt), attempt + 1, true); }
+            else {
+              setError(error instanceof Error && error.message ? error.message : 'Cloud sync failed.');
+              const activeStatus = mealAddStatusRef.current;
+              if (activeStatus && (activeStatus.state === 'saving' || activeStatus.state === 'offline')) {
+                setMealAddStatus(makeMealAddStatus('failed', activeStatus.logId, activeStatus.meal, activeStatus.date, activeStatus.foodName));
+              }
+            }
           }
         } finally {
           oracleSyncRunning.current = false;
@@ -277,10 +284,15 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     if (oracleSyncTimer.current) clearTimeout(oracleSyncTimer.current);
     oracleSyncTimer.current = null;
   }, []);
-  const migrateInlinePhotos = useCallback(async (data: AccountData): Promise<{ data: AccountData; failures: number }> => {
+  const migrateInlinePhotos = useCallback(async (data: AccountData): Promise<{ data: AccountData; failures: number; firstError?: unknown }> => {
     if (!hasInlineMealPhoto(data) && !data.profile.profilePhotoDataUri) return { data, failures: 0 };
     const cache = new Map<string, string>();
     let failures = 0;
+    let firstError: unknown;
+    const noteFailure = (error: unknown) => {
+      failures += 1;
+      if (firstError === undefined) firstError = error;
+    };
     const convert = async <T extends Food>(food: T): Promise<T> => {
       const base64 = inlinePhotoBase64(food.image);
       if (!base64 || food.photoId) return food;
@@ -288,7 +300,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         let photoId = cache.get(base64);
         if (!photoId) { photoId = await oracleUploadPhoto(base64); cache.set(base64, photoId); }
         return { ...food, image: undefined, photoId };
-      } catch { failures += 1; return food; }
+      } catch (error) { noteFailure(error); return food; }
     };
     const logs: typeof data.logs = []; for (const log of data.logs) logs.push(await convert(log));
     const foodHistory: typeof data.foodHistory = []; for (const entry of data.foodHistory) foodHistory.push(await convert(entry));
@@ -300,7 +312,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         let photoId = cache.get(base64);
         if (!photoId) { photoId = await oracleUploadPhoto(base64); cache.set(base64, photoId); }
         return { ...photo, image: undefined, photoId };
-      } catch { failures += 1; return photo; }
+      } catch (error) { noteFailure(error); return photo; }
     })(photo));
     let profile = data.profile;
     const profileBase64 = inlinePhotoBase64(profile.profilePhotoDataUri);
@@ -308,9 +320,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       try {
         const profilePhotoUpdatedAt = await oracleUploadProfilePhoto(profileBase64);
         profile = { ...profile, profilePhotoUpdatedAt, profilePhotoDataUri: undefined };
-      } catch { failures += 1; }
+      } catch (error) { noteFailure(error); }
     }
-    return { data: { ...data, profile, logs, foodHistory, savedFoods, progressPhotos }, failures };
+    return { data: { ...data, profile, logs, foodHistory, savedFoods, progressPhotos }, failures, firstError };
   }, []);
   const loadOracleAccount = useCallback(async (oracleUser: AppUser) => {
     cancelOracleSync();

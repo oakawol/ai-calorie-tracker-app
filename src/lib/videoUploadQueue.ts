@@ -50,10 +50,16 @@ function emit(accountId: string): void {
   listeners.forEach(listener => listener(records));
 }
 
+const persistChains = new Map<string, Promise<void>>();
 async function persist(accountId: string): Promise<void> {
-  const records = recordsByAccount.get(accountId) ?? [];
-  await AsyncStorage.setItem(storageKey(accountId), JSON.stringify(records.slice(-20))).catch(() => undefined);
+  const prev = persistChains.get(accountId) ?? Promise.resolve();
+  const next = prev.catch(() => undefined).then(async () => {
+    const records = recordsByAccount.get(accountId) ?? [];
+    await AsyncStorage.setItem(storageKey(accountId), JSON.stringify(records.slice(-20))).catch(() => undefined);
+  });
+  persistChains.set(accountId, next);
   emit(accountId);
+  await next;
 }
 
 export function subscribeVideoUploads(listener: Listener): () => void {
@@ -217,13 +223,15 @@ async function completeOnServer(record: VideoUploadRecord): Promise<void> {
     await finishRecord(record, message?.id);
   } catch (error) {
     const receivedParts = (error as { receivedParts?: number[] })?.receivedParts;
-    if (receivedParts) {
+    if (receivedParts && record.attempts < 5) {
+      const nextAttempts = record.attempts + 1;
       await updateRecord(record.accountId, record.clientMessageId, {
         state: 'uploading',
         receivedParts,
+        attempts: nextAttempts,
         bytesUploaded: Math.min(record.sourceBytes, receivedParts.length * 8 * 1024 * 1024),
       });
-      await startNativeTask({ ...record, receivedParts, state: 'uploading' });
+      await startNativeTask({ ...record, receivedParts, attempts: nextAttempts, state: 'uploading' });
       return;
     }
     throw error;
@@ -252,11 +260,19 @@ function bindTask(record: VideoUploadRecord, task: NativeTask): void {
     })
     .progress(event => {
       const bytesUploaded = Math.min(record.sourceBytes, Math.max(0, Number(event.bytesUploaded || 0)));
-      const current = recordsByAccount.get(record.accountId)?.find(item => item.clientMessageId === record.clientMessageId);
+      const list = recordsByAccount.get(record.accountId);
+      if (!list) return;
+      const index = list.findIndex(item => item.clientMessageId === record.clientMessageId);
+      if (index < 0) return;
+      const current = list[index];
       if (!current || current.pausedByUser) return;
-      current.bytesUploaded = Math.max(current.bytesUploaded, bytesUploaded);
-      current.state = 'uploading';
-      current.updatedAt = Date.now();
+      const updated: VideoUploadRecord = {
+        ...current,
+        bytesUploaded: Math.max(current.bytesUploaded, bytesUploaded),
+        state: 'uploading',
+        updatedAt: Date.now(),
+      };
+      recordsByAccount.set(record.accountId, list.map((item, i) => i === index ? updated : item));
       emit(record.accountId);
       if (Date.now() - lastSavedAt > 3000) {
         lastSavedAt = Date.now();
@@ -460,7 +476,13 @@ export async function reconcileVideoUploads(accountId: string): Promise<void> {
         bindTask(record, task);
         const state = String(task.state || '').toUpperCase();
         if (state === 'DONE') {
-          try { await completeOnServer(record); } catch { scheduleRetry(record); }
+          try { await completeOnServer(record); } catch {
+            if (!record.pausedByUser) {
+              const nextAttempts = record.attempts + 1;
+              await updateRecord(accountId, record.clientMessageId, { attempts: nextAttempts });
+              scheduleRetry({ ...record, attempts: nextAttempts });
+            }
+          }
           native.completeHandler(record.clientMessageId);
         } else if (state === 'PAUSED' && !record.pausedByUser) {
           await task.resume().catch(() => undefined);

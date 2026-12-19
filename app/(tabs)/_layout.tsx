@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Redirect, Tabs, router, usePathname } from 'expo-router';
-import { AccessibilityInfo, Animated, Easing, PanResponder, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, Animated, AppState, Easing, PanResponder, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Apple, ArrowUpRight, ChartNoAxesCombined, CircleUserRound, Flame, LayoutDashboard, MessagesSquare, Sparkles, X } from 'lucide-react-native';
 import ProfileAvatar from '../../client/ProfileAvatar';
@@ -140,7 +140,15 @@ export default function TabLayout() {
   const immersiveAnim = useRef(new Animated.Value(0)).current;
   const [immersive, setImmersive] = useState(false);
   const [headerIconSlug, setHeaderIconSlug] = useState<AppIconSlug>(DEFAULT_APP_ICON_SLUG);
-  useEffect(() => { let alive = true; getAppIconState().then(state => { if (alive) setHeaderIconSlug(state.current); }).catch(() => undefined); return () => { alive = false; }; }, [pathname]);
+  useEffect(() => {
+    let alive = true;
+    const refreshIcon = () => {
+      getAppIconState().then(state => { if (alive) setHeaderIconSlug(state.current); }).catch(() => undefined);
+    };
+    refreshIcon();
+    const sub = AppState.addEventListener('change', state => { if (state === 'active') refreshIcon(); });
+    return () => { alive = false; sub.remove(); };
+  }, [pathname]);
   const [fullBleed, setFullBleed] = useState(false);
   useEffect(() => subscribeChatFullBleed(setFullBleed), []);
   const immersiveSeenRef = useRef<boolean | null>(null);

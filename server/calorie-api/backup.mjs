@@ -45,7 +45,9 @@ try {
   await execFileAsync('/usr/bin/tar', ['-czf', tempArchive, '-C', staging, '.'], { timeout: 10 * 60 * 1000 });
   fs.chmodSync(tempArchive, 0o600);
   fs.renameSync(tempArchive, archive);
-  const digest = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
+  const hasher = crypto.createHash('sha256');
+  for await (const chunk of fs.createReadStream(archive)) hasher.update(chunk);
+  const digest = hasher.digest('hex');
   fs.writeFileSync(`${archive}.sha256`, `${digest}  ${path.basename(archive)}\n`, { mode: 0o600 });
   const cutoff = Date.now() - RETENTION_DAYS * 86400000;
   for (const entry of fs.readdirSync(BACKUP_DIR)) {

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, AppState, Easing, Platform, View } from 'react-native';
 import Svg, { Circle, Ellipse, G, Path, Text as SvgText } from 'react-native-svg';
 import type { CoachVoiceState } from '../shared/coachVoice';
@@ -82,10 +82,15 @@ export default function OrbitCoachBot({ state, volume, reducedMotion = false, si
   const ringY = ring.interpolate({ inputRange: [0, 1], outputRange: [-3, 3] });
   const eyeX = gaze.interpolate({ inputRange: [-1, 0, 1], outputRange: [-5, 0, 7] });
   const eyeY = gaze.interpolate({ inputRange: [-1, 0, 1], outputRange: [1, 0, -5] });
-  const mouthScale = Animated.add(
-    new Animated.Value(state === 'speaking' ? 0.72 : state === 'thinking' ? 0.42 : 0.55),
-    Animated.multiply(volume, state === 'speaking' ? 0.9 : 0.18),
-  );
+  const mouthScale = useMemo(() => {
+    const base = state === 'speaking' ? 0.72 : state === 'thinking' ? 0.42 : 0.55;
+    const gain = state === 'speaking' ? 0.9 : 0.18;
+    return volume.interpolate({
+      inputRange: [0, 1],
+      outputRange: [base, base + gain],
+      extrapolate: 'clamp',
+    });
+  }, [state, volume]);
   const sparkleOpacity = sparkle.interpolate({ inputRange: [0, 1], outputRange: [0.25, 1] });
   const sparkleScale = sparkle.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1.12] });
   // Stage colour crossfades with opacity layers so the whole bot stays on

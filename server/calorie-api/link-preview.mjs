@@ -78,13 +78,45 @@ export function isPrivateIpAddress(address) {
       a >= 224;
   }
   if (kind === 6) {
-    const lower = address.toLowerCase();
-    const mapped = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (mapped) return isPrivateIpAddress(mapped[1]);
-    return lower === '::' || lower === '::1' ||
+    const lower = address.toLowerCase().split('%')[0];
+    if (lower === '::' || lower === '::1' ||
       lower.startsWith('64:ff9b:') || lower.startsWith('100:') ||
       lower.startsWith('2001:db8:') || lower.startsWith('2001:10:') ||
-      /^f[cd]/.test(lower) || /^fe[89ab]/.test(lower) || lower.startsWith('ff');
+      /^f[cd]/.test(lower) || /^fe[89ab]/.test(lower) || lower.startsWith('ff')) return true;
+    const mapped = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+    if (mapped) return isPrivateIpAddress(mapped[1]);
+    const expandIpv6 = value => {
+      let work = value;
+      const tailV4 = work.match(/:(\d+\.\d+\.\d+\.\d+)$/);
+      if (tailV4) {
+        const octets = tailV4[1].split('.').map(Number);
+        if (octets.length !== 4 || octets.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+        const hi = ((octets[0] << 8) | octets[1]).toString(16);
+        const lo = ((octets[2] << 8) | octets[3]).toString(16);
+        work = work.slice(0, tailV4.index) + `:${hi}:${lo}`;
+      }
+      const halves = work.split('::');
+      if (halves.length > 2) return null;
+      const left = halves[0] ? halves[0].split(':') : [];
+      const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+      const missing = 8 - left.length - right.length;
+      if (halves.length === 2 ? missing < 0 : missing !== 0) return null;
+      const groups = [...left, ...Array(Math.max(0, missing)).fill('0'), ...right];
+      if (groups.length !== 8) return null;
+      const parsed = groups.map(g => parseInt(g, 16));
+      return parsed.some(n => !Number.isInteger(n) || n < 0 || n > 0xffff) ? null : parsed;
+    };
+    const groups = expandIpv6(lower);
+    if (!groups) return true;
+    const isAllZero = groups.every(g => g === 0);
+    const isLoopback = groups.slice(0, 7).every(g => g === 0) && groups[7] === 1;
+    if (isAllZero || isLoopback) return true;
+    const isIpv4Mapped = groups.slice(0, 5).every(g => g === 0) && groups[5] === 0xffff;
+    if (isIpv4Mapped) {
+      const ipv4 = `${(groups[6] >> 8) & 255}.${groups[6] & 255}.${(groups[7] >> 8) & 255}.${groups[7] & 255}`;
+      return isPrivateIpAddress(ipv4);
+    }
+    return false;
   }
   return true;
 }

@@ -23,7 +23,7 @@ describe('approved model routing', () => {
     expect(server).toContain('pollinationsTextEstimate(voiceParsePrompt(transcript, false))');
     expect(server.indexOf('pollinationsTextEstimate(voiceParsePrompt')).toBeLessThan(server.indexOf('vercelTextEstimate(voiceParsePrompt'));
     expect(server).toContain('enrichVoiceEstimate');
-    expect(server).toContain("async function pollinationsChatJson(content, reasoningEffort = 'medium')");
+    expect(server).toContain("async function pollinationsChatJson(content, reasoningEffort = 'medium', maxTokens = 2400)");
     expect(server).toContain("async function pollinationsTextJson(prompt, reasoningEffort = 'low')");
     expect(server).toContain('food_type');
     expect(server).toContain('back_label');

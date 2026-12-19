@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Footprints, X } from 'lucide-react-native';
 import {
   HEALTH_PROVIDER_NAME, readStepsDetail,
@@ -115,6 +116,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
   stepsGoal: number;
 }) {
   useAppTheme();
+  const insets = useSafeAreaInsets();
   const n = useNutritionPick(['appSettings']);
   const unitSystem = n.appSettings.unitSystem;
   const [range, setRange] = useState<StepsRange>('day');
@@ -294,7 +296,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
               <Text key={note} style={[s.sub, { fontSize: 12, lineHeight: 17 }]}>{note}</Text>
             ))}
           </> : null}
-          <View style={{ height: 8 }} />
+          <View style={{ height: Math.max(14, insets.bottom + 8) }} />
         </ScrollView>
       </View>
     </View>

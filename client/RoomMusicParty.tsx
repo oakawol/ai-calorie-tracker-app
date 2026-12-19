@@ -11,6 +11,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import GuardedBlurView from './GuardedBlurView';
 import { glassTokens } from './ui';
@@ -119,6 +120,7 @@ function RoomMusicPartyInner({
   onExpandedChange: (expanded: boolean) => void;
 }) {
   const { colors } = useAppTheme();
+  const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const [searchQuery, setSearchQuery] = useState('');
   const searchQueryRef = useRef('');
@@ -597,7 +599,7 @@ function RoomMusicPartyInner({
       <Modal visible={expanded} transparent statusBarTranslucent animationType="slide" onRequestClose={() => onExpandedChange(false)}>
         <KeyboardAvoidingView style={styles.modalBackdrop} behavior={chatKeyboardBehavior(Platform.OS)}>
           <FeedbackPressable feedback={false} accessibilityLabel="Close music player" onPress={() => onExpandedChange(false)} style={{ flex: 1 }} />
-          <View style={[styles.sheet, { overflow: 'hidden', backgroundColor: glassTokens(colors).surfaceStrong, borderTopWidth: StyleSheet.hairlineWidth, borderColor: glassTokens(colors).border, maxHeight: Math.round(windowHeight * 0.88) }]}>
+          <View style={[styles.sheet, { overflow: 'hidden', backgroundColor: glassTokens(colors).surfaceStrong, borderTopWidth: StyleSheet.hairlineWidth, borderColor: glassTokens(colors).border, maxHeight: Math.round(windowHeight * 0.88), paddingBottom: Math.max(16, insets.bottom + 8) }]}>
             <GuardedBlurView intensity={65} tint={glassTokens(colors).dark ? 'dark' : 'light'} fallbackColor={glassTokens(colors).surfaceStrong} />
             <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 999, backgroundColor: glassTokens(colors).border, marginTop: -4, marginBottom: 4 }} />
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>

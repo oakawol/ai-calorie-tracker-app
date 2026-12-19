@@ -285,7 +285,7 @@ function AiSheet({
 
         <AiBlob size={job.identity || job.macroPreview ? Math.min(blobSize, 124) : blobSize} danger={job.status === 'error'} />
 
-        {!!(job.macroPreview || job.identity) && (
+        {!!(job.macroPreview || (job.identity && job.status !== 'error')) && (
           <View accessibilityLiveRegion="polite" style={{ width: '100%', gap: 8, borderColor: colors.coral, borderWidth: 1.5, borderRadius: 22, padding: 16, backgroundColor: colors.cardInner }}>
             <Text maxFontSizeMultiplier={1.25} style={{ color: colors.text, fontSize: 20, lineHeight: 26, fontWeight: '900', includeFontPadding: true }}>
               {job.macroPreview?.foodName ?? job.identity?.foodName}

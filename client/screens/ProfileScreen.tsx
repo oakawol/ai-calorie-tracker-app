@@ -444,7 +444,7 @@ export default function ProfileScreen() {
               for (const field of GOAL_FIELDS) {
                 if (field !== 'displayName') (merged as unknown as Record<string, unknown>)[field] = p[field];
               }
-              if (!Number.isFinite(merged.age) || merged.age < 13 || merged.age > 120) throw new Error('Enter an age between 13 and 120.');
+              if (!Number.isFinite(merged.age) || merged.age < 18 || merged.age > 100) throw new Error('Enter an age between 18 and 100.');
               if (!Number.isFinite(merged.height) || merged.height < 100 || merged.height > 250) throw new Error('Enter a height between 100 and 250 cm.');
               if (!Number.isFinite(merged.weight) || merged.weight < 30 || merged.weight > 400) throw new Error('Enter a weight between 30 and 400 kg.');
               if (!Number.isFinite(merged.targetWeight) || merged.targetWeight < 30 || merged.targetWeight > 400) throw new Error('Enter a target weight between 30 and 400 kg.');

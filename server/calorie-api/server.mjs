@@ -12,7 +12,7 @@ import { weeklyReportPdf } from './report.mjs';
 import {
   ROOM_MEDIA_FORMATS, classifyRoomMediaFile, cleanRoomMediaMimeType,
   detectRoomMediaFormat, isExecutableSignature, readRoomMediaHead,
-  roomDocumentPreview, roomMediaExtensionForMime, roomMediaFormatForMime,
+  roomDocumentPreviewFromBuffer, roomMediaExtensionForMime, roomMediaFormatForMime,
   roomMediaSignatureOk, roomMediaTypesForKind, validateRoomDocumentFile,
 } from './room-media-formats.mjs';
 import {
@@ -405,15 +405,22 @@ function json(res, status, body) {
   const payload = JSON.stringify(body);
   const acceptEncoding = String(res.req?.headers?.['accept-encoding'] || '');
   if (payload.length > 1024 && /\bgzip\b/i.test(acceptEncoding)) {
-    const compressed = zlib.gzipSync(payload);
-    res.writeHead(status, {
-      'Content-Type': 'application/json',
-      'Content-Encoding': 'gzip',
-      'Vary': 'Accept-Encoding',
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
+    zlib.gzip(payload, (error, compressed) => {
+      if (res.headersSent || res.destroyed) return;
+      if (error) {
+        res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+        res.end(payload);
+        return;
+      }
+      res.writeHead(status, {
+        'Content-Type': 'application/json',
+        'Content-Encoding': 'gzip',
+        'Vary': 'Accept-Encoding',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end(compressed);
     });
-    res.end(compressed);
     return;
   }
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
@@ -3206,8 +3213,10 @@ async function handleGeminiInstall(req, res, url) {
   try { env = fs.readFileSync(ENV_FILE, 'utf8'); } catch { env = ''; }
   const line = `GEMINI_API_KEY=${key}`;
   env = /^GEMINI_API_KEY=.*$/m.test(env) ? env.replace(/^GEMINI_API_KEY=.*$/m, line) : `${env.replace(/\n?$/, '\n')}${line}\n`;
-  fs.writeFileSync(ENV_FILE, env, { mode: 0o600 });
-  fs.chmodSync(ENV_FILE, 0o600);
+  const tempEnv = `${ENV_FILE}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+  fs.writeFileSync(tempEnv, env, { mode: 0o600 });
+  fs.chmodSync(tempEnv, 0o600);
+  fs.renameSync(tempEnv, ENV_FILE);
   fs.rmSync(GEMINI_INSTALL_TOKEN_FILE, { force: true });
   htmlPage(res, 200, 'Key installed', '<h1>Done</h1><p>Gemini key installed on the Oakawol server. Server scanner and cute food images are switching on now.</p>');
   setTimeout(() => process.exit(0), 500);
@@ -3341,7 +3350,7 @@ async function storeLinkPreviewImage(urlHash, kind, fetched) {
   const targetName = `${urlHash}-${kind}.${targetExtension}`;
   const targetPath = path.join(LINK_PREVIEW_DIR, targetName);
   try {
-    fs.writeFileSync(sourcePath, fetched.buffer, { mode: 0o600 });
+    await fs.promises.writeFile(sourcePath, fetched.buffer, { mode: 0o600 });
     const scale = kind === 'favicon'
       ? "scale='min(64,iw)':-2"
       : "scale='min(800,iw)':-2";
@@ -3358,7 +3367,7 @@ async function storeLinkPreviewImage(urlHash, kind, fetched) {
     if (fetched.extension === 'ico' && kind !== 'favicon') return null;
     const fallbackName = `${urlHash}-${kind}.${fetched.extension}`;
     try {
-      fs.writeFileSync(path.join(LINK_PREVIEW_DIR, fallbackName), fetched.buffer, { mode: 0o600 });
+      await fs.promises.writeFile(path.join(LINK_PREVIEW_DIR, fallbackName), fetched.buffer, { mode: 0o600 });
       return fallbackName;
     } catch {
       return null;
@@ -3938,21 +3947,34 @@ function signedImageUrl(row, variant, requireSharp = false) {
   try { return r2VideoStorage.presignGet(object.key, R2_CONFIG.signedUrlTtlSeconds); }
   catch { return null; }
 }
-function r2ObjectReferenced(key, exceptMessageId = null) {
-  const videoRefs = db.prepare(`
-    SELECT COUNT(*) AS count FROM room_messages
-    WHERE media_r2_key = ? AND deleted = 0 AND (? IS NULL OR id != ?)`).get(key, exceptMessageId, exceptMessageId).count;
-  if (videoRefs > 0) return true;
+function referencedR2Keys(keys, exceptMessageId = null) {
+  const wanted = new Set(keys.filter(Boolean));
+  const referenced = new Set();
+  if (!wanted.size) return referenced;
+  for (const key of wanted) {
+    const videoRefs = db.prepare(`
+      SELECT COUNT(*) AS count FROM room_messages
+      WHERE media_r2_key = ? AND deleted = 0 AND (? IS NULL OR id != ?)`).get(key, exceptMessageId, exceptMessageId).count;
+    if (videoRefs > 0) referenced.add(key);
+  }
+  if (referenced.size === wanted.size) return referenced;
   for (const row of db.prepare("SELECT id, media_r2_image_json FROM room_messages WHERE kind = 'image' AND deleted = 0 AND media_r2_image_json IS NOT NULL").all()) {
     if (exceptMessageId && row.id === exceptMessageId) continue;
     const objects = parseR2ImageObjects(row);
-    if (objects && Object.values(objects).some(item => item.key === key)) return true;
+    if (!objects) continue;
+    for (const item of Object.values(objects)) {
+      if (wanted.has(item.key)) referenced.add(item.key);
+    }
+    if (referenced.size === wanted.size) break;
   }
-  return false;
+  return referenced;
 }
-async function deleteR2ObjectIfUnreferenced(key, exceptMessageId = null) {
+function r2ObjectReferenced(key, exceptMessageId = null) {
+  return referencedR2Keys([key], exceptMessageId).has(key);
+}
+async function deleteR2ObjectIfUnreferenced(key, exceptMessageId = null, skipRefCheck = false) {
   if (!key || !validR2ObjectKey(key) || !R2_CONFIG.configured) return false;
-  if (r2ObjectReferenced(key, exceptMessageId)) return false;
+  if (!skipRefCheck && r2ObjectReferenced(key, exceptMessageId)) return false;
   try {
     await r2VideoStorage.delete(key);
     noteR2StorageAlert();
@@ -3965,8 +3987,10 @@ async function deleteR2ObjectIfUnreferenced(key, exceptMessageId = null) {
 async function deleteR2ImageObjectsIfUnreferenced(row, exceptMessageId = row?.id || null) {
   const objects = parseR2ImageObjects(row);
   if (!objects) return;
-  for (const key of new Set(Object.values(objects).map(item => item.key))) {
-    await deleteR2ObjectIfUnreferenced(key, exceptMessageId);
+  const keys = [...new Set(Object.values(objects).map(item => item.key).filter(Boolean))];
+  const referenced = referencedR2Keys(keys, exceptMessageId);
+  for (const key of keys) {
+    if (!referenced.has(key)) await deleteR2ObjectIfUnreferenced(key, exceptMessageId, true);
   }
 }
 function cleanRoomName(value) {
@@ -5073,18 +5097,19 @@ async function ensureOrientedRoomAsset(prefix, roomId, mimeType, maxSide, source
   const normalizedMimeType = mimeType === 'image/png' || mimeType === 'image/webp' ? 'image/png' : 'image/jpeg';
   const variantPath = path.join(CHAT_MEDIA_DIR, `${prefix}-${roomId}.oriented.${ROOM_ASSET_IMAGE_TYPES[normalizedMimeType]}`);
   try {
-    const sourceStat = fs.statSync(sourcePath);
-    const variantStat = fs.statSync(variantPath);
+    const sourceStat = await fs.promises.stat(sourcePath);
+    const variantStat = await fs.promises.stat(variantPath);
     if (variantStat.mtimeMs >= sourceStat.mtimeMs && variantStat.size > 0) {
       return { filePath: variantPath, mimeType: normalizedMimeType };
     }
   } catch {}
-  const normalized = await normalizeOrientedImageBuffer(fs.readFileSync(sourcePath), mimeType, maxSide);
+  const sourceBuffer = await fs.promises.readFile(sourcePath);
+  const normalized = await normalizeOrientedImageBuffer(sourceBuffer, mimeType, maxSide);
   if (normalized.buffer.length > 0 && normalized.mimeType === normalizedMimeType) {
     const tempPath = `${variantPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
-    fs.writeFileSync(tempPath, normalized.buffer, { mode: 0o600 });
-    fs.renameSync(tempPath, variantPath);
-    try { fs.chmodSync(variantPath, 0o600); } catch {}
+    await fs.promises.writeFile(tempPath, normalized.buffer, { mode: 0o600 });
+    await fs.promises.rename(tempPath, variantPath);
+    try { await fs.promises.chmod(variantPath, 0o600); } catch {}
     return { filePath: variantPath, mimeType: normalizedMimeType };
   }
   return { filePath: sourcePath, mimeType };
@@ -5776,9 +5801,10 @@ async function runImageStorageJobs() {
       WHERE kind = 'image' AND deleted = 0 AND media_status = 'ready'
         AND media_storage = 'r2' AND media_r2_image_json IS NOT NULL
         AND media_r2_next_attempt <= ?
-      ORDER BY created_at ASC, rowid ASC LIMIT 50`).all(now())
-      .filter(row => { const objects = parseR2ImageObjects(row); return objects && (objects.thumb.version !== 4 || objects.preview.version !== 4); })
-      .slice(0, 2);
+        AND (json_extract(media_r2_image_json, '$.thumb.version') IS NOT 4
+          OR json_extract(media_r2_image_json, '$.preview.version') IS NOT 4)
+      ORDER BY created_at ASC, rowid ASC LIMIT 2`).all(now())
+      .filter(row => { const objects = parseR2ImageObjects(row); return objects && (objects.thumb.version !== 4 || objects.preview.version !== 4); });
     for (const row of sharpRows) {
       const objects = parseR2ImageObjects(row);
       let upgraded = true;
@@ -5825,18 +5851,21 @@ async function runR2OrphanCleanup() {
     const objects = parseR2ImageObjects(row);
     if (objects) for (const item of Object.values(objects)) referenced.add(item.key);
   }
-  let token = null;
   let removed = 0;
-  do {
-    const page = await r2VideoStorage.list('videos/', token);
-    for (const object of page.objects) {
-      if (!validR2VideoKey(object.key) || referenced.has(object.key)) continue;
-      if (!object.lastModified || now() - object.lastModified < 7 * 24 * 60 * 60 * 1000) continue;
-      if (await r2VideoStorage.delete(object.key).catch(() => false)) removed += 1;
-      if (removed >= 100) break;
-    }
-    token = page.truncated && removed < 100 ? page.nextContinuationToken : null;
-  } while (token);
+  for (const prefix of ['videos/', 'images/']) {
+    let token = null;
+    do {
+      const page = await r2VideoStorage.list(prefix, token);
+      for (const object of page.objects) {
+        if (!validR2ObjectKey(object.key) || referenced.has(object.key)) continue;
+        if (!object.lastModified || now() - object.lastModified < 7 * 24 * 60 * 60 * 1000) continue;
+        if (await r2VideoStorage.delete(object.key).catch(() => false)) removed += 1;
+        if (removed >= 100) break;
+      }
+      token = page.truncated && removed < 100 ? page.nextContinuationToken : null;
+    } while (token);
+    if (removed >= 100) break;
+  }
   setServerStateValue('r2_orphan_cleanup_at', now());
   if (removed) console.log(`R2 storage orphan cleanup removed=${removed}`);
   noteR2StorageAlert();
@@ -7162,6 +7191,9 @@ const server = http.createServer(async (req, res) => {
       const tokenOk = upload && token.length >= 32
         && crypto.timingSafeEqual(Buffer.from(sha(token)), Buffer.from(upload.token_hash));
       if (!upload || !tokenOk) return json(res, 404, { error: 'Video upload not found.' });
+      if (upload.state === 'processing') {
+        return json(res, 409, { error: 'Video upload is finishing. Wait a moment.' });
+      }
       if (upload.expires_at <= now() || ['complete', 'cancelled', 'expired'].includes(upload.state)) {
         return json(res, 410, { error: 'Video upload expired. Open the app to resume it.' });
       }
@@ -7180,7 +7212,21 @@ const server = http.createServer(async (req, res) => {
       if (fs.existsSync(finalPartPath) && fs.statSync(finalPartPath).size === expectedBytes) {
         const incomingHash = crypto.createHash('sha256');
         req.on('data', chunk => incomingHash.update(chunk));
-        await new Promise(resolve => req.on('end', resolve));
+        await new Promise((resolve, reject) => {
+          const cleanup = () => {
+            req.off('end', onEnd);
+            req.off('error', onAbort);
+            req.off('aborted', onAbort);
+            req.off('close', onClose);
+          };
+          const onEnd = () => { cleanup(); resolve(); };
+          const onAbort = () => { cleanup(); reject(new Error('upload aborted')); };
+          const onClose = () => { cleanup(); if (req.complete) resolve(); else reject(new Error('upload closed')); };
+          req.on('end', onEnd);
+          req.on('error', onAbort);
+          req.on('aborted', onAbort);
+          req.on('close', onClose);
+        });
         const partHash = incomingHash.digest('hex');
         const storedHash = await sha256File(finalPartPath);
         if (partHash !== storedHash) {
@@ -7784,6 +7830,7 @@ const server = http.createServer(async (req, res) => {
           });
         }
         if (req.method === 'DELETE') {
+          if (upload.state === 'processing') return json(res, 409, { error: 'Video upload is finishing and cannot be cancelled now.' });
           deleteVideoUploadFiles(upload.id);
           db.prepare("UPDATE room_video_uploads SET state = 'cancelled', updated_at = ? WHERE id = ?").run(now(), upload.id);
           return json(res, 200, { ok: true, state: 'cancelled' });
@@ -8181,7 +8228,7 @@ const server = http.createServer(async (req, res) => {
         }
         return json(res, 404, { error: 'Music route not found.' });
       }
-      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|games|leave|read|delivered|wallpaper|icon|pin-room|mute-room|silent-send|library|nicknames))?(?:\/((?!(?:media|original|preview|video-url|react|thumb|pin|forward|delete-for-me|undo-delete-for-me|game)(?:\/|$))[A-Za-z0-9_-]{1,80}))?(?:\/(media|original|preview|video-url|react|thumb|pin|forward|delete-for-me|undo-delete-for-me|game))?$/i);
+      const roomMatch = url.pathname.match(/^\/rooms\/([0-9a-f-]{36})(?:\/(members|messages|games|leave|read|delivered|wallpaper|icon|pin-room|mute-room|silent-send|library|nicknames))?(?:\/((?!(?:media|original|preview|video-url|react|thumb|link-image|link-favicon|pin|forward|delete-for-me|undo-delete-for-me|game)(?:\/|$))[A-Za-z0-9_-]{1,80}))?(?:\/(media|original|preview|video-url|react|thumb|link-image|link-favicon|pin|forward|delete-for-me|undo-delete-for-me|game))?$/i);
       if (!roomMatch) return json(res, 404, { error: 'Room not found.' });
       const [, roomId, section, messageId, action] = roomMatch;
       const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
@@ -8227,7 +8274,7 @@ const server = http.createServer(async (req, res) => {
         let contentType = room.wallpaper_mime;
         try {
           const oriented = await ensureOrientedRoomAsset('wallpaper', roomId, room.wallpaper_mime, 1600, roomWallpaperPath(roomId, room.wallpaper_mime));
-          buffer = fs.readFileSync(oriented.filePath);
+          buffer = await fs.promises.readFile(oriented.filePath);
           contentType = oriented.mimeType;
         } catch { return json(res, 404, { error: 'Background photo not found.' }); }
         res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': buffer.length, 'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff' });
@@ -8281,7 +8328,7 @@ const server = http.createServer(async (req, res) => {
         let contentType = room.icon_mime;
         try {
           const oriented = await ensureOrientedRoomAsset('icon', roomId, room.icon_mime, 512, roomIconPath(roomId, room.icon_mime));
-          buffer = fs.readFileSync(oriented.filePath);
+          buffer = await fs.promises.readFile(oriented.filePath);
           contentType = oriented.mimeType;
         } catch { return json(res, 404, { error: 'Group icon photo not found.' }); }
         res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': buffer.length, 'Cache-Control': 'private, no-store, max-age=0', 'X-Content-Type-Options': 'nosniff' });
@@ -8543,19 +8590,19 @@ const server = http.createServer(async (req, res) => {
           const finalPath = roomOriginalMediaPath(row);
           mediaSourcePath = finalPath;
           const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
-          fs.writeFileSync(tempPath, buffer, { mode: 0o600 });
+          await fs.promises.writeFile(tempPath, buffer, { mode: 0o600 });
           if (!await scanRoomMediaFile(tempPath)) {
-            try { fs.unlinkSync(tempPath); } catch {}
+            try { await fs.promises.unlink(tempPath); } catch {}
             return json(res, 400, { error: 'That file could not be accepted safely.' });
           }
-          fs.renameSync(tempPath, finalPath);
+          await fs.promises.rename(tempPath, finalPath);
           if (kind === 'image') {
             const lensSpec = cleanLensSpec(body.lensSpec);
             const lensOverlay = lensSpec ? decodeLensOverlay(body.lensOverlayBase64) : null;
             let lensOverlayPath = null;
             if (lensOverlay) {
               lensOverlayPath = `${finalPath}.lens-${process.pid}-${crypto.randomBytes(6).toString('hex')}.png`;
-              fs.writeFileSync(lensOverlayPath, lensOverlay, { mode: 0o600 });
+              await fs.promises.writeFile(lensOverlayPath, lensOverlay, { mode: 0o600 });
             }
             try {
               const [preview] = await Promise.all([
@@ -8729,7 +8776,8 @@ const server = http.createServer(async (req, res) => {
             if (!format) return json(res, 404, { error: 'Document preview is not available.' });
             try {
               const documentPath = fs.existsSync(roomOriginalMediaPath(row)) ? roomOriginalMediaPath(row) : roomMediaPath(row.id, row.mime_type);
-              const preview = roomDocumentPreview(documentPath, format, row.media_name || `document.${format.extension}`);
+              const docBuffer = await fs.promises.readFile(documentPath);
+              const preview = roomDocumentPreviewFromBuffer(docBuffer, format, row.media_name || `document.${format.extension}`);
               res.setHeader('Cache-Control', 'private, no-store, max-age=0');
               res.setHeader('X-Content-Type-Options', 'nosniff');
               return json(res, 200, { preview });
@@ -9537,12 +9585,12 @@ const server = http.createServer(async (req, res) => {
       if (!info || info.width !== info.height || info.width > 1024) return json(res, 400, { error: 'Upload a square JPEG profile photo without location metadata.' });
       const updatedAt = now();
       const finalPath = profilePhotoPath(user.id);
-      fs.mkdirSync(path.dirname(finalPath), { recursive: true, mode: 0o700 });
+      await fs.promises.mkdir(path.dirname(finalPath), { recursive: true, mode: 0o700 });
       const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
-      const fd = fs.openSync(tempPath, 'wx', 0o600);
-      try { fs.writeFileSync(fd, buffer); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-      fs.renameSync(tempPath, finalPath);
-      fs.chmodSync(finalPath, 0o600);
+      const handle = await fs.promises.open(tempPath, 'wx', 0o600);
+      try { await handle.writeFile(buffer); await handle.sync(); } finally { await handle.close(); }
+      await fs.promises.rename(tempPath, finalPath);
+      await fs.promises.chmod(finalPath, 0o600);
       db.prepare('INSERT INTO profile_photos (user_id, bytes, width, height, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET bytes = excluded.bytes, width = excluded.width, height = excluded.height, updated_at = excluded.updated_at')
         .run(user.id, buffer.length, info.width, info.height, updatedAt);
       db.prepare('UPDATE room_members SET avatar_id = ? WHERE user_id = ?').run(`photo:${updatedAt}`, user.id);
@@ -9551,7 +9599,9 @@ const server = http.createServer(async (req, res) => {
     const profilePhotoMatch = url.pathname.match(/^\/profile-photo\/([^/]+)$/);
     if (profilePhotoMatch && req.method === 'GET') {
       if (!user) return json(res, 401, { error: 'Sign in again.' });
-      const targetUserId = decodeURIComponent(profilePhotoMatch[1]);
+      let targetUserId = '';
+      try { targetUserId = decodeURIComponent(profilePhotoMatch[1]); }
+      catch { return json(res, 404, { error: 'Profile photo not found.' }); }
       const sharedRoom = targetUserId === user.id || db.prepare(`SELECT 1 AS ok FROM room_members mine JOIN room_members theirs ON theirs.room_id = mine.room_id WHERE mine.user_id = ? AND theirs.user_id = ? LIMIT 1`).get(user.id, targetUserId);
       if (!sharedRoom) return json(res, 404, { error: 'Profile photo not found.' });
       const row = db.prepare('SELECT bytes, updated_at FROM profile_photos WHERE user_id = ?').get(targetUserId);
@@ -9602,14 +9652,14 @@ const server = http.createServer(async (req, res) => {
       }
       const photo = { id: crypto.randomUUID(), mime_type: 'image/jpeg', bytes: buffer.length, width: info.width, height: info.height, created_at: now() };
       const dir = photoDirFor(user.id);
-      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      try { fs.chmodSync(dir, 0o700); } catch {}
+      await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
+      try { await fs.promises.chmod(dir, 0o700); } catch {}
       const finalPath = photoPathFor(user.id, photo.id);
       const tempPath = `${finalPath}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
-      const fd = fs.openSync(tempPath, 'wx', 0o600);
-      try { fs.writeFileSync(fd, buffer); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-      fs.renameSync(tempPath, finalPath);
-      fs.chmodSync(finalPath, 0o600);
+      const handle = await fs.promises.open(tempPath, 'wx', 0o600);
+      try { await handle.writeFile(buffer); await handle.sync(); } finally { await handle.close(); }
+      await fs.promises.rename(tempPath, finalPath);
+      await fs.promises.chmod(finalPath, 0o600);
       try {
         db.prepare('INSERT INTO photos (id, user_id, sha256, mime_type, bytes, width, height, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
           .run(photo.id, user.id, digest, photo.mime_type, photo.bytes, photo.width, photo.height, photo.created_at);
@@ -9657,6 +9707,7 @@ const server = http.createServer(async (req, res) => {
       if (!user) return json(res, 401, { error: 'Sign in again.' });
       const photoRows = db.prepare('SELECT id FROM photos WHERE user_id = ?').all(user.id);
       const roomMediaRows = db.prepare('SELECT * FROM room_messages WHERE user_id = ? AND mime_type IS NOT NULL').all(user.id);
+      const videoUploadRows = db.prepare('SELECT id FROM room_video_uploads WHERE user_id = ?').all(user.id);
       const deletedNtfyCredentials = ntfyCredentialsForRow(ntfyCompanionRow(user.id));
       db.exec('BEGIN IMMEDIATE');
       try {
@@ -9672,16 +9723,14 @@ const server = http.createServer(async (req, res) => {
         db.prepare('DELETE FROM coach_voice_usage WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM room_reactions WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM room_pins WHERE pinned_by = ? OR message_id IN (SELECT id FROM room_messages WHERE user_id = ?)').run(user.id, user.id);
+        db.prepare('DELETE FROM room_message_hidden WHERE user_id = ? OR message_id IN (SELECT id FROM room_messages WHERE user_id = ?)').run(user.id, user.id);
         db.prepare('DELETE FROM room_messages WHERE user_id = ?').run(user.id);
-        db.prepare('DELETE FROM room_music_invite_responses WHERE user_id = ?').run(user.id);
+        db.prepare('DELETE FROM room_music_invite_responses WHERE user_id = ? OR invite_id IN (SELECT id FROM room_music_invites WHERE host_user_id = ?)').run(user.id, user.id);
         db.prepare('DELETE FROM room_music_reactions WHERE user_id = ?').run(user.id);
+        db.prepare('UPDATE room_music_state SET current_queue_id = NULL, status = \'idle\', host_user_id = NULL WHERE current_queue_id IN (SELECT id FROM room_music_queue WHERE added_by = ?) OR host_user_id = ?').run(user.id, user.id);
         db.prepare('DELETE FROM room_music_invites WHERE host_user_id = ?').run(user.id);
         db.prepare('DELETE FROM room_music_queue WHERE added_by = ?').run(user.id);
-        db.prepare('UPDATE room_music_state SET host_user_id = NULL WHERE host_user_id = ?').run(user.id);
-        db.prepare('DELETE FROM room_message_hidden WHERE user_id = ? OR message_id IN (SELECT id FROM room_messages WHERE user_id = ?)').run(user.id, user.id);
         db.prepare('DELETE FROM room_video_uploads WHERE user_id = ?').run(user.id);
-        db.prepare('UPDATE room_music_state SET current_queue_id = NULL, status = \'idle\', host_user_id = NULL WHERE current_queue_id IN (SELECT id FROM room_music_queue WHERE added_by = ?) OR host_user_id = ?').run(user.id, user.id);
-        db.prepare('DELETE FROM room_music_invite_responses WHERE invite_id IN (SELECT id FROM room_music_invites WHERE host_user_id = ?)').run(user.id);
         db.prepare('UPDATE rooms SET owner_id = COALESCE((SELECT user_id FROM room_members WHERE room_id = rooms.id AND user_id != ? ORDER BY joined_at ASC LIMIT 1), owner_id) WHERE owner_id = ?').run(user.id, user.id);
         db.prepare('DELETE FROM room_members WHERE user_id = ?').run(user.id);
         db.prepare('DELETE FROM push_tokens WHERE user_id = ?').run(user.id);
@@ -9697,6 +9746,9 @@ const server = http.createServer(async (req, res) => {
       closeRoomSockets(user.id);
       closeCoachVoiceSockets(user.id);
       closeTranscribeLiveSockets(user.id);
+      for (const row of videoUploadRows) {
+        try { deleteVideoUploadFiles(row.id); } catch {}
+      }
       for (const row of roomMediaRows) {
         deleteRoomMediaFiles(row);
         try { fs.unlinkSync(roomThumbMediaPath(row.id)); } catch {}
@@ -9717,13 +9769,18 @@ const server = http.createServer(async (req, res) => {
     }
     return json(res, 404, { error: 'Not found.' });
   } catch (error) {
+    if (res.headersSent) { res.destroy(); return; }
+    if (error?.message === 'bad json') return json(res, 400, { error: 'Invalid JSON request.' });
     if (error?.message === 'too large') return json(res, 413, { error: 'Request too large.' });
     console.error('request failed', req.method, url.pathname, error?.name || 'Error', String(error?.message || '').slice(0, 200));
     return json(res, 500, { error: 'Something went wrong on the server. Please try again shortly.' });
   }
 });
 server.on('upgrade', (req, socket) => {
-  const url = new URL(req.url, 'http://localhost');
+  socket.on('error', () => {});
+  let url;
+  try { url = new URL(req.url || '/', 'http://localhost'); }
+  catch { socket.destroy(); return; }
   if (url.pathname === '/rooms/socket') return handleRoomSocket(req, socket);
   if (url.pathname === '/chat/voice/socket') return handleCoachVoiceSocket(req, socket);
   if (url.pathname === '/scanner/voice/live/socket') return handleTranscribeLiveSocket(req, socket);

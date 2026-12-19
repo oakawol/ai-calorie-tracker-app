@@ -50,11 +50,11 @@ export default function AppIconPicker() {
     getAppIconState().then(state => { if (live) { setSelected(state.current); setAuto(state.auto); } }).catch(() => undefined);
     return () => { live = false; };
   }, []);
+  const busyRef = useRef(false);
   // The picker can stay mounted under other screens while the festival
   // sync changes the icon, so re-read the real state on every focus.
   useFocusEffect(refresh);
   if (Platform.OS === 'web') return null;
-  const busyRef = useRef(false);
   const choose = async (slug: AppIconSlug, label: string) => {
     if (busyRef.current) return;
     busyRef.current = true;

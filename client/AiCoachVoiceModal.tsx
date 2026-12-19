@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo, Alert, Animated, Easing, KeyboardAvoidingView, Linking, Modal, Platform, Pressable,
   Share, Text, TextInput, View,
@@ -24,6 +24,7 @@ import { preparePhotoBase64 } from '../src/services/preparePhoto';
 import { C } from './ui';
 import OrbitCoachBot from './OrbitCoachBot';
 import { FeedbackPressable } from './Motion';
+import { chatKeyboardBehavior } from '../shared/chatKeyboard';
 
 type NativeAudio = {
   initialize: () => Promise<unknown>;
@@ -102,8 +103,6 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
   const insets = useSafeAreaInsets();
   const dark = C.bg === '#000000';
   const [state, setState] = useState<CoachVoiceState>('connecting');
-  const [caption, setCaption] = useState('');
-  const [captionRole, setCaptionRole] = useState<'user' | 'assistant'>('assistant');
   const [reducedMotion, setReducedMotion] = useState(false);
   const [muted, setMuted] = useState(false);
   const [error, setError] = useState('');
@@ -244,8 +243,6 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     userCaptionRef.current = candidate;
     userTurnClosedRef.current = final;
     captionRef.current = candidate;
-    setCaptionRole('user');
-    setCaption(candidate);
     if (final) rememberTranscript('user', candidate);
   }, [rememberTranscript]);
 
@@ -465,8 +462,6 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
           captionRef.current = next;
         }
         captionRoleRef.current = role;
-        setCaptionRole(role);
-        setCaption(captionRef.current);
         return;
       }
       if (type === 'interrupted') {
@@ -575,8 +570,6 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     echoTailUntilRef.current = 0;
     pendingUserCaptionRef.current = '';
     pendingUserFinalRef.current = false;
-    setCaption('');
-    setCaptionRole('assistant');
     setError('');
     setEndingSoon(false);
     setMuted(false);
@@ -630,6 +623,11 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
         const nowMs = Date.now();
         const actualPlayback = nowMs < playbackEndRef.current;
         const echoWindow = actualPlayback || nowMs < echoTailUntilRef.current || nowMs < speakingUntilRef.current;
+        if (echoWindow && !actualPlayback) {
+          micBufferRef.current = [];
+          micBytesRef.current = 0;
+          return;
+        }
         // Mic always listens. Only AI speaker echo is subtracted. Any normal
         // words in one clear chunk interrupt. No wake word is needed.
         const originalLevel = pcm16Level(bytes);
@@ -832,10 +830,15 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
 
   const shareTranscript = async () => {
     setPlusOpen(false);
+    const liveCaption = captionRef.current;
     const text = transcriptRef.current.length
       ? transcriptRef.current.join('\n')
-      : caption ? `${captionRole === 'user' ? 'You' : 'Coach'}: ${caption}` : 'AI Coach voice chat';
-    await Share.share({ message: text });
+      : liveCaption ? `${captionRoleRef.current === 'user' ? 'You' : 'Coach'}: ${liveCaption}` : 'AI Coach voice chat';
+    try {
+      await Share.share({ message: text });
+    } catch {
+      Alert.alert('Could not share transcript', 'Please try again.');
+    }
   };
 
   const retry = async () => {
@@ -849,10 +852,14 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
 
   const applySettings = async () => {
     setSettingsOpen(false);
+    const accountAtStart = accountRef.current;
     await AsyncStorage.setItem(voiceSettingsKey(accountId), JSON.stringify({ voiceName, language })).catch(() => undefined);
+    if (!visibleRef.current || manualCloseRef.current || accountRef.current !== accountAtStart) return;
     manualCloseRef.current = false;
     fatalRef.current = false;
     reconnectsRef.current = 0;
+    if (reconnectTimerRef.current) { clearTimeout(reconnectTimerRef.current); reconnectTimerRef.current = null; }
+    if (connectTimerRef.current) { clearTimeout(connectTimerRef.current); connectTimerRef.current = null; }
     void hapticStrongSelection();
     try { socketRef.current?.send(JSON.stringify({ type: 'end' })); } catch { /* gone */ }
     socketGenerationRef.current += 1;
@@ -873,10 +880,21 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     echoTailUntilRef.current = 0;
     pendingUserCaptionRef.current = '';
     pendingUserFinalRef.current = false;
-    setCaption('');
+    if (!nativeRef.current) {
+      await start();
+      return;
+    }
     await connect(true);
   };
 
+  const waveformBars = useMemo(
+    () => [0.35, 0.72, 0.48, 0.95, 0.58, 0.82, 0.42, 0.9, 0.55, 0.76, 0.4].map(base => volume.interpolate({
+      inputRange: [0, 1],
+      outputRange: [base * 0.45, base * 1.45],
+      extrapolate: 'clamp',
+    })),
+    [volume],
+  );
   const surface = dark ? '#1C1C1E' : '#F2F2F7';
   const surfaceText = dark ? '#FFFFFF' : '#111111';
   const mutedText = dark ? 'rgba(255,255,255,0.62)' : 'rgba(0,0,0,0.55)';
@@ -886,7 +904,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
     <Modal visible={visible} animationType="fade" presentationStyle="fullScreen" onRequestClose={close}>
       <KeyboardAvoidingView
         style={{ flex: 1, backgroundColor: dark ? '#000000' : '#FFFFFF' }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={chatKeyboardBehavior(Platform.OS)}
       >
         <View style={{ flex: 1, paddingTop: insets.top + 12, paddingBottom: Math.max(18, insets.bottom + 10), paddingHorizontal: 18 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -932,8 +950,8 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
           </View>
 
           <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ height: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, marginBottom: 8 }}>
-            {[0.35, 0.72, 0.48, 0.95, 0.58, 0.82, 0.42, 0.9, 0.55, 0.76, 0.4].map((base, index) => (
-              <Animated.View key={index} style={{ width: 6, height: 28, borderRadius: 3, backgroundColor: index % 2 ? '#EC4899' : '#FACC15', transform: [{ scaleY: Animated.add(new Animated.Value(base * 0.45), Animated.multiply(volume, base)) }] }} />
+            {waveformBars.map((scaleY, index) => (
+              <Animated.View key={index} style={{ width: 6, height: 28, borderRadius: 3, backgroundColor: index % 2 ? '#EC4899' : '#FACC15', transform: [{ scaleY }] }} />
             ))}
           </View>
           {actionOverlay ? <View style={{ marginBottom: 12 }}>{actionOverlay}</View> : null}

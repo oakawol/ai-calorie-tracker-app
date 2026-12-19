@@ -359,7 +359,14 @@ export class R2VideoStorage {
         const buffer = Buffer.from(chunk);
         received += buffer.length;
         hash.update(buffer);
-        if (!output.write(buffer)) await new Promise(resolve => output.once('drain', resolve));
+        if (!output.write(buffer)) {
+          await new Promise((resolve, reject) => {
+            const onDrain = () => { output.off('error', onError); resolve(); };
+            const onError = err => { output.off('drain', onDrain); reject(err); };
+            output.once('drain', onDrain);
+            output.once('error', onError);
+          });
+        }
       }
       await new Promise((resolve, reject) => output.end(error => error ? reject(error) : resolve()));
     } catch (error) {

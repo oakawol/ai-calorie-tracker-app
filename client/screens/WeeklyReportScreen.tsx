@@ -1,13 +1,15 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Modal, ScrollView, Share, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { FileText, Sprout, Star, X } from 'lucide-react-native';
 import { useNutritionPick } from '../../src/store';
 import { localDate, weekDates } from '../../shared/dates';
 import { calculateTdee, sumMacros } from '../../shared/nutrition';
-import { getBundledIndianFoods } from '../../src/services/indianFoods';
+import { getLoadedBundledFoods } from '../../src/services/indianFoods';
+import { useFoodCatalogueReady } from '../MicronutrientsCard';
 import { microSummary } from '../../shared/microSummary';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { hapticGoalCelebration, hapticTabSelect } from '../../src/utils/haptics';
@@ -36,6 +38,7 @@ const MICRO_TARGETS = [
 
 export default function WeeklyReportScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
+  const insets = useSafeAreaInsets();
   const n = useNutritionPick(['appSettings', 'authKind', 'baseGoals', 'logs', 'profile', 'routines', 'streak', 'todayDate', 'user', 'waterLogs', 'weights']);
   const pullRefresh = usePullRefresh();
   const today = n.todayDate;
@@ -59,7 +62,9 @@ export default function WeeklyReportScreen() {
   const fiberGoal = n.profile.fiberGoalG ?? n.baseGoals.fiber ?? 30;
   const waterGoal = n.profile.waterGoalMl ?? n.baseGoals.waterMl ?? 2500;
   const weekWater = n.waterLogs.filter((log) => days.includes(log.date)).reduce((sum, log) => sum + log.amountMl, 0);
-  const sortedWeights = [...n.weights].sort((a, b) => a.date.localeCompare(b.date));
+  const sortedWeights = [...n.weights]
+    .filter((item) => item.date <= today && Number.isFinite(item.weight) && item.weight > 0)
+    .sort((a, b) => a.date.localeCompare(b.date));
   const startWeight = n.profile.startWeight ?? sortedWeights[0]?.weight ?? n.profile.weight;
   const latestWeight = sortedWeights.at(-1)?.weight ?? n.profile.weight;
   const goalWeight = n.profile.targetWeight;
@@ -72,13 +77,14 @@ export default function WeeklyReportScreen() {
     ? Math.max(0, ((maintenance - avgCalories) * loggedDays.length) / 7700)
     : null;
 
-  const catalogue = useMemo(() => getBundledIndianFoods(), []);
+  const catalogueReady = useFoodCatalogueReady();
   const microTotals = useMemo(() => {
+    const catalogue = catalogueReady ? getLoadedBundledFoods() : [];
     const summary = microSummary(weekLogs, catalogue);
     const acc: Record<string, number> = {};
     for (const row of summary.rows) acc[row.key] = row.value;
     return { acc, matched: summary.matched, totalEntries: summary.totalEntries, coveragePct: summary.coveragePct, known: Object.fromEntries(summary.rows.map(row => [row.key, row.known])) };
-  }, [weekLogs, catalogue]);
+  }, [weekLogs, catalogueReady]);
   const dailyFiber = loggedDays.length ? (microTotals.acc.fiber_g ?? 0) / loggedDays.length : 0;
   const lowMicros = MICRO_TARGETS.filter((item) => loggedDays.length > 0 && microTotals.known[item.key] && (microTotals.acc[item.key] ?? 0) / loggedDays.length < item.target * 0.7);
   const quietWins = MICRO_TARGETS.filter((item) => loggedDays.length > 0 && microTotals.known[item.key] && (microTotals.acc[item.key] ?? 0) / loggedDays.length >= item.target);
@@ -146,10 +152,10 @@ export default function WeeklyReportScreen() {
 
   const dayMacros = days.map((date) => ({ date, macros: sumMacros(weekLogs.filter((log) => log.date === date)), logged: weekLogs.some((log) => log.date === date) }));
   const heatRows: { label: string; ratio: (date: string) => number | null }[] = [
-    { label: 'Calories', ratio: (date) => { const day = dayMacros.find((item) => item.date === date); return day?.logged ? day.macros.calories / n.baseGoals.calories : null; } },
-    { label: 'Protein', ratio: (date) => { const day = dayMacros.find((item) => item.date === date); return day?.logged ? day.macros.protein / proteinGoal : null; } },
+    { label: 'Calories', ratio: (date) => { const day = dayMacros.find((item) => item.date === date); return day?.logged && n.baseGoals.calories > 0 ? day.macros.calories / n.baseGoals.calories : null; } },
+    { label: 'Protein', ratio: (date) => { const day = dayMacros.find((item) => item.date === date); return day?.logged && proteinGoal > 0 ? day.macros.protein / proteinGoal : null; } },
     { label: 'Steps', ratio: (date) => { const goal = n.profile.dailyStepsGoal ?? 8000; return typeof stepsByDay[date] === 'number' && goal > 0 ? stepsByDay[date]! / goal : null; } },
-    { label: 'Water', ratio: (date) => { const water = n.waterLogs.filter((log) => log.date === date).reduce((sum, log) => sum + log.amountMl, 0); return water > 0 ? water / waterGoal : null; } },
+    { label: 'Water', ratio: (date) => { const water = n.waterLogs.filter((log) => log.date === date).reduce((sum, log) => sum + log.amountMl, 0); return water > 0 && waterGoal > 0 ? water / waterGoal : null; } },
   ];
   const heatColor = (ratio: number | null) => {
     if (ratio === null) return C.cardInner;
@@ -290,7 +296,7 @@ export default function WeeklyReportScreen() {
                 <View key={log.id} style={{ width: 130, gap: 6 }}>
                   <PrivateMealPhoto food={log} size={130} />
                   <Text style={{ color: C.text, fontWeight: '700', fontSize: 12 }}>{log.name}</Text>
-                  <Text style={[s.sub, { fontSize: 11 }]}>{log.date} · {log.macros.calories} kcal</Text>
+                  <Text style={[s.sub, { fontSize: 11 }]}>{log.date} · {Math.round(log.macros.calories)} kcal</Text>
                 </View>
               ))}
             </View>
@@ -301,7 +307,7 @@ export default function WeeklyReportScreen() {
       {tab === 'Activity' && (
         <Card>
           <Text style={s.label}>Steps</Text>
-          {averageSteps ? (
+          {averageSteps !== null ? (
             <>
               <Text style={{ color: C.text, fontSize: 28, fontWeight: '800' }}>{averageSteps.toLocaleString()} average steps</Text>
               <Text style={s.sub}>Best day {bestSteps?.toLocaleString()} steps · weekly total {weeklySteps.toLocaleString()} steps across {knownSteps.length} measured days.</Text>
@@ -340,7 +346,7 @@ export default function WeeklyReportScreen() {
             <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, height: 150 }}>
               {dayMacros.map((day) => (
                 <View key={day.date} style={{ flex: 1, alignItems: 'center', gap: 6 }}>
-                  <Text style={[s.sub, { fontSize: 10 }]}>{day.logged ? day.macros.calories : 'Unknown'}</Text>
+                  <Text style={[s.sub, { fontSize: 10 }]}>{day.logged ? Math.round(day.macros.calories) : 'No log'}</Text>
                   <View style={{ width: '100%', height: Math.max(5, Math.min(105, (day.macros.calories / Math.max(1, n.baseGoals.calories)) * 95)), borderRadius: 6, backgroundColor: day.logged ? C.coral : C.cardInner }} />
                   <Text style={[s.sub, { fontSize: 10 }]}>{day.date.slice(5)}</Text>
                 </View>
@@ -430,7 +436,7 @@ export default function WeeklyReportScreen() {
       )}
 
       <Modal visible={reportOpen} transparent statusBarTranslucent animationType="slide" onRequestClose={() => setReportOpen(false)}>
-        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'flex-end', padding: 14 }}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.52)', justifyContent: 'flex-end', padding: 14, paddingBottom: Math.max(14, insets.bottom + 10) }}>
           <Card style={{ maxHeight: '90%' }}>
             <View style={s.row}>
               <Text style={s.label}>Weekly report summary</Text>

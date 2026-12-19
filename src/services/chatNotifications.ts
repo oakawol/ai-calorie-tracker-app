@@ -27,6 +27,7 @@ export function getActiveChatRoom(): string | null {
   return activeRoomId;
 }
 export function setPendingChatRoom(roomId: string | null): void { pendingRoomId = roomId; }
+export function peekPendingChatRoom(): string | null { return pendingRoomId; }
 export function consumePendingChatRoom(): string | null {
   const roomId = pendingRoomId;
   pendingRoomId = null;
@@ -309,7 +310,10 @@ async function registerChatNotificationsOnce(options?: { ask?: boolean }): Promi
 let registerGeneration = 0;
 let registerInFlight: Promise<{ permission: boolean; push: boolean; reason: ChatPushReason }> | null = null;
 export async function registerChatNotifications(options?: { ask?: boolean }): Promise<{ permission: boolean; push: boolean; reason: ChatPushReason }> {
-  if (registerInFlight && !options?.ask) return registerInFlight;
+  if (registerInFlight) {
+    if (!options?.ask) return registerInFlight;
+    await registerInFlight.catch(() => undefined);
+  }
   const generation = registerGeneration;
   const job = (async () => {
     await ensureChatDeliveredTask();

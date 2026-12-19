@@ -19,6 +19,7 @@ import { hapticGoalCelebration, hapticStrongSelection } from '../../src/utils/ha
 import WeeklyWrappedModal from '../WeeklyWrappedModal';
 import { ChatCamera } from '../ChatCamera';
 import PixelGardenCard from '../PixelGardenCard';
+import { waterTotalMl } from '../HydrationCard';
 import Deferred from '../Deferred';
 import AmbientGlowBackdrop from '../AmbientGlowBackdrop';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
@@ -166,6 +167,7 @@ export default function ProgressScreen() {
   const [stepsNote, setStepsNote] = useState(`Checking ${HEALTH_PROVIDER_NAME} for today steps.`);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
+  const photoBusyRef = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
   const [savingWeight, setSavingWeight] = useState(false);
   const stepsRequest = useRef(0);
@@ -201,8 +203,8 @@ export default function ProgressScreen() {
     return weekWeights.length > 1 ? weekWeights.at(-1)!.weight - weekWeights[0]!.weight : 0;
   }, [n.weights, today]);
   const todayWater = useMemo(
-    () => n.waterLogs.filter((log) => log.date === today).reduce((sum, log) => sum + log.amountMl, 0),
-    [n.waterLogs, today],
+    () => waterTotalMl(n.waterLogs, todayLogs, today),
+    [n.waterLogs, todayLogs, today],
   );
   const waterGoal = [n.profile.waterGoalMl, n.baseGoals.waterMl].find((value) => Number.isFinite(value) && (value as number) > 0) ?? 2500;
   const stepsGoal = Number.isFinite(n.profile.dailyStepsGoal) && (n.profile.dailyStepsGoal as number) >= 0 ? n.profile.dailyStepsGoal as number : 8000;
@@ -249,8 +251,9 @@ export default function ProgressScreen() {
   const handleAddPhotoPress = useCallback(() => { setError(''); setCameraOpen(true); }, []);
 
   const saveProgressPhoto = async (uri: string) => {
-    if (photoBusy) return;
+    if (photoBusyRef.current) return;
     const owner = n.user?.id;
+    photoBusyRef.current = true;
     setPhotoBusy(true);
     setError('');
     try {
@@ -259,8 +262,12 @@ export default function ProgressScreen() {
       try {
         photoId = await n.uploadMealPhoto(base64);
       } catch {
-        base64 = await preparePhotoBase64(uri, undefined, undefined, 720);
-        photoId = await n.uploadMealPhoto(base64);
+        try {
+          base64 = await preparePhotoBase64(uri, undefined, undefined, 720);
+          photoId = await n.uploadMealPhoto(base64);
+        } catch {
+          photoId = null;
+        }
       }
       if (userRef.current !== owner) throw new Error('Account changed. Photo was not added to the new account.');
       await n.addProgressPhoto(photoId ? { date: today, photoId } : { date: today, image: `data:image/jpeg;base64,${base64}` });
@@ -270,6 +277,7 @@ export default function ProgressScreen() {
       setError(captureError instanceof Error ? captureError.message : 'Photo could not save.');
       setCameraOpen(false);
     } finally {
+      photoBusyRef.current = false;
       setPhotoBusy(false);
     }
   };
@@ -517,8 +525,11 @@ const BodyMeasurementsCard = React.memo(function BodyMeasurementsCard({ unitSyst
       if (entry.bodyFatPct !== undefined && (entry.bodyFatPct < 5 || entry.bodyFatPct > 60)) { onError('Body fat should be between 5 and 60 percent.'); return; }
       setSavingBody(true);
       void d.addBodyLog(entry).then(async () => {
-        if (entry.bodyFatPct !== undefined) await d.updateProfile({ bodyFatPct: entry.bodyFatPct });
         setBodyFat(''); setWaist(''); setChest(''); setArm(''); setThigh(''); onError('');
+        if (entry.bodyFatPct !== undefined) {
+          try { await d.updateProfile({ bodyFatPct: entry.bodyFatPct }); }
+          catch { onError('Measurements saved. Body fat goal profile could not update.'); }
+        }
       }).catch((saveError) => onError(saveError instanceof Error ? saveError.message : 'Could not save body log.')).finally(() => setSavingBody(false));
     }} />
   </Card>

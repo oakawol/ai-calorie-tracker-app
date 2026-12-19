@@ -22,6 +22,7 @@ import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../sr
 import { C } from './ui';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { FeedbackPressable } from './Motion';
+import { chatKeyboardBehavior } from '../shared/chatKeyboard';
 
 type CapturedPhoto = { uri: string; base64: string; dataUri: string; width?: number; height?: number };
 
@@ -416,7 +417,7 @@ export default function FoodCamera({ visible, initialGallery = false, chipLabel,
     : undefined;
   const previewPhotoHeight = previewPhotoWidth ? previewPhotoWidth / previewAspect : undefined;
   const capturePreview = captured && (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: darkPreview ? '#000000' : '#FFFFFF' }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: darkPreview ? '#000000' : '#FFFFFF' }} behavior={chatKeyboardBehavior(Platform.OS)}>
       <Image fadeDuration={0} source={{ uri: captured.uri }} resizeMode="cover" blurRadius={28}
         style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} />
       <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#000000', opacity: darkPreview ? 0.48 : 0.30 }} />

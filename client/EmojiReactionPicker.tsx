@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Keyboard, PanResponder, StyleSheet, Text, TextInput, useColorScheme, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Car, Clock, Flag, Lightbulb, PawPrint, Search, Shapes, Smile, Trophy, UtensilsCrossed, X } from 'lucide-react-native';
 import { EMOJI_CATEGORIES, EMOJI_DATA } from '../shared/emojiData';
 import { replaceQuickReaction, searchEmojis } from '../src/lib/emojiReactions';
@@ -32,6 +33,7 @@ export default function EmojiReactionPicker({ quick, recent, onQuickChange, onSe
   onClose: () => void;
 }) {
   const dark = useColorScheme() !== 'light';
+  const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
   const [customizing, setCustomizing] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
@@ -241,7 +243,7 @@ export default function EmojiReactionPicker({ quick, recent, onQuickChange, onSe
         )}
       />
 
-      <View style={[styles.categoryBar, { backgroundColor: barBg }]}>
+      <View style={[styles.categoryBar, { backgroundColor: barBg, paddingBottom: Math.max(22, insets.bottom + 12) }]}>
         <FeedbackPressable
           accessibilityLabel="Recent emojis"
           onPress={() => jumpToCategory(-1)}

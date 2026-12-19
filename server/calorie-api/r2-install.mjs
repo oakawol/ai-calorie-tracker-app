@@ -35,6 +35,7 @@ export function r2InstallTokenValid(token, tokenFile, nowMs = Date.now()) {
 // Counts one install attempt against the one time link. The token file is
 // removed when the link expires or the attempts run out.
 export function consumeR2InstallAttempt(token, tokenFile, nowMs = Date.now()) {
+  if (!token || typeof token !== 'string') return false;
   const saved = readTokenState(tokenFile);
   if (!saved || Number(saved.expiresAt || 0) < nowMs) {
     fs.rmSync(tokenFile, { force: true });

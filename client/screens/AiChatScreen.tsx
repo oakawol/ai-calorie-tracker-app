@@ -413,17 +413,20 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   ownerRef.current = owner;
   const previousOwnerRef = useRef(owner);
   const recordingRef = useRef(false);
+  const focusedRef = useRef(true);
   const dictationBusyRef = useRef(false);
   const dictationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [contextNow, setContextNow] = useState(() => Date.now());
 
   useFocusEffect(useCallback(() => {
+    focusedRef.current = true;
     aiProcessing.setAiCoachChatOpen(true);
     setChatImmersive(true);
     setChatFullBleed(true);
     setContextNow(Date.now());
     const minuteTimer = setInterval(() => setContextNow(Date.now()), 60000);
     return () => {
+      focusedRef.current = false;
       clearInterval(minuteTimer);
       aiProcessing.setAiCoachChatOpen(false);
       setChatImmersive(false);
@@ -721,10 +724,10 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
 
   async function ensureActionConversationKey(startKey: string): Promise<string> {
     if (activeIdRef.current) return activeIdRef.current;
-    const ownerAtStart = owner;
+    const ownerAtStart = ownerRef.current;
     try {
       const conversation = await oracleCreateChatConversation();
-      if (owner !== ownerAtStart) return startKey;
+      if (ownerRef.current !== ownerAtStart) return startKey;
       const local = localMessagesRef.current.get(startKey) ?? [];
       if (local.length) localMessagesRef.current.set(conversation.id, mergeChatMessages(localMessagesRef.current.get(conversation.id) ?? [], local));
       localMessagesRef.current.delete(startKey);
@@ -1006,6 +1009,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
   async function confirmFoodAction(messageId: string, card: Extract<ActionCardState, { kind: 'food' }>) {
     if (card.status !== 'pending' && card.status !== 'error') return;
     if (actionBusyRef.current.has(messageId)) return;
+    const ownerAtStart = ownerRef.current;
+    const convAtStart = activeIdRef.current ?? 'local-new';
     actionBusyRef.current.add(messageId);
     setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'busy' } }));
     try {
@@ -1014,12 +1019,24 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       const todayTotal = sumMacros(n.logs.filter(item => item.date === today));
       const calories = Math.round(todayTotal.calories + (alreadyCounted ? 0 : log.macros.calories));
       const protein = trimNumber(todayTotal.protein + (alreadyCounted ? 0 : log.macros.protein));
+      if (ownerRef.current !== ownerAtStart) return;
+      const doneReply = assistantMessage(`Done. Added ${card.food.name} to ${MEAL_LABELS[card.meal]}. It has ${Math.round(log.macros.calories)} kcal and ${trimNumber(log.macros.protein)} g of protein. Your total for today is now ${calories.toLocaleString()} kcal and ${protein} g of protein.`);
+      if ((activeIdRef.current ?? 'local-new') !== convAtStart) {
+        localMessagesRef.current.set(convAtStart, mergeChatMessages(localMessagesRef.current.get(convAtStart) ?? [], [doneReply]));
+        return;
+      }
       setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'done', foodLogId: log.id } }));
-      appendLocalMessages([assistantMessage(`Done. Added ${card.food.name} to ${MEAL_LABELS[card.meal]}. It has ${Math.round(log.macros.calories)} kcal and ${trimNumber(log.macros.protein)} g of protein. Your total for today is now ${calories.toLocaleString()} kcal and ${protein} g of protein.`)], activeId ?? 'local-new');
-      if (voiceOpen) setVoiceActionMessageId(lastAssistantMessageIdRef.current);
+      appendLocalMessages([doneReply], convAtStart);
+      if (voiceOpen) setVoiceActionMessageId(messageId);
     } catch {
+      if (ownerRef.current !== ownerAtStart) return;
+      const errReply = assistantMessage(`${card.food.name} could not be added, so nothing went into your diary. Tap Confirm on the card to try again.`);
+      if ((activeIdRef.current ?? 'local-new') !== convAtStart) {
+        localMessagesRef.current.set(convAtStart, mergeChatMessages(localMessagesRef.current.get(convAtStart) ?? [], [errReply]));
+        return;
+      }
       setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'error' } }));
-      appendLocalMessages([assistantMessage(`${card.food.name} could not be added, so nothing went into your diary. Tap Confirm on the card to try again.`)], activeId ?? 'local-new');
+      appendLocalMessages([errReply], convAtStart);
       if (voiceOpen) setVoiceActionMessageId(messageId);
     } finally {
       actionBusyRef.current.delete(messageId);
@@ -1032,6 +1049,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     if (card.kind === 'food') { await confirmFoodAction(messageId, card); return; }
     if (!('status' in card) || (card.status !== 'pending' && card.status !== 'error')) return;
     if (actionBusyRef.current.has(messageId)) return;
+    const ownerAtStart = ownerRef.current;
+    const convAtStart = activeIdRef.current ?? 'local-new';
     actionBusyRef.current.add(messageId);
     setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'busy' } as ActionCardState }));
     try {
@@ -1057,7 +1076,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         replyText = `Done. Deleted ${waterText(card.amountMl)} of water.`;
       } else if (card.kind === 'forgetMemory') {
         await oracleDeleteCoachMemory(card.memory.id);
-        setMemories(current => current.filter(memory => memory.id !== card.memory.id));
+        if (ownerRef.current === ownerAtStart) setMemories(current => current.filter(memory => memory.id !== card.memory.id));
         nextCard = { ...card, status: 'done' };
         replyText = `Done. Forgot this memory: ${card.memory.text}`;
       } else if (card.kind === 'deleteWeight') {
@@ -1066,12 +1085,24 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         nextCard = { ...card, status: 'done' };
         replyText = `Done. Deleted today's weight entry of ${weightText(card.weightKg)}.`;
       }
+      if (ownerRef.current !== ownerAtStart) return;
+      const doneReply = assistantMessage(replyText);
+      if ((activeIdRef.current ?? 'local-new') !== convAtStart) {
+        localMessagesRef.current.set(convAtStart, mergeChatMessages(localMessagesRef.current.get(convAtStart) ?? [], [doneReply]));
+        return;
+      }
       setActionCards(current => ({ ...current, [messageId]: nextCard }));
-      appendLocalMessages([assistantMessage(replyText)], activeId ?? 'local-new');
-      if (voiceOpen) setVoiceActionMessageId(lastAssistantMessageIdRef.current);
+      appendLocalMessages([doneReply], convAtStart);
+      if (voiceOpen) setVoiceActionMessageId(messageId);
     } catch {
+      if (ownerRef.current !== ownerAtStart) return;
+      const errReply = assistantMessage('That action could not be completed, so nothing was added, changed or deleted. Tap Confirm to try again.');
+      if ((activeIdRef.current ?? 'local-new') !== convAtStart) {
+        localMessagesRef.current.set(convAtStart, mergeChatMessages(localMessagesRef.current.get(convAtStart) ?? [], [errReply]));
+        return;
+      }
       setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'error' } as ActionCardState }));
-      appendLocalMessages([assistantMessage('That action could not be completed, so nothing was added, changed or deleted. Tap Confirm to try again.')], activeId ?? 'local-new');
+      appendLocalMessages([errReply], convAtStart);
       if (voiceOpen) setVoiceActionMessageId(messageId);
     } finally {
       actionBusyRef.current.delete(messageId);
@@ -1084,17 +1115,20 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     if (actionBusyRef.current.has(messageId)) return;
     setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'cancelled' } as ActionCardState }));
     appendLocalMessages([assistantMessage('Okay, nothing was added, changed or deleted.')], activeId ?? 'local-new');
-    if (voiceOpen) setVoiceActionMessageId(lastAssistantMessageIdRef.current);
+    if (voiceOpen) setVoiceActionMessageId(messageId);
   }
 
   function cancelFoodAction(messageId: string, card: Extract<ActionCardState, { kind: 'food' }>) {
     if (actionBusyRef.current.has(messageId)) return;
     setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'cancelled' } }));
     appendLocalMessages([assistantMessage(`Okay, ${card.food.name} was not added.`)], activeId ?? 'local-new');
+    if (voiceOpen) setVoiceActionMessageId(messageId);
   }
 
   async function undoAction(messageId: string, card: ActionCardState) {
     if (actionBusyRef.current.has(messageId)) return;
+    const ownerAtStart = ownerRef.current;
+    const convAtStart = activeIdRef.current ?? 'local-new';
     actionBusyRef.current.add(messageId);
     setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'busy' } as ActionCardState }));
     try {
@@ -1125,11 +1159,11 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         replyText = `Undone. Restored today's weight to ${weightText(card.weightKg)}.`;
       } else if (card.kind === 'forgetMemory') {
         const restored = await oracleCreateCoachMemory(card.memory.text);
-        setMemories(current => [restored, ...current.filter(memory => memory.id !== restored.id)]);
+        if (ownerRef.current === ownerAtStart) setMemories(current => [restored, ...current.filter(memory => memory.id !== restored.id)]);
         replyText = 'Undone. That memory was restored.';
       } else if (card.kind === 'memory') {
         await oracleDeleteCoachMemory(card.memory.id);
-        setMemories(current => current.filter(memory => memory.id !== card.memory.id));
+        if (ownerRef.current === ownerAtStart) setMemories(current => current.filter(memory => memory.id !== card.memory.id));
         replyText = 'Undone. That memory was deleted.';
       } else if (card.kind === 'weight') {
         if (card.previousWeightKg !== undefined) await n.addWeight(card.previousWeightKg, card.date);
@@ -1143,11 +1177,23 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
           ? `Undone. Restored your daily steps goal to ${card.previousStepsGoal.toLocaleString()} steps.`
           : 'Undone. Removed the steps goal change.';
       }
+      if (ownerRef.current !== ownerAtStart) return;
+      const doneReply = assistantMessage(replyText);
+      if ((activeIdRef.current ?? 'local-new') !== convAtStart) {
+        localMessagesRef.current.set(convAtStart, mergeChatMessages(localMessagesRef.current.get(convAtStart) ?? [], [doneReply]));
+        return;
+      }
       setActionCards(current => ({ ...current, [messageId]: { ...card, status: 'undone' } as ActionCardState }));
-      appendLocalMessages([assistantMessage(replyText)], activeId ?? 'local-new');
+      appendLocalMessages([doneReply], convAtStart);
     } catch {
+      if (ownerRef.current !== ownerAtStart) return;
+      const errReply = assistantMessage('Undo did not work, so nothing was changed. Tap Undo on the card to try again.');
+      if ((activeIdRef.current ?? 'local-new') !== convAtStart) {
+        localMessagesRef.current.set(convAtStart, mergeChatMessages(localMessagesRef.current.get(convAtStart) ?? [], [errReply]));
+        return;
+      }
       setActionCards(current => ({ ...current, [messageId]: card }));
-      appendLocalMessages([assistantMessage('Undo did not work, so nothing was changed. Tap Undo on the card to try again.')], activeId ?? 'local-new');
+      appendLocalMessages([errReply], convAtStart);
     } finally {
       actionBusyRef.current.delete(messageId);
       scrollToEnd();
@@ -1358,11 +1404,11 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       }
       if (busy || voiceOpen) return;
       const permission = await AudioModule.requestRecordingPermissionsAsync();
-      if (ownerRef.current !== ownerAtStart) return;
+      if (ownerRef.current !== ownerAtStart || !focusedRef.current) return;
       if (!permission.granted) { setError('Microphone permission was not granted.'); return; }
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await recorder.prepareToRecordAsync();
-      if (ownerRef.current !== ownerAtStart) {
+      if (ownerRef.current !== ownerAtStart || !focusedRef.current) {
         await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
         return;
       }
@@ -1611,7 +1657,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
                       style={[
                         segment.bold ? { fontWeight: '800' } : null,
                         segment.italic ? { fontStyle: 'italic' } : null,
-                        segment.code ? { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', backgroundColor: C.cardInner, fontSize: 13 } : null,
+                        segment.code ? { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', backgroundColor: activeAiTheme ? (activeAiTheme.isLight ? 'rgba(30,27,75,0.08)' : 'rgba(255,255,255,0.12)') : C.cardInner, fontSize: 13 } : null,
                       ]}
                     >
                       {segment.text}
@@ -1642,19 +1688,22 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       : contentSize.height - layoutMeasurement.height - contentOffset.y < 90;
   }, [edgeScroll, isInverted]);
 
+  const headerTextColor = activeAiTheme ? (activeAiTheme.isLight ? '#1E1B4B' : '#FFFFFF') : C.text;
+  const headerPillDark = activeAiTheme ? !activeAiTheme.isLight : isDarkUi;
+
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: activeAiTheme ? activeAiTheme.bgColors[0] : C.bg }} behavior={chatKeyboardBehavior(Platform.OS)}>
       {activeAiTheme && <AnimatedChatWallpaper theme={activeAiTheme} />}
       <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: compactChat ? 10 : 14, paddingTop: insets.top + 10, paddingBottom: 10, gap: compactChat ? 8 : 10, backgroundColor: 'transparent', overflow: 'hidden' }}>
         {!activeAiTheme && <GuardedBlurView intensity={55} tint={isDarkUi ? 'dark' : 'light'} fallbackColor={C.bg} />}
-        <FeedbackPressable accessibilityLabel="Back to Social" onPress={() => onBack ? onBack() : router.navigate('/chat' as never)} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: isDarkUi ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)', borderColor: isDarkUi ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', borderWidth: StyleSheet.hairlineWidth }}>
-          <ArrowLeft size={21} color={C.text} />
+        <FeedbackPressable accessibilityLabel="Back to Social" onPress={() => onBack ? onBack() : router.navigate('/chat' as never)} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: headerPillDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)', borderColor: headerPillDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', borderWidth: StyleSheet.hairlineWidth }}>
+          <ArrowLeft size={21} color={headerTextColor} />
         </FeedbackPressable>
         <View style={{ width: 44, height: 44, flexShrink: 0, borderRadius: 22, padding: 2, borderWidth: 2, borderColor: '#EC4899', backgroundColor: C.cardInner, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
           <OrbitCoachBot state={busy ? 'thinking' : 'listening'} volume={thinkingVolume} reducedMotion={reducedMotion} size={38} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text numberOfLines={1} style={{ color: C.text, fontSize: 19, lineHeight: 22, fontWeight: '900' }}>AI Coach</Text>
+          <Text numberOfLines={1} style={{ color: headerTextColor, fontSize: 19, lineHeight: 22, fontWeight: '900' }}>AI Coach</Text>
           <FeedbackPressable
             accessibilityLabel={mode === 'fast' ? 'Fast mode. Tap to switch to Smart mode' : 'Smart mode. Tap to switch to Fast mode'}
             hitSlop={{ top: 10, bottom: 10, left: 8, right: 12 }}
@@ -1665,11 +1714,11 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
             <Text style={{ color: mode === 'fast' ? '#F59E0B' : '#A855F7', fontSize: 12, lineHeight: 15, fontWeight: '800' }}>
               {mode === 'fast' ? 'Fast' : 'Smart'}
             </Text>
-            <ChevronDown size={12} color={C.muted} />
+            <ChevronDown size={12} color={activeAiTheme ? (activeAiTheme.isLight ? 'rgba(30,27,75,0.65)' : 'rgba(255,255,255,0.72)') : C.muted} />
           </FeedbackPressable>
         </View>
-        <FeedbackPressable accessibilityLabel="Open coach history" onPress={() => setDrawer(true)} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: isDarkUi ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)', borderColor: isDarkUi ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', borderWidth: StyleSheet.hairlineWidth }}>
-          <Menu size={20} color={C.text} />
+        <FeedbackPressable accessibilityLabel="Open coach history" onPress={() => setDrawer(true)} style={{ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: headerPillDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)', borderColor: headerPillDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)', borderWidth: StyleSheet.hairlineWidth }}>
+          <Menu size={20} color={headerTextColor} />
         </FeedbackPressable>
         <FeedbackPressable accessibilityLabel="New coach chat" onPress={() => void newChat()} style={{ width: 40, height: 40, flexShrink: 0, borderRadius: 20, overflow: 'hidden' }}>
           <LinearGradient colors={['#7C3AED', '#EC4899']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>

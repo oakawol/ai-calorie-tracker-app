@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { Platform, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { hapticWheelTick } from '../utils/haptics';
 import { wheelValues } from '../../shared/wheel';
 
@@ -77,7 +77,7 @@ export function WheelPicker({ label, value, min, max, step = 1, unit, onChange, 
             position: 'absolute', left: 7, right: 7, top: ITEM_HEIGHT * 2, height: ITEM_HEIGHT,
             borderRadius: 12, borderWidth: 2.5, borderColor: '#737373',
             backgroundColor: 'rgba(245, 184, 65, 0.18)', zIndex: 2,
-            shadowColor: '#D4D4D4', shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.75, shadowRadius: 9, elevation: 5,
+            shadowColor: '#D4D4D4', shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.75, shadowRadius: 9, elevation: Platform.OS === 'android' ? 0 : 5,
           }}
         />
         <ScrollView

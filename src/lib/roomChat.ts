@@ -1579,12 +1579,14 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
   };
   const flushDelivered = () => {
     if (!ready || !socket || socket.readyState !== WebSocket.OPEN) return;
-    for (const [roomId, at] of pendingDelivered) {
-      try { socket.send(JSON.stringify({ type: 'delivered', roomId, at })); }
-      catch { return; }
+    for (const [roomId, at] of [...pendingDelivered.entries()]) {
+      try {
+        socket.send(JSON.stringify({ type: 'delivered', roomId, at }));
+        if (pendingDelivered.get(roomId) === at) pendingDelivered.delete(roomId);
+      } catch {
+        return;
+      }
     }
-    // Keep the newest receipt per room and resend after reconnect.
-    // The server receipt is monotonic and idempotent.
   };
 
   const scheduleRetry = () => {

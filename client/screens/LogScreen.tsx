@@ -215,7 +215,7 @@ function StampChip({ label, selected, onPress }: { label: string; selected: bool
 
 function QuantitySlider({ value, min, max, step, onChange }: { value: number; min: number; max: number; step: number; onChange: (v: number) => void }) {
   const [width, setWidth] = useState(0);
-  const fraction = max > min ? (value - min) / (max - min) : 0;
+  const fraction = Math.max(0, Math.min(1, max > min ? (value - min) / (max - min) : 0));
   const animatedFraction = useRef(new Animated.Value(fraction)).current;
   const stateRef = useRef({ value, min, max, step, onChange, width });
   stateRef.current = { value, min, max, step, onChange, width };
@@ -286,7 +286,7 @@ function QuantitySlider({ value, min, max, step, onChange }: { value: number; mi
     <View pointerEvents="none" style={{ height: 10, borderRadius: 999, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, overflow: 'hidden' }}>
       <Animated.View style={{ width: '100%', height: 10, backgroundColor: C.coral, transformOrigin: 'left center', transform: [{ scaleX: animatedFraction }] }} />
     </View>
-    <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, width: 32, height: 32, borderRadius: 11, backgroundColor: C.coral, borderColor: C.line, borderWidth: 1, alignItems: 'center', justifyContent: 'center', transform: [{ translateX: animatedFraction.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(0, width - 32)] }) }] }}>
+    <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, width: 32, height: 32, borderRadius: 11, backgroundColor: C.coral, borderColor: C.line, borderWidth: 1, alignItems: 'center', justifyContent: 'center', transform: [{ translateX: animatedFraction.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(0, width - 32)], extrapolate: 'clamp' }) }] }}>
       <Check color={C.onAccent} size={15} strokeWidth={3.4} />
     </Animated.View>
   </View>;
@@ -908,9 +908,13 @@ export default function LogScreen() {
     }
     const missingNutrients = (food.missingNutrients ?? []).filter(key =>
       !(key === 'fiber' && fiber !== undefined) && !(key === 'sugar' && sugar !== undefined));
+    const nutritionWarnings = packWeightChecked
+      ? food.nutritionWarnings?.filter(warning => !/pack weight/i.test(warning))
+      : food.nutritionWarnings;
     return {
       ...food,
       ...(per100 ? { nutritionPer100g: per100 } : {}),
+      ...(packWeightChecked ? { needsPackWeight: undefined, nutritionWarnings } : {}),
       name: editName.trim(),
       serving: multiplier === 1
         ? food.serving
@@ -1418,8 +1422,12 @@ export default function LogScreen() {
       <Button title="Preview nutrition" onPress={() => {
         const vals = [quick.calories, quick.protein, quick.carbs, quick.fat];
         const optional = [quick.servingGrams, quick.fiber, quick.sugar, quick.sodium, quick.saturatedFat];
-        if (!quick.name.trim() || vals.some(v => !v.trim() || !Number.isFinite(Number(v)) || Number(v) < 0) ||
+        if (!quick.name.trim() || quick.name.trim().length > 300 ||
+          vals.some(v => !v.trim() || !Number.isFinite(Number(v)) || Number(v) < 0) ||
+          Number(quick.calories) > 20000 ||
+          [quick.protein, quick.carbs, quick.fat].some(v => Number(v) > 3000) ||
           vals.every(v => Number(v) === 0) ||
+          (quick.servingGrams.trim() && (!Number.isFinite(Number(quick.servingGrams)) || Number(quick.servingGrams) <= 0)) ||
           optional.some(v => v.trim() && (!Number.isFinite(Number(v)) || Number(v) < 0))) {
           setMessage('Add a food name and valid nonnegative nutrition values.'); return;
         }
@@ -1462,7 +1470,7 @@ export default function LogScreen() {
       {mode === 'Photo' && <View style={{ flexDirection: 'row', gap: 12 }}>
         {([['Gallery', Images, 'Pick a meal photo'], ['Camera', Camera, 'Take a fresh photo']] as const).map(([label, Icon, note]) =>
           <FeedbackPressable key={label} accessibilityRole="button" accessibilityLabel={'Choose ' + label.toLowerCase()}
-            onPress={() => { void hapticTabSelect(); openFoodCamera(label === 'Gallery'); }}
+            onPress={() => { void hapticTabSelect(); setMissingBarcode(''); setLabelScan(false); openFoodCamera(label === 'Gallery'); }}
             style={{ flex: 1, minWidth: 0, minHeight: 112, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 20, padding: 14, gap: 8 }}>
             <Icon color={C.text} size={27} />
             <Text style={{ color: C.text, fontSize: 18, fontWeight: '900' }}>{label}</Text>
@@ -1489,6 +1497,7 @@ export default function LogScreen() {
           <Text style={{ color: C.muted, fontSize: 13, fontWeight: '600' }}>Not found in your saved list or Open Food Facts. Last step: AI will read the nutrition label on the packet. Barcode {missingBarcode} will be remembered on this phone.</Text>
           <Button title="AI read nutrition label photo" onPress={() => {
             setAiHint('');
+            setLabelScan(true);
             setMode('Photo');
             openFoodCamera(false);
             setMessage('Take a clear photo of the nutrition table on the packet. AI will read the printed numbers.');
@@ -1516,8 +1525,8 @@ export default function LogScreen() {
           borderWidth: 1,
           borderRadius: 18,
           overflow: 'hidden',
-          padding: hero ? 0 : 13,
-          gap: hero ? 0 : 6,
+          padding: hero ? 0 : 11,
+          gap: hero ? 0 : 4,
           height: hero ? undefined : 108,
         }}
       >
@@ -1538,9 +1547,9 @@ export default function LogScreen() {
           </LinearGradient>
         ) : (
           <>
-            <Text style={[s.sub, { fontSize: 12, fontWeight: '700' }]}>{label}</Text>
-            <Text style={{ color, fontSize: 21, lineHeight: 27, includeFontPadding: true, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{value}</Text>
-            <Text numberOfLines={1} style={[s.sub, { fontSize: 11.5 }]}>{target}</Text>
+            <Text numberOfLines={1} style={[s.sub, { fontSize: 12, lineHeight: 15, fontWeight: '700' }]}>{label}</Text>
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={{ color, fontSize: 21, lineHeight: 24, includeFontPadding: true, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{value}</Text>
+            <Text numberOfLines={1} style={[s.sub, { fontSize: 11.5, lineHeight: 15 }]}>{target}</Text>
             <Progress value={fraction} color={color} />
           </>
         )}
@@ -1839,7 +1848,11 @@ export default function LogScreen() {
       onHintChange={setAiHint}
       actionLabel={packetPhotoTarget === 'front' ? 'Add front photo' : packetPhotoTarget === 'back' ? 'Add back label' : 'Analyze meal'}
       showHint={!packetPhotoTarget}
-      onClose={() => { setFoodCamera(current => ({ open: false, gallery: false, session: current.session + 1 })); setPacketPhotoTarget(null); }}
+      onClose={() => {
+        setFoodCamera(current => ({ open: false, gallery: false, session: current.session + 1 }));
+        if (!packetPhotoTarget) { setMissingBarcode(''); setLabelScan(false); }
+        setPacketPhotoTarget(null);
+      }}
       onAnalyze={(base64, dataUri) => {
         const target = packetPhotoTarget;
         setFoodCamera(current => ({ open: false, gallery: false, session: current.session + 1 }));

@@ -466,8 +466,7 @@ function zipDocumentPreview(buffer, format) {
   return { ...cleanPreviewText(pieces.join('\n\n')), entries, warnings: [] };
 }
 
-export function roomDocumentPreview(filePath, format, fileName) {
-  const buffer = fs.readFileSync(filePath);
+export function roomDocumentPreviewFromBuffer(buffer, format, fileName) {
   const base = {
     kind: 'document',
     format: format.label,
@@ -494,4 +493,9 @@ export function roomDocumentPreview(filePath, format, fileName) {
     try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* validation already ran */ }
   }
   return { ...base, ...cleanPreviewText(text) };
+}
+
+export function roomDocumentPreview(filePath, format, fileName) {
+  const buffer = fs.readFileSync(filePath);
+  return roomDocumentPreviewFromBuffer(buffer, format, fileName);
 }

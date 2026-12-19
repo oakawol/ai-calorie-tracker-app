@@ -541,7 +541,25 @@ export default function VoiceMealCard({ meal, onMealChange, onAdd, onPreview }: 
       } catch { endSent = false; }
       stopNative();
       if (!endSent) {
-        finishLive(generation, true);
+        liveFinishedRef.current = true;
+        if (finishTimerRef.current) { clearTimeout(finishTimerRef.current); finishTimerRef.current = null; }
+        closeSocket();
+        const heard = liveTranscriptText(finalRef.current, interimRef.current).trim();
+        if (heard) {
+          finalRef.current = heard;
+          interimRef.current = '';
+          setTranscript(heard);
+          setStage('check');
+          setBusy(false);
+          clearAudio();
+          void hapticStrongSelection();
+        } else if (pcmChunksRef.current.length || recordedPayloadRef.current) {
+          await transcribeRecorded(generation);
+        } else {
+          setStage('offline');
+          setBusy(false);
+          setError('No meal was understood. Please record again.');
+        }
         return;
       }
       setStage('fallback');

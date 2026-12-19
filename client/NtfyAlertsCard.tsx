@@ -227,7 +227,6 @@ export default function NtfyAlertsCard({ signedIn }: { signedIn: boolean }) {
             onValueChange={next => {
               void hapticStrongSelection();
               if (!next) {
-                setAndroidAlerts(false);
                 setMessage('Use Android Settings to turn Oakawol notifications off.');
                 return;
               }

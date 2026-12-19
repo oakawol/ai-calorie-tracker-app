@@ -438,7 +438,7 @@ export async function oracleDownloadProfilePhotoBytes(userId: string, updatedAt:
   if (!token) throw new Error('Sign in again.');
   let response: Response;
   try {
-    response = await fetch(`${CALORIE_API_URL}/profile-photo/${encodeURIComponent(userId)}?v=${encodeURIComponent(String(updatedAt))}`, { headers: { Authorization: `Bearer ${token}` } });
+    response = await fetchWithTimeout(`${CALORIE_API_URL}/profile-photo/${encodeURIComponent(userId)}?v=${encodeURIComponent(String(updatedAt))}`, { headers: { Authorization: `Bearer ${token}` } });
   } catch { throw new Error('Could not reach the Oakawol server.'); }
   if (!response.ok) throw new Error('This profile photo is not available.');
   const bytes = new Uint8Array(await response.arrayBuffer());

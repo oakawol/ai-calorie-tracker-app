@@ -40,9 +40,10 @@ export function fcmUploadTokenValid(token, tokenFile, nowMs = Date.now()) {
 // Counts one upload attempt against the one time link. Returns false when
 // the link is expired, exhausted or the token does not match.
 export function consumeFcmUploadAttempt(token, tokenFile, nowMs = Date.now()) {
+  if (!token || typeof token !== 'string') return false;
   const saved = readTokenState(tokenFile);
   if (!saved || Number(saved.expiresAt || 0) < nowMs) return false;
-  const given = Buffer.from(sha(token || ''));
+  const given = Buffer.from(sha(token));
   const expected = Buffer.from(String(saved.hash || ''));
   const matches = given.length === expected.length && crypto.timingSafeEqual(given, expected);
   const attemptsLeft = Number(saved.attemptsLeft ?? 5) - 1;

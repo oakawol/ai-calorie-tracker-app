@@ -163,6 +163,7 @@ async function sendFcm(message, config, fetchImpl, payload = fcmPayload(message)
     body: JSON.stringify(payload),
   });
   const body = await response.json().catch(() => ({}));
+  if (response.status === 401) fcmAccess = { token: '', expiresAt: 0, key: '' };
   const errorCode = body?.error?.details?.find?.(item => item?.errorCode)?.errorCode || body?.error?.status || '';
   const errorMessage = String(body?.error?.message || '');
   const invalidToken = response.status !== 401 && (
@@ -237,16 +238,24 @@ function sendApns(message, config, payload = apnsPayload(message)) {
       return;
     }
     const isBackground = !payload?.aps?.alert && payload?.aps?.['content-available'] === 1;
-    const request = client.request({
-      ':method': 'POST',
-      ':path': `/3/device/${encodeURIComponent(message.to)}`,
-      authorization: `bearer ${authorization}`,
-      'apns-topic': config.bundleId,
-      'apns-push-type': isBackground ? 'background' : 'alert',
-      'apns-priority': isBackground ? '5' : '10',
-      'apns-expiration': String(Math.floor(Date.now() / 1000) + Number(message.ttl || 86400)),
-      'content-type': 'application/json',
-    });
+    let request;
+    try {
+      request = client.request({
+        ':method': 'POST',
+        ':path': `/3/device/${encodeURIComponent(message.to)}`,
+        authorization: `bearer ${authorization}`,
+        'apns-topic': config.bundleId,
+        'apns-push-type': isBackground ? 'background' : 'alert',
+        'apns-priority': isBackground ? '5' : '10',
+        'apns-expiration': String(Math.floor(Date.now() / 1000) + Number(message.ttl || 86400)),
+        'content-type': 'application/json',
+      });
+    } catch {
+      clearTimeout(timer);
+      try { client.close(); } catch {}
+      finish({ ok: false, invalidToken: false });
+      return;
+    }
     let status = 0;
     let responseBody = '';
     request.setEncoding('utf8');

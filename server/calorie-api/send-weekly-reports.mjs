@@ -50,23 +50,30 @@ for (const user of users) {
     <p>You logged ${report.meals} meals on ${report.loggedDays} of 7 days. Average ${report.average.calories} kcal and ${report.average.protein} g protein on logged days.</p>
     <p>Small steps still move you forward.</p>
     <p style="color:#66523f;font-size:13px">Do not want these emails? <a href="${unsubscribe}">Turn off weekly report emails</a>. You can also change this in Profile.</p></div>`;
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json', 'User-Agent': 'oakawol-calorie-tracker/1.0' },
-    body: JSON.stringify({
-      from: FROM, to: [user.email], subject: 'Your Oakawol weekly report',
-      text: `Your weekly report for ${range.start} to ${range.end} is attached. Turn off these emails: ${unsubscribe}`,
-      html,
-      // One click unsubscribe headers help Gmail treat this as a proper
-      // subscription email instead of possible spam.
-      headers: {
-        'List-Unsubscribe': `<${unsubscribe}>`,
-        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-      },
-      tags: [{ name: 'kind', value: 'weekly_report' }],
-      attachments: [weeklyReportAttachment(pdf)],
-    }),
-  });
+  let res;
+  try {
+    res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      signal: AbortSignal.timeout(15000),
+      headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json', 'User-Agent': 'oakawol-calorie-tracker/1.0' },
+      body: JSON.stringify({
+        from: FROM, to: [user.email], subject: 'Your Oakawol weekly report',
+        text: `Your weekly report for ${range.start} to ${range.end} is attached. Turn off these emails: ${unsubscribe}`,
+        html,
+        // One click unsubscribe headers help Gmail treat this as a proper
+        // subscription email instead of possible spam.
+        headers: {
+          'List-Unsubscribe': `<${unsubscribe}>`,
+          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+        },
+        tags: [{ name: 'kind', value: 'weekly_report' }],
+        attachments: [weeklyReportAttachment(pdf)],
+      }),
+    });
+  } catch (error) {
+    console.error('weekly report network failure for one user', String(error?.message || error).slice(0, 200));
+    continue;
+  }
   const result = await res.json().catch(() => ({}));
   if (!res.ok) { console.error('weekly report failed for one user', res.status, String(result.message || result.name || '').slice(0, 200)); continue; }
   const messageId = typeof result.id === 'string' ? result.id : null;

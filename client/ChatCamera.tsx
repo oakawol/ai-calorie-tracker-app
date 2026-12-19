@@ -32,6 +32,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import { orientedPhotoDisplayUri } from '../src/services/preparePhoto';
 import { FeedbackPressable } from './Motion';
+import { chatKeyboardBehavior } from '../shared/chatKeyboard';
 
 export type ChatCameraPhotoResult = {
   uri: string;
@@ -416,6 +417,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
 
   const startVideo = useCallback(async () => {
     if (busy || recordingRef.current || preview) return;
+    const fromLongHold = longVideoRef.current;
     setBusy(true);
     setMessage(null);
     try {
@@ -430,6 +432,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
           setMessage('Mic is off, so the video will have no sound.');
         }
       }
+      if (fromLongHold && !longVideoRef.current) return;
       if (!cameraRef.current) {
         setMessage('Camera is not ready yet. Please wait a moment.');
         return;
@@ -606,7 +609,7 @@ export function ChatCamera({ visible, initialCaption = '', roomName = 'room', on
         ) : preview ? (
           <KeyboardAvoidingView
             style={styles.root}
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            behavior={chatKeyboardBehavior(Platform.OS)}
           >
             <View style={[styles.previewMedia, { marginTop: insets.top + 8 }]}>
               {preview.kind === 'photo' ? (

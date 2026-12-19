@@ -53,6 +53,7 @@ import { hapticButtonPress, hapticTabSelect } from '../src/utils/haptics';
 import ProfileAvatar from './ProfileAvatar';
 import FastImage from './FastImage';
 import RoomVideoModal from './RoomVideoModal';
+import { chatKeyboardBehavior } from '../shared/chatKeyboard';
 
 type LibraryState = {
   items: RoomMessage[];
@@ -71,8 +72,6 @@ const emptyLibrary = (): LibraryState => ({
   loaded: false,
   error: '',
 });
-
-const thumbCache = new Map<string, string>();
 
 function dateLabel(at: number): string {
   const date = new Date(at);
@@ -120,22 +119,20 @@ function MediaThumb({ roomId, message, size, onPress }: {
   onPress: () => void;
 }) {
   const dm = dmChatTheme(useColorScheme());
-  const key = `${roomId}:${message.id}`;
-  const [uri, setUri] = useState<string | null>(() => roomMediaThumbCachedUriSync(roomId, message) ?? thumbCache.get(key) ?? null);
+  const [uri, setUri] = useState<string | null>(() => roomMediaThumbCachedUriSync(roomId, message) ?? null);
   useEffect(() => {
     let live = true;
-    const saved = roomMediaThumbCachedUriSync(roomId, message) ?? thumbCache.get(key) ?? null;
+    const saved = roomMediaThumbCachedUriSync(roomId, message) ?? null;
     if (saved) { setUri(saved); return () => { live = false; }; }
     setUri(null);
     const load = message.kind === 'video' ? roomVideoThumbDataUri : roomImageThumbDataUri;
     void load(roomId, message.id, message)
       .then(next => {
-        thumbCache.set(key, next);
         if (live) setUri(next);
       })
       .catch(() => undefined);
     return () => { live = false; };
-  }, [key, message, message.id, message.kind, roomId]);
+  }, [message, message.id, message.kind, roomId]);
   return (
     <FeedbackPressable
       accessibilityLabel={message.kind === 'video' ? 'Open video full screen' : 'Open photo full screen'}
@@ -596,7 +593,7 @@ export default function RoomProfile({
 
       <Modal visible={showNicknames} animationType="slide" onRequestClose={() => setShowNicknames(false)} presentationStyle="fullScreen">
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={chatKeyboardBehavior(Platform.OS)}
           style={{ flex: 1, backgroundColor: dm.bg, paddingTop: insets.top }}
         >
           <View style={{ height: 58, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14 }}>
