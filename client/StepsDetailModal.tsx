@@ -9,7 +9,7 @@ import { localDate, shiftDate } from '../shared/dates';
 import { hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import { Button, C, Progress, s } from './ui';
 import { useAppTheme } from '../src/theme/ThemeContext';
-import { useNutrition } from '../src/store';
+import { useNutritionPick } from '../src/store';
 import { formatDistanceKm } from '../shared/appSettingsLogic';
 import { FeedbackPressable } from './Motion';
 
@@ -114,7 +114,7 @@ export default function StepsDetailModal({ visible, onClose, owner, stepsGoal }:
   stepsGoal: number;
 }) {
   useAppTheme();
-  const n = useNutrition();
+  const n = useNutritionPick(['appSettings']);
   const unitSystem = n.appSettings.unitSystem;
   const [range, setRange] = useState<StepsRange>('day');
   const [detail, setDetail] = useState<StepsDetail | null>(null);

@@ -3,13 +3,13 @@ import { ActivityIndicator, KeyboardAvoidingView, Platform, Text, TextInput, Vie
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, ArrowUpRight, MailCheck, ShieldCheck, Sparkles } from 'lucide-react-native';
-import { useNutrition } from '../src/store';
+import { useNutritionPick } from '../src/store';
 import { hapticButtonPress, hapticDelete, hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 import { Button, C, Card, Page, s } from '../client/ui';
 import { FeedbackBanner, FeedbackPressable } from '../client/Motion';
 
 export default function AuthScreen() {
-  const n = useNutrition();
+  const n = useNutritionPick(['profile', 'ready', 'requestOtp', 'user', 'verifyOtp']);
   const insets = useSafeAreaInsets();
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');

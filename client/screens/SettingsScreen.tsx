@@ -3,7 +3,7 @@ import { KeyboardAvoidingView, PanResponder, Platform, Share, Switch, Text, Text
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { Check, ChevronDown, ChevronUp, HeartHandshake, Search, Share2 } from 'lucide-react-native';
-import { useNutrition } from '../../src/store';
+import { useNutritionPick } from '../../src/store';
 import { hapticStrongSelection, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
 import { getReminderSettings, setRemindersEnabled } from '../../src/services/notifications';
 import { formatWaterMl, heightCmFromInput, heightValueCm, isValidClockTime } from '../../shared/appSettingsLogic';
@@ -135,7 +135,7 @@ const SegmentSlider = React.memo(function SegmentSlider({ label, value, min, max
 });
 
 export default function SettingsScreen() {
-  const n = useNutrition();
+  const n = useNutritionPick(['appSettings', 'dynamicCaloriesEnabled', 'logs', 'profile', 'signOut', 'updateAppSettings', 'updateProfile', 'user']);
   const pullRefresh = usePullRefresh();
   const { mode } = useAppTheme();
   const settings = n.appSettings;

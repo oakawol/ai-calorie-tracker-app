@@ -3,7 +3,7 @@ import { Alert, Platform, Text, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import { Camera, Crop, Images, Trash2 } from 'lucide-react-native';
-import { useNutrition } from '../src/store';
+import { useNutritionPick } from '../src/store';
 import { oracleDeleteProfilePhoto, oracleUploadProfilePhoto } from '../src/lib/oracleAuth';
 import { hapticStrongSelection } from '../src/utils/haptics';
 import ProfileAvatar from './ProfileAvatar';
@@ -14,7 +14,7 @@ import { FeedbackPressable } from './Motion';
 
 export default function ProfilePhotoEditor({ compact = false, embedded = false }: { compact?: boolean; embedded?: boolean }) {
   useAppTheme();
-  const n = useNutrition();
+  const n = useNutritionPick(['profile', 'updateProfile', 'user']);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const hasPhoto = Boolean(n.profile.profilePhotoDataUri || n.profile.profilePhotoUpdatedAt);

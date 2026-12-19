@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState, Platform } from 'react-native';
 
@@ -24,6 +24,8 @@ import { clearChatMediaCache, setActiveChatMediaCacheAccount } from './lib/chatM
 import { diaryDateFor, dynamicCalorieGoals, mergeWeightsByHealthPriority, resolveDynamicCalories } from '../shared/appSettingsLogic';
 import { playCelebrationChime, playPopSound, setSoundSettings } from './utils/sounds';
 import { mergeFoodLogUpdate, updateFoodHistoryForEdit, type FoodLogPatch } from '../shared/chatActions';
+import { pickNutritionFields } from './lib/nutritionPick';
+export { pickNutritionFields };
 
 export interface AppUser { id: string; email?: string }
 export interface AddSavedFoodOptions {
@@ -106,6 +108,17 @@ const DataContext = createContext<NutritionData | null>(null);
 const SessionContext = createContext<NutritionSession | null>(null);
 const MealStatusContext = createContext<NutritionMealStatus | null>(null);
 const ActionsContext = createContext<NutritionActions | null>(null);
+/**
+ * Selector store. The provider publishes each new context value here and
+ * useNutritionPick subscribers rerender only when one of their picked
+ * fields changes identity. Diary mutations spread the account object, so
+ * untouched slices keep their identity and hidden tabs stay asleep.
+ */
+export interface NutritionStore {
+  value: NutritionContext | null;
+  listeners: Set<() => void>;
+}
+const StoreContext = createContext<NutritionStore | null>(null);
 const GUEST_KEY = '@reshape/guest/v1';
 const accountKey = (id: string) => `@reshape/account/${id}/v1`;
 const LAST_ORACLE_USER_KEY = '@reshape/lastOracleUser/v1';
@@ -839,12 +852,23 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<NutritionContext>(() => ({
     ...dataValue, ...sessionValue, ...mealStatusValue, ...stableActions,
   }), [dataValue, sessionValue, mealStatusValue, stableActions]);
+  const storeRef = useRef<NutritionStore | null>(null);
+  if (!storeRef.current) storeRef.current = { value: null, listeners: new Set() };
+  const store = storeRef.current;
+  useLayoutEffect(() => {
+    if (store.value === value) return;
+    store.value = value;
+    for (const listener of [...store.listeners]) listener();
+  }, [store, value]);
+  if (!store.value) store.value = value;
   return (
     <DataContext.Provider value={dataValue}>
       <SessionContext.Provider value={sessionValue}>
         <MealStatusContext.Provider value={mealStatusValue}>
           <ActionsContext.Provider value={stableActions}>
-            <Context.Provider value={value}>{children}</Context.Provider>
+            <Context.Provider value={value}>
+              <StoreContext.Provider value={store}>{children}</StoreContext.Provider>
+            </Context.Provider>
           </ActionsContext.Provider>
         </MealStatusContext.Provider>
       </SessionContext.Provider>
@@ -865,4 +889,28 @@ export function useNutritionMealStatus(): NutritionMealStatus {
 }
 export function useNutritionActions(): NutritionActions {
   const value = useContext(ActionsContext); if (!value) throw new Error('useNutritionActions must be used inside NutritionProvider'); return value;
+}
+
+/**
+ * Subscribe to only the named fields. The returned object keeps its
+ * identity until one of those fields changes, so a diary change does not
+ * rerender screens that read profile or settings only, and typing state
+ * elsewhere never touches these subscribers.
+ */
+export function useNutritionPick<K extends keyof NutritionContext>(keys: readonly K[]): Pick<NutritionContext, K> {
+  const store = useContext(StoreContext);
+  if (!store) throw new Error('useNutritionPick must be used inside NutritionProvider');
+  const keysRef = useRef(keys);
+  const pickedRef = useRef<Pick<NutritionContext, K> | null>(null);
+  const subscribe = useCallback((listener: () => void) => {
+    store.listeners.add(listener);
+    return () => { store.listeners.delete(listener); };
+  }, [store]);
+  const getSnapshot = useCallback(() => {
+    const current = store.value;
+    if (!current) throw new Error('Nutrition store is not ready');
+    pickedRef.current = pickNutritionFields(current, keysRef.current, pickedRef.current);
+    return pickedRef.current;
+  }, [store]);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

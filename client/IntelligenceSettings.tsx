@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Platform, Text, TextInput, View } from 'react-native';
-import { useNutrition } from '../src/store';
+import { useNutritionPick } from '../src/store';
 import { getScannerSettings, saveScannerSettings, clearScannerApiKey, clearOpenAiKey, testGeminiApiKey, testOpenAiConnection, type ScannerMode } from '../src/lib/scannerSettings';
 import { calculateAdaptiveTdee, completedIntakeFromLogs } from '../shared/algorithms';
 import { localDate } from '../shared/dates';
 import { Button, C, Card, s } from './ui';
 export function IntelligenceSettings({ embedded = false }: { embedded?: boolean }) {
   const Wrapper = embedded ? View : Card;
-  const n = useNutrition();
+  const n = useNutritionPick(['completedDays', 'logs', 'profile', 'todayDate', 'updateGoals', 'weights']);
   const [mode, setMode] = useState<ScannerMode>('proxy');
   const [savedMode, setSavedMode] = useState<ScannerMode>('proxy');
   const [openAiKey, setOpenAiKey] = useState('');

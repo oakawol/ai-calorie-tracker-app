@@ -20,7 +20,7 @@ import IndoreWeather from '../IndoreWeather';
 import PhaseOneAnimation from '../PhaseOneAnimation';
 import CalorieRing from '../../src/components/CalorieRing';
 import { getHealthStatus, readHealthSummary, type HealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
-import { useNutrition } from '../../src/store';
+import { useNutritionPick } from '../../src/store';
 import { hapticGoalCelebration, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { localDate } from '../../shared/dates';
 import { homeGreeting, nightLine } from '../../shared/greeting';
@@ -182,7 +182,7 @@ function RoutineAddRow({ compact, busy, onAdd }: { compact: boolean; busy: boole
 
 export default function TodayScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
-  const n = useNutrition();
+  const n = useNutritionPick(['addRoutine', 'appSettings', 'dynamicExtraCalories', 'goals', 'healthSyncMessage', 'logs', 'profile', 'routines', 'streak', 'todayDate', 'toggleRoutine', 'user', 'waterLogs']);
   const pullRefresh = usePullRefresh();
   const today = n.todayDate;
   const owner = n.user?.id;

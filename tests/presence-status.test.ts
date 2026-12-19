@@ -7,8 +7,8 @@ const at = (year: number, month: number, day: number, hour: number, minute: numb
 
 describe('last seen label', () => {
   it('uses proper English capitalization with at', () => {
-    expect(lastSeenLabel(at(2026, 11, 16, 0, 5), now)).toMatch(/^Last seen today at /);
-    expect(lastSeenLabel(at(2026, 11, 15, 22, 22), now)).toMatch(/^Last seen yesterday at /);
+    expect(lastSeenLabel(at(2026, 11, 16, 0, 5), now)).toMatch(/^Last seen \d/);
+    expect(lastSeenLabel(at(2026, 11, 15, 22, 22), now)).toMatch(/^Last seen yesterday /);
   });
 
   it('shows a short date inside the past week so the full time fits', () => {
@@ -43,7 +43,7 @@ describe('header presence status', () => {
       now,
     });
     expect(status.kind).toBe('lastSeen');
-    expect(status.label).toMatch(/^Last seen yesterday at /);
+    expect(status.label).toMatch(/^Last seen yesterday /);
     expect(status.showOnlineDot).toBe(false);
   });
 

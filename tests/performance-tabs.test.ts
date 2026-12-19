@@ -48,7 +48,7 @@ describe('mounted unfrozen tabs', () => {
     for (const name of ['DesktopSidebar', 'TabHeader', 'MobileTabBar', 'TabNavigator']) {
       expect(tabLayout).toContain(`const ${name} = React.memo(`);
     }
-    expect(tabLayout).toContain('streakCurrent={data.streak.current}');
+    expect(tabLayout).toContain('streakCurrent={n.streak.current}');
     expect(tabLayout).toContain('<TabNavigator bg={colors.bg} />');
     expect(tabLayout).not.toContain('{ ...nutritionData');
   });

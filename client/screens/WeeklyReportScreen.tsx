@@ -4,7 +4,7 @@ import { Modal, Share, Text, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { FileText, Sprout, Star, X } from 'lucide-react-native';
-import { useNutrition } from '../../src/store';
+import { useNutritionPick } from '../../src/store';
 import { localDate, weekDates } from '../../shared/dates';
 import { calculateTdee, sumMacros } from '../../shared/nutrition';
 import { getBundledIndianFoods } from '../../src/services/indianFoods';
@@ -36,7 +36,7 @@ const MICRO_TARGETS = [
 
 export default function WeeklyReportScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
-  const n = useNutrition();
+  const n = useNutritionPick(['appSettings', 'authKind', 'baseGoals', 'logs', 'profile', 'routines', 'streak', 'todayDate', 'user', 'waterLogs', 'weights']);
   const pullRefresh = usePullRefresh();
   const today = n.todayDate;
   const unitSystem = n.appSettings.unitSystem;

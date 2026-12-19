@@ -6,7 +6,7 @@ import { C, glassTokens, s } from './ui';
 import GuardedBlurView from './GuardedBlurView';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import PixelAvatar from './PixelAvatar';
-import { useNutrition } from '../src/store';
+import { useNutritionPick } from '../src/store';
 import { formatWaterMl, formatWeightKg } from '../shared/appSettingsLogic';
 import { FeedbackPressable } from './Motion';
 
@@ -26,7 +26,7 @@ interface WeeklyWrappedModalProps {
 export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
   useAppTheme();
   const { visible, onClose, streakDays, avgProteinG, mealsLogged, weightDeltaKg } = props;
-  const n = useNutrition();
+  const n = useNutritionPick(['appSettings']);
   const [slide, setSlide] = useState(0);
   const fade = useRef(new Animated.Value(1)).current;
   const deltaLabel = weightDeltaKg === 0 ? formatWeightKg(0, n.appSettings.unitSystem) : `${weightDeltaKg > 0 ? '+' : ''}${formatWeightKg(weightDeltaKg, n.appSettings.unitSystem)}`;

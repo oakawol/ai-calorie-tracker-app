@@ -7,7 +7,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import { Ban, Bell, BellOff, Camera, Globe, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreHorizontal, Copy, Pause, Pin, Play, RotateCw, Square, Video, Plus, Search, Send, Trash2, Users, X, Footprints, Sticker, Gamepad2 } from 'lucide-react-native';
-import { useNutrition } from '../../src/store';
+import { useNutritionPick } from '../../src/store';
 import FastImage from '../FastImage';
 import AnimatedChatWallpaper from '../AnimatedChatWallpaper';
 import GuardedBlurView from '../GuardedBlurView';
@@ -1690,7 +1690,7 @@ function RecordingComposer({ recorder, paused, busy, composerBottom, dm, dataRef
 }
 
 export default function RoomChatScreen() {
-  const n = useNutrition();
+  const n = useNutritionPick(['authKind', 'goals', 'logs', 'profile', 'streak', 'todayDate', 'user', 'waterLogs', 'weights']);
   const colorScheme = useColorScheme();
   const dm = useMemo(() => dmChatTheme(colorScheme), [colorScheme]);
   const { colors: appColors } = useAppTheme();
@@ -4863,7 +4863,7 @@ export default function RoomChatScreen() {
             });
             return (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0, flexShrink: 1 }}>
-                <Text numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.1} style={{ flex: 1, flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: Platform.OS === 'android' ? 12.5 : Math.min(floatingHeader.statusFontSize, 13), lineHeight: 16, letterSpacing: 0, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '700', includeFontPadding: false }}>
+                <Text numberOfLines={1} ellipsizeMode="tail" adjustsFontSizeToFit minimumFontScale={0.78} maxFontSizeMultiplier={1.1} style={{ flex: 1, flexShrink: 1, minWidth: 0, color: status.kind === 'recording' ? '#FF6B6B' : status.kind === 'typing' ? '#4ADE80' : floatingGlass.muted, fontSize: Platform.OS === 'android' ? 12.5 : Math.min(floatingHeader.statusFontSize, 13), lineHeight: 16, letterSpacing: 0, fontWeight: status.kind === 'recording' || status.kind === 'typing' ? '800' : '700', includeFontPadding: false }}>
                   {status.label}
                 </Text>
               </View>

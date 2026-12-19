@@ -14,7 +14,7 @@ import { genderLabel } from '../../shared/gender';
 import { COMPANION_SPRITE_ID } from '../../shared/profilePhoto';
 import { IntelligenceSettings } from '../IntelligenceSettings';
 import { hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
-import { useNutrition } from '../../src/store';
+import { useNutritionPick } from '../../src/store';
 import { bmi, calculateBmr, calculateDailyTargets, calculateGoals, calculateMinBurnToday } from '../../shared/nutrition';
 import { localDate, shiftDate } from '../../shared/dates';
 import { bulkPlan, snapPace } from '../../shared/pace';
@@ -31,7 +31,7 @@ const sameGoalProfile = (a: Profile, b: Profile) => GOAL_FIELDS.every((field) =>
 
 export default function ProfileScreen() {
   useAppTheme();
-  const n = useNutrition();
+  const n = useNutritionPick(['appSettings', 'authKind', 'baseGoals', 'deleteAccount', 'dynamicCaloriesEnabled', 'dynamicExtraCalories', 'goals', 'logs', 'profile', 'resetDemo', 'setWeeklyReportEmail', 'signOut', 'streak', 'todayDate', 'updateAppSettings', 'updateGoals', 'updateProfile', 'user', 'weeklyReportEmail', 'weights']);
   const pullRefresh = usePullRefresh();
   const [p, setP] = useState<Profile>(n.profile);
   const [savedGoalProfile, setSavedGoalProfile] = useState<Profile>(n.profile);

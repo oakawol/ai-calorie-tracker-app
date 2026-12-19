@@ -31,7 +31,7 @@ import { getLoadedBundledFoods, loadIndianFoods, searchIndianFoods } from '../..
 import { BarcodeNotFoundError, cacheBarcodeFood, getFoodByBarcode, searchFoods } from '../../src/services/openFoodFacts';
 import { estimateVoiceMeal } from '../../src/services/voiceMealLogger';
 import { oracleGenerateFoodSprite } from '../../src/lib/oracleAuth';
-import { useNutrition } from '../../src/store';
+import { useNutritionPick } from '../../src/store';
 import { applyCookingStyle, COOKING_STYLE_OPTIONS, type CookingStyle } from '../../src/utils/cookingModifiers';
 import { normalizeFoodName } from '../../src/utils/foodSearch';
 import { hapticButtonPress, hapticGoalCelebration, hapticRingTick, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
@@ -581,7 +581,7 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
 
 export default function LogScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
-  const n = useNutrition();
+  const n = useNutritionPick(['addFood', 'addSavedFood', 'appSettings', 'attachGeneratedFoodImage', 'baseGoals', 'deleteFood', 'dismissMealAddStatus', 'goalsForDate', 'logs', 'mealAddStatus', 'profile', 'recentFoods', 'removeSavedFood', 'saveRoutine', 'savedFoods', 'selectedDate', 'setSelectedDate', 'todayDate', 'uploadMealPhoto', 'user', 'waterLogs']);
   const pullRefresh = usePullRefresh();
   const aiProcessing = useAiProcessing();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();

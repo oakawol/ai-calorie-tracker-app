@@ -8,7 +8,7 @@ import { bmrConstant } from '../shared/gender';
 import GenderOptions from '../client/GenderOptions';
 import { calculateDailyTargets, calculateMinBurnToday, fiberGoalG, normalizeActivity, stepsKcal, waterGoalMl } from '../shared/nutrition';
 import { formatWaterMl, formatWeightKg } from '../shared/appSettingsLogic';
-import { useNutrition } from '../src/store';
+import { useNutritionPick } from '../src/store';
 import { hapticGoalCelebration, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { PaceSlider } from '../src/components/PaceSlider';
@@ -93,7 +93,7 @@ function UnitToggle({ options, value, onChange, colors }: {
 }
 
 export default function OnboardingScreen() {
-  const n = useNutrition();
+  const n = useNutritionPick(['appSettings', 'completeOnboarding', 'profile', 'ready', 'updateAppSettings', 'user']);
   const insets = useSafeAreaInsets();
   const { width: windowWidth } = useWindowDimensions();
   const { colors } = useAppTheme();

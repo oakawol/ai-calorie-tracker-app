@@ -39,7 +39,7 @@ import { getBundledIndianFoods, searchIndianFoods } from '../../src/services/ind
 import { audioUriToPayload } from '../../src/services/voiceMealLogger';
 import { preparePhotoBase64 } from '../../src/services/preparePhoto';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useNutrition } from '../../src/store';
+import { useNutritionPick } from '../../src/store';
 import { hapticButtonPress, hapticDelete, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { useScrollEdgeHaptics } from '../../src/utils/scrollEdgeHaptics';
 import { microSummary } from '../MicronutrientsCard';
@@ -220,7 +220,7 @@ const CoachPlanHeader = memo(function CoachPlanHeader({ themeMode, coachSummary,
   onQuickAction: (prompt: string) => void;
 }) {
   void themeMode; // rerender with fresh palette colors on theme change
-  const n = useNutrition();
+  const n = useNutritionPick(['appSettings']);
   return (
     <>
           <LinearGradient colors={C.bg === '#000000' ? ['#17102B', '#111111', '#2A1408'] : ['#F3E8FF', '#FFFFFF', '#FFF1E6']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
@@ -324,7 +324,7 @@ const MemoCoachRow = React.memo(function MemoCoachRow({ item, renderRow }: {
 export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () => void; initialPrompt?: string } = {}) {
   const { mode: themeMode } = useAppTheme(); // rerender in place on theme change, keep scroll position
   const isDarkUi = C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1');
-  const n = useNutrition();
+  const n = useNutritionPick(['addFood', 'addSavedFood', 'addWater', 'addWeight', 'appSettings', 'authKind', 'baseGoals', 'deleteFood', 'deleteWater', 'deleteWeight', 'dynamicBaselineSteps', 'dynamicCaloriesEnabled', 'dynamicExtraCalories', 'dynamicSteps', 'goals', 'logs', 'profile', 'savedFoods', 'sleepLogs', 'streak', 'todayDate', 'updateFoodLog', 'updateProfile', 'user', 'waterLogs', 'weights']);
   const aiProcessing = useAiProcessing();
   const today = n.todayDate;
   const waterText = (ml: number) => formatWaterMl(ml, n.appSettings.waterUnit);

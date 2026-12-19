@@ -1,7 +1,7 @@
 import React,{useState} from 'react';
 import { View, Text, Alert } from 'react-native';
 import {Heart} from 'lucide-react-native';
-import {useNutrition} from '../src/store';
+import {useNutritionPick} from '../src/store';
 import type {Food,MealType} from '../shared/types';
 import {sumMacros} from '../shared/nutrition';
 import {hapticButtonPress,hapticStrongSelection,hapticTabSelect} from '../src/utils/haptics';
@@ -9,7 +9,7 @@ import {C,s,Card,Button} from './ui';
 import PrivateMealPhoto from './PrivateMealPhoto';
 import { FeedbackPressable } from './Motion';
 export function FoodLibrary({meal,onPreview,onTabChange}:{meal:MealType,onPreview:(food:Food)=>void,onTabChange?:(tab:string)=>void}){
- const n=useNutrition();const [tab,setTab]=useState('Discover'),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
+ const n=useNutritionPick(['addFood', 'addSavedFood', 'recentFoods', 'removeSavedFood', 'saveRoutine', 'savedFoods']);const [tab,setTab]=useState('Discover'),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
  const act=async(fn:()=>Promise<unknown>,text:string)=>{setBusy(true);try{await fn();setMessage(text)}catch(e){setMessage(e instanceof Error?e.message:'Please try again.')}finally{setBusy(false)}};
  const instantAdd=(fn:()=>Promise<unknown>)=>{void hapticStrongSelection();setMessage('');void fn().catch(e=>setMessage(e instanceof Error?e.message:'Could not save. Food removed. Totals restored.'))};
  const isLiked=(food:Food)=>n.savedFoods.some(r=>r.name===food.name&&r.foods.length===1);

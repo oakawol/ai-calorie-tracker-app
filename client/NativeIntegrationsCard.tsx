@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Platform, Text, useWindowDimensions, View } from 'react-native';
 import { ArrowDown, ArrowUp, Bell, Check, HeartPulse, RotateCcw, Smartphone } from 'lucide-react-native';
-import { useNutrition } from '../src/store';
+import { useNutritionPick } from '../src/store';
 import { getReminderSettings, setRemindersEnabled, type ReminderSettings } from '../src/services/notifications';
 import { getHealthStatus, HEALTH_PROVIDER_NAME, openHealthConnectSettings, requestHealthAccess, setHealthEnabled, type HealthStatus } from '../src/services/healthKit';
 import { hapticTabSelect } from '../src/utils/haptics';
@@ -48,7 +48,7 @@ function InnerCard({ children }: { children: React.ReactNode }) {
 }
 
 export default function NativeIntegrationsCard({ embedded = false }: { embedded?: boolean }) {
-  const n = useNutrition();
+  const n = useNutritionPick(['appSettings', 'healthSyncMessage', 'profile', 'syncHealth', 'updateAppSettings', 'user']);
   const account = n.user?.id;
   const { width } = useWindowDimensions();
   const compact = width < 380;

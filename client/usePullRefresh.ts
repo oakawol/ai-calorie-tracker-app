@@ -1,8 +1,8 @@
 import { useCallback, useState } from 'react';
-import { useNutrition } from '../src/store';
+import { useNutritionPick } from '../src/store';
 
 export function usePullRefresh(extra?: () => Promise<unknown>) {
-  const nutrition = useNutrition();
+  const nutrition = useNutritionPick(['refreshData']);
   const [refreshing, setRefreshing] = useState(false);
   const onRefresh = useCallback(() => {
     setRefreshing(true);

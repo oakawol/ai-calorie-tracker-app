@@ -236,16 +236,28 @@ function AppOpenHapticBridge() {
 
 function RootNavigatorInner() {
   const { isDark, colors } = useAppTheme();
+  // Startup budget: Home paints first. Non Home bridges (companion,
+  // reminders, video reconcile, widget sync, update check) mount after
+  // interactions settle, with a hard fallback so they always start.
+  // Chat notifications and splash stay immediate.
+  const [bridgesReady, setBridgesReady] = useState(false);
+  useEffect(() => {
+    let done = false;
+    const start = () => { if (!done) { done = true; setBridgesReady(true); } };
+    const task = InteractionManager.runAfterInteractions(start);
+    const fallback = setTimeout(start, 2500);
+    return () => { done = true; task.cancel(); clearTimeout(fallback); };
+  }, []);
   return (
     <AiProcessingProvider>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg }, animation: 'fade' }} />
-      <GlobalCompanion />
-      <ReminderPrompt />
+      {bridgesReady && <GlobalCompanion />}
+      {bridgesReady && <ReminderPrompt />}
       <ChatNotificationBridge />
-      <VideoUploadBridge />
-      <WidgetSync />
-      <UpdatePill />
+      {bridgesReady && <VideoUploadBridge />}
+      {bridgesReady && <WidgetSync />}
+      {bridgesReady && <UpdatePill />}
       <AppOpenHapticBridge />
       <SplashOverlay />
     </AiProcessingProvider>

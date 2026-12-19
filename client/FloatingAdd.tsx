@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, usePathname } from 'expo-router';
 import { Camera, Check, Mic, Plus, ScanBarcode, Search, X } from 'lucide-react-native';
 import { localDate } from '../shared/dates';
-import { useNutritionActions, useNutritionSession } from '../src/store';
+import { useNutritionPick } from '../src/store';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import { isTabletLandscape } from '../shared/tabletLayout';
 import { C, glassTokens, s } from './ui';
@@ -24,7 +24,7 @@ export default function FloatingAdd({ variant = 'floating' }: { variant?: 'float
   const [open, setOpen] = useState(false);
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
-  const session = useNutritionSession(); const actions = useNutritionActions(); const n = { ...session, ...actions };
+  const n = useNutritionPick(['setSelectedDate', 'todayDate']);
   const { width, height } = useWindowDimensions();
   const tabletLandscape = isTabletLandscape(width, height, Platform.OS);
   const compact = width < 380;

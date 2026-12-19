@@ -9,7 +9,7 @@ import Svg, { Circle, Line, Path, Text as SvgText } from 'react-native-svg';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { preparePhotoBase64 } from '../../src/services/preparePhoto';
 import { Camera, Droplets, Flame, Footprints, ImagePlus, Sparkles } from 'lucide-react-native';
-import { useNutrition } from '../../src/store';
+import { useNutritionPick } from '../../src/store';
 import { buildWeightChart, WEIGHT_CHART } from '../../shared/weightChart';
 import { calculateWeeklySummary, sumMacros } from '../../shared/nutrition';
 import { localDate, shiftDate } from '../../shared/dates';
@@ -122,7 +122,7 @@ import { playCelebrationChime } from '../../src/utils/sounds';
 
 export default function ProgressScreen() {
   useAppTheme(); // rerender in place on theme change, keep scroll position
-  const n = useNutrition();
+  const n = useNutritionPick(['addBodyLog', 'addProgressPhoto', 'addWeight', 'appSettings', 'baseGoals', 'bodyLogs', 'goals', 'healthSyncMessage', 'logs', 'profile', 'progressPhotos', 'refreshData', 'streak', 'todayDate', 'updateProfile', 'uploadMealPhoto', 'user', 'waterLogs', 'weights']);
   const { width, height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = width < 430;

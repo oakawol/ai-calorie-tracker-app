@@ -9,7 +9,7 @@ import ThemeLogo from '../../client/ThemeLogo';
 import PhaseOneAnimation from '../../client/PhaseOneAnimation';
 import FloatingAdd from '../../client/FloatingAdd';
 import { FeedbackBanner, FeedbackPressable, MotionPressable, PopValue } from '../../client/Motion';
-import { useNutritionActions, useNutritionData, useNutritionSession } from '../../src/store';
+import { useNutritionPick } from '../../src/store';
 import { useAppTheme, type AppPalette } from '../../src/theme/ThemeContext';
 import { hapticRingTick, hapticStrongSelection, hapticTabSelect } from '../../src/utils/haptics';
 import { subscribeChatFullBleed, subscribeChatImmersive } from '../../shared/chatImmersive';
@@ -127,9 +127,9 @@ export default function TabLayout() {
   const insets = useSafeAreaInsets(); const pathname = usePathname();
   // Narrow shell reads only. The data object identity changes on every diary
   // change, so only primitives from it are passed into the memo chrome below.
-  const data = useNutritionData(); const session = useNutritionSession(); const actions = useNutritionActions();
+  const n = useNutritionPick(['appSettings', 'profile', 'streak', 'error', 'ready', 'syncStatus', 'user', 'dismissError']);
   const { colors, isDark } = useAppTheme();
-  const navLayout = navigationBarLayout(data.appSettings.navigationStyle, insets.bottom);
+  const navLayout = navigationBarLayout(n.appSettings.navigationStyle, insets.bottom);
   const cleanPath = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
   const activeIndex = TABS.findIndex(tab => tab.path === cleanPath);
   const [barWidth, setBarWidth] = useState(0);
@@ -251,21 +251,21 @@ export default function TabLayout() {
     onPanResponderTerminate: () => finishPillRef.current(false),
     onPanResponderTerminationRequest: () => false,
   })).current;
-  if (session.ready && !data.profile.onboardingCompleted && session.syncStatus !== 'error') return <Redirect href="/onboarding" />;
+  if (n.ready && !n.profile.onboardingCompleted && n.syncStatus !== 'error') return <Redirect href="/onboarding" />;
   const currentLabel = (TABS.find(tab => tab.path === cleanPath) ?? TABS[0]).label;
   const profileChrome = {
-    displayName: data.profile.displayName,
-    userId: session.user?.id,
-    photoUpdatedAt: data.profile.profilePhotoUpdatedAt,
-    localPhotoUri: data.profile.profilePhotoDataUri,
+    displayName: n.profile.displayName,
+    userId: n.user?.id,
+    photoUpdatedAt: n.profile.profilePhotoUpdatedAt,
+    localPhotoUri: n.profile.profilePhotoDataUri,
   };
   return <View style={{ flex: 1, flexDirection: desktop ? 'row' : 'column', backgroundColor: colors.bg }}>
-    {desktop && <DesktopSidebar colors={colors} activeIndex={activeIndex} previewIndex={previewIndex} onTabPress={onTabPress} hasUser={Boolean(session.user)} {...profileChrome} />}
+    {desktop && <DesktopSidebar colors={colors} activeIndex={activeIndex} previewIndex={previewIndex} onTabPress={onTabPress} hasUser={Boolean(n.user)} {...profileChrome} />}
     <View style={{ flex: 1, minWidth: 0, paddingTop: desktop ? 0 : insets.top }}>
-      <TabHeader desktop={desktop} tabletLandscape={tabletLandscape} width={width} immersive={immersive} immersiveAnim={immersiveAnim} isDark={isDark} colors={colors} currentLabel={currentLabel} streakCurrent={data.streak.current} {...profileChrome} />
-      {session.error && <ErrorBannerRow message={session.error} onDismiss={actions.dismissError} colors={colors} />}
+      <TabHeader desktop={desktop} tabletLandscape={tabletLandscape} width={width} immersive={immersive} immersiveAnim={immersiveAnim} isDark={isDark} colors={colors} currentLabel={currentLabel} streakCurrent={n.streak.current} {...profileChrome} />
+      {n.error && <ErrorBannerRow message={n.error} onDismiss={n.dismissError} colors={colors} />}
       <View style={{ flex: 1, width: '100%', maxWidth: tabletLandscape ? TABLET_CONTENT_MAX_WIDTH : 1320, alignSelf: 'center', minHeight: 0, minWidth: 0, marginTop: !desktop && fullBleed ? -(58 + insets.top) : 0, paddingBottom: !desktop && !immersive && !fullBleed ? (navLayout.classic ? 78 + insets.bottom : Math.max(104, insets.bottom + 92)) : 0 }}>
-        {session.ready ? <Animated.View style={{ flex: 1, opacity: screenFade, transform: [{ translateX: 0 }] }}><TabNavigator bg={colors.bg} /></Animated.View> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 15 }}><ActivityIndicator color={colors.coral} /><Text style={{ color: colors.muted, fontSize: 13 }}>Getting your diary ready…</Text></View>}
+        {n.ready ? <Animated.View style={{ flex: 1, opacity: screenFade, transform: [{ translateX: 0 }] }}><TabNavigator bg={colors.bg} /></Animated.View> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 15 }}><ActivityIndicator color={colors.coral} /><Text style={{ color: colors.muted, fontSize: 13 }}>Getting your diary ready…</Text></View>}
       </View>
       {!desktop && <MobileTabBar tabletLandscape={tabletLandscape} colors={colors} isDark={isDark} immersive={immersive} immersiveAnim={immersiveAnim} pillX={pillX} tabWidth={tabWidth} activeIndex={activeIndex} previewIndex={previewIndex} onTabPress={onTabPress} panHandlers={pillPan.panHandlers} onBarLayout={onBarLayout} navClassic={navLayout.classic} navLeft={navLayout.left} navRight={navLayout.right} navBottom={navLayout.bottom} navBorderRadius={navLayout.borderRadius} navPadding={navLayout.padding} navPaddingBottom={navLayout.paddingBottom} tabletNavbarLeftValue={tabletNavbarLeft(width)} tabletNavbarWidthValue={tabletNavbarWidth(width)} />}
       {desktop && <FloatingAdd variant="floating" />}

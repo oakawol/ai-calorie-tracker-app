@@ -68,7 +68,12 @@ function GuardedBlurView({ intensity = 65, tint = 'dark', fallbackColor, tier = 
     // platform. Parents already carry a glass surface, so a light tint
     // keeps the dark frosted look without a blur layer per card or row.
     const tintOpacity = tier === 'card' ? 0.28 : fallbackColor.startsWith('rgba') ? 1 : 0.72;
-    return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: fallbackColor, opacity: tintOpacity }]} />;
+    // Android chrome (header, navbar, composer, modal) is tint only, never
+    // real blur. A hairline top highlight keeps the premium glass edge.
+    const highlight = Platform.OS === 'android' && tier === 'chrome'
+      ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: tint === 'dark' ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.55)' }
+      : null;
+    return <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: fallbackColor, opacity: tintOpacity }, highlight]} />;
   }
   const BlurView = loadBlurView();
   if (BlurView) {

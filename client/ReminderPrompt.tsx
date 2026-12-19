@@ -3,7 +3,7 @@ import { AccessibilityInfo, ActivityIndicator, Animated, Modal, ScrollView, Styl
 import { usePathname } from 'expo-router';
 import { BellRing, Coffee, Droplets, Moon, Sun, X } from 'lucide-react-native';
 import PixelAvatar from './PixelAvatar';
-import { useNutritionActions, useNutritionData, useNutritionSession } from '../src/store';
+import { useNutritionPick } from '../src/store';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import GuardedBlurView from './GuardedBlurView';
 import { glassTokens } from './ui';
@@ -26,7 +26,7 @@ import { FeedbackPressable } from './Motion';
 const APP_LAUNCHED_AT = Date.now();
 
 export default function ReminderPrompt() {
-  const data = useNutritionData(); const session = useNutritionSession(); const actions = useNutritionActions(); const n = { ...data, ...session, ...actions };
+  const n = useNutritionPick(['appSettings', 'profile', 'ready', 'updateAppSettings', 'user']);
   const pathname = usePathname();
   const { colors } = useAppTheme();
   const { width } = useWindowDimensions();
