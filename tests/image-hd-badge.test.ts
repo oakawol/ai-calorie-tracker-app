@@ -12,7 +12,7 @@ describe('chat image HD badge', () => {
   });
 
   it('keeps stickers bare and videos to play plus duration', () => {
-    expect(roomChat).toContain("resizeMode={sticker ? 'contain' : 'cover'}");
+    expect(roomChat).toContain("resizeMode="contain"");
     expect(roomChat).toContain('{durationLabel(message.durationMs)}');
     expect(roomChat).not.toContain('sizeMb');
   });
