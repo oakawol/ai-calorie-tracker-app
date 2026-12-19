@@ -6,7 +6,7 @@ const swipe = readFileSync('client/MessageSwipe.tsx', 'utf8');
 
 describe('deleted room messages', () => {
   it('does not attach swipe gestures to deleted messages', () => {
-    expect(roomChat).toContain('disabled={heavyChat || message.deleted}');
+    expect(roomChat).toContain('disabled={message.deleted}');
     expect(swipe).toContain('if (disabled) return <>{children}</>;');
   });
 

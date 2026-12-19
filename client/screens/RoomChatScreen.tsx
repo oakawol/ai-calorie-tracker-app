@@ -3987,7 +3987,7 @@ export default function RoomChatScreen() {
           {message.senderName}
         </Text>
       )}
-      <MessageSwipe disabled={heavyChat || message.deleted} iconColor={dm.text} iconBackground={dm.surfaceStrong} onLockChange={locked => { listRef.current?.setNativeProps({ scrollEnabled: !locked }); }} onReply={() => { if (!message.deleted) { setReplyTo(message); setEditing(null); } }} onReact={() => { if (!message.deleted) setReactionFor(message); }}>
+      <MessageSwipe disabled={message.deleted} iconColor={dm.text} iconBackground={dm.surfaceStrong} onLockChange={locked => { listRef.current?.setNativeProps({ scrollEnabled: !locked }); }} onReply={() => { if (!message.deleted) { setReplyTo(message); setEditing(null); } }} onReact={() => { if (!message.deleted) setReactionFor(message); }}>
       <View style={[styles.bubbleRow, own ? styles.bubbleRowOwn : styles.bubbleRowOther, { marginTop: firstOfRun ? 5 : 1.5, marginBottom: hasReactions ? 8 : lastOfRun ? 5 : 1.5 }]}>
         {!own && message.kind !== 'voice' && (
           <View style={{ width: 28, height: 28, flexShrink: 0, marginBottom: (hasReactions ? REACTION_CHIP_RESERVED_SPACE : 3) + (showWallpaperPhoto ? 22 : 15) }}>
