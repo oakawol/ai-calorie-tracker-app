@@ -52,7 +52,7 @@ export function useFoodCatalogueReady(): boolean {
 
 export function LowChips({ low, onPress }: { low: MicroRow[]; onPress?: () => void }) {
   return <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-    {low.map(row => <FeedbackPressable key={row.key} accessibilityRole="button" accessibilityLabel={'Low nutrient ' + row.label + ' ' + row.pctLabel.replace('≥', 'at least ').replace('%', ' percent')} onPress={onPress}
+    {low.map(row => <FeedbackPressable key={row.key} accessibilityRole="button" accessibilityLabel={'Low nutrient ' + row.label + ' ' + row.pctLabel.replace('%', ' percent')} onPress={onPress}
       style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 6 }}>
       <Text style={{ color: C.text, fontSize: 12, fontWeight: '800' }}>{row.label}</Text>
       <Text style={{ color: (row.exactPct ?? 0) >= 50 ? C.green : C.coral, fontSize: 12, fontWeight: '900' }}>{row.pctLabel}</Text>
@@ -77,8 +77,6 @@ export default function MicronutrientsCard({ entries, defaultExpanded = false }:
       <View style={s.row}><Text style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{label}</Text><Text style={{ color, fontSize: 16, fontWeight: '900' }}>{pctLabel}</Text></View>
       <Progress value={(pct ?? 0) / 100} color={color} />
     </View>)}
-    <Text style={[s.sub, { fontSize: 12 }]}>Average of {summary.vitaminsKnown} known vitamins and {summary.mineralsKnown} known minerals. Unknown stays unknown.</Text>
-    <Text style={[s.sub, { fontSize: 12 }]}>Lowest vitamins and minerals right now. Tap a chip for the full list.</Text>
     <LowChips low={summary.low} onPress={toggle} />
     {expanded && <View style={{ gap: 12 }}>
       {(['vitamins', 'minerals', 'other'] as const).map(group => <View key={group} style={{ gap: 10 }}>

@@ -5,7 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
 import {
-  Camera, Check, ChevronLeft, Heart, Images, Minus, Plus, ScanBarcode, Search, Sparkles, Timer, Trash2, UtensilsCrossed, X, Zap,
+  Camera, Check, ChevronDown, ChevronLeft, ChevronUp, Heart, Images, Minus, Plus, ScanBarcode, Search, Sparkles, Timer, Trash2, UtensilsCrossed, X, Zap,
 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import FoodCamera from '../FoodCamera';
@@ -25,7 +25,7 @@ import { chatKeyboardBehavior } from '../../shared/chatKeyboard';
 import { combineFoods } from '../../shared/foodHistory';
 import { scaleIngredientEstimates } from '../../shared/ingredientEstimate';
 import { approxQuantityGrams, quantityBase, quantityForMultiplier, quantityMultiplier, type QuantityUnit } from '../../shared/quantityUnits';
-import { fiberGoalG, scaleMacros, sumMacros, waterGoalMl } from '../../shared/nutrition';
+import { fiberGoalG, mealForNow, scaleMacros, sumMacros, waterGoalMl } from '../../shared/nutrition';
 import type { Food, FoodHistoryEntry, FoodLog, IndianFood, Macros, MealType, SavedFood, ScanSourceBadge, ScannerEstimate } from '../../shared/types';
 import { scanBarcodeLabelPhoto, scanMealPhoto, scanPacketPhotos } from '../../src/services/aiMealScanner';
 import { getLoadedBundledFoods, loadIndianFoods, searchIndianFoods } from '../../src/services/indianFoods';
@@ -186,13 +186,7 @@ function MealAddStatusPill({ status, onDismiss }: { status: MealAddStatus | null
   </View>;
 }
 
-function autoMeal(): MealType {
-  const hour = new Date().getHours();
-  if (hour >= 5 && hour < 11) return 'breakfast';
-  if (hour >= 11 && hour < 16) return 'lunch';
-  if (hour >= 19 && hour < 23) return 'dinner';
-  return 'snack';
-}
+function autoMeal(): MealType { return mealForNow(); }
 
 function baseGrams(serving: string): number | null {
   const match = serving.match(/(\d+(?:\.\d+)?)\s*g\b/i);
@@ -601,6 +595,7 @@ export default function LogScreen() {
   const today = n.todayDate;
   const [mode, setMode] = useState<AddMode | null>(null);
   const [meal, setMeal] = useState<MealType>(autoMeal);
+  const [mealSectionOpen, setMealSectionOpen] = useState<Record<string, boolean>>({});
   const [libraryTab, setLibraryTab] = useState('Discover');
   const [indianFoods, setIndianFoods] = useState(getLoadedBundledFoods);
   const [food, setFood] = useState<Food | null>(null);
@@ -688,7 +683,7 @@ export default function LogScreen() {
       setMeal(params.meal as MealType);
     }
   }, [openFoodCamera, params.mode, params.meal, params.t]);
-  useFocusEffect(React.useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
+  useFocusEffect(React.useCallback(() => { setFocused(true); setMeal(current => mode === null ? autoMeal() : current); return () => setFocused(false); }, [mode]));
   // The fasting clock keeps moving while this screen stays open.
   useEffect(() => {
     if (!n.appSettings.fastingTracker || n.selectedDate !== today) return undefined;
@@ -1497,6 +1492,8 @@ export default function LogScreen() {
           overflow: 'hidden',
           padding: hero ? 0 : 13,
           gap: hero ? 0 : 6,
+          minHeight: hero ? undefined : 126,
+          height: hero ? undefined : '100%',
         }}
       >
         <GuardedBlurView tier="card" intensity={hero ? 58 : 46} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
@@ -1518,7 +1515,7 @@ export default function LogScreen() {
           <>
             <Text style={[s.sub, { fontSize: 12, fontWeight: '700' }]}>{label}</Text>
             <Text style={{ color, fontSize: 21, lineHeight: 27, includeFontPadding: true, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{value}</Text>
-            <Text style={[s.sub, { fontSize: 11.5 }]}>{target}</Text>
+            <Text numberOfLines={1} style={[s.sub, { fontSize: 11.5 }]}>{target}</Text>
             <Progress value={fraction} color={color} />
           </>
         )}
@@ -1532,7 +1529,7 @@ export default function LogScreen() {
       );
     }
     return (
-      <StaggeredGlassBlock key={label} index={index} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0 }}>
+      <StaggeredGlassBlock key={label} index={index} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0, alignSelf: 'stretch' }}>
         {inner}
       </StaggeredGlassBlock>
     );
@@ -1596,7 +1593,7 @@ export default function LogScreen() {
     })}
   </ScrollView>;
 
-  const nutritionSummaryCards = <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' }}>
+  const nutritionSummaryCards = <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'stretch' }}>
     {nutrientCard('Calories', Math.round(total.calories).toLocaleString() + ' kcal', 'of ' + selectedGoals.calories.toLocaleString() + ' kcal · ' + (total.calories > selectedGoals.calories ? Math.round(total.calories - selectedGoals.calories).toLocaleString() + ' over' : Math.round(selectedGoals.calories - total.calories).toLocaleString() + ' left'), selectedGoals.calories ? total.calories / selectedGoals.calories : 0, C.blue, true, 0)}
     {nutrientCard('Protein', Math.round(total.protein) + ' g', 'of ' + selectedGoals.protein + ' g', selectedGoals.protein ? total.protein / selectedGoals.protein : 0, C.peach, false, 1)}
     {nutrientCard('Fiber', micros.rows.find(row => row.key === 'fiber_g')?.known ? Math.round(micros.fiberG) + ' g' : 'Unknown', micros.rows.find(row => row.key === 'fiber_g')?.known ? 'of ' + fiberGoal + ' g · ' + micros.rows.find(row => row.key === 'fiber_g')!.coveragePct + '% known' : 'not enough data', fiberGoal ? micros.fiberG / fiberGoal : 0, C.green, false, 2)}
@@ -1608,18 +1605,23 @@ export default function LogScreen() {
 
   const nutritionMealCards = MEALS.map((m, mealIndex) => {
     const foods = entriesByMeal.get(m.id) ?? [];
+    const sectionKey = n.selectedDate + ':' + m.id;
+    const sectionOpen = mealSectionOpen[sectionKey] ?? foods.length > 0;
     return <StaggeredGlassBlock key={m.id} index={mealIndex + 5}>
     <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder, ...(tabletLandscape ? { padding: 16, gap: 10 } : {}) }}>
       <GuardedBlurView tier="card" intensity={48} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
       <View style={s.row}>
-        <Text style={[s.label, { flex: 1, minWidth: 0 }]}>{m.label} · {Math.round(sumMacros(foods).calories).toLocaleString()} kcal</Text>
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel={(sectionOpen ? 'Collapse ' : 'Expand ') + m.label} accessibilityState={{ expanded: sectionOpen }} onPress={() => { void hapticTabSelect(); setMealSectionOpen(current => ({ ...current, [sectionKey]: !sectionOpen })); }} style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 34 }}>
+          <Text style={[s.label, { flexShrink: 1, minWidth: 0 }]}>{m.label} · {Math.round(sumMacros(foods).calories).toLocaleString()} kcal</Text>
+          {sectionOpen ? <ChevronUp color={C.muted} size={20} /> : <ChevronDown color={C.muted} size={20} />}
+        </FeedbackPressable>
         <FeedbackPressable accessibilityRole="button" accessibilityLabel={'Add ' + m.label}
           onPress={() => { void hapticStrongSelection(); setMeal(m.id); setMode('Search'); setMessage(''); }}
           style={({ pressed }) => ({ minHeight: 34, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: C.bg === '#000000' ? 'rgba(255,138,61,0.14)' : 'rgba(232,93,4,0.10)', borderWidth: 1, borderColor: C.bg === '#000000' ? 'rgba(255,138,61,0.34)' : 'rgba(232,93,4,0.26)', paddingHorizontal: 13, opacity: pressed ? 0.82 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] })}>
           <Text style={{ color: C.coral, fontSize: 12.5, lineHeight: 17, fontWeight: '800', includeFontPadding: true }}>{'+ Add'}</Text>
         </FeedbackPressable>
       </View>
-      {foods.map(entry => <FeedbackPressable key={entry.id} accessibilityLabel={'Edit ' + entry.name} accessibilityHint='Long press to save or unsave' onPress={() => openPreview(entry, entry)} onLongPress={() => void toggleLike(entry)} style={[{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 72, width: '100%', minWidth: 0 }, n.mealAddStatus?.logId === entry.id && n.mealAddStatus.state !== 'failed' && { backgroundColor: C.cardInner, borderColor: C.green, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 8, paddingVertical: 7 }]}>
+      {sectionOpen && foods.map(entry => <FeedbackPressable key={entry.id} accessibilityLabel={'Edit ' + entry.name} accessibilityHint='Long press to save or unsave' onPress={() => openPreview(entry, entry)} onLongPress={() => void toggleLike(entry)} style={[{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 72, width: '100%', minWidth: 0 }, n.mealAddStatus?.logId === entry.id && n.mealAddStatus.state !== 'failed' && { backgroundColor: C.cardInner, borderColor: C.green, borderWidth: 1.5, borderRadius: 16, paddingHorizontal: 8, paddingVertical: 7 }]}>
         <View style={{ width: 48, height: 48, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}>
           <PrivateMealPhoto food={entry} size={48} />
         </View>
@@ -1646,7 +1648,7 @@ export default function LogScreen() {
           </View>
         </View>
       </FeedbackPressable>)}
-      {!foods.length && <EmptyState visual={<MealEmptyVisual />} title={`Nothing logged for ${m.label.toLowerCase()} yet`} message="Tap Add one to start this meal." />}
+      {sectionOpen && !foods.length && <EmptyState visual={<MealEmptyVisual />} title={`Nothing logged for ${m.label.toLowerCase()} yet`} message="Tap Add one to start this meal." />}
     </Card>
     </StaggeredGlassBlock>;
   });
@@ -1690,7 +1692,6 @@ export default function LogScreen() {
           <MicronutrientsCard entries={entries} />
           </Deferred>
         </>}
-    <Text style={[s.sub, { fontSize: 12 }]}>Fiber, sugar and micronutrients use entered values and ingredient quantities. Unknown nutrients stay blank.</Text>
   </>;
 
   const sliderRange = unit === 'gram'

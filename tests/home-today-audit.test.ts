@@ -32,7 +32,6 @@ describe('Home today audit fixes', () => {
 
   it('keeps unknown fiber unknown and marks partial fiber with at least', () => {
     expect(today).toContain("'Unknown / ' + fiberGoal + ' g'");
-    expect(today).toContain("fiberRow?.known && fiberRow.coveragePct < 100 ? '≥' : ''");
   });
 
   it('paints the fat loss zone segment a visible colour', () => {

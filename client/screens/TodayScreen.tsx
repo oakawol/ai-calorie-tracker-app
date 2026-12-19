@@ -304,7 +304,7 @@ export default function TodayScreen() {
   const fiberRow = micros.rows.find(row => row.key === 'fiber_g');
   const fiberDisplay = entries.length && fiberRow && !fiberRow.known
     ? 'Unknown / ' + fiberGoal + ' g'
-    : (entries.length && fiberRow?.known && fiberRow.coveragePct < 100 ? '≥' : '') + Math.round(micros.fiberG) + ' / ' + fiberGoal + ' g';
+    : Math.round(micros.fiberG) + ' / ' + fiberGoal + ' g';
 
   // Stable so the memoised routines card below only rerenders when its own
   // picked slices (routines, todayDate) change, not on every Home render.
@@ -454,7 +454,6 @@ export default function TodayScreen() {
               <View style={s.row}><Text style={s.sub}>{label}</Text><Text style={{ color, fontWeight: '800' }}>{pctLabel}</Text></View>
               <Progress value={(pct ?? 0) / 100} color={color} />
             </View>)}
-            <Text style={[s.sub, { fontSize: 12 }]}>Average of {micros.vitaminsKnown} known vitamins and {micros.mineralsKnown} known minerals. Unknown stays unknown.</Text>
             <LowChips low={micros.low} onPress={() => go('/log')} />
           </Card>
         </FeedbackPressable>

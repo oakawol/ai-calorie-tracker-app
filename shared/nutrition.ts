@@ -1,7 +1,14 @@
 import { localDate, weekDates } from './dates';
-import type { FoodLog, Goals, Macros, Profile, WeeklySummary } from './types';
+import type { FoodLog, Goals, Macros, MealType, Profile, WeeklySummary } from './types';
 import { bulkPlan, BULK_PROTEIN_MAX_G_PER_KG, BULK_PROTEIN_MIN_G_PER_KG } from './pace';
 import { bmrConstant, calculationBasis, calorieFloor } from './gender';
+export function mealForHour(hour: number): MealType {
+  if (hour >= 5 && hour < 11) return 'breakfast';
+  if (hour >= 11 && hour < 16) return 'lunch';
+  if (hour >= 19 && hour < 23) return 'dinner';
+  return 'snack';
+}
+export function mealForNow(now = new Date()): MealType { return mealForHour(now.getHours()); }
 export const ZERO_MACROS: Readonly<Macros> = Object.freeze({ calories: 0, protein: 0, carbs: 0, fat: 0 });
 function assertProfile(profile: Profile): void {
   if (![profile.age, profile.height, profile.weight, profile.targetWeight, profile.activity].every(Number.isFinite) ||

@@ -1,5 +1,5 @@
 import { foodHistoryKey } from './foodHistory';
-import { scaleMacros } from './nutrition';
+import { mealForHour, scaleMacros } from './nutrition';
 import type { Food, FoodHistoryEntry, FoodLog, Macros, MealType, WaterLog } from './types';
 
 export type ChatAction =
@@ -47,13 +47,6 @@ function numberValue(token: string | undefined): number | null {
   if (!token) return null;
   const value = WORD_NUMBERS[token] ?? Number(token);
   return Number.isFinite(value) ? value : null;
-}
-
-function mealForHour(hour: number): MealType {
-  if (hour >= 5 && hour < 11) return 'breakfast';
-  if (hour >= 11 && hour < 16) return 'lunch';
-  if (hour >= 19 && hour < 23) return 'dinner';
-  return 'snack';
 }
 
 function extractMeal(text: string): { meal?: MealType; rest: string } {

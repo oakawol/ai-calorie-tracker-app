@@ -114,7 +114,7 @@ export function formatMicroValue(value: number): string {
 }
 function percentLabel(exactPct: number | null, partial: boolean): string {
   if (exactPct === null) return 'Unknown';
-  const prefix = partial ? '≥' : '';
+  const prefix = '';
   if (exactPct > 0 && exactPct < 1) return prefix + '<1%';
   return prefix + Math.min(100, Math.round(exactPct)) + '%';
 }
