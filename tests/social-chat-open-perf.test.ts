@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-const roomChat = readFileSync('client/screens/RoomChatScreen.tsx', 'utf8');
+const roomChat = readFileSync('client/screens/RoomChatScreen.tsx', 'utf8').replace(/\r\n/g, '\n');
 
 describe('Social and chat open performance guards', () => {
   it('defers non-critical work behind interactions and one painted frame', () => {

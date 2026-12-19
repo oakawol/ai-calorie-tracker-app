@@ -523,6 +523,18 @@ export default function RoomProfile({
     );
   };
 
+  const mediaColumnWrapperStyle = useMemo(() => ({ gap: 2 }), []);
+  const mediaContentStyle = useMemo(() => ({ paddingBottom: insets.bottom + 18, gap: 2 }), [insets.bottom]);
+  const listContentStyle = useMemo(() => ({ paddingBottom: insets.bottom + 18 }), [insets.bottom]);
+  const renderMediaItem = useCallback(({ item }: { item: RoomMessage }) => (
+    <MediaThumb
+      roomId={room.id}
+      message={item}
+      size={mediaSize}
+      onPress={() => item.kind === 'video' ? openVideo(item) : onOpenImage(item)}
+    />
+  ), [mediaSize, onOpenImage, openVideo, room.id]);
+
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} presentationStyle="fullScreen">
       <View style={{ flex: 1, backgroundColor: dm.bg, paddingTop: insets.top }}>
@@ -532,8 +544,8 @@ export default function RoomProfile({
             data={current.items}
             keyExtractor={item => item.id}
             numColumns={3}
-            columnWrapperStyle={{ gap: 2 }}
-            contentContainerStyle={{ paddingBottom: insets.bottom + 18, gap: 2 }}
+            columnWrapperStyle={mediaColumnWrapperStyle}
+            contentContainerStyle={mediaContentStyle}
             ListHeaderComponent={header}
             ListEmptyComponent={empty}
             ListFooterComponent={footer}
@@ -543,21 +555,14 @@ export default function RoomProfile({
             maxToRenderPerBatch={8}
             windowSize={5}
             removeClippedSubviews={false}
-            renderItem={({ item }) => (
-              <MediaThumb
-                roomId={room.id}
-                message={item}
-                size={mediaSize}
-                onPress={() => item.kind === 'video' ? openVideo(item) : onOpenImage(item)}
-              />
-            )}
+            renderItem={renderMediaItem}
           />
         ) : tab === 'documents' ? (
           <FlatList
             key="documents"
             data={current.items}
             keyExtractor={item => item.id}
-            contentContainerStyle={{ paddingBottom: insets.bottom + 18 }}
+            contentContainerStyle={listContentStyle}
             ListHeaderComponent={header}
             ListEmptyComponent={empty}
             ListFooterComponent={footer}
@@ -574,7 +579,7 @@ export default function RoomProfile({
             key="links"
             data={linkEntries}
             keyExtractor={item => item.key}
-            contentContainerStyle={{ paddingBottom: insets.bottom + 18 }}
+            contentContainerStyle={listContentStyle}
             ListHeaderComponent={header}
             ListEmptyComponent={empty}
             ListFooterComponent={footer}

@@ -358,6 +358,25 @@ function rateLimit(key, limit, windowMs) {
   db.prepare('UPDATE rate SET count = count + 1 WHERE key = ?').run(key);
   return true;
 }
+const memoryRateBuckets = new Map();
+let lastMemoryRateCleanupAt = 0;
+function memoryRateLimit(key, limit, windowMs) {
+  const t = now();
+  if (memoryRateBuckets.size > 5000 || t - lastMemoryRateCleanupAt > 300000) {
+    lastMemoryRateCleanupAt = t;
+    for (const [k, entry] of memoryRateBuckets) {
+      if (t - entry.start > entry.windowMs) memoryRateBuckets.delete(k);
+    }
+  }
+  const existing = memoryRateBuckets.get(key);
+  if (!existing || t - existing.start > windowMs) {
+    memoryRateBuckets.set(key, { count: 1, start: t, windowMs });
+    return true;
+  }
+  if (existing.count >= limit) return false;
+  existing.count += 1;
+  return true;
+}
 function rateLimitRefund(key) {
   db.prepare('UPDATE rate SET count = MAX(0, count - 1) WHERE key = ?').run(key);
 }
@@ -4153,8 +4172,12 @@ function broadcastToRoom(roomId, payload, exceptUserId = null) {
   // the recipient app is open outside the room or its ack races a send.
   // Read stays separate and only changes when the room is opened.
   if (payload?.type === 'message' && payload.message?.createdAt) {
-    for (const userId of reached) markRoomDelivered(roomId, userId, payload.message.createdAt);
-    const others = roomMembers(roomId).filter(member => member.user_id !== payload.message.userId
+    const deliveredSet = new Set(reached);
+    if (deliveredSet.size) {
+      for (const userId of deliveredSet) markRoomDelivered(roomId, userId, payload.message.createdAt);
+    }
+    const freshMembers = deliveredSet.size ? roomMembers(roomId) : members;
+    const others = freshMembers.filter(member => member.user_id !== payload.message.userId
       && (member.joined_at || 0) <= payload.message.createdAt);
     payload.message.read = others.length > 0 && others.every(member => member.last_read_at >= payload.message.createdAt);
     payload.message.delivered = payload.message.read || (others.length > 0
@@ -8142,8 +8165,8 @@ const server = http.createServer(async (req, res) => {
         // Coarse limit before buffering a large body. The strict
         // 120 per minute check stays after dedup below so a duplicate
         // resend is still deduped and legit sends keep their budget.
-        if (!rateLimit(`room-message-body:${user.id}`, 240, 60000)
-          || !rateLimit(`room-message-body-ip:${ip}`, 600, 60000)) {
+        if (!memoryRateLimit(`room-message-body:${user.id}`, 240, 60000)
+          || !memoryRateLimit(`room-message-body-ip:${ip}`, 600, 60000)) {
           return json(res, 429, { error: 'Too many messages too quickly. Please wait a minute.' });
         }
         const body = await readBody(req, Math.ceil((ROOM_IMAGE_MAX_BYTES + ROOM_LENS_OVERLAY_MAX_BYTES) * 1.4) + 65536);
@@ -8301,7 +8324,7 @@ const server = http.createServer(async (req, res) => {
 
         if (req.method === 'GET' && (action === 'link-image' || action === 'link-favicon')) {
           if (row.deleted) return json(res, 404, { error: 'Link preview image not found.' });
-          if (!rateLimit(`room-link-image:${user.id}`, 1200, 3600000)) return json(res, 429, { error: 'Too many link preview requests.' });
+          if (!memoryRateLimit(`room-link-image:${user.id}`, 1200, 3600000)) return json(res, 429, { error: 'Too many link preview requests.' });
           const filePath = await linkPreviewAsset(row, action === 'link-favicon' ? 'favicon' : 'image');
           if (!filePath) return json(res, 404, { error: 'Link preview image not found.' });
           let stat;
@@ -8324,7 +8347,7 @@ const server = http.createServer(async (req, res) => {
           return res.end(buffer);
         }
         if (req.method === 'GET' && action === 'thumb') {
-          if (!rateLimit(`room-thumb:${user.id}`, 2400, 3600000)) return json(res, 429, { error: 'Too many photo previews.' });
+          if (!memoryRateLimit(`room-thumb:${user.id}`, 2400, 3600000)) return json(res, 429, { error: 'Too many photo previews.' });
           if (row.deleted) return json(res, 404, { error: 'Thumbnail not found.' });
           const signedThumb = signedImageUrl(row, 'thumb');
           if (signedThumb) {
@@ -9182,9 +9205,9 @@ const server = http.createServer(async (req, res) => {
       if (!sharedRoom) return json(res, 404, { error: 'Profile photo not found.' });
       const row = db.prepare('SELECT bytes, updated_at FROM profile_photos WHERE user_id = ?').get(targetUserId);
       if (!row) return json(res, 404, { error: 'Profile photo not found.' });
-      if (!rateLimit(`profile-photo-download:${user.id}`, 900, 3600000)) return json(res, 429, { error: 'Too many profile photo downloads. Wait a few minutes.' });
+      if (!memoryRateLimit(`profile-photo-download:${user.id}`, 900, 3600000)) return json(res, 429, { error: 'Too many profile photo downloads. Wait a few minutes.' });
       let buffer;
-      try { buffer = fs.readFileSync(profilePhotoPath(targetUserId)); }
+      try { buffer = await fs.promises.readFile(profilePhotoPath(targetUserId)); }
       catch { return json(res, 404, { error: 'Profile photo not found.' }); }
       res.writeHead(200, {
         'Content-Type': 'image/jpeg',
@@ -9252,9 +9275,9 @@ const server = http.createServer(async (req, res) => {
         try { fs.unlinkSync(photoPathFor(user.id, row.id)); } catch {}
         return json(res, 200, { ok: true });
       }
-      if (!rateLimit(`photo-download:${user.id}`, 600, 3600000)) return json(res, 429, { error: 'Too many photo downloads. Wait a few minutes.' });
+      if (!memoryRateLimit(`photo-download:${user.id}`, 600, 3600000)) return json(res, 429, { error: 'Too many photo downloads. Wait a few minutes.' });
       let buffer;
-      try { buffer = fs.readFileSync(photoPathFor(user.id, row.id)); }
+      try { buffer = await fs.promises.readFile(photoPathFor(user.id, row.id)); }
       catch { return json(res, 404, { error: 'Photo not found.' }); }
       res.writeHead(200, {
         'Content-Type': row.mime_type,

@@ -227,10 +227,24 @@ export default React.memo(function IndoreWeather() {
                   </View>)}
                 </View>
               </View>
-            </> : <View style={{ alignItems: 'center', gap: 10, paddingVertical: 24 }}>
-              {loading ? <ActivityIndicator color={C.blue} /> : <Cloud color={C.muted} size={38} />}
-              <Text style={{ color: C.text, fontSize: 17, lineHeight: 22, fontWeight: '900', textAlign: 'center' }}>{loading ? 'Loading weather' : 'Weather unavailable'}</Text>
-              <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, fontWeight: '700', textAlign: 'center' }}>{loading ? 'No temperature is shown until real weather arrives.' : 'Check your internet and tap refresh.'}</Text>
+            </> : loading ? <View style={{ gap: 12, paddingVertical: 14 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <View style={{ width: 64, height: 64, borderRadius: 20, backgroundColor: glassTokens(C).inner }} />
+                <View style={{ flex: 1, gap: 8 }}>
+                  <View style={{ width: '52%', height: 28, borderRadius: 10, backgroundColor: glassTokens(C).inner }} />
+                  <View style={{ width: '36%', height: 14, borderRadius: 7, backgroundColor: glassTokens(C).inner }} />
+                </View>
+              </View>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 6, marginTop: 4 }}>
+                {[0, 1, 2, 3, 4].map(i => (
+                  <View key={i} style={{ flex: 1, height: 62, borderRadius: 14, backgroundColor: glassTokens(C).inner }} />
+                ))}
+              </View>
+              <Text style={{ color: C.muted, fontSize: 12.5, lineHeight: 18, fontWeight: '700', textAlign: 'center' }}>No temperature is shown until real weather arrives.</Text>
+            </View> : <View style={{ alignItems: 'center', gap: 10, paddingVertical: 24 }}>
+              <Cloud color={C.muted} size={38} />
+              <Text style={{ color: C.text, fontSize: 17, lineHeight: 22, fontWeight: '900', textAlign: 'center' }}>Weather unavailable</Text>
+              <Text style={{ color: C.muted, fontSize: 13, lineHeight: 18, fontWeight: '700', textAlign: 'center' }}>Check your internet and tap refresh.</Text>
             </View>}
 
             <FeedbackPressable accessibilityRole="button" accessibilityLabel="Refresh Indore weather" disabled={refreshing} onPress={() => { void hapticButtonPress(); void refresh(true); }} style={({ pressed }) => ({ minHeight: 44, borderRadius: 999, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, opacity: refreshing ? 0.65 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] })}>

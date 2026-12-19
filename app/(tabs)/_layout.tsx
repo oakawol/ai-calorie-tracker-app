@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Redirect, Tabs, router, usePathname } from 'expo-router';
-import { AccessibilityInfo, ActivityIndicator, Animated, Easing, PanResponder, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, PanResponder, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Apple, ArrowUpRight, ChartNoAxesCombined, CircleUserRound, Flame, LayoutDashboard, MessagesSquare, Sparkles, X } from 'lucide-react-native';
 import ProfileAvatar from '../../client/ProfileAvatar';
@@ -246,7 +246,17 @@ export default function TabLayout() {
       <TabHeader desktop={desktop} tabletLandscape={tabletLandscape} width={width} immersive={immersive} immersiveAnim={immersiveAnim} isDark={isDark} colors={colors} currentLabel={currentLabel} streakCurrent={n.streak.current} {...profileChrome} />
       {n.error && <ErrorBannerRow message={n.error} onDismiss={n.dismissError} colors={colors} />}
       <View style={{ flex: 1, width: '100%', maxWidth: tabletLandscape ? TABLET_CONTENT_MAX_WIDTH : 1320, alignSelf: 'center', minHeight: 0, minWidth: 0, marginTop: !desktop && fullBleed ? -(58 + insets.top) : 0, paddingBottom: !desktop && !immersive && !fullBleed ? (navLayout.classic ? 78 + insets.bottom : Math.max(104, insets.bottom + 92)) : 0 }}>
-        {n.ready ? <View style={{ flex: 1 }}><TabNavigator bg={colors.bg} /></View> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 15 }}><ActivityIndicator color={colors.coral} /><Text style={{ color: colors.muted, fontSize: 13 }}>Getting your diary ready…</Text></View>}
+        {n.ready ? <View style={{ flex: 1 }}><TabNavigator bg={colors.bg} /></View> : (
+          <View style={{ flex: 1, paddingHorizontal: 18, paddingTop: 22, gap: 16 }}>
+            <View style={{ width: '48%', height: 28, borderRadius: 10, backgroundColor: isDark ? 'rgba(255,255,255,0.065)' : 'rgba(15,23,42,0.05)' }} />
+            <View style={{ height: 148, borderRadius: 24, backgroundColor: isDark ? 'rgba(255,255,255,0.065)' : 'rgba(15,23,42,0.05)' }} />
+            <View style={{ flexDirection: 'row', gap: 12 }}>
+              <View style={{ flex: 1, height: 112, borderRadius: 22, backgroundColor: isDark ? 'rgba(255,255,255,0.065)' : 'rgba(15,23,42,0.05)' }} />
+              <View style={{ flex: 1, height: 112, borderRadius: 22, backgroundColor: isDark ? 'rgba(255,255,255,0.065)' : 'rgba(15,23,42,0.05)' }} />
+            </View>
+            <Text style={{ color: colors.muted, fontSize: 12.5, textAlign: 'center', marginTop: 4 }}>Getting your diary ready…</Text>
+          </View>
+        )}
       </View>
       {!desktop && <MobileTabBar tabletLandscape={tabletLandscape} colors={colors} isDark={isDark} immersive={immersive} immersiveAnim={immersiveAnim} pillX={pillX} tabWidth={tabWidth} activeIndex={activeIndex} previewIndex={previewIndex} onTabPress={onTabPress} panHandlers={pillPan.panHandlers} onBarLayout={onBarLayout} navClassic={navLayout.classic} navLeft={navLayout.left} navRight={navLayout.right} navBottom={navLayout.bottom} navBorderRadius={navLayout.borderRadius} navPadding={navLayout.padding} navPaddingBottom={navLayout.paddingBottom} tabletNavbarLeftValue={tabletNavbarLeft(width)} tabletNavbarWidthValue={tabletNavbarWidth(width)} />}
       {desktop && <FloatingAdd variant="floating" />}
