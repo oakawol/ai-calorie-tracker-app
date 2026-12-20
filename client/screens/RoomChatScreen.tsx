@@ -6,7 +6,36 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
-import { Ban, Bell, BellOff, Camera, Globe, ChevronLeft, ChevronRight, Check, CheckCheck, Download, FileText, Image as ImageIcon, Mic, MoreHorizontal, Copy, Pause, Pin, Play, RotateCw, Square, Video, Plus, Search, Send, Trash2, Users, X, Footprints, Sticker, Gamepad2 } from 'lucide-react-native';
+import Ban from 'lucide-react-native/icons/ban';
+import Bell from 'lucide-react-native/icons/bell';
+import BellOff from 'lucide-react-native/icons/bell-off';
+import Camera from 'lucide-react-native/icons/camera';
+import Globe from 'lucide-react-native/icons/globe';
+import ChevronLeft from 'lucide-react-native/icons/chevron-left';
+import ChevronRight from 'lucide-react-native/icons/chevron-right';
+import Check from 'lucide-react-native/icons/check';
+import CheckCheck from 'lucide-react-native/icons/check-check';
+import Download from 'lucide-react-native/icons/download';
+import FileText from 'lucide-react-native/icons/file-text';
+import ImageIcon from 'lucide-react-native/icons/image';
+import Mic from 'lucide-react-native/icons/mic';
+import MoreHorizontal from 'lucide-react-native/icons/more-horizontal';
+import Copy from 'lucide-react-native/icons/copy';
+import Pause from 'lucide-react-native/icons/pause';
+import Pin from 'lucide-react-native/icons/pin';
+import Play from 'lucide-react-native/icons/play';
+import RotateCw from 'lucide-react-native/icons/rotate-cw';
+import Square from 'lucide-react-native/icons/square';
+import Video from 'lucide-react-native/icons/video';
+import Plus from 'lucide-react-native/icons/plus';
+import Search from 'lucide-react-native/icons/search';
+import Send from 'lucide-react-native/icons/send';
+import Trash2 from 'lucide-react-native/icons/trash-2';
+import Users from 'lucide-react-native/icons/users';
+import X from 'lucide-react-native/icons/x';
+import Footprints from 'lucide-react-native/icons/footprints';
+import Sticker from 'lucide-react-native/icons/sticker';
+import Gamepad2 from 'lucide-react-native/icons/gamepad-2';
 import { useNutritionPick } from '../../src/store';
 import FastImage from '../FastImage';
 import AnimatedChatWallpaper from '../AnimatedChatWallpaper';
@@ -82,8 +111,8 @@ import { videoUploadProgress } from '../../shared/videoUpload';
 import { clearRoomCache, loadCachedRoomMessages, loadCachedRooms, removeCachedRoom, saveCachedRoomMessages, saveCachedRooms } from '../../src/lib/roomCache';
 import { cachedAvatarUriSync, hasExactCachedAvatar, loadCachedAvatarUri } from '../../src/lib/avatarCache';
 import { clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
-import { applyHiddenToRooms, applyMessageToRooms, applyRoomFieldToRooms, clearUnreadInRooms, mergeCachedWithFresh, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
-import { countNotViewed, deriveUnreadAnchor, UNREAD_ACCENT, unreadMessageIds, viewedReadAt, type UnreadAnchor } from '../../shared/unreadChat';
+import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, mergeCachedWithFresh, mergeFetchedMessages, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
+import { countNotViewed, deriveUnreadAnchor, remainingMentionUnread, shownAlbumMessages, UNREAD_ACCENT, unreadMessageIds, viewedReadAt, type UnreadAnchor } from '../../shared/unreadChat';
 import { setSocialUnread } from '../../shared/socialUnread';
 
 function isEmojiOnly(text: string): boolean {
@@ -1967,6 +1996,25 @@ export default function RoomChatScreen() {
   const viewedIdsRef = useRef<Set<string>>(new Set());
   const lastMarkedReadRef = useRef(0);
   const readMarkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // A viewed read mark waits 450ms so scrolling batches into one
+  // request. Leaving or switching rooms inside that window used to
+  // drop it: the exit path cleared the timer, and the next room's
+  // viewable handler cleared it too. The pending mark is kept here
+  // and flushed on leave and on switch instead.
+  const pendingReadRef = useRef<{ roomId: string; at: number; prevReadAt: number } | null>(null);
+  const flushPendingRead = useCallback(() => {
+    if (readMarkTimerRef.current) { clearTimeout(readMarkTimerRef.current); readMarkTimerRef.current = null; }
+    const pending = pendingReadRef.current;
+    pendingReadRef.current = null;
+    if (!pending) return;
+    void markRoomRead(pending.roomId, pending.at).catch(() => {
+      // Only roll back the in-memory mark if this room is still open
+      // and nothing newer was marked since.
+      if (activeRoomRef.current === pending.roomId && lastMarkedReadRef.current === pending.at) {
+        lastMarkedReadRef.current = pending.prevReadAt;
+      }
+    });
+  }, []);
   const positionedKeyRef = useRef('');
   const openingSettleUntilRef = useRef(0);
   const scrollToIndexRetryRef = useRef(0);
@@ -2058,17 +2106,14 @@ export default function RoomChatScreen() {
       const done = mine.find(record => record.state === 'done' && record.roomId === activeRoomRef.current && !refreshedDoneIds.has(record.clientMessageId));
       if (done) {
         refreshedDoneIds.add(done.clientMessageId);
+        const atFetchStart = messagesRef.current;
         void roomMessages(done.roomId, undefined, undefined, ROOM_CACHE_FIRST_PAGE).then(result => {
           if (activeRoomRef.current !== done.roomId) return;
-          setMessages(current => {
-            const merged = [...current];
-            for (const message of result.messages) {
-              const index = merged.findIndex(item => item.id === message.id || (!!message.clientMessageId && item.clientMessageId === message.clientMessageId));
-              if (index >= 0) merged[index] = mergeRoomMessageReceiptState(merged[index], message);
-              else merged.push(message);
-            }
-            return merged.sort((a, b) => a.createdAt - b.createdAt);
-          });
+          setMessages(current => mergeFetchedMessages(current, result.messages, atFetchStart)
+            .map(item => mergeRoomMessageReceiptState(
+              current.find(old => old.id === item.id || (!!item.clientMessageId && old.clientMessageId === item.clientMessageId)),
+              item,
+            )));
         }).catch(() => undefined);
       }
     });
@@ -2172,10 +2217,11 @@ export default function RoomChatScreen() {
   // Back is instant with no reverse animation. The back button, swipe back
   // and Android back all land on the Social list right away.
   const leaveChat = useCallback(() => {
+    flushPendingRead();
     void hapticTabSelect();
     setChatImmersive(false);
     setLeavingChat(true);
-  }, []);
+  }, [flushPendingRead]);
   useEffect(() => {
     if (!activeRoomId && !showAiChat) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -2281,11 +2327,18 @@ export default function RoomChatScreen() {
         // flight. Its server snapshot predates that change, so the
         // local count wins for this room and stays stamped for the
         // next refresh to confirm.
+        // A socket message that landed while this refresh was in
+        // flight is newer than the fetched preview. Keep it instead
+        // of regressing the room list to the older last message.
+        const keepLocalPreview = previous.lastMessage
+          && (!room.lastMessage || previous.lastMessage.createdAt > room.lastMessage.createdAt)
+          ? previous.lastMessage
+          : room.lastMessage;
         if (local && local.seq > (options.unreadSeqAtStart ?? 0)) {
-          return { ...room, unread: local.unread, mentionUnread: local.mentionUnread };
+          return { ...room, lastMessage: keepLocalPreview, unread: local.unread, mentionUnread: local.mentionUnread };
         }
         localUnreadRef.current.delete(room.id);
-        return room;
+        return keepLocalPreview === room.lastMessage ? room : { ...room, lastMessage: keepLocalPreview };
       }
       // Default: room field updates (wallpaper, icon, mute, presence)
       // carry a room snapshot whose unread may be stale. Never let
@@ -2331,7 +2384,22 @@ export default function RoomChatScreen() {
     }
   }, [signedIn, applyRooms]);
 
+  // A socket message or a notification tap can name a room this
+  // phone has not loaded yet (joined or created on another device).
+  // Refresh the room list so it appears, throttled so a burst of
+  // messages in that room is one fetch, not one per message.
+  const unknownRoomRefreshAtRef = useRef(0);
+  const refreshForUnknownRoom = useCallback(() => {
+    const now = Date.now();
+    if (now - unknownRoomRefreshAtRef.current < 5000) return;
+    unknownRoomRefreshAtRef.current = now;
+    void refreshRooms().catch(() => undefined);
+  }, [refreshRooms]);
+
   const openRoom = useCallback(async (room: ChatRoom) => {
+    // Send the previous room's pending read mark now, before its
+    // timer or in-memory mark is replaced by the new room.
+    flushPendingRead();
     if (activeRoomRef.current) draftsByRoomRef.current.set(activeRoomRef.current, draftRef.current);
     // A voice recording or preview belongs to the previous room.
     // Switching rooms cancels it instead of sending it to the new
@@ -2409,18 +2477,20 @@ export default function RoomChatScreen() {
       setLoading(true);
       setUpdating(false);
     }
+    const atFetchStart = [...cachedMessages, ...queuedHere()];
     try {
       const result = await roomMessages(room.id, undefined, undefined, ROOM_CACHE_FIRST_PAGE);
       if (openRoomTokenRef.current !== token) return;
       const merged = mergeCachedWithFresh(cachedMessages, result.messages, queuedHere());
       setFreshIds(new Set(cachedMessages.length ? merged.freshIds : []));
       setMessages(current => {
-        const socketOnly = current.filter(item => !item.queued && !merged.messages.some(entry => entry.id === item.id));
-        const withReceipts = merged.messages.map(item => mergeRoomMessageReceiptState(
+        // Socket updates that landed while this fetch was in flight
+        // are newer than its snapshot and must not be overwritten.
+        const withFreshness = mergeFetchedMessages(current, merged.messages, atFetchStart);
+        return withFreshness.map(item => mergeRoomMessageReceiptState(
           current.find(old => old.id === item.id || (!!item.clientMessageId && old.clientMessageId === item.clientMessageId)),
           item,
         ));
-        return [...withReceipts, ...socketOnly].sort((a, b) => a.createdAt - b.createdAt);
       });
       setHasMore(result.hasMore);
       setPinnedIds(result.pinnedMessageIds ?? room.pinnedMessageIds ?? []);
@@ -2449,7 +2519,7 @@ export default function RoomChatScreen() {
     } finally {
       if (openRoomTokenRef.current === token) { setLoading(false); setUpdating(false); }
     }
-  }, [applyMusic, applyRooms, cancelVoiceSession, queuedToMessage]);
+  }, [applyMusic, applyRooms, cancelVoiceSession, flushPendingRead, queuedToMessage]);
   useEffect(() => {
     const previous = accountRef.current;
     if (previous && previous !== accountId) {
@@ -2459,6 +2529,8 @@ export default function RoomChatScreen() {
       clearRoomThumbCache();
       roomsRef.current = [];
       meRef.current = '';
+      if (readMarkTimerRef.current) { clearTimeout(readMarkTimerRef.current); readMarkTimerRef.current = null; }
+      pendingReadRef.current = null;
       localUnreadRef.current.clear();
       setSocialUnread(0);
       cancelVoiceSession();
@@ -2491,8 +2563,12 @@ export default function RoomChatScreen() {
     if (room) {
       consumePendingChatRoom();
       void openRoom(room);
+    } else {
+      // The tapped room is not in the loaded list yet. Refresh so
+      // it can open instead of silently doing nothing.
+      refreshForUnknownRoom();
     }
-  }, [signedIn, openRoom]);
+  }, [signedIn, openRoom, refreshForUnknownRoom]);
 
   useEffect(() => {
     tryOpenPendingRoom();
@@ -2541,6 +2617,9 @@ export default function RoomChatScreen() {
     const socket = connectRoomSocket(event => {
       if (event.type === 'message') {
         socketRef.current?.sendDelivered(event.roomId, event.message.createdAt);
+        if (activeRoomRef.current !== event.roomId && !roomsRef.current.some(room => room.id === event.roomId)) {
+          refreshForUnknownRoom();
+        }
         if (!event.message.deleted && !isHeavyRoom(roomsRef.current.find(room => room.id === event.roomId))) primeRoomMediaCache(event.roomId, [event.message], { media: false });
         if (activeRoomRef.current === event.roomId) {
           setMessages(current => {
@@ -2592,6 +2671,9 @@ export default function RoomChatScreen() {
       }
       if (event.type === 'message_update') {
         if (event.message.deleted) removeCachedRoomMedia(event.roomId, event.message);
+        // Keep the Social list preview in step with edits, deletes
+        // and other updates, not only the open chat.
+        applyRooms(applyMessageUpdateToRooms(roomsRef.current, event.message));
         if (activeRoomRef.current === event.roomId) {
           setMessages(current => current.map(item => item.id === event.message.id ? mergeRoomMessageReceiptState(item, event.message) : item));
           if (event.reactionBurst && event.reactionBurst.userId !== meRef.current) {
@@ -2658,7 +2740,17 @@ export default function RoomChatScreen() {
         }
       }
       if (event.type === 'read' && event.userId === meRef.current && activeRoomRef.current !== event.roomId) {
-        applyRooms(clearUnreadInRooms(roomsRef.current, event.roomId), undefined, { unread: 'local' });
+        const room = roomsRef.current.find(item => item.id === event.roomId);
+        if (!room) {
+          refreshForUnknownRoom();
+        } else if (!room.lastMessage || event.at >= room.lastMessage.createdAt) {
+          applyRooms(clearUnreadInRooms(roomsRef.current, event.roomId), undefined, { unread: 'local' });
+        } else {
+          // Partial read on another device: newer messages are still
+          // unread. Refresh for the exact counts instead of clearing
+          // the whole badge.
+          void refreshRooms().catch(() => undefined);
+        }
       }
       if (event.type === 'wallpaper') applyRooms(applyRoomFieldToRooms(roomsRef.current, event.roomId, 'wallpaper', event.wallpaper));
       if (event.type === 'room_icon') applyRooms(applyRoomFieldToRooms(roomsRef.current, event.roomId, 'icon', event.icon));
@@ -2674,17 +2766,14 @@ export default function RoomChatScreen() {
         void roomMusicState(roomId).then(next => {
           if (activeRoomRef.current === roomId) applyMusic(next);
         }).catch(() => undefined);
+        const atFetchStart = messagesRef.current;
         void roomMessages(roomId, undefined, undefined, ROOM_CACHE_FIRST_PAGE).then(result => {
           if (activeRoomRef.current !== roomId) return;
-          setMessages(current => {
-            const fetchedIds = new Set(result.messages.map(item => item.id));
-            const localOnly = current.filter(item => !fetchedIds.has(item.id));
-            const fetched = result.messages.map(item => mergeRoomMessageReceiptState(
+          setMessages(current => mergeFetchedMessages(current, result.messages, atFetchStart)
+            .map(item => mergeRoomMessageReceiptState(
               current.find(old => old.id === item.id || (!!item.clientMessageId && old.clientMessageId === item.clientMessageId)),
               item,
-            ));
-            return [...fetched, ...localOnly].sort((a, b) => a.createdAt - b.createdAt);
-          });
+            )));
         }).catch(() => undefined);
       }
     });
@@ -2783,12 +2872,19 @@ export default function RoomChatScreen() {
     if (!roomId) return;
     let changed = false;
     const viewableMessages: RoomMessage[] = [];
+    // Album grid shows only the first tiles (4 in heavy safe mode).
+    // Only shown photos count as viewed; hidden album photos stay
+    // unread instead of clearing with the row.
+    const room = roomsRef.current.find(item => item.id === roomId);
+    const heavy = Boolean(room?.largeAlbum) || (room?.imageCount ?? 0) >= 50
+      || messagesRef.current.filter(message => message.kind === 'image' && !message.deleted).length >= 10;
     for (const entry of info.viewableItems) {
       const item = entry.item;
       if (item.kind === 'message') viewableMessages.push(item.message);
-      else if (item.kind === 'album') viewableMessages.push(...item.messages.slice(0, 4));
+      else if (item.kind === 'album') viewableMessages.push(...shownAlbumMessages(item.messages, heavy));
       const ids = item.kind === 'message' ? [item.message.id]
-        : item.kind === 'album' || item.kind === 'stack' ? item.messages.map(message => message.id)
+        : item.kind === 'album' ? shownAlbumMessages(item.messages, heavy).map(message => message.id)
+        : item.kind === 'stack' ? item.messages.map(message => message.id)
         : [];
       for (const id of ids) {
         if (!viewedIdsRef.current.has(id)) { viewedIdsRef.current.add(id); changed = true; }
@@ -2802,25 +2898,30 @@ export default function RoomChatScreen() {
       // Unloaded unread messages were counted when the anchor was
       // set. New arrivals join ids, so they raise the remaining
       // count instead of shrinking the unloaded estimate.
-      const remaining = countNotViewed(ids, viewedIdsRef.current)
-        + (anchor.unloadedCount ?? Math.max(0, anchor.count - ids.length));
+      const unloadedCount = anchor.unloadedCount ?? Math.max(0, anchor.count - ids.length);
+      const remaining = countNotViewed(ids, viewedIdsRef.current) + unloadedCount;
       setNewBelowCount(remaining);
       applyRoomsRef.current(
-        roomsRef.current.map(room => (room.id === roomId ? { ...room, unread: remaining, mentionUnread: remaining ? room.mentionUnread : 0 } : room)),
+        roomsRef.current.map(room => (room.id === roomId ? {
+          ...room,
+          unread: remaining,
+          mentionUnread: remainingMentionUnread(
+            messagesRef.current, ids, viewedIdsRef.current, meRef.current, room.mentionUnread ?? 0, unloadedCount,
+          ),
+        } : room)),
         undefined,
         { unread: 'local' },
       );
     }
     const at = viewedReadAt(messagesRef.current, viewedIdsRef.current, lastMarkedReadRef.current, meRef.current);
     if (at > lastMarkedReadRef.current) {
-      const prevReadAt = lastMarkedReadRef.current;
+      const prevReadAt = pendingReadRef.current?.roomId === roomId
+        ? pendingReadRef.current.prevReadAt
+        : lastMarkedReadRef.current;
       lastMarkedReadRef.current = at;
+      pendingReadRef.current = { roomId, at, prevReadAt };
       if (readMarkTimerRef.current) clearTimeout(readMarkTimerRef.current);
-      readMarkTimerRef.current = setTimeout(() => {
-        void markRoomRead(roomId, at).catch(() => {
-          if (lastMarkedReadRef.current === at) lastMarkedReadRef.current = prevReadAt;
-        });
-      }, 450);
+      readMarkTimerRef.current = setTimeout(() => { flushPendingRead(); }, 450);
     }
   }).current;
   const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 35 }).current;
@@ -3728,38 +3829,25 @@ export default function RoomChatScreen() {
 
   const applyWallpaperPreset = (id: string) => act(async () => {
     if (!activeRoom) return;
-    const theme = findChatTheme(id);
+    const roomId = activeRoom.id;
     try {
-      const result = await setRoomWallpaperPreset(activeRoom.id, id as RoomWallpaperPresetId);
-      applyRooms(roomsRef.current.map(room => room.id === activeRoom.id ? result.room : room));
-      setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, result.message]);
+      const result = await setRoomWallpaperPreset(roomId, id as RoomWallpaperPresetId);
+      applyRooms(roomsRef.current.map(room => room.id === roomId ? result.room : room));
+      if (activeRoomRef.current === roomId) {
+        setMessages(current => current.some(item => item.id === result.message.id) ? current : [...current, result.message]);
+      }
       saveWallpaper({ kind: 'preset', id });
       setShowWallpaper(false);
-    } catch {
-      saveWallpaper({ kind: 'preset', id });
-      const label = theme?.label || id;
-      const localSystem: RoomMessage = {
-        id: `local-wp-${Date.now()}`,
-        roomId: activeRoom.id,
-        userId: me,
-        senderName: n.profile.displayName || 'You',
-        kind: 'system',
-        text: `${n.profile.displayName || 'You'} changed the chat wallpaper to ${label}`,
-        replyTo: null,
-        bytes: 0,
-        durationMs: 0,
-        deleted: false,
-        delivered: true,
-        read: true,
-        createdAt: Date.now(),
-        reactions: [],
-      };
-      applyRooms(roomsRef.current.map(room => room.id === activeRoom.id ? { ...room, wallpaper: { kind: 'preset', id: id as RoomWallpaperPresetId, updatedAt: Date.now() } } : room));
-      setMessages(current => [...current, localSystem]);
-      setShowWallpaper(false);
+    } catch (e) {
+      // Honest failure: the wallpaper is shared with the whole room,
+      // so a failed request changed nothing for anyone. Do not fake
+      // a local wallpaper or a system message saying it changed.
+      // Keep the sheet open so the user can retry.
+      const message = e instanceof Error ? e.message : 'Wallpaper could not be changed. Please try again.';
+      setError(message);
+      showToast('Wallpaper could not be changed. Please try again.');
     }
   });
-
   const pickWallpaperPhoto = () => act(async () => {
     if (!activeRoom) return;
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -5299,7 +5387,7 @@ export default function RoomChatScreen() {
   return (
     <ChatTransition leaving={leavingChat} onExited={() => {
       openRoomTokenRef.current += 1;
-      if (readMarkTimerRef.current) { clearTimeout(readMarkTimerRef.current); readMarkTimerRef.current = null; }
+      flushPendingRead();
       if (typingTimer.current) { clearTimeout(typingTimer.current); typingTimer.current = null; }
       if (activeRoomRef.current) {
         draftsByRoomRef.current.set(activeRoomRef.current, draftRef.current);
@@ -6070,18 +6158,28 @@ export default function RoomChatScreen() {
         onDeleteForMe={() => {
           const target = actionFor;
           if (!target || target.userId === me || target.deleted) return;
+          const roomId = activeRoom.id;
           setActionFor(null);
           void act(async () => {
-            await deleteRoomMessageForMe(activeRoom.id, target.id);
-            removeCachedRoomMedia(activeRoom.id, target);
-            setMessages(current => current.filter(item => item.id !== target.id));
-            setPinnedIds(current => current.filter(id => id !== target.id));
-            if (replyTo?.id === target.id) setReplyTo(null);
+            await deleteRoomMessageForMe(roomId, target.id);
+            removeCachedRoomMedia(roomId, target);
+            // The user may have switched rooms while this ran. Only
+            // touch the open chat if it is still this room.
+            if (activeRoomRef.current === roomId) {
+              setMessages(current => current.filter(item => item.id !== target.id));
+              setPinnedIds(current => current.filter(id => id !== target.id));
+              if (replyTo?.id === target.id) setReplyTo(null);
+            }
             showToast('Deleted for you', {
               label: 'Undo delete for me',
               onPress: () => void act(async () => {
-                const restored = await undoDeleteRoomMessageForMe(activeRoom.id, target.id);
-                if (restored) setMessages(current => current.some(item => item.id === restored.id) ? current : [...current, restored].sort((a, b) => a.createdAt - b.createdAt));
+                const restored = await undoDeleteRoomMessageForMe(roomId, target.id);
+                // Undo can be tapped after switching rooms. Restore
+                // on the server always, but never insert the message
+                // into a different room's open chat.
+                if (restored && activeRoomRef.current === roomId) {
+                  setMessages(current => current.some(item => item.id === restored.id) ? current : [...current, restored].sort((a, b) => a.createdAt - b.createdAt));
+                }
                 void refreshRooms().catch(() => undefined);
               }),
             });

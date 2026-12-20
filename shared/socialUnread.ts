@@ -15,9 +15,13 @@ export function getSocialUnreadRevision(): number {
 export function setSocialUnread(value: number, expectedRevision?: number): boolean {
   if (expectedRevision !== undefined && expectedRevision !== revision) return false;
   const next = Math.max(0, Math.floor(value));
+  // Bump the revision even when the total is unchanged. This write is
+  // newer information than any poll that started before it (the rooms
+  // behind the same total may have swapped), so that poll must not
+  // apply its older snapshot afterwards.
+  revision += 1;
   if (next === total) return true;
   total = next;
-  revision += 1;
   listeners.forEach(listener => listener(total));
   return true;
 }

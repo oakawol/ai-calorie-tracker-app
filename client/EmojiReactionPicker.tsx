@@ -1,9 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Keyboard, PanResponder, StyleSheet, Text, TextInput, useColorScheme, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Car, Clock, Flag, Lightbulb, PawPrint, Search, Shapes, Smile, Trophy, UtensilsCrossed, X } from 'lucide-react-native';
+import Car from 'lucide-react-native/icons/car';
+import Clock from 'lucide-react-native/icons/clock';
+import Flag from 'lucide-react-native/icons/flag';
+import Lightbulb from 'lucide-react-native/icons/lightbulb';
+import PawPrint from 'lucide-react-native/icons/paw-print';
+import Search from 'lucide-react-native/icons/search';
+import Shapes from 'lucide-react-native/icons/shapes';
+import Smile from 'lucide-react-native/icons/smile';
+import Trophy from 'lucide-react-native/icons/trophy';
+import UtensilsCrossed from 'lucide-react-native/icons/utensils-crossed';
+import X from 'lucide-react-native/icons/x';
 import { EMOJI_CATEGORIES, EMOJI_DATA } from '../shared/emojiData';
-import { replaceQuickReaction, searchEmojis } from '../src/lib/emojiReactions';
+import { replaceQuickReaction } from '../src/lib/emojiReactionPrefs';
+import { searchEmojis } from '../src/lib/emojiReactions';
 import { hapticButtonPress, hapticTabSelect } from '../src/utils/haptics';
 import { FeedbackPressable } from './Motion';
 

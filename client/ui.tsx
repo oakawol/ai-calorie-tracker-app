@@ -1,5 +1,5 @@
 import React from 'react';
-import { Animated, Easing, Platform, RefreshControl, StyleSheet, View, Text, TextInput, ScrollView, useWindowDimensions, type TextStyle, type ViewStyle } from 'react-native';
+import { Animated, Easing, Platform, RefreshControl, StyleSheet, View, Text, TextInput, ScrollView, useWindowDimensions, type KeyboardTypeOptions, type TextStyle, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getCurrentPalette, useAppTheme, type AppPalette } from '../src/theme/ThemeContext';
 import { useScrollEdgeHaptics } from '../src/utils/scrollEdgeHaptics';
@@ -112,7 +112,7 @@ export const s: SharedStyles = new Proxy({} as SharedStyles, {
   }),
 });
 
-export function Page({ children, onScrollActivity, footer, safeArea = false, scrollRef, onScrollOffset, onViewportHeight, refreshing = false, onRefresh, backdrop, keyboardShouldPersistTaps = 'handled' }: { children: React.ReactNode; onScrollActivity?: () => void; footer?: React.ReactNode; safeArea?: boolean; scrollRef?: React.RefObject<ScrollView | null>; onScrollOffset?: (offset: number) => void; onViewportHeight?: (height: number) => void; refreshing?: boolean; onRefresh?: () => void; backdrop?: React.ReactNode; keyboardShouldPersistTaps?: 'always' | 'never' | 'handled' }) {
+export function Page({ children, onScrollActivity, footer, safeArea = false, scrollRef, onScrollOffset, onViewportHeight, refreshing = false, onRefresh, backdrop, keyboardShouldPersistTaps = 'handled', automaticallyAdjustKeyboardInsets = true }: { children: React.ReactNode; onScrollActivity?: () => void; footer?: React.ReactNode; safeArea?: boolean; scrollRef?: React.RefObject<ScrollView | null>; onScrollOffset?: (offset: number) => void; onViewportHeight?: (height: number) => void; refreshing?: boolean; onRefresh?: () => void; backdrop?: React.ReactNode; keyboardShouldPersistTaps?: 'always' | 'never' | 'handled'; automaticallyAdjustKeyboardInsets?: boolean }) {
   const onScroll = useScrollEdgeHaptics((event) => { onScrollActivity?.(); onScrollOffset?.(event.nativeEvent.contentOffset.y); });
   const { width, height } = useWindowDimensions();
   const tabletLandscape = isTabletLandscape(width, height, Platform.OS);
@@ -136,7 +136,7 @@ export function Page({ children, onScrollActivity, footer, safeArea = false, scr
         style={{ backgroundColor: 'transparent' }}
         contentContainerStyle={[s.page, width < 700 && { paddingHorizontal: width < 350 ? 14 : width < 400 ? 16 : 18, paddingTop: 20, gap: width < 350 ? 14 : 16, paddingBottom: safeArea ? Math.max(156, insets.bottom + 132) : footer ? 140 : 132 }, tabletLandscape && { width: '100%', maxWidth: TABLET_CONTENT_MAX_WIDTH, alignSelf: 'center', paddingHorizontal: 34, paddingTop: 20, gap: 16, paddingBottom: Math.max(148, insets.bottom + 124) }]}
         onScroll={onScroll}
-        automaticallyAdjustKeyboardInsets
+        automaticallyAdjustKeyboardInsets={automaticallyAdjustKeyboardInsets}
         scrollEventThrottle={onScrollActivity || onScrollOffset ? 32 : 64}
         bounces
         alwaysBounceVertical
@@ -214,11 +214,11 @@ export function Heading({ eyebrow, title, subtitle, action }: { eyebrow: string;
   );
 }
 
-export function Field({ label, value, onChange, keyboard = false, onFocus, onBlur, readOnly = false }: { label: string; value: string; onChange: (v: string) => void; keyboard?: boolean; onFocus?: () => void; onBlur?: () => void; readOnly?: boolean }) {
+export function Field({ label, value, onChange, keyboard = false, keyboardType, autoCapitalize, onFocus, onBlur, readOnly = false }: { label: string; value: string; onChange: (v: string) => void; keyboard?: boolean; keyboardType?: KeyboardTypeOptions; autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters'; onFocus?: () => void; onBlur?: () => void; readOnly?: boolean }) {
   const { colors } = useAppTheme();
   return (
     <View style={{ gap: 7, flexGrow: 1, flexShrink: 1, flexBasis: 'auto', minWidth: 120 }}>
-      <Text style={[s.sub, { fontSize: 12, color: colors.muted }]}>{label}</Text>
+      <Text numberOfLines={2} style={[s.sub, { fontSize: 12, lineHeight: 16, minHeight: 32, color: colors.muted }]}>{label}</Text>
       <TextInput
         accessibilityLabel={readOnly ? `${label} read only` : label}
         accessibilityState={{ disabled: readOnly }}
@@ -227,7 +227,9 @@ export function Field({ label, value, onChange, keyboard = false, onFocus, onBlu
         onChangeText={onChange}
         onFocus={onFocus}
         onBlur={onBlur}
-        keyboardType={keyboard ? 'decimal-pad' : 'default'}
+        keyboardType={keyboardType ?? (keyboard ? 'decimal-pad' : 'default')}
+        autoCapitalize={autoCapitalize}
+        autoCorrect={keyboardType && keyboardType !== 'default' ? false : undefined}
         style={[s.input, { backgroundColor: colors.cardInner, color: readOnly ? colors.muted : colors.text, borderColor: colors.line, minWidth: 0, opacity: readOnly ? 0.78 : 1 }]}
         placeholderTextColor={colors.muted}
         selectionColor={colors.coral}

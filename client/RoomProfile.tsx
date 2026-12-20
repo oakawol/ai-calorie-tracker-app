@@ -16,23 +16,21 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import {
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Copy,
-  Download,
-  FileText,
-  Image as ImageIcon,
-  LayoutGrid,
-  Link2,
-  Music,
-  Palette,
-  Play,
-  Search,
-  UserRound,
-  X,
-} from 'lucide-react-native';
+import Check from 'lucide-react-native/icons/check';
+import ChevronLeft from 'lucide-react-native/icons/chevron-left';
+import ChevronRight from 'lucide-react-native/icons/chevron-right';
+import Copy from 'lucide-react-native/icons/copy';
+import Download from 'lucide-react-native/icons/download';
+import FileText from 'lucide-react-native/icons/file-text';
+import ImageIcon from 'lucide-react-native/icons/image';
+import LayoutGrid from 'lucide-react-native/icons/layout-grid';
+import Link2 from 'lucide-react-native/icons/link-2';
+import Music from 'lucide-react-native/icons/music';
+import Palette from 'lucide-react-native/icons/palette';
+import Play from 'lucide-react-native/icons/play';
+import Search from 'lucide-react-native/icons/search';
+import UserRound from 'lucide-react-native/icons/user-round';
+import X from 'lucide-react-native/icons/x';
 import { dmChatTheme } from '../shared/chatContrast';
 import { CHAT_PROFILE_TABS, extractRoomLinks, memberDisplayName, type RoomLibraryKind } from '../shared/chatProfile';
 import { EmptyState, MotionPressable, FeedbackPressable } from './Motion';
@@ -262,10 +260,20 @@ export default function RoomProfile({
     void loadLibrary('media', true);
   }, [loadLibrary, room.id, visible]);
 
+  // Seed nickname drafts only when the profile opens (or the room
+  // changes under it). Presence updates replace room.members while
+  // the profile is open, and reseeding then wiped a nickname the
+  // user was still typing.
+  const nicknameSeededRoomRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      nicknameSeededRoomRef.current = null;
+      return;
+    }
+    if (nicknameSeededRoomRef.current === room.id || !room.members.length) return;
+    nicknameSeededRoomRef.current = room.id;
     setNicknameDrafts(Object.fromEntries(room.members.map(member => [member.userId, member.nickname ?? ''])));
-  }, [room.members, visible]);
+  }, [room.id, room.members, visible]);
 
   const selectTab = (next: RoomLibraryKind) => {
     if (next === tab) return;

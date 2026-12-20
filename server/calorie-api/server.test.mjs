@@ -232,7 +232,7 @@ test('voice logging transcribes recorded audio then parses home meal with Qwen3.
     EXA_SEARCH_API_BASE: `${upstreamBase}/exa-search`,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
-  const audioBase64 = Buffer.alloc(3200, 4).toString('base64');
+  const audioBase64 = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVE'), Buffer.alloc(3200, 4)]).toString('base64');
   const transcriptOnly = await (await fetch(`${base}/scanner/voice`, {
     method: 'POST', headers, body: JSON.stringify({ audioBase64, mimeType: 'audio/wav', transcriptOnly: true }),
   })).json();
@@ -674,7 +674,7 @@ test('food photo and label go straight to Gemini', async t => {
     GEMINI_API_KEY: 'test-key', GEMINI_API_BASE: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
-  const imageBase64 = Buffer.alloc(300, 7).toString('base64');
+  const imageBase64 = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64');
   const first = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/png', imageBase64 }) })).json();
   assert.equal(first.food_name, 'Gemini Apple');
   const second = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/png', imageBase64, kind: 'label' }) })).json();
@@ -718,7 +718,7 @@ test('meal photo without Qwen key starts with Gemini then Command', async t => {
     CLOUDFLARE_AI_BASE_URL: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
-  const imageBase64 = Buffer.alloc(300, 7).toString('base64');
+  const imageBase64 = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64');
   const response = await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/png', imageBase64 }) });
   assert.equal(response.status, 200);
   assert.equal((await response.json()).food_name, 'Command Apple');
@@ -756,7 +756,7 @@ test('front pack photo keeps exact product and asks for unknown pack weight', as
     OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
-  const imageBase64 = Buffer.alloc(300, 7).toString('base64');
+  const imageBase64 = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64');
   const result = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/png', imageBase64 }) })).json();
   assert.equal(result.food_name, 'No!ce Salted Tapioca Chips No Palm Oil');
   assert.equal(result.needs_pack_weight, true);
@@ -803,7 +803,7 @@ test('front only Kurkure returns unknown pack without Google grounding', async t
     OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
-  const result = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.alloc(300, 7).toString('base64') }) })).json();
+  const result = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64') }) })).json();
   assert.equal(result.needs_pack_weight, true);
   assert.equal(result.pack_weight_grams, undefined);
   assert.equal(result.fiber_g, undefined);
@@ -856,7 +856,7 @@ test('configured Google Search API runs before Gemini built in search', async t 
     GOOGLE_SEARCH_API_BASE: `${upstreamBase}/customsearch`, OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
-  const result = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.alloc(300, 7).toString('base64') }) })).json();
+  const result = await (await fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64') }) })).json();
   assert.equal(calls.length, 3);
   assert.match(calls[0], /gemini-3.5-flash-lite/);
   assert.match(calls[1], /^\/customsearch\?/);
@@ -916,7 +916,7 @@ test('configured Exa search runs first and exact packet result is cached', async
     OPEN_FOOD_FACTS_SEARCH_BASE: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
-  const request = () => fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.alloc(300, 7).toString('base64') }) }).then(response => response.json());
+  const request = () => fetch(`${base}/scanner/photo`, { method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64') }) }).then(response => response.json());
   const first = await request();
   assert.equal(calls.length, 3);
   assert.match(calls[0], /gemini-3.5-flash-lite/);
@@ -991,7 +991,7 @@ test('identity rescue searches Exa when full Gemini and Command estimates fail',
   const response = await fetch(`${base}/scanner/photo`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
-    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.alloc(300, 7).toString('base64') }),
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64') }),
   });
   assert.equal(response.status, 200);
   const result = await response.json();
@@ -1065,7 +1065,7 @@ test('GPT-6 Luna reads photo first and extracts Exa packet nutrition first', asy
   assert.equal(health.scannerProvider, 'pollinations');
   const response = await fetch(`${base}/scanner/photo`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
-    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.alloc(300, 7).toString('base64') }),
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64') }),
   });
   assert.equal(response.status, 200);
   const result = await response.json();
@@ -1141,7 +1141,7 @@ test('GPT-6 Luna mixed meal searches packet component once and preserves home fo
   const response = await fetch(`${base}/scanner/photo`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
-    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.alloc(300, 7).toString('base64') }),
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64') }),
   });
   assert.equal(response.status, 200);
   const result = await response.json();
@@ -1223,7 +1223,7 @@ test('GPT-6 Luna home meal never searches and mixed search failure preserves mea
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
   const request = () => fetch(`${base}/scanner/photo`, {
     method: 'POST', headers,
-    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.alloc(300, 7).toString('base64') }),
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64') }),
   }).then(response => response.json());
 
   const homeResult = await request();
@@ -1285,7 +1285,7 @@ test('GPT-6 Luna invalid JSON falls back to Qwen3.7 Vercel', async t => {
   });
   const response = await fetch(`${base}/scanner/photo`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
-    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.alloc(300, 7).toString('base64') }),
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64') }),
   });
   assert.equal(response.status, 200);
   assert.equal((await response.json()).food_name, 'Dal and chapati');
@@ -1334,7 +1334,7 @@ test('Vercel Qwen3.7 reads photo first with reasoning none', async t => {
   assert.equal(health.vercelGatewayConfigured, true);
   const response = await fetch(`${base}/scanner/photo`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
-    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.alloc(300, 7).toString('base64') }),
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64') }),
   });
   assert.equal(response.status, 200);
   const result = await response.json();
@@ -1393,7 +1393,7 @@ test('GPT-6 Luna packet search runs once and unknown stays unknown', async t => 
   });
   const response = await fetch(`${base}/scanner/photo`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
-    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.alloc(300, 7).toString('base64') }),
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64') }),
   });
   assert.equal(response.status, 200);
   const result = await response.json();
@@ -1535,8 +1535,8 @@ test('packet scan sends front and back label together to Gemini 3.5 Flash Lite',
     GEMINI_API_BASE: upstreamBase,
   });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
-  const front = Buffer.alloc(300, 7).toString('base64');
-  const back = Buffer.alloc(320, 8).toString('base64');
+  const front = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64');
+  const back = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(320, 8)]).toString('base64');
   const response = await fetch(`${base}/scanner/photo`, {
     method: 'POST',
     headers,
@@ -1619,8 +1619,8 @@ test('packet scan sends both photos to Gemini and unknown values stay unknown', 
     body: JSON.stringify({
       kind: 'packet',
       images: [
-        { imageBase64: Buffer.alloc(300, 7).toString('base64'), mimeType: 'image/jpeg', role: 'front' },
-        { imageBase64: Buffer.alloc(320, 8).toString('base64'), mimeType: 'image/jpeg', role: 'back_label' },
+        { imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64'), mimeType: 'image/jpeg', role: 'front' },
+        { imageBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(320, 8)]).toString('base64'), mimeType: 'image/jpeg', role: 'back_label' },
       ],
     }),
   })).json();
@@ -4206,4 +4206,275 @@ test('chat photo three copies thumb preview original and lazy preview backfill',
   assert.ok(Math.max(...Object.values(dimensions(backfilled))) <= 2048);
   const afterOriginal = Buffer.from(await (await fetch(`${base}/rooms/${room.id}/messages/${image.id}/original`, { headers: h2 })).arrayBuffer());
   assert.ok(afterOriginal.equals(servedOriginal));
+});
+
+test('round4 health payload is cached and rate limited per IP', async t => {
+  const { base, dir } = await startServer(t);
+  const first = await (await fetch(`${base}/health`)).json();
+  assert.equal(first.ok, true);
+  // Change the published manifest. Inside the 10 second cache the
+  // health payload must not move.
+  const manifestPath = path.join(dir, 'updates', 'production', '1.0.0', 'ios', 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  manifest.id = '99999999-8888-4777-8666-555555555555';
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+  const second = await (await fetch(`${base}/health`)).json();
+  assert.deepEqual(second.updatesPublished, first.updatesPublished);
+  let limited = null;
+  for (let i = 0; i < 200 && !limited; i += 1) {
+    const res = await fetch(`${base}/health`);
+    if (res.status === 429) limited = res;
+    else await res.json();
+  }
+  assert.ok(limited, 'health should rate limit after 120 requests a minute');
+  assert.equal(limited.headers.get('retry-after'), '60');
+  assert.equal((await limited.json()).code, 'health_rate_limited');
+});
+
+test('round4 diary PUT validates schema and keeps the old diary', async t => {
+  const { base } = await startServer(t);
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const good = { logs: [{ date: '2026-12-20', foods: [{ name: 'Dal' }] }], goals: { calories: 2000 } };
+  const put = body => fetch(`${base}/diary`, { method: 'PUT', headers, body: JSON.stringify(body) });
+  const saved = await put({ data: good });
+  assert.equal(saved.status, 200);
+  const { updatedAt } = await saved.json();
+  for (const bad of [
+    { logs: {} },
+    { logs: [{ date: '2026-02-30' }] },
+    { logs: [{ date: 20261220 }] },
+    { weights: ['nope'] },
+    { completedDays: ['20-12-2026'] },
+  ]) {
+    const res = await put({ data: bad, baseUpdatedAt: updatedAt });
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).code, 'diary_invalid');
+  }
+  const inline = await put({
+    data: { logs: [{ date: '2026-12-20', foods: [{ name: 'Dal', photo: 'data:image/jpeg;base64,AAAA' }] }] },
+    baseUpdatedAt: updatedAt,
+  });
+  assert.equal(inline.status, 400);
+  assert.equal((await inline.json()).code, 'photo_upload_required');
+  const current = await (await fetch(`${base}/diary`, { headers })).json();
+  assert.deepEqual(current.data, good);
+});
+
+test('round4 unread seq migration predicates sender and read seq', async t => {
+  const roomId = '12345678-1234-4234-8234-123456789abc';
+  const at = Date.now() - 60000;
+  const { base } = await startServer(t, {}, {
+    seedDb(db) {
+      // Old schema: no seq columns on room_members.
+      db.exec(`
+        CREATE TABLE rooms (id TEXT PRIMARY KEY, name TEXT NOT NULL, invite_code TEXT UNIQUE NOT NULL, owner_id TEXT NOT NULL, created_at INTEGER NOT NULL);
+        CREATE TABLE room_members (room_id TEXT NOT NULL, user_id TEXT NOT NULL, display_name TEXT NOT NULL, avatar_id TEXT, joined_at INTEGER NOT NULL, last_read_at INTEGER NOT NULL DEFAULT 0, last_delivered_at INTEGER NOT NULL DEFAULT 0, last_seen_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (room_id, user_id));
+        CREATE TABLE room_messages (id TEXT PRIMARY KEY, room_id TEXT NOT NULL, user_id TEXT NOT NULL, sender_name TEXT NOT NULL, sender_avatar TEXT, kind TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', reply_to TEXT, mime_type TEXT, bytes INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, edited_at INTEGER, deleted INTEGER NOT NULL DEFAULT 0);
+      `);
+      db.prepare('INSERT INTO rooms VALUES (?, ?, ?, ?, ?)').run(roomId, 'Seq room', 'SEQRM1', 'user-1', at);
+      db.prepare('INSERT INTO room_members VALUES (?, ?, ?, NULL, ?, ?, ?, ?)').run(roomId, 'user-1', 'One', at, at, at, at);
+      db.prepare('INSERT INTO room_members VALUES (?, ?, ?, NULL, ?, ?, ?, ?)').run(roomId, 'user-2', 'Two', at, at, at, at);
+      const insert = db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, kind, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+      insert.run('msg-1', roomId, 'user-2', 'Two', 'text', 'first', at);
+      insert.run('msg-2', roomId, 'user-2', 'Two', 'text', 'second', at + 1000);
+    },
+  });
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const h2 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN2}` };
+  // Migration backfilled last_read_seq from last_read_at: msg-1 read,
+  // msg-2 unread.
+  const rooms = await (await fetch(`${base}/rooms`, { headers: h1 })).json();
+  const room = rooms.rooms.find(item => item.id === roomId);
+  assert.equal(room.unread, 1);
+  assert.equal(room.firstUnreadId, 'msg-2');
+  assert.equal(room.lastReadSeq, 1);
+  assert.equal(room.firstUnreadSeq, 2);
+  assert.equal(room.lastMessage.seq, 2);
+  assert.equal((await (await fetch(`${base}/rooms/unread-total`, { headers: h1 })).json()).unread, 1);
+  // Sender seq advances to the sent message. The other member sees
+  // both unread messages, and reading the older seq leaves the newer.
+  const sent = await (await fetch(`${base}/rooms/${roomId}/messages`, {
+    method: 'POST', headers: h1, body: JSON.stringify({ kind: 'text', text: 'reply' }),
+  })).json();
+  assert.equal(sent.message.seq, 3);
+  const senderRooms = await (await fetch(`${base}/rooms`, { headers: h1 })).json();
+  assert.equal(senderRooms.rooms.find(item => item.id === roomId).unread, 0);
+  const readOld = await (await fetch(`${base}/rooms/${roomId}/read`, {
+    method: 'POST', headers: h2, body: JSON.stringify({ seq: 2 }),
+  })).json();
+  assert.equal(readOld.seq, 2);
+  assert.equal(readOld.unread, 1);
+  assert.equal(readOld.firstUnreadSeq, 3);
+  const receipt = readOld.receipts.find(item => item.userId === 'user-2');
+  assert.equal(receipt.readSeq, 2);
+  assert.ok(receipt.readAt > 0);
+  // Legacy timestamp read still works and catches the room up.
+  const readLegacy = await (await fetch(`${base}/rooms/${roomId}/read`, {
+    method: 'POST', headers: h2, body: JSON.stringify({ at: Date.now() + 1000 }),
+  })).json();
+  assert.equal(readLegacy.unread, 0);
+  assert.equal(readLegacy.seq, 3);
+});
+
+test('round4 scanner sniff optional strings and not food voting', async t => {
+  const food = {
+    food_type: 'home_meal', food_name: 'Dal', serving_description: '1 katori',
+    estimated_calories: 180, protein_g: 10, carbs_g: 20, fat_g: 2,
+    fiber_g: '3', sugar_g: '5', saturated_fat_g: '9', sodium_mg: '200',
+    ingredients: [{ name: 'Dal', quantity: '1 katori', source: 'typical', estimated_calories: 180, protein_g: 10, carbs_g: 20, fat_g: 2, fiber_g: 3, sugar_g: 5 }],
+    confidence: 'high',
+  };
+  const notFood = {
+    food_type: 'not_food', food_name: 'Not food', serving_description: 'none',
+    estimated_calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0, confidence: 'high',
+  };
+  let mode = 'optional';
+  const calls = [];
+  const upstream = http.createServer((req, res) => {
+    let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      const parsed = JSON.parse(body || '{}');
+      if (String(req.url).includes('gemini-')) {
+        calls.push('gemini');
+        const estimate = mode === 'majority-not-food' ? food : food;
+        return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(estimate) }] } }] }));
+      }
+      if (req.url === '/v2/chat') {
+        calls.push('cohere');
+        const estimate = mode === 'majority-not-food' ? notFood : food;
+        return res.end(JSON.stringify({ message: { content: [{ type: 'text', text: JSON.stringify(estimate) }] } }));
+      }
+      // Pollinations and Vercel both use chat completions.
+      const model = String(parsed.model || '');
+      calls.push(model);
+      let estimate = food;
+      if (mode === 'vote-food' && model.includes('luna')) estimate = notFood;
+      if (mode === 'majority-not-food') estimate = notFood;
+      return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(estimate) } }] }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
+  const { base } = await startServer(t, {
+    GEMINI_API_KEY: 'test-gemini-key', GEMINI_API_BASE: upstreamBase,
+    COHERE_API_KEY: 'test-cohere-key', COHERE_API_BASE: upstreamBase,
+    POLLINATIONS_API_KEY: 'test-pollinations-key', POLLINATIONS_API_BASE: upstreamBase,
+    AI_GATEWAY_API_KEY: 'test-vercel-key', AI_GATEWAY_API_BASE: upstreamBase,
+  });
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64');
+  const scan = imageBase64 => fetch(`${base}/scanner/photo`, {
+    method: 'POST', headers, body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64 }),
+  });
+  // Fake bytes declared as JPEG never reach a model.
+  const fake = await scan(Buffer.alloc(300, 7).toString('base64'));
+  assert.equal(fake.status, 400);
+  assert.equal((await fake.json()).code, 'scanner_bad_media');
+  assert.equal(calls.length, 0);
+  // Numeric strings count. Saturated fat over total fat is dropped.
+  const optional = await (await scan(jpeg)).json();
+  assert.equal(optional.fiber_g, 3);
+  assert.equal(optional.sugar_g, 5);
+  assert.equal(optional.sodium_mg, 200);
+  assert.equal(optional.saturated_fat_g, undefined);
+  // One not_food vote does not veto food from the fallback models.
+  mode = 'vote-food';
+  calls.length = 0;
+  const voted = await scan(jpeg);
+  assert.equal(voted.status, 200);
+  assert.equal((await voted.json()).food_name, 'Dal');
+  assert.ok(calls.length >= 3);
+  // A not_food majority rejects the photo.
+  mode = 'majority-not-food';
+  const rejected = await scan(jpeg);
+  assert.equal(rejected.status, 422);
+  assert.equal((await rejected.json()).code, 'photo_not_food');
+});
+
+test('round4 printed complete label skips packet search', async t => {
+  let exaCalls = 0;
+  const printed = {
+    food_type: 'back_label', food_name: 'Kurkure Jowar Puffs Chatpata Masala',
+    brand: 'Kurkure', product_variant: 'Chatpata Masala',
+    serving_description: '1 pack', pack_weight_grams: 56.2,
+    estimated_calories: 292, protein_g: 3.8, carbs_g: 33.3, fat_g: 16,
+    fiber_g: 2, sugar_g: 1.9, saturated_fat_g: 3.5, sodium_mg: 362,
+    source_badges: ['front', 'back_label'], confidence: 'high',
+  };
+  const upstream = http.createServer((req, res) => {
+    let body = ''; req.on('data', c => { body += c; }); req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (String(req.url).startsWith('/exa-search')) {
+        exaCalls += 1;
+        return res.end(JSON.stringify({ results: [] }));
+      }
+      return res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(printed) } }] }));
+    });
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  t.after(() => upstream.close());
+  const upstreamBase = `http://127.0.0.1:${upstream.address().port}`;
+  const { base } = await startServer(t, {
+    POLLINATIONS_API_KEY: 'test-pollinations-key', POLLINATIONS_API_BASE: upstreamBase,
+    EXA_API_KEY: 'test-exa-key', EXA_SEARCH_API_BASE: `${upstreamBase}/exa-search`,
+  });
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 7)]).toString('base64');
+  const res = await fetch(`${base}/scanner/photo`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: jpeg }),
+  });
+  assert.equal(res.status, 200);
+  const result = await res.json();
+  assert.equal(result.estimated_calories, 292);
+  assert.equal(result.sodium_mg, 362);
+  assert.equal(exaCalls, 0);
+});
+
+test('round4 video admission cap rejects the twenty first upload', async t => {
+  const roomId = '22345678-1234-4234-8234-123456789abc';
+  const { base } = await startServer(t, {}, {
+    seedDb(db) {
+      db.exec(`
+        CREATE TABLE rooms (id TEXT PRIMARY KEY, name TEXT NOT NULL, invite_code TEXT UNIQUE NOT NULL, owner_id TEXT NOT NULL, created_at INTEGER NOT NULL);
+        CREATE TABLE room_members (room_id TEXT NOT NULL, user_id TEXT NOT NULL, display_name TEXT NOT NULL, avatar_id TEXT, joined_at INTEGER NOT NULL, last_read_at INTEGER NOT NULL DEFAULT 0, last_seen_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (room_id, user_id));
+        CREATE TABLE room_video_uploads (
+          id TEXT PRIMARY KEY, room_id TEXT NOT NULL, user_id TEXT NOT NULL,
+          client_message_id TEXT NOT NULL, token_hash TEXT NOT NULL,
+          caption TEXT NOT NULL DEFAULT '', reply_to TEXT, mime_type TEXT NOT NULL,
+          file_name TEXT, duration_ms INTEGER NOT NULL DEFAULT 0,
+          total_bytes INTEGER NOT NULL, part_bytes INTEGER NOT NULL, part_count INTEGER NOT NULL,
+          received_json TEXT NOT NULL DEFAULT '[]', part_hashes_json TEXT NOT NULL DEFAULT '{}',
+          state TEXT NOT NULL DEFAULT 'uploading', message_id TEXT, filter_id TEXT,
+          filter_intensity REAL, lens_stash_id TEXT, quality TEXT NOT NULL DEFAULT 'best',
+          created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+          UNIQUE(room_id, user_id, client_message_id));
+      `);
+      const nowMs = Date.now();
+      db.prepare('INSERT INTO rooms VALUES (?, ?, ?, ?, ?)').run(roomId, 'Video room', 'VIDRM1', 'user-1', nowMs);
+      db.prepare('INSERT INTO room_members VALUES (?, ?, ?, NULL, ?, ?, ?)').run(roomId, 'user-1', 'One', nowMs, nowMs, nowMs);
+      const insert = db.prepare(`INSERT INTO room_video_uploads
+        (id, room_id, user_id, client_message_id, token_hash, mime_type, total_bytes, part_bytes, part_count, state, created_at, updated_at, expires_at)
+        VALUES (?, ?, ?, ?, 'hash', 'video/mp4', 100000, 100000, 1, 'uploading', ?, ?, ?)`);
+      for (let i = 0; i < 20; i += 1) {
+        insert.run(
+          `32345678-1234-4234-8234-${String(i).padStart(12, '0')}`,
+          roomId, i % 2 ? 'user-2' : 'user-3', `seed-video-${i}`,
+          nowMs, nowMs, nowMs + 3600000,
+        );
+      }
+    },
+  });
+  const res = await fetch(`${base}/rooms/${roomId}/messages/video-uploads`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` },
+    body: JSON.stringify({
+      clientMessageId: 'round4-video-one', totalBytes: 100000, durationMs: 5000,
+      mimeType: 'video/mp4', fileName: 'clip.mp4',
+    }),
+  });
+  assert.equal(res.status, 503);
+  assert.equal(res.headers.get('retry-after'), '30');
+  assert.equal((await res.json()).code, 'video_admission_busy');
 });

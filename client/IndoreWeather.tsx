@@ -1,8 +1,15 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from 'expo-router';
-import {
-  Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, Haze, Moon, RefreshCw, Sun, X,
-} from 'lucide-react-native';
+import Cloud from 'lucide-react-native/icons/cloud';
+import CloudFog from 'lucide-react-native/icons/cloud-fog';
+import CloudLightning from 'lucide-react-native/icons/cloud-lightning';
+import CloudRain from 'lucide-react-native/icons/cloud-rain';
+import CloudSnow from 'lucide-react-native/icons/cloud-snow';
+import Haze from 'lucide-react-native/icons/haze';
+import Moon from 'lucide-react-native/icons/moon';
+import RefreshCw from 'lucide-react-native/icons/refresh-cw';
+import Sun from 'lucide-react-native/icons/sun';
+import X from 'lucide-react-native/icons/x';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Modal, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

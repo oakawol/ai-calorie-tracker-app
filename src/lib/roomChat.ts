@@ -1599,6 +1599,7 @@ interface RoomSocketSubscriber {
 const roomSocketSubscribers = new Set<RoomSocketSubscriber>();
 let socket: WebSocket | null = null;
 let retry: ReturnType<typeof setTimeout> | null = null;
+let authRetry: ReturnType<typeof setTimeout> | null = null;
 let heartbeat: ReturnType<typeof setInterval> | null = null;
 let authTimer: ReturnType<typeof setTimeout> | null = null;
 let attempts = 0;
@@ -1699,6 +1700,24 @@ const scheduleRetry = (): void => {
   }, jitter);
 };
 
+// After an auth_error the same token is not retried on the fast
+// loop, but it is not abandoned forever either: the token can be
+// refreshed in storage, or the server can recover, while the bridge
+// subscriber stays mounted for the whole session. One slow retry
+// re-reads the token and tries again; a new subscriber or a token
+// change still recovers right away.
+export const ROOM_SOCKET_AUTH_RETRY_MS = 120000;
+const scheduleAuthRetry = (): void => {
+  if (!roomSocketSubscribers.size) return;
+  if (authRetry) clearTimeout(authRetry);
+  authRetry = setTimeout(() => {
+    authRetry = null;
+    if (!roomSocketSubscribers.size) return;
+    authFailed = false;
+    kickConnect();
+  }, ROOM_SOCKET_AUTH_RETRY_MS);
+};
+
 // Drops the current connection and retry state. Presence and
 // pending receipts survive so a token restart replays them.
 function stopSharedSocket(): void {
@@ -1706,6 +1725,7 @@ function stopSharedSocket(): void {
   presenceHeld = false;
   presenceVerifyId += 1;
   if (retry) { clearTimeout(retry); retry = null; }
+  if (authRetry) { clearTimeout(authRetry); authRetry = null; }
   clearRoomSocketTimers();
   ready = false;
   readyUserId = null;
@@ -1802,8 +1822,9 @@ async function connectSharedSocket(gen: number): Promise<void> {
         }, 25000);
       }
       if (parsed.type === 'auth_error') {
-        // Fan out to every subscriber and stop retrying this token.
-        // A new subscriber, or a token change, starts a fresh attempt.
+        // Fan out to every subscriber and stop the fast retry for
+        // this token. A slow retry, a new subscriber, or a token
+        // change starts a fresh attempt.
         clearRoomSocketTimers();
         ready = false;
         readyUserId = null;
@@ -1813,6 +1834,7 @@ async function connectSharedSocket(gen: number): Promise<void> {
         emitRoomSocketEvent(parsed);
         emitRoomSocketLive(false);
         try { current.close(); } catch { /* ignore */ }
+        scheduleAuthRetry();
         void verifyRoomSocketToken();
         return;
       }
@@ -1885,6 +1907,7 @@ export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onS
     // do not make it wait out the shared backoff or a dead auth.
     authFailed = false;
     if (retry) { clearTimeout(retry); retry = null; }
+    if (authRetry) { clearTimeout(authRetry); authRetry = null; }
     kickConnect();
   } else {
     // A connection attempt is already running. Only a token change

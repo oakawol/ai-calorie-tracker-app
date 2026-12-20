@@ -3,7 +3,11 @@ import { AccessibilityInfo, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, { Easing, useAnimatedProps, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import Svg, { Circle, Path } from 'react-native-svg';
-import { PencilLine, Plus, Star, TrendingDown, TrendingUp } from 'lucide-react-native';
+import PencilLine from 'lucide-react-native/icons/pencil-line';
+import Plus from 'lucide-react-native/icons/plus';
+import Star from 'lucide-react-native/icons/star';
+import TrendingDown from 'lucide-react-native/icons/trending-down';
+import TrendingUp from 'lucide-react-native/icons/trending-up';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { hapticStrongSelection } from '../src/utils/haptics';
 import { C, Progress, s } from './ui';
@@ -104,7 +108,7 @@ function JourneyPath({ progress, color }: { progress: number; color: string }) {
   });
 
   return (
-    <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={{ height, position: 'relative' }}>
+    <View accessibilityLabel={'Journey progress ' + Math.round(progress * 100) + ' percent'} onLayout={(event) => setWidth(event.nativeEvent.layout.width)} style={{ height, position: 'relative' }}>
       {width > 0 && (
         <>
           <Svg width={width} height={height} style={{ position: 'absolute', left: 0, top: 0 }}>
@@ -158,7 +162,9 @@ function JourneyPath({ progress, color }: { progress: number; color: string }) {
           <View style={{ position: 'absolute', right: Math.max(0, inset - 9), top: end.y - 9, width: 18, height: 18, alignItems: 'center', justifyContent: 'center' }}>
             <Star color={progress >= 1 ? colors.onAccent : colors.yellow} fill={progress >= 1 ? colors.onAccent : colors.yellow} size={14} />
           </View>
-          <Text style={{ position: 'absolute', left: now.x - 20, top: 0, width: 40, textAlign: 'center', color: 'transparent', fontSize: 1 }}>Now</Text>
+          <View pointerEvents="none" style={{ position: 'absolute', left: Math.max(0, Math.min(width - 44, now.x - 22)), top: 0, width: 44, alignItems: 'center' }}>
+            <Text style={{ color, fontSize: 10.5, lineHeight: 14, fontWeight: '900' }}>Now</Text>
+          </View>
         </>
       )}
     </View>
@@ -349,19 +355,21 @@ export default function CurrentJourneyCard({
           <Text style={{ color: accent, fontSize: 14, lineHeight: 19, fontWeight: '900' }}>{Math.round(progress * 100)}%</Text>
         </View>
         <JourneyPath progress={progress} color={accent} />
-        <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-          {[
-            ['Start', `${formatWeightKg(startWeight, unitSystem)}`, colors.text],
-            ['Now', `${formatWeightKg(latestWeight, unitSystem)}`, accent],
-            ['50%', '', colors.muted],
-            ['75%', '', colors.muted],
-            ['Goal', `${formatWeightKg(goalWeight, unitSystem)}`, colors.text],
-          ].map(([label, value, color], index) => (
-            <View key={label} style={{ flex: 1, minWidth: 0, alignItems: index === 0 ? 'flex-start' : index === 4 ? 'flex-end' : 'center', gap: 1 }}>
+        <View style={{ position: 'relative', height: 34 }}>
+          {([
+            ['Start', `${formatWeightKg(startWeight, unitSystem)}`, colors.text, 0],
+            ['50%', '', colors.muted, 0.5],
+            ['75%', '', colors.muted, 0.75],
+            ['Goal', `${formatWeightKg(goalWeight, unitSystem)}`, colors.text, 1],
+          ] as const).map(([label, value, color, ratio]) => (
+            <View key={label} style={{ position: 'absolute', left: `${ratio * 100}%`, width: 72, marginLeft: ratio === 0 ? 0 : ratio === 1 ? -72 : -36, alignItems: ratio === 0 ? 'flex-start' : ratio === 1 ? 'flex-end' : 'center', gap: 1 }}>
               <Text numberOfLines={1} style={{ color, fontSize: 11.5, lineHeight: 15, fontWeight: '900' }}>{label}</Text>
               {!!value && <Text numberOfLines={1} adjustsFontSizeToFit style={{ color: colors.muted, fontSize: 10.5, lineHeight: 14, fontWeight: '700' }}>{value}</Text>}
             </View>
           ))}
+          <View style={{ position: 'absolute', left: `${progress * 100}%`, width: 72, marginLeft: progress <= 0.08 ? 0 : progress >= 0.92 ? -72 : -36, top: 16, alignItems: progress <= 0.08 ? 'flex-start' : progress >= 0.92 ? 'flex-end' : 'center' }}>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={{ color: accent, fontSize: 10.5, lineHeight: 14, fontWeight: '900' }}>{formatWeightKg(latestWeight, unitSystem)} now</Text>
+          </View>
         </View>
       </View>
 

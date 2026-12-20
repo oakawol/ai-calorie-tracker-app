@@ -1,13 +1,22 @@
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing, Modal, Platform, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, Alert, Animated, Easing, Modal, Platform, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect, useIsFocused } from 'expo-router';
-import {
-  Activity, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp,
-  Flame, Footprints, Gift, ListChecks, MoonStar, Sparkles,
-} from 'lucide-react-native';
+import Activity from 'lucide-react-native/icons/activity';
+import BookOpen from 'lucide-react-native/icons/book-open';
+import Check from 'lucide-react-native/icons/check';
+import ChevronDown from 'lucide-react-native/icons/chevron-down';
+import ChevronRight from 'lucide-react-native/icons/chevron-right';
+import ChevronUp from 'lucide-react-native/icons/chevron-up';
+import Flame from 'lucide-react-native/icons/flame';
+import Footprints from 'lucide-react-native/icons/footprints';
+import Gift from 'lucide-react-native/icons/gift';
+import ListChecks from 'lucide-react-native/icons/list-checks';
+import MoonStar from 'lucide-react-native/icons/moon-star';
+import Sparkles from 'lucide-react-native/icons/sparkles';
+import Trash2 from 'lucide-react-native/icons/trash-2';
 import HydrationCard, { waterTotalMl } from '../HydrationCard';
 import Deferred from '../Deferred';
 import { LowChips, microSummary, useFoodCatalogueReady } from '../MicronutrientsCard';
@@ -32,6 +41,7 @@ import { Button, C, Card, Page, Progress, s } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
 import { AnimatedRing, FeedbackBanner, FeedbackPressable, PopValue } from '../Motion';
 import { formatDistanceKm, formatWaterPairMl, homeNutrientValues } from '../../shared/appSettingsLogic';
+import { formatMacroPair } from '../../shared/macroFormat';
 import { playCelebrationChime } from '../../src/utils/sounds';
 
 const MEALS: { id: MealType; label: string }[] = [
@@ -104,8 +114,8 @@ const StepsPremiumCard = React.memo(function StepsPremiumCard({ steps, goal, bur
     return () => { alive = false; fillAnim.stopAnimation(); };
   }, [fill, fillAnim, focused]);
   const isDarkTheme = C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1');
-  const glassCardBg = Platform.OS === 'android' ? (isDarkTheme ? 'rgba(20, 20, 28, 0.94)' : 'rgba(255, 255, 255, 0.94)') : isDarkTheme ? 'rgba(20, 20, 28, 0.62)' : 'rgba(255, 255, 255, 0.72)';
-  const glassInnerBg = isDarkTheme ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.045)';
+  const glassCardBg = Platform.OS === 'android' ? (isDarkTheme ? '#14141C' : '#FFFFFF') : isDarkTheme ? 'rgba(20, 20, 28, 0.62)' : 'rgba(255, 255, 255, 0.72)';
+  const glassInnerBg = Platform.OS === 'android' ? (isDarkTheme ? '#1F2129' : '#F2F3F5') : isDarkTheme ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.045)';
   const glassBorder = isDarkTheme ? 'rgba(255, 255, 255, 0.11)' : 'rgba(15, 23, 42, 0.08)';
   return <FeedbackPressable accessibilityRole="button" accessibilityLabel="Open steps detail" accessibilityValue={{ min: 0, max: 100, now: percent, text: percent + ' percent of steps goal' }}
     onPress={() => { void hapticTabSelect(); onPress(); }}
@@ -262,7 +272,7 @@ export default function TodayScreen() {
 
   const targets = useMemo(() => [
     { label: 'Calories', value: Math.round(total.calories).toLocaleString() + ' / ' + goal.calories.toLocaleString(), fraction: goal.calories ? total.calories / goal.calories : 0, done: goal.calories > 0 && total.calories >= goal.calories * 0.9 && total.calories <= goal.calories * 1.1, color: C.blue },
-    { label: 'Protein', value: Math.round(total.protein) + ' / ' + goal.protein + ' g', fraction: goal.protein ? total.protein / goal.protein : 0, done: total.protein >= goal.protein, color: C.peach },
+    { label: 'Protein', value: formatMacroPair(total.protein, goal.protein), fraction: goal.protein ? total.protein / goal.protein : 0, done: total.protein >= goal.protein, color: C.peach },
     { label: 'Steps', value: steps === null ? 'goal ' + stepsGoal.toLocaleString() : steps.toLocaleString() + ' / ' + stepsGoal.toLocaleString(), fraction: steps === null ? 0 : steps / Math.max(1, stepsGoal), done: steps !== null && steps >= stepsGoal, color: C.red },
     { label: 'Water', value: formatWaterPairMl(waterTotal, waterGoal, n.appSettings.waterUnit), fraction: waterGoal ? waterTotal / waterGoal : 0, done: waterTotal >= waterGoal, color: C.blue },
   ], [goal.calories, goal.protein, n.appSettings.waterUnit, steps, stepsGoal, total.calories, total.protein, waterGoal, waterTotal]);
@@ -304,16 +314,16 @@ export default function TodayScreen() {
   const fiberRow = micros.rows.find(row => row.key === 'fiber_g');
   const fiberDisplay = entries.length && fiberRow && !fiberRow.known
     ? 'Unknown / ' + fiberGoal + ' g'
-    : Math.round(micros.fiberG) + ' / ' + fiberGoal + ' g';
+    : formatMacroPair(micros.fiberG, fiberGoal, Boolean(fiberRow?.known && fiberRow.coveragePct < 100));
   const sugarRow = micros.rows.find(row => row.key === 'sugar_g');
   const sugarDisplay = entries.length && sugarRow && !sugarRow.known
     ? 'Unknown / 50 g'
-    : Math.round(micros.sugarG) + ' / 50 g';
+    : formatMacroPair(micros.sugarG, 50, Boolean(sugarRow?.known && sugarRow.coveragePct < 100));
   const homeMacros = [
-    ['Protein', total.protein, goal.protein, C.peach, Math.round(total.protein) + ' / ' + goal.protein + ' g'],
+    ['Protein', total.protein, goal.protein, C.peach, formatMacroPair(total.protein, goal.protein)],
     ['Fiber', micros.fiberG, fiberGoal, C.green, fiberDisplay],
-    ['Carbs', total.carbs, goal.carbs, C.blue, Math.round(total.carbs) + ' / ' + goal.carbs + ' g'],
-    ['Fats', total.fat, goal.fat, C.yellow, Math.round(total.fat) + ' / ' + goal.fat + ' g'],
+    ['Carbs', total.carbs, goal.carbs, C.blue, formatMacroPair(total.carbs, goal.carbs)],
+    ['Fats', total.fat, goal.fat, C.yellow, formatMacroPair(total.fat, goal.fat)],
     ['Sugar', micros.sugarG, 50, C.pink, sugarDisplay],
     ['Water', waterTotal, waterGoal, C.blue, formatWaterPairMl(waterTotal, waterGoal, n.appSettings.waterUnit)],
   ] as const;
@@ -362,7 +372,7 @@ export default function TodayScreen() {
         <View style={{ width: '100%', gap: 10, paddingTop: 4 }}>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {homeMacros.map(([label, value, target, color, display]) => (
-              <View key={label} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0, height: 68, justifyContent: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 14, backgroundColor: C.cardInner }}>
+              <View key={label} style={{ flexGrow: 1, flexBasis: '47%', minWidth: 0, minHeight: 68, justifyContent: 'center', paddingVertical: 8, gap: 6, paddingHorizontal: 12, borderRadius: 14, backgroundColor: C.cardInner }}>
                 <View style={s.row}>
                   <Text numberOfLines={1} style={{ color: C.text, fontSize: 13, fontWeight: '700' }}>{label}</Text>
                   <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={[s.sub, { fontSize: 12 }]}>{display}</Text>
@@ -507,7 +517,7 @@ export default function TodayScreen() {
       <View style={{ flexDirection: 'row', gap: 12 }}>
         {([['resources', 'Resources', BookOpen, C.blue], ['rewards', 'Rewards', Gift, C.yellow]] as const).map(([id, label, Icon, color]) => <FeedbackPressable key={id}
           accessibilityRole="button" accessibilityLabel={'Open ' + label} onPress={() => { void hapticTabSelect(); setSheet(id); }}
-          style={{ flex: 1, minWidth: 0, overflow: 'hidden', backgroundColor: C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? 'rgba(20, 20, 28, 0.62)' : 'rgba(255, 255, 255, 0.72)', borderColor: C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? 'rgba(255, 255, 255, 0.11)' : 'rgba(15, 23, 42, 0.08)', borderWidth: 1, borderRadius: 22, padding: compact ? 14 : 18, gap: 8 }}>
+          style={{ flex: 1, minWidth: 0, overflow: 'hidden', backgroundColor: Platform.OS === 'android' ? (C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? '#14141C' : '#FFFFFF') : C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? 'rgba(20, 20, 28, 0.62)' : 'rgba(255, 255, 255, 0.72)', borderColor: C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? 'rgba(255, 255, 255, 0.11)' : 'rgba(15, 23, 42, 0.08)', borderWidth: 1, borderRadius: 22, padding: compact ? 14 : 18, gap: 8 }}>
           <GuardedBlurView tier="card" intensity={45} tint={C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1') ? 'dark' : 'light'} fallbackColor={C.card} />
           <Icon color={color} size={23} />
           <Text style={{ color: C.text, fontSize: 16, fontWeight: '800' }}>{label}</Text>
@@ -518,7 +528,6 @@ export default function TodayScreen() {
       <Text numberOfLines={2} style={[s.sub, { fontSize: 11.5, lineHeight: 16, textAlign: 'center', paddingHorizontal: 18 }]}>“{dailyQuote(today)}”</Text>
       </Deferred>
 
-      <View style={{ height: 18 }} />
     </Page>
     {!!celebration && <View pointerEvents="none" accessibilityLiveRegion="polite" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 80, elevation: 80, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 }}>
       <View style={{ width: '100%', maxWidth: 330, alignItems: 'center', gap: 4, borderRadius: 30, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, paddingHorizontal: 22, paddingTop: 14, paddingBottom: 20 }}>
@@ -562,9 +571,10 @@ const RoutinesCard = React.memo(function RoutinesCard({ compact, busy, act }: {
   compact: boolean; busy: boolean; act: (fn: () => Promise<void>) => Promise<void>;
 }) {
   useAppTheme();
-  const r = useNutritionPick(['addRoutine', 'routines', 'todayDate', 'toggleRoutine']);
+  const r = useNutritionPick(['addRoutine', 'deleteRoutine', 'routines', 'todayDate', 'toggleRoutine']);
   const today = r.todayDate;
   const routineBusyRef = useRef(new Set<string>());
+  const [routineMessage, setRoutineMessage] = useState('');
   return <Card>
     <View style={s.row}>
       <Text style={s.label}>Routines</Text>
@@ -574,7 +584,7 @@ const RoutinesCard = React.memo(function RoutinesCard({ compact, busy, act }: {
       const done = routine.doneDates.includes(today);
       return <FeedbackPressable key={routine.id} accessibilityRole="checkbox" accessibilityState={{ checked: done }} accessibilityLabel={'Routine ' + routine.name}
         onPress={() => { if (routineBusyRef.current.has(routine.id)) return; routineBusyRef.current.add(routine.id); void act(async () => { await r.toggleRoutine(routine.id, today); void hapticTabSelect(); }).finally(() => routineBusyRef.current.delete(routine.id)); }}
-        style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: done ? (C.bg === '#000000' ? 'rgba(85,217,141,0.12)' : 'rgba(20,128,74,0.08)') : C.cardInner, borderColor: done ? C.green : C.line, borderWidth: 1, borderRadius: 16, padding: 14 }}>
+        style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: done ? (Platform.OS === 'android' ? (C.bg === '#000000' ? '#12291C' : '#E6F4EC') : C.bg === '#000000' ? 'rgba(85,217,141,0.12)' : 'rgba(20,128,74,0.08)') : C.cardInner, borderColor: done ? C.green : C.line, borderWidth: 1, borderRadius: 16, padding: 14 }}>
         <View style={{ width: 26, height: 26, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: done ? C.green : C.card, borderColor: done ? C.green : C.line, borderWidth: 1 }}>
           {done && <Check color={C.onAccent} size={15} strokeWidth={3} />}
         </View>
@@ -583,9 +593,28 @@ const RoutinesCard = React.memo(function RoutinesCard({ compact, busy, act }: {
           {!!routine.time && <Text style={{ color: C.muted, fontSize: 12 }}>{routine.time}</Text>}
         </View>
         <Text style={{ color: done ? C.green : C.muted, fontSize: 12, fontWeight: '800' }}>{done ? 'Done' : 'Tap'}</Text>
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel={'Delete routine ' + routine.name}
+          onPress={() => {
+            const remove = () => { setRoutineMessage(''); void act(async () => { await r.deleteRoutine(routine.id); }); };
+            if (Platform.OS === 'web') { remove(); return; }
+            Alert.alert('Delete routine?', routine.name, [{ text: 'Keep it', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: remove }]);
+          }}
+          style={{ padding: 6 }}>
+          <Trash2 color={C.muted} size={17} />
+        </FeedbackPressable>
       </FeedbackPressable>;
     }) : <Text style={s.sub}>No routines yet. Add a small one like morning walk or protein first.</Text>}
-    <RoutineAddRow compact={compact} busy={busy} onAdd={async name => { let done = false; await act(async () => { await r.addRoutine(name); done = true; }); return done; }} />
+    {!!routineMessage && <Text accessibilityRole="alert" style={{ color: C.danger, fontSize: 13, fontWeight: '700' }}>{routineMessage}</Text>}
+    <RoutineAddRow compact={compact} busy={busy} onAdd={async name => {
+      if (r.routines.some(routine => routine.name.trim().toLowerCase() === name.trim().toLowerCase())) {
+        setRoutineMessage('That routine is already saved.');
+        return false;
+      }
+      setRoutineMessage('');
+      let done = false;
+      await act(async () => { await r.addRoutine(name); done = true; });
+      return done;
+    }} />
   </Card>;
 });
 

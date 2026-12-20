@@ -17,17 +17,15 @@ import {
 import { CameraView, useCameraPermissions, useMicrophonePermissions, type CameraType, type FlashMode } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import { VideoView, useVideoPlayer } from 'expo-video';
-import {
-  Camera,
-  Image as ImageIcon,
-  RotateCcw,
-  Send,
-  Sun,
-  SwitchCamera,
-  X,
-  Zap,
-  ZapOff,
-} from 'lucide-react-native';
+import Camera from 'lucide-react-native/icons/camera';
+import ImageIcon from 'lucide-react-native/icons/image';
+import RotateCcw from 'lucide-react-native/icons/rotate-ccw';
+import Send from 'lucide-react-native/icons/send';
+import Sun from 'lucide-react-native/icons/sun';
+import SwitchCamera from 'lucide-react-native/icons/switch-camera';
+import X from 'lucide-react-native/icons/x';
+import Zap from 'lucide-react-native/icons/zap';
+import ZapOff from 'lucide-react-native/icons/zap-off';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';
 import { orientedPhotoDisplayUri } from '../src/services/preparePhoto';

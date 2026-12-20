@@ -323,7 +323,7 @@ export function homeNutrientValues(
   selected: readonly string[],
   entries: readonly FoodLog[],
   goals: Goals,
-  microRows: readonly { label: string; value: number; unit: string; rda: number; known: boolean }[] = [],
+  microRows: readonly { label: string; value: number; unit: string; rda: number; known: boolean; coveragePct?: number }[] = [],
 ): HomeNutrientValue[] {
   const totals = entries.reduce((sum, entry) => ({
     protein: sum.protein + entry.macros.protein,
@@ -333,22 +333,28 @@ export function homeNutrientValues(
     sugar: sum.sugar + (entry.sugar ?? entry.micronutrients?.sugar_g ?? 0),
     sodium: sum.sodium + (entry.sodiumMg ?? entry.micronutrients?.sodium_mg ?? 0),
   }), { protein: 0, carbs: 0, fat: 0, fiber: 0, sugar: 0, sodium: 0 });
-  const knownFiber = entries.some(entry => entry.fiber !== undefined || entry.micronutrients?.fiber_g !== undefined);
-  const knownSugar = entries.some(entry => entry.sugar !== undefined || entry.micronutrients?.sugar_g !== undefined);
-  const knownSodium = entries.some(entry => entry.sodiumMg !== undefined || entry.micronutrients?.sodium_mg !== undefined);
-  const direct: Record<string, { value: number | null; target: number }> = {
+  const knownCount = (pick: (entry: FoodLog) => number | undefined) =>
+    entries.filter(entry => pick(entry) !== undefined).length;
+  const fiberKnown = knownCount(entry => entry.fiber ?? entry.micronutrients?.fiber_g);
+  const sugarKnown = knownCount(entry => entry.sugar ?? entry.micronutrients?.sugar_g);
+  const sodiumKnown = knownCount(entry => entry.sodiumMg ?? entry.micronutrients?.sodium_mg);
+  // A nutrient known for only some foods is a floor, marked with ≥.
+  const partial = (known: number) => entries.length > 0 && known > 0 && known < entries.length;
+  const direct: Record<string, { value: number | null; target: number; partial?: boolean }> = {
     Protein: { value: totals.protein, target: goals.protein },
-    Fiber: { value: knownFiber ? totals.fiber : null, target: goals.fiber ?? 30 },
+    Fiber: { value: fiberKnown ? totals.fiber : null, target: goals.fiber ?? 30, partial: partial(fiberKnown) },
     Carbs: { value: totals.carbs, target: goals.carbs },
     Fat: { value: totals.fat, target: goals.fat },
-    Sugar: { value: knownSugar ? totals.sugar : null, target: 50 },
-    Sodium: { value: knownSodium ? totals.sodium : null, target: 2300 },
+    Sugar: { value: sugarKnown ? totals.sugar : null, target: 50, partial: partial(sugarKnown) },
+    Sodium: { value: sodiumKnown ? totals.sodium : null, target: 2300, partial: partial(sodiumKnown) },
   };
   return [...new Set(Array.isArray(selected) ? selected : [])].slice(0, 2).flatMap(label => {
     const meta = HOME_NUTRIENT_TARGETS[label];
     if (!meta) return [];
     const micro = microRows.find(row => row.label === label);
-    const source = direct[label] ?? (micro ? { value: micro.known ? micro.value : null, target: micro.rda } : { value: null, target: meta.target });
+    const source = direct[label] ?? (micro
+      ? { value: micro.known ? micro.value : null, target: micro.rda, partial: micro.known && (micro.coveragePct ?? 100) < 100 }
+      : { value: null, target: meta.target });
     const target = Number.isFinite(source.target) && source.target > 0 ? source.target : meta.target;
     const value = source.value !== null && Number.isFinite(source.value) ? source.value : null;
     return [{
@@ -357,7 +363,9 @@ export function homeNutrientValues(
       unit: micro?.unit ?? meta.unit,
       target,
       fraction: value === null || target <= 0 ? 0 : Math.max(0, Math.min(1, value / target)),
-      display: value === null ? 'Unknown' : `${trim(value, value > 0 && value < 1 ? 3 : value < 10 ? 2 : value < 100 ? 1 : 0)} / ${trim(target, target < 10 ? 1 : 0)} ${micro?.unit ?? meta.unit}`,
+      display: value === null
+        ? `Unknown / ${trim(target, target < 10 ? 1 : 0)} ${micro?.unit ?? meta.unit}`
+        : `${source.partial ? '≥' : ''}${trim(value, value > 0 && value < 1 ? 3 : value < 10 ? 2 : value < 100 ? 1 : 0)} / ${trim(target, target < 10 ? 1 : 0)} ${micro?.unit ?? meta.unit}`,
     }];
   });
 }

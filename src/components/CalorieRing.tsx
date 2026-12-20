@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { PanResponder, Platform, Text, useWindowDimensions, View, type GestureResponderEvent } from 'react-native';
 import Svg, { Circle, Defs, G, LinearGradient, Stop } from 'react-native-svg';
 import Animated, { useAnimatedProps, useSharedValue, withTiming } from 'react-native-reanimated';
-import { Flame } from 'lucide-react-native';
+import Flame from 'lucide-react-native/icons/flame';
 import { hapticGoalCelebration, hapticRingTick } from '../utils/haptics';
 import { useAppTheme } from '../theme/ThemeContext';
 

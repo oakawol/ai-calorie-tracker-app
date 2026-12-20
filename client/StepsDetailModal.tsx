@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Footprints, X } from 'lucide-react-native';
+import Footprints from 'lucide-react-native/icons/footprints';
+import X from 'lucide-react-native/icons/x';
 import {
   HEALTH_PROVIDER_NAME, readStepsDetail,
   type StepsDetail, type StepsRange, type WalkingSession,

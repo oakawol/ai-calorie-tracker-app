@@ -111,7 +111,7 @@ describe('settings wiring logic', () => {
     ]);
     expect(values.map(item => item.label)).toEqual(['Sugar', 'Iron']);
     expect(values[0]?.display).toBe('4 / 50 g');
-    expect(values[1]?.display).toBe('Unknown');
+    expect(values[1]?.display).toBe('Unknown / 18 mg');
   });
 
   it('sound and navigation settings change real output values', () => {

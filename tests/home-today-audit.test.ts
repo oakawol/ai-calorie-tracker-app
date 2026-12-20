@@ -74,7 +74,7 @@ describe('Home macro tiles', () => {
       expect(today).toContain(`['${label}'`);
     }
     expect(today).toContain("flexBasis: '47%'");
-    expect(today).toContain('height: 68');
+    expect(today).toContain('minHeight: 68');
     expect(today).toContain("!['Carbs', 'Fat', 'Sugar'].includes(item.label)");
     expect(today).toContain("'Unknown / 50 g'");
   });

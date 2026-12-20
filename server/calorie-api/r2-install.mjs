@@ -42,10 +42,13 @@ export function consumeR2InstallAttempt(token, tokenFile, nowMs = Date.now()) {
     return false;
   }
   const matches = tokenMatches(token, saved);
+  // A wrong token never burns an attempt. Only the real link holder
+  // can spend attempts, so guessing cannot kill a fresh link.
+  if (!matches) return false;
   const attemptsLeft = Number(saved.attemptsLeft ?? 5) - 1;
   if (attemptsLeft <= 0) fs.rmSync(tokenFile, { force: true });
   else fs.writeFileSync(tokenFile, JSON.stringify({ ...saved, attemptsLeft }), { mode: 0o600 });
-  return matches && attemptsLeft >= 0;
+  return attemptsLeft >= 0;
 }
 
 export function validateR2InstallInput({ bucket, accessKeyId, secretAccessKey } = {}) {

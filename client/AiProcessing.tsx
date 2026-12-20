@@ -11,7 +11,10 @@ import Reanimated, {
   withRepeat,
   withTiming,
 } from 'react-native-reanimated';
-import { AlertCircle, Check, Sparkles, X } from 'lucide-react-native';
+import AlertCircle from 'lucide-react-native/icons/alert-circle';
+import Check from 'lucide-react-native/icons/check';
+import Sparkles from 'lucide-react-native/icons/sparkles';
+import X from 'lucide-react-native/icons/x';
 import { router } from 'expo-router';
 import {
   aiStatusAt,

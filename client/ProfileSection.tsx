@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Text, useWindowDimensions, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, interpolate, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
-import { ChevronDown } from 'lucide-react-native';
+import ChevronDown from 'lucide-react-native/icons/chevron-down';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { hapticStrongSelection } from '../src/utils/haptics';
 import { Card } from './ui';

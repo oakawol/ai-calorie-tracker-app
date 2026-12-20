@@ -61,7 +61,8 @@ import {
   WS_COACH_MAX_MESSAGE_BYTES, WS_ROOM_MAX_MESSAGE_BYTES,
   WS_TRANSCRIBE_MAX_MESSAGE_BYTES, WsMessageReassembler, wsCloseFrame,
 } from './ws-fragments.mjs';
-import { UploadSemaphore } from './upload-limits.mjs';
+import { FfmpegSemaphore, UploadSemaphore } from './upload-limits.mjs';
+import { containsInlinePhoto, decodeScannerMediaBytes, validateDiaryData } from './server-guards.mjs';
 import {
   extractFirstLinkUrl, fallbackLinkPreview, fetchLinkPreviewData,
   fetchLinkPreviewImage, linkUrlMayBePublic, loadingLinkPreview,
@@ -341,6 +342,30 @@ if (roomMemberColumns.length && !roomMemberColumns.includes('last_delivered_at')
   db.exec('ALTER TABLE room_members ADD COLUMN last_delivered_at INTEGER NOT NULL DEFAULT 0');
   db.exec('UPDATE room_members SET last_delivered_at = last_read_at WHERE last_read_at > 0');
 }
+// Unread by sequence, not timestamp. Two messages in the same
+// millisecond used to hide each other: the sender's last_read_at
+// equalled the other message's created_at, so it never counted as
+// unread. Message seq is the rowid, already exposed to clients for
+// pagination. Backfill each member's read and delivered seq from
+// their stored timestamps once, then every predicate uses seq.
+// Timestamp fields stay in the API for older clients.
+if (roomMemberColumns.length && !roomMemberColumns.includes('last_read_seq')) {
+  db.exec('ALTER TABLE room_members ADD COLUMN last_read_seq INTEGER NOT NULL DEFAULT 0');
+  db.exec(`UPDATE room_members SET last_read_seq = COALESCE(
+    (SELECT MAX(rowid) FROM room_messages
+     WHERE room_messages.room_id = room_members.room_id
+       AND room_messages.created_at <= room_members.last_read_at), 0)
+    WHERE last_read_at > 0`);
+}
+if (roomMemberColumns.length && !roomMemberColumns.includes('last_delivered_seq')) {
+  db.exec('ALTER TABLE room_members ADD COLUMN last_delivered_seq INTEGER NOT NULL DEFAULT 0');
+  db.exec(`UPDATE room_members SET last_delivered_seq = COALESCE(
+    (SELECT MAX(rowid) FROM room_messages
+     WHERE room_messages.room_id = room_members.room_id
+       AND room_messages.created_at <= MAX(room_members.last_delivered_at, room_members.last_read_at)), 0)
+    WHERE MAX(last_delivered_at, last_read_at) > 0`);
+}
+db.exec('CREATE INDEX IF NOT EXISTS room_messages_room_seq ON room_messages(room_id, deleted, user_id)');
 const prefColumns = db.prepare('PRAGMA table_info(report_prefs)').all().map(row => row.name);
 if (!prefColumns.includes('last_message_id')) db.exec('ALTER TABLE report_prefs ADD COLUMN last_message_id TEXT');
 const pushTokenColumns = db.prepare('PRAGMA table_info(push_tokens)').all().map(row => row.name);
@@ -396,6 +421,7 @@ async function sendEmail(to, code) {
   if (RESEND_API_KEY) {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
+      signal: AbortSignal.timeout(15000),
       headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json', 'User-Agent': 'oakawol-calorie-tracker/1.0' },
       body: JSON.stringify({ from: EMAIL_FROM, to: [to], subject, text, html }),
     });
@@ -405,6 +431,7 @@ async function sendEmail(to, code) {
   const nodemailer = (await import('nodemailer')).default;
   const transport = nodemailer.createTransport({
     host: SMTP_HOST, port: Number(process.env.SMTP_PORT || 587),
+    connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000,
     secure: process.env.SMTP_SECURE === 'true',
     auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS || '' } : undefined,
   });
@@ -1022,8 +1049,17 @@ function validateScannerEstimate(value, allowNull = false, options = {}) {
     fat_g: fat,
     confidence: ['high', 'medium', 'low'].includes(String(value.confidence)) ? value.confidence : 'medium',
   };
-  const optionalNumber = (field, max, round) => typeof value[field] === 'number' && Number.isFinite(value[field]) && value[field] >= 0 && value[field] <= max
-    ? { [field]: round(value[field]) } : {};
+  // Optional nutrients accept numeric strings like the core macros.
+  // An impossible optional value is dropped as unknown, never kept:
+  // sugar and fiber cannot exceed carbs, saturated fat cannot
+  // exceed total fat.
+  const optionalLimits = { fiber_g: value.carbs_g, sugar_g: value.carbs_g, saturated_fat_g: value.fat_g };
+  const optionalNumber = (field, max, round) => {
+    const number = numberValue(field, max);
+    if (number === null) return {};
+    if (field in optionalLimits && number > optionalLimits[field] + 0.2) return {};
+    return { [field]: round(number) };
+  };
   const optionalText = field => typeof value[field] === 'string' && value[field].trim() && value[field].length <= (field === 'transcript' ? 2000 : field === 'source_url' ? 1000 : 200)
     ? { [field]: value[field].trim() } : {};
   const sourceBadges = Array.isArray(value.source_badges)
@@ -1048,17 +1084,14 @@ function validateScannerEstimate(value, allowNull = false, options = {}) {
     ...(sourceBadges.length ? { source_badges: sourceBadges } : {}),
   }, options);
 }
-function decodeScannerMedia(base64, label) {
-  if (typeof base64 !== 'string' || base64.length < 100 || base64.length % 4 !== 0 ||
-      !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
-    throw new ScannerError(400, `The ${label} could not be read. Please try again.`, 'scanner_bad_media');
+function decodeScannerMedia(base64, label, kind = 'image') {
+  try {
+    return decodeScannerMediaBytes(base64, label, { maxBytes: SCANNER_MEDIA_MAX_BYTES, kind });
+  } catch (error) {
+    throw new ScannerError(error.status || 400, error.message, error.code || 'scanner_bad_media');
   }
-  const buffer = Buffer.from(base64, 'base64');
-  if (buffer.length > SCANNER_MEDIA_MAX_BYTES) {
-    throw new ScannerError(413, `The ${label} is too large. Keep it under 8 MB and try again.`, 'scanner_media_too_large');
-  }
-  return base64;
 }
+
 async function geminiJson(parts, schema, model = GEMINI_MODEL) {
   let response;
   try {
@@ -1443,6 +1476,23 @@ async function enrichPacketEstimate(estimate, parts, kind) {
     !estimate.pack_weight_grams && estimate.needs_pack_weight !== true;
   console.log(`meal decision type=${estimate.food_type || 'missing'} search=${genericHomeMeal ? 'no' : 'check'}`);
   if (genericHomeMeal) return preserveHomeMealEstimate(estimate);
+  // A complete printed back label needs no search at all. Printed
+  // values win, so searching could only risk replacing them. When
+  // something optional is missing, search still runs but the merge
+  // only fills the missing values.
+  const printedLabel = estimate.needs_pack_weight !== true && (
+    kind === 'packet' || kind === 'label' || estimate.food_type === 'back_label'
+    || Boolean(estimate.source_badges?.includes('back_label'))
+  );
+  if (!mixed && printedLabel && estimate.pack_weight_grams && !missingOptional) {
+    console.log('meal decision type=printed_label search=no reason=complete');
+    return estimate;
+  }
+  if (mixed && printedLabel && estimate.pack_weight_grams
+    && estimate.fiber_g !== undefined && estimate.sugar_g !== undefined) {
+    console.log('meal decision type=mixed_printed_label search=no reason=complete');
+    return preserveMixedPacketEstimate(estimate, kind);
+  }
   const needsSearch = packaged && (
     mixed
       ? estimate.needs_pack_weight === true || !estimate.pack_weight_grams || missingOptional
@@ -2135,38 +2185,60 @@ async function photoEstimate(prompt, images, kind = 'photo') {
   ];
   let unknownEstimate = null;
   let sawHomeOrMixed = false;
-  for (const attempt of attempts) {
+  // Not food is a vote, not a veto. One model saying not_food sends
+  // the photo to the fallback models. Food only wins with more food
+  // votes than not_food votes, and not_food needs at least two votes
+  // or a tie after rescue to reject the photo. With no dispute the
+  // first good estimate still returns at once, so normal scans do
+  // not pay for extra model calls.
+  let notFoodVotes = 0;
+  let foodVotes = 0;
+  let disputedEstimate = null;
+  const notFoodError = () => new ScannerError(422, 'This photo does not show food. Please take a photo of your meal or food packet.', 'photo_not_food');
+  for (let index = 0; index < attempts.length; index += 1) {
+    const attempt = attempts[index];
+    const remaining = attempts.length - index - 1;
     try {
       const estimate = await attempt.run();
       if (kind === 'photo' && (estimate.food_type === 'home_meal' || estimate.food_type === 'mixed')) sawHomeOrMixed = true;
       const enriched = await enrichPacketEstimate(estimate, parts, kind);
       const cleaned = cleanPhotoEstimate(enriched, kind);
-      const packagedUnknown = cleaned.needs_pack_weight === true;
-      if (packagedUnknown) return cleaned;
+      if (notFoodVotes === 0) {
+        if (cleaned.needs_pack_weight === true) return cleaned;
+        if (cleaned.confidence !== 'low') return cleaned;
+      }
+      foodVotes += 1;
       if (cleaned.confidence === 'low') {
         if (!unknownEstimate) unknownEstimate = cleaned;
         logScannerAttempt('meal scan', attempt.provider, attempt.model, 'fallback', 'scanner_low_confidence', 'low_confidence');
-        continue;
+      } else if (!disputedEstimate) {
+        disputedEstimate = cleaned;
       }
-      return cleaned;
+      if (disputedEstimate && foodVotes > notFoodVotes + remaining) return disputedEstimate;
+      if (notFoodVotes === 0 && unknownEstimate && remaining === 0) return unknownEstimate;
     } catch (error) {
       if (error?.code === 'photo_not_food') {
-        logScannerAttempt('meal scan', attempt.provider, attempt.model, 'rejected', 'photo_not_food', 'not_food');
-        throw error;
+        notFoodVotes += 1;
+        logScannerAttempt('meal scan', attempt.provider, attempt.model, 'rejected', 'photo_not_food', `not_food_vote_${notFoodVotes}`);
+        if (notFoodVotes >= 2 && notFoodVotes > foodVotes + remaining) throw notFoodError();
+        continue;
       }
       if (kind === 'photo' && (error?.foodType === 'home_meal' || error?.foodType === 'mixed')) sawHomeOrMixed = true;
       failures.push({ provider: attempt.provider, model: attempt.model, error });
       logScannerAttemptFailure('meal scan', attempt.provider, attempt.model, error);
     }
   }
+  if (disputedEstimate && foodVotes > notFoodVotes) return disputedEstimate;
+  if (notFoodVotes >= 2 && notFoodVotes >= foodVotes) throw notFoodError();
   try {
     // Identity rescue returns one whole pack. It must never override a home
-    // or mixed classification from the vision models.
-    const rescued = sawHomeOrMixed ? null : await packetIdentityRescue(images, kind);
+    // or mixed classification, or two not_food votes.
+    const rescued = sawHomeOrMixed || notFoodVotes >= 2 ? null : await packetIdentityRescue(images, kind);
     if (rescued) return rescued;
   } catch (error) {
     failures.push({ provider: error?.scannerProvider || 'identity_rescue', model: error?.scannerModel || 'unknown', error });
   }
+  if (notFoodVotes >= 1 && notFoodVotes >= foodVotes) throw notFoodError();
   if (unknownEstimate) return unknownEstimate;
   const lastFailure = failures.at(-1);
   if (lastFailure) logScannerAttemptFailure('meal scan final', lastFailure.provider, lastFailure.model, lastFailure.error);
@@ -3072,16 +3144,6 @@ function jpegInfo(buffer) {
 function photoMetadata(row) {
   return { id: row.id, mimeType: row.mime_type, bytes: row.bytes, width: row.width, height: row.height, createdAt: row.created_at };
 }
-function containsInlinePhoto(value) {
-  const stack = [value];
-  while (stack.length) {
-    const item = stack.pop();
-    if (typeof item === 'string') { if (/^data:image\//i.test(item) && /;base64,/i.test(item)) return true; }
-    else if (Array.isArray(item)) stack.push(...item);
-    else if (item && typeof item === 'object') stack.push(...Object.values(item));
-  }
-  return false;
-}
 // ---- Self hosted Expo Updates (protocol version 1) -------------------------
 try { fs.mkdirSync(UPDATES_DIR, { recursive: true }); } catch { /* read only deploys still serve */ }
 const UPDATE_ASSET_TYPES = {
@@ -3268,6 +3330,7 @@ function htmlPage(res, status, title, body) {
   res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
   res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>body{font-family:system-ui;background:#171310;color:#f5ead9;display:grid;place-items:center;min-height:100vh;margin:0}main{background:#2a2118;border:3px solid #8a5a2b;border-radius:18px;padding:28px;max-width:420px;width:calc(100% - 48px)}input,button{width:100%;box-sizing:border-box;padding:14px;border-radius:10px;font-size:16px}button{background:#c8502e;color:white;border:0;margin-top:12px;font-weight:700}</style></head><body><main>${body}</main></body></html>`);
 }
+let geminiInstallInFlight = false;
 async function handleGeminiInstall(req, res, url) {
   const token = url.searchParams.get('token') || '';
   if (!geminiInstallValid(token)) return htmlPage(res, 410, 'Link expired', '<h1>Link expired</h1><p>This one time link is no longer valid. Ask for a fresh secure link.</p>');
@@ -3275,21 +3338,32 @@ async function handleGeminiInstall(req, res, url) {
     return htmlPage(res, 200, 'Install Gemini key', `<h1>Oakawol server key</h1><p>Paste your Google AI Studio Gemini key. It goes straight to the Oakawol server and is never shown in chat.</p><form method="post" action="/calorie-api/secure/gemini-key?token=${encodeURIComponent(token)}"><input type="password" name="key" autocomplete="off" required placeholder="Gemini API key"><button type="submit">Install on server</button></form>`);
   }
   if (req.method !== 'POST') return htmlPage(res, 405, 'Not allowed', '<h1>Not allowed</h1>');
-  const chunks = []; let size = 0;
-  for await (const chunk of req) { size += chunk.length; if (size > 8192) return htmlPage(res, 413, 'Too large', '<h1>Too large</h1>'); chunks.push(chunk); }
-  const key = String(new URLSearchParams(Buffer.concat(chunks).toString()).get('key') || '').trim();
-  if (!/^(AIza[A-Za-z0-9_-]{35}|AQ\.[A-Za-z0-9_-]{20,})$/.test(key)) return htmlPage(res, 400, 'Key not accepted', '<h1>Key not accepted</h1><p>That does not look like a Google AI Studio key. Go back and try again.</p>');
-  let env = '';
-  try { env = fs.readFileSync(ENV_FILE, 'utf8'); } catch { env = ''; }
-  const line = `GEMINI_API_KEY=${key}`;
-  env = /^GEMINI_API_KEY=.*$/m.test(env) ? env.replace(/^GEMINI_API_KEY=.*$/m, line) : `${env.replace(/\n?$/, '\n')}${line}\n`;
-  const tempEnv = `${ENV_FILE}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
-  fs.writeFileSync(tempEnv, env, { mode: 0o600 });
-  fs.chmodSync(tempEnv, 0o600);
-  fs.renameSync(tempEnv, ENV_FILE);
-  fs.rmSync(GEMINI_INSTALL_TOKEN_FILE, { force: true });
-  htmlPage(res, 200, 'Key installed', '<h1>Done</h1><p>Gemini key installed on the Oakawol server. Server scanner and cute food images are switching on now.</p>');
-  setTimeout(() => process.exit(0), 500);
+  // One install at a time. The lock is taken before reading the body,
+  // so two parallel posts with the same one time token cannot both
+  // write the env file. The token is consumed as soon as a well
+  // formed key arrives, before the env write.
+  if (geminiInstallInFlight) return htmlPage(res, 409, 'Already installing', '<h1>Already installing</h1><p>Wait a moment and check again.</p>');
+  geminiInstallInFlight = true;
+  try {
+    if (!geminiInstallValid(token)) return htmlPage(res, 410, 'Link expired', '<h1>Link expired</h1><p>This one time link is no longer valid. Ask for a fresh secure link.</p>');
+    const chunks = []; let size = 0;
+    for await (const chunk of req) { size += chunk.length; if (size > 8192) return htmlPage(res, 413, 'Too large', '<h1>Too large</h1>'); chunks.push(chunk); }
+    const key = String(new URLSearchParams(Buffer.concat(chunks).toString()).get('key') || '').trim();
+    if (!/^(AIza[A-Za-z0-9_-]{35}|AQ\.[A-Za-z0-9_-]{20,})$/.test(key)) return htmlPage(res, 400, 'Key not accepted', '<h1>Key not accepted</h1><p>That does not look like a Google AI Studio key. Go back and try again.</p>');
+    fs.rmSync(GEMINI_INSTALL_TOKEN_FILE, { force: true });
+    let env = '';
+    try { env = fs.readFileSync(ENV_FILE, 'utf8'); } catch { env = ''; }
+    const line = `GEMINI_API_KEY=${key}`;
+    env = /^GEMINI_API_KEY=.*$/m.test(env) ? env.replace(/^GEMINI_API_KEY=.*$/m, line) : `${env.replace(/\n?$/, '\n')}${line}\n`;
+    const tempEnv = `${ENV_FILE}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+    fs.writeFileSync(tempEnv, env, { mode: 0o600 });
+    fs.chmodSync(tempEnv, 0o600);
+    fs.renameSync(tempEnv, ENV_FILE);
+    htmlPage(res, 200, 'Key installed', '<h1>Done</h1><p>Gemini key installed on the Oakawol server. Server scanner and cute food images are switching on now.</p>');
+    setTimeout(() => process.exit(0), 500);
+  } finally {
+    geminiInstallInFlight = false;
+  }
 }
 
 // ---- Chat rooms (Oracle hosted, realtime over WebSocket) ------------------
@@ -4103,7 +4177,7 @@ function roomMember(roomId, userId) {
   return db.prepare('SELECT * FROM room_members WHERE room_id = ? AND user_id = ?').get(roomId, userId) || null;
 }
 function roomMembers(roomId) {
-  return db.prepare('SELECT user_id, display_name, nickname, avatar_id, joined_at, last_read_at, last_delivered_at, last_seen_at, pinned, muted, mention_notifications, send_silently FROM room_members WHERE room_id = ? ORDER BY joined_at ASC').all(roomId);
+  return db.prepare('SELECT user_id, display_name, nickname, avatar_id, joined_at, last_read_at, last_delivered_at, last_read_seq, last_delivered_seq, last_seen_at, pinned, muted, mention_notifications, send_silently FROM room_members WHERE room_id = ? ORDER BY joined_at ASC').all(roomId);
 }
 function memberName(row) {
   return String(row?.nickname || '').trim() || row?.display_name || 'Friend';
@@ -4180,7 +4254,15 @@ function buildRoomMessageContext(roomId, rows, members) {
   }
   return { memberById, reactionsByMessageId, repliesById, avatarsByUserId };
 }
+function messageSeq(row) {
+  if (row._seq !== undefined && row._seq !== null) return row._seq;
+  if (row.rowid !== undefined && row.rowid !== null) return row.rowid;
+  try {
+    return db.prepare('SELECT rowid AS seq FROM room_messages WHERE id = ?').get(row.id)?.seq;
+  } catch { return undefined; }
+}
 function serializeRoomMessage(row, members, viewerId = null, ctx = null) {
+  const seq = messageSeq(row);
   const memberLookup = id => (ctx ? ctx.memberById.get(id) : members.find(member => member.user_id === id));
   const avatarLookup = id => (ctx ? ctx.avatarsByUserId.get(id) : profilePhotoRef(id));
   if (row.deleted) {
@@ -4189,13 +4271,19 @@ function serializeRoomMessage(row, members, viewerId = null, ctx = null) {
       id: row.id, roomId: row.room_id, userId: row.user_id,
       senderName: sender ? memberName(sender) : row.sender_name,
       senderAvatar: avatarLookup(row.user_id), kind: 'deleted', text: '', replyTo: null,
-      bytes: 0, durationMs: 0, createdAt: row.created_at, seq: row._seq ?? row.rowid ?? undefined, deleted: true,
+      bytes: 0, durationMs: 0, createdAt: row.created_at, seq, deleted: true,
       reactions: [], delivered: true, read: true, mediaStatus: 'ready', mentions: [],
     };
   }
   const others = members.filter(member => member.user_id !== row.user_id && (member.joined_at || 0) <= row.created_at);
-  const read = others.length > 0 && others.every(member => member.last_read_at >= row.created_at);
-  const delivered = read || (others.length > 0 && others.every(member => Math.max(member.last_delivered_at || 0, member.last_read_at || 0) >= row.created_at));
+  const memberRead = member => seq !== undefined && member.last_read_seq !== undefined
+    ? (member.last_read_seq || 0) >= seq
+    : member.last_read_at >= row.created_at;
+  const memberDelivered = member => seq !== undefined && member.last_delivered_seq !== undefined
+    ? Math.max(member.last_delivered_seq || 0, member.last_read_seq || 0) >= seq
+    : Math.max(member.last_delivered_at || 0, member.last_read_at || 0) >= row.created_at;
+  const read = others.length > 0 && others.every(memberRead);
+  const delivered = read || (others.length > 0 && others.every(memberDelivered));
   let reply = null;
   if (row.reply_to) {
     const target = ctx ? ctx.repliesById.get(row.reply_to) : db.prepare('SELECT id, user_id, sender_name, kind, text, deleted, duration_ms, bytes, media_name FROM room_messages WHERE id = ? AND room_id = ?').get(row.reply_to, row.room_id);
@@ -4215,7 +4303,7 @@ function serializeRoomMessage(row, members, viewerId = null, ctx = null) {
     previewMimeType: row.media_preview_mime || row.mime_type || undefined,
     previewBytes: row.media_preview_bytes || row.bytes,
     formatLabel: row.media_format || roomMediaFormatForMime(row.media_original_mime || row.mime_type)?.label || undefined,
-    createdAt: row.created_at, seq: row._seq ?? row.rowid ?? undefined, editedAt: row.edited_at || undefined, deleted: row.deleted === 1,
+    createdAt: row.created_at, seq, editedAt: row.edited_at || undefined, deleted: row.deleted === 1,
     reactions: ctx ? (ctx.reactionsByMessageId.get(row.id) || []) : messageReactions(row.id), delivered, read, mediaStatus: row.media_status || 'ready',
     mediaStorage: ['video', 'image'].includes(row.kind) ? (row.media_storage === 'r2' ? 'cloud' : 'server') : undefined,
     voiceNote: row.kind === 'voice' && row.media_voice_note === 1 ? true : undefined,
@@ -4282,36 +4370,59 @@ function insertSystemMessage(roomId, member, text) {
     .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status);
   return serializeRoomMessage(row, roomMembers(roomId));
 }
+// Sending a message marks the room read up to that message's seq.
+// An earlier message from someone else in the same millisecond has a
+// smaller seq and stays read only if it was actually before, while a
+// later same millisecond message has a bigger seq and stays unread.
+function markSenderRead(roomId, userId, messageId, createdAt) {
+  const seq = db.prepare('SELECT rowid AS seq FROM room_messages WHERE id = ?').get(messageId)?.seq || 0;
+  db.prepare(`UPDATE room_members
+    SET last_read_at = MAX(last_read_at, ?), last_delivered_at = MAX(last_delivered_at, ?),
+        last_seen_at = MAX(last_seen_at, ?),
+        last_read_seq = MAX(last_read_seq, ?), last_delivered_seq = MAX(last_delivered_seq, ?)
+    WHERE room_id = ? AND user_id = ?`)
+    .run(createdAt, createdAt, createdAt, seq, seq, roomId, userId);
+  return seq;
+}
 // First unread message for the Instagram style New messages divider.
-// The room opens there and only viewed messages move last_read_at.
+// The room opens there and only viewed messages move the read seq.
 function unreadInfo(roomId, userId) {
   const me = roomMember(roomId, userId);
   const lastReadAt = me?.last_read_at ?? 0;
-  const first = db.prepare('SELECT id, created_at FROM room_messages WHERE room_id = ? AND user_id != ? AND created_at > ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) ORDER BY created_at ASC, rowid ASC LIMIT 1')
-    .get(roomId, userId, lastReadAt, userId);
-  const count = db.prepare('SELECT COUNT(*) AS count FROM room_messages WHERE room_id = ? AND user_id != ? AND created_at > ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)')
-    .get(roomId, userId, lastReadAt, userId).count;
-  return { unread: count, firstUnreadId: first?.id ?? null, firstUnreadAt: first?.created_at ?? null, lastReadAt };
+  const lastReadSeq = me?.last_read_seq ?? 0;
+  const first = db.prepare('SELECT rowid AS seq, id, created_at FROM room_messages WHERE room_id = ? AND user_id != ? AND rowid > ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) ORDER BY rowid ASC LIMIT 1')
+    .get(roomId, userId, lastReadSeq, userId);
+  const count = db.prepare('SELECT COUNT(*) AS count FROM room_messages WHERE room_id = ? AND user_id != ? AND rowid > ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)')
+    .get(roomId, userId, lastReadSeq, userId).count;
+  return {
+    unread: count,
+    firstUnreadId: first?.id ?? null,
+    firstUnreadAt: first?.created_at ?? null,
+    firstUnreadSeq: first?.seq ?? null,
+    lastReadAt,
+    lastReadSeq,
+  };
 }
 function roomSummary(room, userId, onlineIds) {
   const members = roomMembers(room.id);
   const me = members.find(member => member.user_id === userId);
-  const last = db.prepare('SELECT * FROM room_messages WHERE room_id = ? AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) ORDER BY created_at DESC, rowid DESC LIMIT 1').get(room.id, userId);
-  const unread = db.prepare('SELECT COUNT(*) AS count FROM room_messages WHERE room_id = ? AND user_id != ? AND created_at > ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)')
-    .get(room.id, userId, me?.last_read_at ?? 0, userId).count;
-  const mentionUnread = db.prepare('SELECT COUNT(*) AS count FROM room_messages WHERE room_id = ? AND user_id != ? AND created_at > ? AND deleted = 0 AND mentions_json LIKE ? AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)')
-    .get(room.id, userId, me?.last_read_at ?? 0, `%"${userId}"%`, userId).count;
+  const last = db.prepare('SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) ORDER BY created_at DESC, rowid DESC LIMIT 1').get(room.id, userId);
+  const lastReadSeq = me?.last_read_seq ?? 0;
+  const unread = db.prepare('SELECT COUNT(*) AS count FROM room_messages WHERE room_id = ? AND user_id != ? AND rowid > ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)')
+    .get(room.id, userId, lastReadSeq, userId).count;
+  const mentionUnread = db.prepare('SELECT COUNT(*) AS count FROM room_messages WHERE room_id = ? AND user_id != ? AND rowid > ? AND deleted = 0 AND mentions_json LIKE ? AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)')
+    .get(room.id, userId, lastReadSeq, `%"${userId}"%`, userId).count;
   const lastReadAt = me?.last_read_at ?? 0;
   const firstUnread = unread > 0
-    ? db.prepare('SELECT id, created_at FROM room_messages WHERE room_id = ? AND user_id != ? AND created_at > ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) ORDER BY created_at ASC, rowid ASC LIMIT 1')
-        .get(room.id, userId, lastReadAt, userId)
+    ? db.prepare('SELECT rowid AS seq, id, created_at FROM room_messages WHERE room_id = ? AND user_id != ? AND rowid > ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?) ORDER BY rowid ASC LIMIT 1')
+        .get(room.id, userId, lastReadSeq, userId)
     : null;
   const pinIds = pinnedMessageIds(room.id, userId);
   const recentPinIds = pinIds.slice(-10);
   const pinnedRowById = new Map();
   if (recentPinIds.length) {
     const placeholders = recentPinIds.map(() => '?').join(',');
-    for (const pRow of db.prepare(`SELECT * FROM room_messages WHERE room_id = ? AND id IN (${placeholders})`).all(room.id, ...recentPinIds)) {
+    for (const pRow of db.prepare(`SELECT rowid AS _seq, * FROM room_messages WHERE room_id = ? AND id IN (${placeholders})`).all(room.id, ...recentPinIds)) {
       pinnedRowById.set(pRow.id, pRow);
     }
   }
@@ -4325,7 +4436,9 @@ function roomSummary(room, userId, onlineIds) {
     unread, mentionUnread, lastMessage: last ? serializeRoomMessage(last, members, userId, summaryCtx) : null,
     firstUnreadId: firstUnread?.id ?? null,
     firstUnreadAt: firstUnread?.created_at ?? null,
+    firstUnreadSeq: firstUnread?.seq ?? null,
     lastReadAt,
+    lastReadSeq,
     wallpaper: serializeWallpaper(room),
     icon: serializeRoomIcon(room),
     pinned: me?.pinned === 1,
@@ -4433,14 +4546,19 @@ function broadcastToRoom(roomId, payload, exceptUserId = null) {
   if (payload?.type === 'message' && payload.message?.createdAt) {
     const deliveredSet = new Set(reached);
     if (deliveredSet.size) {
-      for (const userId of deliveredSet) markRoomDelivered(roomId, userId, payload.message.createdAt);
+      for (const userId of deliveredSet) markRoomDelivered(roomId, userId, payload.message.createdAt, payload.message.seq);
     }
     const freshMembers = deliveredSet.size ? roomMembers(roomId) : members;
     const others = freshMembers.filter(member => member.user_id !== payload.message.userId
       && (member.joined_at || 0) <= payload.message.createdAt);
-    payload.message.read = others.length > 0 && others.every(member => member.last_read_at >= payload.message.createdAt);
+    const seq = payload.message.seq;
+    payload.message.read = others.length > 0 && others.every(member => seq !== undefined && member.last_read_seq !== undefined
+      ? (member.last_read_seq || 0) >= seq
+      : member.last_read_at >= payload.message.createdAt);
     payload.message.delivered = payload.message.read || (others.length > 0
-      && others.every(member => Math.max(member.last_delivered_at || 0, member.last_read_at || 0) >= payload.message.createdAt));
+      && others.every(member => seq !== undefined && member.last_delivered_seq !== undefined
+        ? Math.max(member.last_delivered_seq || 0, member.last_read_seq || 0) >= seq
+        : Math.max(member.last_delivered_at || 0, member.last_read_at || 0) >= payload.message.createdAt));
   }
   return reached;
 }
@@ -4463,7 +4581,7 @@ function broadcastGameMessage(roomId, row, type = 'message_update', exceptUserId
   }
   if (type === 'message') {
     for (const userId of reached) {
-      if (userId !== row.user_id) markRoomDelivered(roomId, userId, row.created_at);
+      if (userId !== row.user_id) markRoomDelivered(roomId, userId, row.created_at, messageSeq(row));
     }
   }
   return reached;
@@ -4482,24 +4600,45 @@ function roomReceipts(roomId) {
     userId: member.user_id,
     deliveredAt: Math.max(member.last_delivered_at || 0, member.last_read_at || 0),
     readAt: member.last_read_at || 0,
+    deliveredSeq: Math.max(member.last_delivered_seq || 0, member.last_read_seq || 0),
+    readSeq: member.last_read_seq || 0,
     joinedAt: member.joined_at || 0,
   }));
 }
-function markRoomDelivered(roomId, userId, at) {
+function markRoomDelivered(roomId, userId, at, seq = null) {
   const member = roomMember(roomId, userId);
-  if (!member || !Number.isFinite(at) || at <= 0) return null;
-  const latest = db.prepare('SELECT MAX(created_at) AS at FROM room_messages WHERE room_id = ?').get(roomId)?.at || 0;
-  const cleanAt = Math.min(Math.floor(at), latest);
-  if (!cleanAt) return null;
-  const stored = Math.max(member.last_delivered_at || 0, member.last_read_at || 0, cleanAt);
-  if (stored !== (member.last_delivered_at || 0)) {
+  if (!member) return null;
+  const latest = db.prepare('SELECT MAX(rowid) AS seq, MAX(created_at) AS at FROM room_messages WHERE room_id = ?').get(roomId);
+  const latestSeq = latest?.seq || 0;
+  const latestAt = latest?.at || 0;
+  if (!latestSeq) return null;
+  // Exact seq wins. A legacy timestamp maps to the newest message at
+  // or before it, which is the best an old client can say.
+  let wantedSeq = Number.isFinite(Number(seq)) && Number(seq) > 0
+    ? Math.min(Math.floor(Number(seq)), latestSeq)
+    : null;
+  let wantedAt = Number.isFinite(Number(at)) && Number(at) > 0
+    ? Math.min(Math.floor(Number(at)), latestAt)
+    : null;
+  if (wantedSeq === null && wantedAt !== null) {
+    wantedSeq = db.prepare('SELECT MAX(rowid) AS seq FROM room_messages WHERE room_id = ? AND created_at <= ?')
+      .get(roomId, wantedAt)?.seq || 0;
+  }
+  if (!wantedSeq) return null;
+  if (wantedAt === null) {
+    wantedAt = db.prepare('SELECT created_at FROM room_messages WHERE room_id = ? AND rowid = ?')
+      .get(roomId, wantedSeq)?.created_at || latestAt;
+  }
+  const storedAt = Math.max(member.last_delivered_at || 0, member.last_read_at || 0, wantedAt);
+  const storedSeq = Math.max(member.last_delivered_seq || 0, member.last_read_seq || 0, wantedSeq);
+  if (storedAt !== (member.last_delivered_at || 0) || storedSeq !== (member.last_delivered_seq || 0)) {
     // Delivered is not seen. A background wake that only acks the
     // message must not move last seen to that moment.
-    db.prepare('UPDATE room_members SET last_delivered_at = ? WHERE room_id = ? AND user_id = ?')
-      .run(stored, roomId, userId);
-    broadcastToRoom(roomId, { type: 'delivered', roomId, userId, at: stored, receipts: roomReceipts(roomId) }, userId);
+    db.prepare('UPDATE room_members SET last_delivered_at = ?, last_delivered_seq = ? WHERE room_id = ? AND user_id = ?')
+      .run(storedAt, storedSeq, roomId, userId);
+    broadcastToRoom(roomId, { type: 'delivered', roomId, userId, at: storedAt, seq: storedSeq, receipts: roomReceipts(roomId) }, userId);
   }
-  return stored;
+  return { at: storedAt, seq: storedSeq };
 }
 
 // Voice recording presence is only a name and a live flag. Audio never
@@ -4916,7 +5055,7 @@ function unreadBadgeFor(userId) {
   try {
     return db.prepare(`SELECT COUNT(*) AS count FROM room_messages
       JOIN room_members ON room_members.room_id = room_messages.room_id AND room_members.user_id = ?
-      WHERE room_messages.user_id != ? AND room_messages.deleted = 0 AND room_messages.created_at > room_members.last_read_at
+      WHERE room_messages.user_id != ? AND room_messages.deleted = 0 AND room_messages.rowid > room_members.last_read_seq
         AND (room_members.muted = 0 OR (room_members.mention_notifications != 0 AND room_messages.mentions_json LIKE ?))
         AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)`)
       .get(userId, userId, `%"${userId}"%`, userId).count;
@@ -4950,37 +5089,34 @@ async function sendMusicInvitePush(room, invite, song) {
   ]);
   return result.attempted;
 }
-let ffmpegActive = 0;
-const ffmpegWaiters = [];
+// All ffmpeg work shares one semaphore: 3 running, 32 waiting, and
+// a waiter deadline of 120 seconds after which the caller gets a
+// typed 503 (ffmpeg_busy) instead of queueing forever.
+const ffmpegSemaphore = new FfmpegSemaphore();
 function runFfmpegOnce(args, timeoutMs) {
   return new Promise((resolve, reject) => {
     execFile('ffmpeg', args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, error => error ? reject(error) : resolve());
   });
 }
 async function runFfmpeg(args, timeoutMs = 15 * 60 * 1000) {
-  // While, not if: a woken waiter must recheck, or a new arrival in
-  // the same tick can take the freed slot and push active jobs past 3.
-  while (ffmpegActive >= 3) await new Promise(resolve => ffmpegWaiters.push(resolve));
-  ffmpegActive += 1;
-  try {
+  return ffmpegSemaphore.run(async () => {
     try { await runFfmpegOnce(args, timeoutMs); }
     catch (error) {
       const i = args.indexOf('-autorotate');
       if (i < 0 || args[i + 1] !== '1') throw error;
       await runFfmpegOnce([...args.slice(0, i + 1), ...args.slice(i + 2)], timeoutMs);
     }
-  } finally {
-    ffmpegActive -= 1;
-    ffmpegWaiters.shift()?.();
-  }
+  });
 }
 function runFfmpegBuffer(args, timeoutMs = 120000, maxBuffer = 64 * 1024 * 1024) {
-  return new Promise((resolve, reject) => {
+  // Buffered ffmpeg (voice waveform) goes through the same semaphore
+  // as file ffmpeg. It used to bypass the cap entirely.
+  return ffmpegSemaphore.run(() => new Promise((resolve, reject) => {
     execFile('ffmpeg', args, { timeout: timeoutMs, maxBuffer, encoding: 'buffer' }, (error, stdout) => {
       if (error) reject(error);
       else resolve(stdout);
     });
-  });
+  }));
 }
 function parseFrameRate(value) {
   const [top, bottom] = String(value || '').split('/').map(Number);
@@ -6801,8 +6937,8 @@ function handleRoomSocket(req, socket) {
           // Reconnect means this device is online again. Sync delivery
           // for the newest message from someone else in every room.
           // This never marks read.
-          const latest = db.prepare('SELECT MAX(created_at) AS at FROM room_messages WHERE room_id = ? AND user_id != ?').get(room.room_id, user.id)?.at || 0;
-          if (latest) markRoomDelivered(room.room_id, user.id, latest);
+          const latest = db.prepare('SELECT MAX(rowid) AS seq, MAX(created_at) AS at FROM room_messages WHERE room_id = ? AND user_id != ?').get(room.room_id, user.id);
+          if (latest?.seq) markRoomDelivered(room.room_id, user.id, latest.at, latest.seq);
           broadcastPresence(room.room_id);
           for (const [recorderId, recorder] of voiceRecorders.get(room.room_id) || []) {
             if (recorderId !== user.id && recorder.expiresAt > now()) {
@@ -6859,7 +6995,7 @@ function handleRoomSocket(req, socket) {
         if (member) setVoiceRecording(event.roomId, user.id, memberName(member), event.recording === true, socket);
       }
       if (event?.type === 'delivered' && typeof event.roomId === 'string') {
-        markRoomDelivered(event.roomId, user.id, Number(event.at));
+        markRoomDelivered(event.roomId, user.id, Number(event.at), Number(event.seq));
       }
       if (event?.type === 'ping') {
         if (socket.oakawolPresenceState) socket.oakawolPresenceState.updatedAt = lastActivityAt;
@@ -7386,8 +7522,7 @@ async function completeVideoUploadInternal(row) {
       deleteRoomMediaFiles(messageRow);
       throw error;
     }
-    db.prepare('UPDATE room_members SET last_read_at = MAX(last_read_at, ?), last_delivered_at = MAX(last_delivered_at, ?), last_seen_at = MAX(last_seen_at, ?) WHERE room_id = ? AND user_id = ?')
-      .run(messageRow.created_at, messageRow.created_at, messageRow.created_at, row.room_id, row.user_id);
+    markSenderRead(row.room_id, row.user_id, messageRow.id, messageRow.created_at);
     db.prepare("UPDATE room_video_uploads SET state = 'complete', message_id = ?, updated_at = ? WHERE id = ?")
       .run(messageRow.id, now(), row.id);
     deleteVideoUploadFiles(row.id);
@@ -7418,6 +7553,13 @@ async function completeVideoUploadInternal(row) {
   }
 }
 
+let healthCache = null;
+function healthCacheKey() {
+  const stamp = file => { try { const stat = fs.statSync(file); return `${stat.mtimeMs}:${stat.size}`; } catch { return 'none'; } };
+  return [DB_PATH, `${DB_PATH}-wal`,
+    path.join(UPDATES_DIR, UPDATES_CHANNEL, '1.0.0', 'ios', 'manifest.json'),
+    path.join(UPDATES_DIR, UPDATES_CHANNEL, '1.0.0', 'android', 'manifest.json')].map(stamp).join('|');
+}
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin || '';
   if (['https://oakawol.online', 'https://www.oakawol.online'].includes(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
@@ -7443,7 +7585,18 @@ const server = http.createServer(async (req, res) => {
       }
     }
     if (req.method === 'GET' && url.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || COHERE_API_KEY || AI_GATEWAY_API_KEY || POLLINATIONS_API_KEY), scannerModel: POLLINATIONS_MODEL, scannerFallbackModel: AI_GATEWAY_MODEL, scannerSecondFallbackModel: GEMINI_MODEL, scannerThirdFallbackModel: COHERE_VISION_MODEL, scannerChain: [POLLINATIONS_MODEL, AI_GATEWAY_MODEL, GEMINI_MODEL, COHERE_VISION_MODEL], pollinationsConfigured: Boolean(POLLINATIONS_API_KEY), pollinationsModel: POLLINATIONS_MODEL, scannerExtractionModel: POLLINATIONS_MODEL, scannerExtractionFallbackModel: AI_GATEWAY_MODEL, scannerExtractionSecondFallbackModel: GEMINI_MODEL, scannerVisionFallbackModel: COHERE_VISION_MODEL, scannerVisionFallbackConfigured: Boolean(COHERE_API_KEY), scannerMultiImage: true, scannerFrontPacketSearch: Boolean(GEMINI_API_KEY), scannerPacketSearchModel: GEMINI_MODEL, scannerPacketSearchFallbackModel: GEMINI_FALLBACK_MODEL, scannerPacketSearchModels: [GEMINI_MODEL, GEMINI_FALLBACK_MODEL, 'gemini-2.5-flash-lite'], scannerPacketSearchSources: [EXA_API_KEY ? 'exa_search' : null, GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX ? 'google_programmable_search' : null, 'google_search', 'open_food_facts'].filter(Boolean), scannerProvider: 'pollinations', scannerFallbackProvider: 'vercel-ai-gateway', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: POLLINATIONS_MODEL, voiceLoggingParserFallbackModel: AI_GATEWAY_MODEL, voiceLoggingParserSecondFallbackModel: GEMINI_MODEL, voiceLoggingBrandedSearch: Boolean(EXA_API_KEY), voiceLoggingSearchProvider: EXA_API_KEY ? 'exa_search' : null, cohereConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionModel: COHERE_VISION_MODEL, googleProgrammableSearchConfigured: Boolean(GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX), exaSearchConfigured: Boolean(EXA_API_KEY), vercelGatewayConfigured: Boolean(AI_GATEWAY_API_KEY), vercelGatewayModel: AI_GATEWAY_MODEL, chatModel: GEMINI_MODEL, chatFallbackModel: CHAT_MODEL, typedLoggingModel: POLLINATIONS_MODEL, typedLoggingFallbackModel: AI_GATEWAY_MODEL, typedLoggingSecondFallbackModel: GEMINI_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: true, spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), imageStorage: imageStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive } });
+      // Health is unauthenticated and reads the database and disk.
+      // Cache the payload for 10 seconds and cap each IP at 120
+      // requests a minute in memory, so polling cannot pin the server.
+      if (!memoryRateLimit(`health-ip:${ip}`, 120, 60000)) {
+        res.setHeader('Retry-After', '60');
+        return json(res, 429, { error: 'Too many health checks. Wait a moment.', code: 'health_rate_limited' });
+      }
+      const cacheKey = healthCacheKey();
+      if (healthCache && healthCache.key === cacheKey && now() - healthCache.at < 10000) return json(res, 200, healthCache.payload);
+      const healthPayload = { ok: true, service: 'oakawol-calorie-api', emailConfigured, emailProvider: RESEND_API_KEY ? 'resend' : SMTP_HOST ? 'smtp' : null, from: EMAIL_FROM, photoStorage: true, photoMaxBytes: PHOTO_MAX_BYTES, photoUserMaxBytes: PHOTO_USER_MAX_BYTES, scannerConfigured: Boolean(GEMINI_API_KEY || COHERE_API_KEY || AI_GATEWAY_API_KEY || POLLINATIONS_API_KEY), scannerModel: POLLINATIONS_MODEL, scannerFallbackModel: AI_GATEWAY_MODEL, scannerSecondFallbackModel: GEMINI_MODEL, scannerThirdFallbackModel: COHERE_VISION_MODEL, scannerChain: [POLLINATIONS_MODEL, AI_GATEWAY_MODEL, GEMINI_MODEL, COHERE_VISION_MODEL], pollinationsConfigured: Boolean(POLLINATIONS_API_KEY), pollinationsModel: POLLINATIONS_MODEL, scannerExtractionModel: POLLINATIONS_MODEL, scannerExtractionFallbackModel: AI_GATEWAY_MODEL, scannerExtractionSecondFallbackModel: GEMINI_MODEL, scannerVisionFallbackModel: COHERE_VISION_MODEL, scannerVisionFallbackConfigured: Boolean(COHERE_API_KEY), scannerMultiImage: true, scannerFrontPacketSearch: Boolean(GEMINI_API_KEY), scannerPacketSearchModel: GEMINI_MODEL, scannerPacketSearchFallbackModel: GEMINI_FALLBACK_MODEL, scannerPacketSearchModels: [GEMINI_MODEL, GEMINI_FALLBACK_MODEL, 'gemini-2.5-flash-lite'], scannerPacketSearchSources: [EXA_API_KEY ? 'exa_search' : null, GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX ? 'google_programmable_search' : null, 'google_search', 'open_food_facts'].filter(Boolean), scannerProvider: 'pollinations', scannerFallbackProvider: 'vercel-ai-gateway', foodSpriteConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodSpriteModel: FOOD_IMAGE_MODEL, foodImageConfigured: Boolean(CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID), foodImageModel: FOOD_IMAGE_MODEL, foodImageStyleVersion: FOOD_IMAGE_STYLE_VERSION, chatConfigured: Boolean(GEMINI_API_KEY || (CLOUDFLARE_API_TOKEN && CLOUDFLARE_ACCOUNT_ID)), coachMemoryConfigured: true, coachMemoryMax: COACH_MEMORY_MAX, coachContextVersion: COACH_CONTEXT_VERSION, coachContextMaxChars: COACH_CONTEXT_MAX_CHARS, coachVoiceConfigured: Boolean(GEMINI_API_KEY), coachVoiceModel: GEMINI_LIVE_MODEL, coachVoiceFallbackModel: GEMINI_LIVE_FALLBACK_MODEL, coachVoiceDailyLimit: false, coachVoiceHourlyLimit: false, coachVoiceMaxSeconds: COACH_VOICE_MAX_SECONDS, voiceLoggingConfigured: Boolean(GEMINI_API_KEY), voiceLoggingLiveModel: GEMINI_TRANSCRIBE_LIVE_MODEL, voiceLoggingFallbackModel: GEMINI_TRANSCRIBE_MODEL, voiceLoggingParserModel: POLLINATIONS_MODEL, voiceLoggingParserFallbackModel: AI_GATEWAY_MODEL, voiceLoggingParserSecondFallbackModel: GEMINI_MODEL, voiceLoggingBrandedSearch: Boolean(EXA_API_KEY), voiceLoggingSearchProvider: EXA_API_KEY ? 'exa_search' : null, cohereConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionConfigured: Boolean(COHERE_API_KEY), scannerCommandVisionModel: COHERE_VISION_MODEL, googleProgrammableSearchConfigured: Boolean(GOOGLE_SEARCH_API_KEY && GOOGLE_SEARCH_CX), exaSearchConfigured: Boolean(EXA_API_KEY), vercelGatewayConfigured: Boolean(AI_GATEWAY_API_KEY), vercelGatewayModel: AI_GATEWAY_MODEL, chatModel: GEMINI_MODEL, chatFallbackModel: CHAT_MODEL, typedLoggingModel: POLLINATIONS_MODEL, typedLoggingFallbackModel: AI_GATEWAY_MODEL, typedLoggingSecondFallbackModel: GEMINI_MODEL, updatesChannel: UPDATES_CHANNEL, updatesRuntimeVersion: '1.0.0', updatesPublished: updatesPublished(), allFormatsConfigured: true, allFormatLabels: ROOM_MEDIA_FORMATS.map(format => format.label), roomsConfigured: true, chatGamesConfigured: true, chatGameTypes: CHAT_GAME_TYPES, pushConfigured: { ...pushConfigured(), ntfyCompanion: NTFY_CONFIG.configured }, pushTokenCounts: pushTokenCounts(), roomsRealtime: 'websocket', roomImageMaxBytes: ROOM_IMAGE_MAX_BYTES, roomMusicConfigured: true, musicSearchConfigured: true, spriteAnimationsConfigured: fs.existsSync(SPRITE_ANIMATIONS_DIR), videoStorage: videoStorageStatus(), imageStorage: imageStorageStatus(), videoCompression: { preset: 'faster', crf: 18, maxStoredBytes: ROOM_VIDEO_MAX_BYTES, sourceMaxBytes: ROOM_VIDEO_SOURCE_MAX_BYTES, uploadPartBytes: ROOM_VIDEO_UPLOAD_PART_BYTES, resumableUpload: true, backgroundUpload: true, quality: 'best', encodeJobs: VIDEO_ENCODE_QUEUE.stats().maxJobs }, voiceNoise: { configured: VOICE_NOISE_PLAN.enabled, engine: VOICE_NOISE_PLAN.engine, deepFilterAvailable: VOICE_NOISE_PLAN.deepFilterAvailable, rnnoiseAvailable: VOICE_NOISE_PLAN.rnnoiseAvailable, scope: 'chat voice notes only' }, weather: INDORE_WEATHER.status(), linkPreview: { configured: true, queued: linkPreviewQueue.length, active: linkPreviewActive } };
+      healthCache = { at: now(), key: cacheKey, payload: healthPayload };
+      return json(res, 200, healthPayload);
     }
     if (req.method === 'GET' && url.pathname === '/updates/manifest') return serveUpdateManifest(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/updates/assets/')) return serveUpdateAsset(req, res, url);
@@ -7561,10 +7714,16 @@ const server = http.createServer(async (req, res) => {
       }
       if (!emailConfigured) return json(res, 503, { error: 'Email sign in is not switched on yet. The server email provider is not configured.', code: 'email_not_configured' });
       const code = String(crypto.randomInt(100000, 1000000));
+      const codeHash = hmac(`${email}:${code}`);
       db.prepare('INSERT INTO otp (email, code_hash, expires_at, attempts, created_at) VALUES (?, ?, ?, 0, ?) ON CONFLICT(email) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0, created_at = excluded.created_at')
-        .run(email, hmac(`${email}:${code}`), now() + 600000, now());
+        .run(email, codeHash, now() + 600000, now());
       try { await sendEmail(email, code); }
-      catch { db.prepare('DELETE FROM otp WHERE email = ?').run(email); return json(res, 502, { error: 'The code email could not be sent. Try again shortly.' }); }
+      catch {
+        // Delete only this request's code. A newer code requested
+        // while this email was in flight must survive the failure.
+        db.prepare('DELETE FROM otp WHERE email = ? AND code_hash = ?').run(email, codeHash);
+        return json(res, 502, { error: 'The code email could not be sent. Try again shortly.' });
+      }
       return json(res, 200, { ok: true, message: 'Code sent. Check your inbox.' });
     }
     if (req.method === 'POST' && url.pathname === '/auth/otp/verify') {
@@ -7575,14 +7734,14 @@ const server = http.createServer(async (req, res) => {
       if (!rateLimit(`verify-ip:${ip}`, 30, 900000) || !rateLimit(`verify-email:${email}`, 20, 900000)) return json(res, 429, { error: 'Too many attempts. Wait a few minutes.' });
       const row = db.prepare('SELECT code_hash, expires_at, attempts FROM otp WHERE email = ?').get(email);
       if (!row || row.expires_at < now()) return json(res, 400, { error: 'That code expired. Request a new one.' });
-      if (row.attempts >= 5) { db.prepare('DELETE FROM otp WHERE email = ?').run(email); return json(res, 429, { error: 'Too many wrong codes. Request a new one.' }); }
+      if (row.attempts >= 5) { db.prepare('DELETE FROM otp WHERE email = ? AND code_hash = ?').run(email, row.code_hash); return json(res, 429, { error: 'Too many wrong codes. Request a new one.' }); }
       const expected = Buffer.from(row.code_hash);
       const actual = Buffer.from(hmac(`${email}:${code}`));
       if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
-        db.prepare('UPDATE otp SET attempts = attempts + 1 WHERE email = ?').run(email);
+        db.prepare('UPDATE otp SET attempts = attempts + 1 WHERE email = ? AND code_hash = ?').run(email, row.code_hash);
         return json(res, 400, { error: 'That code is not correct.' });
       }
-      db.prepare('DELETE FROM otp WHERE email = ?').run(email);
+      db.prepare('DELETE FROM otp WHERE email = ? AND code_hash = ?').run(email, row.code_hash);
       let user = db.prepare('SELECT id, email FROM users WHERE email = ?').get(email);
       if (!user) {
         user = { id: crypto.randomUUID(), email };
@@ -7612,7 +7771,7 @@ const server = http.createServer(async (req, res) => {
         // build for every room on every phone every minute.
         const row = db.prepare(`SELECT COUNT(*) AS count FROM room_messages
           JOIN room_members ON room_members.room_id = room_messages.room_id AND room_members.user_id = ?
-          WHERE room_messages.user_id != ? AND room_messages.deleted = 0 AND room_messages.created_at > room_members.last_read_at
+          WHERE room_messages.user_id != ? AND room_messages.deleted = 0 AND room_messages.rowid > room_members.last_read_seq
             AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)`)
           .get(user.id, user.id, user.id);
         return json(res, 200, { unread: row?.count ?? 0 });
@@ -7637,8 +7796,8 @@ const server = http.createServer(async (req, res) => {
         }
         const room = { id: crypto.randomUUID(), name, invite_code: inviteCode, owner_id: user.id, created_at: now() };
         db.prepare('INSERT INTO rooms (id, name, invite_code, owner_id, created_at) VALUES (?, ?, ?, ?, ?)').run(room.id, room.name, room.invite_code, room.owner_id, room.created_at);
-        db.prepare('INSERT INTO room_members (room_id, user_id, display_name, avatar_id, joined_at, last_read_at, last_delivered_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(room.id, user.id, cleanDisplayName(body.displayName, user.email), cleanAvatarId(body.avatarId), now(), now(), now(), now());
+        db.prepare('INSERT INTO room_members (room_id, user_id, display_name, avatar_id, joined_at, last_read_at, last_delivered_at, last_read_seq, last_delivered_seq, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT MAX(rowid) FROM room_messages WHERE room_id = ?), 0), COALESCE((SELECT MAX(rowid) FROM room_messages WHERE room_id = ?), 0), ?)')
+          .run(room.id, user.id, cleanDisplayName(body.displayName, user.email), cleanAvatarId(body.avatarId), now(), now(), now(), room.id, room.id, now());
         return json(res, 201, { room: roomSummary(room, user.id, online) });
       }
       if (req.method === 'POST' && url.pathname === '/rooms/join') {
@@ -7649,8 +7808,8 @@ const server = http.createServer(async (req, res) => {
         if (!room) return json(res, 404, { error: 'No room was found for that invite code. Check the code and try again.' });
         const alreadyMember = !!roomMember(room.id, user.id);
         if (!alreadyMember) {
-          db.prepare('INSERT INTO room_members (room_id, user_id, display_name, avatar_id, joined_at, last_read_at, last_delivered_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-            .run(room.id, user.id, cleanDisplayName(body.displayName, user.email), cleanAvatarId(body.avatarId), now(), now(), now(), now());
+          db.prepare('INSERT INTO room_members (room_id, user_id, display_name, avatar_id, joined_at, last_read_at, last_delivered_at, last_read_seq, last_delivered_seq, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT MAX(rowid) FROM room_messages WHERE room_id = ?), 0), COALESCE((SELECT MAX(rowid) FROM room_messages WHERE room_id = ?), 0), ?)')
+            .run(room.id, user.id, cleanDisplayName(body.displayName, user.email), cleanAvatarId(body.avatarId), now(), now(), now(), room.id, room.id, now());
           broadcastPresence(room.id);
         }
         return json(res, 200, { room: roomSummary(room, user.id, foregroundUserIds()), alreadyMember });
@@ -7902,7 +8061,7 @@ const server = http.createServer(async (req, res) => {
           deleteRoomMediaFiles(row);
           throw error;
         }
-        db.prepare('UPDATE room_members SET last_read_at = MAX(last_read_at, ?), last_delivered_at = MAX(last_delivered_at, ?), last_seen_at = MAX(last_seen_at, ?) WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, row.created_at, roomId, user.id);
+        markSenderRead(roomId, user.id, row.id, row.created_at);
         const message = serializeRoomMessage(row, roomMembers(roomId));
         broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
         if (!albumId || albumIndex === 0) void sendRoomPush(room, message);
@@ -8002,7 +8161,7 @@ const server = http.createServer(async (req, res) => {
           deleteRoomMediaFiles(row);
           throw error;
         }
-        db.prepare('UPDATE room_members SET last_read_at = MAX(last_read_at, ?), last_delivered_at = MAX(last_delivered_at, ?), last_seen_at = MAX(last_seen_at, ?) WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, row.created_at, roomId, user.id);
+        markSenderRead(roomId, user.id, row.id, row.created_at);
         const message = serializeRoomMessage(row, roomMembers(roomId));
         broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
         void sendRoomPush(room, message);
@@ -8040,6 +8199,16 @@ const server = http.createServer(async (req, res) => {
           WHERE user_id = ? AND state IN ('uploading', 'processing') AND expires_at > ? AND id != ?`)
           .get(user.id, now(), upload?.id || '').count;
         if (activeForUser >= 3) return json(res, 429, { error: 'Three videos are already uploading. Let one finish first.' });
+        // Global video admission cap: at most 20 uploads may be in
+        // flight or processing across all users. Resuming an existing
+        // session does not count against itself.
+        const activeGlobal = db.prepare(`SELECT COUNT(*) AS count FROM room_video_uploads
+          WHERE state IN ('uploading', 'processing') AND expires_at > ? AND id != ?`)
+          .get(now(), upload?.id || '').count;
+        if (activeGlobal >= 20) {
+          res.setHeader('Retry-After', '30');
+          return json(res, 503, { error: 'Video uploads are busy right now. It will retry automatically.', code: 'video_admission_busy' });
+        }
         const reservedBytes = db.prepare(`SELECT COALESCE(SUM(total_bytes), 0) AS bytes FROM room_video_uploads
           WHERE state IN ('uploading', 'processing') AND expires_at > ? AND id != ?`)
           .get(now(), upload?.id || '').bytes;
@@ -8242,7 +8411,7 @@ const server = http.createServer(async (req, res) => {
           if (videoLens?.overlayPath) { try { fs.unlinkSync(videoLens.overlayPath); } catch {} }
           throw error;
         }
-        db.prepare('UPDATE room_members SET last_read_at = MAX(last_read_at, ?), last_delivered_at = MAX(last_delivered_at, ?), last_seen_at = MAX(last_seen_at, ?) WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, row.created_at, roomId, user.id);
+        markSenderRead(roomId, user.id, row.id, row.created_at);
         const message = serializeRoomMessage(row, roomMembers(roomId));
         broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
         void sendRoomPush(room, message);
@@ -8340,7 +8509,7 @@ const server = http.createServer(async (req, res) => {
           deleteRoomMediaFiles(row);
           throw error;
         }
-        db.prepare('UPDATE room_members SET last_read_at = MAX(last_read_at, ?), last_delivered_at = MAX(last_delivered_at, ?), last_seen_at = MAX(last_seen_at, ?) WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, row.created_at, roomId, user.id);
+        markSenderRead(roomId, user.id, row.id, row.created_at);
         const message = serializeRoomMessage(row, roomMembers(roomId));
         broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
         void sendRoomPush(room, message);
@@ -8700,27 +8869,53 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'POST' && section === 'delivered' && !messageId) {
         const body = await readBody(req);
-        const at = markRoomDelivered(roomId, user.id, Number(body.at));
-        if (!at) return json(res, 400, { error: 'That delivery time is not valid.' });
-        return json(res, 200, { ok: true, at, receipts: roomReceipts(roomId) });
+        const delivered = markRoomDelivered(roomId, user.id, Number(body.at), Number(body.seq ?? body.deliveredSeq));
+        if (!delivered) return json(res, 400, { error: 'That delivery time is not valid.' });
+        return json(res, 200, { ok: true, at: delivered.at, seq: delivered.seq, receipts: roomReceipts(roomId) });
       }
       if (req.method === 'POST' && section === 'read' && !messageId) {
-        // Optional body.at is the newest message actually viewed. Without
-        // it the whole room counts as read. It never moves backwards and
+        // Optional body.seq is the newest message actually viewed.
+        // Older clients send body.at instead. Without either, the
+        // whole room counts as read. It never moves backwards and
         // never passes the newest message in the room.
         const body = await readBody(req).catch(() => ({}));
         const member = roomMember(roomId, user.id);
-        const latest = db.prepare('SELECT MAX(created_at) AS at FROM room_messages WHERE room_id = ?').get(roomId)?.at || 0;
-        if (!latest) {
-          return json(res, 200, { ok: true, at: member?.last_read_at || 0, receipts: roomReceipts(roomId), ...unreadInfo(roomId, user.id) });
+        const latestRow = db.prepare('SELECT MAX(rowid) AS seq, MAX(created_at) AS at FROM room_messages WHERE room_id = ?').get(roomId);
+        const latestSeq = latestRow?.seq || 0;
+        const latest = latestRow?.at || 0;
+        if (!latestSeq) {
+          return json(res, 200, {
+            ok: true, at: member?.last_read_at || 0, seq: member?.last_read_seq || 0,
+            receipts: roomReceipts(roomId), ...unreadInfo(roomId, user.id),
+          });
         }
-        const wanted = Number(body.at);
-        const at = Number.isFinite(wanted) && wanted > 0
-          ? Math.max(member?.last_read_at || 0, Math.min(Math.floor(wanted), latest))
-          : Math.max(member?.last_read_at || 0, latest);
-        db.prepare('UPDATE room_members SET last_read_at = ?, last_delivered_at = MAX(last_delivered_at, ?), last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(at, at, now(), roomId, user.id);
-        broadcastToRoom(roomId, { type: 'read', roomId, userId: user.id, at, receipts: roomReceipts(roomId) }, user.id);
-        return json(res, 200, { ok: true, at, receipts: roomReceipts(roomId), ...unreadInfo(roomId, user.id) });
+        const wantedSeq = Number(body.seq ?? body.readSeq);
+        const wantedAt = Number(body.at);
+        let seq;
+        let at;
+        if (Number.isFinite(wantedSeq) && wantedSeq > 0) {
+          seq = Math.min(Math.floor(wantedSeq), latestSeq);
+          at = db.prepare('SELECT created_at FROM room_messages WHERE room_id = ? AND rowid = ?')
+            .get(roomId, seq)?.created_at || latest;
+        } else if (Number.isFinite(wantedAt) && wantedAt > 0) {
+          at = Math.min(Math.floor(wantedAt), latest);
+          seq = db.prepare('SELECT MAX(rowid) AS seq FROM room_messages WHERE room_id = ? AND created_at <= ?')
+            .get(roomId, at)?.seq || 0;
+        } else {
+          seq = latestSeq;
+          at = latest;
+        }
+        seq = Math.max(member?.last_read_seq || 0, seq);
+        at = Math.max(member?.last_read_at || 0, at);
+        db.prepare(`UPDATE room_members
+          SET last_read_at = ?, last_read_seq = ?,
+              last_delivered_at = MAX(last_delivered_at, ?),
+              last_delivered_seq = MAX(last_delivered_seq, ?),
+              last_seen_at = ?
+          WHERE room_id = ? AND user_id = ?`)
+          .run(at, seq, at, seq, now(), roomId, user.id);
+        broadcastToRoom(roomId, { type: 'read', roomId, userId: user.id, at, seq, receipts: roomReceipts(roomId) }, user.id);
+        return json(res, 200, { ok: true, at, seq, receipts: roomReceipts(roomId), ...unreadInfo(roomId, user.id) });
       }
       if (section === 'games' && !messageId && req.method === 'POST') {
         if (!rateLimit(`room-game-create:${user.id}`, 30, 60000)) return json(res, 429, { error: 'Too many game invites too quickly. Please wait a minute.' });
@@ -8747,7 +8942,7 @@ const server = http.createServer(async (req, res) => {
         };
         db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, client_message_id, game_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
           .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.client_message_id, row.game_json);
-        db.prepare('UPDATE room_members SET last_read_at = MAX(last_read_at, ?), last_delivered_at = MAX(last_delivered_at, ?), last_seen_at = MAX(last_seen_at, ?) WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, row.created_at, roomId, user.id);
+        markSenderRead(roomId, user.id, row.id, row.created_at);
         const message = serializeRoomMessage(row, roomMembers(roomId), user.id);
         broadcastGameMessage(roomId, row, 'message', user.id);
         void sendRoomPush(room, message);
@@ -8935,7 +9130,7 @@ const server = http.createServer(async (req, res) => {
           if (buffer) deleteRoomMediaFiles(row);
           throw error;
         }
-        db.prepare('UPDATE room_members SET last_read_at = MAX(last_read_at, ?), last_delivered_at = MAX(last_delivered_at, ?), last_seen_at = MAX(last_seen_at, ?) WHERE room_id = ? AND user_id = ?').run(row.created_at, row.created_at, row.created_at, roomId, user.id);
+        markSenderRead(roomId, user.id, row.id, row.created_at);
         const message = serializeRoomMessage(row, roomMembers(roomId));
         broadcastToRoom(roomId, { type: 'message', roomId, message }, user.id);
         void sendRoomPush(room, message);
@@ -9255,7 +9450,7 @@ const server = http.createServer(async (req, res) => {
             deleteRoomMediaFiles(copy);
             throw error;
           }
-          db.prepare('UPDATE room_members SET last_read_at = MAX(last_read_at, ?), last_delivered_at = MAX(last_delivered_at, ?), last_seen_at = MAX(last_seen_at, ?) WHERE room_id = ? AND user_id = ?').run(copy.created_at, copy.created_at, copy.created_at, targetRoomId, user.id);
+          markSenderRead(targetRoomId, user.id, copy.id, copy.created_at);
           const message = serializeRoomMessage(copy, roomMembers(targetRoomId));
           broadcastToRoom(targetRoomId, { type: 'message', roomId: targetRoomId, message }, user.id);
           void sendRoomPush(targetRoom, message);
@@ -9667,9 +9862,8 @@ const server = http.createServer(async (req, res) => {
       try {
         const body = await readBody(req, SCANNER_BODY_MAX_BYTES);
         if (!body || typeof body !== 'object' || Array.isArray(body)) return json(res, 400, { error: 'Send a JSON meal scan request.' });
-        const mimeType = String(body.mimeType || 'image/jpeg');
-        if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) return json(res, 400, { error: 'Use a JPEG, PNG, or WebP meal photo.' });
-        const identity = await photoIdentity([{ mimeType, imageBase64: decodeScannerMedia(body.imageBase64, 'meal photo') }]);
+        const media = decodeScannerMedia(body.imageBase64, 'meal photo');
+        const identity = await photoIdentity([{ mimeType: media.mimeType, imageBase64: media.base64 }]);
         return json(res, 200, identity ?? { foodName: '', description: '', confidence: 'low' });
       } catch (error) {
         if (error instanceof ScannerError) return json(res, error.status, { error: error.message, code: error.code });
@@ -9693,21 +9887,13 @@ const server = http.createServer(async (req, res) => {
               if (!image || typeof image !== 'object' || Array.isArray(image)) {
                 throw new ScannerError(400, 'Each scan photo must be an object.', 'scanner_bad_images');
               }
-              const mimeType = String(image.mimeType || 'image/jpeg');
-              if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) {
-                throw new ScannerError(400, 'Use a JPEG, PNG, or WebP meal photo.', 'scanner_bad_images');
-              }
               const role = image.role === 'front' || image.role === 'back_label' ? image.role : undefined;
-              return {
-                mimeType,
-                role,
-                imageBase64: decodeScannerMedia(image.imageBase64, index === 0 ? 'front photo' : 'back label photo'),
-              };
+              const media = decodeScannerMedia(image.imageBase64, index === 0 ? 'front photo' : 'back label photo');
+              return { mimeType: media.mimeType, role, imageBase64: media.base64 };
             });
           } else {
-            const mimeType = String(body.mimeType || 'image/jpeg');
-            if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) return json(res, 400, { error: 'Use a JPEG, PNG, or WebP meal photo.' });
-            images = [{ mimeType, imageBase64: decodeScannerMedia(body.imageBase64, 'meal photo') }];
+            const media = decodeScannerMedia(body.imageBase64, 'meal photo');
+            images = [{ mimeType: media.mimeType, imageBase64: media.base64 }];
           }
           if (kind === 'packet' && (images.length !== 2 || images[0].role !== 'front' || images[1].role !== 'back_label')) {
             return json(res, 400, { error: 'Send one front photo and one back label photo.', code: 'scanner_packet_photos_required' });
@@ -9739,10 +9925,8 @@ const server = http.createServer(async (req, res) => {
           if (!body.text.trim() || body.text.length > 2000) return json(res, 400, { error: 'Describe your meal in up to 2,000 characters.' });
           transcript = cleanTranscript(body.text);
         } else {
-          const mimeType = normalizeAudioMime(body.mimeType);
-          if (!mimeType) return json(res, 400, { error: 'Use a supported audio recording, such as M4A, WAV, MP3, or WebM.' });
-          const audioBase64 = decodeScannerMedia(body.audioBase64, 'recording');
-          transcript = await geminiTranscribeRecorded(mimeType, audioBase64);
+          const media = decodeScannerMedia(body.audioBase64, 'recording', 'audio');
+          transcript = await geminiTranscribeRecorded(media.mimeType, media.base64);
         }
         if (body.transcriptOnly === true) {
           if (!hasAudio) return json(res, 400, { error: 'Record a meal first.' });
@@ -9859,7 +10043,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (!rateLimit(`diary:${user.id}`, 600, 3600000)) return json(res, 429, { error: 'Sync is too frequent. Try again shortly.' });
       const body = await readBody(req, 2 * 1024 * 1024);
-      if (!body.data || typeof body.data !== 'object' || Array.isArray(body.data)) return json(res, 400, { error: 'Invalid diary data.' });
+      const diaryCheck = validateDiaryData(body.data);
+      if (!diaryCheck.ok) return json(res, 400, { error: 'Invalid diary data.', code: 'diary_invalid', field: diaryCheck.field });
       if (containsInlinePhoto(body.data)) return json(res, 400, { error: 'Upload meal photos separately before syncing the diary.', code: 'photo_upload_required' });
       const existing = db.prepare('SELECT updated_at FROM diary WHERE user_id = ?').get(user.id);
       // A save over an existing diary must name the exact base version it
@@ -10094,6 +10279,10 @@ const server = http.createServer(async (req, res) => {
     return json(res, 404, { error: 'Not found.' });
   } catch (error) {
     if (res.headersSent) { res.destroy(); return; }
+    if (error?.code === 'ffmpeg_busy') {
+      res.setHeader('Retry-After', '5');
+      return json(res, 503, { error: 'Media processing is busy. Please try again shortly.', code: 'ffmpeg_busy' });
+    }
     if (error?.message === 'bad json') return json(res, 400, { error: 'Invalid JSON request.' });
     if (error?.message === 'too large') return json(res, 413, { error: 'Request too large.' });
     console.error('request failed', req.method, url.pathname, error?.name || 'Error', String(error?.message || '').slice(0, 200));

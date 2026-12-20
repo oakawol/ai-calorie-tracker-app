@@ -3,7 +3,9 @@ import { ActivityIndicator, AppState, Linking, Platform, Text, TextInput, View }
 import { useFocusEffect } from 'expo-router';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import { requireOptionalNativeModule } from 'expo-modules-core';
-import { Check, Mic, Pencil } from 'lucide-react-native';
+import Check from 'lucide-react-native/icons/check';
+import Mic from 'lucide-react-native/icons/mic';
+import Pencil from 'lucide-react-native/icons/pencil';
 import { audioUriToPayload, estimateVoiceMeal, transcribeVoiceMeal, type VoiceAudioPayload } from '../src/services/voiceMealLogger';
 import { CALORIE_API_URL, oracleSessionToken } from '../src/lib/oracleAuth';
 import { getScannerSettings } from '../src/lib/scannerSettings';

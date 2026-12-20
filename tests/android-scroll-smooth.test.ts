@@ -14,7 +14,7 @@ describe('android scroll smoothness', () => {
     expect(ui).toContain("'rgba(16, 18, 26, 0.46)'");
     expect(ui).toContain("shadowOpacity: Platform.OS === 'android' ? 0");
     expect(read('client/screens/TodayScreen.tsx')).toContain("Platform.OS === 'android'");
-    expect(read('client/screens/LogScreen.tsx')).toContain('rgba(22,24,34,0.94)');
+    expect(read('client/screens/LogScreen.tsx')).toContain("Platform.OS === 'android' ? (isOled ? '#161822' : '#FFFFFF')");
     expect(read('client/screens/RoomChatScreen.tsx')).toContain('rgba(22,24,34,0.94)');
   });
 

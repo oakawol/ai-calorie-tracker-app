@@ -32,7 +32,12 @@ test('one time token is hashed expiring and attempt limited', () => {
   const { token, tokenFile } = tokenFileWith(dir);
   assert.equal(r2InstallTokenValid(token, tokenFile), true);
   assert.equal(r2InstallTokenValid('wrong', tokenFile), false);
-  assert.equal(consumeR2InstallAttempt('wrong', tokenFile), false);
+  // A wrong token never burns an attempt or the file, however often
+  // it is tried. Only the real token consumes attempts.
+  for (let i = 0; i < 5; i += 1) assert.equal(consumeR2InstallAttempt('wrong', tokenFile), false);
+  assert.equal(JSON.parse(fs.readFileSync(tokenFile, 'utf8')).attemptsLeft, 2);
+  assert.equal(consumeR2InstallAttempt(token, tokenFile), true);
+  assert.equal(JSON.parse(fs.readFileSync(tokenFile, 'utf8')).attemptsLeft, 1);
   assert.equal(consumeR2InstallAttempt(token, tokenFile), true);
   assert.equal(fs.existsSync(tokenFile), false);
   assert.equal(r2InstallTokenValid(token, tokenFile), false);

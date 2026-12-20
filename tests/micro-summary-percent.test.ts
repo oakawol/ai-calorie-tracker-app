@@ -85,7 +85,7 @@ describe('micronutrient percentages', () => {
     ], []);
     const vitaminA = summary.rows.find(item => item.key === 'vitamin_a_mcg')!;
 
-    expect(vitaminA).toMatchObject({ known: true, coveragePct: 50, pct: 10, pctLabel: '10%' });
+    expect(vitaminA).toMatchObject({ known: true, coveragePct: 50, pct: 10, pctLabel: '≥10%', valueLabel: '≥90' });
   });
 
   it('averages exact percentages before rounding the group result', () => {
@@ -112,6 +112,6 @@ describe('micronutrient percentages', () => {
 
     expect(vitaminA.known).toBe(true);
     expect(vitaminA.coverageLabel).toBe('<1%');
-    expect(vitaminA.pctLabel).toBe('100%');
+    expect(vitaminA.pctLabel).toBe('≥100%');
   });
 });

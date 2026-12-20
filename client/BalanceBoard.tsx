@@ -1,6 +1,7 @@
 import React from 'react';
 import { Text, useWindowDimensions, View } from 'react-native';
-import { Activity, Leaf } from 'lucide-react-native';
+import Activity from 'lucide-react-native/icons/activity';
+import Leaf from 'lucide-react-native/icons/leaf';
 import { C, Card, s } from './ui';
 import { AnimatedRing } from './Motion';
 

@@ -26,7 +26,7 @@ describe('scanner attempt logging', () => {
     expect(photo).toContain("{ provider: 'gemini', model: GEMINI_MODEL");
     expect(photo).toContain("{ provider: 'cohere', model: COHERE_VISION_MODEL");
     expect(photo).toContain("logScannerAttempt('meal scan', attempt.provider, attempt.model, 'fallback', 'scanner_low_confidence', 'low_confidence')");
-    expect(photo).toContain("logScannerAttempt('meal scan', attempt.provider, attempt.model, 'rejected', 'photo_not_food', 'not_food')");
+    expect(photo).toContain("logScannerAttempt('meal scan', attempt.provider, attempt.model, 'rejected', 'photo_not_food', `not_food_vote_${notFoodVotes}`)");
     expect(photo).toContain("logScannerAttemptFailure('meal scan', attempt.provider, attempt.model, error)");
     expect(photo).toContain("logScannerAttemptFailure('meal scan final', lastFailure.provider, lastFailure.model, lastFailure.error)");
     expect(photo).not.toContain('meal scan fallback reason=low_confidence');

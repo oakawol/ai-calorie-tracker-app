@@ -1,7 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Animated, Modal, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { usePathname } from 'expo-router';
-import { BellRing, Coffee, Droplets, Moon, Sun, X } from 'lucide-react-native';
+import BellRing from 'lucide-react-native/icons/bell-ring';
+import Coffee from 'lucide-react-native/icons/coffee';
+import Droplets from 'lucide-react-native/icons/droplets';
+import Moon from 'lucide-react-native/icons/moon';
+import Sun from 'lucide-react-native/icons/sun';
+import X from 'lucide-react-native/icons/x';
 import PixelAvatar from './PixelAvatar';
 import { useNutritionPick } from '../src/store';
 import { useAppTheme } from '../src/theme/ThemeContext';

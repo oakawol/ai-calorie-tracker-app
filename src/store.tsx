@@ -1050,10 +1050,15 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     async addRoutine(name, time) {
       const clean = name.trim();
       if (!clean) throw new Error('Name your routine first.');
-      await mutate(current => current.routines.some(routine =>
-        routine.name.trim().toLowerCase() === clean.toLowerCase() && (routine.time ?? '') === (time ?? ''))
-        ? current
-        : ({ ...current, routines: [...current.routines, { id: id(), name: clean, time, doneDates: [] }] }));
+      let duplicate = false;
+      await mutate(current => {
+        duplicate = current.routines.some(routine =>
+          routine.name.trim().toLowerCase() === clean.toLowerCase() && (routine.time ?? '') === (time ?? ''));
+        return duplicate
+          ? current
+          : ({ ...current, routines: [...current.routines, { id: id(), name: clean, time, doneDates: [] }] });
+      });
+      if (duplicate) throw new Error('That routine is already saved.');
     },
     async toggleRoutine(routineId, date) { await mutate(current => ({ ...current, routines: current.routines.map(r => r.id === routineId ? { ...r, doneDates: r.doneDates.includes(date) ? r.doneDates.filter(d => d !== date) : [...r.doneDates, date] } : r) })); },
     async deleteRoutine(routineId) { await mutate(current => ({ ...current, routines: current.routines.filter(r => r.id !== routineId) })); },

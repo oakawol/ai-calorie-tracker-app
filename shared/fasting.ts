@@ -1,0 +1,52 @@
+import { localDate, shiftDate } from './dates';
+import type { FoodLog } from './types';
+
+/**
+ * A meal only counts for the fasting clock when it was logged on the day
+ * it belongs to (or in the small hours after it, before the day cutoff).
+ * A backfilled meal typed in days later has a fresh createdAt that says
+ * nothing about when the food was eaten, so it must not reset the fast.
+ */
+export function isFastingEligible(log: Pick<FoodLog, 'date' | 'createdAt'>): boolean {
+  const created = new Date(log.createdAt);
+  if (!Number.isFinite(created.getTime())) return false;
+  const createdDate = localDate(created);
+  if (createdDate === log.date) return true;
+  return createdDate === shiftDate(log.date, 1) && created.getHours() < 6;
+}
+
+export interface FastingResult {
+  hours: number | null;
+  lastMealName: string | null;
+}
+
+/** Hours since the last eligible meal on or before today. */
+export function fastingHoursToday(
+  logs: readonly FoodLog[],
+  today: string,
+  now: number = Date.now(),
+): FastingResult {
+  let last: FoodLog | undefined;
+  for (const log of logs) {
+    if (log.date > today || !isFastingEligible(log)) continue;
+    if (!last || log.createdAt > last.createdAt) last = log;
+  }
+  if (!last) return { hours: null, lastMealName: null };
+  return {
+    hours: Math.max(0, (now - Date.parse(last.createdAt)) / 3600000),
+    lastMealName: last.name,
+  };
+}
+
+/** Overnight gap for a past day: previous eligible meal to first eligible meal that day. */
+export function fastingGapForDate(logs: readonly FoodLog[], date: string): number | null {
+  let first: FoodLog | undefined;
+  let prev: FoodLog | undefined;
+  for (const log of logs) {
+    if (!isFastingEligible(log)) continue;
+    if (log.date === date && (!first || log.createdAt < first.createdAt)) first = log;
+    if (log.date < date && (!prev || log.createdAt > prev.createdAt)) prev = log;
+  }
+  if (!first || !prev) return null;
+  return Math.max(0, (Date.parse(first.createdAt) - Date.parse(prev.createdAt)) / 3600000);
+}

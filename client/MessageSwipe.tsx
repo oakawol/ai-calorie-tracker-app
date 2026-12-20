@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Animated, PanResponder, StyleSheet, View } from 'react-native';
-import { Reply, Smile } from 'lucide-react-native';
+import Reply from 'lucide-react-native/icons/reply';
+import Smile from 'lucide-react-native/icons/smile';
 import { hapticStrongSnap } from '../src/utils/haptics';
 import { messageSwipeAxis } from '../src/lib/messageSwipeAxis';
 import type { MessageSwipeAxis } from '../src/lib/messageSwipeAxis';

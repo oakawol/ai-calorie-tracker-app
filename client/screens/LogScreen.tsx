@@ -4,9 +4,23 @@ import { ActivityIndicator, Alert, Animated, AppState, Easing, KeyboardAvoidingV
 import { LinearGradient } from 'expo-linear-gradient';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
-import {
-  Camera, Check, ChevronDown, ChevronLeft, ChevronUp, Heart, Images, Minus, Plus, ScanBarcode, Search, Sparkles, Timer, Trash2, UtensilsCrossed, X, Zap,
-} from 'lucide-react-native';
+import Camera from 'lucide-react-native/icons/camera';
+import Check from 'lucide-react-native/icons/check';
+import ChevronDown from 'lucide-react-native/icons/chevron-down';
+import ChevronLeft from 'lucide-react-native/icons/chevron-left';
+import ChevronUp from 'lucide-react-native/icons/chevron-up';
+import Heart from 'lucide-react-native/icons/heart';
+import Images from 'lucide-react-native/icons/images';
+import Minus from 'lucide-react-native/icons/minus';
+import Plus from 'lucide-react-native/icons/plus';
+import ScanBarcode from 'lucide-react-native/icons/scan-barcode';
+import Search from 'lucide-react-native/icons/search';
+import Sparkles from 'lucide-react-native/icons/sparkles';
+import Timer from 'lucide-react-native/icons/timer';
+import Trash2 from 'lucide-react-native/icons/trash-2';
+import UtensilsCrossed from 'lucide-react-native/icons/utensils-crossed';
+import X from 'lucide-react-native/icons/x';
+import Zap from 'lucide-react-native/icons/zap';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import FoodCamera from '../FoodCamera';
 import { FoodLibrary } from '../FoodLibrary';
@@ -40,7 +54,9 @@ import { hapticButtonPress, hapticGoalCelebration, hapticRingTick, hapticStrongS
 import { Button, C, Card, Field, Heading, Page, Progress, s } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
 import { formatWaterMl } from '../../shared/appSettingsLogic';
-import { EmptyState, FeedbackBanner, FeedbackPressable, useReducedMotion } from '../Motion';
+import { formatMacroGrams } from '../../shared/macroFormat';
+import { fastingGapForDate, fastingHoursToday } from '../../shared/fasting';
+import { EmptyState, FeedbackBanner, FeedbackPressable, useReducedMotion, type FeedbackKind } from '../Motion';
 import GuardedBlurView from '../GuardedBlurView';
 import AmbientGlowBackdrop from '../AmbientGlowBackdrop';
 import { isTabletLandscape, TABLET_COLUMN_GAP } from '../../shared/tabletLayout';
@@ -447,9 +463,9 @@ const MemoFoodSearchRow = React.memo(function MemoFoodSearchRow({ item, note, li
             <Text style={s.sub}>{item.serving} · {Math.round(item.macros.calories)} kcal{note ? ' · ' + note : ''}</Text>
             {!!item.nutritionPer100g && <Text style={[s.sub, { fontSize: 11 }]}>Per 100 g: {item.nutritionPer100g.calories} kcal · P {item.nutritionPer100g.protein}g · C {item.nutritionPer100g.carbs}g · F {item.nutritionPer100g.fat}g{item.nutritionPer100g.fiber !== undefined ? ' · Fiber ' + item.nutritionPer100g.fiber + 'g' : ''}</Text>}
             <Text style={{ fontSize: 11, color: C.muted }}>
-              <Text style={{ color: C.green, fontWeight: '800' }}>P {item.macros.protein}g</Text>{'   '}
-              <Text style={{ color: C.blue, fontWeight: '800' }}>C {item.macros.carbs}g</Text>{'   '}
-              <Text style={{ color: C.yellow, fontWeight: '800' }}>F {item.macros.fat}g</Text>
+              <Text style={{ color: C.green, fontWeight: '800' }}>P {formatMacroGrams(item.macros.protein)}</Text>{'   '}
+              <Text style={{ color: C.blue, fontWeight: '800' }}>C {formatMacroGrams(item.macros.carbs)}</Text>{'   '}
+              <Text style={{ color: C.yellow, fontWeight: '800' }}>F {formatMacroGrams(item.macros.fat)}</Text>
             </Text>
           </View>
           <FeedbackPressable accessibilityRole="button" accessibilityLabel={liked ? `Unlike ${item.name}` : `Like and save ${item.name}`}
@@ -533,7 +549,7 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
           {routine.foods[0] && <PrivateMealPhoto food={routine.foods[0]} size={52} />}
           <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
             <Text style={s.label}>{routine.name}</Text>
-            <Text style={s.sub}>{Math.round(sumMacros(routine.foods).calories)} kcal · P {Math.round(sumMacros(routine.foods).protein)} g · quantity 1.0</Text>
+            <Text style={s.sub}>{Math.round(sumMacros(routine.foods).calories)} kcal · P {formatMacroGrams(sumMacros(routine.foods).protein)} · quantity 1.0</Text>
           </View>
         </View>
         <Button title={'Add ' + routine.name} disabled={busy} onPress={() => onAddSaved(routine)} />
@@ -610,7 +626,14 @@ export default function LogScreen() {
   const [favorite, setFavorite] = useState(false);
   const [correction, setCorrection] = useState('');
   const [editTranscript, setEditTranscript] = useState('');
-  const [message, setMessage] = useState('');
+  const [message, setMessageText] = useState('');
+  const [messageKind, setMessageKind] = useState<FeedbackKind>('error');
+  // Kind is set at the call site, never guessed from the message text:
+  // a success shown red or an error shown green reads as a bug.
+  const setMessage = (text: string, kind: FeedbackKind = 'error') => {
+    setMessageText(text);
+    setMessageKind(kind);
+  };
   const [busy, setBusy] = useState(false);
   const addingRef = useRef(false);
   const [focused, setFocused] = useState(true);
@@ -731,8 +754,6 @@ export default function LogScreen() {
     for (const entry of entries) grouped.get(entry.meal)?.push(entry);
     return grouped;
   }, [entries]);
-  const yesterday = shiftDate(n.selectedDate, -1);
-  const yesterdayEntries = useMemo(() => n.logs.filter(l => l.date === yesterday), [n.logs, yesterday]);
 
   const baseQuantity = food ? quantityBase(food) : { grams: null, pieces: null, plates: 1, plateLabel: 'Plate' as const };
   const knownBaseGrams = baseQuantity.grams;
@@ -954,7 +975,7 @@ export default function LogScreen() {
       task: signal => getFoodByBarcode(code, signal),
       onResult: item => {
         openPreview(item);
-        setMessage('Barcode product found. Check label numbers before saving.');
+        setMessage('Barcode product found. Check label numbers before saving.', 'success');
       },
       onError: error => {
         if (error instanceof BarcodeNotFoundError) {
@@ -963,7 +984,7 @@ export default function LogScreen() {
         }
         setMessage(error.message);
       },
-      onCancel: () => setMessage('Barcode check cancelled.'),
+      onCancel: () => setMessage('Barcode check cancelled.', 'info'),
     });
   };
 
@@ -1013,7 +1034,7 @@ export default function LogScreen() {
     openFoodCamera(gallery);
     setMessage(target === 'back'
       ? 'Take a clear photo of the nutrition table and pack weight on the back label.'
-      : 'Take a clear photo of the front of the pack.');
+      : 'Take a clear photo of the front of the pack.', 'info');
   };
   const choosePacketPhotoSource = (target: PacketPhotoTarget) => {
     void hapticStrongSelection();
@@ -1034,7 +1055,7 @@ export default function LogScreen() {
       delete next[target];
       return next;
     });
-    setMessage(target === 'front' ? 'Front photo removed.' : 'Back label removed.');
+    setMessage(target === 'front' ? 'Front photo removed.' : 'Back label removed.', 'success');
   };
   const macroPreviewFromEstimate = (estimate: ScannerEstimate) => ({
     foodName: estimate.food_name,
@@ -1093,7 +1114,7 @@ export default function LogScreen() {
         openPreview(item, undefined, true);
         setMessage(estimate.needs_pack_weight
           ? 'Pack weight or exact nutrition is still not readable. Replace the back label with a clearer photo or check the printed numbers before saving.'
-          : '');
+          : '', 'info');
       },
       onError: error => {
         if (previousFood) setFood(previousFood);
@@ -1101,7 +1122,7 @@ export default function LogScreen() {
       },
       onCancel: () => {
         if (previousFood) setFood(previousFood);
-        setMessage('Two photo packet check cancelled.');
+        setMessage('Two photo packet check cancelled.', 'info');
       },
     });
   };
@@ -1156,10 +1177,10 @@ export default function LogScreen() {
               : 'Exact pack could not be matched safely. Scan the back label or check the pack weight and label numbers before saving.'
             : estimate.source_name
               ? (item.scanFoodType === 'mixed' ? 'Exact packet part matched from ' : 'Exact pack matched from ') + estimate.source_name + ' · ' + (estimate.source_confidence || estimate.confidence) + ' confidence. Check quantity before saving.'
-              : 'AI estimate · ' + estimate.confidence + ' confidence. Check quantity before saving.');
+              : 'AI estimate · ' + estimate.confidence + ' confidence. Check quantity before saving.', 'info');
       },
       onError: error => setMessage(error.message),
-      onCancel: () => setMessage('AI photo check cancelled.'),
+      onCancel: () => setMessage('AI photo check cancelled.', 'info'),
     });
   };
 
@@ -1175,8 +1196,8 @@ export default function LogScreen() {
     void hapticButtonPress();
     const existing = n.savedFoods.find(routine => routine.name === item.name && routine.foods.length === 1 && (routine.foods[0]?.brand ?? '') === (item.brand ?? ''));
     try {
-      if (existing) { await n.removeSavedFood(existing.id); setMessage(`${item.name} removed from Saved.`); }
-      else { await n.saveRoutine(item.name, [item], meal); setMessage(`${item.name} added to Saved ❤️`); }
+      if (existing) { await n.removeSavedFood(existing.id); setMessage(`${item.name} removed from Saved.`, 'success'); }
+      else { await n.saveRoutine(item.name, [item], meal); setMessage(`${item.name} added to Saved ❤️`, 'success'); }
     } catch { setMessage('Could not save. Please try again.'); }
   };
   const heartButton = (item: Food) => (
@@ -1224,7 +1245,7 @@ export default function LogScreen() {
         </FeedbackPressable>)}
     </View>
     {mealSelector}
-    {!!message && <FeedbackBanner kind={(message.startsWith('Added') || message.startsWith('AI') || message.startsWith('Food') || message.includes('repeated') || message.includes('added.')) ? 'success' : 'error'} message={message} />}
+    {!!message && <FeedbackBanner kind={messageKind} message={message} />}
     <MealAddStatusPill status={n.mealAddStatus} onDismiss={n.dismissMealAddStatus} />
 
     {modeTransitioning && <View style={{ minHeight: 240 }} />}
@@ -1247,9 +1268,9 @@ export default function LogScreen() {
           readyLabel: 'Packaged food results are ready',
           resultRoute: '/log',
           task: signal => searchFoods(searchText, signal),
-          onResult: found => { onFound(found); if (!found.length) setMessage('No packaged products found. Try another name.'); },
+          onResult: found => { onFound(found); if (!found.length) setMessage('No packaged products found. Try another name.', 'info'); },
           onError: error => setMessage(error.message),
-          onCancel: () => setMessage('Packaged food search cancelled.'),
+          onCancel: () => setMessage('Packaged food search cancelled.', 'info'),
         });
       }}
       onAiLog={mealText => {
@@ -1269,7 +1290,7 @@ export default function LogScreen() {
           task: signal => estimateVoiceMeal({ text: mealText }, signal),
           onResult: estimate => openPreview(foodFromEstimate(estimate, {})),
           onError: error => setMessage(error.message),
-          onCancel: () => setMessage('AI meal check cancelled.'),
+          onCancel: () => setMessage('AI meal check cancelled.', 'info'),
         });
       }}
       emptyContent={<Deferred cacheKey="log-search-library" minHeight={640}>
@@ -1281,7 +1302,7 @@ export default function LogScreen() {
               style={{ width: 138, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 18, padding: 14, gap: 8 }}>
               {routine.foods[0] && <PrivateMealPhoto food={routine.foods[0]} size={54} />}
               <Text numberOfLines={2} style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{routine.name}</Text>
-              <Text style={[s.sub, { fontSize: 12 }]}>{Math.round(sumMacros(routine.foods).calories)} kcal · P {Math.round(sumMacros(routine.foods).protein)} g</Text>
+              <Text style={[s.sub, { fontSize: 12 }]}>{Math.round(sumMacros(routine.foods).calories)} kcal · P {formatMacroGrams(sumMacros(routine.foods).protein)}</Text>
             </FeedbackPressable>)}
           </ScrollView></>}
         {!!n.recentFoods.length && <><Text style={s.label}>Recent meals</Text>
@@ -1291,7 +1312,7 @@ export default function LogScreen() {
               style={{ width: 138, backgroundColor: C.card, borderColor: C.line, borderWidth: 1.5, borderRadius: 18, padding: 14, gap: 8 }}>
               <PrivateMealPhoto food={item} size={54} />
               <Text numberOfLines={2} style={{ color: C.text, fontSize: 14, fontWeight: '800' }}>{item.name}</Text>
-              <Text style={[s.sub, { fontSize: 12 }]}>{Math.round(item.macros.calories)} kcal · P {item.macros.protein} g · quantity 1.0</Text>
+              <Text style={[s.sub, { fontSize: 12 }]}>{Math.round(item.macros.calories)} kcal · P {formatMacroGrams(item.macros.protein)} · quantity 1.0</Text>
             </FeedbackPressable>)}
           </ScrollView></>}
         <FoodLibrary meal={meal} onPreview={openPreview} onTabChange={setLibraryTab} />
@@ -1311,7 +1332,7 @@ export default function LogScreen() {
         const addPromise = n.addFood(item, mealAtTap, n.selectedDate);
         queueGeneratedFoodImage(item, addPromise);
         void addPromise
-          .then(() => setMessage(`Added to ${mealLabel(mealAtTap)}.`))
+          .then(() => setMessage(`Added to ${mealLabel(mealAtTap)}.`, 'success'))
           .catch(error => setMessage(error instanceof Error ? error.message : 'Could not save. Food removed. Totals restored.'));
       }}
     />}
@@ -1403,9 +1424,9 @@ export default function LogScreen() {
           <StampChip label={facing === 'back' ? 'Back camera' : 'Front camera'} selected={facing === 'front'} onPress={() => setFacing(f => f === 'back' ? 'front' : 'back')} />
         </View>
       </>}
-      {mode === 'Barcode' && latch.current && !busy && <Button title="Scan another barcode" secondary onPress={() => { latch.current = false; setMessage('Point your camera at a barcode to try again.'); }} />}
+      {mode === 'Barcode' && latch.current && !busy && <Button title="Scan another barcode" secondary onPress={() => { latch.current = false; setMessage('Point your camera at a barcode to try again.', 'info'); }} />}
       {mode === 'Barcode' && <>
-        <Field label="Or enter barcode manually" value={barcode} onChange={setBarcode} />
+        <Field label="Or enter barcode manually" value={barcode} onChange={setBarcode} keyboardType="number-pad" />
         <Button title="Look up barcode" disabled={!barcode.trim() || busy} onPress={() => { latch.current = false; lookup(barcode); }} />
         <Text style={[s.sub, { fontSize: 12 }]}>Product data: Open Food Facts contributors, Open Database License. Always check the packet label.</Text>
         {!!missingBarcode && <View style={{ gap: 10, backgroundColor: C.cardInner, borderColor: C.line, borderWidth: 1, borderRadius: 18, padding: 16 }}>
@@ -1416,7 +1437,7 @@ export default function LogScreen() {
             setLabelScan(true);
             setMode('Photo');
             openFoodCamera(false);
-            setMessage('Take a clear photo of the nutrition table on the packet. AI will read the printed numbers.');
+            setMessage('Take a clear photo of the nutrition table on the packet. AI will read the printed numbers.', 'info');
           }} />
           <Button title="Enter label numbers manually" secondary onPress={() => setMode('QuickAdd')} />
           <Button title="Search product by name" secondary onPress={() => setMode('Search')} />
@@ -1427,7 +1448,7 @@ export default function LogScreen() {
   </>;
 
   const isOled = C.bg === '#000000';
-  const glassCardBg = Platform.OS === 'android' ? (isOled ? 'rgba(22,24,34,0.94)' : 'rgba(255,255,255,0.94)') : isOled ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.74)';
+  const glassCardBg = Platform.OS === 'android' ? (isOled ? '#161822' : '#FFFFFF') : isOled ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.74)';
   const glassBorder = isOled ? 'rgba(255,255,255,0.13)' : 'rgba(15,23,42,0.10)';
 
   const nutrientCard = (label: string, value: string, target: string, fraction: number, color: string, hero = false, index = 0) => {
@@ -1443,7 +1464,7 @@ export default function LogScreen() {
           overflow: 'hidden',
           padding: hero ? 0 : 11,
           gap: hero ? 0 : 4,
-          height: hero ? undefined : 108,
+          minHeight: hero ? undefined : 108,
         }}
       >
         <GuardedBlurView tier="card" intensity={hero ? 58 : 46} tint={isOled ? 'dark' : 'light'} fallbackColor={C.card} />
@@ -1489,19 +1510,17 @@ export default function LogScreen() {
     void fastTick;
     if (!n.appSettings.fastingTracker) return null;
     let hours: number | null = null;
-    let note = 'Log a meal to start the fasting clock from logged times.';
+    let note = 'Log a meal to start the fasting clock from logged times. Backfilled meals do not move the clock.';
     if (n.selectedDate === today) {
-      const last = n.logs.reduce<typeof n.logs[number] | undefined>((latest, log) => !latest || log.createdAt > latest.createdAt ? log : latest, undefined);
-      if (last) {
-        hours = Math.max(0, (Date.now() - Date.parse(last.createdAt)) / 3600000);
-        note = 'Since last logged meal: ' + last.name + '. Based on logged times.';
+      const result = fastingHoursToday(n.logs, today);
+      hours = result.hours;
+      if (result.lastMealName) {
+        note = 'Since last logged meal: ' + result.lastMealName + '. Based on logged times. Backfilled meals do not move the clock.';
       }
     } else {
-      const first = entries.reduce<typeof entries[number] | undefined>((earliest, log) => !earliest || log.createdAt < earliest.createdAt ? log : earliest, undefined);
-      const prev = yesterdayEntries.reduce<typeof yesterdayEntries[number] | undefined>((latest, log) => !latest || log.createdAt > latest.createdAt ? log : latest, undefined);
-      if (first && prev) {
-        hours = Math.max(0, (Date.parse(first.createdAt) - Date.parse(prev.createdAt)) / 3600000);
-        note = 'Gap between the previous day last logged meal and this day first logged meal.';
+      hours = fastingGapForDate(n.logs, n.selectedDate);
+      if (hours !== null) {
+        note = 'Gap between the previous day last logged meal and this day first logged meal. Backfilled meals do not move the clock.';
       }
     }
     return <Card style={{ backgroundColor: glassCardBg, borderColor: glassBorder }}>
@@ -1535,7 +1554,7 @@ export default function LogScreen() {
       const day = parseLocalDate(date);
       return <FeedbackPressable key={date} accessibilityRole="button" accessibilityLabel={'Select ' + date} accessibilityState={{ selected }}
         onPress={() => { void (tabletLandscape ? hapticStrongSelection() : hapticRingTick()); n.setSelectedDate(date); setMessage(''); }}
-        style={{ flex: tabletLandscape ? 1 : undefined, width: tabletLandscape ? undefined : 54, minWidth: tabletLandscape ? 64 : undefined, alignItems: 'center', gap: 2, paddingVertical: tabletLandscape ? 8 : 10, borderRadius: 14, overflow: 'hidden', backgroundColor: selected ? (isOled ? 'rgba(255,107,74,0.20)' : 'rgba(232,93,4,0.12)') : glassCardBg, borderColor: selected ? C.coral : glassBorder, borderWidth: selected ? 1.5 : 1 }}>
+        style={{ flex: tabletLandscape ? 1 : undefined, width: tabletLandscape ? undefined : 54, minWidth: tabletLandscape ? 64 : undefined, alignItems: 'center', gap: 2, paddingVertical: tabletLandscape ? 8 : 10, borderRadius: 14, overflow: 'hidden', backgroundColor: selected ? (Platform.OS === 'android' ? (isOled ? '#33201B' : '#FDECE4') : isOled ? 'rgba(255,107,74,0.20)' : 'rgba(232,93,4,0.12)') : glassCardBg, borderColor: selected ? C.coral : glassBorder, borderWidth: selected ? 1.5 : 1 }}>
         <Text style={{ color: selected ? C.coral : C.muted, fontSize: 10, fontWeight: '700' }}>{date === today ? 'Today' : day.toLocaleDateString('en-US', { weekday: 'short' })}</Text>
         <Text style={{ color: selected ? C.text : C.text, fontSize: 16, fontWeight: '800', fontVariant: ['tabular-nums'] }}>{day.getDate()}</Text>
         <Text style={{ color: selected ? C.coral : C.muted, fontSize: 10, fontWeight: '600' }}>{day.toLocaleDateString('en-US', { month: 'short' })}</Text>
@@ -1545,11 +1564,11 @@ export default function LogScreen() {
 
   const nutritionSummaryCards = <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' }}>
     {nutrientCard('Calories', Math.round(total.calories).toLocaleString() + ' kcal', 'of ' + selectedGoals.calories.toLocaleString() + ' kcal · ' + (total.calories > selectedGoals.calories ? Math.round(total.calories - selectedGoals.calories).toLocaleString() + ' over' : Math.round(selectedGoals.calories - total.calories).toLocaleString() + ' left'), selectedGoals.calories ? total.calories / selectedGoals.calories : 0, C.blue, true, 0)}
-    {nutrientCard('Protein', Math.round(total.protein) + ' g', 'of ' + selectedGoals.protein + ' g', selectedGoals.protein ? total.protein / selectedGoals.protein : 0, C.peach, false, 1)}
-    {nutrientCard('Fiber', micros.rows.find(row => row.key === 'fiber_g')?.known ? Math.round(micros.fiberG) + ' g' : 'Unknown', micros.rows.find(row => row.key === 'fiber_g')?.known ? 'of ' + fiberGoal + ' g · ' + micros.rows.find(row => row.key === 'fiber_g')!.coveragePct + '% known' : 'not enough data', fiberGoal ? micros.fiberG / fiberGoal : 0, C.green, false, 2)}
-    {nutrientCard('Carbs', Math.round(total.carbs) + ' g', 'of ' + selectedGoals.carbs + ' g', selectedGoals.carbs ? total.carbs / selectedGoals.carbs : 0, C.blue, false, 3)}
-    {nutrientCard('Fats', Math.round(total.fat) + ' g', 'of ' + selectedGoals.fat + ' g', selectedGoals.fat ? total.fat / selectedGoals.fat : 0, C.yellow, false, 4)}
-    {nutrientCard('Sugar', micros.rows.find(row => row.key === 'sugar_g')?.known ? Math.round(micros.sugarG) + ' g' : 'Unknown', micros.rows.find(row => row.key === 'sugar_g')?.known ? 'of 50 g guide · ' + micros.rows.find(row => row.key === 'sugar_g')!.coveragePct + '% known' : 'not enough data', micros.sugarG / 50, C.pink, false, 5)}
+    {nutrientCard('Protein', formatMacroGrams(total.protein), 'of ' + formatMacroGrams(selectedGoals.protein), selectedGoals.protein ? total.protein / selectedGoals.protein : 0, C.peach, false, 1)}
+    {nutrientCard('Fiber', micros.rows.find(row => row.key === 'fiber_g')?.known ? (micros.rows.find(row => row.key === 'fiber_g')!.coveragePct < 100 ? '≥' : '') + formatMacroGrams(micros.fiberG) : 'Unknown', micros.rows.find(row => row.key === 'fiber_g')?.known ? 'of ' + formatMacroGrams(fiberGoal) + ' · ' + micros.rows.find(row => row.key === 'fiber_g')!.coveragePct + '% known' : 'not enough data', fiberGoal ? micros.fiberG / fiberGoal : 0, C.green, false, 2)}
+    {nutrientCard('Carbs', formatMacroGrams(total.carbs), 'of ' + formatMacroGrams(selectedGoals.carbs), selectedGoals.carbs ? total.carbs / selectedGoals.carbs : 0, C.blue, false, 3)}
+    {nutrientCard('Fats', formatMacroGrams(total.fat), 'of ' + formatMacroGrams(selectedGoals.fat), selectedGoals.fat ? total.fat / selectedGoals.fat : 0, C.yellow, false, 4)}
+    {nutrientCard('Sugar', micros.rows.find(row => row.key === 'sugar_g')?.known ? (micros.rows.find(row => row.key === 'sugar_g')!.coveragePct < 100 ? '≥' : '') + formatMacroGrams(micros.sugarG) : 'Unknown', micros.rows.find(row => row.key === 'sugar_g')?.known ? 'of 50 g guide · ' + micros.rows.find(row => row.key === 'sugar_g')!.coveragePct + '% known' : 'not enough data', micros.sugarG / 50, C.pink, false, 5)}
     {nutrientCard('Water', formatWaterMl(waterTotal, n.appSettings.waterUnit, 'compact'), 'of ' + formatWaterMl(waterGoal, n.appSettings.waterUnit, 'compact') + ' total', waterGoal ? waterTotal / waterGoal : 0, C.blue, false, 6)}
   </View>;
 
@@ -1577,7 +1596,7 @@ export default function LogScreen() {
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <Text numberOfLines={2} style={s.label}>{entry.name}</Text>
-          <Text numberOfLines={2} style={s.sub}>{entry.serving} · P {entry.macros.protein} · C {entry.macros.carbs} · F {entry.macros.fat}</Text>
+          <Text numberOfLines={2} style={s.sub}>{entry.serving} · P {formatMacroGrams(entry.macros.protein)} · C {formatMacroGrams(entry.macros.carbs)} · F {formatMacroGrams(entry.macros.fat)}</Text>
           {!!entry.generatedImagePending && !entry.generatedSpriteKey && <Text numberOfLines={1} style={{ color: C.coral, fontSize: 11, fontWeight: '800' }}>Creating food image…</Text>}
         </View>
         <View style={{ minWidth: 76, flexShrink: 0, alignItems: 'flex-end', gap: 2 }}>
@@ -1614,7 +1633,7 @@ export default function LogScreen() {
         </View>
       : <Heading eyebrow="NUTRITION" title={n.selectedDate === today ? 'Today on your plate' : 'Your plate that day'}
           subtitle={(n.selectedDate === today ? '' : n.selectedDate + ' · ') + entries.length + ' foods logged · ' + Math.round(total.calories).toLocaleString() + ' kcal eaten'} />}
-    {!!message && <Text accessibilityRole="alert" style={{ color: C.green, fontSize: 13, fontWeight: '700' }}>{message}</Text>}
+    {!!message && <FeedbackBanner kind={messageKind} message={message} />}
     <MealAddStatusPill status={n.mealAddStatus} onDismiss={n.dismissMealAddStatus} />
     {nutritionDateStrip}
     {tabletLandscape
@@ -1753,7 +1772,6 @@ export default function LogScreen() {
     <Page refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh} backdrop={nutritionBackdrop} keyboardShouldPersistTaps="handled">
       {nutritionView}
       {addFlow}
-      <View style={{ height: 18 }} />
     </Page>
     {foodCamera.open && <FoodCamera
       key={foodCamera.session}
@@ -1783,7 +1801,7 @@ export default function LogScreen() {
           setPacketPhotoTarget(null);
           setMessage(target === 'back'
             ? 'Back label added. Analyze both photos when ready.'
-            : 'Front photo added. Analyze both photos when ready.');
+            : 'Front photo added. Analyze both photos when ready.', 'success');
           return;
         }
         analyzePhoto(base64, dataUri);
@@ -1847,10 +1865,10 @@ export default function LogScreen() {
                   onResult: estimate => {
                     const corrected = correctedFoodFromEstimate(snapshot, estimate);
                     openPreview(corrected, undefined, true);
-                    setMessage('Checked from your transcript. Confirm the numbers before saving.');
+                    setMessage('Checked from your transcript. Confirm the numbers before saving.', 'success');
                   },
                   onError: error => { setFood(snapshot); setMessage(error.message); },
-                  onCancel: () => { setFood(snapshot); setMessage('Transcript check cancelled.'); },
+                  onCancel: () => { setFood(snapshot); setMessage('Transcript check cancelled.', 'info'); },
                 });
               }} />
             </View>}
@@ -1968,10 +1986,10 @@ export default function LogScreen() {
                         openPreview(corrected, undefined, true);
                       }
                       setCorrection('');
-                      setMessage('AI corrected it. Check the numbers before saving.');
+                      setMessage('AI corrected it. Check the numbers before saving.', 'success');
                     },
                     onError: error => { setFood(snapshot); setMessage(error.message); },
-                    onCancel: () => { setFood(snapshot); setMessage('AI correction cancelled.'); },
+                    onCancel: () => { setFood(snapshot); setMessage('AI correction cancelled.', 'info'); },
                   });
                 }} />
               </View>
@@ -1979,7 +1997,7 @@ export default function LogScreen() {
             {editingLog
               ? <Text style={s.sub}>Editing {mealLabel(editingLog.meal)} · {editingLog.date === today ? 'Today' : editingLog.date}. Meal and date stay the same.</Text>
               : mealSelector}
-            {!!message && <FeedbackBanner kind="error" message={message} />}
+            {!!message && <FeedbackBanner kind={messageKind} message={message} />}
             <Button title={editingLog ? 'Save changes' : '+ Add one to ' + mealLabel(meal)} disabled={busy || !scaled || !editName.trim() || (!!food?.needsPackWeight && !packWeightChecked)} onPress={() => {
               if (addingRef.current) return;
               if (!macroInputsValid()) {
@@ -2000,13 +2018,13 @@ export default function LogScreen() {
                 closePreview();
                 setMessage('');
                 void n.updateFoodLog(editingId, item)
-                  .then(() => setMessage('Changes saved.'))
+                  .then(() => setMessage('Changes saved.', 'success'))
                   .catch(error => setMessage(error instanceof Error ? error.message : 'Could not save changes. Please try again.'))
                   .finally(() => { addingRef.current = false; });
                 if (correctedBarcodeEdit) {
                   void cacheBarcodeFood(correctedBarcodeEdit, true)
                     .then(() => setMissingBarcode(''))
-                    .catch(() => setMessage('Changes saved. Barcode memory could not save yet.'));
+                    .catch(() => setMessage('Changes saved. Barcode memory could not save yet.', 'info'));
                 }
                 return;
               }
@@ -2029,11 +2047,11 @@ export default function LogScreen() {
               if (correctedBarcode) {
                 void cacheBarcodeFood(correctedBarcode, true)
                   .then(() => setMissingBarcode(''))
-                  .catch(() => setMessage('Food added. Barcode memory could not save yet.'));
+                  .catch(() => setMessage('Food added. Barcode memory could not save yet.', 'info'));
               }
               if (favoriteAtTap) {
                 void n.saveRoutine(foodToAdd.name, [foodToAdd], mealAtTap)
-                  .catch(() => setMessage('Food added. Favourite save did not finish.'));
+                  .catch(() => setMessage('Food added. Favourite save did not finish.', 'info'));
               }
             }} />
             <Button title="Bookmark food" secondary disabled={busy || !scaled || !editName.trim() || (!!food?.needsPackWeight && !packWeightChecked)} onPress={() => void run(async () => {
@@ -2046,7 +2064,7 @@ export default function LogScreen() {
               await saveBarcodeCorrection();
               await n.saveRoutine(item.name, [await resolvePhoto(item)], meal);
               closePreview();
-              setMessage('Food bookmarked in Saved.');
+              setMessage('Food bookmarked in Saved.', 'success');
             })} />
             <Button title="Cancel" secondary onPress={() => { closePreview(); setMessage(''); }} />
             {busy && <ActivityIndicator color={C.coral} />}

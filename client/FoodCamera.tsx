@@ -15,7 +15,13 @@ import {
 } from 'react-native';
 import { CameraView, useCameraPermissions, type CameraType, type FlashMode } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
-import { Camera, Images, Sun, SwitchCamera, X, Zap, ZapOff } from 'lucide-react-native';
+import Camera from 'lucide-react-native/icons/camera';
+import Images from 'lucide-react-native/icons/images';
+import Sun from 'lucide-react-native/icons/sun';
+import SwitchCamera from 'lucide-react-native/icons/switch-camera';
+import X from 'lucide-react-native/icons/x';
+import Zap from 'lucide-react-native/icons/zap';
+import ZapOff from 'lucide-react-native/icons/zap-off';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { preparePhotoBase64 } from '../src/services/preparePhoto';
 import { hapticButtonPress, hapticStrongSelection, hapticTabSelect } from '../src/utils/haptics';

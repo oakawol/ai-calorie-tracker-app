@@ -14,7 +14,11 @@ import {
   type LayoutChangeEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Check, Download, Pause, Play, X } from 'lucide-react-native';
+import Check from 'lucide-react-native/icons/check';
+import Download from 'lucide-react-native/icons/download';
+import Pause from 'lucide-react-native/icons/pause';
+import Play from 'lucide-react-native/icons/play';
+import X from 'lucide-react-native/icons/x';
 import GuardedBlurView from './GuardedBlurView';
 import type { RoomVideoSaveProgress } from '../shared/roomVideoSave';
 import { roomVideoSizeLabel } from '../shared/roomVideoSave';

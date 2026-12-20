@@ -1,6 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, useColorScheme, View } from 'react-native';
-import { Copy, Download, ExternalLink, Pin, PinOff, Plus, Reply, RotateCcw, Share2, Trash2, XCircle } from 'lucide-react-native';
+import Copy from 'lucide-react-native/icons/copy';
+import Download from 'lucide-react-native/icons/download';
+import ExternalLink from 'lucide-react-native/icons/external-link';
+import Pin from 'lucide-react-native/icons/pin';
+import PinOff from 'lucide-react-native/icons/pin-off';
+import Plus from 'lucide-react-native/icons/plus';
+import Reply from 'lucide-react-native/icons/reply';
+import RotateCcw from 'lucide-react-native/icons/rotate-ccw';
+import Share2 from 'lucide-react-native/icons/share-2';
+import Trash2 from 'lucide-react-native/icons/trash-2';
+import XCircle from 'lucide-react-native/icons/x-circle';
 import { dmChatTheme } from '../shared/chatContrast';
 import { chatKeyboardBehavior } from '../shared/chatKeyboard';
 import { firstChatLinkUrl } from '../shared/linkPreview';
@@ -9,8 +19,20 @@ import { hapticButtonPress, hapticRingTick, hapticStrongSelection, hapticTabSele
 import GuardedBlurView from './GuardedBlurView';
 import { EnterMotion, FeedbackPressable } from './Motion';
 import ReactionBurstOverlay from './ReactionBurstOverlay';
-import EmojiReactionPicker from './EmojiReactionPicker';
-import { addRecentReaction, DEFAULT_QUICK_REACTIONS, loadReactionPrefs, replaceQuickReaction, saveQuickReactions, saveRecentReactions } from '../src/lib/emojiReactions';
+import { addRecentReaction, DEFAULT_QUICK_REACTIONS, loadReactionPrefs, replaceQuickReaction, saveQuickReactions, saveRecentReactions } from '../src/lib/emojiReactionPrefs';
+
+type EmojiPickerComponent = React.ComponentType<{
+  quick: string[];
+  recent: string[];
+  onQuickChange: (quick: string[]) => void;
+  onSelect: (emoji: string) => void;
+  onClose: () => void;
+}>;
+// The picker carries the full emoji dataset and its search index. It loads
+// on first open (More reactions) instead of with the chat screen, then
+// stays cached so every later open is instant. Same dynamic import shape
+// as the lazy bridges in app/_layout.tsx.
+let cachedEmojiPicker: EmojiPickerComponent | null = null;
 
 export const MESSAGE_REACTIONS = ['❤️', '😂', '😮', '😢', '😡', '👍'];
 
@@ -133,6 +155,7 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
   const dark = scheme !== 'light';
   const progress = useRef(new Animated.Value(0)).current;
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [EmojiPicker, setEmojiPicker] = useState<EmojiPickerComponent | null>(() => cachedEmojiPicker);
   const [quickReactions, setQuickReactions] = useState<string[]>(DEFAULT_QUICK_REACTIONS);
   const [recentReactions, setRecentReactions] = useState<string[]>([]);
   const [chargingEmoji, setChargingEmoji] = useState<string | null>(null);
@@ -184,6 +207,18 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
     });
     return () => { alive = false; };
   }, [visible]);
+
+  useEffect(() => {
+    if (!pickerOpen || cachedEmojiPicker) return undefined;
+    let alive = true;
+    void import('./EmojiReactionPicker')
+      .then(module => {
+        cachedEmojiPicker = module.default;
+        if (alive) setEmojiPicker(() => module.default);
+      })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [pickerOpen]);
 
   const handleReact = (emoji: string, options?: { burst?: boolean }) => {
     recentDirtyRef.current = true;
@@ -256,13 +291,22 @@ export default function MessageActionOverlay({ message, own, pinned, reactionsOn
             behavior={chatKeyboardBehavior(Platform.OS)}
             style={styles.pickerAvoider}
           >
-            <EmojiReactionPicker
-              quick={quickReactions}
-              recent={recentReactions}
-              onQuickChange={handleQuickChange}
-              onSelect={emoji => { if (claimReaction()) handleReact(emoji); }}
-              onClose={() => setPickerOpen(false)}
-            />
+            {EmojiPicker ? (
+              <EmojiPicker
+                quick={quickReactions}
+                recent={recentReactions}
+                onQuickChange={handleQuickChange}
+                onSelect={emoji => { if (claimReaction()) handleReact(emoji); }}
+                onClose={() => setPickerOpen(false)}
+              />
+            ) : (
+              // Same sheet box the picker will fill, so the one frame
+              // while its module evaluates does not jump the layout.
+              <View
+                accessibilityLabel="Loading emoji reactions"
+                style={[styles.pickerPlaceholder, { backgroundColor: dark ? '#0A0A0F' : '#FFFFFF' }]}
+              />
+            )}
           </KeyboardAvoidingView>
         ) : (
         <Animated.View onStartShouldSetResponder={() => true} style={[styles.content, { alignItems: align }, liftStyle]}>
@@ -350,6 +394,7 @@ const styles = StyleSheet.create({
   backdrop: { flex: 1, justifyContent: 'center', paddingHorizontal: 18, paddingVertical: 34 },
   backdropSheet: { justifyContent: 'flex-end', paddingHorizontal: 0, paddingBottom: 0 },
   pickerAvoider: { flex: 1, width: '100%', justifyContent: 'flex-end' },
+  pickerPlaceholder: { width: '100%', maxWidth: 560, alignSelf: 'center', height: '78%', borderTopLeftRadius: 30, borderTopRightRadius: 30 },
   content: { width: '100%', maxWidth: 430, alignSelf: 'center', gap: 12 },
   reactionPill: { flexDirection: 'row', alignItems: 'center', alignSelf: 'stretch', justifyContent: 'space-between', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 9, shadowOpacity: 0.24, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: Platform.OS === 'android' ? 2 : 8 },
   reactionButton: { flex: 1, maxWidth: 48, height: 43, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },

@@ -1,6 +1,10 @@
 import React from 'react';
 import { Text, View } from 'react-native';
-import { Check, Helicopter, Mars, Transgender, Venus } from 'lucide-react-native';
+import Check from 'lucide-react-native/icons/check';
+import Helicopter from 'lucide-react-native/icons/helicopter';
+import Mars from 'lucide-react-native/icons/mars';
+import Transgender from 'lucide-react-native/icons/transgender';
+import Venus from 'lucide-react-native/icons/venus';
 import { GENDER_OPTIONS } from '../shared/gender';
 import type { CalculationBasis, GenderOption } from '../shared/types';
 import { useAppTheme } from '../src/theme/ThemeContext';

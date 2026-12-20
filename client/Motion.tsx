@@ -1,6 +1,9 @@
 import React, { useEffect, useRef } from 'react';
 import { AccessibilityInfo, Animated, AppState, Easing, Pressable, StyleSheet, Text, View, type PressableProps, type ViewStyle } from 'react-native';
-import { Bell, CheckCircle2, XCircle } from 'lucide-react-native';
+import Bell from 'lucide-react-native/icons/bell';
+import CheckCircle2 from 'lucide-react-native/icons/check-circle-2';
+import Info from 'lucide-react-native/icons/info';
+import XCircle from 'lucide-react-native/icons/x-circle';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import PhaseOneAnimation from './PhaseOneAnimation';
 import Svg, { Circle, G } from 'react-native-svg';
@@ -96,7 +99,9 @@ export function EmptyState({ title, message, action, visual }: { title: string; 
   );
 }
 
-export function FeedbackBanner({ kind, message }: { kind: 'success' | 'error'; message: string }) {
+export type FeedbackKind = 'success' | 'error' | 'info';
+
+export function FeedbackBanner({ kind, message }: { kind: FeedbackKind; message: string }) {
   const { colors } = useAppTheme();
   const shake = useRef(new Animated.Value(0)).current;
   const enter = useRef(new Animated.Value(0)).current;
@@ -109,10 +114,10 @@ export function FeedbackBanner({ kind, message }: { kind: 'success' | 'error'; m
       Animated.sequence([1, -1, 0.65, -0.65, 0].map(toValue => Animated.timing(shake, { toValue, duration: 55, easing: Easing.inOut(Easing.quad), useNativeDriver: true }))).start();
     }
   }, [enter, kind, message, reduced, shake]);
-  const color = kind === 'success' ? colors.green : colors.danger;
+  const color = kind === 'success' ? colors.green : kind === 'info' ? colors.blue : colors.danger;
   return (
     <Animated.View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 9, borderWidth: 1, borderColor: color, backgroundColor: colors.cardInner, borderRadius: 14, paddingHorizontal: 13, paddingVertical: 11, opacity: enter, transform: [{ translateX: shake.interpolate({ inputRange: [-1, 1], outputRange: [-7, 7] }) }, { scale: enter.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1] }) }] }}>
-      {kind === 'success' ? <PhaseOneAnimation kind="mealCheck" size={26} loop={false} fallback={<CheckCircle2 size={22} color={color} />} /> : <XCircle size={22} color={color} />}
+      {kind === 'success' ? <PhaseOneAnimation kind="mealCheck" size={26} loop={false} fallback={<CheckCircle2 size={22} color={color} />} /> : kind === 'info' ? <Info size={22} color={color} /> : <XCircle size={22} color={color} />}
       <Text style={{ color: colors.text, fontSize: 13, lineHeight: 19, fontWeight: '700', flex: 1 }}>{message}</Text>
     </Animated.View>
   );

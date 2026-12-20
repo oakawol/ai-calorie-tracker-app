@@ -1,10 +1,19 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { EMOJI_CATEGORIES, EMOJI_DATA, type EmojiEntry } from '../../shared/emojiData';
 
-export const DEFAULT_QUICK_REACTIONS = ['❤️', '😂', '😮', '😢', '😡', '👍'];
-export const RECENT_REACTIONS_KEY = 'emoji-reactions:recent:v1';
-export const QUICK_REACTIONS_KEY = 'emoji-reactions:quick:v1';
-const MAX_RECENT = 36;
+// Heavy half of the reactions feature: the dataset plus its search index,
+// evaluated only when the picker opens. Light prefs live in
+// emojiReactionPrefs.ts and are re-exported here for existing callers.
+export {
+  addRecentReaction,
+  DEFAULT_QUICK_REACTIONS,
+  loadReactionPrefs,
+  parseStoredEmojis,
+  QUICK_REACTIONS_KEY,
+  RECENT_REACTIONS_KEY,
+  replaceQuickReaction,
+  saveQuickReactions,
+  saveRecentReactions,
+} from './emojiReactionPrefs';
 
 const ALIASES: Record<string, string[]> = {
   laugh: ['joy', 'laughing', 'grinning'],
@@ -138,57 +147,4 @@ export function searchEmojis(query: string): EmojiEntry[] {
   }
   scored.sort((a, b) => b.score - a.score || a.entry[1].length - b.entry[1].length || a.index - b.index);
   return scored.map(item => item.entry);
-}
-
-export function addRecentReaction(recent: readonly string[], emoji: string): string[] {
-  return [emoji, ...recent.filter(item => item !== emoji)].slice(0, MAX_RECENT);
-}
-
-export function replaceQuickReaction(quick: readonly string[], slot: number, emoji: string): string[] {
-  const next = [...quick];
-  if (slot < 0 || slot >= next.length) return next;
-  // Keep six unique slots. If the emoji already sits in another slot, swap
-  // the two so no reaction silently disappears.
-  const existing = next.indexOf(emoji);
-  if (existing >= 0 && existing !== slot) next[existing] = next[slot]!;
-  next[slot] = emoji;
-  return next;
-}
-
-export function parseStoredEmojis(raw: string | null, fallback: string[], exactLength?: number): string[] {
-  try {
-    const parsed = raw ? JSON.parse(raw) : null;
-    if (!Array.isArray(parsed)) return [...fallback];
-    // Cap the length so corrupt storage cannot put a long text string into
-    // a reaction slot or recent row and break the picker layout.
-    const clean = parsed.filter((item): item is string =>
-      typeof item === 'string' && item.trim().length > 0 && item.length <= 16);
-    const unique = [...new Set(clean)];
-    if (exactLength != null) {
-      if (unique.length !== exactLength) return [...fallback];
-      return unique;
-    }
-    return unique.slice(0, MAX_RECENT);
-  } catch {
-    return [...fallback];
-  }
-}
-
-export async function loadReactionPrefs(): Promise<{ quick: string[]; recent: string[] }> {
-  const [quickRaw, recentRaw] = await Promise.all([
-    AsyncStorage.getItem(QUICK_REACTIONS_KEY).catch(() => null),
-    AsyncStorage.getItem(RECENT_REACTIONS_KEY).catch(() => null),
-  ]);
-  return {
-    quick: parseStoredEmojis(quickRaw, DEFAULT_QUICK_REACTIONS, 6),
-    recent: parseStoredEmojis(recentRaw, []),
-  };
-}
-
-export function saveQuickReactions(quick: readonly string[]): void {
-  void AsyncStorage.setItem(QUICK_REACTIONS_KEY, JSON.stringify(quick)).catch(() => undefined);
-}
-
-export function saveRecentReactions(recent: readonly string[]): void {
-  void AsyncStorage.setItem(RECENT_REACTIONS_KEY, JSON.stringify(recent)).catch(() => undefined);
 }

@@ -457,3 +457,95 @@ test('home meal never whole merges and printed mixed label wins', () => {
   assert.equal(merged.estimated_calories, 470);
   assert.equal(merged.fiber_g, 7.2);
 });
+
+test('manufacturer source needs the exact brand domain', () => {
+  const base = { ...kurkure, brand: 'Amul', product_name: 'Taaza Toned Milk' };
+  const withUrl = source_url => cleanPacketSearchCandidate({ ...base, source_url });
+  assert.ok(withUrl('https://amul.com/products/milk'));
+  assert.ok(withUrl('https://shop.amul.com/products/milk'));
+  assert.ok(withUrl('https://amul.co.in/products/milk'));
+  assert.equal(withUrl('https://fakeamul.com/products/milk'), null);
+  assert.equal(withUrl('https://amul.example.com/products/milk'), null);
+  assert.equal(withUrl('https://amul-milk.com/products/milk'), null);
+  // Retail sources still pass for any brand.
+  assert.ok(withUrl('https://blinkit.com/prn/amul-taaza/prid/1'));
+  // A brand token under 3 characters cannot claim a manufacturer domain.
+  const shortBrand = { ...kurkure, brand: 'Mi', product_name: 'Mi Snack' };
+  assert.equal(cleanPacketSearchCandidate({ ...shortBrand, source_url: 'https://mi.com/snack' }), null);
+  assert.ok(cleanPacketSearchCandidate({ ...shortBrand, source_url: 'https://blinkit.com/prn/mi-snack/prid/1' }));
+});
+
+test('numeric strings and impossible optional nutrients in candidates', () => {
+  const candidate = cleanPacketSearchCandidate({
+    ...kurkure,
+    pack_weight_g: '56.2',
+    nutrition_per_100g: {
+      calories_kcal: '519', protein_g: '6.7', carbs_g: '59.2', fat_g: '28.4',
+      sugar_g: '80', saturated_fat_g: '40', fiber_g: '3,5', sodium_mg: '645',
+    },
+  });
+  assert.ok(candidate);
+  assert.equal(candidate.pack_weight_g, 56.2);
+  assert.equal(candidate.nutrition_per_100g.calories_kcal, 519);
+  assert.equal(candidate.nutrition_per_100g.fiber_g, 3.5);
+  // Sugar over carbs and saturated over fat are dropped, not kept.
+  assert.equal(candidate.nutrition_per_100g.sugar_g, undefined);
+  assert.equal(candidate.nutrition_per_100g.saturated_fat_g, undefined);
+  // A value with units is not a plain number.
+  assert.equal(cleanPacketSearchCandidate({
+    ...kurkure,
+    nutrition_per_100g: { ...kurkure.nutrition_per_100g, protein_g: '6.7 g' },
+  }), null);
+});
+
+test('per pack caps scale with pack weight', () => {
+  const bigPack = {
+    ...kurkure,
+    pack_weight_g: 500,
+    serving_size_g: 500,
+    candidate_weights_g: [500],
+    nutrition_per_100g: {},
+    nutrition_per_pack: { calories_kcal: 2500, protein_g: 150, carbs_g: 250, fat_g: 100, sugar_g: 900 },
+  };
+  const candidate = cleanPacketSearchCandidate(bigPack);
+  assert.ok(candidate);
+  assert.equal(candidate.nutrition_per_pack.protein_g, 150);
+  // Optional sugar over its scaled cap is dropped as unknown.
+  assert.equal(candidate.nutrition_per_pack.sugar_g, undefined);
+  // A core value that cannot fit the pack rejects the candidate.
+  assert.equal(cleanPacketSearchCandidate({
+    ...bigPack,
+    pack_weight_g: 40,
+    serving_size_g: 40,
+    candidate_weights_g: [40],
+    nutrition_per_pack: { calories_kcal: 200, protein_g: 90, carbs_g: 20, fat_g: 5 },
+  }), null);
+});
+
+test('printed back label wins over search and search only fills', () => {
+  const candidate = cleanPacketSearchCandidate(kurkure);
+  const printed = {
+    food_name: 'Kurkure Jowar Puffs Chatpata Masala',
+    brand: 'Kurkure',
+    product_variant: 'Chatpata Masala',
+    serving_description: '1 pack',
+    food_type: 'back_label',
+    source_badges: ['front', 'back_label'],
+    pack_weight_grams: 56.2,
+    estimated_calories: 310,
+    protein_g: 4,
+    carbs_g: 30,
+    fat_g: 18,
+    confidence: 'high',
+  };
+  const merged = mergePacketSearchEstimate(printed, candidate, 'photo');
+  // Printed core values stay even though search disagrees.
+  assert.equal(merged.estimated_calories, 310);
+  assert.equal(merged.protein_g, 4);
+  assert.equal(merged.carbs_g, 30);
+  assert.equal(merged.fat_g, 18);
+  assert.equal(merged.pack_weight_grams, 56.2);
+  // Missing optional values are filled from search.
+  assert.equal(merged.sodium_mg, 362);
+  assert.equal(merged.sugar_g, 1.9);
+});

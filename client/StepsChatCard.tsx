@@ -18,7 +18,10 @@ import Reanimated, {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
-import { Check, Footprints, Sparkles, Target } from 'lucide-react-native';
+import Check from 'lucide-react-native/icons/check';
+import Footprints from 'lucide-react-native/icons/footprints';
+import Sparkles from 'lucide-react-native/icons/sparkles';
+import Target from 'lucide-react-native/icons/target';
 import { LinearGradient as ExpoLinearGradient } from 'expo-linear-gradient';
 import { stepsPercent, stepsProgress, stepsRemaining, type StepsSnapshot } from '../shared/stepsCard';
 

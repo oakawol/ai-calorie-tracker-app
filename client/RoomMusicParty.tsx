@@ -15,19 +15,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import GuardedBlurView from './GuardedBlurView';
 import { glassTokens } from './ui';
-import {
-  Headphones,
-  Music2,
-  Pause,
-  Play,
-  Plus,
-  Search,
-  SkipForward,
-  Square,
-  Trash2,
-  Users,
-  X,
-} from 'lucide-react-native';
+import Headphones from 'lucide-react-native/icons/headphones';
+import Music2 from 'lucide-react-native/icons/music-2';
+import Pause from 'lucide-react-native/icons/pause';
+import Play from 'lucide-react-native/icons/play';
+import Plus from 'lucide-react-native/icons/plus';
+import Search from 'lucide-react-native/icons/search';
+import SkipForward from 'lucide-react-native/icons/skip-forward';
+import Square from 'lucide-react-native/icons/square';
+import Trash2 from 'lucide-react-native/icons/trash-2';
+import Users from 'lucide-react-native/icons/users';
+import X from 'lucide-react-native/icons/x';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import FastImage from './FastImage';
 import { FeedbackPressable } from './Motion';

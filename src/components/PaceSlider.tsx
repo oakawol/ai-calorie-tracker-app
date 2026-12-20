@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { PanResponder, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
-import { AlertTriangle, Check } from 'lucide-react-native';
+import AlertTriangle from 'lucide-react-native/icons/alert-triangle';
+import Check from 'lucide-react-native/icons/check';
 import { bulkPlan, PACE_CAUTION, paceDifficulty, paceMax, paceMin, paceWarning, snapPace } from '../../shared/pace';
 import { hapticDelete, hapticGoalCelebration, hapticStrongSelection, hapticStrongSnap, hapticTabSelect } from '../utils/haptics';
 import { s } from '../../client/ui';

@@ -1,7 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Linking, Platform, Switch, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Bell, Check, Copy, LockKeyhole, RefreshCw, Trash2 } from 'lucide-react-native';
+import Bell from 'lucide-react-native/icons/bell';
+import Check from 'lucide-react-native/icons/check';
+import Copy from 'lucide-react-native/icons/copy';
+import LockKeyhole from 'lucide-react-native/icons/lock-keyhole';
+import RefreshCw from 'lucide-react-native/icons/refresh-cw';
+import Trash2 from 'lucide-react-native/icons/trash-2';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { copyRoomText } from '../src/lib/roomImageActions';
 import {

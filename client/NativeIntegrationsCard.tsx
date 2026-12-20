@@ -1,6 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform, Text, useWindowDimensions, View } from 'react-native';
-import { ArrowDown, ArrowUp, Bell, Check, HeartPulse, RotateCcw, Smartphone } from 'lucide-react-native';
+import ArrowDown from 'lucide-react-native/icons/arrow-down';
+import ArrowUp from 'lucide-react-native/icons/arrow-up';
+import Bell from 'lucide-react-native/icons/bell';
+import Check from 'lucide-react-native/icons/check';
+import HeartPulse from 'lucide-react-native/icons/heart-pulse';
+import RotateCcw from 'lucide-react-native/icons/rotate-ccw';
+import Smartphone from 'lucide-react-native/icons/smartphone';
 import { useNutritionPick } from '../src/store';
 import { getReminderSettings, setRemindersEnabled, type ReminderSettings } from '../src/services/notifications';
 import { getHealthStatus, HEALTH_PROVIDER_NAME, openHealthConnectSettings, requestHealthAccess, setHealthEnabled, type HealthStatus } from '../src/services/healthKit';

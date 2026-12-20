@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AppState, Text, useWindowDimensions, View } from 'react-native';
 import * as Updates from 'expo-updates';
 import { usePathname } from 'expo-router';
-import { Download } from 'lucide-react-native';
+import Download from 'lucide-react-native/icons/download';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { updatePillLabel } from '../shared/appVersion';
 import { applyAppUpdate, BACKGROUND_CHECK_INTERVAL_MS, checkForAppUpdateInBackground, downloadAppUpdate, downloadPercent, getAppUpdateInfo } from '../src/services/appUpdates';

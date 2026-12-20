@@ -34,7 +34,10 @@ test('one time token is hashed expiring and attempt limited', () => {
   const hash = crypto.createHash('sha256').update(token).digest('hex');
   fs.writeFileSync(tokenFile, JSON.stringify({ hash, expiresAt: Date.now() + 60000, attemptsLeft: 2 }), { mode: 0o600 });
   assert.equal(fcmUploadTokenValid(token, tokenFile), true);
-  assert.equal(consumeFcmUploadAttempt('wrong', tokenFile), false);
+  for (let i = 0; i < 5; i += 1) assert.equal(consumeFcmUploadAttempt('wrong', tokenFile), false);
+  assert.equal(JSON.parse(fs.readFileSync(tokenFile, 'utf8')).attemptsLeft, 2);
+  assert.equal(consumeFcmUploadAttempt(token, tokenFile), true);
+  assert.equal(JSON.parse(fs.readFileSync(tokenFile, 'utf8')).attemptsLeft, 1);
   assert.equal(consumeFcmUploadAttempt(token, tokenFile), true);
   assert.equal(fs.existsSync(tokenFile), false);
   assert.equal(fcmUploadTokenValid(token, tokenFile), false);

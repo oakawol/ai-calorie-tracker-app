@@ -1,7 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, Switch, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
-import { Bell, CalendarRange, ChartNoAxesCombined, CircleUserRound, ImagePlus, PencilLine, Settings as SettingsIcon, ShieldCheck, Sparkles, Target, TriangleAlert } from 'lucide-react-native';
+import Bell from 'lucide-react-native/icons/bell';
+import CalendarRange from 'lucide-react-native/icons/calendar-range';
+import ChartNoAxesCombined from 'lucide-react-native/icons/chart-no-axes-combined';
+import CircleUserRound from 'lucide-react-native/icons/circle-user-round';
+import ImagePlus from 'lucide-react-native/icons/image-plus';
+import PencilLine from 'lucide-react-native/icons/pencil-line';
+import SettingsIcon from 'lucide-react-native/icons/settings';
+import ShieldCheck from 'lucide-react-native/icons/shield-check';
+import Sparkles from 'lucide-react-native/icons/sparkles';
+import Target from 'lucide-react-native/icons/target';
+import TriangleAlert from 'lucide-react-native/icons/triangle-alert';
 import NativeIntegrationsCard from '../NativeIntegrationsCard';
 import PixelAvatar from '../PixelAvatar';
 import ProfileAvatar from '../ProfileAvatar';
@@ -50,7 +60,9 @@ export default function ProfileScreen() {
   // a newer target with a stale field.
   const journeySource = {
     fatLossRate: String(Number(weeklyRateValueKg(n.profile.weeklyRateKg ?? (n.profile.goal === 'gain' ? 0.3 : 0.5), unitSystem).toFixed(2))),
-    proteinGoal: String(n.profile.proteinGoalG ?? n.goals.protein),
+    // Show the actual goal in use. A custom request can be capped by the
+    // calorie budget or the bulk range, and the field must not lie.
+    proteinGoal: String(n.goals.protein),
     fiberGoal: String(n.profile.fiberGoalG ?? n.goals.fiber ?? 30),
     stepsGoal: String(n.profile.dailyStepsGoal ?? 8000),
     waterGoal: String(waterUnit === 'floz' ? Number(waterValueMl(n.profile.waterGoalMl ?? n.baseGoals.waterMl ?? 2500, waterUnit).toFixed(1)) : Number(((n.profile.waterGoalMl ?? n.baseGoals.waterMl ?? 2500) / 1000).toFixed(2))),
@@ -238,10 +250,10 @@ export default function ProfileScreen() {
     const invalid = parsed.some((value, index) => {
       if (!Number.isFinite(value)) return true;
       if (index === 0 && allowZeroRate) return value < 0;
-      if (index === 3) return value < 0;
+      if (index === 3) return !Number.isInteger(value) || value < 1;
       return value <= 0;
     });
-    if (invalid) { setMessageIsError(true); setMessage('Enter valid positive numbers for every journey target.'); return; }
+    if (invalid) { setMessageIsError(true); setMessage('Enter valid positive numbers for every journey target. Steps goal is a whole number of at least 1.'); return; }
     const targetKg = weightKgFromInput(Number(weightGoal), unitSystem);
     const waterMl = waterUnit === 'floz' ? waterMlFromInput(Number(waterGoal), waterUnit) : Number(waterGoal) * 1000;
     if (Number(proteinGoal) > 500 || Number(fiberGoal) > 200 || Number(stepsGoal) > 30000 || waterMl > 10000 || targetKg < 30 || targetKg > 400 || weeklyRateKgFromInput(Number(fatLossRate), unitSystem) > 1) {
@@ -258,10 +270,10 @@ export default function ProfileScreen() {
         : Math.min(1, Math.max(0.05, weeklyRateKgFromInput(rawRate || weeklyRateValueKg(0.5, unitSystem), unitSystem)));
     const patch: Partial<Profile> = {
       weeklyRateKg,
-      dailyStepsGoal: Math.max(0, Math.round(Number(stepsGoal) || 0)),
+      dailyStepsGoal: Math.max(1, Math.round(Number(stepsGoal) || 1)),
       targetWeight: Math.max(30, weightKgFromInput(Number(weightGoal) || weightValueKg(n.profile.targetWeight, unitSystem), unitSystem)),
     };
-    if (proteinGoal !== journeySource.proteinGoal || n.profile.proteinGoalG !== undefined) patch.proteinGoalG = Math.max(20, Math.round(Number(proteinGoal) || n.goals.protein));
+    if (proteinGoal !== journeySource.proteinGoal) patch.proteinGoalG = Math.max(20, Math.round(Number(proteinGoal) || n.goals.protein));
     if (fiberGoal !== journeySource.fiberGoal || n.profile.fiberGoalG !== undefined) patch.fiberGoalG = Math.max(5, Math.round(Number(fiberGoal) || 30));
     if (waterGoal !== journeySource.waterGoal || n.profile.waterGoalMl !== undefined) patch.waterGoalMl = Math.max(250, Math.round(waterUnit === 'floz' ? waterMlFromInput(Number(waterGoal) || waterValueMl(2500, waterUnit), waterUnit) : (Number(waterGoal) || 2.5) * 1000));
     await n.updateProfile(patch);
@@ -372,9 +384,9 @@ export default function ProfileScreen() {
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
           <Field label={n.profile.goal === 'gain' ? `Bulk target ${unitSystem === 'imperial' ? 'lb' : 'kg'} per week` : `Fat loss target ${unitSystem === 'imperial' ? 'lb' : 'kg'} per week`} value={fatLossRate} onChange={setFatLossRate} keyboard />
-          <Field label="Protein goal g" value={proteinGoal} onChange={setProteinGoal} keyboard />
-          <Field label="Fiber goal g" value={fiberGoal} onChange={setFiberGoal} keyboard />
-          <Field label="Steps goal" value={stepsGoal} onChange={setStepsGoal} keyboard />
+          <Field label="Protein goal g" value={proteinGoal} onChange={setProteinGoal} keyboardType="number-pad" />
+          <Field label="Fiber goal g" value={fiberGoal} onChange={setFiberGoal} keyboardType="number-pad" />
+          <Field label="Steps goal" value={stepsGoal} onChange={setStepsGoal} keyboardType="number-pad" />
           <Field label={waterUnit === 'floz' ? 'Water goal fl oz' : 'Water goal litres'} value={waterGoal} onChange={setWaterGoal} keyboard />
           <Field label={unitSystem === 'imperial' ? 'Weight goal lb' : 'Weight goal kg'} value={weightGoal} onChange={setWeightGoal} keyboard />
         </View>
@@ -384,7 +396,7 @@ export default function ProfileScreen() {
       <ProfileSection id="daily-target" title="Your daily target" summary={finalTargets ? `${finalTargets.calories.toLocaleString()} kcal · protein ${finalTargets.protein} g · carbs ${finalTargets.carbs} g · fat ${finalTargets.fat} g` : 'Add valid details to calculate your target'} badge={goalDirty ? 'Unsaved' : undefined} icon={<Target color={C.pink} size={22} />} {...sectionProps('daily-target')}>
         {finalTargets ? <View style={{ gap: 4 }}><Text style={{ color: C.coral, fontSize: 34, fontWeight: '900' }}>{finalTargets.calories.toLocaleString()} kcal</Text><Text style={s.sub}>Protein {finalTargets.protein} g · Carbs {finalTargets.carbs} g · Fat {finalTargets.fat} g · Fiber {finalTargets.fiber ?? 30} g · Water {formatWaterMl(finalTargets.waterMl ?? 2500, waterUnit, 'compact')} · Steps {(p.dailyStepsGoal ?? 8000).toLocaleString()}</Text></View> : <Text style={s.sub}>Enter valid details to see your daily target.</Text>}
         {p.goal === 'gain' && <Text style={s.sub}>{bulkPlan(p.weeklyRateKg ?? 0.3, p.weight, p.trainingExperience).tier} · About +{bulkPlan(p.weeklyRateKg ?? 0.3, p.weight, p.trainingExperience).surplusKcal.toLocaleString()} kcal surplus · Hold 2 to 3 weeks before a 50 to 100 kcal trend adjustment.</Text>}
-        <Field label="Display name" value={p.displayName} onChange={(displayName) => setP({ ...p, displayName })} />
+        <Field label="Display name" value={p.displayName} onChange={(displayName) => setP({ ...p, displayName })} autoCapitalize="words" />
         <View style={[s.row, { flexWrap: 'wrap' }]}>
           {(['age', 'height', 'weight', 'targetWeight'] as const).map((key) => (
             <Field
@@ -392,20 +404,20 @@ export default function ProfileScreen() {
               label={{ age: 'Age', height: unitSystem === 'imperial' ? 'Height (in)' : 'Height (cm)', weight: unitSystem === 'imperial' ? 'Weight (lb)' : 'Weight (kg)', targetWeight: unitSystem === 'imperial' ? 'Target weight (lb)' : 'Target weight (kg)' }[key]}
               value={rawValue(key, String(key === 'height' ? Number(heightValueCm(p.height, unitSystem).toFixed(1)) : key === 'weight' || key === 'targetWeight' ? Number(weightValueKg(p[key], unitSystem).toFixed(1)) : p[key]))}
               onChange={(value) => { setRawField(key, value); setP({ ...p, [key]: value === '' ? 0 : key === 'height' ? heightCmFromInput(Number(value), unitSystem) : key === 'weight' || key === 'targetWeight' ? weightKgFromInput(Number(value), unitSystem) : Number(value) }); }}
-              keyboard
+              keyboardType={key === 'age' ? 'number-pad' : 'decimal-pad'}
             />
           ))}
         </View>
         <Field label="Body fat percent optional" value={rawValue('bodyFatPct', p.bodyFatPct === undefined ? '' : String(p.bodyFatPct))} onChange={(value) => { setRawField('bodyFatPct', value); setP({ ...p, bodyFatPct: value.trim() ? Number(value) : undefined }); }} keyboard />
         <Field label={unitSystem === 'imperial' ? 'Weekly rate lb per week optional' : 'Weekly rate kg per week optional'} value={rawValue('weeklyRateKg', p.weeklyRateKg === undefined ? '' : String(Number(weeklyRateValueKg(p.weeklyRateKg, unitSystem).toFixed(2))))} onChange={(value) => { setRawField('weeklyRateKg', value); setP({ ...p, weeklyRateKg: value.trim() ? weeklyRateKgFromInput(Number(value), unitSystem) : undefined }); }} keyboard />
-        <Field label="Daily steps goal" value={rawValue('dailyStepsGoal', String(p.dailyStepsGoal ?? 8000))} onChange={(value) => { setRawField('dailyStepsGoal', value); setP({ ...p, dailyStepsGoal: value.trim() ? Number(value) : undefined }); }} keyboard />
+        <Field label="Daily steps goal" value={rawValue('dailyStepsGoal', String(p.dailyStepsGoal ?? 8000))} onChange={(value) => { setRawField('dailyStepsGoal', value); setP({ ...p, dailyStepsGoal: value.trim() ? Number(value) : undefined }); }} keyboardType="number-pad" />
         
         <GenderOptions value={p.sex} calculationBasis={p.calculationBasis} onChange={(sex, calculationBasis) => setP({ ...p, sex, calculationBasis })} />
         <Text style={s.sub}>How active is your day?</Text>
         <View style={{ gap: 10 }}>
           {([[1.2, 'Mostly sitting', 'Desk job or study all day', 'sitting'], [1.375, 'Lightly active', 'College, home work, some walking', 'standing'], [1.45, 'Moderately active', 'Walking daily or gym 3 to 5 days', 'walking'], [1.625, 'Very active', 'Field work or hard training most days', 'running']] as const).map(([activity, label, note, pose]) => (
             <FeedbackPressable key={activity} accessibilityRole="radio" accessibilityState={{ checked: p.activity === activity }} accessibilityLabel={label} onPress={() => { void hapticTabSelect(); setP({ ...p, activity }); }}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 18, borderWidth: 2, borderColor: p.activity === activity ? C.coral : C.line, backgroundColor: p.activity === activity ? (C.bg === '#000000' ? 'rgba(255,138,61,0.14)' : 'rgba(232,93,4,0.08)') : C.cardInner }}>
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 18, borderWidth: 2, borderColor: p.activity === activity ? C.coral : C.line, backgroundColor: p.activity === activity ? (C.bg === '#000000' ? '#2A1D12' : '#FDEEE3') : C.cardInner }}>
               <View style={{ width: 72, height: 72, borderRadius: 16, backgroundColor: C.cardInner, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
                 <PixelAvatar spriteId={COMPANION_SPRITE_ID} size={64} pose={pose} selected={p.activity === activity} bare interactive={false} />
               </View>
@@ -444,7 +456,8 @@ export default function ProfileScreen() {
               for (const field of GOAL_FIELDS) {
                 if (field !== 'displayName') (merged as unknown as Record<string, unknown>)[field] = p[field];
               }
-              if (!Number.isFinite(merged.age) || merged.age < 18 || merged.age > 100) throw new Error('Enter an age between 18 and 100.');
+              if (!Number.isInteger(merged.age) || merged.age < 18 || merged.age > 100) throw new Error('Enter a whole age between 18 and 100.');
+              if (merged.dailyStepsGoal !== undefined && (!Number.isInteger(merged.dailyStepsGoal) || merged.dailyStepsGoal < 1 || merged.dailyStepsGoal > 30000)) throw new Error('Steps goal should be a whole number between 1 and 30,000.');
               if (!Number.isFinite(merged.height) || merged.height < 100 || merged.height > 250) throw new Error('Enter a height between 100 and 250 cm.');
               if (!Number.isFinite(merged.weight) || merged.weight < 30 || merged.weight > 400) throw new Error('Enter a weight between 30 and 400 kg.');
               if (!Number.isFinite(merged.targetWeight) || merged.targetWeight < 30 || merged.targetWeight > 400) throw new Error('Enter a target weight between 30 and 400 kg.');
@@ -521,7 +534,6 @@ export default function ProfileScreen() {
         </ProfileSection>
       </>)}
       {!!message && <View style={{ backgroundColor: C.cardInner, borderWidth: 1, borderColor: messageIsError ? C.danger : C.green, borderRadius: 14, padding: 12 }}><Text accessibilityRole="alert" style={[s.sub, { color: messageIsError ? C.danger : C.text }]}>{message}</Text></View>}
-      <View style={{ height: 64 }} />
     </Page>
   );
 }

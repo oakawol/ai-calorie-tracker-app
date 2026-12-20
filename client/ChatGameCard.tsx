@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform, Text, TextInput, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Gamepad2, RotateCcw, Trophy } from 'lucide-react-native';
+import Gamepad2 from 'lucide-react-native/icons/gamepad-2';
+import RotateCcw from 'lucide-react-native/icons/rotate-ccw';
+import Trophy from 'lucide-react-native/icons/trophy';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { FeedbackPressable } from './Motion';
 import { hapticStrongSelection } from '../src/utils/haptics';

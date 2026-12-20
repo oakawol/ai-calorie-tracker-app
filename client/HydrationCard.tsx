@@ -1,7 +1,9 @@
 import React, { useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { FeedbackPressable } from './Motion';
-import { Droplets, Plus, Undo2 } from 'lucide-react-native';
+import Droplets from 'lucide-react-native/icons/droplets';
+import Plus from 'lucide-react-native/icons/plus';
+import Undo2 from 'lucide-react-native/icons/undo-2';
 import { waterGoalMl } from '../shared/nutrition';
 import { useIsFocused } from 'expo-router';
 import { useNutritionPick } from '../src/store';

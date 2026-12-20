@@ -1,6 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Modal, Share, StyleSheet, Text, View } from 'react-native';
-import { ChevronLeft, ChevronRight, Flame, Share2, X } from 'lucide-react-native';
+import ChevronLeft from 'lucide-react-native/icons/chevron-left';
+import ChevronRight from 'lucide-react-native/icons/chevron-right';
+import Flame from 'lucide-react-native/icons/flame';
+import Share2 from 'lucide-react-native/icons/share-2';
+import X from 'lucide-react-native/icons/x';
 import { hapticGoalCelebration, hapticTabSelect } from '../src/utils/haptics';
 import { C, glassTokens, s } from './ui';
 import GuardedBlurView from './GuardedBlurView';

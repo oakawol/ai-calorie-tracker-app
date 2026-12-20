@@ -4,6 +4,7 @@
 // as not recorded instead of being invented.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { isValidDateString } from './server-guards.mjs';
 
 let MICRO_CATALOGUE = { keys: [], foods: {} };
 try {
@@ -40,8 +41,11 @@ export function weekRange(end = new Date()) {
   return { start: fmt(start), end: fmt(day), key: fmt(start) };
 }
 
-const num = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
-const inRange = (date, range) => typeof date === 'string' && date >= range.start && date <= range.end;
+const num = v => (typeof v === 'number' || typeof v === 'string') && Number.isFinite(Number(v)) ? Number(v) : 0;
+const pos = v => Math.max(0, num(v));
+const isObject = v => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+const objectRows = v => (Array.isArray(v) ? v.filter(isObject) : []);
+const inRange = (date, range) => isValidDateString(date) && date >= range.start && date <= range.end;
 function servingMultiplier(log) {
   const match = String(log?.serving || '').match(/^\s*([\d.]+)\s*[×x]/i);
   const value = match ? Number(match[1]) : 1;
@@ -102,17 +106,18 @@ function ingredientMicroFor(log) {
 }
 
 function microFor(log) {
+  if (!isObject(log)) return null;
   const ingredient = ingredientMicroFor(log);
   const values = ingredient ? null : MICRO_CATALOGUE.foods?.[log.foodId] || MICRO_CATALOGUE.foods?.[String(log.name || '').toLowerCase()];
   const scale = servingMultiplier(log);
   const out = { ...(ingredient?.values || {}) };
   const coverage = { ...(ingredient?.coverage || {}) };
   if (values) MICRO_CATALOGUE.keys.forEach((key, i) => { out[key] = num(values[i]) * scale; coverage[key] = 1; });
-  for (const [key, value] of Object.entries(log.micronutrients || {})) {
+  for (const [key, value] of Object.entries(isObject(log.micronutrients) ? log.micronutrients : {})) {
     if (Number.isFinite(Number(value)) && Number(value) >= 0) { out[key] = Number(value); coverage[key] = 1; }
   }
   const per100 = (key) => {
-    const value = log.nutritionPer100g?.[key];
+    const value = isObject(log.nutritionPer100g) ? log.nutritionPer100g[key] : undefined;
     const grams = log.servingGrams;
     return Number.isFinite(Number(value)) && Number(value) >= 0 && Number.isFinite(Number(grams)) && Number(grams) > 0
       ? Number(value) * Number(grams) / 100 : undefined;
@@ -129,19 +134,40 @@ function microFor(log) {
   return Object.keys(out).length ? { values: out, coverage } : null;
 }
 
-export function buildWeeklyReport(diary, range = weekRange()) {
-  const profile = diary?.profile || {};
-  const goals = diary?.goals || {};
-  const logs = Array.isArray(diary?.logs) ? diary.logs.filter(l => inRange(l.date, range)) : [];
+export function buildWeeklyReport(diaryInput, rangeInput = weekRange()) {
+  // A malformed diary section must never crash the report or the
+  // weekly mail run for every other user. Bad sections read as empty.
+  const diary = isObject(diaryInput) ? diaryInput : {};
+  const range = isObject(rangeInput) && isValidDateString(rangeInput.start) && isValidDateString(rangeInput.end)
+    ? rangeInput : weekRange();
+  const rawProfile = isObject(diary.profile) ? diary.profile : {};
+  const profile = {
+    ...rawProfile,
+    age: pos(rawProfile.age) || undefined,
+    weight: pos(rawProfile.weight) || undefined,
+    height: pos(rawProfile.height) || undefined,
+    waterGoalMl: pos(rawProfile.waterGoalMl) || undefined,
+    dailyStepsGoal: pos(rawProfile.dailyStepsGoal) || undefined,
+  };
+  const rawGoals = isObject(diary.goals) ? diary.goals : {};
+  const goals = {
+    ...rawGoals,
+    calories: pos(rawGoals.calories), protein: pos(rawGoals.protein),
+    carbs: pos(rawGoals.carbs), fat: pos(rawGoals.fat), fiber: pos(rawGoals.fiber),
+    waterMl: pos(rawGoals.waterMl) || undefined,
+  };
+  const logs = objectRows(diary.logs).filter(l => inRange(l.date, range));
   const dates = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(`${range.start}T00:00:00Z`);
     d.setUTCDate(d.getUTCDate() + i);
     return d.toISOString().slice(0, 10);
   });
-  const waterLogs = Array.isArray(diary?.waterLogs) ? diary.waterLogs.filter(w => inRange(w.date, range)) : [];
-  const sleepLogs = Array.isArray(diary?.sleepLogs) ? diary.sleepLogs.filter(w => inRange(w.date, range)) : [];
-  const allWeights = Array.isArray(diary?.weights)
-    ? diary.weights.filter(w => w.date && num(w.weight) > 0).sort((a, b) => a.date.localeCompare(b.date)) : [];
+  const waterLogs = objectRows(diary.waterLogs).filter(w => inRange(w.date, range));
+  const sleepLogs = objectRows(diary.sleepLogs).filter(w => inRange(w.date, range));
+  const allWeights = objectRows(diary.weights)
+    .filter(w => isValidDateString(w.date) && num(w.weight) > 0)
+    .map(w => ({ ...w, weight: num(w.weight) }))
+    .sort((a, b) => a.date.localeCompare(b.date));
   const weekWeights = allWeights.filter(w => inRange(w.date, range));
 
   const micros = {};
@@ -150,20 +176,21 @@ export function buildWeeklyReport(diary, range = weekRange()) {
   const foods = new Map();
   const days = dates.map(date => ({
     date, calories: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, meals: 0,
-    waterMl: waterLogs.filter(w => w.date === date).reduce((s, w) => s + num(w.amountMl), 0),
+    waterMl: waterLogs.filter(w => w.date === date).reduce((s, w) => s + pos(w.amountMl), 0),
     foodWaterMl: 0,
-    sleepHours: sleepLogs.filter(w => w.date === date).reduce((s, w) => s + num(w.hours), 0) || null,
+    sleepHours: sleepLogs.filter(w => w.date === date).reduce((s, w) => s + pos(w.hours), 0) || null,
   }));
   const byDate = new Map(days.map(d => [d.date, d]));
   for (const log of logs) {
-    const m = log.macros || {};
+    const m = isObject(log.macros) ? log.macros : {};
     const day = byDate.get(log.date);
     if (day) {
-      day.calories += num(m.calories); day.protein += num(m.protein);
-      day.carbs += num(m.carbs); day.fat += num(m.fat); day.meals += 1;
-      day.foodWaterMl += num(log.waterMl);
+      day.calories += pos(m.calories); day.protein += pos(m.protein);
+      day.carbs += pos(m.carbs); day.fat += pos(m.fat); day.meals += 1;
+      day.foodWaterMl += pos(log.waterMl);
     }
-    foods.set(log.name, (foods.get(log.name) || 0) + 1);
+    const foodName = typeof log.name === 'string' && log.name.trim() ? log.name.trim().slice(0, 120) : 'Food';
+    foods.set(foodName, (foods.get(foodName) || 0) + 1);
     const micro = microFor(log);
     if (micro) {
       microMatched += 1;
@@ -204,10 +231,10 @@ export function buildWeeklyReport(diary, range = weekRange()) {
     const knownRows = rows.filter(r => r.known);
     return { rows, pct: knownRows.length ? Math.round(knownRows.reduce((s, r) => s + r.pct, 0) / knownRows.length) : 0 };
   };
-  const sleepTotal = sleepLogs.reduce((s, w) => s + num(w.hours), 0);
+  const sleepTotal = sleepLogs.reduce((s, w) => s + pos(w.hours), 0);
   return {
     range, profile, goals,
-    name: profile.displayName || 'Friend',
+    name: typeof profile.displayName === 'string' && profile.displayName.trim() ? profile.displayName.trim().slice(0, 80) : 'Friend',
     loggedDays: logged.length, meals: logs.length, days, totals,
     average: {
       calories: Math.round(avgLogged('calories')), protein: Math.round(avgLogged('protein')),
@@ -234,10 +261,10 @@ export function buildWeeklyReport(diary, range = weekRange()) {
     sleepLogs,
     sleepTotal: Math.round(sleepTotal * 10) / 10,
     sleepAverage: sleepLogs.length ? Math.round(sleepTotal / sleepLogs.length * 10) / 10 : null,
-    routines: Array.isArray(diary?.routines) ? diary.routines : [],
-    bodyLogs: Array.isArray(diary?.bodyLogs) ? diary.bodyLogs.filter(w => inRange(w.date, range)) : [],
-    biomarkers: Array.isArray(diary?.biomarkers) ? diary.biomarkers.filter(w => inRange(w.date, range)) : [],
-    completedDays: Array.isArray(diary?.completedDays) ? diary.completedDays.filter(d => inRange(d, range)).length : 0,
+    routines: objectRows(diary.routines),
+    bodyLogs: objectRows(diary.bodyLogs).filter(w => inRange(w.date, range)),
+    biomarkers: objectRows(diary.biomarkers).filter(w => inRange(w.date, range)),
+    completedDays: Array.isArray(diary.completedDays) ? diary.completedDays.filter(d => inRange(d, range)).length : 0,
   };
 }
 

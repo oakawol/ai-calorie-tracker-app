@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { InteractionManager, Text, View } from 'react-native';
-import { Check, ChevronDown, ChevronUp } from 'lucide-react-native';
+import Check from 'lucide-react-native/icons/check';
+import ChevronDown from 'lucide-react-native/icons/chevron-down';
+import ChevronUp from 'lucide-react-native/icons/chevron-up';
 import type { FoodLog } from '../shared/types';
 import { formatMicroValue, MICRO_TARGETS, microSummary as summarizeMicros, type MicroRow, type MicroSummary, type MicroTarget } from '../shared/microSummary';
 import { getLoadedBundledFoods, isBundledFoodsLoaded, loadIndianFoods } from '../src/services/indianFoods';

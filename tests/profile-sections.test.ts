@@ -22,7 +22,7 @@ describe('Profile collapsed sections', () => {
       expect(profile).toContain(`id="${id}"`);
     }
     expect(profile).not.toContain('id="appearance"');
-    expect(profile).toContain('<View style={{ height: 64 }} />');
+    expect(profile).not.toContain('<View style={{ height: 64 }} />');
   });
 
   it('remembers expanded sections only for the app session', () => {
@@ -80,7 +80,7 @@ describe('Approved Profile order and Current Journey', () => {
 
   it('renders approved profile photo editor', () => {
     const editor = readFileSync('client/ProfilePhotoEditor.tsx', 'utf8');
-    for (const text of ['Shows in header, chat and reports', 'Take photo', 'Gallery', 'Change photo', 'Remove', 'Square crop preview']) {
+    for (const text of ['Take photo', 'Gallery', 'Remove', 'Square photo preview']) {
       expect(editor).toContain(text);
     }
   });

@@ -8,7 +8,15 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { sha256 } from '../shared/sha256';
-import { Camera, Image as ImageIcon, Mic, MicOff, Plus, Send, Settings2, Share2, X } from 'lucide-react-native';
+import Camera from 'lucide-react-native/icons/camera';
+import ImageIcon from 'lucide-react-native/icons/image';
+import Mic from 'lucide-react-native/icons/mic';
+import MicOff from 'lucide-react-native/icons/mic-off';
+import Plus from 'lucide-react-native/icons/plus';
+import Send from 'lucide-react-native/icons/send';
+import Settings2 from 'lucide-react-native/icons/settings-2';
+import Share2 from 'lucide-react-native/icons/share-2';
+import X from 'lucide-react-native/icons/x';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   appendCaption, base64ToBytes, bytesToBase64, coachVoiceNativeLoadMessage, isEchoCaption,

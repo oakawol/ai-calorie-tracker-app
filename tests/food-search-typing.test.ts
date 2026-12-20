@@ -41,6 +41,6 @@ describe('food search instant typing', () => {
 
   it('memoizes diary slices so micros do not recompute while typing', () => {
     expect(parent).toContain('const entries = useMemo(() => n.logs.filter');
-    expect(parent).toContain('const yesterdayEntries = useMemo(() => n.logs.filter');
+    expect(parent).toContain('const micros = useMemo(() => microSummary(entries), [entries, catalogueReady]);');
   });
 });

@@ -229,7 +229,7 @@ describe('shared room socket', () => {
     bridgeHandle.close();
   });
 
-  it('fans out auth_error, stops retrying that token, and recovers on a new subscriber with a new token', async () => {
+  it('fans out auth_error, slow retries that token, and recovers on a new subscriber with a new token', async () => {
     const { connectRoomSocket } = await loadRoomChat();
     const bridge = makeSubscriber();
     const screen = makeSubscriber();
@@ -246,15 +246,27 @@ describe('shared room socket', () => {
     expect(bridge.states).toEqual([true, false]);
     expect(screen.states).toEqual([true, false]);
     expect(first.closed).toBe(true);
-    await vi.advanceTimersByTimeAsync(60000);
+    // No fast retry for a rejected token. One slow retry re-reads
+    // the token after two minutes, so a refreshed token or a
+    // recovered server reconnects without a remount.
+    await vi.advanceTimersByTimeAsync(119999);
     expect(hoisted.state.sockets).toHaveLength(1);
+    hoisted.state.token = 'token-2';
+    await vi.advanceTimersByTimeAsync(1);
+    expect(hoisted.state.sockets).toHaveLength(2);
+    const slowRetry = hoisted.state.sockets[1]!;
+    slowRetry.open();
+    expect(slowRetry.frames()).toEqual([{ type: 'auth', token: 'token-2' }]);
+    slowRetry.message({ type: 'auth_error' });
+    await flush();
+    expect(bridge.states.at(-1)).toBe(false);
 
     hoisted.state.token = 'token-2';
     const again = makeSubscriber();
     const againHandle = connectRoomSocket(again.onEvent, again.onState);
     await flush();
-    expect(hoisted.state.sockets).toHaveLength(2);
-    const second = hoisted.state.sockets[1]!;
+    expect(hoisted.state.sockets).toHaveLength(3);
+    const second = hoisted.state.sockets[2]!;
     second.open();
     expect(second.frames()).toEqual([{ type: 'auth', token: 'token-2' }]);
     second.message({ type: 'ready', userId: 'user-2' });

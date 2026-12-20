@@ -2,7 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, PanResponder, Platform, Share, Switch, Text, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
-import { Check, ChevronDown, ChevronUp, HeartHandshake, Search, Share2 } from 'lucide-react-native';
+import Check from 'lucide-react-native/icons/check';
+import ChevronDown from 'lucide-react-native/icons/chevron-down';
+import ChevronUp from 'lucide-react-native/icons/chevron-up';
+import HeartHandshake from 'lucide-react-native/icons/heart-handshake';
+import Search from 'lucide-react-native/icons/search';
+import Share2 from 'lucide-react-native/icons/share-2';
 import { useNutritionPick } from '../../src/store';
 import { hapticStrongSelection, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
 import { getReminderSettings, setRemindersEnabled } from '../../src/services/notifications';
@@ -29,8 +34,9 @@ import {
   type VideoStorageStatus,
 } from '../../shared/videoStorage';
 import { C, s, Page, Card, Heading, Button, Field } from '../ui';
+import { FeedbackBanner, FeedbackPressable, type FeedbackKind } from '../Motion';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePullRefresh } from '../usePullRefresh';
-import { FeedbackPressable } from '../Motion';
 
 const HOME_NUTRIENTS = ['Sodium', 'Iron', 'Calcium', 'Vitamin C', 'Vitamin D', 'Potassium', 'Magnesium'];
 const OLD_LOCAL_KEY = 'oakawol.settings.local.v1';
@@ -76,11 +82,12 @@ const ChoiceRow = React.memo(function ChoiceRow({ label, options, value, onChang
 });
 
 const SegmentSlider = React.memo(function SegmentSlider({ label, value, min, max, step, format, onChange }: {
-  label: string; value: number; min: number; max: number; step: number; format: (value: number) => string; onChange: (value: number) => void;
+  label: string; value: number | null; min: number; max: number; step: number; format: (value: number) => string; onChange: (value: number) => void;
 }) {
   useAppTheme();
   const steps = Math.round((max - min) / step);
-  const safeValue = Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : min;
+  const unset = value === null;
+  const safeValue = value !== null && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : min;
   const widthRef = useRef(0);
   const valueRef = useRef(safeValue);
   valueRef.current = safeValue;
@@ -113,11 +120,11 @@ const SegmentSlider = React.memo(function SegmentSlider({ label, value, min, max
         accessible
         accessibilityRole="adjustable"
         accessibilityLabel={label}
-        accessibilityValue={{ min, max, now: safeValue, text: format(safeValue) }}
+        accessibilityValue={{ min, max, now: safeValue, text: unset ? 'Not set' : format(safeValue) }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={event => {
-          const next = event.nativeEvent.actionName === 'increment' ? Math.min(max, safeValue + step) : Math.max(min, safeValue - step);
-          if (next !== safeValue) { void hapticWheelTick(); onChange(next); }
+          const next = unset ? safeValue : event.nativeEvent.actionName === 'increment' ? Math.min(max, safeValue + step) : Math.max(min, safeValue - step);
+          if (unset || next !== safeValue) { void hapticWheelTick(); onChange(next); }
         }}
         onLayout={event => { widthRef.current = event.nativeEvent.layout.width; }}
         style={{ height: 44, justifyContent: 'center' }}
@@ -125,7 +132,7 @@ const SegmentSlider = React.memo(function SegmentSlider({ label, value, min, max
         <View pointerEvents="none" style={{ flexDirection: 'row', gap: steps > 20 ? 1 : 3 }}>
           {Array.from({ length: steps + 1 }, (_, index) => {
             const segmentValue = min + index * step;
-            const active = segmentValue <= safeValue;
+            const active = !unset && segmentValue <= safeValue;
             return <View key={segmentValue} style={{ flex: 1, height: 26, borderRadius: 6, backgroundColor: active ? C.coral : C.cardInner }} />;
           })}
         </View>
@@ -141,12 +148,19 @@ export default function SettingsScreen() {
   const settings = n.appSettings;
   const [search, setSearch] = useState('');
   const [openSection, setOpenSection] = useState('Personal Info');
-  const [message, setMessage] = useState('');
+  const [message, setMessageText] = useState('');
+  const [messageKind, setMessageKind] = useState<FeedbackKind>('error');
+  const setMessage = (text: string, kind: FeedbackKind = 'error') => {
+    setMessageText(text);
+    setMessageKind(kind);
+  };
+  const insets = useSafeAreaInsets();
   const [name, setName] = useState(n.profile.displayName);
   const [phone, setPhone] = useState('');
   const [dob, setDob] = useState('');
-  const [heightUnit, setHeightUnit] = useState<'cm' | 'ft'>(n.appSettings.unitSystem === 'imperial' ? 'ft' : 'cm');
-  const [heightInput, setHeightInput] = useState(String(Math.round(heightValueCm(n.profile.height, n.appSettings.unitSystem))));
+  const [heightUnit, setHeightUnit] = useState<'cm' | 'in'>(n.appSettings.unitSystem === 'imperial' ? 'in' : 'cm');
+  const formatHeightInput = (cm: number, unit: 'cm' | 'in') => unit === 'in' ? String(Number(heightValueCm(cm, 'imperial').toFixed(1))) : String(Math.round(cm));
+  const [heightInput, setHeightInput] = useState(formatHeightInput(n.profile.height, n.appSettings.unitSystem === 'imperial' ? 'in' : 'cm'));
   const [bodyFat, setBodyFat] = useState<number | null>(n.profile.bodyFatPct === undefined ? null : Math.round(n.profile.bodyFatPct));
   const [pendingSex, setPendingSex] = useState(n.profile.sex);
   const [pendingBasis, setPendingBasis] = useState(n.profile.calculationBasis);
@@ -177,8 +191,8 @@ export default function SettingsScreen() {
     if (formAccountRef.current === n.user?.id) return;
     formAccountRef.current = n.user?.id;
     setName(n.profile.displayName);
-    setHeightUnit(n.appSettings.unitSystem === 'imperial' ? 'ft' : 'cm');
-    setHeightInput(String(Math.round(heightValueCm(n.profile.height, n.appSettings.unitSystem))));
+    setHeightUnit(n.appSettings.unitSystem === 'imperial' ? 'in' : 'cm');
+    setHeightInput(formatHeightInput(n.profile.height, n.appSettings.unitSystem === 'imperial' ? 'in' : 'cm'));
     setBodyFat(n.profile.bodyFatPct === undefined ? null : Math.round(n.profile.bodyFatPct));
     setPendingSex(n.profile.sex);
     setPendingBasis(n.profile.calculationBasis);
@@ -207,18 +221,18 @@ export default function SettingsScreen() {
     const nextBodyFat = source.bodyFat === undefined ? null : Math.round(source.bodyFat);
     if (bodyFat === prevBodyFat && nextBodyFat !== prevBodyFat) setBodyFat(nextBodyFat);
     if (source.unitSystem !== prev.unitSystem) {
-      const nextUnit = source.unitSystem === 'imperial' ? 'ft' : 'cm';
+      const nextUnit = source.unitSystem === 'imperial' ? 'in' : 'cm';
       const currentCm = Number(heightInput) > 0
-        ? heightCmFromInput(Number(heightInput), heightUnit === 'ft' ? 'imperial' : 'metric')
+        ? heightCmFromInput(Number(heightInput), heightUnit === 'in' ? 'imperial' : 'metric')
         : source.height;
       setHeightUnit(nextUnit);
-      setHeightInput(String(Math.round(heightValueCm(currentCm, source.unitSystem))));
+      setHeightInput(formatHeightInput(currentCm, nextUnit));
     } else if (source.height !== prev.height) {
       const shownCm = Number(heightInput) > 0
-        ? Math.round(heightCmFromInput(Number(heightInput), heightUnit === 'ft' ? 'imperial' : 'metric'))
+        ? Math.round(heightCmFromInput(Number(heightInput), heightUnit === 'in' ? 'imperial' : 'metric'))
         : null;
       if (shownCm === Math.round(prev.height)) {
-        setHeightInput(String(Math.round(heightValueCm(source.height, heightUnit === 'ft' ? 'imperial' : 'metric'))));
+        setHeightInput(formatHeightInput(source.height, heightUnit));
       }
     }
     prevFormSourceRef.current = source;
@@ -311,7 +325,13 @@ export default function SettingsScreen() {
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-    <Page safeArea refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh}>
+    <Page safeArea automaticallyAdjustKeyboardInsets={false} refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh}
+      footer={message ? (
+        <FeedbackPressable accessibilityRole="button" accessibilityLabel="Dismiss message" onPress={() => setMessage('')}
+          style={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: Math.max(12, insets.bottom + 8), backgroundColor: C.bg }}>
+          <FeedbackBanner kind={messageKind} message={message} />
+        </FeedbackPressable>
+      ) : undefined}>
       <Heading eyebrow="YOUR FARMHOUSE RULES" title="Settings" subtitle="Personal info, app choices, sources and account in one place." />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 14, paddingHorizontal: 14 }}>
         <Search color={C.muted} size={18} />
@@ -324,7 +344,6 @@ export default function SettingsScreen() {
           style={{ flex: 1, flexBasis: 0, minWidth: 0, color: C.text, paddingVertical: 14, fontSize: 15, lineHeight: 21, includeFontPadding: true }}
         />
       </View>
-      {!!message && <Text accessibilityRole="alert" style={s.sub}>{message}</Text>}
       {visibleSections.length === 0 && <Text style={s.sub}>No settings match that search.</Text>}
 
       {visibleSections.includes('Personal Info') && (
@@ -340,30 +359,30 @@ export default function SettingsScreen() {
                 </View>
               </View>
               <ProfilePhotoEditor compact />
-              <Field label="Full name" value={name} onChange={setName} />
+              <Field label="Full name" value={name} onChange={setName} autoCapitalize="words" />
               <Field label="Email" value={n.user?.email ?? 'Not signed in'} onChange={() => undefined} readOnly />
               <Text style={s.sub}>{n.user ? 'Email is verified through your sign in. Changing email is not available in this build.' : 'Sign in to verify an email for sync and weekly reports.'}</Text>
-              <Field label="Phone with country code" value={phone} onChange={setPhone} />
+              <Field label="Phone with country code" value={phone} onChange={setPhone} keyboardType="phone-pad" />
               <Text style={s.sub}>Phone is stored only on this device for now. WhatsApp verification is not connected yet, so no code is sent.</Text>
-              <Field label="Date of birth YYYY-MM-DD" value={dob} onChange={setDob} />
+              <Field label="Date of birth YYYY-MM-DD" value={dob} onChange={setDob} keyboardType="numbers-and-punctuation" />
               <Text style={s.sub}>Date of birth is stored only on this device. Saving updates your profile age from this date for calculations.</Text>
               <GenderOptions value={pendingSex} calculationBasis={pendingBasis} onChange={(sex, calculationBasis) => { setPendingSex(sex); setPendingBasis(calculationBasis); }} />
               <ChoiceRow
                 label="Height unit"
-                options={['cm', 'ft']}
+                options={['cm', 'in']}
                 value={heightUnit}
                 onChange={(value) => {
-                  const next = value as 'cm' | 'ft';
+                  const next = value as 'cm' | 'in';
                   const currentCm = Number(heightInput) > 0
-                    ? heightCmFromInput(Number(heightInput), heightUnit === 'ft' ? 'imperial' : 'metric')
+                    ? heightCmFromInput(Number(heightInput), heightUnit === 'in' ? 'imperial' : 'metric')
                     : n.profile.height;
                   setHeightUnit(next);
-                  setHeightInput(String(Math.round(heightValueCm(currentCm, next === 'ft' ? 'imperial' : 'metric'))));
+                  setHeightInput(formatHeightInput(currentCm, next));
                 }}
               />
-              <Field label={heightUnit === 'cm' ? 'Height cm' : 'Height inches'} value={heightInput} onChange={setHeightInput} keyboard />
+              <Field label={heightUnit === 'cm' ? 'Height (cm)' : 'Height (in)'} value={heightInput} onChange={setHeightInput} keyboardType="decimal-pad" />
               <Button title="Save personal info" onPress={() => {
-                const heightCm = Math.round(heightCmFromInput(Number(heightInput) || 0, heightUnit === 'ft' ? 'imperial' : 'metric'));
+                const heightCm = Math.round(heightCmFromInput(Number(heightInput) || 0, heightUnit === 'in' ? 'imperial' : 'metric') * 10) / 10;
                 if (heightCm < 100 || heightCm > 250) { setMessage('Height should be between 100 and 250 cm.'); return; }
                 const cleanName = name.trim();
                 if (!cleanName || cleanName.length > 100) { setMessage('Enter your name, up to 100 characters.'); return; }
@@ -386,10 +405,10 @@ export default function SettingsScreen() {
                     await saveLocal(cleanPhone, cleanDob);
                     setPhone(cleanPhone);
                     setDob(cleanDob);
-                    setMessage('Personal info saved. Phone and date of birth stay on this device.');
+                    setMessage('Personal info saved. Phone and date of birth stay on this device.', 'success');
                   } catch (error) {
                     const detail = error instanceof Error ? error.message : 'Could not save personal info.';
-                    setMessage(profileSaved ? `Profile saved, but phone and date of birth could not save on this device. ${detail}` : detail);
+                    setMessage(profileSaved ? `Profile saved, but phone and date of birth could not save on this device. ${detail}` : detail, profileSaved ? 'info' : 'error');
                   }
                 })();
               }} />
@@ -416,7 +435,7 @@ export default function SettingsScreen() {
               <Text style={s.sub}>Meals and water logged before this hour count toward the previous diary day.</Text>
 
               <Text style={[s.label, { color: C.coral, marginTop: 8 }]}>Nutrition</Text>
-              <Text style={s.sub}>Home nutrients. Pick up to 2 extra nutrients to show on Home. Already on Home: calories, protein, fiber and water.</Text>
+              <Text style={s.sub}>Home nutrients. Pick up to 2 extra nutrients to show on Home. Already on Home: calories, protein, fiber, carbs, fats, sugar and water.</Text>
               <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                 {HOME_NUTRIENTS.map((nutrient) => {
                   const selectedNutrients = (Array.isArray(settings.homeNutrients) ? settings.homeNutrients : []).filter((item) => HOME_NUTRIENTS.includes(item));
@@ -465,7 +484,7 @@ export default function SettingsScreen() {
               </View>
 
               <Text style={[s.label, { color: C.coral, marginTop: 8 }]}>Notifications and Reminders</Text>
-              <Field label="Waking time" value={wakingTimeInput} onChange={setWakingTimeInput} onBlur={() => {
+              <Field label="Waking time" keyboardType="numbers-and-punctuation" value={wakingTimeInput} onChange={setWakingTimeInput} onBlur={() => {
                 const wakingTime = wakingTimeInput.trim();
                 if (!isValidClockTime(wakingTime) || wakingTime === settings.wakingTime) return;
                 void n.updateAppSettings({ wakingTime }).catch((error) => setMessage(error instanceof Error ? error.message : 'Waking time could not save.'));
@@ -487,7 +506,7 @@ export default function SettingsScreen() {
                   void setRemindersEnabled(automaticReminders, n.user?.id, effectiveSettings)
                     .then(async (reminder) => {
                       await n.updateAppSettings({ automaticReminders: reminder.enabled });
-                      setMessage(reminder.enabled ? 'Reminders are on for this device.' : 'Reminders are off.');
+                      setMessage(reminder.enabled ? 'Reminders are on for this device.' : 'Reminders are off.', 'success');
                     })
                     .catch(async (error) => {
                       const reminder = await getReminderSettings(n.user?.id, settings).catch(() => null);
@@ -528,7 +547,7 @@ export default function SettingsScreen() {
                       void hapticStrongSelection();
                       clearChatMediaCache(n.user?.id);
                       setChatMediaStats(chatMediaCacheStats(n.user?.id));
-                      setMessage('Chat media cache cleared. Photos and videos will save again when you open a chat.');
+                      setMessage('Chat media cache cleared. Photos and videos will save again when you open a chat.', 'success');
                     }}
                   />
                   <View style={{ backgroundColor: C.cardInner, borderRadius: 16, padding: 16, gap: 8 }}>
@@ -580,10 +599,10 @@ export default function SettingsScreen() {
           {openSection === 'Body Fat Precision' && (
             <>
               <Text style={s.sub}>Slide in one percent steps. Each step gives a small haptic tick so you can feel the number.</Text>
-              <SegmentSlider label="Body fat" value={bodyFat ?? 20} min={5} max={50} step={1} format={(value) => bodyFat === null ? 'Not set' : `${value}%`} onChange={setBodyFat} />
+              <SegmentSlider label="Body fat" value={bodyFat} min={5} max={50} step={1} format={(value) => `${value}%`} onChange={setBodyFat} />
               <Text style={s.sub}>With body fat saved, resting burn uses Katch-McArdle from lean mass. Without it, resting burn uses Mifflin-St Jeor from weight, height, age and sex.</Text>
-              <Button title="Save body fat" onPress={() => { if (bodyFat === null) { setMessage('Move the body fat slider first, then save.'); return; } void n.updateProfile({ bodyFatPct: bodyFat }).then(() => setMessage(`Body fat saved at ${bodyFat}%. Katch-McArdle now guides your burn estimate.`)).catch((error) => setMessage(error instanceof Error ? error.message : 'Body fat could not save.')); }} />
-              <Button title="Clear body fat and use Mifflin-St Jeor" secondary onPress={() => void n.updateProfile({ bodyFatPct: undefined }).then(() => { setBodyFat(null); setMessage('Body fat cleared. Mifflin-St Jeor now guides your burn estimate.'); }).catch((error) => setMessage(error instanceof Error ? error.message : 'Body fat could not clear.'))} />
+              <Button title="Save body fat" onPress={() => { if (bodyFat === null) { setMessage('Move the body fat slider first, then save.'); return; } void n.updateProfile({ bodyFatPct: bodyFat }).then(() => setMessage(`Body fat saved at ${bodyFat}%. Katch-McArdle now guides your burn estimate.`, 'success')).catch((error) => setMessage(error instanceof Error ? error.message : 'Body fat could not save.')); }} />
+              <Button title="Clear body fat and use Mifflin-St Jeor" secondary disabled={bodyFat === null} onPress={() => void n.updateProfile({ bodyFatPct: undefined }).then(() => { setBodyFat(null); setMessage('Body fat cleared. Mifflin-St Jeor now guides your burn estimate.', 'success'); }).catch((error) => setMessage(error instanceof Error ? error.message : 'Body fat could not clear.'))} />
             </>
           )}
         </Card>
@@ -725,7 +744,7 @@ export default function SettingsScreen() {
             n.user ? (
               <>
                 <Text style={s.sub}>Signed in as {n.user.email}. Your synced diary stays safe on your account.</Text>
-                <Button title="Log out" onPress={() => void n.signOut().then(() => setMessage('Logged out. See you soon.')).catch((error) => setMessage(error instanceof Error ? error.message : 'Log out failed.'))} />
+                <Button title="Log out" onPress={() => void n.signOut().then(() => setMessage('Logged out. See you soon.', 'success')).catch((error) => setMessage(error instanceof Error ? error.message : 'Log out failed.'))} />
               </>
             ) : (
               <>

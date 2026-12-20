@@ -114,7 +114,9 @@ export function formatMicroValue(value: number): string {
 }
 function percentLabel(exactPct: number | null, partial: boolean): string {
   if (exactPct === null) return 'Unknown';
-  const prefix = '';
+  // Partial coverage is a floor, never an exact total: unknown foods can
+  // only add more, so the label carries an at least marker.
+  const prefix = partial ? '≥' : '';
   if (exactPct > 0 && exactPct < 1) return prefix + '<1%';
   return prefix + Math.min(100, Math.round(exactPct)) + '%';
 }
@@ -366,7 +368,7 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
     return {
       ...target,
       value,
-      valueLabel: formatMicroValue(value),
+      valueLabel: (known && coverage < 1 ? '≥' : '') + formatMicroValue(value),
       pct: exactPct === null ? 0 : Math.min(100, Math.round(exactPct)),
       exactPct,
       pctLabel: percentLabel(exactPct, known && coverage < 1),
@@ -388,7 +390,7 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
     return exact === null ? null : Math.round(exact);
   };
   const groupPctLabel = (group: MicroTarget['group']): string =>
-    percentLabel(groupExactPct(group), knownGroupRows(group).some(row => row.coveragePct < 100));
+    percentLabel(groupExactPct(group), false);
   const byLowest = (a: MicroRow, b: MicroRow) =>
     (a.exactPct ?? Number.POSITIVE_INFINITY) - (b.exactPct ?? Number.POSITIVE_INFINITY)
     || b.coveragePct - a.coveragePct;

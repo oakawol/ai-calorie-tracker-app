@@ -1,6 +1,6 @@
 import React,{useRef,useState} from 'react';
 import { View, Text, Alert } from 'react-native';
-import {Heart} from 'lucide-react-native';
+import Heart from 'lucide-react-native/icons/heart';
 import {useNutritionPick} from '../src/store';
 import type {Food,MealType} from '../shared/types';
 import {sumMacros} from '../shared/nutrition';
