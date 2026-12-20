@@ -686,10 +686,10 @@ export default function LogScreen() {
   useFocusEffect(React.useCallback(() => { setFocused(true); setMeal(current => mode === null ? autoMeal() : current); return () => setFocused(false); }, [mode]));
   // The fasting clock keeps moving while this screen stays open.
   useEffect(() => {
-    if (!n.appSettings.fastingTracker || n.selectedDate !== today) return undefined;
+    if (!focused || !n.appSettings.fastingTracker || n.selectedDate !== today) return undefined;
     const timer = setInterval(() => setFastTick(tick => tick + 1), 60000);
     return () => clearInterval(timer);
-  }, [n.appSettings.fastingTracker, n.selectedDate, today]);
+  }, [focused, n.appSettings.fastingTracker, n.selectedDate, today]);
   // The strip ends at today, so open it scrolled to the selected day
   // instead of showing two weeks ago with today off screen.
   useEffect(() => {

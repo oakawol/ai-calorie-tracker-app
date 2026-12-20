@@ -104,7 +104,7 @@ function CuteFace({ cy = 27 }: { cy?: number }) {
   </>;
 }
 
-export default function FoodSprite({ name, category, brand, barcode, size = 36 }: FoodSpriteProps) {
+export default React.memo(function FoodSprite({ name, category, brand, barcode, size = 36 }: FoodSpriteProps) {
   const scale = useSharedValue(0.86);
   const kind = detectFoodSpriteKind(name, category, brand, barcode);
   const variant = hash(name.toLowerCase()) % 4;
@@ -283,4 +283,4 @@ export default function FoodSprite({ name, category, brand, barcode, size = 36 }
       </Svg>
     </Animated.View>
   );
-}
+});

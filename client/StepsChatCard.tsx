@@ -91,7 +91,7 @@ function StepsChatCard({ snapshot, messageId, senderName, maxWidthRatio = 0.82 }
   const percent = stepsPercent(snapshot);
   const remaining = stepsRemaining(snapshot);
   const goalDone = snapshot.steps >= snapshot.goal;
-  const cardWidth = Math.max(248, Math.min(340, (width - 24) * maxWidthRatio));
+  const cardWidth = Math.min(340, (width - 24) * maxWidthRatio);
   const gradientId = useMemo(() => `stepsRing${messageId.replace(/[^a-zA-Z0-9]/g, '').slice(-18)}`, [messageId]);
   const progress = useSharedValue(reducedMotion ? ratio : 0);
   const entrance = useSharedValue(reducedMotion ? 1 : 0);

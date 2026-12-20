@@ -325,6 +325,10 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
       const stored = entry.micronutrients?.[target.key];
       if (valid(stored)) { values[target.key] = stored; coverage[target.key] = 1; }
     }
+    for (const missing of entry.missingNutrients ?? []) {
+      const key = ({ fiber: 'fiber_g', sugar: 'sugar_g', sodiumMg: 'sodium_mg', saturatedFat: 'saturated_fat_g' } as Record<string, NutrientKey>)[missing];
+      if (key && !valid(entry.micronutrients?.[key])) { delete values[key]; delete coverage[key]; }
+    }
     if (entry.ingredients?.some(item => item.fiber_g === undefined) && !valid(entry.fiber)) {
       delete values.fiber_g;
       delete coverage.fiber_g;

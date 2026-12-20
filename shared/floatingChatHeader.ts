@@ -49,7 +49,7 @@ export function floatingChatHeaderLayout(width: number): FloatingChatHeaderLayou
   return {
     backSize: 42,
     avatarSize: 42,
-    pillHeight: 48,
+    pillHeight: 52,
     actionSize: 42,
     paddingHorizontal: 8,
     pillGap: 2,

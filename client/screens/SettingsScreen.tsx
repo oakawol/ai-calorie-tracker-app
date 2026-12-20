@@ -32,7 +32,7 @@ import { C, s, Page, Card, Heading, Button, Field } from '../ui';
 import { usePullRefresh } from '../usePullRefresh';
 import { FeedbackPressable } from '../Motion';
 
-const HOME_NUTRIENTS = ['Carbs', 'Fat', 'Sugar', 'Sodium', 'Iron', 'Calcium', 'Vitamin C', 'Vitamin D', 'Potassium', 'Magnesium'];
+const HOME_NUTRIENTS = ['Sodium', 'Iron', 'Calcium', 'Vitamin C', 'Vitamin D', 'Potassium', 'Magnesium'];
 const OLD_LOCAL_KEY = 'oakawol.settings.local.v1';
 const localKey = (accountId?: string) => `oakawol.settings.local.v2.${sha256(accountId || 'guest').slice(0, 24)}`;
 

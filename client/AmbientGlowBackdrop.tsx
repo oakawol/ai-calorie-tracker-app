@@ -2,7 +2,7 @@ import React, { useId } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 
-export default function AmbientGlowBackdrop({
+export default React.memo(function AmbientGlowBackdrop({
   topLeftColor,
   midRightColor,
   bottomLeftColor,
@@ -43,4 +43,4 @@ export default function AmbientGlowBackdrop({
       </Svg>
     </View>
   );
-}
+});

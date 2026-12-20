@@ -12,7 +12,7 @@ import type { ProgressPhoto } from '../../shared/types';
 import { Camera, Droplets, Flame, Footprints, ImagePlus, Sparkles } from 'lucide-react-native';
 import { useNutritionPick } from '../../src/store';
 import { buildWeightChart, WEIGHT_CHART } from '../../shared/weightChart';
-import { calculateWeeklySummary, sumMacros } from '../../shared/nutrition';
+import { calculateWeeklySummary, sumMacros, waterGoalMl } from '../../shared/nutrition';
 import { localDate, shiftDate } from '../../shared/dates';
 import { getHealthStatus, readHealthSummary, HEALTH_PROVIDER_NAME } from '../../src/services/healthKit';
 import { hapticGoalCelebration, hapticStrongSelection } from '../../src/utils/haptics';
@@ -206,8 +206,8 @@ export default function ProgressScreen() {
     () => waterTotalMl(n.waterLogs, todayLogs, today),
     [n.waterLogs, todayLogs, today],
   );
-  const waterGoal = [n.profile.waterGoalMl, n.baseGoals.waterMl].find((value) => Number.isFinite(value) && (value as number) > 0) ?? 2500;
-  const stepsGoal = Number.isFinite(n.profile.dailyStepsGoal) && (n.profile.dailyStepsGoal as number) >= 0 ? n.profile.dailyStepsGoal as number : 8000;
+  const waterGoal = [n.profile.waterGoalMl, n.baseGoals.waterMl].find((value) => Number.isFinite(value) && (value as number) > 0) ?? (() => { try { return waterGoalMl(n.profile); } catch { return 2500; } })();
+  const stepsGoal = Number.isFinite(n.profile.dailyStepsGoal) && (n.profile.dailyStepsGoal as number) > 0 ? n.profile.dailyStepsGoal as number : 8000;
   const topFood = useMemo(
     () => Object.entries(weekLogs.reduce<Record<string, number>>((acc, log) => { acc[log.name] = (acc[log.name] ?? 0) + 1; return acc; }, {})).sort((a, b) => b[1] - a[1])[0]?.[0],
     [weekLogs],

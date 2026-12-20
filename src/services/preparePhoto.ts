@@ -49,10 +49,16 @@ function orientationActions(orientation: number | null): Action[] {
 
 export async function prepareOrientedPhoto(
   uri: string,
-  options: { exif?: unknown; quality?: number } = {},
+  options: { exif?: unknown; quality?: number; maxSide?: number; width?: number; height?: number } = {},
 ) {
   const orientation = await readPhotoOrientation(uri, options.exif);
-  return manipulateAsync(uri, orientationActions(orientation), {
+  const actions = orientationActions(orientation);
+  if (options.maxSide && options.width && options.height) {
+    const dims = orientedDimensions(options.width, options.height, orientation);
+    const scale = Math.min(1, options.maxSide / Math.max(dims.width, dims.height));
+    if (scale < 1) actions.push({ resize: { width: Math.round(dims.width * scale), height: Math.round(dims.height * scale) } });
+  }
+  return manipulateAsync(uri, actions, {
     compress: options.quality ?? 1,
     format: SaveFormat.JPEG,
   });

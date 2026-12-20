@@ -113,7 +113,7 @@ export function buildChatContext(input: ChatContextInput): string {
   let waterGoal = goals.waterMl ?? profile.waterGoalMl ?? 0;
   if (!waterGoal) { try { waterGoal = waterGoalMl(profile); } catch { waterGoal = 2500; } }
   const water = waterForDay(input, today);
-  const stepsGoal = profile.dailyStepsGoal ?? 10000;
+  const stepsGoal = profile.dailyStepsGoal && profile.dailyStepsGoal > 0 ? profile.dailyStepsGoal : 8000;
   const sleepGoal = profile.sleepGoalHours ?? 8;
   const scores = balanceScores({
     entries: [...entries],

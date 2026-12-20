@@ -30,7 +30,7 @@ export default function ProfilePhotoEditor({ compact = false, embedded = false }
 
   const saveAsset = async (asset: ImagePicker.ImagePickerAsset) => {
     const owner = n.user?.id;
-    const oriented = await prepareOrientedPhoto(asset.uri, { exif: asset.exif, quality: 1 });
+    const oriented = await prepareOrientedPhoto(asset.uri, { exif: asset.exif, quality: 0.92, maxSide: 1024, width: asset.width, height: asset.height });
     const side = Math.min(oriented.width, oriented.height);
     const cropped = await manipulateAsync(
       oriented.uri,

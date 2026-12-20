@@ -227,7 +227,7 @@ export default function NativeIntegrationsCard({ embedded = false }: { embedded?
                 title="Turn on"
                 disabled={busy || !health?.enabled}
                 onPress={() => void act(async () => {
-                  await enableBackgroundSteps(n.profile.dailyStepsGoal ?? 10000, account);
+                  await enableBackgroundSteps(n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000, account);
                   setMessage('Background Steps is on.');
                   await refreshBackgroundSteps();
                 })}

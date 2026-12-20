@@ -430,7 +430,7 @@ function readBody(req, cap = 65536) {
   return new Promise((resolve, reject) => {
     let size = 0; const chunks = [];
     req.on('data', chunk => { size += chunk.length; if (size > cap) { reject(new Error('too large')); req.destroy(); } else chunks.push(chunk); });
-    req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {}); } catch { reject(new Error('bad json')); } });
+    req.on('end', () => { try { const parsed = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {}; resolve(parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}); } catch { reject(new Error('bad json')); } });
     req.on('error', reject);
   });
 }
@@ -3005,11 +3005,14 @@ function jpegInfo(buffer) {
 function photoMetadata(row) {
   return { id: row.id, mimeType: row.mime_type, bytes: row.bytes, width: row.width, height: row.height, createdAt: row.created_at };
 }
-function containsInlinePhoto(value, depth = 0) {
-  if (depth > 12) return false;
-  if (typeof value === 'string') return value.startsWith('data:image/') && value.includes(';base64,');
-  if (Array.isArray(value)) return value.some(item => containsInlinePhoto(item, depth + 1));
-  if (value && typeof value === 'object') return Object.values(value).some(item => containsInlinePhoto(item, depth + 1));
+function containsInlinePhoto(value) {
+  const stack = [value];
+  while (stack.length) {
+    const item = stack.pop();
+    if (typeof item === 'string') { if (/^data:image\//i.test(item) && /;base64,/i.test(item)) return true; }
+    else if (Array.isArray(item)) stack.push(...item);
+    else if (item && typeof item === 'object') stack.push(...Object.values(item));
+  }
   return false;
 }
 // ---- Self hosted Expo Updates (protocol version 1) -------------------------
@@ -3802,7 +3805,7 @@ function parseR2ImageObjects(row) {
 }
 function r2ImageObjectEntries() {
   const entries = [];
-  for (const row of db.prepare("SELECT media_r2_image_json FROM room_messages WHERE kind = 'image' AND media_r2_image_json IS NOT NULL").all()) {
+  for (const row of db.prepare("SELECT media_r2_image_json FROM room_messages WHERE kind = 'image' AND deleted = 0 AND media_r2_image_json IS NOT NULL").all()) {
     const objects = parseR2ImageObjects(row);
     if (objects) entries.push(...Object.values(objects));
   }
@@ -3813,7 +3816,7 @@ function r2UsedBytes() {
   for (const row of db.prepare(`
     SELECT media_r2_key AS key, MAX(bytes) AS bytes
     FROM room_messages
-    WHERE kind = 'video' AND media_r2_key IS NOT NULL
+    WHERE kind = 'video' AND deleted = 0 AND media_r2_key IS NOT NULL
     GROUP BY media_r2_key`).all()) {
     if (validR2VideoKey(row.key || '')) objects.set(row.key, Math.max(objects.get(row.key) || 0, Number(row.bytes) || 0));
   }
@@ -7225,12 +7228,12 @@ const server = http.createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   }
   if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
-  const url = new URL(req.url, 'http://localhost');
+  let url; try { url = new URL(req.url, 'http://localhost'); } catch { res.writeHead(400); res.end(); return; }
   const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',').map(part => part.trim()).filter(Boolean).at(-1) || '';
   try {
-    if (url.pathname === '/secure/gemini-key') return handleGeminiInstall(req, res, url);
-    if (url.pathname === '/secure/fcm-key') return handleFcmInstall(req, res, url);
-    if (url.pathname === '/secure/r2-key') return handleR2Install(req, res, url);
+    if (url.pathname === '/secure/gemini-key') return await handleGeminiInstall(req, res, url);
+    if (url.pathname === '/secure/fcm-key') return await handleFcmInstall(req, res, url);
+    if (url.pathname === '/secure/r2-key') return await handleR2Install(req, res, url);
     if (req.method === 'GET' && url.pathname === '/weather/indore') {
       try {
         const weather = await INDORE_WEATHER.get({ force: url.searchParams.get('refresh') === '1' });
@@ -9629,7 +9632,7 @@ const server = http.createServer(async (req, res) => {
       if (existing && typeof body.baseUpdatedAt === 'number' && body.baseUpdatedAt !== existing.updated_at) {
         return json(res, 409, { error: 'Your diary was updated somewhere else. Reopen the app to sync.', code: 'diary_conflict', updatedAt: existing.updated_at });
       }
-      const updatedAt = now();
+      const updatedAt = Math.max(now(), (existing?.updated_at || 0) + 1);
       db.prepare('INSERT INTO diary (user_id, json, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at')
         .run(user.id, JSON.stringify(body.data), updatedAt);
       return json(res, 200, { ok: true, updatedAt });

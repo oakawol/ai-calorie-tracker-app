@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo, Alert, Animated, Easing, KeyboardAvoidingView, Linking, Modal, Platform, Pressable,
-  Share, Text, TextInput, View,
+  Share, Text, TextInput, useWindowDimensions, View,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -101,6 +101,8 @@ function loadExpoAudio() {
 
 export default function AiCoachVoiceModal({ visible, accountId, context, conversationId, onClose, onConversation, onUserTranscript, actionOverlay }: Props) {
   const insets = useSafeAreaInsets();
+  const windowSize = useWindowDimensions();
+  const botSize = Math.min(310, windowSize.width - 36, Math.max(220, windowSize.height * 0.38));
   const dark = C.bg === '#000000';
   const [state, setState] = useState<CoachVoiceState>('connecting');
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -945,7 +947,7 @@ export default function AiCoachVoiceModal({ visible, accountId, context, convers
                 void hapticStrongSelection();
               }}
             >
-              <OrbitCoachBot state={state} volume={volume} reducedMotion={reducedMotion} size={310} />
+              <OrbitCoachBot state={state} volume={volume} reducedMotion={reducedMotion} size={botSize} />
             </FeedbackPressable>
           </View>
 

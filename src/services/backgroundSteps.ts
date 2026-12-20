@@ -76,7 +76,7 @@ async function readConfig(): Promise<BackgroundStepsConfig> {
       const saved = JSON.parse(raw) as Partial<BackgroundStepsConfig>;
       return {
         enabled: saved.enabled === true,
-        goal: saved.goal && saved.goal > 0 ? saved.goal : 10000,
+        goal: saved.goal && saved.goal > 0 ? saved.goal : 8000,
         accountId: saved.accountId,
         lastCheckAt: saved.lastCheckAt,
         lastSteps: saved.lastSteps ?? null,
@@ -89,14 +89,14 @@ async function readConfig(): Promise<BackgroundStepsConfig> {
       const saved = JSON.parse(legacy) as { goal?: number; accountId?: string };
       const config: BackgroundStepsConfig = {
         enabled: true,
-        goal: saved.goal && saved.goal > 0 ? saved.goal : 10000,
+        goal: saved.goal && saved.goal > 0 ? saved.goal : 8000,
         accountId: saved.accountId,
       };
       await AsyncStorage.setItem(CONFIG_KEY, JSON.stringify(config)).catch(() => undefined);
       return config;
     }
   } catch { /* damaged config falls back to disabled defaults */ }
-  return { enabled: false, goal: 10000 };
+  return { enabled: false, goal: 8000 };
 }
 
 async function writeConfig(patch: Partial<BackgroundStepsConfig>): Promise<BackgroundStepsConfig> {

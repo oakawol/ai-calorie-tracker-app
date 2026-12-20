@@ -276,7 +276,8 @@ export async function readHealthConnectStepsDetail(range: StepsRange, accountId?
     source: originLabel(record.metadata?.dataOrigin),
     origin: record.metadata?.dataOrigin ?? null,
   }));
-  stepBuckets = fillZeroStepBuckets(stepBuckets, skeleton, stepInputs);
+  const aggregateStepTotal = sumNullable(stepBuckets);
+  if (!aggregateStepTotal) stepBuckets = fillZeroStepBuckets(stepBuckets, skeleton, stepInputs);
   buckets.forEach((bucket, i) => { bucket.steps = stepBuckets[i] ?? null; });
   const distanceInputs: IntervalValueInput[] = (distanceRecords?.records ?? []).map(record => ({
     start: Date.parse(record.startTime), end: Date.parse(record.endTime), value: record.distance.inMeters,
@@ -376,7 +377,7 @@ export function writeMealToHealthConnect(log: FoodLog, accountId?: string): Prom
       protein: { value: log.macros.protein, unit: 'grams' },
       totalCarbohydrate: { value: log.macros.carbs, unit: 'grams' },
       totalFat: { value: log.macros.fat, unit: 'grams' },
-      metadata: { clientRecordId: clientId('meal', log.id, accountId), clientRecordVersion: 1, recordingMethod: 3 },
+      metadata: { clientRecordId: clientId('meal', log.id, accountId), clientRecordVersion: Date.now(), recordingMethod: 3 },
     }]);
   });
 }

@@ -7,7 +7,7 @@ import { router } from 'expo-router';
 import { FileText, Sprout, Star, X } from 'lucide-react-native';
 import { useNutritionPick } from '../../src/store';
 import { localDate, weekDates } from '../../shared/dates';
-import { calculateTdee, sumMacros } from '../../shared/nutrition';
+import { calculateTdee, sumMacros, waterGoalMl } from '../../shared/nutrition';
 import { getLoadedBundledFoods } from '../../src/services/indianFoods';
 import { useFoodCatalogueReady } from '../MicronutrientsCard';
 import { microSummary } from '../../shared/microSummary';
@@ -60,7 +60,7 @@ export default function WeeklyReportScreen() {
   const avgProtein = loggedDays.length ? Math.round(totals.protein / loggedDays.length) : 0;
   const proteinGoal = n.profile.proteinGoalG ?? n.baseGoals.protein;
   const fiberGoal = n.profile.fiberGoalG ?? n.baseGoals.fiber ?? 30;
-  const waterGoal = n.profile.waterGoalMl ?? n.baseGoals.waterMl ?? 2500;
+  const waterGoal = [n.profile.waterGoalMl, n.baseGoals.waterMl].find((value) => Number.isFinite(value) && (value as number) > 0) ?? (() => { try { return waterGoalMl(n.profile); } catch { return 2500; } })();
   const weekWater = n.waterLogs.filter((log) => days.includes(log.date)).reduce((sum, log) => sum + log.amountMl, 0);
   const sortedWeights = [...n.weights]
     .filter((item) => item.date <= today && Number.isFinite(item.weight) && item.weight > 0)

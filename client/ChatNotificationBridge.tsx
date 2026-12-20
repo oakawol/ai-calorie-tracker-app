@@ -61,7 +61,7 @@ export default function ChatNotificationBridge() {
   const socketRef = useRef<ReturnType<typeof connectRoomSocket> | null>(null);
   const signedIn = n.authKind === 'oracle' && !!n.user;
   const owner = n.user?.id;
-  const stepsGoal = n.profile.dailyStepsGoal ?? 10000;
+  const stepsGoal = n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000;
 
   useEffect(() => {
     let remove: () => void = () => undefined;

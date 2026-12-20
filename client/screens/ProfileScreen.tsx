@@ -258,21 +258,21 @@ export default function ProfileScreen() {
         : Math.min(1, Math.max(0.05, weeklyRateKgFromInput(rawRate || weeklyRateValueKg(0.5, unitSystem), unitSystem)));
     const patch: Partial<Profile> = {
       weeklyRateKg,
-      proteinGoalG: Math.max(20, Math.round(Number(proteinGoal) || n.goals.protein)),
-      fiberGoalG: Math.max(5, Math.round(Number(fiberGoal) || 30)),
       dailyStepsGoal: Math.max(0, Math.round(Number(stepsGoal) || 0)),
-      waterGoalMl: Math.max(250, Math.round(waterUnit === 'floz' ? waterMlFromInput(Number(waterGoal) || waterValueMl(2500, waterUnit), waterUnit) : (Number(waterGoal) || 2.5) * 1000)),
       targetWeight: Math.max(30, weightKgFromInput(Number(weightGoal) || weightValueKg(n.profile.targetWeight, unitSystem), unitSystem)),
     };
+    if (proteinGoal !== journeySource.proteinGoal || n.profile.proteinGoalG !== undefined) patch.proteinGoalG = Math.max(20, Math.round(Number(proteinGoal) || n.goals.protein));
+    if (fiberGoal !== journeySource.fiberGoal || n.profile.fiberGoalG !== undefined) patch.fiberGoalG = Math.max(5, Math.round(Number(fiberGoal) || 30));
+    if (waterGoal !== journeySource.waterGoal || n.profile.waterGoalMl !== undefined) patch.waterGoalMl = Math.max(250, Math.round(waterUnit === 'floz' ? waterMlFromInput(Number(waterGoal) || waterValueMl(2500, waterUnit), waterUnit) : (Number(waterGoal) || 2.5) * 1000));
     await n.updateProfile(patch);
     setP(prev => ({ ...prev, ...patch }));
     setSavedGoalProfile(prev => ({ ...prev, ...patch }));
     // Show the values actually saved after clamping, not the typed text.
     setFatLossRate(String(Number(weeklyRateValueKg(patch.weeklyRateKg!, unitSystem).toFixed(2))));
-    setProteinGoal(String(patch.proteinGoalG));
-    setFiberGoal(String(patch.fiberGoalG));
+    if (patch.proteinGoalG !== undefined) setProteinGoal(String(patch.proteinGoalG));
+    if (patch.fiberGoalG !== undefined) setFiberGoal(String(patch.fiberGoalG));
     setStepsGoal(String(patch.dailyStepsGoal));
-    setWaterGoal(String(waterUnit === 'floz' ? Number(waterValueMl(patch.waterGoalMl!, waterUnit).toFixed(1)) : Number((patch.waterGoalMl! / 1000).toFixed(2))));
+    if (patch.waterGoalMl !== undefined) setWaterGoal(String(waterUnit === 'floz' ? Number(waterValueMl(patch.waterGoalMl, waterUnit).toFixed(1)) : Number((patch.waterGoalMl / 1000).toFixed(2))));
     setWeightGoal(String(Number(weightValueKg(patch.targetWeight!, unitSystem).toFixed(1))));
     }, 'Journey targets saved.');
   };

@@ -414,9 +414,8 @@ export async function notifyChatMessage(roomName: string, message: RoomMessage, 
         body: `${message.senderName}: ${preview}`,
         sound: 'default',
         data: { url: '/chat', roomId: message.roomId }, categoryIdentifier: 'oakawol-chat',
-        ...(Platform.OS === 'android' ? { channelId: 'oakawol-chat' } : {}),
       },
-      trigger: null,
+      trigger: Platform.OS === 'android' ? { channelId: 'oakawol-chat' } : null,
     });
   } catch { /* notification is best effort */ }
 }
@@ -442,9 +441,8 @@ export async function notifyMusicInvite(roomId: string, invite: RoomMusicInvite,
         body: `${invite.hostName} is requesting that you listen to this song together`,
         sound: 'default',
         data: { url: '/chat', roomId, musicInviteId: invite.id, thumbnailUrl: invite.thumbnailUrl ?? '' }, categoryIdentifier: 'oakawol-chat',
-        ...(Platform.OS === 'android' ? { channelId: 'oakawol-chat' } : {}),
       },
-      trigger: null,
+      trigger: Platform.OS === 'android' ? { channelId: 'oakawol-chat' } : null,
     });
     seenMusicInvites.add(invite.id);
     if (seenMusicInvites.size > 200) {
@@ -497,9 +495,8 @@ export function checkStepMilestones(steps: number | null, goal: number, accountI
         content: {
           title: copy.title, body: copy.body, sound: 'default',
           data: { url: '/', stepMilestone: highest }, categoryIdentifier: 'oakawol-health',
-          ...(Platform.OS === 'android' ? { channelId: 'oakawol-steps' } : {}),
         },
-        trigger: null,
+        trigger: Platform.OS === 'android' ? { channelId: 'oakawol-steps' } : null,
       });
       for (const item of crossedStepMilestones(steps, goal)) seen.add(item);
       await AsyncStorage.setItem(key, JSON.stringify([...seen]));
@@ -530,9 +527,8 @@ export async function sendTestStepNotification(): Promise<void> {
       body: 'Step milestone notifications are working.',
       sound: 'default',
       data: { url: '/', stepMilestone: 'test' }, categoryIdentifier: 'oakawol-health',
-      ...(Platform.OS === 'android' ? { channelId: 'oakawol-steps' } : {}),
     },
-    trigger: null,
+    trigger: Platform.OS === 'android' ? { channelId: 'oakawol-steps' } : null,
   });
 }
 

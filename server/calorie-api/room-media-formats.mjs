@@ -136,7 +136,8 @@ function ftypBrands(buffer) {
 }
 
 export function isSafeSvg(buffer) {
-  const text = buffer.subarray(0, Math.min(buffer.length, 1024 * 1024)).toString('utf8');
+  if (buffer.length > 256 * 1024) return false;
+  const text = buffer.toString('utf8');
   const clean = text.replace(/^\uFEFF/, '').trimStart();
   if (!/^(?:<\?xml[\s\S]{0,500}?\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?:\s|>)/i.test(clean)) return false;
   if (/<!ENTITY|<!DOCTYPE[^>]*(?:\[|SYSTEM|PUBLIC)/i.test(text)) return false;

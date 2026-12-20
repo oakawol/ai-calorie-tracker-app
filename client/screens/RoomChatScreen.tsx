@@ -1761,7 +1761,7 @@ export default function RoomChatScreen() {
       protein: todayMacros.protein, proteinGoal: n.goals.protein,
       fiber: microSummary(todayLogs).fiberG, fiberGoal,
       waterMl: waterTotalMlForDay(n.waterLogs, n.logs, today), waterGoalMl: waterGoal,
-      steps: null, stepsGoal: n.profile.dailyStepsGoal ?? 10000,
+      steps: null, stepsGoal: n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000,
       weightKg: latestWeight, goalWeightKg: n.profile.targetWeight,
       streakDays: n.streak.current,
     });
@@ -3159,7 +3159,7 @@ export default function RoomChatScreen() {
     const steps = Math.round(summary.steps);
     const snapshot = {
       steps,
-      goal: n.profile.dailyStepsGoal ?? 10000,
+      goal: n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000,
       distanceKm: stepsDistanceKm(steps, n.profile.height),
       burnKcal: stepsKcal(steps, n.profile.weight),
       date,

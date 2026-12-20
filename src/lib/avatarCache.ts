@@ -29,6 +29,7 @@ let activeAccountId: string | null = null;
 const memory = new Map<string, string>();
 const fallbackMemory = new Map<string, string | null>();
 const pending = new Map<string, Promise<string>>();
+const accountGeneration = new Map<string, number>();
 
 function setBounded<T>(map: Map<string, T>, key: string, value: T): void {
   if (map.has(key)) map.delete(key);
@@ -167,8 +168,10 @@ export async function loadCachedAvatarUri(
   }
   const running = pending.get(key);
   if (running) return running;
+  const generation = accountGeneration.get(accountId) ?? 0;
   const job = (async () => {
     const { bytes, mimeType } = await download();
+    if ((accountGeneration.get(accountId) ?? 0) !== generation) throw new Error('Account changed.');
     if (!bytes.length) throw new Error('This photo is not available.');
     const directory = accountDirectory(accountId);
     if (!directory) {
@@ -205,6 +208,7 @@ export async function loadCachedAvatarUri(
 // Logout, account switch and account deletion remove that account folder.
 export function clearAvatarCache(accountId: string | null | undefined): void {
   if (!accountId) return;
+  accountGeneration.set(accountId, (accountGeneration.get(accountId) ?? 0) + 1);
   for (const key of [...memory.keys()]) {
     if (key.startsWith(`${accountId}|`)) memory.delete(key);
   }

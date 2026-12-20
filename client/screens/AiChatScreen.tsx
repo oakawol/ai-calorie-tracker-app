@@ -643,7 +643,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       waterMl: waterTotalMlForDay(n.waterLogs, n.logs, today),
       waterGoalMl: waterGoal,
       steps,
-      stepsGoal: n.profile.dailyStepsGoal ?? 10000,
+      stepsGoal: n.profile.dailyStepsGoal && n.profile.dailyStepsGoal > 0 ? n.profile.dailyStepsGoal : 8000,
       weightKg: latestWeight,
       goalWeightKg: n.profile.targetWeight,
       streakDays: n.streak.current,
