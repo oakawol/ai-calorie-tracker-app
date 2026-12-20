@@ -25,7 +25,7 @@ import { hapticGoalCelebration, hapticStrongSelection } from '../../src/utils/ha
 import WeeklyWrappedModal from '../WeeklyWrappedModal';
 import { ChatCamera, type ChatCameraPhotoResult } from '../ChatCamera';
 import PixelGardenCard from '../PixelGardenCard';
-import { waterTotalMl } from '../HydrationCard';
+import { hasKnownWater, waterIsFloor, waterTotalMl } from '../HydrationCard';
 import Deferred from '../Deferred';
 import AmbientGlowBackdrop from '../AmbientGlowBackdrop';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
@@ -126,7 +126,7 @@ function WeightChartMotion({ chart }: { chart: ReturnType<typeof buildWeightChar
   </>;
 }
 import PhaseOneAnimation from '../PhaseOneAnimation';
-import { formatLengthCm, formatWaterMl, formatWeightKg, lengthCmFromInput, weightKgFromInput, weightValueKg } from '../../shared/appSettingsLogic';
+import { formatLengthCm, formatWaterMl, formatWeightKg, isValidWeightKg, lengthCmFromInput, weightKgFromInput, weightValueKg } from '../../shared/appSettingsLogic';
 import { playCelebrationChime } from '../../src/utils/sounds';
 
 function ProgressPhotoThumb({ photo, userId }: { photo: ProgressPhoto; userId?: string }) {
@@ -195,7 +195,7 @@ export default function ProgressScreen() {
 
   const rangeStart = shiftDate(today, -range + 1);
   const data = useMemo(
-    () => n.weights.filter((item) => item.date >= rangeStart && item.date <= today).sort((a, b) => a.date.localeCompare(b.date)),
+    () => n.weights.filter((item) => item.date >= rangeStart && item.date <= today && isValidWeightKg(item.weight)).sort((a, b) => a.date.localeCompare(b.date)),
     [n.weights, rangeStart, today],
   );
   const chartData = useMemo(() => data.map(item => ({ ...item, weight: weightValueKg(item.weight, unitSystem) })), [data, unitSystem]);
@@ -203,8 +203,8 @@ export default function ProgressScreen() {
   const formatChartDate = useCallback((date: string) => new Date(date + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }), []);
   const middleDate = chart.data.length > 2 ? chart.data[Math.floor((chart.data.length - 1) / 2)]!.date : null;
   const week = useMemo(() => calculateWeeklySummary(n.logs, n.baseGoals, today), [n.baseGoals, n.logs, today]);
-  const latestWeight = useMemo(() => [...n.weights].filter((item) => item.date <= today && Number.isFinite(item.weight) && item.weight > 0).sort((a, b) => a.date.localeCompare(b.date)).at(-1), [n.weights, today]);
-  const current = latestWeight?.weight ?? n.profile.weight;
+  const latestWeight = useMemo(() => [...n.weights].filter((item) => item.date <= today && isValidWeightKg(item.weight)).sort((a, b) => a.date.localeCompare(b.date)).at(-1), [n.weights, today]);
+  const current = latestWeight?.weight ?? (isValidWeightKg(n.profile.weight) ? n.profile.weight : n.profile.targetWeight);
   const weekLogs = useMemo(
     () => n.logs.filter((log) => log.date >= shiftDate(today, -6) && log.date <= today),
     [n.logs, today],
@@ -216,14 +216,16 @@ export default function ProgressScreen() {
     [week.loggedDays, weekLogs],
   );
   const weightDeltaKg = useMemo(() => {
-    const weekWeights = [...n.weights].filter((item) => item.date >= shiftDate(today, -6) && item.date <= today).sort((a, b) => a.date.localeCompare(b.date));
-    return weekWeights.length > 1 ? weekWeights.at(-1)!.weight - weekWeights[0]!.weight : null;
+    const weekWeights = [...n.weights].filter((item) => item.date >= shiftDate(today, -6) && item.date <= today && isValidWeightKg(item.weight)).sort((a, b) => a.date.localeCompare(b.date));
+    const distinctDays = new Set(weekWeights.map(item => item.date));
+    return distinctDays.size > 1 ? weekWeights.at(-1)!.weight - weekWeights[0]!.weight : null;
   }, [n.weights, today]);
   const todayWater = useMemo(
     () => waterTotalMl(n.waterLogs, todayLogs, today),
     [n.waterLogs, todayLogs, today],
   );
   const waterGoal = resolveWaterGoalMl(n.profile, n.baseGoals);
+  const todayWaterFloor = waterIsFloor(todayLogs);
   const stepsGoal = Number.isFinite(n.profile.dailyStepsGoal) && (n.profile.dailyStepsGoal as number) > 0 ? n.profile.dailyStepsGoal as number : 8000;
   const topFood = useMemo(
     () => Object.entries(weekLogs.reduce<Record<string, number>>((acc, log) => { acc[log.name] = (acc[log.name] ?? 0) + 1; return acc; }, {})).sort((a, b) => b[1] - a[1])[0]?.[0],
@@ -261,7 +263,16 @@ export default function ProgressScreen() {
 
   // Reload on focus too: the tab stays mounted, so steps taken while on
   // another tab would otherwise stay stale until a pull refresh.
+  useEffect(() => { setSteps(null); setStepsNote(`Checking ${HEALTH_PROVIDER_NAME} for today steps.`); }, [n.user?.id, today]);
   useEffect(() => { if (focused) void loadSteps(); }, [focused, loadSteps, n.healthSyncMessage]);
+  useEffect(() => {
+    let day = localDate();
+    const timer = setInterval(() => {
+      const nextDay = localDate();
+      if (nextDay !== day) { day = nextDay; setSteps(null); if (focused) void loadSteps(); }
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [focused, loadSteps]);
 
   // Stable so the memoised photos card only rerenders when progressPhotos
   // itself changes, not on every Progress render.
@@ -434,8 +445,8 @@ export default function ProgressScreen() {
         </Card>
         <Card style={{ flexGrow: 1, flexBasis: compact ? '47%' : '30%', minWidth: 0, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Droplets color={C.blue} size={20} /><Text style={s.label}>Water today</Text></View>
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{formatWaterMl(todayWater, waterUnit, 'compact')}</Text>
-          <Text style={s.sub}>of {formatWaterMl(waterGoal, waterUnit, 'compact')} goal from your water logs.</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.25} style={{ color: C.text, fontSize: compact ? 24 : 28, lineHeight: 32, fontWeight: '900', includeFontPadding: true }}>{todayWaterFloor ? '≥' : ''}{formatWaterMl(todayWater, waterUnit, 'compact')}</Text>
+          <Text style={s.sub}>of {formatWaterMl(waterGoal, waterUnit, 'compact')} goal from logged water and known food water.{todayWaterFloor ? ' Some food water is unknown.' : ''}</Text>
           <Progress value={todayWater / waterGoal} color={C.blue} />
         </Card>
         <Card style={{ flexGrow: 1, flexBasis: compact ? '100%' : '30%', minWidth: 0, gap: 10 }}>
@@ -495,9 +506,11 @@ export default function ProgressScreen() {
         avgCalories={week.loggedDays ? week.average.calories : null}
         topFood={topFood}
         waterLitres={(() => {
-          const weekWaterLogs = n.waterLogs.filter((log) => log.date >= shiftDate(today, -6) && log.date <= today);
-          return weekWaterLogs.length ? weekWaterLogs.reduce((sum, log) => sum + log.amountMl, 0) / 1000 : null;
+          const dates = Array.from({ length: 7 }, (_, index) => shiftDate(today, index - 6));
+          if (!hasKnownWater(n.waterLogs, weekLogs, dates)) return null;
+          return dates.reduce((sum, date) => sum + waterTotalMl(n.waterLogs, weekLogs.filter(log => log.date === date), date), 0) / 1000;
         })()}
+        waterIsFloor={waterIsFloor(weekLogs)}
       />
 
       <Modal visible={open} transparent statusBarTranslucent animationType="fade" onRequestClose={() => { setOpen(false); setError(''); }}>

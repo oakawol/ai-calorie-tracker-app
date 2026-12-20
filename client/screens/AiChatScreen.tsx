@@ -41,7 +41,7 @@ import { chatComposerBottomPadding, chatKeyboardAnimationDuration, chatKeyboardB
 import { setChatFullBleed, setChatImmersive } from '../../shared/chatImmersive';
 import { mergeChatMessages, parseChatMarkdown } from '../../shared/chatText';
 import { ANIMATED_CHAT_THEMES, findChatTheme } from '../../shared/chatThemes';
-import { localDate } from '../../shared/dates';
+import { chatDayLabel, localDate } from '../../shared/dates';
 import { fiberGoalG, resolveWaterGoalMl, sumMacros } from '../../shared/nutrition';
 import { AI_COACH_QUICK_ACTIONS, buildAiCoachDaySummary } from '../../shared/aiCoach';
 import type { Food, FoodLog, MealType, SavedFood } from '../../shared/types';
@@ -86,12 +86,7 @@ function timeLabel(at: number): string {
   return new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 function dayLabel(at: number): string {
-  const date = new Date(at);
-  const today = new Date();
-  const yesterday = new Date(today); yesterday.setDate(today.getDate() - 1);
-  if (date.toDateString() === today.toDateString()) return 'Today';
-  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
-  return date.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+  return chatDayLabel(at);
 }
 function listTimeLabel(at: number): string {
   const date = new Date(at);

@@ -59,7 +59,7 @@ describe('header presence status', () => {
       me: 'me',
       now,
     });
-    expect(status.label).toBe('3 members · 2 online');
+    expect(status.label).toBe('3 members · 1 other online');
   });
 
   it('recording beats typing and typing beats presence', () => {

@@ -148,7 +148,7 @@ describe('album viewability only shown', () => {
 describe('nickname drafts seed only on open', () => {
   it('presence member updates do not reseed drafts', () => {
     expect(profile).toContain('nicknameSeededRoomRef');
-    expect(profile).toContain('if (nicknameSeededRoomRef.current === room.id || !room.members.length) return;');
+    expect(profile).toContain('if (nicknameSeededRoomRef.current !== room.id) {');
   });
 });
 

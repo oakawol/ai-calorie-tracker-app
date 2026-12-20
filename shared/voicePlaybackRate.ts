@@ -46,6 +46,17 @@ export type VoicePlaybackRatesByMessage = Record<string, VoicePlaybackRate>;
 
 const sessionVoicePlaybackRates: VoicePlaybackRatesByMessage = {};
 
+// Stored rates load once per session. Every voice bubble used to read
+// and parse the whole stored map on mount. Concurrent bubbles share
+// one flight. A failed read is not marked loaded, so a later bubble
+// can retry. Ids touched before the load finishes win over storage,
+// so a rate set or cleared early is never resurrected by the load.
+let sessionRatesLoadedFor: VoiceRateStorage | null = null;
+let sessionRatesLoad: { storage: VoiceRateStorage; job: Promise<boolean> } | null = null;
+let sessionRatesGeneration = 0;
+const sessionRatesTouched = new Set<string>();
+let sessionRatesSaveQueue: Promise<unknown> = Promise.resolve();
+
 function cleanMessageId(messageId: unknown): string {
   return typeof messageId === 'string' ? messageId.trim() : '';
 }
@@ -78,6 +89,7 @@ export function setSessionVoicePlaybackRate(messageId: string, rate: VoicePlayba
   const id = cleanMessageId(messageId);
   const normalized = normalizeVoicePlaybackRate(rate);
   if (!id) return normalized;
+  if (!sessionRatesLoadedFor) sessionRatesTouched.add(id);
   if (normalized === 1) delete sessionVoicePlaybackRates[id];
   else sessionVoicePlaybackRates[id] = normalized;
   const pruned = pruneVoicePlaybackRates(sessionVoicePlaybackRates);
@@ -86,17 +98,35 @@ export function setSessionVoicePlaybackRate(messageId: string, rate: VoicePlayba
   return normalized;
 }
 
+function ensureSessionVoicePlaybackRatesLoaded(storage: VoiceRateStorage): Promise<boolean> {
+  if (sessionRatesLoadedFor === storage) return Promise.resolve(true);
+  if (sessionRatesLoad?.storage === storage) return sessionRatesLoad.job;
+  const generation = sessionRatesGeneration;
+  const job = (async (): Promise<boolean> => {
+    try {
+      const stored = normalizeVoicePlaybackRatesByMessage(await storage.getItem(VOICE_PLAYBACK_RATES_BY_MESSAGE_STORAGE_KEY));
+      if (sessionRatesGeneration !== generation) return false;
+      for (const id of sessionRatesTouched) delete stored[id];
+      const merged = pruneVoicePlaybackRates({ ...stored, ...sessionVoicePlaybackRates });
+      for (const key of Object.keys(sessionVoicePlaybackRates)) delete sessionVoicePlaybackRates[key];
+      Object.assign(sessionVoicePlaybackRates, merged);
+      sessionRatesTouched.clear();
+      sessionRatesLoadedFor = storage;
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  sessionRatesLoad = { storage, job };
+  const clear = () => { if (sessionRatesLoad?.job === job) sessionRatesLoad = null; };
+  void job.then(clear, clear);
+  return job;
+}
+
 export async function loadVoicePlaybackRateForMessage(storage: VoiceRateStorage, messageId: string): Promise<VoicePlaybackRate> {
   const id = cleanMessageId(messageId);
   if (!id) return 1;
-  try {
-    const stored = normalizeVoicePlaybackRatesByMessage(await storage.getItem(VOICE_PLAYBACK_RATES_BY_MESSAGE_STORAGE_KEY));
-    const merged = pruneVoicePlaybackRates({ ...stored, ...sessionVoicePlaybackRates });
-    for (const key of Object.keys(sessionVoicePlaybackRates)) delete sessionVoicePlaybackRates[key];
-    Object.assign(sessionVoicePlaybackRates, merged);
-  } catch {
-    return getSessionVoicePlaybackRate(id);
-  }
+  await ensureSessionVoicePlaybackRatesLoaded(storage);
   return getSessionVoicePlaybackRate(id);
 }
 
@@ -104,19 +134,35 @@ export async function saveVoicePlaybackRateForMessage(storage: VoiceRateStorage,
   const id = cleanMessageId(messageId);
   if (!id) return;
   setSessionVoicePlaybackRate(id, rate);
+  const generation = sessionRatesGeneration;
+  // Load first so the write below never drops stored rates for other
+  // messages. If the read fails, keep the session value only and do
+  // not overwrite storage with a partial map.
+  if (!(await ensureSessionVoicePlaybackRatesLoaded(storage))) return;
+  if (sessionRatesGeneration !== generation) return;
+  // Writes run one at a time and snapshot the session when they run,
+  // so a slow earlier write can never land after a newer one and
+  // bring back an old map.
+  const job = sessionRatesSaveQueue.catch(() => undefined).then(async () => {
+    if (sessionRatesGeneration !== generation) return;
+    await storage.setItem(
+      VOICE_PLAYBACK_RATES_BY_MESSAGE_STORAGE_KEY,
+      JSON.stringify(pruneVoicePlaybackRates({ ...sessionVoicePlaybackRates })),
+    );
+  });
+  sessionRatesSaveQueue = job;
   try {
-    const stored = normalizeVoicePlaybackRatesByMessage(await storage.getItem(VOICE_PLAYBACK_RATES_BY_MESSAGE_STORAGE_KEY));
-    const merged = pruneVoicePlaybackRates({ ...stored, ...sessionVoicePlaybackRates });
-    if (normalizeVoicePlaybackRate(rate) === 1) delete merged[id];
-    for (const key of Object.keys(sessionVoicePlaybackRates)) delete sessionVoicePlaybackRates[key];
-    Object.assign(sessionVoicePlaybackRates, merged);
-    await storage.setItem(VOICE_PLAYBACK_RATES_BY_MESSAGE_STORAGE_KEY, JSON.stringify(merged));
+    await job;
   } catch {
     return;
   }
 }
 
 export function resetSessionVoicePlaybackRates(): void {
+  sessionRatesGeneration += 1;
+  sessionRatesLoadedFor = null;
+  sessionRatesLoad = null;
+  sessionRatesTouched.clear();
   for (const key of Object.keys(sessionVoicePlaybackRates)) delete sessionVoicePlaybackRates[key];
 }
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, PanResponder, Platform, Share, Switch, Text, TextInput, View } from 'react-native';
+import { AppState, KeyboardAvoidingView, PanResponder, Platform, Share, Switch, Text, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import Check from 'lucide-react-native/icons/check';
@@ -11,7 +11,7 @@ import Share2 from 'lucide-react-native/icons/share-2';
 import { useNutritionPick } from '../../src/store';
 import { hapticStrongSelection, hapticTabSelect, hapticWheelTick } from '../../src/utils/haptics';
 import { getReminderSettings, setRemindersEnabled } from '../../src/services/notifications';
-import { ageFromDateOfBirth, formatWaterMl, heightCmFromInput, heightValueCm, isValidClockTime } from '../../shared/appSettingsLogic';
+import { ageFromDateOfBirth, ageToSyncFromDob, formatWaterMl, heightCmFromInput, heightValueCm, isValidClockTime } from '../../shared/appSettingsLogic';
 import { playPopSound, setSoundSettings } from '../../src/utils/sounds';
 import ProfileAvatar from '../ProfileAvatar';
 import ProfilePhotoEditor from '../ProfilePhotoEditor';
@@ -113,7 +113,7 @@ const SegmentSlider = React.memo(function SegmentSlider({ label, value, min, max
     <View style={{ gap: 8 }}>
       <View style={s.row}>
         <Text style={s.sub}>{label}</Text>
-        <Text style={{ color: C.coral, fontWeight: '800' }}>{format(safeValue)}</Text>
+        <Text style={{ color: C.coral, fontWeight: '800' }}>{unset ? 'Not set' : format(safeValue)}</Text>
       </View>
       <View
         {...pan.panHandlers}
@@ -162,6 +162,8 @@ export default function SettingsScreen() {
   const formatHeightInput = (cm: number, unit: 'cm' | 'in') => unit === 'in' ? String(Number(heightValueCm(cm, 'imperial').toFixed(1))) : String(Math.round(cm));
   const [heightInput, setHeightInput] = useState(formatHeightInput(n.profile.height, n.appSettings.unitSystem === 'imperial' ? 'in' : 'cm'));
   const [bodyFat, setBodyFat] = useState<number | null>(n.profile.bodyFatPct === undefined ? null : Math.round(n.profile.bodyFatPct));
+  const [bodyFatTouched, setBodyFatTouched] = useState(false);
+  const [ageCheckTick, setAgeCheckTick] = useState(0);
   const [pendingSex, setPendingSex] = useState(n.profile.sex);
   const [pendingBasis, setPendingBasis] = useState(n.profile.calculationBasis);
   const formAccountRef = useRef<string | undefined>(n.user?.id);
@@ -189,17 +191,26 @@ export default function SettingsScreen() {
   }, [n.user?.id]);
 
   useEffect(() => {
+    let day = new Date().toDateString();
+    const bump = () => setAgeCheckTick(tick => tick + 1);
+    const sub = AppState.addEventListener('change', state => { if (state === 'active') bump(); });
+    const timer = setInterval(() => {
+      const nextDay = new Date().toDateString();
+      if (nextDay !== day) { day = nextDay; bump(); }
+    }, 30000);
+    return () => { sub.remove(); clearInterval(timer); };
+  }, []);
+  useEffect(() => {
     const cleanDob = dob.trim();
     if (!cleanDob) return;
-    const dobAge = ageFromDateOfBirth(cleanDob);
-    if (dobAge === null || dobAge < 18 || dobAge > 100 || dobAge === n.profile.age) return;
+    const dobAge = ageToSyncFromDob(cleanDob, n.profile.age);
+    if (dobAge === null) return;
     const syncKey = `${n.user?.id ?? 'guest'}:${cleanDob}:${dobAge}`;
     if (ageSyncRef.current === syncKey) return;
     ageSyncRef.current = syncKey;
     void n.updateProfile({ age: dobAge }).catch(() => { ageSyncRef.current = ''; });
-  // Age follows the saved date of birth on load and after a birthday.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dob, n.profile.age, n.user?.id]);
+  }, [ageCheckTick, dob, n.profile.age, n.user?.id]);
 
   useEffect(() => {
     if (formAccountRef.current === n.user?.id) return;
@@ -208,6 +219,7 @@ export default function SettingsScreen() {
     setHeightUnit(n.appSettings.unitSystem === 'imperial' ? 'in' : 'cm');
     setHeightInput(formatHeightInput(n.profile.height, n.appSettings.unitSystem === 'imperial' ? 'in' : 'cm'));
     setBodyFat(n.profile.bodyFatPct === undefined ? null : Math.round(n.profile.bodyFatPct));
+    setBodyFatTouched(false);
     setPendingSex(n.profile.sex);
     setPendingBasis(n.profile.calculationBasis);
     setMessage('');
@@ -233,7 +245,7 @@ export default function SettingsScreen() {
     if (pendingBasis === prev.basis && source.basis !== prev.basis) setPendingBasis(source.basis);
     const prevBodyFat = prev.bodyFat === undefined ? null : Math.round(prev.bodyFat);
     const nextBodyFat = source.bodyFat === undefined ? null : Math.round(source.bodyFat);
-    if (bodyFat === prevBodyFat && nextBodyFat !== prevBodyFat) setBodyFat(nextBodyFat);
+    if (!bodyFatTouched && bodyFat === prevBodyFat && nextBodyFat !== prevBodyFat) setBodyFat(nextBodyFat);
     if (source.unitSystem !== prev.unitSystem) {
       const nextUnit = source.unitSystem === 'imperial' ? 'in' : 'cm';
       const currentCm = Number(heightInput) > 0
@@ -250,7 +262,7 @@ export default function SettingsScreen() {
       }
     }
     prevFormSourceRef.current = source;
-  }, [bodyFat, heightInput, heightUnit, n.appSettings.unitSystem, n.profile.bodyFatPct, n.profile.calculationBasis, n.profile.displayName, n.profile.height, n.profile.sex, name, pendingBasis, pendingSex]);
+  }, [bodyFat, bodyFatTouched, heightInput, heightUnit, n.appSettings.unitSystem, n.profile.bodyFatPct, n.profile.calculationBasis, n.profile.displayName, n.profile.height, n.profile.sex, name, pendingBasis, pendingSex]);
 
   const saveLocal = async (nextPhone: string, nextDob: string) => {
     await AsyncStorage.setItem(localKey(n.user?.id), JSON.stringify({ phone: nextPhone, dob: nextDob }));
@@ -396,8 +408,9 @@ export default function SettingsScreen() {
               />
               <Field label={heightUnit === 'cm' ? 'Height (cm)' : 'Height (in)'} value={heightInput} onChange={setHeightInput} keyboardType="decimal-pad" />
               <Button title="Save personal info" onPress={() => {
+                const heightChanged = heightInput !== formatHeightInput(n.profile.height, heightUnit);
                 const heightCm = Math.round(heightCmFromInput(Number(heightInput) || 0, heightUnit === 'in' ? 'imperial' : 'metric') * 10) / 10;
-                if (heightCm < 100 || heightCm > 250) { setMessage('Height should be between 100 and 250 cm.'); return; }
+                if (heightChanged && (heightCm < 100 || heightCm > 250)) { setMessage('Height should be between 100 and 250 cm.'); return; }
                 const cleanName = name.trim();
                 if (!cleanName || cleanName.length > 100) { setMessage('Enter your name, up to 100 characters.'); return; }
                 const cleanPhone = phone.trim();
@@ -414,7 +427,13 @@ export default function SettingsScreen() {
                 void (async () => {
                   let profileSaved = false;
                   try {
-                    await n.updateProfile({ displayName: cleanName, height: heightCm, sex: pendingSex, calculationBasis: pendingBasis, ...(dobAge !== null ? { age: dobAge } : {}) });
+                    const patch: Parameters<typeof n.updateProfile>[0] = {};
+                    if (cleanName !== n.profile.displayName) patch.displayName = cleanName;
+                    if (heightChanged) patch.height = heightCm;
+                    if (pendingSex !== n.profile.sex) patch.sex = pendingSex;
+                    if (pendingBasis !== n.profile.calculationBasis) patch.calculationBasis = pendingBasis;
+                    if (dobAge !== null && dobAge !== n.profile.age) patch.age = dobAge;
+                    if (Object.keys(patch).length) await n.updateProfile(patch);
                     profileSaved = true;
                     await saveLocal(cleanPhone, cleanDob);
                     setPhone(cleanPhone);
@@ -613,10 +632,10 @@ export default function SettingsScreen() {
           {openSection === 'Body Fat Precision' && (
             <>
               <Text style={s.sub}>Slide in one percent steps. Each step gives a small haptic tick so you can feel the number.</Text>
-              <SegmentSlider label="Body fat" value={bodyFat} min={5} max={60} step={1} format={(value) => `${value}%`} onChange={setBodyFat} />
+              <SegmentSlider label="Body fat" value={bodyFat} min={5} max={60} step={1} format={(value) => `${!bodyFatTouched && n.profile.bodyFatPct !== undefined ? n.profile.bodyFatPct : value}%`} onChange={(value) => { setBodyFatTouched(true); setBodyFat(value); }} />
               <Text style={s.sub}>With body fat saved, resting burn uses Katch-McArdle from lean mass. Without it, resting burn uses Mifflin-St Jeor from weight, height, age and sex.</Text>
-              <Button title="Save body fat" onPress={() => { if (bodyFat === null) { setMessage('Move the body fat slider first, then save.'); return; } void n.updateProfile({ bodyFatPct: bodyFat }).then(() => setMessage(`Body fat saved at ${bodyFat}%. Katch-McArdle now guides your burn estimate.`, 'success')).catch((error) => setMessage(error instanceof Error ? error.message : 'Body fat could not save.')); }} />
-              <Button title="Clear body fat and use Mifflin-St Jeor" secondary disabled={bodyFat === null} onPress={() => void n.updateProfile({ bodyFatPct: undefined }).then(() => { setBodyFat(null); setMessage('Body fat cleared. Mifflin-St Jeor now guides your burn estimate.', 'success'); }).catch((error) => setMessage(error instanceof Error ? error.message : 'Body fat could not clear.'))} />
+              <Button title="Save body fat" onPress={() => { if (bodyFat === null) { setMessage('Move the body fat slider first, then save.'); return; } if (!bodyFatTouched) { setMessage(n.profile.bodyFatPct === undefined ? 'Move the body fat slider first, then save.' : `Body fat already saved at ${n.profile.bodyFatPct}%.`, n.profile.bodyFatPct === undefined ? 'error' : 'success'); return; } void n.updateProfile({ bodyFatPct: bodyFat }).then(() => { setBodyFatTouched(false); setMessage(`Body fat saved at ${bodyFat}%. Katch-McArdle now guides your burn estimate.`, 'success'); }).catch((error) => setMessage(error instanceof Error ? error.message : 'Body fat could not save.')); }} />
+              <Button title="Clear body fat and use Mifflin-St Jeor" secondary disabled={bodyFat === null} onPress={() => void n.updateProfile({ bodyFatPct: undefined }).then(() => { setBodyFat(null); setBodyFatTouched(false); setMessage('Body fat cleared. Mifflin-St Jeor now guides your burn estimate.', 'success'); }).catch((error) => setMessage(error instanceof Error ? error.message : 'Body fat could not clear.'))} />
             </>
           )}
         </Card>

@@ -53,7 +53,7 @@ describe('settings onboarding auth audit', () => {
     // Brand new account starts empty and unblocked.
     expect(store).toContain('Brand new account with no cloud');
     expect(store).toContain('normalizeAppSettings(value.appSettings, DEFAULT_APP_SETTINGS)');
-    expect(store).toContain('setHealthSteps(null)');
+    expect(store).toContain('setHealthStepsState(null)');
     // Reviewing onboarding keeps custom goals and records today's weight.
     expect(store).toContain('explicitStart ? profile.weight : dataRef.current.profile.startWeight');
     // Account deletion removes device-only phone and date of birth.

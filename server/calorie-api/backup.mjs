@@ -4,6 +4,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
+import { backupPathExcluded } from './server-round8.mjs';
 
 const execFileAsync = promisify(execFile);
 const DB_PATH = process.env.DB_PATH || './calorie.db';
@@ -16,11 +17,54 @@ function stamp(date = new Date()) {
   return date.toISOString().replace(/[-:]/g, '').replace(/\..+$/, 'Z');
 }
 
+function includedBytes(target) {
+  if (!fs.existsSync(target) || backupPathExcluded(target)) return 0;
+  const stat = fs.statSync(target);
+  if (stat.isFile()) return stat.size;
+  if (!stat.isDirectory()) return 0;
+  let total = 0;
+  for (const entry of fs.readdirSync(target)) {
+    total += includedBytes(path.join(target, entry));
+  }
+  return total;
+}
+
+function copyIncluded(source, target) {
+  fs.mkdirSync(target, { mode: 0o700 });
+  if (!fs.existsSync(source)) return;
+  fs.cpSync(source, target, {
+    recursive: true,
+    force: true,
+    filter: candidate => !backupPathExcluded(candidate),
+  });
+}
+
+function runRetention() {
+  const cutoff = Date.now() - RETENTION_DAYS * 86400000;
+  for (const entry of fs.readdirSync(BACKUP_DIR)) {
+    if (!/^calorie-api-\d{8}T\d{6}Z\.tar\.gz(\.sha256)?$/.test(entry)) continue;
+    const file = path.join(BACKUP_DIR, entry);
+    try {
+      if (fs.statSync(file).mtimeMs < cutoff) fs.unlinkSync(file);
+    } catch {}
+  }
+}
+
 fs.mkdirSync(BACKUP_DIR, { recursive: true, mode: 0o700 });
 try { fs.chmodSync(BACKUP_DIR, 0o700); } catch {}
 const name = `calorie-api-${stamp()}`;
-const staging = fs.mkdtempSync(path.join(BACKUP_DIR, '.staging-'));
+const archive = path.join(BACKUP_DIR, `${name}.tar.gz`);
+const tempArchive = `${archive}.tmp-${process.pid}`;
+let staging = null;
 try {
+  const sourceBytes = includedBytes(DB_PATH) + includedBytes(PHOTO_DIR) + includedBytes(CHAT_MEDIA_DIR);
+  const disk = fs.statfsSync(BACKUP_DIR);
+  const freeBytes = Number(disk.bavail) * Number(disk.bsize);
+  const neededBytes = sourceBytes * 2 + 100 * 1024 * 1024;
+  if (freeBytes < neededBytes) {
+    throw new Error(`Backup space is low. Free ${freeBytes} bytes and need ${neededBytes} bytes.`);
+  }
+  staging = fs.mkdtempSync(path.join(BACKUP_DIR, '.staging-'));
   fs.chmodSync(staging, 0o700);
   const dbCopy = path.join(staging, 'calorie.db');
   const db = new DatabaseSync(DB_PATH, { readOnly: true });
@@ -30,18 +74,8 @@ try {
     db.close();
   }
   fs.chmodSync(dbCopy, 0o600);
-  const photoCopy = path.join(staging, 'photos');
-  fs.mkdirSync(photoCopy, { mode: 0o700 });
-  if (fs.existsSync(PHOTO_DIR)) {
-    fs.cpSync(PHOTO_DIR, photoCopy, { recursive: true, force: true });
-  }
-  const chatCopy = path.join(staging, 'chat-media');
-  fs.mkdirSync(chatCopy, { mode: 0o700 });
-  if (fs.existsSync(CHAT_MEDIA_DIR)) {
-    fs.cpSync(CHAT_MEDIA_DIR, chatCopy, { recursive: true, force: true });
-  }
-  const archive = path.join(BACKUP_DIR, `${name}.tar.gz`);
-  const tempArchive = `${archive}.tmp-${process.pid}`;
+  copyIncluded(PHOTO_DIR, path.join(staging, 'photos'));
+  copyIncluded(CHAT_MEDIA_DIR, path.join(staging, 'chat-media'));
   await execFileAsync('/usr/bin/tar', ['-czf', tempArchive, '-C', staging, '.'], { timeout: 10 * 60 * 1000 });
   fs.chmodSync(tempArchive, 0o600);
   fs.renameSync(tempArchive, archive);
@@ -49,13 +83,9 @@ try {
   for await (const chunk of fs.createReadStream(archive)) hasher.update(chunk);
   const digest = hasher.digest('hex');
   fs.writeFileSync(`${archive}.sha256`, `${digest}  ${path.basename(archive)}\n`, { mode: 0o600 });
-  const cutoff = Date.now() - RETENTION_DAYS * 86400000;
-  for (const entry of fs.readdirSync(BACKUP_DIR)) {
-    if (!/^calorie-api-\d{8}T\d{6}Z\.tar\.gz(\.sha256)?$/.test(entry)) continue;
-    const file = path.join(BACKUP_DIR, entry);
-    if (fs.statSync(file).mtimeMs < cutoff) fs.unlinkSync(file);
-  }
   console.log(`backup complete ${path.basename(archive)}`);
 } finally {
-  fs.rmSync(staging, { recursive: true, force: true });
+  try { fs.unlinkSync(tempArchive); } catch {}
+  if (staging) fs.rmSync(staging, { recursive: true, force: true });
+  try { runRetention(); } catch {}
 }

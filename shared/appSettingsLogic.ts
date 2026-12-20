@@ -138,6 +138,13 @@ export function ageFromDateOfBirth(dob: string, today: Date = new Date()): numbe
   return age < 0 ? null : age;
 }
 
+export function isValidWeightKg(value: number | undefined): value is number {
+  return value !== undefined && Number.isFinite(value) && value >= 30 && value <= 400;
+}
+export function ageToSyncFromDob(dob: string, currentAge: number, today: Date = new Date()): number | null {
+  const age = ageFromDateOfBirth(dob, today);
+  return age !== null && age >= 18 && age <= 100 && age !== currentAge ? age : null;
+}
 export function normalizeDayCutoffHour(value: number): number {
   return Number.isFinite(value) ? Math.max(0, Math.min(6, Math.round(value))) : 0;
 }
@@ -355,9 +362,12 @@ export function homeNutrientValues(
     const meta = HOME_NUTRIENT_TARGETS[label];
     if (!meta) return [];
     const micro = microRows.find(row => row.label === label);
-    const source = direct[label] ?? (micro
-      ? { value: micro.known ? micro.value : null, target: micro.rda, partial: micro.known && (micro.coveragePct ?? 100) < 100 }
-      : { value: null, target: meta.target });
+    const microSource = micro
+      ? { value: micro.known ? micro.value : null, target: direct[label]?.target ?? micro.rda, partial: micro.known && (micro.coveragePct ?? 100) < 100 }
+      : null;
+    const source = (label === 'Fiber' || label === 'Sugar' || label === 'Sodium')
+      ? microSource ?? direct[label]!
+      : direct[label] ?? microSource ?? { value: null, target: meta.target };
     const target = Number.isFinite(source.target) && source.target > 0 ? source.target : meta.target;
     const value = source.value !== null && Number.isFinite(source.value) ? source.value : null;
     return [{

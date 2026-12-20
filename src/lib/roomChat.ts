@@ -263,10 +263,18 @@ function dedupeGet<T>(key: string, work: () => Promise<T>): Promise<T> {
   void job.then(clear, clear);
   return job;
 }
+// Hash once per token. Room list, unread, profile and message calls
+// all need this key and used to hash the same token every time.
+let accountKeyCache: { token: string; key: string } | null = null;
 async function accountKey(): Promise<{ token: string; key: string }> {
   const token = await oracleSessionToken();
-  if (!token) throw new Error('Sign in with your Oakawol email account to use chat rooms.');
-  return { token, key: sha256(token).slice(0, 24) };
+  if (!token) {
+    accountKeyCache = null;
+    throw new Error('Sign in with your Oakawol email account to use chat rooms.');
+  }
+  if (accountKeyCache?.token === token) return accountKeyCache;
+  accountKeyCache = { token, key: sha256(token).slice(0, 24) };
+  return accountKeyCache;
 }
 
 export async function listRooms(): Promise<{ rooms: ChatRoom[]; me: string }> {

@@ -71,6 +71,10 @@ const emptyLibrary = (): LibraryState => ({
   error: '',
 });
 
+function normalizeNickname(value: string | undefined): string {
+  return (value ?? '').replace(/\s+/g, ' ').trim();
+}
+
 function dateLabel(at: number): string {
   const date = new Date(at);
   const today = new Date();
@@ -173,6 +177,7 @@ export default function RoomProfile({
   onOpenImage,
   onNicknameSaved,
   onToast,
+  libraryRevision = 0,
 }: {
   visible: boolean;
   room: ChatRoom;
@@ -188,6 +193,7 @@ export default function RoomProfile({
   onOpenImage: (message: RoomMessage) => void;
   onNicknameSaved: (room: ChatRoom, members: RoomMember[]) => void;
   onToast: (text: string) => void;
+  libraryRevision?: number;
 }) {
   const scheme = useColorScheme();
   const dm = dmChatTheme(scheme);
@@ -209,15 +215,29 @@ export default function RoomProfile({
   const librarySeqRef = useRef<Record<RoomLibraryKind, number>>({ documents: 0, media: 0, links: 0 });
   const roomIdRef = useRef(room.id);
   roomIdRef.current = room.id;
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  const savingNicknameRef = useRef('');
+  const openingDocumentRef = useRef('');
+  const documentOpenSeqRef = useRef(0);
+  const nicknameBaseRef = useRef<Record<string, string>>({});
+  const libraryRevisionRef = useRef(libraryRevision);
+  const libraryRevisionValueRef = useRef(libraryRevision);
+  libraryRevisionValueRef.current = libraryRevision;
 
-  const loadLibrary = useCallback(async (kind: RoomLibraryKind, reset = false) => {
+  const loadLibrary = useCallback(async (kind: RoomLibraryKind, reset = false, preserve = false) => {
     const current = libraryRef.current[kind];
-    if (current.loading || (!reset && current.loaded && !current.hasMore)) return;
+    if (!reset && (current.loading || (current.loaded && !current.hasMore))) return;
     const seq = ++librarySeqRef.current[kind];
     const targetRoomId = room.id;
     setLibrary(state => ({
       ...state,
-      [kind]: { ...state[kind], loading: true, error: '', ...(reset ? { items: [], cursor: null, hasMore: true, loaded: false } : {}) },
+      [kind]: {
+        ...state[kind],
+        loading: true,
+        error: '',
+        ...(reset && !preserve ? { items: [], cursor: null, hasMore: true, loaded: false } : {}),
+      },
     }));
     try {
       const result = await roomLibrary(targetRoomId, kind, reset ? null : current.cursor);
@@ -253,26 +273,68 @@ export default function RoomProfile({
   }, [room.id]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      documentOpenSeqRef.current += 1;
+      openingDocumentRef.current = '';
+      setOpeningDocument('');
+      return;
+    }
+    libraryRevisionRef.current = libraryRevisionValueRef.current;
+    librarySeqRef.current.documents += 1;
+    librarySeqRef.current.links += 1;
     setTab('media');
-    setLibrary({ documents: emptyLibrary(), media: emptyLibrary(), links: emptyLibrary() });
-    libraryRef.current = { documents: emptyLibrary(), media: emptyLibrary(), links: emptyLibrary() };
+    setShowNicknames(false);
+    setVideoMessage(null);
+    const empty = { documents: emptyLibrary(), media: emptyLibrary(), links: emptyLibrary() };
+    setLibrary(empty);
+    libraryRef.current = empty;
     void loadLibrary('media', true);
   }, [loadLibrary, room.id, visible]);
 
-  // Seed nickname drafts only when the profile opens (or the room
-  // changes under it). Presence updates replace room.members while
-  // the profile is open, and reseeding then wiped a nickname the
-  // user was still typing.
+  useEffect(() => {
+    if (!visible) {
+      libraryRevisionRef.current = libraryRevision;
+      return;
+    }
+    if (libraryRevisionRef.current === libraryRevision) return;
+    libraryRevisionRef.current = libraryRevision;
+    (Object.keys(libraryRef.current) as RoomLibraryKind[]).forEach(kind => {
+      const state = libraryRef.current[kind];
+      if (state.loaded || state.loading) void loadLibrary(kind, true, true);
+    });
+  }, [libraryRevision, loadLibrary, visible]);
+
   const nicknameSeededRoomRef = useRef<string | null>(null);
   useEffect(() => {
     if (!visible) {
       nicknameSeededRoomRef.current = null;
+      nicknameBaseRef.current = {};
       return;
     }
-    if (nicknameSeededRoomRef.current === room.id || !room.members.length) return;
-    nicknameSeededRoomRef.current = room.id;
-    setNicknameDrafts(Object.fromEntries(room.members.map(member => [member.userId, member.nickname ?? ''])));
+    if (nicknameSeededRoomRef.current !== room.id) {
+      nicknameSeededRoomRef.current = room.id;
+      nicknameBaseRef.current = Object.fromEntries(room.members.map(member => [member.userId, normalizeNickname(member.nickname)]));
+      setNicknameDrafts(Object.fromEntries(room.members.map(member => [member.userId, normalizeNickname(member.nickname)])));
+      return;
+    }
+    setNicknameDrafts(current => {
+      let changed = false;
+      const next = { ...current };
+      for (const member of room.members) {
+        const base = nicknameBaseRef.current[member.userId];
+        const fresh = normalizeNickname(member.nickname);
+        if (base === undefined) {
+          nicknameBaseRef.current[member.userId] = fresh;
+          next[member.userId] = fresh;
+          changed = true;
+        } else if (normalizeNickname(next[member.userId]) === base && fresh !== base) {
+          nicknameBaseRef.current[member.userId] = fresh;
+          next[member.userId] = fresh;
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
   }, [room.id, room.members, visible]);
 
   const selectTab = (next: RoomLibraryKind) => {
@@ -282,29 +344,64 @@ export default function RoomProfile({
     if (!libraryRef.current[next].loaded) void loadLibrary(next, true);
   };
 
-  const saveNickname = async (member: RoomMember) => {
-    if (savingNickname) return;
+  const saveNickname = async (member: RoomMember, forcedNickname?: string) => {
+    if (savingNicknameRef.current) return;
+    const nickname = normalizeNickname(forcedNickname ?? nicknameDrafts[member.userId]);
+    const base = nicknameBaseRef.current[member.userId] ?? normalizeNickname(member.nickname);
+    if (nickname === base) {
+      setNicknameDrafts(state => ({ ...state, [member.userId]: nickname }));
+      return;
+    }
+    const targetRoomId = room.id;
+    const previousDraft = nicknameDrafts[member.userId] ?? '';
+    savingNicknameRef.current = member.userId;
     setSavingNickname(member.userId);
+    if (forcedNickname !== undefined) {
+      setNicknameDrafts(state => ({ ...state, [member.userId]: nickname }));
+    }
     try {
-      const nickname = (nicknameDrafts[member.userId] ?? '').replace(/\s+/g, ' ').trim();
-      const result = await setRoomNickname(room.id, member.userId, nickname);
+      const result = await setRoomNickname(targetRoomId, member.userId, nickname);
+      const saved = normalizeNickname(result.members.find(item => item.userId === member.userId)?.nickname ?? nickname);
+      if (roomIdRef.current === targetRoomId) {
+        nicknameBaseRef.current[member.userId] = saved;
+        setNicknameDrafts(state => normalizeNickname(state[member.userId]) === nickname
+          ? { ...state, [member.userId]: saved }
+          : state);
+      }
       onNicknameSaved(result.room, result.members);
-      void hapticButtonPress();
-      onToast(nickname ? 'Nickname saved' : 'Nickname removed');
+      if (roomIdRef.current === targetRoomId && visibleRef.current) {
+        void hapticButtonPress();
+        onToast(nickname ? 'Nickname saved' : 'Nickname removed');
+      }
     } catch (error) {
-      onToast(error instanceof Error ? error.message : 'Nickname could not be saved.');
+      if (roomIdRef.current === targetRoomId) {
+        setNicknameDrafts(state => normalizeNickname(state[member.userId]) === nickname
+          ? { ...state, [member.userId]: previousDraft }
+          : state);
+        if (visibleRef.current) onToast(error instanceof Error ? error.message : 'Nickname could not be saved.');
+      }
     } finally {
-      setSavingNickname('');
+      if (savingNicknameRef.current === member.userId) savingNicknameRef.current = '';
+      setSavingNickname(current => current === member.userId ? '' : current);
     }
   };
 
   const openDocument = async (message: RoomMessage) => {
-    if (openingDocument) return;
+    if (openingDocumentRef.current) return;
+    const targetRoomId = room.id;
+    const seq = ++documentOpenSeqRef.current;
+    openingDocumentRef.current = message.id;
     setOpeningDocument(message.id);
+    const isCurrent = () => documentOpenSeqRef.current === seq
+      && roomIdRef.current === targetRoomId
+      && visibleRef.current;
     try {
-      const uri = await downloadRoomDocument(room.id, message);
+      const uri = await downloadRoomDocument(targetRoomId, message);
+      if (!isCurrent()) return;
       const Sharing = await import('expo-sharing').catch(() => null);
+      if (!isCurrent()) return;
       if (Sharing && await Sharing.isAvailableAsync()) {
+        if (!isCurrent()) return;
         await Sharing.shareAsync(uri, {
           mimeType: message.originalMimeType || message.mimeType || 'application/octet-stream',
           dialogTitle: message.fileName || 'Document',
@@ -313,9 +410,12 @@ export default function RoomProfile({
         await Share.share({ url: uri, title: message.fileName || 'Document' });
       }
     } catch {
-      onToast('Document could not be opened.');
+      if (isCurrent()) onToast('Document could not be opened.');
     } finally {
-      setOpeningDocument('');
+      if (documentOpenSeqRef.current === seq) {
+        openingDocumentRef.current = '';
+        setOpeningDocument('');
+      }
     }
   };
 
@@ -464,8 +564,15 @@ export default function RoomProfile({
   );
 
   const footer = current.items.length ? (
-    <View style={{ alignItems: 'center', paddingVertical: 22 }}>
-      {current.loading ? <ActivityIndicator color={dm.accent} /> : (
+    <View style={{ alignItems: 'center', paddingVertical: 22, gap: 8 }}>
+      {current.loading ? <ActivityIndicator color={dm.accent} /> : current.error ? (
+        <>
+          <Text style={{ color: dm.muted, fontSize: 12, lineHeight: 16, textAlign: 'center', includeFontPadding: true }}>{current.error}</Text>
+          <FeedbackPressable accessibilityLabel="Try again" onPress={() => void loadLibrary(tab, true, true)} style={{ borderRadius: 999, backgroundColor: dm.accent, paddingHorizontal: 20, paddingVertical: 11 }}>
+            <Text style={{ color: '#FFFFFF', fontSize: 14, lineHeight: 18, fontWeight: '800', includeFontPadding: true }}>Try again</Text>
+          </FeedbackPressable>
+        </>
+      ) : (
         <Text style={{ color: dm.muted, fontSize: 12, lineHeight: 16, includeFontPadding: true }}>
           {current.hasMore ? 'Scroll for more' : 'You are all caught up'}
         </Text>
@@ -478,8 +585,10 @@ export default function RoomProfile({
     return (
       <FeedbackPressable
         accessibilityLabel={`Open document ${item.fileName || 'Document'}`}
+        accessibilityState={{ disabled: !!openingDocument, busy: openingDocument === item.id }}
+        disabled={!!openingDocument}
         onPress={() => void openDocument(item)}
-        style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 18, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: dm.line }}
+        style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 18, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: dm.line, opacity: openingDocument && openingDocument !== item.id ? 0.45 : 1 }}
       >
         <View style={{ width: 52, height: 58, borderRadius: 12, backgroundColor: '#7C3AED', alignItems: 'center', justifyContent: 'center', gap: 2 }}>
           <FileText size={22} color="#FFFFFF" />
@@ -613,7 +722,7 @@ export default function RoomProfile({
           <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 8, paddingBottom: insets.bottom + 28 }} keyboardShouldPersistTaps="handled">
             {room.members.map(member => {
               const draft = nicknameDrafts[member.userId] ?? '';
-              const changed = draft.replace(/\s+/g, ' ').trim() !== (member.nickname ?? '');
+              const changed = normalizeNickname(draft) !== (nicknameBaseRef.current[member.userId] ?? normalizeNickname(member.nickname));
               return (
                 <View key={member.userId} style={{ paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: dm.line }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -680,20 +789,7 @@ export default function RoomProfile({
                     <FeedbackPressable
                       accessibilityLabel={`Remove nickname for ${member.displayName}`}
                       disabled={!!savingNickname}
-                      onPress={() => {
-                        if (savingNickname) return;
-                        const targetRoomId = room.id;
-                        setSavingNickname(member.userId);
-                        setNicknameDrafts(state => ({ ...state, [member.userId]: '' }));
-                        void setRoomNickname(targetRoomId, member.userId, '')
-                          .then(result => {
-                            if (roomIdRef.current !== targetRoomId) return;
-                            onNicknameSaved(result.room, result.members);
-                            onToast('Nickname removed');
-                          })
-                          .catch(() => onToast('Nickname could not be removed.'))
-                          .finally(() => setSavingNickname(current => current === member.userId ? '' : current));
-                      }}
+                      onPress={() => void saveNickname(member, '')}
                       style={{ alignSelf: 'flex-start', marginTop: 9, paddingVertical: 4 }}
                     >
                       <Text style={{ color: dm.danger, fontSize: 13, lineHeight: 17, fontWeight: '800', includeFontPadding: true }}>Remove nickname</Text>

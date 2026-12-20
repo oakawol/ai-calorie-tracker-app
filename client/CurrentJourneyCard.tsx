@@ -27,14 +27,14 @@ export function friendlyJourneyDate(value: string | null): string {
 }
 
 export function journeyProgress(startWeight: number, latestWeight: number, goalWeight: number): number {
-  if (![startWeight, latestWeight, goalWeight].every(Number.isFinite)) return 0;
+  if (![startWeight, latestWeight, goalWeight].every(value => Number.isFinite(value) && value >= 30 && value <= 400)) return 0;
   const total = startWeight - goalWeight;
   if (Math.abs(total) < 0.05) return Math.abs(latestWeight - goalWeight) <= 0.05 ? 1 : 0;
   return Math.min(1, Math.max(0, (startWeight - latestWeight) / total));
 }
 
 export function journeyGoalReached(goal: JourneyGoal, latestWeight: number, goalWeight: number): boolean {
-  if (!Number.isFinite(latestWeight) || !Number.isFinite(goalWeight)) return false;
+  if (![latestWeight, goalWeight].every(value => Number.isFinite(value) && value >= 30 && value <= 400)) return false;
   // Overshooting past the goal in the journey direction still counts.
   if (goal === 'lose') return latestWeight <= goalWeight + 0.05;
   if (goal === 'gain') return latestWeight >= goalWeight - 0.05;
@@ -59,6 +59,7 @@ type CurrentJourneyCardProps = {
   onEdit: () => void;
   onStart: () => void;
   unitSystem?: 'metric' | 'imperial';
+  dynamicExtraCalories?: number;
 };
 
 function JourneyPath({ progress, color }: { progress: number; color: string }) {
@@ -200,6 +201,7 @@ export default function CurrentJourneyCard({
   onEdit,
   onStart,
   unitSystem = 'metric',
+  dynamicExtraCalories = 0,
 }: CurrentJourneyCardProps) {
   const { colors, isDark } = useAppTheme();
   const progress = journeyProgress(startWeight, latestWeight, goalWeight);
@@ -288,7 +290,7 @@ export default function CurrentJourneyCard({
   if (goal === 'maintain') {
     const low = goalWeight - 0.5;
     const high = goalWeight + 0.5;
-    const rangeProgress = Math.min(1, Math.max(0, (latestWeight - low) / (high - low)));
+    const rangeProgress = Math.min(1, Math.max(0, 0.5 + (latestWeight - goalWeight) / 1.5625));
     const inRange = latestWeight >= low && latestWeight <= high;
     return (
       <View style={{ gap: 14 }}>
@@ -307,13 +309,13 @@ export default function CurrentJourneyCard({
             <View style={{ position: 'absolute', left: '18%', right: '18%', height: 8, borderRadius: 999, backgroundColor: colors.blue }} />
             <View style={{ position: 'absolute', left: `${rangeProgress * 100}%`, marginLeft: -9, width: 18, height: 18, borderRadius: 9, backgroundColor: colors.card, borderWidth: 4, borderColor: colors.blue }} />
           </View>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 9 }}>
-            <Text style={s.sub}>{formatWeightKg(low, unitSystem)}</Text>
-            <Text style={[s.sub, { color: colors.blue, fontWeight: '900' }]}>Goal {formatWeightKg(goalWeight, unitSystem)}</Text>
-            <Text style={s.sub}>{formatWeightKg(high, unitSystem)}</Text>
+          <View style={{ position: 'relative', height: 18, marginTop: 9 }}>
+            <Text style={[s.sub, { position: 'absolute', left: '18%', width: 72, marginLeft: -36, textAlign: 'center' }]}>{formatWeightKg(low, unitSystem)}</Text>
+            <Text style={[s.sub, { position: 'absolute', left: '50%', width: 96, marginLeft: -48, textAlign: 'center', color: colors.blue, fontWeight: '900' }]}>Goal {formatWeightKg(goalWeight, unitSystem)}</Text>
+            <Text style={[s.sub, { position: 'absolute', left: '82%', width: 72, marginLeft: -36, textAlign: 'center' }]}>{formatWeightKg(high, unitSystem)}</Text>
           </View>
         </View>
-        <DailyTargets calories={calories} protein={protein} carbs={carbs} fat={fat} />
+        <DailyTargets calories={calories} protein={protein} carbs={carbs} fat={fat} dynamicExtraCalories={dynamicExtraCalories} />
         <EditJourneyButton onEdit={onEdit} />
       </View>
     );
@@ -394,7 +396,7 @@ export default function CurrentJourneyCard({
         ))}
       </View>
 
-      <DailyTargets calories={calories} protein={protein} carbs={carbs} fat={fat} />
+      <DailyTargets calories={calories} protein={protein} carbs={carbs} fat={fat} dynamicExtraCalories={dynamicExtraCalories} />
       {goal === 'gain' && (
         <Text style={[s.sub, { color: colors.muted, fontSize: 11.5, lineHeight: 17, textAlign: 'center' }]}>
           {bulkTier ?? bulkPlan(weeklyRate, latestWeight).tier} · About +{(surplusKcal ?? bulkPlan(weeklyRate, latestWeight).surplusKcal).toLocaleString()} kcal surplus
@@ -405,13 +407,13 @@ export default function CurrentJourneyCard({
   );
 }
 
-function DailyTargets({ calories, protein, carbs, fat }: { calories: number; protein: number; carbs: number; fat: number }) {
+function DailyTargets({ calories, protein, carbs, fat, dynamicExtraCalories = 0 }: { calories: number; protein: number; carbs: number; fat: number; dynamicExtraCalories?: number }) {
   const { colors, isDark } = useAppTheme();
   return (
     <View style={{ gap: 9 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <Text style={{ color: colors.text, fontSize: 14.5, lineHeight: 19, fontWeight: '900' }}>Daily targets</Text>
-        <Text style={[s.sub, { fontSize: 11 }]}>Based on your journey</Text>
+        <Text style={[s.sub, { fontSize: 11 }]}>{dynamicExtraCalories > 0 ? `Includes ${dynamicExtraCalories.toLocaleString()} dynamic kcal today` : 'Based on your journey'}</Text>
       </View>
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <TargetChip value={calories.toLocaleString()} label="kcal" color={colors.orange} background={isDark ? '#2A1A10' : '#FFF1E6'} />

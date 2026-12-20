@@ -25,6 +25,7 @@ interface WeeklyWrappedModalProps {
   avgCalories?: number | null;
   loggedDays?: number;
   waterLitres?: number | null;
+  waterIsFloor?: boolean;
 }
 
 export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
@@ -33,9 +34,11 @@ export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
   const n = useNutritionPick(['appSettings']);
   const [slide, setSlide] = useState(0);
   const fade = useRef(new Animated.Value(1)).current;
-  const deltaLabel = weightDeltaKg === null
+  const validDelta = weightDeltaKg !== null && Number.isFinite(weightDeltaKg) && Math.abs(weightDeltaKg) <= 370 ? weightDeltaKg : null;
+  const deltaLabel = validDelta === null
     ? 'Unknown'
-    : weightDeltaKg === 0 ? formatWeightKg(0, n.appSettings.unitSystem) : `${weightDeltaKg > 0 ? '+' : ''}${formatWeightKg(weightDeltaKg, n.appSettings.unitSystem)}`;
+    : validDelta === 0 ? formatWeightKg(0, n.appSettings.unitSystem) : `${validDelta > 0 ? '+' : ''}${formatWeightKg(validDelta, n.appSettings.unitSystem)}`;
+  const validWaterLitres = props.waterLitres !== undefined && props.waterLitres !== null && Number.isFinite(props.waterLitres) && props.waterLitres >= 0 ? props.waterLitres : null;
   const partialWeek = props.loggedDays !== undefined && props.loggedDays < 7;
   const partialLabel = partialWeek ? `Partial week · ${props.loggedDays} of 7 days logged` : null;
   const personality = avgProteinG !== null && avgProteinG >= 100 ? 'Protein Powerhouse' : streakDays >= 5 ? 'Streak Keeper' : mealsLogged >= 14 ? 'Steady Logger' : 'Gentle Starter';
@@ -43,8 +46,8 @@ export default function WeeklyWrappedModal(props: WeeklyWrappedModalProps) {
     { eyebrow: 'OAKAWOL WEEKLY WRAPPED', title: 'Your week, in balance.', big: `${mealsLogged}`, unit: 'meals logged', note: partialLabel ? `${partialLabel}. Averages use logged days only.` : props.loggedDays ? `Across ${props.loggedDays} nourished days. Every log taught your plan something.` : 'Every log taught your plan something.', color: C.coral },
     { eyebrow: 'YOUR TOP FOOD', title: props.topFood || 'A fresh plate', big: props.topFood || 'Unknown', unit: 'most loved this week', note: props.topFood ? 'Your comfort pick. Balance loves a favourite it can plan around.' : 'Log meals to see your top food.', color: C.green },
     { eyebrow: 'PROTEIN STORY', title: 'Stronger, one meal at a time.', big: avgProteinG === null ? 'Unknown' : `${Math.round(avgProteinG)} g`, unit: 'average protein a day', note: avgProteinG === null ? 'Log meals to see protein. Unknown stays unknown.' : props.avgCalories !== null && props.avgCalories !== undefined ? `Around ${Math.round(props.avgCalories).toLocaleString()} kcal a day on logged days.` : 'Protein first keeps hunger calmer.', color: C.blue },
-    { eyebrow: 'STREAK AND TREND', title: 'Small steps, real progress.', big: `${streakDays} days`, unit: 'current streak', note: weightDeltaKg === null ? 'Weight trend Unknown. Log weight on two days to see the trend.' : `Weight trend ${deltaLabel}. The trend matters more than one morning.`, color: C.yellow },
-    { eyebrow: 'WATER AND REST', title: 'Strong roots, steady rain.', big: props.waterLitres !== undefined && props.waterLitres !== null ? formatWaterMl(props.waterLitres * 1000, n.appSettings.waterUnit, 'compact') : 'Unknown', unit: 'logged this week', note: props.waterLitres !== undefined && props.waterLitres !== null ? `You logged ${formatWaterMl(props.waterLitres * 1000, n.appSettings.waterUnit, 'compact')} of water across the week.` : 'Water Unknown. Log water to see this part.', color: C.green },
+    { eyebrow: 'STREAK AND TREND', title: 'Small steps, real progress.', big: `${streakDays} days`, unit: 'current streak', note: validDelta === null ? 'Weight trend Unknown. Log weight on two days to see the trend.' : `Weight trend ${deltaLabel}. The trend matters more than one morning.`, color: C.yellow },
+    { eyebrow: 'WATER AND REST', title: 'Strong roots, steady rain.', big: validWaterLitres !== null ? `${props.waterIsFloor ? '≥' : ''}${formatWaterMl(validWaterLitres * 1000, n.appSettings.waterUnit, 'compact')}` : 'Unknown', unit: 'logged water and known food water', note: validWaterLitres !== null ? `Logged water plus known food water came to ${props.waterIsFloor ? 'at least ' : ''}${formatWaterMl(validWaterLitres * 1000, n.appSettings.waterUnit, 'compact')} across the week.` : 'Water Unknown. Log water to see this part.', color: C.green },
     { eyebrow: 'YOUR WEEKLY PERSONALITY', title: personality, big: personality, unit: partialLabel ?? 'this week you were', note: 'Share your week, then let next week surprise you.', color: C.coral },
   ];
   useEffect(() => { if (visible) setSlide(0); }, [visible]);

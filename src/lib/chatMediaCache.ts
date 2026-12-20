@@ -36,6 +36,12 @@ export interface ChatMediaCacheStats {
 
 let activeAccountId: string | null = null;
 const memory = new Map<string, string>();
+// Keys whose file was already confirmed on disk this session. Render
+// lookups used to stat the file on every row. Now a file is verified
+// once when it is listed, touched or written, then served from
+// memory. Prune, remove and clear drop the mark with the entry, so
+// a deleted file is never served from a stale mark.
+const verified = new Map<string, string>();
 const misses = new Set<string>();
 const pending = new Map<string, Promise<string>>();
 const accountGenerations = new Map<string, number>();
@@ -48,14 +54,24 @@ const MISSES_MAX = 1000;
 // whole originals as data URIs) stayed for the life of the process.
 function setMemory(key: string, uri: string): void {
   memory.delete(key);
+  verified.delete(key);
   // A web data URI is the whole file. Never retain a large one.
   if (uri.startsWith('data:') && uri.length > 1_500_000) return;
   memory.set(key, uri);
+  // Callers set memory only from a folder listing, a touch or a
+  // finished write, so the file is verified at this moment.
+  if (uri.startsWith('file://')) verified.set(key, uri);
   while (memory.size > MEMORY_MAX) {
     const oldest = memory.keys().next().value;
     if (oldest === undefined) break;
     memory.delete(oldest);
+    verified.delete(oldest);
   }
+}
+
+function forgetMemory(key: string): void {
+  memory.delete(key);
+  verified.delete(key);
 }
 function addMiss(key: string): void {
   misses.delete(key);
@@ -145,13 +161,17 @@ function rememberedUri(key: string): string | null {
   const remembered = memory.get(key);
   if (!remembered) return null;
   if (!remembered.startsWith('file://')) return remembered;
+  if (verified.get(key) === remembered) return remembered;
   try {
     const file = new File(remembered);
-    if (file.exists && (file.size ?? 0) > 0) return remembered;
+    if (file.exists && (file.size ?? 0) > 0) {
+      verified.set(key, remembered);
+      return remembered;
+    }
   } catch {
     // A stale remembered path falls through to a fresh folder check.
   }
-  memory.delete(key);
+  forgetMemory(key);
   return null;
 }
 
@@ -254,9 +274,18 @@ function pruneDirectory(
     if (!key.startsWith(`${accountId}|${roomId}|${kind}|`)) continue;
     const messageId = key.split('|').pop() || '';
     const isThumb = key.includes('|thumb|');
-    if (isThumb !== thumb) continue;
-    if (!remainingIdentities.has(chatMediaCacheIdentity(messageId))) {
-      memory.delete(key);
+    const identity = chatMediaCacheIdentity(messageId);
+    if (isThumb !== thumb) {
+      // Pruning originals also deleted their thumbnails above. Drop
+      // those marks too, or verify once would serve a deleted thumb.
+      if (!thumb && isThumb && prunedIdentities.has(identity)) {
+        forgetMemory(key);
+        addMiss(key);
+      }
+      continue;
+    }
+    if (!remainingIdentities.has(identity)) {
+      forgetMemory(key);
       addMiss(key);
     }
   }
@@ -510,8 +539,8 @@ export function removeCachedChatMedia(
       }
     }
   }
-  memory.delete(memoryKey(accountId, roomId, kind, messageId, false));
-  memory.delete(memoryKey(accountId, roomId, kind, messageId, true));
+  forgetMemory(memoryKey(accountId, roomId, kind, messageId, false));
+  forgetMemory(memoryKey(accountId, roomId, kind, messageId, true));
   addMiss(memoryKey(accountId, roomId, kind, messageId, false));
   addMiss(memoryKey(accountId, roomId, kind, messageId, true));
   const identity = chatMediaCacheIdentity(messageId);
@@ -529,7 +558,7 @@ export function clearChatMediaRoomCache(
   if (!accountId || !roomId) return;
   roomGenerations.set(`${accountId}|${roomId}`, (roomGenerations.get(`${accountId}|${roomId}`) ?? 0) + 1);
   for (const key of [...memory.keys()]) {
-    if (key.startsWith(`${accountId}|${roomId}|`)) memory.delete(key);
+    if (key.startsWith(`${accountId}|${roomId}|`)) forgetMemory(key);
   }
   for (const key of [...misses]) {
     if (key.startsWith(`${accountId}|${roomId}|`)) misses.delete(key);
@@ -583,7 +612,7 @@ export function clearChatMediaCache(accountId: string | null | undefined = activ
   if (!accountId) return;
   accountGenerations.set(accountId, (accountGenerations.get(accountId) ?? 0) + 1);
   for (const key of [...memory.keys()]) {
-    if (key.startsWith(`${accountId}|`)) memory.delete(key);
+    if (key.startsWith(`${accountId}|`)) forgetMemory(key);
   }
   for (const key of [...misses]) {
     if (key.startsWith(`${accountId}|`)) misses.delete(key);

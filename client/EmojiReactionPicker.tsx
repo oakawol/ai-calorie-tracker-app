@@ -36,6 +36,30 @@ function chunk(emojis: string[], keyPrefix: string): Row[] {
 
 const CATEGORY_ICONS = [Smile, PawPrint, UtensilsCrossed, Trophy, Car, Lightbulb, Shapes, Flag];
 
+// Category rows are built once for the whole session. Every picker
+// open and every search clear used to filter the full emoji list once
+// per category and chunk it again. The data never changes at runtime,
+// so the rows and their scroll offsets are shared as one section.
+let categorySection: { rows: Row[]; offsets: number[] } | null = null;
+function getCategorySection(): { rows: Row[]; offsets: number[] } {
+  if (categorySection) return categorySection;
+  const byCategory: string[][] = EMOJI_CATEGORIES.map(() => []);
+  for (const entry of EMOJI_DATA) byCategory[entry[2]]?.push(entry[0]);
+  const rows: Row[] = [];
+  EMOJI_CATEGORIES.forEach((title, category) => {
+    rows.push({ kind: 'header', key: `cat-${category}`, title, category });
+    rows.push(...chunk(byCategory[category] ?? [], `cat-${category}`));
+  });
+  const offsets: number[] = [];
+  let total = 0;
+  for (const row of rows) {
+    offsets.push(total);
+    total += row.kind === 'header' ? HEADER_HEIGHT : ROW_HEIGHT;
+  }
+  categorySection = { rows, offsets };
+  return categorySection;
+}
+
 export default function EmojiReactionPicker({ quick, recent, onQuickChange, onSelect, onClose }: {
   quick: string[];
   recent: string[];
@@ -63,36 +87,40 @@ export default function EmojiReactionPicker({ quick, recent, onQuickChange, onSe
     },
   })).current;
 
-  const rows = useMemo<Row[]>(() => {
+  const { rows, offsets } = useMemo<{ rows: Row[]; offsets: number[] }>(() => {
     const trimmed = query.trim();
     if (trimmed) {
       const results = searchEmojis(trimmed).map(entry => entry[0]);
-      return [
+      const searchRows: Row[] = [
         { kind: 'header', key: 'search-header', title: results.length ? 'Results' : 'No emojis found', category: -2 },
         ...chunk(results, 'search'),
       ];
+      const searchOffsets: number[] = [];
+      let total = 0;
+      for (const row of searchRows) {
+        searchOffsets.push(total);
+        total += row.kind === 'header' ? HEADER_HEIGHT : ROW_HEIGHT;
+      }
+      return { rows: searchRows, offsets: searchOffsets };
     }
-    const built: Row[] = [];
-    if (recent.length) {
-      built.push({ kind: 'header', key: 'recent-header', title: 'Recent', category: -1 });
-      built.push(...chunk(recent, 'recent'));
-    }
-    EMOJI_CATEGORIES.forEach((title, category) => {
-      built.push({ kind: 'header', key: `cat-${category}`, title, category });
-      built.push(...chunk(EMOJI_DATA.filter(entry => entry[2] === category).map(entry => entry[0]), `cat-${category}`));
-    });
-    return built;
-  }, [query, recent]);
-
-  const offsets = useMemo(() => {
-    const result: number[] = [];
+    const section = getCategorySection();
+    if (!recent.length) return section;
+    const recentRows: Row[] = [
+      { kind: 'header', key: 'recent-header', title: 'Recent', category: -1 },
+      ...chunk(recent, 'recent'),
+    ];
+    const recentHeight = HEADER_HEIGHT + (recentRows.length - 1) * ROW_HEIGHT;
+    const recentOffsets: number[] = [];
     let total = 0;
-    for (const row of rows) {
-      result.push(total);
+    for (const row of recentRows) {
+      recentOffsets.push(total);
       total += row.kind === 'header' ? HEADER_HEIGHT : ROW_HEIGHT;
     }
-    return result;
-  }, [rows]);
+    return {
+      rows: [...recentRows, ...section.rows],
+      offsets: [...recentOffsets, ...section.offsets.map(offset => offset + recentHeight)],
+    };
+  }, [query, recent]);
 
   const jumpToCategory = (category: number) => {
     void hapticTabSelect();

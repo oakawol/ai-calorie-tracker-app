@@ -156,7 +156,7 @@ describe('settings wiring logic', () => {
     expect(hydration).toContain('formatWaterMl');
     expect(profile).toContain('formatWeightKg');
     expect(progress).toContain('weightKgFromInput');
-    expect(store).toContain('readHealthSummary(localDate(), owner)');
+    expect(store).toContain('readHealthSummary(stepsDate, owner)');
     expect(store).toContain('goalsForDate');
     expect(read('client/screens/LogScreen.tsx')).toContain('n.goalsForDate(n.selectedDate)');
     expect(read('client/screens/WeeklyReportScreen.tsx')).toContain('n.goalsForDate(date).calories');

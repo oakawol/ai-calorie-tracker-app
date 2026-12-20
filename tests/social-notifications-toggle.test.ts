@@ -18,7 +18,7 @@ describe('Social chat notification controls', () => {
   it('shows the muted bell beside the chat name and keeps unread visible', () => {
     expect(screen).toContain('accessibilityLabel="Notifications off"');
     expect(screen).toContain('unread messages');
-    expect(screen).toContain('Notifications off for ${roomDisplayTitle(room, me)}');
+    expect(screen).toContain('Notifications off for ${roomDisplayTitle(previousRoom, me)}');
   });
 
   it('saves notification and mention choices for the signed in member only', () => {

@@ -1685,7 +1685,7 @@ test('chat rooms create join message media react and member only access', async 
   const created = await (await fetch(`${base}/rooms`, { method: 'POST', headers: h1, body: JSON.stringify({ name: 'Gym dost', displayName: 'Aviral', avatarId: 'male-01' }) })).json();
   const room = created.room;
   assert.equal(room.name, 'Gym dost');
-  assert.match(room.inviteCode, /^[A-Z0-9]{6}$/);
+  assert.match(room.inviteCode, /^[A-Z0-9]{12}$/);
   const joined = await (await fetch(`${base}/rooms/join`, { method: 'POST', headers: h2, body: JSON.stringify({ code: room.inviteCode, displayName: 'Dost', avatarId: 'female-01' }) })).json();
   assert.equal(joined.room.memberCount, 2);
   const text = await (await fetch(`${base}/rooms/${room.id}/messages`, { method: 'POST', headers: h1, body: JSON.stringify({ kind: 'text', text: 'Protein ho gaya?' }) })).json();
@@ -2062,6 +2062,7 @@ test('chat rooms wallpaper icon pins and pin room ordering', async t => {
 
   // Pin room is per user and pinned rooms sort before recent rooms.
   const second = await (await fetch(`${base}/rooms`, { method: 'POST', headers: h1, body: JSON.stringify({ name: 'Newer room', displayName: 'Aviral' }) })).json();
+  await fetch(`${base}/rooms/${second.room.id}/messages`, { method: 'POST', headers: h1, body: JSON.stringify({ kind: 'text', text: 'Newest message' }) });
   const beforePin = await (await fetch(`${base}/rooms`, { headers: h1 })).json();
   assert.equal(beforePin.rooms[0].id, second.room.id);
   assert.equal((await fetch(`${base}/rooms/${room.id}/pin-room`, { method: 'POST', headers: h3, body: JSON.stringify({ pinned: true }) })).status, 404);

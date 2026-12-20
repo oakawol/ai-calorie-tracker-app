@@ -135,7 +135,7 @@ describe('chat games', () => {
     expect(isChatGameInviteExpired(invite, 1000)).toBe(false);
     expect(isChatGameInviteExpired(invite, 1001)).toBe(true);
     expect(isChatGameInviteExpired({ ...invite, status: 'active' }, 2000)).toBe(false);
-    expect(card).toContain('isChatGameInviteExpired(game, Date.now())');
+    expect(card).toContain('isChatGameInviteExpired(game, now)');
   });
 
   it('card locks duplicate actions and keeps secrets and missed pairs correct', () => {

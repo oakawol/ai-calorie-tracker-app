@@ -23,10 +23,13 @@ const indexKey = (userId: string) => roomCacheKey(userId, 'index');
 const roomsKey = (userId: string) => roomCacheKey(userId, 'rooms');
 const roomKey = (userId: string, roomId: string) => roomCacheKey(userId, `room.${roomId}`);
 const knownIndexByUser = new Map<string, string[]>();
+const generationByUser = new Map<string, number>();
+const operationByUser = new Map<string, Promise<unknown>>();
 const pendingRoomsSave = new Map<string, {
   timer: ReturnType<typeof setTimeout>;
   rooms: ChatRoom[];
   me: string;
+  generation: number;
   resolvers: (() => void)[];
 }>();
 
@@ -44,6 +47,20 @@ function payloadHash(value: unknown): string {
     second = Math.imul(second, 33) ^ code;
   }
   return `${json.length}:${(first >>> 0).toString(36)}:${(second >>> 0).toString(36)}`;
+}
+
+function generationFor(userId: string): number {
+  return generationByUser.get(userId) ?? 0;
+}
+
+function enqueue<T>(userId: string, task: () => Promise<T>): Promise<T> {
+  const previous = operationByUser.get(userId) ?? Promise.resolve();
+  const run = previous.catch(() => undefined).then(task);
+  operationByUser.set(userId, run);
+  void run.catch(() => undefined).finally(() => {
+    if (operationByUser.get(userId) === run) operationByUser.delete(userId);
+  });
+  return run;
 }
 
 async function readJson<T>(key: string): Promise<T | null> {
@@ -82,11 +99,16 @@ async function writeKnownRoomIds(userId: string, roomIds: string[]): Promise<voi
   await writeJson(indexKey(userId), roomIds);
 }
 
-export async function loadCachedRooms(userId: string): Promise<CachedRooms | null> {
-  if (!userId) return null;
-  const cached = await readJson<CachedRooms>(roomsKey(userId));
-  if (!cached || !Array.isArray(cached.rooms)) return null;
-  return cached;
+export function loadCachedRooms(userId: string): Promise<CachedRooms | null> {
+  if (!userId) return Promise.resolve(null);
+  const generation = generationFor(userId);
+  return enqueue(userId, async () => {
+    if (generationFor(userId) !== generation) return null;
+    const cached = await readJson<CachedRooms>(roomsKey(userId));
+    if (generationFor(userId) !== generation) return null;
+    if (!cached || !Array.isArray(cached.rooms)) return null;
+    return cached;
+  });
 }
 
 async function writeCachedRooms(userId: string, rooms: ChatRoom[], me: string): Promise<void> {
@@ -104,75 +126,103 @@ async function writeCachedRooms(userId: string, rooms: ChatRoom[], me: string): 
 
 export function saveCachedRooms(userId: string, rooms: ChatRoom[], me: string): Promise<void> {
   if (!userId) return Promise.resolve();
+  const generation = generationFor(userId);
   const pending = pendingRoomsSave.get(userId);
-  if (pending) {
+  if (pending && pending.generation === generation) {
     clearTimeout(pending.timer);
     pending.rooms = rooms;
     pending.me = me;
   }
-  const entry = pending ?? { timer: null as unknown as ReturnType<typeof setTimeout>, rooms, me, resolvers: [] };
-  if (!pending) pendingRoomsSave.set(userId, entry);
+  const entry = pending && pending.generation === generation
+    ? pending
+    : { timer: null as unknown as ReturnType<typeof setTimeout>, rooms, me, generation, resolvers: [] as (() => void)[] };
+  if (entry !== pending) pendingRoomsSave.set(userId, entry);
   return new Promise(resolve => {
     entry.resolvers.push(resolve);
     entry.timer = setTimeout(() => {
-      pendingRoomsSave.delete(userId);
-      void writeCachedRooms(userId, entry.rooms, entry.me).finally(() => {
+      if (pendingRoomsSave.get(userId) === entry) pendingRoomsSave.delete(userId);
+      if (generationFor(userId) !== entry.generation) {
+        entry.resolvers.forEach(done => done());
+        return;
+      }
+      void enqueue(userId, async () => {
+        if (generationFor(userId) !== entry.generation) return;
+        await writeCachedRooms(userId, entry.rooms, entry.me);
+      }).finally(() => {
         entry.resolvers.forEach(done => done());
       });
     }, 800);
   });
 }
 
-export async function loadCachedRoomMessages(userId: string, roomId: string): Promise<CachedRoomMessages | null> {
-  if (!userId || !roomId) return null;
-  const cached = await readJson<CachedRoomMessages>(roomKey(userId, roomId));
-  if (!cached || !Array.isArray(cached.messages)) return null;
-  return cached;
+export function loadCachedRoomMessages(userId: string, roomId: string): Promise<CachedRoomMessages | null> {
+  if (!userId || !roomId) return Promise.resolve(null);
+  const generation = generationFor(userId);
+  return enqueue(userId, async () => {
+    if (generationFor(userId) !== generation) return null;
+    const cached = await readJson<CachedRoomMessages>(roomKey(userId, roomId));
+    if (generationFor(userId) !== generation) return null;
+    if (!cached || !Array.isArray(cached.messages)) return null;
+    return cached;
+  });
 }
 
-export async function saveCachedRoomMessages(
+export function saveCachedRoomMessages(
   userId: string,
   roomId: string,
   messages: RoomMessage[],
   hasMore: boolean,
   pinnedMessageIds: string[],
 ): Promise<void> {
-  if (!userId || !roomId) return;
-  const clean = cacheableMessages(messages);
-  await writeJson(roomKey(userId, roomId), {
-    messages: clean,
-    hasMore,
-    pinnedMessageIds,
-    savedAt: Date.now(),
-  } satisfies CachedRoomMessages);
-  const known = await knownRoomIds(userId);
-  if (!known.includes(roomId)) await writeKnownRoomIds(userId, [...known, roomId]);
+  if (!userId || !roomId) return Promise.resolve();
+  const generation = generationFor(userId);
+  return enqueue(userId, async () => {
+    if (generationFor(userId) !== generation) return;
+    const clean = cacheableMessages(messages);
+    await writeJson(roomKey(userId, roomId), {
+      messages: clean,
+      hasMore,
+      pinnedMessageIds,
+      savedAt: Date.now(),
+    } satisfies CachedRoomMessages);
+    if (generationFor(userId) !== generation) return;
+    const known = await knownRoomIds(userId);
+    if (!known.includes(roomId)) await writeKnownRoomIds(userId, [...known, roomId]);
+  });
 }
 
-export async function removeCachedRoom(userId: string, roomId: string): Promise<void> {
-  if (!userId || !roomId) return;
-  lastHashByKey.delete(roomKey(userId, roomId));
-  await AsyncStorage.removeItem(roomKey(userId, roomId)).catch(() => undefined);
-  const known = await knownRoomIds(userId);
-  await writeKnownRoomIds(userId, known.filter(id => id !== roomId));
+export function removeCachedRoom(userId: string, roomId: string): Promise<void> {
+  if (!userId || !roomId) return Promise.resolve();
+  const generation = generationFor(userId);
+  return enqueue(userId, async () => {
+    if (generationFor(userId) !== generation) return;
+    lastHashByKey.delete(roomKey(userId, roomId));
+    await AsyncStorage.removeItem(roomKey(userId, roomId)).catch(() => undefined);
+    const known = await knownRoomIds(userId);
+    await writeKnownRoomIds(userId, known.filter(id => id !== roomId));
+  });
 }
 
-export async function clearRoomCache(userId: string): Promise<void> {
-  if (!userId) return;
+export function clearRoomCache(userId: string): Promise<void> {
+  if (!userId) return Promise.resolve();
+  generationByUser.set(userId, generationFor(userId) + 1);
   const pending = pendingRoomsSave.get(userId);
   if (pending) {
     clearTimeout(pending.timer);
     pendingRoomsSave.delete(userId);
     pending.resolvers.forEach(done => done());
   }
-  const known = await knownRoomIds(userId);
-  knownIndexByUser.delete(userId);
-  for (const key of [roomsKey(userId), indexKey(userId), ...known.map(roomId => roomKey(userId, roomId))]) {
-    lastHashByKey.delete(key);
-  }
-  await AsyncStorage.multiRemove([
-    roomsKey(userId),
-    indexKey(userId),
-    ...known.map(roomId => roomKey(userId, roomId)),
-  ]).catch(() => undefined);
+  return enqueue(userId, async () => {
+    const known = await knownRoomIds(userId);
+    knownIndexByUser.delete(userId);
+    const prefix = roomCacheKey(userId, '');
+    for (const key of [...lastHashByKey.keys()]) {
+      if (key.startsWith(prefix)) lastHashByKey.delete(key);
+    }
+    await AsyncStorage.multiRemove([
+      roomsKey(userId),
+      indexKey(userId),
+      ...known.map(roomId => roomKey(userId, roomId)),
+    ]).catch(() => undefined);
+  });
 }

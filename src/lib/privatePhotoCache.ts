@@ -34,6 +34,12 @@ const WEB_MEMORY_MAX_CHARS = 1_500_000;
 
 let activeAccountId: string | null = null;
 const memory = new Map<string, string>();
+// Keys whose file was already confirmed on disk this session. Diary
+// rows used to stat the file on every render. Now a file is verified
+// once when it is listed or written, then served from memory. Prune,
+// remove and clear drop the mark with the entry, so a deleted file
+// is never served from a stale mark.
+const verified = new Map<string, string>();
 const misses = new Set<string>();
 const pending = new Map<string, Promise<string>>();
 const accountGenerations = new Map<string, number>();
@@ -49,13 +55,23 @@ const directoryIndex = new Map<string, File[]>();
 function setMemory(key: string, uri: string): void {
   misses.delete(key);
   memory.delete(key);
+  verified.delete(key);
   if (uri.startsWith('data:') && uri.length > WEB_MEMORY_MAX_CHARS) return;
   memory.set(key, uri);
+  // Callers set memory only from a folder listing or a finished
+  // write, so the file is verified at this moment.
+  if (uri.startsWith('file://')) verified.set(key, uri);
   while (memory.size > MEMORY_LIMIT) {
     const oldest = memory.keys().next().value;
     if (oldest === undefined) break;
     memory.delete(oldest);
+    verified.delete(oldest);
   }
+}
+
+function forgetMemory(key: string): void {
+  memory.delete(key);
+  verified.delete(key);
 }
 
 function addMiss(key: string): void {
@@ -123,13 +139,17 @@ function rememberedUri(key: string): string | null {
   const remembered = memory.get(key);
   if (!remembered) return null;
   if (!remembered.startsWith('file://')) return remembered;
+  if (verified.get(key) === remembered) return remembered;
   try {
     const file = new File(remembered);
-    if (file.exists && (file.size ?? 0) > 0) return remembered;
+    if (file.exists && (file.size ?? 0) > 0) {
+      verified.set(key, remembered);
+      return remembered;
+    }
   } catch {
     // A stale remembered path falls through to a fresh folder check.
   }
-  memory.delete(key);
+  forgetMemory(key);
   directoryIndex.clear();
   return null;
 }
@@ -161,13 +181,22 @@ export function cachedPrivatePhotoUriSync(
 function pruneAccount(accountId: string): File[] {
   const rawFiles = listRawFiles(accountDirectory(accountId));
   const deleted = new Set<File>();
+  const prunedIdentities = new Set<string>();
   for (const file of rawFiles) {
     const tmp = file.name.match(/^\.tmp-[a-f0-9]+-(\d+)-/i);
     if (tmp && Date.now() - Number(tmp[1]) > 60 * 60 * 1000) { deleteFile(file); deleted.add(file); }
-    else if (file.size === 0 && parsePrivatePhotoCacheFileName(file.name)) { deleteFile(file); deleted.add(file); }
+    else if (file.size === 0) {
+      const parsed = parsePrivatePhotoCacheFileName(file.name);
+      if (parsed) {
+        deleteFile(file);
+        deleted.add(file);
+        // The empty file may be the one memory points at. Its mark
+        // must go with it, same as a pruned file below.
+        prunedIdentities.add(parsed.identity);
+      }
+    }
   }
   const files = rawFiles.filter(file => !deleted.has(file) && (file.size ?? 0) > 0);
-  const prunedIdentities = new Set<string>();
   for (const file of privatePhotoCacheFilesToPrune(files)) {
     const parsed = parsePrivatePhotoCacheFileName(file.name);
     deleteFile(file);
@@ -179,7 +208,7 @@ function pruneAccount(accountId: string): File[] {
     const prefix = `${privatePhotoCacheAccountFolder(accountId)}|`;
     for (const key of [...memory.keys()]) {
       if (key.startsWith(prefix) && prunedIdentities.has(key.slice(prefix.length))) {
-        memory.delete(key);
+        forgetMemory(key);
         addMiss(key);
       }
     }
@@ -319,7 +348,7 @@ export function removeCachedPrivatePhoto(
       removedGenerations.delete(oldest);
     }
   }
-  memory.delete(key);
+  forgetMemory(key);
   addMiss(key);
   const identity = privatePhotoCacheIdentity(photoId);
   let removed = false;
@@ -340,7 +369,7 @@ export function clearPrivatePhotoCache(accountId: string | null | undefined): vo
   accountGenerations.set(accountId, (accountGenerations.get(accountId) ?? 0) + 1);
   const prefix = `${privatePhotoCacheAccountFolder(accountId)}|`;
   for (const key of [...memory.keys()]) {
-    if (key.startsWith(prefix)) memory.delete(key);
+    if (key.startsWith(prefix)) forgetMemory(key);
   }
   for (const key of [...misses]) {
     if (key.startsWith(prefix)) misses.delete(key);

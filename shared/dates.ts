@@ -21,3 +21,40 @@ export function formatDate(value: string, options: Intl.DateTimeFormatOptions = 
 export function weekDates(endDate: string = localDate()): string[] {
   return Array.from({ length: 7 }, (_, index) => shiftDate(endDate, index - 6));
 }
+
+// Chat day headings. Every message row used to build dates and run
+// locale formatting again for the same calendar day. The label only
+// depends on the local day, the style and which day is today, so that
+// triple is the cache key. A new today makes a new key, so Today and
+// Yesterday can never go stale across midnight.
+export type ChatDayLabelStyle = 'plain' | 'weekday';
+const DAY_LABEL_CACHE_MAX = 128;
+const dayLabelCache = new Map<string, string>();
+
+export function chatDayLabel(at: number, style: ChatDayLabelStyle = 'plain', now: Date = new Date()): string {
+  if (!Number.isFinite(at)) return new Date(at).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+  const dayKey = localDate(new Date(at));
+  const todayKey = localDate(now);
+  const key = `${style}|${todayKey}|${dayKey}`;
+  const cached = dayLabelCache.get(key);
+  if (cached !== undefined) {
+    dayLabelCache.delete(key);
+    dayLabelCache.set(key, cached);
+    return cached;
+  }
+  let label: string;
+  if (dayKey === todayKey) label = 'Today';
+  else if (dayKey === shiftDate(todayKey, -1)) label = 'Yesterday';
+  else if (style === 'weekday') {
+    label = parseLocalDate(dayKey).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  } else {
+    label = parseLocalDate(dayKey).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+  }
+  dayLabelCache.set(key, label);
+  while (dayLabelCache.size > DAY_LABEL_CACHE_MAX) {
+    const oldest = dayLabelCache.keys().next().value;
+    if (oldest === undefined) break;
+    dayLabelCache.delete(oldest);
+  }
+  return label;
+}

@@ -14,14 +14,27 @@ import { C, Card, s } from './ui';
 import { useAppTheme } from '../src/theme/ThemeContext';
 import { formatWaterMl, formatWaterPairMl } from '../shared/appSettingsLogic';
 
+const validWaterMl = (value: number | undefined): value is number =>
+  value !== undefined && Number.isFinite(value) && value >= 0;
 export function waterTotalMl(
   waterLogs: readonly { date: string; amountMl: number }[],
   entries: readonly { name: string; waterMl?: number; macros: { calories: number } }[],
   date: string,
 ): number {
-  const logged = waterLogs.filter(l => l.date === date).reduce((sum, l) => sum + l.amountMl, 0);
-  const fromFood = entries.reduce((sum, entry) => sum + (entry.waterMl ?? 0), 0);
+  const logged = waterLogs.filter(l => l.date === date && validWaterMl(l.amountMl)).reduce((sum, l) => sum + l.amountMl, 0);
+  const fromFood = entries.reduce((sum, entry) => sum + (validWaterMl(entry.waterMl) ? entry.waterMl : 0), 0);
   return Math.round(logged + fromFood);
+}
+export function waterIsFloor(entries: readonly { waterMl?: number }[]): boolean {
+  return entries.some(entry => !validWaterMl(entry.waterMl));
+}
+export function hasKnownWater(
+  waterLogs: readonly { date: string; amountMl: number }[],
+  entries: readonly { date: string; waterMl?: number }[],
+  dates: readonly string[],
+): boolean {
+  return waterLogs.some(log => dates.includes(log.date) && validWaterMl(log.amountMl) && log.amountMl > 0)
+    || entries.some(entry => dates.includes(entry.date) && validWaterMl(entry.waterMl) && entry.waterMl > 0);
 }
 
 // Memoised: Home rerenders for clock and health steps must not repaint
@@ -37,6 +50,7 @@ export default React.memo(function HydrationCard({ date }: { date?: string }) {
   const [error, setError] = useState('');
   const entries = n.logs.filter(l => l.date === day);
   const total = waterTotalMl(n.waterLogs, entries, day);
+  const floor = waterIsFloor(entries);
   const goal = resolveWaterGoalMl(n.profile, n.goals);
   const glass = n.appSettings.glassSizeMl > 0 ? Math.round(n.appSettings.glassSizeMl) : 250;
   const waterUnit = n.appSettings.waterUnit;
@@ -54,12 +68,12 @@ export default React.memo(function HydrationCard({ date }: { date?: string }) {
     <View style={s.row}>
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <Text style={s.label}>Water</Text>
-        <Text style={s.sub}>Logged water and known food water count in this total.</Text>
+        <Text style={s.sub}>{floor ? 'Logged water plus known food water. Some food water is unknown so this total is a floor.' : 'Logged water and known food water count in this total.'}</Text>
       </View>
       <PhaseOneAnimation kind="waterDrop" size={38} active={focused} fallback={<Droplets color={C.blue} size={22} />} />
     </View>
     <View style={[s.row, { alignItems: 'flex-end', flexWrap: 'wrap' }]}>
-      <Text style={{ color: C.blue, fontSize: 32, fontWeight: '900' }}>{formatWaterPairMl(total, goal, waterUnit)}</Text>
+      <Text style={{ color: C.blue, fontSize: 32, fontWeight: '900' }}>{floor ? '≥' : ''}{formatWaterPairMl(total, goal, waterUnit)}</Text>
       <Text style={s.sub}>{formatWaterMl(total, waterUnit)} · {goal > 0 ? Math.round(total / goal * 100) : 0}%</Text>
     </View>
     <HydrationLiquid active={focused} fraction={goal > 0 ? Math.min(1, total / goal) : 0} />

@@ -34,7 +34,7 @@ import type { Profile } from '../../shared/types';
 import { C, s, Page, Card, Heading, Button, Field, Progress } from '../ui';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import { usePullRefresh } from '../usePullRefresh';
-import { formatHeightCm, formatWaterMl, formatWeightKg, heightCmFromInput, heightValueCm, waterMlFromInput, waterValueMl, weightKgFromInput, weightValueKg, weeklyRateKgFromInput, weeklyRateValueKg } from '../../shared/appSettingsLogic';
+import { formatHeightCm, formatWaterMl, formatWeightKg, heightCmFromInput, heightValueCm, waterMlFromInput, waterValueMl, weightKgFromInput, weightValueKg, weeklyRateKgFromInput, weeklyRateValueKg, isValidWeightKg } from '../../shared/appSettingsLogic';
 import { FeedbackPressable } from '../Motion';
 
 const GOAL_FIELDS = ['displayName', 'age', 'height', 'weight', 'targetWeight', 'bodyFatPct', 'weeklyRateKg', 'dailyStepsGoal', 'sex', 'calculationBasis', 'activity', 'goal'] as const;
@@ -163,7 +163,7 @@ export default function ProfileScreen() {
       // Header shows the latest logged weight, so BMI and BMR use it too
       // instead of a possibly older profile weight.
       const latest = [...n.weights]
-        .filter((item) => item.date <= n.todayDate && Number.isFinite(item.weight) && item.weight > 0)
+        .filter((item) => item.date <= n.todayDate && isValidWeightKg(item.weight))
         .sort((a, b) => a.date.localeCompare(b.date)).at(-1)?.weight;
       const profile = latest === undefined ? n.profile : { ...n.profile, weight: latest };
       const bmiResult = bmi(profile);
@@ -189,9 +189,11 @@ export default function ProfileScreen() {
     }
   };
 
-  const sortedWeights = useMemo(() => [...n.weights].sort((a, b) => a.date.localeCompare(b.date)), [n.weights]);
-  const latestWeight = sortedWeights.filter((item) => item.date <= n.todayDate && Number.isFinite(item.weight) && item.weight > 0).at(-1)?.weight ?? n.profile.weight;
-  const startWeight = n.profile.startWeight ?? sortedWeights[0]?.weight ?? n.profile.weight;
+  const sortedWeights = useMemo(() => [...n.weights]
+    .filter((item) => item.date <= n.todayDate && isValidWeightKg(item.weight))
+    .sort((a, b) => a.date.localeCompare(b.date)), [n.weights, n.todayDate]);
+  const latestWeight = sortedWeights.at(-1)?.weight ?? n.profile.weight;
+  const startWeight = isValidWeightKg(n.profile.startWeight) ? n.profile.startWeight : sortedWeights[0]?.weight ?? n.profile.weight;
   const goalWeight = n.profile.targetWeight;
   const journeyDone = journeyProgress(startWeight, latestWeight, goalWeight);
   const journeyPace = (() => {
@@ -220,7 +222,7 @@ export default function ProfileScreen() {
     : null;
   const goalName = n.profile.goal === 'lose' ? 'Lose weight' : n.profile.goal === 'gain' ? 'Healthy gain' : 'Maintain journey';
   const stableDays = useMemo(() => {
-    const pastWeights = sortedWeights.filter((item) => item.date <= n.todayDate);
+    const pastWeights = sortedWeights;
     if (n.profile.goal !== 'maintain' || pastWeights.length === 0) return 0;
     const low = goalWeight - 0.5;
     const high = goalWeight + 0.5;
@@ -233,7 +235,7 @@ export default function ProfileScreen() {
     if (!firstStableDate) return 0;
     const days = Math.round((new Date(`${pastWeights.at(-1)!.date}T12:00:00Z`).getTime() - new Date(`${firstStableDate}T12:00:00Z`).getTime()) / 86400000) + 1;
     return Math.max(1, days);
-  }, [goalWeight, n.profile.goal, n.todayDate, sortedWeights]);
+  }, [goalWeight, n.profile.goal, sortedWeights]);
   const scrollSectionIntoView = useCallback((id: string) => {
     const y = sectionOffsets.current[id];
     if (y === undefined) return;
@@ -264,51 +266,75 @@ export default function ProfileScreen() {
   const weekStart = shiftDate(n.todayDate, -6);
   const hasProfilePhoto = Boolean(n.profile.profilePhotoDataUri || n.profile.profilePhotoUpdatedAt);
 
+  const savedTargets = {
+    calories: n.baseGoals.calories,
+    protein: n.baseGoals.protein,
+    carbs: n.baseGoals.carbs,
+    fat: n.baseGoals.fat,
+    fiber: n.baseGoals.fiber ?? n.profile.fiberGoalG ?? 30,
+    waterMl: resolveWaterGoalMl(n.profile, n.baseGoals),
+  };
+  const displayTargets = goalDirty ? finalTargets : savedTargets;
   const saveJourney = () => {
-    const parsed = [fatLossRate, proteinGoal, fiberGoal, stepsGoal, waterGoal, weightGoal].map(value => Number(value));
+    const changed = {
+      rate: fatLossRate !== journeySource.fatLossRate,
+      protein: proteinGoal !== journeySource.proteinGoal,
+      fiber: fiberGoal !== journeySource.fiberGoal,
+      steps: stepsGoal !== journeySource.stepsGoal,
+      water: waterGoal !== journeySource.waterGoal,
+      weight: weightGoal !== journeySource.weightGoal,
+    };
+    if (!Object.values(changed).some(Boolean)) { setMessageIsError(false); setMessage('Journey targets already saved.'); return; }
+    const fields = [
+      [changed.rate, fatLossRate], [changed.protein, proteinGoal], [changed.fiber, fiberGoal],
+      [changed.steps, stepsGoal], [changed.water, waterGoal], [changed.weight, weightGoal],
+    ] as const;
     const allowZeroRate = n.profile.goal === 'maintain';
-    const invalid = parsed.some((value, index) => {
-      if (!Number.isFinite(value)) return true;
-      if (index === 0 && allowZeroRate) return value < 0;
-      if (index === 3) return !Number.isInteger(value) || value < 1;
-      return value <= 0;
+    const invalid = fields.some(([isChanged, value], index) => {
+      if (!isChanged) return false;
+      const parsed = Number(value);
+      if (!Number.isFinite(parsed)) return true;
+      if (index === 0 && allowZeroRate) return parsed < 0;
+      if (index === 3) return !Number.isInteger(parsed) || parsed < 1;
+      return parsed <= 0;
     });
-    if (invalid) { setMessageIsError(true); setMessage('Enter valid positive numbers for every journey target. Steps goal is a whole number of at least 1.'); return; }
+    if (invalid) { setMessageIsError(true); setMessage('Enter valid positive numbers for changed journey targets. Steps goal is a whole number of at least 1.'); return; }
     const targetKg = weightKgFromInput(Number(weightGoal), unitSystem);
     const waterMl = waterUnit === 'floz' ? waterMlFromInput(Number(waterGoal), waterUnit) : Number(waterGoal) * 1000;
-    if (Number(proteinGoal) > 500 || Number(fiberGoal) > 200 || Number(stepsGoal) > 30000 || waterMl > 10000 || targetKg < 30 || targetKg > 400 || weeklyRateKgFromInput(Number(fatLossRate), unitSystem) > 1) {
+    if ((changed.protein && Number(proteinGoal) > 500) || (changed.fiber && Number(fiberGoal) > 200)
+      || (changed.steps && Number(stepsGoal) > 30000) || (changed.water && waterMl > 10000)
+      || (changed.weight && (targetKg < 30 || targetKg > 400))
+      || (changed.rate && weeklyRateKgFromInput(Number(fatLossRate), unitSystem) > 1)) {
       setMessageIsError(true);
-      setMessage('Check your journey targets. Protein up to 500 g, fiber up to 200 g, steps up to 30,000, water up to 10 litres and weight goal between 30 and 400 kg.');
+      setMessage('Check your journey targets. Protein up to 500 g. Fiber up to 200 g. Steps up to 30000. Water up to 10 litres. Weight goal between 30 and 400 kg.');
       return;
     }
     void act(async () => {
-    const rawRate = Number(fatLossRate);
-    const weeklyRateKg = n.profile.goal === 'maintain'
-      ? Math.min(1, Math.max(0, weeklyRateKgFromInput(Number.isFinite(rawRate) ? rawRate : 0, unitSystem)))
-      : n.profile.goal === 'gain'
-        ? snapPace(weeklyRateKgFromInput(rawRate || weeklyRateValueKg(0.3, unitSystem), unitSystem), 'gain')
-        : Math.min(1, Math.max(0.05, weeklyRateKgFromInput(rawRate || weeklyRateValueKg(0.5, unitSystem), unitSystem)));
-    const patch: Partial<Profile> = {
-      weeklyRateKg,
-      dailyStepsGoal: Math.max(1, Math.round(Number(stepsGoal) || 1)),
-      targetWeight: Math.max(30, weightKgFromInput(Number(weightGoal) || weightValueKg(n.profile.targetWeight, unitSystem), unitSystem)),
-    };
-    if (proteinGoal !== journeySource.proteinGoal) patch.proteinGoalG = Math.max(20, Math.round(Number(proteinGoal) || n.goals.protein));
-    if (fiberGoal !== journeySource.fiberGoal || n.profile.fiberGoalG !== undefined) patch.fiberGoalG = Math.max(5, Math.round(Number(fiberGoal) || 30));
-    if (waterGoal !== journeySource.waterGoal || n.profile.waterGoalMl !== undefined) patch.waterGoalMl = Math.max(250, Math.round(waterUnit === 'floz' ? waterMlFromInput(Number(waterGoal) || waterValueMl(2500, waterUnit), waterUnit) : (Number(waterGoal) || 2.5) * 1000));
-    await n.updateProfile(patch);
-    setP(prev => ({ ...prev, ...patch }));
-    setSavedGoalProfile(prev => ({ ...prev, ...patch }));
-    // Show the values actually saved after clamping, not the typed text.
-    setFatLossRate(String(Number(weeklyRateValueKg(patch.weeklyRateKg!, unitSystem).toFixed(2))));
-    if (patch.proteinGoalG !== undefined) setProteinGoal(String(patch.proteinGoalG));
-    if (patch.fiberGoalG !== undefined) setFiberGoal(String(patch.fiberGoalG));
-    setStepsGoal(String(patch.dailyStepsGoal));
-    if (patch.waterGoalMl !== undefined) setWaterGoal(String(waterUnit === 'floz' ? Number(waterValueMl(patch.waterGoalMl, waterUnit).toFixed(1)) : Number((patch.waterGoalMl / 1000).toFixed(2))));
-    setWeightGoal(String(Number(weightValueKg(patch.targetWeight!, unitSystem).toFixed(1))));
+      const patch: Partial<Profile> = {};
+      if (changed.rate) {
+        const rawRate = Number(fatLossRate);
+        patch.weeklyRateKg = n.profile.goal === 'maintain'
+          ? Math.min(1, Math.max(0, weeklyRateKgFromInput(rawRate, unitSystem)))
+          : n.profile.goal === 'gain'
+            ? snapPace(weeklyRateKgFromInput(rawRate, unitSystem), 'gain')
+            : Math.min(1, Math.max(0.05, weeklyRateKgFromInput(rawRate, unitSystem)));
+      }
+      if (changed.protein) patch.proteinGoalG = Math.max(20, Math.round(Number(proteinGoal)));
+      if (changed.fiber) patch.fiberGoalG = Math.max(5, Math.round(Number(fiberGoal)));
+      if (changed.steps) patch.dailyStepsGoal = Math.max(1, Math.round(Number(stepsGoal)));
+      if (changed.water) patch.waterGoalMl = Math.max(250, Math.round(waterMl));
+      if (changed.weight) patch.targetWeight = targetKg;
+      await n.updateProfile(patch);
+      setP(prev => ({ ...prev, ...patch }));
+      setSavedGoalProfile(prev => ({ ...prev, ...patch }));
+      if (patch.weeklyRateKg !== undefined) setFatLossRate(String(Number(weeklyRateValueKg(patch.weeklyRateKg, unitSystem).toFixed(2))));
+      if (patch.proteinGoalG !== undefined) setProteinGoal(String(patch.proteinGoalG));
+      if (patch.fiberGoalG !== undefined) setFiberGoal(String(patch.fiberGoalG));
+      if (patch.dailyStepsGoal !== undefined) setStepsGoal(String(patch.dailyStepsGoal));
+      if (patch.waterGoalMl !== undefined) setWaterGoal(String(waterUnit === 'floz' ? Number(waterValueMl(patch.waterGoalMl, waterUnit).toFixed(1)) : Number((patch.waterGoalMl / 1000).toFixed(2))));
+      if (patch.targetWeight !== undefined) setWeightGoal(String(Number(weightValueKg(patch.targetWeight, unitSystem).toFixed(1))));
     }, 'Journey targets saved.');
   };
-
   return (
     <Page keyboardShouldPersistTaps="handled" refreshing={pullRefresh.refreshing} onRefresh={pullRefresh.onRefresh} scrollRef={profileScrollRef} onScrollOffset={(offset) => { profileScrollOffset.current = offset; }} onViewportHeight={(height) => { profileViewportHeight.current = height; }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
@@ -350,15 +376,15 @@ export default function ProfileScreen() {
       <ProfileSection
         id="current-journey"
         title="Current Journey"
-        summary={n.weights.length === 0 ? 'Add your first weight to build your path' : `${goalName} · ${Math.round(journeyDone * 100)}% complete${expectedGoalDate ? ` · Goal ${friendlyJourneyDate(expectedGoalDate)}` : journeyGoalReached(n.profile.goal, latestWeight, goalWeight) ? ' · Goal reached' : ''}`}
+        summary={sortedWeights.length === 0 ? 'Add your first weight to build your path' : `${goalName} · ${Math.round(journeyDone * 100)}% complete${expectedGoalDate ? ` · Goal ${friendlyJourneyDate(expectedGoalDate)}` : journeyGoalReached(n.profile.goal, latestWeight, goalWeight) ? ' · Goal reached' : ''}`}
         icon={<JourneyDirectionIcon goal={n.profile.goal} />}
-        collapsedContent={n.weights.length > 0 ? <CurrentJourneyCollapsed latestWeight={latestWeight} goalWeight={goalWeight} progress={journeyDone} goal={n.profile.goal} unitSystem={unitSystem} /> : undefined}
+        collapsedContent={sortedWeights.length > 0 ? <CurrentJourneyCollapsed latestWeight={latestWeight} goalWeight={goalWeight} progress={journeyDone} goal={n.profile.goal} unitSystem={unitSystem} /> : undefined}
         collapsedContentHeight={50}
         {...sectionProps('current-journey')}
       >
         <CurrentJourneyCard
           goal={n.profile.goal}
-          hasWeight={n.weights.length > 0}
+          hasWeight={sortedWeights.length > 0}
           startWeight={startWeight}
           latestWeight={latestWeight}
           goalWeight={goalWeight}
@@ -372,7 +398,7 @@ export default function ProfileScreen() {
           carbs={n.goals.carbs}
           fat={n.goals.fat}
           onEdit={openEditJourney}
-          onStart={() => router.push('/onboarding')} unitSystem={unitSystem}
+          onStart={() => router.push('/onboarding')} unitSystem={unitSystem} dynamicExtraCalories={n.dynamicExtraCalories}
         />
       </ProfileSection>
 
@@ -415,8 +441,8 @@ export default function ProfileScreen() {
         <Button title="Save journey targets" disabled={busy} onPress={saveJourney} />
       </ProfileSection>
 
-      <ProfileSection id="daily-target" title="Your daily target" summary={finalTargets ? `${finalTargets.calories.toLocaleString()} kcal · protein ${finalTargets.protein} g · carbs ${finalTargets.carbs} g · fat ${finalTargets.fat} g` : 'Add valid details to calculate your target'} badge={goalDirty ? 'Unsaved' : undefined} icon={<Target color={C.pink} size={22} />} {...sectionProps('daily-target')}>
-        {finalTargets ? <View style={{ gap: 4 }}><Text style={{ color: C.coral, fontSize: 34, fontWeight: '900' }}>{finalTargets.calories.toLocaleString()} kcal</Text><Text style={s.sub}>Protein {finalTargets.protein} g · Carbs {finalTargets.carbs} g · Fat {finalTargets.fat} g · Fiber {finalTargets.fiber ?? 30} g · Water {formatWaterMl(finalTargets.waterMl ?? 2500, waterUnit, 'compact')} · Steps {(p.dailyStepsGoal ?? 8000).toLocaleString()}</Text></View> : <Text style={s.sub}>Enter valid details to see your daily target.</Text>}
+      <ProfileSection id="daily-target" title="Your daily target" summary={displayTargets ? `${goalDirty ? 'Preview ' : 'Saved '}${displayTargets.calories.toLocaleString()} kcal · protein ${displayTargets.protein} g · carbs ${displayTargets.carbs} g · fat ${displayTargets.fat} g${!goalDirty && n.dynamicExtraCalories > 0 ? ` · dynamic plus ${n.dynamicExtraCalories.toLocaleString()} kcal today` : ''}` : 'Add valid details to calculate your target'} badge={goalDirty ? 'Unsaved' : undefined} icon={<Target color={C.pink} size={22} />} {...sectionProps('daily-target')}>
+        {displayTargets ? <View style={{ gap: 4 }}><Text style={s.sub}>{goalDirty ? 'Formula preview only. Save to use this target.' : n.dynamicExtraCalories > 0 ? `Saved base target. Dynamic Calories adds ${n.dynamicExtraCalories.toLocaleString()} kcal today for a today target of ${n.goals.calories.toLocaleString()} kcal.` : 'Saved base target.'}</Text><Text style={{ color: C.coral, fontSize: 34, fontWeight: '900' }}>{displayTargets.calories.toLocaleString()} kcal</Text><Text style={s.sub}>Protein {displayTargets.protein} g · Carbs {displayTargets.carbs} g · Fat {displayTargets.fat} g · Fiber {displayTargets.fiber ?? 30} g · Water {formatWaterMl(displayTargets.waterMl ?? 2500, waterUnit, 'compact')} · Steps {((goalDirty ? p.dailyStepsGoal : n.profile.dailyStepsGoal) ?? 8000).toLocaleString()}</Text></View> : <Text style={s.sub}>Enter valid details to see your daily target.</Text>}
         {(() => {
           let maintenanceKcal: number | undefined;
           let floorKcal: number | undefined;
@@ -495,9 +521,11 @@ export default function ProfileScreen() {
               // Merge only the goal fields onto the latest profile, so a
               // photo or journey change made while this form was dirty is
               // not reverted by the stale form snapshot.
-              const merged: Profile = { ...n.profile, displayName };
+              const merged: Profile = { ...n.profile };
               for (const field of GOAL_FIELDS) {
-                if (field !== 'displayName') (merged as unknown as Record<string, unknown>)[field] = p[field];
+                if ((p[field] ?? null) !== (savedGoalProfile[field] ?? null)) {
+                  (merged as unknown as Record<string, unknown>)[field] = field === 'displayName' ? displayName : p[field];
+                }
               }
               if (!Number.isInteger(merged.age) || merged.age < 18 || merged.age > 100) throw new Error('Enter a whole age between 18 and 100.');
               if (merged.dailyStepsGoal !== undefined && (!Number.isInteger(merged.dailyStepsGoal) || merged.dailyStepsGoal < 1 || merged.dailyStepsGoal > 30000)) throw new Error('Steps goal should be a whole number between 1 and 30,000.');
@@ -508,9 +536,9 @@ export default function ProfileScreen() {
               setP(merged);
               setSavedGoalProfile(merged);
               setRawFields({});
-              setFatLossRate(String(Number(weeklyRateValueKg(merged.weeklyRateKg ?? (merged.goal === 'gain' ? 0.3 : 0.5), unitSystem).toFixed(2))));
-              setStepsGoal(String(merged.dailyStepsGoal ?? 8000));
-              setWeightGoal(String(Number(weightValueKg(merged.targetWeight, unitSystem).toFixed(1))));
+              if (merged.weeklyRateKg !== savedGoalProfile.weeklyRateKg) setFatLossRate(String(Number(weeklyRateValueKg(merged.weeklyRateKg ?? (merged.goal === 'gain' ? 0.3 : 0.5), unitSystem).toFixed(2))));
+              if (merged.dailyStepsGoal !== savedGoalProfile.dailyStepsGoal) setStepsGoal(String(merged.dailyStepsGoal ?? 8000));
+              if (merged.targetWeight !== savedGoalProfile.targetWeight) setWeightGoal(String(Number(weightValueKg(merged.targetWeight, unitSystem).toFixed(1))));
             }, 'Your goals are updated.')} />
           </View>
         )}

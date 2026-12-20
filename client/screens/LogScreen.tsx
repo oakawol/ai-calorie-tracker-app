@@ -25,7 +25,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import FoodCamera from '../FoodCamera';
 import { FoodLibrary } from '../FoodLibrary';
 import Deferred from '../Deferred';
-import { waterTotalMl } from '../HydrationCard';
+import { waterIsFloor, waterTotalMl } from '../HydrationCard';
 import MicronutrientsCard, { microSummary, useFoodCatalogueReady } from '../MicronutrientsCard';
 import PrivateMealPhoto from '../PrivateMealPhoto';
 import FastImage from '../FastImage';
@@ -1015,21 +1015,32 @@ export default function LogScreen() {
     if (!food || !scaled || !editName.trim()) return null;
     const unitText = unit === 'gram' ? qty + ' gram' : unit === 'piece' ? qty + (qty === 1 ? ' piece' : ' pieces') : qty + ' ' + baseQuantity.plateLabel.toLowerCase() + (qty === 1 ? '' : 's');
     const corrected = correctedBarcodeFood();
-    const fiber = baseExtras.fiber === undefined ? undefined : Math.round(baseExtras.fiber * multiplier * 10) / 10;
-    const sugar = baseExtras.sugar === undefined ? undefined : Math.round(baseExtras.sugar * multiplier * 10) / 10;
+    const exactUntouched = multiplier === 1 && effectiveCookingStyle === 'normal';
+    const fiber = baseExtras.fiber === undefined ? undefined
+      : exactUntouched && baseExtras.fiber === food.fiber ? food.fiber
+      : Math.round(baseExtras.fiber * multiplier * 10) / 10;
+    const sugar = baseExtras.sugar === undefined ? undefined
+      : exactUntouched && baseExtras.sugar === food.sugar ? food.sugar
+      : Math.round(baseExtras.sugar * multiplier * 10) / 10;
     const missingBeforeEdit = canonicalMissingNutrients(food.missingNutrients);
     const micronutrients = Object.fromEntries(Object.entries(food.micronutrients ?? {})
       .filter(([key, value]) => key !== 'fiber_g' && key !== 'sugar_g'
         && !(key === 'sodium_mg' && food.sodiumMg === undefined && missingBeforeEdit.has('sodium'))
         && !(key === 'saturated_fat_g' && food.saturatedFat === undefined && missingBeforeEdit.has('saturated fat'))
         && Number.isFinite(value) && value >= 0)
-      .map(([key, value]) => [key, Math.round(value * multiplier * 1000) / 1000]));
+      .map(([key, value]) => [key, exactUntouched ? value : Math.round(value * multiplier * 1000) / 1000]));
     if (fiber !== undefined) micronutrients.fiber_g = fiber;
     if (sugar !== undefined) micronutrients.sugar_g = sugar;
     const baseGrams = baseQuantity.grams;
-    const finalGrams = baseGrams ? Math.round(baseGrams * multiplier * 10) / 10 : undefined;
-    const sodiumMg = food.sodiumMg !== undefined ? Math.round(food.sodiumMg * multiplier) : undefined;
-    const saturatedFat = food.saturatedFat !== undefined ? Math.round(food.saturatedFat * multiplier * 10) / 10 : undefined;
+    const finalGrams = baseGrams ? exactUntouched && food.servingGrams !== undefined ? food.servingGrams : Math.round(baseGrams * multiplier * 10) / 10 : undefined;
+    const sodiumMg = food.sodiumMg !== undefined ? exactUntouched ? food.sodiumMg : Math.round(food.sodiumMg * multiplier) : undefined;
+    const saturatedFat = food.saturatedFat !== undefined ? exactUntouched ? food.saturatedFat : Math.round(food.saturatedFat * multiplier * 10) / 10 : undefined;
+    const exactMacros = exactUntouched ? {
+      calories: baseMacros.calories === food.macros.calories ? food.macros.calories : scaled.calories,
+      protein: baseMacros.protein === food.macros.protein ? food.macros.protein : scaled.protein,
+      carbs: baseMacros.carbs === food.macros.carbs ? food.macros.carbs : scaled.carbs,
+      fat: baseMacros.fat === food.macros.fat ? food.macros.fat : scaled.fat,
+    } : scaled;
     const nutritionChanged = baseMacros.calories !== food.macros.calories
       || baseMacros.protein !== food.macros.protein
       || baseMacros.carbs !== food.macros.carbs
@@ -1037,8 +1048,10 @@ export default function LogScreen() {
       || baseExtras.fiber !== food.fiber
       || baseExtras.sugar !== food.sugar
       || effectiveCookingStyle !== 'normal';
-    const per100 = finalGrams
-      ? recalculatedPer100g(scaled, { fiber, sugar, sodiumMg, saturatedFat }, finalGrams)
+    const per100 = exactUntouched && !nutritionChanged && food.nutritionPer100g
+      ? food.nutritionPer100g
+      : finalGrams
+      ? recalculatedPer100g(exactMacros, { fiber, sugar, sodiumMg, saturatedFat }, finalGrams)
       : corrected
         ? corrected.nutritionPer100g
         : nutritionChanged ? undefined : food.nutritionPer100g;
@@ -1054,16 +1067,16 @@ export default function LogScreen() {
       serving: multiplier === 1
         ? food.serving
         : Math.round(multiplier * 100) / 100 + ' × ' + food.serving.replace(/^\s*[\d.]+\s*×\s*/, '').replace(/\s*\([^)]*\)\s*$/, '') + ' (' + unitText + ')',
-      ...(baseGrams ? { servingGrams: Math.round(baseGrams * multiplier * 10) / 10 } : { servingGrams: undefined }),
-      macros: scaled,
-      ingredients: scaleIngredientEstimates(food.ingredients, multiplier),
+      ...(baseGrams ? { servingGrams: finalGrams } : { servingGrams: undefined }),
+      macros: exactMacros,
+      ingredients: exactUntouched ? food.ingredients : scaleIngredientEstimates(food.ingredients, multiplier),
       fiber,
       sugar,
       sodiumMg,
       saturatedFat,
       ...(Object.keys(micronutrients).length ? { micronutrients } : { micronutrients: undefined }),
       missingNutrients,
-      ...(food.waterMl !== undefined ? { waterMl: Math.round(food.waterMl * multiplier) } : { waterMl: undefined }),
+      ...(food.waterMl !== undefined ? { waterMl: exactUntouched ? food.waterMl : Math.round(food.waterMl * multiplier) } : { waterMl: undefined }),
       favorite,
     };
   };
@@ -1756,7 +1769,7 @@ export default function LogScreen() {
     {nutrientCard('Carbs', formatMacroGrams(total.carbs), 'of ' + formatMacroGrams(selectedGoals.carbs), selectedGoals.carbs ? total.carbs / selectedGoals.carbs : 0, C.blue, false, 3)}
     {nutrientCard('Fats', formatMacroGrams(total.fat), 'of ' + formatMacroGrams(selectedGoals.fat), selectedGoals.fat ? total.fat / selectedGoals.fat : 0, C.yellow, false, 4)}
     {nutrientCard('Sugar', micros.rows.find(row => row.key === 'sugar_g')?.known ? (micros.rows.find(row => row.key === 'sugar_g')!.coveragePct < 100 ? '≥' : '') + formatMacroGrams(micros.sugarG) : 'Unknown', micros.rows.find(row => row.key === 'sugar_g')?.known ? 'of 50 g guide · ' + micros.rows.find(row => row.key === 'sugar_g')!.coveragePct + '% known' : 'not enough data', micros.sugarG / 50, C.pink, false, 5)}
-    {nutrientCard('Water', formatWaterMl(waterTotal, n.appSettings.waterUnit, 'compact'), 'of ' + formatWaterMl(waterGoal, n.appSettings.waterUnit, 'compact') + ' total', waterGoal ? waterTotal / waterGoal : 0, C.blue, false, 6)}
+    {nutrientCard('Water', (waterIsFloor(entries) ? '≥' : '') + formatWaterMl(waterTotal, n.appSettings.waterUnit, 'compact'), 'of ' + formatWaterMl(waterGoal, n.appSettings.waterUnit, 'compact') + (waterIsFloor(entries) ? ' floor total' : ' total'), waterGoal ? waterTotal / waterGoal : 0, C.blue, false, 6)}
   </View>;
 
   const nutritionMealCards = MEALS.map((m, mealIndex) => {

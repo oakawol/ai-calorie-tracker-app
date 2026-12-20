@@ -41,11 +41,13 @@ function DiceFace({ value, color, size = 54 }: { value: number | null; color: st
   );
 }
 
-export default function ChatGameCard({ game, me, busy, onAction }: {
+export default function ChatGameCard({ game, me, busy, onAction, onReopen, namesByUserId }: {
   game: ChatGameState;
   me: string;
   busy: boolean;
   onAction: (action: ChatGameAction) => void;
+  onReopen?: () => void;
+  namesByUserId?: Record<string, string>;
 }) {
   const { colors, isDark: dark } = useAppTheme();
   const [guess, setGuess] = useState('');
@@ -93,11 +95,20 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
     return () => clearTimeout(timer);
   }, [pending]);
   const effectiveBusy = busy || pending;
-  const status = isChatGameInviteExpired(game, Date.now()) ? 'expired' : game.status;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    setNow(Date.now());
+    if (game.status !== 'invited' || game.expiresAt <= Date.now()) return undefined;
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(game.expiresAt - Date.now() + 50, 2147483647));
+    return () => clearTimeout(timer);
+  }, [game.expiresAt, game.status, game.version]);
+  const status = isChatGameInviteExpired(game, now) ? 'expired' : game.status;
+  const hostName = namesByUserId?.[game.hostId]?.trim() || game.hostName;
+  const guestName = game.guestId ? namesByUserId?.[game.guestId]?.trim() || game.guestName : game.guestName;
   const side = chatGameSide(game, me);
   const board = game.board;
   const label = CHAT_GAME_LABELS[game.gameType];
-  const nameOf = (value: ChatGameSide | null | undefined) => (value === 'host' ? game.hostName || 'Player one' : value === 'guest' ? game.guestName || 'Player two' : 'Player');
+  const nameOf = (value: ChatGameSide | null | undefined) => (value === 'host' ? hostName || 'Player one' : value === 'guest' ? guestName || 'Player two' : 'Player');
   const myTurn = status === 'active' && !!side && board.turn === side;
   const glass = Platform.OS === 'android' ? (dark ? '#16161C' : '#FFFFFF') : dark ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.62)';
   const line = dark ? 'rgba(255,255,255,0.14)' : 'rgba(15,15,25,0.10)';
@@ -115,7 +126,7 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
     if (status === 'invited') {
       if (side === 'host') return 'Waiting for a player to accept';
       if (game.declinedBy.includes(me)) return 'You declined this invite';
-      return `${game.hostName} invited you to play`;
+      return `${hostName} invited you to play`;
     }
     if (status === 'declined') return 'Invite declined';
     if (status === 'expired') return 'Invite expired';
@@ -390,7 +401,7 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
           })}
         </View>
         <Text style={{ color: colors.muted, fontSize: 12.5, textAlign: 'center' }}>
-          Pairs {game.hostName} {board.pairs?.host ?? 0} · {game.guestName || 'Player two'} {board.pairs?.guest ?? 0}
+          Pairs {hostName} {board.pairs?.host ?? 0} · {guestName || 'Player two'} {board.pairs?.guest ?? 0}
         </Text>
       </View>
     );
@@ -426,7 +437,7 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
 
         {!!game.guestId && (
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, backgroundColor: cellBg, borderWidth: 1, borderColor: line }}>
-            <Text numberOfLines={1} style={{ flex: 1, color: HOST_COLOR, fontSize: 12.5, fontWeight: '900' }}>{game.hostName}</Text>
+            <Text numberOfLines={1} style={{ flex: 1, color: HOST_COLOR, fontSize: 12.5, fontWeight: '900' }}>{hostName}</Text>
             <Text style={{ color: colors.text, fontSize: 15, fontWeight: '900', fontVariant: ['tabular-nums'] }}>
               {game.score.host} : {game.score.guest}
             </Text>
@@ -436,10 +447,34 @@ export default function ChatGameCard({ game, me, busy, onAction }: {
 
         {renderBoard()}
 
-        {status === 'invited' && !!me && side !== 'host' && !game.declinedBy.includes(me) && (
+        {status === 'invited' && !!me && side !== 'host' && (
           <View style={{ flexDirection: 'row', gap: 8 }}>
-            {button('Decline', { type: 'decline' })}
-            {button('Accept', { type: 'accept' }, true)}
+            {!game.declinedBy.includes(me) && button('Decline', { type: 'decline' })}
+            {button(game.declinedBy.includes(me) ? 'Accept invite' : 'Accept', { type: 'accept' }, true)}
+          </View>
+        )}
+        {(status === 'declined' || status === 'expired' || status === 'abandoned') && !!me && !!onReopen && (
+          <View style={{ flexDirection: 'row' }}>
+            <FeedbackPressable
+              accessibilityRole="button"
+              accessibilityLabel="Reopen game invite"
+              disabled={effectiveBusy}
+              onPress={() => {
+                if (effectiveBusy) return;
+                void hapticStrongSelection();
+                pendingRef.current = { version: game.version, game, sawDifferent: false, sawBusy: false };
+                setPending(true);
+                onReopen();
+              }}
+              style={{
+                flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 44,
+                borderRadius: 999, paddingHorizontal: 14, paddingVertical: 10,
+                backgroundColor: HOST_COLOR, borderWidth: 1, borderColor: HOST_COLOR,
+                opacity: effectiveBusy ? 0.45 : 1,
+              }}
+            >
+              <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '900' }}>Reopen invite</Text>
+            </FeedbackPressable>
           </View>
         )}
         {status === 'invited' && side === 'host' && (

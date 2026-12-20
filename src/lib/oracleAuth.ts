@@ -1,5 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { stripJpegMetadataBase64 } from '../../shared/mealPhoto';
 import { sha256 } from '../../shared/sha256';
 
@@ -13,16 +13,50 @@ const OPTIONS: SecureStore.SecureStoreOptions = {
 let webToken: string | null = null;
 let tokenWriteQueue: Promise<unknown> = Promise.resolve();
 
+// Memory cache for the session token. Every API call used to cross the
+// native bridge into secure storage. Now storage is read once per
+// session. Writes and clears update memory at once. Going to the
+// background marks the cache stale, so the next read is fresh from
+// storage and a token changed outside this screen is picked up.
+// undefined means unknown. null means known signed out.
+let cachedToken: string | null | undefined;
+let tokenGeneration = 0;
+let tokenWriteGeneration = 0;
+let tokenReadInFlight: Promise<string | null> | null = null;
+
 export interface OracleUser { id: string; email: string }
 
-async function readToken(): Promise<string | null> {
+async function readTokenFromStore(): Promise<{ token: string | null; ok: boolean }> {
   if (Platform.OS === 'web') {
-    try { return window.localStorage.getItem(TOKEN_KEY); } catch { return webToken; }
+    try { return { token: window.localStorage.getItem(TOKEN_KEY), ok: true }; } catch { return { token: webToken, ok: true }; }
   }
-  try { return await SecureStore.getItemAsync(TOKEN_KEY, OPTIONS); } catch { return null; }
+  try { return { token: await SecureStore.getItemAsync(TOKEN_KEY, OPTIONS), ok: true }; } catch { return { token: null, ok: false }; }
+}
+async function readToken(): Promise<string | null> {
+  return (await readTokenFromStore()).token;
 }
 async function getToken(): Promise<string | null> {
-  return readToken();
+  if (cachedToken !== undefined) return cachedToken;
+  if (tokenReadInFlight) return tokenReadInFlight;
+  const generation = tokenGeneration;
+  const holder: { job?: Promise<string | null> } = {};
+  const job = (async () => {
+    const { token, ok } = await readTokenFromStore();
+    // A failed read is not proof of signed out. Only cache a real read.
+    // A write, clear or background trip during the read wins over it.
+    if (tokenGeneration === generation) {
+      if (ok) cachedToken = token;
+      return token;
+    }
+    if (cachedToken !== undefined) return cachedToken;
+    if (tokenReadInFlight === holder.job) tokenReadInFlight = null;
+    return getToken();
+  })();
+  holder.job = job;
+  tokenReadInFlight = job;
+  const clear = () => { if (tokenReadInFlight === job) tokenReadInFlight = null; };
+  void job.then(clear, clear);
+  return job;
 }
 async function writeToken(token: string | null): Promise<void> {
   if (Platform.OS === 'web') {
@@ -34,18 +68,60 @@ async function writeToken(token: string | null): Promise<void> {
   else await SecureStore.deleteItemAsync(TOKEN_KEY, OPTIONS);
 }
 async function setToken(token: string | null): Promise<void> {
+  tokenGeneration += 1;
+  tokenWriteGeneration += 1;
+  cachedToken = token;
   const pending = tokenWriteQueue.catch(() => undefined).then(() => writeToken(token));
   tokenWriteQueue = pending;
-  await pending;
+  try {
+    await pending;
+  } catch (error) {
+    // Storage did not take it. Drop the memory copy so the next read
+    // is fresh, unless a newer token already replaced this one.
+    if (cachedToken === token) {
+      tokenGeneration += 1;
+      cachedToken = undefined;
+    }
+    throw error;
+  }
 }
 async function clearTokenIfSame(usedToken: string | null): Promise<void> {
   if (!usedToken) return;
+  // A newer token in memory means this clear is for a dead session.
+  // Keep the new one and skip storage work.
+  if (cachedToken !== undefined && cachedToken !== usedToken) return;
+  const writeGeneration = tokenWriteGeneration;
   const pending = tokenWriteQueue.catch(() => undefined).then(async () => {
-    if (await readToken() === usedToken) await writeToken(null);
+    // A newer write was queued after this clear. Its intent wins.
+    if (tokenWriteGeneration !== writeGeneration) return;
+    const shouldClear = cachedToken !== undefined
+      ? cachedToken === usedToken
+      : await readToken() === usedToken;
+    if (!shouldClear || tokenWriteGeneration !== writeGeneration) return;
+    // Already inside the write queue, so write directly here.
+    // Calling setToken would queue behind this job and deadlock.
+    tokenGeneration += 1;
+    cachedToken = null;
+    try {
+      await writeToken(null);
+    } catch {
+      if (cachedToken === null) {
+        tokenGeneration += 1;
+        cachedToken = undefined;
+      }
+    }
   });
   tokenWriteQueue = pending;
   await pending.catch(() => undefined);
 }
+try {
+  AppState?.addEventListener?.('change', state => {
+    if (state === 'active') return;
+    tokenGeneration += 1;
+    cachedToken = undefined;
+    tokenReadInFlight = null;
+  });
+} catch { /* No app state in this runtime. Cache still updates on writes. */ }
 async function call(path: string, init: RequestInit = {}, auth = false, timeoutMs = 30000, messages?: { timeout: string; network: string }, knownToken?: string): Promise<Record<string, unknown>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(init.headers as Record<string, string> | undefined) };
   let usedToken: string | null = null;

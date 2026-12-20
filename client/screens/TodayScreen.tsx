@@ -17,7 +17,7 @@ import ListChecks from 'lucide-react-native/icons/list-checks';
 import MoonStar from 'lucide-react-native/icons/moon-star';
 import Sparkles from 'lucide-react-native/icons/sparkles';
 import Trash2 from 'lucide-react-native/icons/trash-2';
-import HydrationCard, { waterTotalMl } from '../HydrationCard';
+import HydrationCard, { waterIsFloor, waterTotalMl } from '../HydrationCard';
 import Deferred from '../Deferred';
 import { LowChips, microSummary, useFoodCatalogueReady } from '../MicronutrientsCard';
 import StepsDetailModal from '../StepsDetailModal';
@@ -222,6 +222,7 @@ export default function TodayScreen() {
     }, 30000);
     return () => clearInterval(timer);
   }, []);
+  useEffect(() => { setHealth(null); }, [clock.date, owner]);
   const refreshHealth = useCallback(async () => {
     const request = ++healthRequestRef.current;
     try {
@@ -248,6 +249,7 @@ export default function TodayScreen() {
   const total = useMemo(() => sumMacros(entries), [entries]);
   const goal = n.goals;
   const waterTotal = useMemo(() => waterTotalMl(n.waterLogs, entries, today), [entries, n.waterLogs, today]);
+  const waterFloor = waterIsFloor(entries);
   const waterGoal = useMemo(() => resolveWaterGoalMl(n.profile, goal), [goal, n.profile]);
   const fiberGoal = useMemo(() => {
     if (goal.fiber) return goal.fiber;
@@ -271,8 +273,8 @@ export default function TodayScreen() {
     { label: 'Calories', value: Math.round(total.calories).toLocaleString() + ' / ' + goal.calories.toLocaleString(), fraction: goal.calories ? total.calories / goal.calories : 0, done: goal.calories > 0 && total.calories >= goal.calories * 0.9 && total.calories <= goal.calories * 1.1, color: C.blue },
     { label: 'Protein', value: formatMacroPair(total.protein, goal.protein), fraction: goal.protein ? total.protein / goal.protein : 0, done: total.protein >= goal.protein, color: C.peach },
     { label: 'Steps', value: steps === null ? 'goal ' + stepsGoal.toLocaleString() : steps.toLocaleString() + ' / ' + stepsGoal.toLocaleString(), fraction: steps === null ? 0 : steps / Math.max(1, stepsGoal), done: steps !== null && steps >= stepsGoal, color: C.red },
-    { label: 'Water', value: formatWaterPairMl(waterTotal, waterGoal, n.appSettings.waterUnit), fraction: waterGoal ? waterTotal / waterGoal : 0, done: waterTotal >= waterGoal, color: C.blue },
-  ], [goal.calories, goal.protein, n.appSettings.waterUnit, steps, stepsGoal, total.calories, total.protein, waterGoal, waterTotal]);
+    { label: 'Water', value: (waterFloor ? '≥' : '') + formatWaterPairMl(waterTotal, waterGoal, n.appSettings.waterUnit), fraction: waterGoal ? waterTotal / waterGoal : 0, done: waterTotal >= waterGoal, color: C.blue },
+  ], [goal.calories, goal.protein, n.appSettings.waterUnit, steps, stepsGoal, total.calories, total.protein, waterFloor, waterGoal, waterTotal]);
   const doneCount = targets.filter(t => t.done).length;
   const completedGoals = targets.filter(t => t.done).map(t => t.label).join('|');
   useEffect(() => {
@@ -323,7 +325,7 @@ export default function TodayScreen() {
     ['Carbs', total.carbs, goal.carbs, C.blue, formatMacroPair(total.carbs, goal.carbs)],
     ['Fats', total.fat, goal.fat, C.yellow, formatMacroPair(total.fat, goal.fat)],
     ['Sugar', micros.sugarG, 50, C.pink, sugarDisplay],
-    ['Water', waterTotal, waterGoal, C.blue, formatWaterPairMl(waterTotal, waterGoal, n.appSettings.waterUnit)],
+    ['Water', waterTotal, waterGoal, C.blue, (waterFloor ? '≥' : '') + formatWaterPairMl(waterTotal, waterGoal, n.appSettings.waterUnit)],
   ] as const;
 
   // Stable so the memoised routines card below only rerenders when its own
@@ -544,7 +546,7 @@ export default function TodayScreen() {
             <Text style={{ color: C.text, fontSize: 22, fontWeight: '900' }}>Resources</Text>
             {[
               ['Protein first', 'Build each meal around a protein source. It protects muscle while fat comes off.'],
-              ['Water with food counts', 'Dal, curd, fruit and soups add water too. Your total already includes food water.'],
+              ['Water with food counts', 'Logged water plus known food water count in your total. Food water is unknown for many meals so log drinks and soups as water too.'],
               ['Steps beat perfection', 'Short walks after meals help more than one heroic day followed by rest.'],
               ['Honest diary wins', 'Confirm a day only when everything is logged. Coach decisions stay true.'],
             ].map(([title, note]) => <View key={title} style={{ gap: 2 }}>

@@ -10,6 +10,7 @@ import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, not
 import { subscribeSocialUnread } from '../shared/socialUnread';
 import { getHealthStatus, readHealthSummary } from '../src/services/healthKit';
 import { localDate } from '../shared/dates';
+import { roomDisplayTitle } from '../shared/chatProfile';
 
 // Inactive is a banner or a call screen over the app. The person is
 // still here. Only background means they left.
@@ -115,19 +116,7 @@ export default function ChatNotificationBridge() {
     if (!signedIn) return;
     void registerChatNotifications({ ask: Platform.OS === 'android' }).catch(() => undefined);
     void refreshNtfyCompanionStatus().catch(() => undefined);
-    let roomLookup: Promise<{ rooms: Awaited<ReturnType<typeof listRooms>>['rooms']; me: string }> | null = null;
-    let roomLookupAt = 0;
-    const lookupRooms = () => {
-      const now = Date.now();
-      if (!roomLookup || now - roomLookupAt > 5000) {
-        roomLookupAt = now;
-        roomLookup = listRooms().catch(error => {
-          roomLookup = null;
-          throw error;
-        });
-      }
-      return roomLookup;
-    };
+    const lookupRooms = () => listRooms();
     // Silent music invites arrive as a small suppress event just
     // before the music state. Remember those invite ids so the
     // local banner stays quiet on a phone with no push token.
@@ -149,7 +138,9 @@ export default function ChatNotificationBridge() {
         if (invite && !suppressedMusicInvites.has(invite.id)) {
           void lookupRooms().then(({ rooms, me }) => {
             if (ownerRef.current !== capturedOwner || (me && me !== capturedOwner)) return undefined;
-            return notifyMusicInvite(event.roomId, invite, capturedOwner, { muted: rooms.find(item => item.id === event.roomId)?.muted });
+            const room = rooms.find(item => item.id === event.roomId);
+            if (!room) return undefined;
+            return notifyMusicInvite(event.roomId, invite, capturedOwner, { muted: room.muted });
           }).catch(() => undefined);
         }
         return;
@@ -173,7 +164,8 @@ export default function ChatNotificationBridge() {
         .then(({ rooms, me }) => {
           if (ownerRef.current !== capturedOwner || (me && me !== capturedOwner)) return undefined;
           const room = rooms.find(item => item.id === event.roomId);
-          return notifyChatMessage(room?.name ?? 'Chat', event.message, me, { muted: room?.muted, mentionNotifications: room?.mentionNotifications });
+          if (!room) return undefined;
+          return notifyChatMessage(roomDisplayTitle(room, me), event.message, me, { muted: room?.muted, mentionNotifications: room?.mentionNotifications });
         })
         // No room lookup means mute state is unknown. Staying quiet
         // is safer than banner-ing a muted room.

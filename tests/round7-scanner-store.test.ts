@@ -151,7 +151,7 @@ describe('round seven scanner owner and confirm wiring', () => {
 
   it('edited macros recalc per100 and caps name the field and limit', () => {
     const logScreen = read('client/screens/LogScreen.tsx');
-    expect(logScreen).toContain('recalculatedPer100g(scaled, { fiber, sugar, sodiumMg, saturatedFat }, finalGrams)');
+    expect(logScreen).toContain('recalculatedPer100g(exactMacros, { fiber, sugar, sodiumMg, saturatedFat }, finalGrams)');
     expect(logScreen).toContain('nutritionChanged ? undefined : food.nutritionPer100g');
     expect(logScreen).toContain('missingNutrientsAfterEdit(food, fiber, sugar)');
     expect(logScreen).toContain('cannot be more than the food weight');
@@ -197,7 +197,7 @@ describe('round seven store and auth wiring', () => {
   it('old 401 clears only the same stored token', () => {
     const auth = read('src/lib/oracleAuth.ts');
     expect(auth).toContain('tokenWriteQueue');
-    expect(auth).toContain('if (await readToken() === usedToken) await writeToken(null)');
+    expect(auth).toContain('await readToken() === usedToken');
     expect(auth).toContain('if (auth && response.status === 401) await clearTokenIfSame(usedToken)');
     expect(auth).not.toContain('await setToken(null)');
   });

@@ -183,7 +183,7 @@ describe('multi ingredient macro validation', () => {
     expect(component).toContain('Sugar {item.sugar_g === undefined');
     expect(component).toContain('useAppTheme');
     expect(screen).toContain('<IngredientBreakdown');
-    expect(screen).toContain('ingredients: scaleIngredientEstimates(food.ingredients, multiplier)');
+    expect(screen).toContain('ingredients: exactUntouched ? food.ingredients : scaleIngredientEstimates(food.ingredients, multiplier)');
     expect(voiceCard).toContain("foodFromScannerEstimate(result, { kind: 'voice' })");
     expect(voiceCard).toContain('<IngredientBreakdown');
     expect(readFileSync('shared/scannerFood.ts', 'utf8')).toContain('isMixed || isHomeMeal || (!needsPackWeight && !searchedPacket)');

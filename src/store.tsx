@@ -22,7 +22,7 @@ import { DEFAULT_APP_SETTINGS, emptyExtras, foodSnapshot, type AccountData } fro
 import { clearAvatarCache, setActiveAvatarCacheAccount } from './lib/avatarCache';
 import { clearChatMediaCache, setActiveChatMediaCacheAccount } from './lib/chatMediaCache';
 import { clearPrivatePhotoCache, removeCachedPrivatePhoto, seedCachedPrivatePhoto, setActivePrivatePhotoCacheAccount } from './lib/privatePhotoCache';
-import { diaryDateFor, dynamicCalorieGoals, mergeWeightsByHealthPriority, normalizeAppSettings, resolveDynamicCalories } from '../shared/appSettingsLogic';
+import { ageToSyncFromDob, diaryDateFor, dynamicCalorieGoals, isValidWeightKg, mergeWeightsByHealthPriority, normalizeAppSettings, resolveDynamicCalories } from '../shared/appSettingsLogic';
 import { sha256 } from '../shared/sha256';
 import { playCelebrationChime, playPopSound, setSoundSettings } from './utils/sounds';
 import { mergeFoodLogUpdate, updateFoodHistoryForEdit, type FoodLogPatch } from '../shared/chatActions';
@@ -216,7 +216,7 @@ function goalsForWeightChange(current: AccountData, profile: Profile): Goals {
 }
 function latestPastWeight(weights: readonly WeightLog[], today: string): WeightLog | undefined {
   return [...weights]
-    .filter(entry => entry.date <= today && Number.isFinite(entry.weight) && entry.weight > 0)
+    .filter(entry => entry.date <= today && isValidWeightKg(entry.weight))
     .sort((a, b) => a.date.localeCompare(b.date))
     .at(-1);
 }
@@ -258,9 +258,13 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const setMealAddStatus = useCallback((status: MealAddStatus | null) => { mealAddStatusRef.current = status; setMealAddStatusState(status); }, []);
   const [error, setError] = useState<string | null>(null);
   const [healthSyncMessage, setHealthSyncMessage] = useState<string | null>(null);
-  const [healthSteps, setHealthSteps] = useState<number | null>(null);
+  const [healthStepsState, setHealthStepsState] = useState<{ owner: string | null; date: string; steps: number | null } | null>(null);
+  const [calendarDate, setCalendarDate] = useState(localDate());
+  const healthSteps = healthStepsState && healthStepsState.owner === (user?.id ?? null) && healthStepsState.date === calendarDate
+    ? healthStepsState.steps : null;
   const coachPending = useRef(false);
   const healthSyncing = useRef(false);
+  const healthSyncQueued = useRef<boolean | null>(null);
   const [foregroundTick, setForegroundTick] = useState(0);
   const revision = useRef(0);
   const persistQueue = useRef(Promise.resolve());
@@ -660,7 +664,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         clearPrivatePhotoCache(userRef.current.id);
       }
       diaryLoadedRef.current = false;
-      setHealthSteps(null);
+      setHealthStepsState(null);
     }
     setActiveAvatarCacheAccount(oracleUser.id);
     setActiveChatMediaCacheAccount(oracleUser.id);
@@ -917,7 +921,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     diaryRemoteExistsRef.current = false;
     diaryAncestorRef.current = null;
     diaryBaseLoadTurnRef.current = null;
-    setHealthSteps(null);
+    setHealthStepsState(null);
     setHealthSyncMessage(null);
     const turn = ++revision.current;
     setAuthKind('guest');
@@ -965,6 +969,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       else await loadGuestAccount();
     })();
     const rollDate = () => {
+      setCalendarDate(current => current === localDate() ? current : localDate());
       const next = diaryDateFor(new Date(), dataRef.current.appSettings.dayCutoffHour);
       if (next !== todayRef.current) {
         setSelectedDate(current => current === todayRef.current ? next : current);
@@ -1071,6 +1076,29 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     void playPopSound();
     void hapticFoodUploaded().then(() => { if (extended || reached) { void playCelebrationChime(); return hapticGoalCelebration(); } }).catch(() => {});
   }
+  useEffect(() => {
+    if (!ready || !diaryLoadedRef.current || !data.profile.onboardingCompleted) return;
+    const owner = user?.id;
+    const turn = revision.current;
+    const currentAge = data.profile.age;
+    let active = true;
+    void AsyncStorage.getItem(`oakawol.settings.local.v2.${sha256(owner || 'guest').slice(0, 24)}`)
+      .then(async raw => {
+        if (!active || !raw || turn !== revision.current || userRef.current?.id !== owner) return;
+        let dob = '';
+        try { dob = String((JSON.parse(raw) as { dob?: string }).dob ?? ''); } catch { return; }
+        const nextAge = ageToSyncFromDob(dob.trim(), currentAge);
+        if (nextAge === null || dataRef.current.profile.age !== currentAge) return;
+        await mutate(current => {
+          if (current.profile.age !== currentAge) return current;
+          const profile = { ...current.profile, age: nextAge };
+          return { ...current, profile, goals: goalsForProfilePatch(current, profile, { age: nextAge }) };
+        });
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, foregroundTick, calendarDate, user?.id, data.profile.age, data.profile.onboardingCompleted]);
   async function healthWrite(action: () => Promise<void>, owner = userRef.current?.id) {
     try { await action(); } catch { if (owner === userRef.current?.id) setHealthSyncMessage(`Your diary is saved. ${HEALTH_PROVIDER_NAME} needs another sync; try Sync now in Settings.`); }
   }
@@ -1176,28 +1204,39 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     await syncHealthInternal(false).catch(() => undefined);
   }
   async function syncHealthInternal(manual = true): Promise<void> {
-    if (sessionExpiredOwnerRef.current) {
-      if (manual) throw new Error('Your session expired. Sign in again from Profile to resume sync.');
-      return;
-    }
-    if (healthSyncing.current) return;
-    const owner = userRef.current?.id; const turn = revision.current;
-    const status = await getHealthStatus(owner).catch(() => null);
-    if (!status?.available || !status.enabled) {
-      if (turn === revision.current) setHealthSteps(null);
-      if (manual) throw new Error(status?.message ?? `${HEALTH_PROVIDER_NAME} is unavailable.`);
+    if (healthSyncing.current) {
+      healthSyncQueued.current = Boolean(healthSyncQueued.current || manual);
       return;
     }
     healthSyncing.current = true;
-    setHealthSyncMessage(`Syncing ${HEALTH_PROVIDER_NAME}…`);
+    const owner = userRef.current?.id; const turn = revision.current;
     try {
+      if (sessionExpiredOwnerRef.current) {
+        if (manual) throw new Error('Your session expired. Sign in again from Profile to resume sync.');
+        return;
+      }
+      const status = await getHealthStatus(owner).catch(() => null);
+      if (turn !== revision.current) {
+        healthSyncQueued.current = Boolean(healthSyncQueued.current || manual);
+        return;
+      }
+      if (!status?.available || !status.enabled) {
+        setHealthStepsState({ owner: owner ?? null, date: localDate(), steps: null });
+        if (manual) throw new Error(status?.message ?? `${HEALTH_PROVIDER_NAME} is unavailable.`);
+        return;
+      }
+      setHealthSyncMessage(`Syncing ${HEALTH_PROVIDER_NAME}…`);
       await flushHealthDeletes(owner);
+      const stepsDate = localDate();
       const [imported, summary] = await Promise.all([
         readHealthWeights(90, owner),
-        readHealthSummary(localDate(), owner).catch(() => null),
+        readHealthSummary(stepsDate, owner).catch(() => null),
       ]);
-      if (turn !== revision.current) return;
-      setHealthSteps(summary?.steps ?? null);
+      if (turn !== revision.current) {
+        healthSyncQueued.current = Boolean(healthSyncQueued.current || manual);
+        return;
+      }
+      setHealthStepsState({ owner: owner ?? null, date: stepsDate, steps: summary?.steps ?? null });
       const mergedWeights = mergeWeightsByHealthPriority(dataRef.current.weights, imported, dataRef.current.appSettings.healthSourcePriority, Platform.OS);
       const prevWeights = dataRef.current.weights;
       const weightsChanged = mergedWeights.length !== prevWeights.length || mergedWeights.some((item, index) => {
@@ -1215,20 +1254,26 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - 90); const first = localDate(cutoff);
       // Automatic sync skips unchanged records by fingerprint. A manual
       // sync forces the full ninety day export as the recovery path.
-      for (const log of dataRef.current.logs.filter(entry => entry.date >= first)) { if (turn !== revision.current) return; await writeMealToHealth(log, owner, { force: manual }); }
-      for (const weight of dataRef.current.weights.filter(entry => entry.date >= first)) { if (turn !== revision.current) return; await writeWeightToHealth(weight, owner, { force: manual }); }
+      for (const log of dataRef.current.logs.filter(entry => entry.date >= first)) { if (turn !== revision.current) { healthSyncQueued.current = Boolean(healthSyncQueued.current || manual); return; } await writeMealToHealth(log, owner, { force: manual }); }
+      for (const weight of dataRef.current.weights.filter(entry => entry.date >= first)) { if (turn !== revision.current) { healthSyncQueued.current = Boolean(healthSyncQueued.current || manual); return; } await writeWeightToHealth(weight, owner, { force: manual }); }
       if (turn === revision.current) setHealthSyncMessage(`Health sync finished automatically. ${HEALTH_PROVIDER_NAME} controls which health data is shared; missing readings can mean no data or restricted access.`);
     } catch (err) {
       if (turn === revision.current) setHealthSyncMessage(err instanceof Error ? err.message : `${HEALTH_PROVIDER_NAME} sync could not finish. Try again.`);
       if (manual) throw err;
-    } finally { healthSyncing.current = false; }
+    } finally {
+      healthSyncing.current = false;
+      if (healthSyncQueued.current !== null) {
+        const queuedManual = healthSyncQueued.current;
+        healthSyncQueued.current = null;
+        void syncHealthInternal(queuedManual).catch(() => undefined);
+      }
+    }
   }
   useEffect(() => {
     if (!ready || !dataRef.current.profile.onboardingCompleted) return;
     void syncHealthInternal(false);
-  // Runs on first ready load and every foreground return.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, foregroundTick, user?.id]);
+  }, [ready, foregroundTick, user?.id, calendarDate]);
   const frequent = useMemo(() => frequentFoods(data.foodHistory), [data.foodHistory]);
   const streak = useMemo(() => calculateStreak(data.logs, today, data.appSettings.dayCutoffHour), [data.logs, today, data.appSettings.dayCutoffHour]);
   const streakMemoRef = useRef<{ logs: AccountData['logs']; today: string; cutoff: number; current: number } | null>(null);
@@ -1517,8 +1562,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       await mutate(current => {
         const weights = current.weights.filter(w => w.date !== date);
         const latest = latestPastWeight(weights, localDate());
-        const profile = latest ? { ...current.profile, weight: latest.weight } : current.profile;
-        return { ...current, weights, profile, goals: latest ? goalsForWeightChange(current, profile) : current.goals };
+        const restored = latest?.weight ?? (isValidWeightKg(current.profile.startWeight) ? current.profile.startWeight : undefined);
+        const profile = restored !== undefined ? { ...current.profile, weight: restored } : current.profile;
+        return { ...current, weights, profile, goals: restored !== undefined ? goalsForWeightChange(current, profile) : current.goals };
       });
       const owner = userRef.current?.id;
       void healthWrite(() => removeWeightFromHealth(date, deleted?.weight, owner), owner);

@@ -129,6 +129,7 @@ function RoomMusicPartyInner({
   const busyLanesRef = useRef<Record<MusicActionLane, boolean>>({ search: false, control: false });
   const [busyActions, setBusyActions] = useState<Record<MusicActionLane, string | null>>({ search: null, control: null });
   const busy = busyActions.search !== null || busyActions.control !== null;
+  const controlBusy = busyActions.control !== null;
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [joinedOpenRoomId, setJoinedOpenRoomId] = useState('');
@@ -410,7 +411,7 @@ function RoomMusicPartyInner({
   ) => {
     if (!meRef.current) return;
     const lane: MusicActionLane = key === 'search' ? 'search' : 'control';
-    if (busyLanesRef.current[lane]) return;
+    if (busyLanesRef.current[lane]) { setError('Wait for the current music action to finish.'); return; }
     const targetRoomId = roomId;
     const targetMe = meRef.current;
     const seq = actionSeqRef.current + 1;
@@ -543,6 +544,7 @@ function RoomMusicPartyInner({
           {invitePending && invite ? (
             <FeedbackPressable
               accessibilityLabel="Join music party"
+              disabled={controlBusy}
               onPress={() => void runAction('accept', async isCurrent => {
                 void hapticStrongSelection();
                 const updated = await respondRoomMusicInvite(roomId, invite.id, 'accepted');
@@ -560,6 +562,7 @@ function RoomMusicPartyInner({
             // Without this the only path was stealing host.
             <FeedbackPressable
               accessibilityLabel="Listen together"
+              disabled={controlBusy}
               onPress={() => { void hapticStrongSelection(); setJoinedOpenRoomId(roomId); }}
               style={[styles.pillBtn, { backgroundColor: colors.coral }]}
             >
@@ -568,6 +571,7 @@ function RoomMusicPartyInner({
           ) : canControl && currentSong ? (
             <FeedbackPressable
               accessibilityLabel={music?.status === 'playing' ? 'Pause music' : 'Play music'}
+              disabled={controlBusy}
               onPress={() => void runAction('toggle', async isCurrent => {
                 void hapticButtonPress();
                 const updated = await controlRoomMusic(roomId, {
@@ -584,6 +588,7 @@ function RoomMusicPartyInner({
             </FeedbackPressable>
           ) : null}
 
+          {busy && <ActivityIndicator size="small" color={colors.coral} />}
           <FeedbackPressable
             accessibilityLabel="Minimize music banner"
             onPress={() => setDismissed(true)}
@@ -673,7 +678,7 @@ function RoomMusicPartyInner({
                       <View
                         onLayout={e => setSeekWidth(e.nativeEvent.layout.width)}
                         onTouchEnd={e => {
-                          if (!canControl || effectiveDurationMs <= 0 || seekWidth <= 0) return;
+                          if (!canControl || controlBusy || effectiveDurationMs <= 0 || seekWidth <= 0) return;
                           const frac = Math.min(1, Math.max(0, e.nativeEvent.locationX / seekWidth));
                           const targetMs = Math.round(frac * effectiveDurationMs);
                           void runAction('seek', async () => {
@@ -714,6 +719,7 @@ function RoomMusicPartyInner({
                         <>
                           <FeedbackPressable
                             accessibilityLabel={music?.status === 'playing' ? 'Pause' : 'Play'}
+              disabled={controlBusy}
                             onPress={() => void runAction('playpause', async isCurrent => {
                               void hapticButtonPress();
                               const updated = await controlRoomMusic(roomId, { type: music?.status === 'playing' ? 'pause' : 'play' });
@@ -728,6 +734,7 @@ function RoomMusicPartyInner({
                           </FeedbackPressable>
                           <FeedbackPressable
                             accessibilityLabel="Next track"
+              disabled={controlBusy}
                             onPress={() => void runAction('next', async () => {
                               void hapticButtonPress();
                               onMusic(await controlRoomMusic(roomId, { type: 'next' }));
@@ -738,6 +745,7 @@ function RoomMusicPartyInner({
                           </FeedbackPressable>
                           <FeedbackPressable
                             accessibilityLabel="Stop music"
+              disabled={controlBusy}
                             onPress={() => void runAction('stop', async () => {
                               void hapticButtonPress();
                               onMusic(await controlRoomMusic(roomId, { type: 'stop' }));
@@ -750,6 +758,7 @@ function RoomMusicPartyInner({
                       ) : (
                         <FeedbackPressable
                           accessibilityLabel="Become music host"
+              disabled={controlBusy}
                           onPress={() => void runAction('host', async isCurrent => {
                             void hapticStrongSelection();
                             const updated = await claimRoomMusicHost(roomId);
@@ -766,6 +775,7 @@ function RoomMusicPartyInner({
                     {memberCount > 1 && canControl && (
                       <FeedbackPressable
                         accessibilityLabel="Invite room to listen"
+              disabled={controlBusy}
                         onPress={() => void runAction('invite', async isCurrent => {
                           void hapticStrongSelection();
                           const res = await requestRoomMusic(roomId, { queueId: currentSong.id });
@@ -784,10 +794,11 @@ function RoomMusicPartyInner({
                     <View style={{ flexDirection: 'row', gap: 8 }}>
                       <FeedbackPressable
                         accessibilityLabel="Decline music invite"
+              disabled={controlBusy}
                         onPress={() => void runAction('decline', async isCurrent => {
                           void hapticButtonPress();
                           const updated = await respondRoomMusicInvite(roomId, invite.id, 'declined');
-                          if (isCurrent()) setDismissed(true);
+                          if (isCurrent()) { setDismissed(true); setJoinedOpenRoomId(''); }
                           onMusic(updated);
                         })}
                         style={[styles.pillBtn, { flex: 1, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.line }]}
@@ -796,6 +807,7 @@ function RoomMusicPartyInner({
                       </FeedbackPressable>
                       <FeedbackPressable
                         accessibilityLabel="Join music party"
+              disabled={controlBusy}
                         onPress={() => void runAction('accept', async isCurrent => {
                           void hapticStrongSelection();
                           const updated = await respondRoomMusicInvite(roomId, invite.id, 'accepted');
@@ -810,6 +822,7 @@ function RoomMusicPartyInner({
                   ) : !joined && me ? (
                     <FeedbackPressable
                       accessibilityLabel="Listen together"
+              disabled={controlBusy}
                       onPress={() => { void hapticStrongSelection(); setJoinedOpenRoomId(roomId); }}
                       style={[styles.pillBtn, { backgroundColor: colors.coral }]}
                     >
@@ -826,6 +839,7 @@ function RoomMusicPartyInner({
                           key={emoji}
                           hitSlop={0}
                           accessibilityLabel={`React ${emoji}`}
+              disabled={controlBusy}
                           onPress={() => void runAction(`react-${emoji}`, async () => {
                             void hapticTabSelect();
                             onMusic(await reactRoomMusic(roomId, mine ? '' : emoji));
@@ -887,13 +901,27 @@ function RoomMusicPartyInner({
               {queue.length > 0 && (
                 <View style={{ gap: 8 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '800' }}>UP NEXT ({queue.length})</Text>
+                    <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '800' }}>UP NEXT ({Math.max(0, queue.length - (currentSong ? 1 : 0))})</Text>
                     {canControl && (
                       <FeedbackPressable
                         accessibilityLabel="Reset music queue"
-                        onPress={() => void runAction('reset', async () => { onMusic(await resetRoomMusic(roomId)); })}
+                        disabled={busyActions.control !== null}
+                        accessibilityState={{ disabled: busyActions.control !== null, busy: busyActions.control === 'reset' }}
+                        onPress={() => void runAction('reset', async isCurrent => {
+                          const updated = await resetRoomMusic(roomId);
+                          if (isCurrent()) {
+                            setJoinedOpenRoomId('');
+                            setDismissed(false);
+                            setNotice('');
+                            activeSongKeyRef.current = '';
+                            endedSentRef.current = '';
+                            endedArmedRef.current = false;
+                            try { playerRef.current?.pause(); } catch { }
+                          }
+                          onMusic(updated);
+                        })}
                       >
-                        <Text style={{ color: colors.danger, fontSize: 12, fontWeight: '800' }}>Clear</Text>
+                        <Text style={{ color: colors.danger, fontSize: 12, fontWeight: '800' }}>Reset queue</Text>
                       </FeedbackPressable>
                     )}
                   </View>
@@ -910,7 +938,7 @@ function RoomMusicPartyInner({
                         </View>
                         <View style={{ flex: 1, minWidth: 0 }}>
                           <Text numberOfLines={1} style={{ color: active ? colors.coral : colors.text, fontSize: 14, fontWeight: '800' }}>{song.title}</Text>
-                          <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12 }}>{song.authorName || song.addedByName}</Text>
+                          <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 12 }}>{active ? 'Now playing' : song.authorName || song.addedByName}</Text>
                         </View>
                       </>
                     );
@@ -919,6 +947,7 @@ function RoomMusicPartyInner({
                         {canControl ? (
                           <FeedbackPressable
                             accessibilityLabel={`Play ${song.title}`}
+              disabled={controlBusy}
                             onPress={() => void runAction(`play-${song.id}`, async isCurrent => {
                               void hapticButtonPress();
                               const updated = await controlRoomMusic(roomId, { type: 'play_item', queueId: song.id });
@@ -939,6 +968,7 @@ function RoomMusicPartyInner({
                         {(canControl || song.addedBy === me) && (
                           <FeedbackPressable
                             accessibilityLabel={`Remove ${song.title}`}
+              disabled={controlBusy}
                             onPress={() => void runAction(`rm-${song.id}`, async () => {
                               onMusic(await removeRoomMusicSong(roomId, song.id));
                             })}

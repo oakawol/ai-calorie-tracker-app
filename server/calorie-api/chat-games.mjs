@@ -265,6 +265,7 @@ export function applyChatGameAction(stored, { userId, userName, action, at, memb
       if (userId !== game.hostId) fail('Only the player who sent the invite can cancel it.', 403);
       if (game.status !== 'invited') fail('This invite is no longer open.', 409);
       game.status = 'declined';
+      game.cancelled = true;
       break;
     }
     case 'move': {
@@ -313,6 +314,7 @@ export function abandonChatGameForUser(stored, userId, at, memberIds = []) {
   if (game.status === 'invited') {
     if (userId === game.hostId) {
       game.status = 'declined';
+      game.cancelled = true;
       changed = true;
     } else if (!game.declinedBy.includes(userId)) {
       game.declinedBy.push(userId);
@@ -408,4 +410,17 @@ export function chatGameNotice(before, after, actorId) {
     return { userIds: [opponentId].filter(Boolean), text: `Your move in ${label}` };
   }
   return null;
+}
+
+export function reopenChatGameForNewMember(stored, newUserId, memberIds = [], at = Date.now()) {
+  if (!stored || !CHAT_GAME_TYPES.includes(stored.gameType) || !newUserId) return null;
+  if (stored.status !== 'declined' || stored.cancelled) return null;
+  if (at > stored.expiresAt) return null;
+  if (newUserId === stored.hostId || (stored.declinedBy || []).includes(newUserId)) return null;
+  if (!memberIds.includes(stored.hostId) || !memberIds.includes(newUserId)) return null;
+  const game = structuredClone(stored);
+  game.status = 'invited';
+  game.version += 1;
+  game.updatedAt = at;
+  return game;
 }

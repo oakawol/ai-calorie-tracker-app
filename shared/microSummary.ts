@@ -397,7 +397,7 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
     }
   }
   const rows: MicroRow[] = MICRO_TARGETS.map(target => {
-    const coverage = entries.length ? Math.min(1, Math.max(0, (coverageTotals.get(target.key) ?? 0) / entries.length)) : 0;
+    const coverage = entries.length ? Math.min(1, Math.max(0, (coverageTotals.get(target.key) ?? 0) / entries.length)) : 1;
     const known = coverage > 0;
     const exactValue = Math.max(0, totals.get(target.key) ?? 0);
     const valueScale = exactValue > 0 && exactValue < 1 ? 1000 : 10;
@@ -447,8 +447,8 @@ export function microSummary(entries: readonly FoodLog[], catalogue: readonly In
     .filter(row => row.group !== 'other' && row.known && !lowKeys.has(row.key))
     .sort(byLowest)
     .slice(0, Math.max(0, 4 - lowVitamins.length - lowMinerals.length));
-  const low = [...lowVitamins, ...lowMinerals, ...lowFill];
-  const coveragePct = entries.length && rows.length
+  const low = entries.length ? [...lowVitamins, ...lowMinerals, ...lowFill] : [];
+  const coveragePct = rows.length
     ? Math.round(rows.reduce((sum, row) => sum + row.coveragePct, 0) / rows.length) : 0;
   return {
     rows,

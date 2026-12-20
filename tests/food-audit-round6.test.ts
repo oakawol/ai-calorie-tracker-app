@@ -223,8 +223,8 @@ describe('food audit round 6', () => {
     expect(modal).toContain('Partial week');
     expect(modal).toContain("big: avgProteinG === null ? 'Unknown'");
     expect(progress).toContain('week.loggedDays ? week.average.calories : null');
-    expect(progress).toContain('weekWeights.length > 1');
-    expect(progress).toContain('weekWaterLogs.length');
+    expect(progress).toContain('distinctDays.size > 1');
+    expect(progress).toContain('hasKnownWater(n.waterLogs, weekLogs, dates)');
   });
 
   it('saves every progress layout photo with asset creation date when present', () => {
