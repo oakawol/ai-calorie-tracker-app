@@ -5084,7 +5084,10 @@ async function normalizeOrientedImageBuffer(buffer, mimeType, maxSide, jpegQuali
       ...(outputMimeType === 'image/png' ? ['-compression_level', '6'] : ['-q:v', String(jpegQuality)]), outputPath], 30000);
     const normalized = fs.readFileSync(outputPath);
     if (normalized.length === 0) return { buffer, mimeType };
-    return { buffer: normalized, mimeType: outputMimeType };
+    // The converter writes its own comment segment into JPEG output.
+    // Remove every metadata segment so stored photos stay clean.
+    const cleaned = outputMimeType === 'image/jpeg' ? stripJpegMetadataBuffer(normalized) : null;
+    return { buffer: cleaned || normalized, mimeType: outputMimeType };
   } catch {
     return { buffer, mimeType };
   } finally {
@@ -9709,9 +9712,12 @@ const server = http.createServer(async (req, res) => {
         buffer = (await normalizeOrientedImageBuffer(buffer, 'image/jpeg', side, quality)).buffer;
         if (buffer.length <= PHOTO_MAX_BYTES) break;
       }
-      if (buffer.length < 1024 || buffer.length > PHOTO_MAX_BYTES) return json(res, 413, { error: 'The meal photo is too large after compression.' });
+      // Meal and progress photos share this route. Strip metadata here too
+      // so a converter comment segment can never reject a normal photo.
+      buffer = stripJpegMetadataBuffer(buffer) || buffer;
+      if (buffer.length < 1024 || buffer.length > PHOTO_MAX_BYTES) return json(res, 413, { error: 'That photo is too large. Try a smaller photo.' });
       const info = jpegInfo(buffer);
-      if (!info) return json(res, 400, { error: 'Upload a compressed JPEG meal photo without location metadata.' });
+      if (!info) return json(res, 400, { error: 'That photo could not be read. Try another photo.' });
       const digest = crypto.createHash('sha256').update(buffer).digest('hex');
       const existing = db.prepare('SELECT id, mime_type, bytes, width, height, created_at FROM photos WHERE user_id = ? AND sha256 = ?').get(user.id, digest);
       if (existing) return json(res, 200, { photo: photoMetadata(existing), duplicate: true });

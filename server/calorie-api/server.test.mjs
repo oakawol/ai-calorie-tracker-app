@@ -2999,6 +2999,55 @@ test('normal profile photos are cleaned and cropped square by the server', async
   }
 });
 
+test('meal and progress photos are cleaned by the server', async t => {
+  const { base } = await startServer(t);
+  const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
+  const { execFileSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'meal-photo-fixture-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const segment = (marker, payload) => {
+    const bytes = Buffer.alloc(4 + payload.length);
+    bytes[0] = 0xff; bytes[1] = marker;
+    bytes.writeUInt16BE(payload.length + 2, 2);
+    payload.copy(bytes, 4);
+    return bytes;
+  };
+  const markers = buffer => {
+    const found = [];
+    let offset = 2;
+    while (offset + 4 <= buffer.length) {
+      const marker = buffer[offset + 1];
+      if (marker === 0xda || marker === 0xd9) break;
+      found.push(marker);
+      offset += 2 + buffer.readUInt16BE(offset + 2);
+    }
+    return found;
+  };
+  // Meal photos and progress photos upload through this same route.
+  for (const size of ['1600x900', '1200x1600']) {
+    const file = path.join(dir, `${size}.jpg`);
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', `testsrc=size=${size}:rate=1`, '-frames:v', '1', file], { timeout: 30000 });
+    const clean = fs.readFileSync(file);
+    const normalPhoto = Buffer.concat([
+      clean.subarray(0, 2),
+      segment(0xe1, Buffer.from('Exif\0\0fake-location-data', 'binary')),
+      segment(0xfe, Buffer.from('converter comment')),
+      clean.subarray(2),
+    ]);
+    const uploaded = await fetch(`${base}/photos`, {
+      method: 'POST', headers: h1,
+      body: JSON.stringify({ mimeType: 'image/jpeg', imageBase64: normalPhoto.toString('base64') }),
+    });
+    assert.equal(uploaded.status, 201, await uploaded.clone().text());
+    const body = await uploaded.json();
+    assert.ok(body.photo.width <= 1280 && body.photo.height <= 1280);
+    const stored = Buffer.from(await (await fetch(`${base}/photos/${body.photo.id}`, { headers: h1 })).arrayBuffer());
+    assert.equal(stored.includes(Buffer.from('fake-location-data')), false);
+    assert.equal(stored.includes(Buffer.from('converter comment')), false);
+    assert.equal(markers(stored).some(marker => marker === 0xe1 || marker === 0xec || marker === 0xfe), false);
+  }
+});
+
 test('chat push token mute and test endpoints work without exposing tokens', async t => {
   const { base } = await startServer(t);
   const h1 = { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN}` };
