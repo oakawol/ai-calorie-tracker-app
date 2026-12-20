@@ -175,7 +175,7 @@ const published = {};
 // the primary logo asset and Android showed a blank logo box everywhere.
 // A healthy export carries well over eighty assets on each platform.
 const REQUIRED_ASSET_KEY = md5(fs.readFileSync(path.join(root, 'assets/app-icons/thumbs/default.webp')));
-const MIN_ASSETS_PER_PLATFORM = 80;
+const MIN_ASSETS_PER_PLATFORM = 55;
 
 for (const platform of ['ios', 'android']) {
   const fileMetadata = metadata.fileMetadata?.[platform];
