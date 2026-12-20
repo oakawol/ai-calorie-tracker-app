@@ -1967,6 +1967,7 @@ export default function RoomChatScreen() {
   const lastMarkedReadRef = useRef(0);
   const readMarkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const positionedKeyRef = useRef('');
+  const openingSettleUntilRef = useRef(0);
   const scrollToIndexRetryRef = useRef(0);
   const anchorRef = useRef<(UnreadAnchor & { roomId: string }) | null>(null);
   const messagesRef = useRef<RoomMessage[]>([]);
@@ -2277,8 +2278,9 @@ export default function RoomChatScreen() {
     viewedIdsRef.current = new Set();
     lastMarkedReadRef.current = room.lastReadAt ?? 0;
     positionedKeyRef.current = '';
-    atBottomRef.current = !(room.unread > 0);
-    setNewBelowCount(room.unread > 0 ? room.unread : 0);
+    openingSettleUntilRef.current = Date.now() + 900;
+    atBottomRef.current = true;
+    setNewBelowCount(0);
     const openingAnchor = room.unread > 0
       ? deriveUnreadAnchor([], meRef.current, room.lastReadAt ?? 0, { firstUnreadId: room.firstUnreadId, firstUnreadAt: room.firstUnreadAt, count: room.unread })
       : null;
@@ -2340,9 +2342,8 @@ export default function RoomChatScreen() {
       anchorRef.current = freshAnchor ? { ...freshAnchor, roomId: room.id } : null;
       setUnreadAnchor(anchorRef.current);
       if (freshAnchor) {
-        atBottomRef.current = false;
-        if (positionedKeyRef.current === `${room.id}:bottom`) positionedKeyRef.current = '';
-        setNewBelowCount(countNotViewed(unreadMessageIds(merged.messages, meRef.current, freshAnchor), viewedIdsRef.current) || freshAnchor.count);
+        atBottomRef.current = true;
+        setNewBelowCount(0);
         setUnreadHighlight(new Set(unreadMessageIds(merged.messages, meRef.current, freshAnchor)));
         setTimeout(() => { if (openRoomTokenRef.current === token) setUnreadHighlight(new Set()); }, 3200);
       } else {
@@ -2629,31 +2630,22 @@ export default function RoomChatScreen() {
     listRef.current?.scrollToEnd({ animated });
   }, []);
 
-  // Opening position. Unread chats land on the New messages divider.
-  // Read chats land at the bottom. Runs once per room open.
+  // Chat always opens at the newest message. Android measures rows in
+  // stages so one early scroll can land short. Repeat while it settles.
   useEffect(() => {
     if (!activeRoomId || !messages.length || !chatListReady) return;
-    const key = `${activeRoomId}:${unreadAnchor?.firstUnreadId ?? 'bottom'}`;
+    const key = `${activeRoomId}:bottom`;
     if (positionedKeyRef.current === key) return;
-    scrollToIndexRetryRef.current = 0;
-    const timer = setTimeout(() => {
-      if (unreadAnchor && unreadAnchor.roomId === activeRoomId) {
-        const dividerIndex = displayItemsRef.current.findIndex(item => item.kind === 'unread');
-        if (dividerIndex >= 0) {
-          positionedKeyRef.current = key;
-          try { listRef.current?.scrollToIndex({ index: dividerIndex, animated: false, viewPosition: 0, viewOffset: floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0) }); } catch { /* list not ready */ }
-          return;
-        }
-        // First unread is older than the loaded page. Stay put until
-        // the fresh page lands, then this effect runs again.
-        if (loading || updating) return;
-      }
-      positionedKeyRef.current = key;
+    positionedKeyRef.current = key;
+    openingSettleUntilRef.current = Date.now() + 900;
+    atBottomRef.current = true;
+    const timers = [0, 90, 240, 480].map(delay => setTimeout(() => {
+      if (activeRoomRef.current !== activeRoomId || !openingSettleUntilRef.current) return;
+      atBottomRef.current = true;
       listRef.current?.scrollToEnd({ animated: false });
-    }, 90);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeRoomId, messages.length, unreadAnchor?.firstUnreadId, loading, updating, chatListReady, pinnedIds.length]);
+    }, delay));
+    return () => timers.forEach(clearTimeout);
+  }, [activeRoomId, messages.length, chatListReady]);
 
   // New messages follow only when already at the bottom or sent by me.
   useEffect(() => {
@@ -5255,12 +5247,13 @@ export default function RoomChatScreen() {
           listOffsetYRef.current = contentOffset.y;
           listContentHeightRef.current = contentSize.height;
           listLayoutHeightRef.current = layoutMeasurement.height;
-          atBottomRef.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 90;
+          atBottomRef.current = Date.now() < openingSettleUntilRef.current
+            || contentSize.height - layoutMeasurement.height - contentOffset.y < 90;
           if (atBottomRef.current) setNewBelowCount(current => current === 0 ? current : 0);
         }}
         keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
-        onScrollBeginDrag={() => setChatScrolling(true)}
+        onScrollBeginDrag={() => { openingSettleUntilRef.current = 0; setChatScrolling(true); }}
         onScrollEndDrag={() => setChatScrolling(false)}
         onMomentumScrollEnd={() => setChatScrolling(false)}
         onViewableItemsChanged={handleViewableItems}

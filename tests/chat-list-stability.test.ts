@@ -15,6 +15,13 @@ describe('chat list stability', () => {
     expect(room).toContain('windowSize={7}');
   });
 
+  it('opens at the newest message and repeats while Android settles', () => {
+    expect(room).toContain('Chat always opens at the newest message');
+    expect(room).toContain('[0, 90, 240, 480]');
+    expect(room).toContain('openingSettleUntilRef');
+    expect(room).not.toContain('Unread chats land on the New messages divider');
+  });
+
   it('anchors to the bottom when keyboard or content height changes', () => {
     expect(room).toContain('onContentSizeChange');
     expect(room).toContain('onLayout');
