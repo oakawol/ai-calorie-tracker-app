@@ -24,6 +24,7 @@ describe('Orbit bot stage colors', () => {
   it('uses the red thinking bot in AI Coach text chat', () => {
     const screen = read('client/screens/AiChatScreen.tsx');
     expect(screen).toContain("import OrbitCoachBot from '../OrbitCoachBot';");
-    expect(screen).toContain('<OrbitCoachBot state="thinking" volume={thinkingVolume} reducedMotion={reducedMotion} size={62} />');
+    expect(screen).toContain('<OrbitCoachBot state="thinking" volume={thinkingVolume} reducedMotion={reducedMotion} size={62} active={screenFocused} />');
+    expect(screen).not.toContain('size={62} />');
   });
 });

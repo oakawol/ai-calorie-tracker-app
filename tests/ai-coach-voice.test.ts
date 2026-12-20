@@ -139,7 +139,8 @@ describe('AI Coach voice conversation', () => {
   it('keeps the Orbit style bot exact on both themes', () => {
     const modal = read('client/AiCoachVoiceModal.tsx');
     expect(modal).toContain("dark ? '#000000' : '#FFFFFF'");
-    expect(modal).toContain('<OrbitCoachBot state={state} volume={volume} reducedMotion={reducedMotion} size={310} />');
+    expect(modal).toContain('const botSize = Math.min(310, windowSize.width - 36, Math.max(220, windowSize.height * 0.38));');
+    expect(modal).toContain('<OrbitCoachBot state={state} volume={volume} reducedMotion={reducedMotion} size={botSize} />');
     expect(modal).toContain('AI Coach voice');
     expect(modal).toContain('Knows your full day');
     expect(modal).not.toContain('SoftCloudMorph');

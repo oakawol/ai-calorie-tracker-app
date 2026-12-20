@@ -2,26 +2,39 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Text, View } from 'react-native';
 import FoodSprite from './FoodSprite';
 import FastImage from './FastImage';
-import { oracleDownloadFoodSpriteDataUri, oracleDownloadPhotoDataUri } from '../src/lib/oracleAuth';
+import { oracleDownloadFoodSpriteDataUri, oracleDownloadPhotoBytes } from '../src/lib/oracleAuth';
 import { cachedFoodImageUri, storeFoodImageDataUri } from '../src/lib/foodImageCache';
+import { activePrivatePhotoCacheAccount, cachedPrivatePhotoUriSync, loadCachedPrivatePhotoUri } from '../src/lib/privatePhotoCache';
 import type { Food } from '../shared/types';
 
-const cache = new Map<string, string>();
-const inflight = new Map<string, Promise<string>>();
-const CACHE_LIMIT = 120;
-function remember(key: string, uri: string): void {
-  cache.delete(key);
-  cache.set(key, uri);
-  while (cache.size > CACHE_LIMIT) {
-    const oldest = cache.keys().next().value;
+// Generated food images only. Private meal photos live in the account
+// scoped disk cache, never in this shared memory map, so one account
+// photo can never be served to the next account from memory.
+const spriteCache = new Map<string, string>();
+const spriteInflight = new Map<string, Promise<string>>();
+const SPRITE_CACHE_LIMIT = 120;
+function rememberSprite(key: string, uri: string): void {
+  spriteCache.delete(key);
+  spriteCache.set(key, uri);
+  while (spriteCache.size > SPRITE_CACHE_LIMIT) {
+    const oldest = spriteCache.keys().next().value;
     if (oldest === undefined) break;
-    cache.delete(oldest);
+    spriteCache.delete(oldest);
   }
 }
 
 function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'image' | 'photoId' | 'generatedSpriteKey' | 'generatedImagePending' | 'category' | 'brand' | 'barcode'>; size?: number }) {
   const remoteKey = food.photoId ? `photo:${food.photoId}` : food.generatedSpriteKey ? `sprite:${food.generatedSpriteKey}` : '';
-  const [uri, setUri] = useState<string | null>(() => remoteKey ? cache.get(remoteKey) ?? (food.generatedSpriteKey && !food.photoId ? cachedFoodImageUri(food.generatedSpriteKey) : null) : null);
+  // Synchronous disk lookup: a stored meal photo is on screen in the
+  // first frame. The keyed state means a recycled row can never flash
+  // the previous food photo while the new one loads.
+  const syncUri = (): string | null => {
+    if (food.photoId) return cachedPrivatePhotoUriSync(food.photoId);
+    if (food.generatedSpriteKey) return spriteCache.get(remoteKey) ?? cachedFoodImageUri(food.generatedSpriteKey);
+    return null;
+  };
+  const [state, setState] = useState<{ key: string; uri: string | null }>(() => ({ key: remoteKey, uri: syncUri() }));
+  const uri = state.key === remoteKey ? state.uri : syncUri();
   const opacity = useRef(new Animated.Value(1)).current;
   const revealScale = useRef(new Animated.Value(1)).current;
   const wasCachedRef = useRef(Boolean(uri));
@@ -29,29 +42,40 @@ function PrivateMealPhoto({ food, size = 46 }: { food: Pick<Food, 'name' | 'imag
   useEffect(() => () => { animRef.current?.stop(); }, []);
   useEffect(() => {
     let active = true;
-    if (!remoteKey) { setUri(null); return; }
-    const cached = cache.get(remoteKey) ?? (food.generatedSpriteKey && !food.photoId ? cachedFoodImageUri(food.generatedSpriteKey) : null);
-    if (cached) { setUri(cached); return; }
-    setUri(null);
-    let load = inflight.get(remoteKey);
+    if (!remoteKey) { setState({ key: '', uri: null }); return; }
+    const cached = food.photoId
+      ? cachedPrivatePhotoUriSync(food.photoId)
+      : spriteCache.get(remoteKey) ?? cachedFoodImageUri(food.generatedSpriteKey!);
+    wasCachedRef.current = Boolean(cached);
+    if (cached) { setState({ key: remoteKey, uri: cached }); return; }
+    setState({ key: remoteKey, uri: null });
+    if (food.photoId) {
+      const account = activePrivatePhotoCacheAccount();
+      if (!account) return;
+      // Download once into the account folder. Later opens, restarts
+      // and offline diary reads use the stored file, no network.
+      void loadCachedPrivatePhotoUri(food.photoId, () => oracleDownloadPhotoBytes(food.photoId!), account)
+        .then(stored => {
+          if (active && activePrivatePhotoCacheAccount() === account) setState({ key: remoteKey, uri: stored });
+        })
+        .catch(() => { if (active) setState({ key: remoteKey, uri: null }); });
+      return () => { active = false; };
+    }
+    let load = spriteInflight.get(remoteKey);
     if (!load) {
-      load = (food.photoId
-        ? oracleDownloadPhotoDataUri(food.photoId)
-        : oracleDownloadFoodSpriteDataUri(food.generatedSpriteKey!)
-      ).then(dataUri => {
-        const stored = food.generatedSpriteKey && !food.photoId
-          ? storeFoodImageDataUri(food.generatedSpriteKey, dataUri)
-          : dataUri;
-        remember(remoteKey, stored);
-        return stored;
-      }).finally(() => {
-        if (inflight.get(remoteKey) === load) inflight.delete(remoteKey);
-      });
-      inflight.set(remoteKey, load);
+      load = oracleDownloadFoodSpriteDataUri(food.generatedSpriteKey!)
+        .then(dataUri => {
+          const stored = storeFoodImageDataUri(food.generatedSpriteKey!, dataUri);
+          rememberSprite(remoteKey, stored);
+          return stored;
+        }).finally(() => {
+          if (spriteInflight.get(remoteKey) === load) spriteInflight.delete(remoteKey);
+        });
+      spriteInflight.set(remoteKey, load);
     }
     void load.then(stored => {
-      if (active) setUri(stored);
-    }).catch(() => { if (active) setUri(null); });
+      if (active) setState({ key: remoteKey, uri: stored });
+    }).catch(() => { if (active) setState({ key: remoteKey, uri: null }); });
     return () => { active = false; };
   }, [remoteKey, food.photoId, food.generatedSpriteKey]);
   const source = uri ?? (!food.photoId && !food.generatedSpriteKey ? food.image : undefined);

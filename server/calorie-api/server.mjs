@@ -55,6 +55,14 @@ import {
   preserveHomeMealEstimate, preserveMixedPacketEstimate,
 } from './packet-search.mjs';
 import {
+  isobmffHasSensitiveMetadata, stripImageMetadataBuffer, tiffHasSensitiveMetadata,
+} from './image-metadata.mjs';
+import {
+  WS_COACH_MAX_MESSAGE_BYTES, WS_ROOM_MAX_MESSAGE_BYTES,
+  WS_TRANSCRIBE_MAX_MESSAGE_BYTES, WsMessageReassembler, wsCloseFrame,
+} from './ws-fragments.mjs';
+import { UploadSemaphore } from './upload-limits.mjs';
+import {
   extractFirstLinkUrl, fallbackLinkPreview, fetchLinkPreviewData,
   fetchLinkPreviewImage, linkUrlMayBePublic, loadingLinkPreview,
   normalizeLinkUrl,
@@ -4372,6 +4380,28 @@ function wsSend(socket, payload) {
   if (socket.destroyed || !socket.writable) return false;
   return wsSendRaw(socket, wsEncodeFrame(payload));
 }
+// Concurrent upload cap shared by streaming image, document and audio
+// uploads plus base64 message media: 3 per user, 12 in total. The slot
+// is released when the response closes, which covers the normal finish,
+// an early error return and a client abort alike.
+const uploadSemaphore = new UploadSemaphore();
+function acquireUploadSlot(req, res, userId) {
+  const release = uploadSemaphore.tryAcquire(userId);
+  if (!release) return false;
+  let released = false;
+  const releaseOnce = () => {
+    if (released) return;
+    released = true;
+    release();
+  };
+  res.once('close', releaseOnce);
+  req.once('aborted', releaseOnce);
+  return true;
+}
+function uploadBusy(res) {
+  res.setHeader('Retry-After', '2');
+  return json(res, 429, { error: 'Too many uploads at once. Wait a moment and try again.', code: 'upload_busy' });
+}
 function closeRoomSockets(userId, sessionHash = null) {
   for (const socket of [...(roomSockets.get(userId) || [])]) {
     if (!sessionHash || socket.oakawolSessionHash === sessionHash) {
@@ -4995,6 +5025,97 @@ function imageProbeSafe(probe, mimeType) {
   if (mimeType === 'image/svg+xml') return true;
   if (!probe?.width || !probe?.height) return true;
   return probe.width <= 20000 && probe.height <= 20000 && probe.width * probe.height <= 100000000;
+}
+// Strip EXIF, GPS and other personal metadata from a chat original
+// photo at ingest, before previews are made and before the file is
+// renamed into place, so the stored original, its byte count and its
+// sha256 all describe the stripped file. JPEG, PNG, WebP and GIF are
+// rewritten losslessly at the container level. HEIC, HEIF, AVIF and
+// TIFF go through ffmpeg at full resolution only when sensitive
+// metadata is present, and the ffmpeg output replaces the original
+// only after probe and metadata checks prove it safe. Anything else
+// keeps the original bytes and logs why, with no user data in the log.
+async function stripChatOriginalImageFile(filePath, mimeType) {
+  let stripped = false;
+  let reason = '';
+  const finish = async () => {
+    if (!stripped) console.log(`chat image metadata strip skipped mime=${mimeType} reason=${reason || 'unknown'}`);
+    let bytes = 0;
+    try { bytes = fs.statSync(filePath).size; } catch {}
+    const sha256 = await fileSha256(filePath).catch(() => null);
+    return { bytes, sha256, stripped, reason };
+  };
+  try {
+    if (['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(mimeType)) {
+      const buffer = await fs.promises.readFile(filePath);
+      const result = stripImageMetadataBuffer(buffer, mimeType);
+      if (!result) {
+        reason = 'unparsed';
+        return finish();
+      }
+      if (result.changed) {
+        const tempPath = `${filePath}.strip-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+        try {
+          await fs.promises.writeFile(tempPath, result.buffer, { mode: 0o600 });
+          await fs.promises.rename(tempPath, filePath);
+        } catch (error) {
+          try { await fs.promises.unlink(tempPath); } catch {}
+          throw error;
+        }
+      }
+      stripped = true;
+      return finish();
+    }
+    if (['image/heic', 'image/heif', 'image/avif', 'image/tiff'].includes(mimeType)) {
+      const buffer = await fs.promises.readFile(filePath);
+      const hasMetadata = mimeType === 'image/tiff'
+        ? tiffHasSensitiveMetadata(buffer)
+        : isobmffHasSensitiveMetadata(buffer);
+      if (hasMetadata === false) {
+        stripped = true;
+        return finish();
+      }
+      const extension = roomMediaExtensionForMime(mimeType);
+      const outputPath = `${filePath}.strip-${process.pid}-${crypto.randomBytes(6).toString('hex')}.${extension}`;
+      try {
+        const before = await probeRoomMedia(filePath);
+        const args = mimeType === 'image/tiff'
+          ? ['-y', '-v', 'error', '-i', filePath, '-map', '0:v', '-map_metadata', '-1',
+            '-c:v', 'tiff', '-compression_algo', 'deflate', outputPath]
+          : ['-y', '-v', 'error', '-i', filePath, '-map', '0:v:0', '-map_metadata', '-1',
+            '-c:v', 'copy', '-f', mimeType === 'image/avif' ? 'avif' : 'heif', outputPath];
+        await runFfmpeg(args, 120000);
+        const outputStat = fs.statSync(outputPath);
+        const after = await probeRoomMedia(outputPath);
+        const outputBuffer = await fs.promises.readFile(outputPath);
+        const metadataGone = mimeType === 'image/tiff'
+          ? tiffHasSensitiveMetadata(outputBuffer) === false
+          : !isobmffHasSensitiveMetadata(outputBuffer);
+        const expectedCodec = { 'image/tiff': 'tiff', 'image/avif': 'av1', 'image/heic': 'hevc', 'image/heif': 'hevc' }[mimeType];
+        const sameSize = before?.width && before?.height && after?.width && after?.height
+          && ((before.width === after.width && before.height === after.height)
+            || (before.width === after.height && before.height === after.width));
+        if (!outputStat.size || outputStat.size > ROOM_IMAGE_MAX_BYTES || !metadataGone
+          || after?.video?.codec_name !== expectedCodec || !sameSize) {
+          reason = 'ffmpeg_validation';
+          return finish();
+        }
+        await fs.promises.rename(outputPath, filePath);
+        stripped = true;
+        return finish();
+      } catch {
+        reason = 'ffmpeg_failed';
+        return finish();
+      } finally {
+        try { fs.unlinkSync(outputPath); } catch {}
+      }
+    }
+    reason = 'unsupported_format';
+    return finish();
+  } catch {
+    reason = reason || 'strip_failed';
+    return finish();
+  }
 }
 async function probeDurationMs(filePath) {
   return (await probeRoomMedia(filePath))?.durationMs || 0;
@@ -6093,8 +6214,7 @@ function handleCoachVoiceSocket(req, socket) {
   let triedFallback = false;
   let modelUsed = GEMINI_LIVE_MODEL;
   let buffer = Buffer.alloc(0);
-  let fragments = [];
-  let fragmentOpcode = 0;
+  const reassembler = new WsMessageReassembler(WS_COACH_MAX_MESSAGE_BYTES);
   let startedAt = 0;
   let reservedDay = '';
   let finished = false;
@@ -6524,11 +6644,15 @@ function handleCoachVoiceSocket(req, socket) {
     }
   };
 
+  const closeTooLarge = () => {
+    finish('too_large', 'That photo is too large for voice chat.');
+    try { socket.write(wsCloseFrame(1009)); } catch { /* gone */ }
+    setTimeout(() => { try { socket.destroy(); } catch { /* gone */ } }, 150).unref?.();
+  };
   socket.on('close', () => finish('ended'));
   socket.on('error', () => finish('ended'));
   socket.on('data', chunk => {
     buffer = Buffer.concat([buffer, chunk]);
-    if (buffer.length > 6 * 1024 * 1024) { finish('too_large', 'That photo is too large for voice chat.'); socket.destroy(); return; }
     for (;;) {
       if (buffer.length < 2) return;
       const fin = (buffer[0] & 0x80) !== 0;
@@ -6543,11 +6667,11 @@ function handleCoachVoiceSocket(req, socket) {
       } else if (length === 127) {
         if (buffer.length < 10) return;
         const bigLength = buffer.readBigUInt64BE(2);
-        if (bigLength > BigInt(6 * 1024 * 1024)) { socket.destroy(); return; }
+        if (bigLength > BigInt(WS_COACH_MAX_MESSAGE_BYTES)) { closeTooLarge(); return; }
         length = Number(bigLength);
         offset = 10;
       }
-      if (length > 6 * 1024 * 1024) { socket.destroy(); return; }
+      if (length > WS_COACH_MAX_MESSAGE_BYTES) { closeTooLarge(); return; }
       const maskLength = masked ? 4 : 0;
       if (buffer.length < offset + maskLength + length) return;
       const mask = masked ? buffer.subarray(offset, offset + 4) : null;
@@ -6565,16 +6689,11 @@ function handleCoachVoiceSocket(req, socket) {
         continue;
       }
       if (opcode === 0x0a) continue;
-      if (opcode !== 0x0) { fragmentOpcode = opcode; fragments = [payload]; }
-      else fragments.push(payload);
-      if (!fin) continue;
-      const full = Buffer.concat(fragments);
-      const fullOpcode = fragmentOpcode;
-      fragments = [];
-      fragmentOpcode = 0;
-      if (fullOpcode !== 0x1) continue;
+      const assembled = reassembler.push(fin, opcode, payload);
+      if (assembled.status === 'too_large' || assembled.status === 'too_many_fragments') { closeTooLarge(); return; }
+      if (assembled.status !== 'complete' || assembled.opcode !== 0x1) continue;
       let event;
-      try { event = JSON.parse(full.toString('utf8')); } catch { continue; }
+      try { event = JSON.parse(assembled.payload.toString('utf8')); } catch { continue; }
       handleEvent(event);
       if (finished) return;
     }
@@ -6589,6 +6708,7 @@ function handleRoomSocket(req, socket) {
   socket.setNoDelay(true);
   let user = null;
   let buffer = Buffer.alloc(0);
+  const reassembler = new WsMessageReassembler(WS_ROOM_MAX_MESSAGE_BYTES);
   let lastActivityAt = now();
   let lastSeenWrittenAt = 0;
   const authTimer = setTimeout(() => { if (!user) socket.destroy(); }, 10000);
@@ -6617,20 +6737,31 @@ function handleRoomSocket(req, socket) {
     }
     for (const row of rooms) broadcastPresence(row.room_id);
   };
+  const closeTooLarge = () => {
+    try { socket.write(wsCloseFrame(1009)); } catch { /* gone */ }
+    try { socket.end(); } catch { /* gone */ }
+    setTimeout(() => { try { socket.destroy(); } catch { /* gone */ } }, 150).unref?.();
+  };
   socket.on('close', cleanup);
   socket.on('error', cleanup);
   socket.on('data', chunk => {
     buffer = Buffer.concat([buffer, chunk]);
-    if (buffer.length > 262144) { socket.destroy(); return; }
     for (;;) {
       if (buffer.length < 2) return;
+      const fin = (buffer[0] & 0x80) !== 0;
       const opcode = buffer[0] & 0x0f;
       const masked = (buffer[1] & 0x80) !== 0;
       let length = buffer[1] & 0x7f;
       let offset = 2;
       if (length === 126) { if (buffer.length < 4) return; length = buffer.readUInt16BE(2); offset = 4; }
-      else if (length === 127) { if (buffer.length < 10) return; length = Number(buffer.readBigUInt64BE(2)); offset = 10; }
-      if (length > 65536) { socket.destroy(); return; }
+      else if (length === 127) {
+        if (buffer.length < 10) return;
+        const bigLength = buffer.readBigUInt64BE(2);
+        if (bigLength > BigInt(WS_ROOM_MAX_MESSAGE_BYTES)) { closeTooLarge(); return; }
+        length = Number(bigLength);
+        offset = 10;
+      }
+      if (length > WS_ROOM_MAX_MESSAGE_BYTES) { closeTooLarge(); return; }
       const maskLength = masked ? 4 : 0;
       if (buffer.length < offset + maskLength + length) return;
       const mask = masked ? buffer.subarray(offset, offset + 4) : null;
@@ -6646,9 +6777,11 @@ function handleRoomSocket(req, socket) {
         continue;
       }
       if (opcode === 0xa) { lastActivityAt = now(); continue; }
-      if (opcode !== 0x1) continue;
+      const assembled = reassembler.push(fin, opcode, payload);
+      if (assembled.status === 'too_large' || assembled.status === 'too_many_fragments') { closeTooLarge(); return; }
+      if (assembled.status !== 'complete' || assembled.opcode !== 0x1) continue;
       let event;
-      try { event = JSON.parse(payload.toString()); } catch { continue; }
+      try { event = JSON.parse(assembled.payload.toString()); } catch { continue; }
       if (!user) {
         if (event?.type !== 'auth' || typeof event.token !== 'string') { socket.destroy(); return; }
         const row = db.prepare('SELECT users.id, users.email, sessions.expires_at FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.token_hash = ?').get(sha(event.token));
@@ -6885,8 +7018,7 @@ function handleTranscribeLiveSocket(req, socket) {
   let upstream = null;
   let upstreamReady = false;
   let buffer = Buffer.alloc(0);
-  let fragments = [];
-  let fragmentOpcode = 0;
+  const reassembler = new WsMessageReassembler(WS_TRANSCRIBE_MAX_MESSAGE_BYTES);
   let finished = false;
   let audioBytes = 0;
   let finalText = '';
@@ -7018,11 +7150,15 @@ function handleTranscribeLiveSocket(req, socket) {
       endTimer.unref?.();
     }
   };
+  const closeTooLarge = () => {
+    finish('too_large', 'Live transcription paused.');
+    try { socket.write(wsCloseFrame(1009)); } catch { /* gone */ }
+    setTimeout(() => { try { socket.destroy(); } catch { /* gone */ } }, 150).unref?.();
+  };
   socket.on('close', () => finish('ended'));
   socket.on('error', () => finish('ended'));
   socket.on('data', chunk => {
     buffer = Buffer.concat([buffer, chunk]);
-    if (buffer.length > 1024 * 1024) { finish('too_large', 'Live transcription paused.'); socket.destroy(); return; }
     for (;;) {
       if (buffer.length < 2) return;
       const fin = (buffer[0] & 0x80) !== 0;
@@ -7037,11 +7173,11 @@ function handleTranscribeLiveSocket(req, socket) {
       } else if (length === 127) {
         if (buffer.length < 10) return;
         const bigLength = buffer.readBigUInt64BE(2);
-        if (bigLength > BigInt(1024 * 1024)) { socket.destroy(); return; }
+        if (bigLength > BigInt(WS_TRANSCRIBE_MAX_MESSAGE_BYTES)) { closeTooLarge(); return; }
         length = Number(bigLength);
         offset = 10;
       }
-      if (length > 1024 * 1024) { socket.destroy(); return; }
+      if (length > WS_TRANSCRIBE_MAX_MESSAGE_BYTES) { closeTooLarge(); return; }
       const maskLength = masked ? 4 : 0;
       if (buffer.length < offset + maskLength + length) return;
       const mask = masked ? buffer.subarray(offset, offset + 4) : null;
@@ -7059,16 +7195,11 @@ function handleTranscribeLiveSocket(req, socket) {
         continue;
       }
       if (opcode === 0x0a) continue;
-      if (opcode !== 0x0) { fragmentOpcode = opcode; fragments = [payload]; }
-      else fragments.push(payload);
-      if (!fin) continue;
-      const full = Buffer.concat(fragments);
-      const fullOpcode = fragmentOpcode;
-      fragments = [];
-      fragmentOpcode = 0;
-      if (fullOpcode !== 0x1) continue;
+      const assembled = reassembler.push(fin, opcode, payload);
+      if (assembled.status === 'too_large' || assembled.status === 'too_many_fragments') { closeTooLarge(); return; }
+      if (assembled.status !== 'complete' || assembled.opcode !== 0x1) continue;
       let event;
-      try { event = JSON.parse(full.toString('utf8')); } catch { continue; }
+      try { event = JSON.parse(assembled.payload.toString('utf8')); } catch { continue; }
       handleEvent(event);
       if (finished) return;
     }
@@ -7690,6 +7821,7 @@ const server = http.createServer(async (req, res) => {
           const target = db.prepare('SELECT id FROM room_messages WHERE id = ? AND room_id = ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)').get(replyParam, roomId, user.id);
           if (target) replyTo = target.id;
         }
+        if (!acquireUploadSlot(req, res, user.id)) return uploadBusy(res);
         const row = {
           id: crypto.randomUUID(), room_id: roomId, user_id: user.id,
           sender_name: member.display_name, sender_avatar: member.avatar_id,
@@ -7729,8 +7861,11 @@ const server = http.createServer(async (req, res) => {
         mimeType = detectedImage.mimeType;
         row.mime_type = mimeType;
         row.media_original_mime = mimeType;
-        row.media_original_bytes = received;
         row.media_format = detectedImage.label;
+        const strippedImage = await stripChatOriginalImageFile(tempPath, mimeType);
+        received = strippedImage.bytes;
+        row.media_original_bytes = received;
+        row.media_sha256 = strippedImage.sha256;
         const imageProbe = await probeRoomMedia(tempPath);
         if (!imageProbeSafe(imageProbe, mimeType)) {
           try { fs.unlinkSync(tempPath); } catch {}
@@ -7761,8 +7896,8 @@ const server = http.createServer(async (req, res) => {
         }
         row.created_at = now();
         try {
-          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_width, media_height, media_original, media_name, client_message_id, mentions_json, album_id, album_index, album_count, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_width, row.media_height, row.media_original, row.media_name, row.client_message_id, row.mentions_json, row.album_id, row.album_index, row.album_count, row.media_original_mime, row.media_original_bytes, row.media_preview_mime || null, row.media_preview_bytes || null, row.media_format);
+          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_width, media_height, media_original, media_name, client_message_id, mentions_json, album_id, album_index, album_count, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format, media_sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_width, row.media_height, row.media_original, row.media_name, row.client_message_id, row.mentions_json, row.album_id, row.album_index, row.album_count, row.media_original_mime, row.media_original_bytes, row.media_preview_mime || null, row.media_preview_bytes || null, row.media_format, row.media_sha256 || null);
         } catch (error) {
           deleteRoomMediaFiles(row);
           throw error;
@@ -7804,6 +7939,7 @@ const server = http.createServer(async (req, res) => {
           const target = db.prepare('SELECT id FROM room_messages WHERE id = ? AND room_id = ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)').get(replyParam, roomId, user.id);
           if (target) replyTo = target.id;
         }
+        if (!acquireUploadSlot(req, res, user.id)) return uploadBusy(res);
         const row = {
           id: crypto.randomUUID(), room_id: roomId, user_id: user.id,
           sender_name: member.display_name, sender_avatar: member.avatar_id,
@@ -8141,6 +8277,7 @@ const server = http.createServer(async (req, res) => {
           const target = db.prepare('SELECT id FROM room_messages WHERE id = ? AND room_id = ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)').get(replyParam, roomId, user.id);
           if (target) replyTo = target.id;
         }
+        if (!acquireUploadSlot(req, res, user.id)) return uploadBusy(res);
         const row = {
           id: crypto.randomUUID(), room_id: roomId, user_id: user.id,
           sender_name: member.display_name, sender_avatar: member.avatar_id,
@@ -8668,6 +8805,15 @@ const server = http.createServer(async (req, res) => {
           || !memoryRateLimit(`room-message-body-ip:${ip}`, 600, 60000)) {
           return json(res, 429, { error: 'Too many messages too quickly. Please wait a minute.' });
         }
+        // A large JSON body on this route is base64 media. Take an
+        // upload slot before buffering it so concurrent media bodies
+        // stay bounded. Small bodies are checked again after parsing,
+        // once the kind is known, so plain text never needs a slot.
+        let uploadSlotHeld = false;
+        if (Number(req.headers['content-length'] || 0) > 65536) {
+          if (!acquireUploadSlot(req, res, user.id)) return uploadBusy(res);
+          uploadSlotHeld = true;
+        }
         const body = await readBody(req, Math.ceil((ROOM_IMAGE_MAX_BYTES + ROOM_LENS_OVERLAY_MAX_BYTES) * 1.4) + 65536);
         const kind = ['text', 'image', 'voice', 'steps'].includes(body.kind) ? body.kind : null;
         if (!kind) return json(res, 400, { error: 'That message type is not valid.' });
@@ -8682,6 +8828,10 @@ const server = http.createServer(async (req, res) => {
           if (existing) return json(res, 200, { message: serializeRoomMessage(existing, roomMembers(roomId)), deduped: true });
         }
         if (!rateLimit(`room-message:${user.id}`, 120, 60000)) return json(res, 429, { error: 'Too many messages too quickly. Please wait a minute.' });
+        if ((kind === 'image' || kind === 'voice') && !uploadSlotHeld) {
+          if (!acquireUploadSlot(req, res, user.id)) return uploadBusy(res);
+          uploadSlotHeld = true;
+        }
         let replyTo = null;
         if (typeof body.replyTo === 'string' && /^[0-9a-f-]{36}$/i.test(body.replyTo)) {
           const target = db.prepare('SELECT id FROM room_messages WHERE id = ? AND room_id = ? AND deleted = 0 AND NOT EXISTS (SELECT 1 FROM room_message_hidden WHERE room_message_hidden.room_id = room_messages.room_id AND room_message_hidden.message_id = room_messages.id AND room_message_hidden.user_id = ?)').get(body.replyTo, roomId, user.id);
@@ -8740,6 +8890,10 @@ const server = http.createServer(async (req, res) => {
             return json(res, 400, { error: 'That file could not be accepted safely.' });
           }
           if (kind === 'image') {
+            const strippedImage = await stripChatOriginalImageFile(tempPath, mimeType);
+            row.bytes = strippedImage.bytes;
+            row.media_original_bytes = strippedImage.bytes;
+            row.media_sha256 = strippedImage.sha256;
             const imageProbe = await probeRoomMedia(tempPath);
             if (!imageProbeSafe(imageProbe, mimeType)) {
               try { await fs.promises.unlink(tempPath); } catch {}
@@ -8775,8 +8929,8 @@ const server = http.createServer(async (req, res) => {
           }
         }
         try {
-          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, link_preview_url_hash, waveform_json, steps_json, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format, media_voice_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_name, row.media_width, row.media_height, row.media_original, row.forwarded, row.client_message_id, row.mentions_json, row.link_preview_json, row.link_preview_url_hash, row.waveform_json, row.steps_json, row.media_original_mime, row.media_original_bytes, row.media_preview_mime || null, row.media_preview_bytes || null, row.media_format, row.media_voice_note || 0);
+          db.prepare('INSERT INTO room_messages (id, room_id, user_id, sender_name, sender_avatar, kind, text, reply_to, mime_type, bytes, duration_ms, created_at, edited_at, deleted, media_status, media_name, media_width, media_height, media_original, forwarded, client_message_id, mentions_json, link_preview_json, link_preview_url_hash, waveform_json, steps_json, media_original_mime, media_original_bytes, media_preview_mime, media_preview_bytes, media_format, media_voice_note, media_sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(row.id, row.room_id, row.user_id, row.sender_name, row.sender_avatar, row.kind, row.text, row.reply_to, row.mime_type, row.bytes, row.duration_ms, row.created_at, row.edited_at, row.deleted, row.media_status, row.media_name, row.media_width, row.media_height, row.media_original, row.forwarded, row.client_message_id, row.mentions_json, row.link_preview_json, row.link_preview_url_hash, row.waveform_json, row.steps_json, row.media_original_mime, row.media_original_bytes, row.media_preview_mime || null, row.media_preview_bytes || null, row.media_format, row.media_voice_note || 0, row.media_sha256 || null);
         } catch (error) {
           if (buffer) deleteRoomMediaFiles(row);
           throw error;

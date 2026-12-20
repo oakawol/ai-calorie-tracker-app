@@ -40,10 +40,14 @@ describe('chat steps card', () => {
     expect(entries[0]?.steps).toEqual(snapshot);
   });
 
-  it('shows the six tile glass attachment menu', () => {
-    for (const label of ['Photos', 'Videos', 'Documents', 'Camera', 'Stickers', 'Games']) {
+  it('shows the five tile glass attachment menu with Steps back', () => {
+    for (const label of ['Media', 'Documents', 'Camera', 'Steps', 'Games']) {
       expect(roomChat).toContain(`label: '${label}'`);
     }
+    for (const label of ['Photos', 'Videos', 'Stickers']) {
+      expect(roomChat).not.toContain(`label: '${label}'`);
+    }
+    expect(roomChat).toContain('onPress: () => void sendSteps()');
     expect(roomChat).not.toContain('accessibilityLabel="Send my current steps"');
     expect(roomChat).toContain("mediaTypes: Array<'images' | 'videos'> = ['images', 'videos']");
     expect(roomChat).toContain('quality: 1');
@@ -60,9 +64,19 @@ describe('chat steps card', () => {
     expect(card).toContain('ConfettiPiece');
     expect(card).toContain('goalDone && Array.from');
     expect(card).toContain('useReducedMotion');
-    expect(card).toContain('colors.orange');
-    expect(card).toContain('colors.purple');
-    expect(card).toContain('colors.blue');
-    expect(card).toContain('colors.green');
+    expect(card).toContain("const AMBER = '#F59E0B';");
+    expect(card).toContain("const AMBER_SOFT = 'rgba(245,158,11,0.13)';");
+    expect(card).toContain("const CREAM = '#FFF7E8';");
+    expect(card).toContain("const CREAM_MUTED = 'rgba(255,247,232,0.62)';");
+    expect(card).toContain("backgroundColor: '#211609'");
+    expect(card).toContain("colors={['#1A120B', '#2B1A0E']}");
+    expect(card).toContain('<Stop offset="0" stopColor="#FBBF24" />');
+    expect(card).toContain('<Stop offset="1" stopColor="#D97706" />');
+    expect(card).toContain("color: '#22C55E'");
+    expect(card).not.toContain('colors.orange');
+    expect(card).not.toContain('colors.purple');
+    expect(card).not.toContain('colors.blue');
+    expect(card).not.toContain('colors.green');
+    expect(card).not.toContain('useAppTheme');
   });
 });

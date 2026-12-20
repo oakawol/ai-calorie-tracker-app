@@ -613,18 +613,26 @@ export async function markRoomDelivered(roomId: string, at: number): Promise<voi
 }
 
 // Delivered receipts batch together instead of one request per room
-// on every list refresh. The newest receipt per room wins.
+// on every list refresh. The newest receipt per room wins. While
+// the shared room socket below is live the receipt rides that socket
+// instead: one small frame, no HTTP request, and the bridge plus
+// chat screen reporting the same message collapse into one receipt.
+// HTTP stays the fallback while the socket is reconnecting, and a
+// batched entry the socket already delivered is skipped at flush.
 const deliveredBatch = new Map<string, number>();
 let deliveredBatchTimer: ReturnType<typeof setTimeout> | null = null;
 export function queueRoomDelivered(roomId: string, at: number): void {
   if (!Number.isFinite(at) || at <= 0) return;
-  deliveredBatch.set(roomId, Math.max(deliveredBatch.get(roomId) || 0, Math.floor(at)));
+  const value = Math.floor(at);
+  if (queueSocketDelivered(roomId, value)) return;
+  deliveredBatch.set(roomId, Math.max(deliveredBatch.get(roomId) || 0, value));
   if (deliveredBatchTimer) return;
   deliveredBatchTimer = setTimeout(() => {
     deliveredBatchTimer = null;
-    const entries = [...deliveredBatch.entries()];
+    const entries = [...deliveredBatch.entries()]
+      .filter(([id, entryAt]) => !socketDeliveredAlready(id, entryAt));
     deliveredBatch.clear();
-    void Promise.all(entries.map(([id, value]) => markRoomDelivered(id, value).catch(() => undefined)));
+    void Promise.all(entries.map(([id, entryAt]) => markRoomDelivered(id, entryAt).catch(() => undefined)));
   }, 900);
 }
 
@@ -1569,154 +1577,352 @@ export interface RoomSocket {
   close(): void;
 }
 
-export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onState: (live: boolean) => void): RoomSocket {
-  let closed = false;
-  let socket: WebSocket | null = null;
-  let retry: ReturnType<typeof setTimeout> | null = null;
-  let heartbeat: ReturnType<typeof setInterval> | null = null;
-  let attempts = 0;
-  let ready = false;
-  let lastPongAt = Date.now();
-  const pendingDelivered = new Map<string, number>();
-  let latestPresenceState: { foreground: boolean; activeRoomId: string | null } | null = null;
-  const flushPresenceState = () => {
-    if (!ready || !socket || socket.readyState !== WebSocket.OPEN || !latestPresenceState) return;
+// One shared room socket for every subscriber.
+//
+// The notification bridge stays subscribed for the whole signed in
+// session and the chat screen subscribes while it is focused. Each
+// used to open its own socket: two connections, two heartbeats, two
+// retry loops, every server event parsed twice, and the server
+// replayed presence plus delivery sync for both connections. Now
+// connectRoomSocket only adds a subscriber to this shared socket
+// and the returned close() only removes that subscriber. The socket
+// itself closes when the last subscriber leaves. Events and live
+// state fan out to every subscriber from the one parse, a late
+// subscriber replays the ready state, and presence plus pending
+// delivered receipts belong to the shared socket rather than to one
+// subscriber, so the chat screen closing never drops the bridge
+// presence and a reconnect replays the latest presence state.
+interface RoomSocketSubscriber {
+  onEvent: (event: RoomSocketEvent) => void;
+  onState: (live: boolean) => void;
+}
+const roomSocketSubscribers = new Set<RoomSocketSubscriber>();
+let socket: WebSocket | null = null;
+let retry: ReturnType<typeof setTimeout> | null = null;
+let heartbeat: ReturnType<typeof setInterval> | null = null;
+let authTimer: ReturnType<typeof setTimeout> | null = null;
+let attempts = 0;
+let ready = false;
+let live = false;
+let readyUserId: string | null = null;
+let lastPongAt = Date.now();
+let connecting = false;
+let generation = 0;
+// Token the current socket, or the latest attempt, authenticated
+// with. Undefined means no attempt yet in this shared session.
+let socketToken: string | null | undefined;
+let authFailed = false;
+const pendingDelivered = new Map<string, number>();
+// Newest delivered receipt already sent on this connection, per
+// room. The bridge and the chat screen report the same message, so
+// the second report drops instead of sending a duplicate receipt.
+// Cleared when the connection drops so the next one re-syncs.
+const socketDeliveredAt = new Map<string, number>();
+let latestPresenceState: { foreground: boolean; activeRoomId: string | null } | null = null;
+// While a late subscriber join checks whether the token changed,
+// presence sends are retained but not flushed: the new subscriber
+// may belong to a new account, and its presence must not go out on
+// the old account socket before the restart.
+let presenceHeld = false;
+let presenceVerifyId = 0;
+
+function emitRoomSocketEvent(event: RoomSocketEvent): void {
+  for (const subscriber of [...roomSocketSubscribers]) {
+    if (!roomSocketSubscribers.has(subscriber)) continue;
+    // One subscriber throwing must not break the others or the socket.
+    try { subscriber.onEvent(event); } catch { /* subscriber only */ }
+  }
+}
+
+function emitRoomSocketLive(next: boolean): void {
+  if (live === next) return;
+  live = next;
+  for (const subscriber of [...roomSocketSubscribers]) {
+    if (!roomSocketSubscribers.has(subscriber)) continue;
+    try { subscriber.onState(next); } catch { /* subscriber only */ }
+  }
+}
+
+const flushPresenceState = (): void => {
+  if (presenceHeld || !ready || !socket || socket.readyState !== WebSocket.OPEN || !latestPresenceState) return;
+  try {
+    socket.send(JSON.stringify({
+      type: 'presence_state',
+      foreground: latestPresenceState.foreground,
+      activeRoomId: latestPresenceState.activeRoomId,
+    }));
+  } catch { /* reconnect handles it */ }
+};
+
+const flushDelivered = (): void => {
+  if (!ready || !socket || socket.readyState !== WebSocket.OPEN) return;
+  for (const [roomId, at] of [...pendingDelivered.entries()]) {
     try {
-      socket.send(JSON.stringify({
-        type: 'presence_state',
-        foreground: latestPresenceState.foreground,
-        activeRoomId: latestPresenceState.activeRoomId,
-      }));
-    } catch { /* reconnect handles it */ }
+      socket.send(JSON.stringify({ type: 'delivered', roomId, at }));
+      socketDeliveredAt.set(roomId, Math.max(socketDeliveredAt.get(roomId) || 0, at));
+      if (pendingDelivered.get(roomId) === at) pendingDelivered.delete(roomId);
+    } catch {
+      return;
+    }
+  }
+};
+
+// True when the live shared socket owns this receipt, either sent
+// now, already sent on this connection, or pending for the next
+// ready. False means the caller should use the HTTP fallback.
+function queueSocketDelivered(roomId: string, at: number): boolean {
+  if (!ready) return false;
+  if ((socketDeliveredAt.get(roomId) || 0) >= at) return true;
+  pendingDelivered.set(roomId, Math.max(pendingDelivered.get(roomId) || 0, at));
+  flushDelivered();
+  return true;
+}
+
+function socketDeliveredAlready(roomId: string, at: number): boolean {
+  return ready && (socketDeliveredAt.get(roomId) || 0) >= at;
+}
+
+function clearRoomSocketTimers(): void {
+  if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
+  if (authTimer) { clearTimeout(authTimer); authTimer = null; }
+}
+
+const scheduleRetry = (): void => {
+  if (!roomSocketSubscribers.size || authFailed) return;
+  if (retry) clearTimeout(retry);
+  attempts += 1;
+  const baseDelay = Math.min(15000, 1000 * 2 ** Math.min(attempts, 4));
+  const jitter = Math.round(baseDelay * (0.8 + Math.random() * 0.4));
+  retry = setTimeout(() => {
+    retry = null;
+    kickConnect();
+  }, jitter);
+};
+
+// Drops the current connection and retry state. Presence and
+// pending receipts survive so a token restart replays them.
+function stopSharedSocket(): void {
+  generation += 1;
+  presenceHeld = false;
+  presenceVerifyId += 1;
+  if (retry) { clearTimeout(retry); retry = null; }
+  clearRoomSocketTimers();
+  ready = false;
+  readyUserId = null;
+  authFailed = false;
+  attempts = 0;
+  socketDeliveredAt.clear();
+  const current = socket;
+  socket = null;
+  emitRoomSocketLive(false);
+  try { current?.close(); } catch { /* already closed */ }
+}
+
+function restartSharedSocket(token: string | null): void {
+  stopSharedSocket();
+  socketToken = token;
+  kickConnect();
+}
+
+// Last subscriber left: close the socket and forget the session so
+// the next subscriber starts clean with a fresh token read.
+function resetSharedSocket(): void {
+  stopSharedSocket();
+  socketToken = undefined;
+  latestPresenceState = null;
+  pendingDelivered.clear();
+  live = false;
+}
+
+// The token can change under a live socket when the account switches
+// while a subscriber stays mounted. Restart on the fresh token
+// instead of keeping the old account connection alive.
+async function verifyRoomSocketToken(): Promise<void> {
+  if (socketToken === undefined) return;
+  let token: string | null;
+  try { token = await oracleSessionToken(); } catch { return; }
+  if (!roomSocketSubscribers.size) return;
+  if (token === socketToken) return;
+  restartSharedSocket(token);
+}
+
+async function connectSharedSocket(gen: number): Promise<void> {
+  let token: string | null;
+  try { token = await oracleSessionToken(); } catch { token = null; }
+  connecting = false;
+  if (gen !== generation || !roomSocketSubscribers.size) {
+    // Superseded by a restart, or everyone left, while the token
+    // was being read. Kick again for whoever is subscribed now.
+    kickConnect();
+    return;
+  }
+  socketToken = token;
+  if (!token) { emitRoomSocketLive(false); scheduleRetry(); return; }
+  const url = `${CALORIE_API_URL.replace(/^http/, 'ws')}/rooms/socket`;
+  const current = new WebSocket(url);
+  socket = current;
+  current.onopen = () => {
+    if (socket !== current) return;
+    current.send(JSON.stringify({ type: 'auth', token }));
+    // Heartbeat only starts after ready. A socket that opens but
+    // never answers auth was a zombie: no retry, no live state.
+    if (authTimer) clearTimeout(authTimer);
+    authTimer = setTimeout(() => {
+      authTimer = null;
+      if (socket === current && !ready) {
+        try { current.close(); } catch { /* reconnect handles it */ }
+      }
+    }, 15000);
   };
-  const flushDelivered = () => {
-    if (!ready || !socket || socket.readyState !== WebSocket.OPEN) return;
-    for (const [roomId, at] of [...pendingDelivered.entries()]) {
-      try {
-        socket.send(JSON.stringify({ type: 'delivered', roomId, at }));
-        if (pendingDelivered.get(roomId) === at) pendingDelivered.delete(roomId);
-      } catch {
+  current.onmessage = event => {
+    if (socket !== current) return;
+    try {
+      const parsed = JSON.parse(String(event.data)) as RoomSocketEvent;
+      if (parsed.type === 'pong') {
+        lastPongAt = Date.now();
+      }
+      if (parsed.type === 'ready') {
+        if (authTimer) { clearTimeout(authTimer); authTimer = null; }
+        attempts = 0;
+        ready = true;
+        readyUserId = parsed.userId;
+        authFailed = false;
+        lastPongAt = Date.now();
+        flushPresenceState();
+        flushDelivered();
+        emitRoomSocketLive(true);
+        if (heartbeat) clearInterval(heartbeat);
+        heartbeat = setInterval(() => {
+          if (socket !== current) return;
+          if (Date.now() - lastPongAt > 65000) {
+            try { current.close(); } catch { /* reconnect handles it */ }
+            return;
+          }
+          try { current.send(JSON.stringify({ type: 'ping' })); } catch { /* reconnect handles it */ }
+        }, 25000);
+      }
+      if (parsed.type === 'auth_error') {
+        // Fan out to every subscriber and stop retrying this token.
+        // A new subscriber, or a token change, starts a fresh attempt.
+        clearRoomSocketTimers();
+        ready = false;
+        readyUserId = null;
+        authFailed = true;
+        socketDeliveredAt.clear();
+        socket = null;
+        emitRoomSocketEvent(parsed);
+        emitRoomSocketLive(false);
+        try { current.close(); } catch { /* ignore */ }
+        void verifyRoomSocketToken();
         return;
       }
-    }
+      if (parsed.type === 'music') {
+        const music = sanitizeRoomMusicState(parsed.music, parsed.roomId);
+        if (!music) return;
+        emitRoomSocketEvent({ ...parsed, music });
+        return;
+      }
+      emitRoomSocketEvent(parsed);
+    } catch { /* ignore */ }
   };
-
-  const scheduleRetry = () => {
-    if (closed) return;
-    if (retry) clearTimeout(retry);
-    attempts += 1;
-    const baseDelay = Math.min(15000, 1000 * 2 ** Math.min(attempts, 4));
-    const jitter = Math.round(baseDelay * (0.8 + Math.random() * 0.4));
-    retry = setTimeout(() => void connect(), jitter);
+  current.onerror = () => {
+    if (socket !== current) return;
+    try { current.close(); } catch { /* already closed */ }
   };
+  current.onclose = () => {
+    if (authTimer) { clearTimeout(authTimer); authTimer = null; }
+    if (socket !== current) return;
+    socket = null;
+    ready = false;
+    readyUserId = null;
+    socketDeliveredAt.clear();
+    if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
+    emitRoomSocketLive(false);
+    scheduleRetry();
+  };
+}
 
-  const connect = async () => {
-    if (closed) return;
-    const token = await oracleSessionToken();
-    if (closed) return;
-    if (!token) { onState(false); scheduleRetry(); return; }
-    const url = `${CALORIE_API_URL.replace(/^http/, 'ws')}/rooms/socket`;
-    const current = new WebSocket(url);
-    socket = current;
-    let authTimer: ReturnType<typeof setTimeout> | null = null;
-    const clearAuthTimer = () => {
-      if (authTimer) { clearTimeout(authTimer); authTimer = null; }
-    };
-    current.onopen = () => {
-      if (socket !== current) return;
-      current.send(JSON.stringify({ type: 'auth', token }));
-      // Heartbeat only starts after ready. A socket that opens but
-      // never answers auth was a zombie: no retry, no live state.
-      authTimer = setTimeout(() => {
-        authTimer = null;
-        if (socket === current && !ready) {
-          try { current.close(); } catch { /* reconnect handles it */ }
-        }
-      }, 15000);
-    };
-    current.onmessage = event => {
-      if (socket !== current) return;
-      try {
-        const parsed = JSON.parse(String(event.data)) as RoomSocketEvent;
-        if (parsed.type === 'pong') {
-          lastPongAt = Date.now();
-        }
-        if (parsed.type === 'ready') {
-          clearAuthTimer();
-          attempts = 0;
-          ready = true;
-          lastPongAt = Date.now();
-          flushPresenceState();
-          flushDelivered();
-          onState(true);
-          if (heartbeat) clearInterval(heartbeat);
-          heartbeat = setInterval(() => {
-            if (socket !== current) return;
-            if (Date.now() - lastPongAt > 65000) {
-              try { current.close(); } catch { /* reconnect handles it */ }
-              return;
-            }
-            try { current.send(JSON.stringify({ type: 'ping' })); } catch { /* reconnect handles it */ }
-          }, 25000);
-        }
-        if (parsed.type === 'auth_error') {
-          clearAuthTimer();
-          closed = true;
-          onEvent(parsed);
-          try { current.close(); } catch { /* ignore */ }
-          return;
-        }
-        if (parsed.type === 'music') {
-          const music = sanitizeRoomMusicState(parsed.music, parsed.roomId);
-          if (!music) return;
-          onEvent({ ...parsed, music });
-          return;
-        }
-        onEvent(parsed);
-      } catch { /* ignore */ }
-    };
-    current.onerror = () => {
-      if (socket !== current) return;
-      try { current.close(); } catch { /* already closed */ }
-    };
-    current.onclose = () => {
-      clearAuthTimer();
-      if (socket !== current) return;
-      socket = null;
-      ready = false;
-      if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
-      onState(false);
+function kickConnect(): void {
+  if (!roomSocketSubscribers.size || socket || connecting || retry || authFailed) return;
+  connecting = true;
+  const gen = generation;
+  void connectSharedSocket(gen).catch(() => {
+    connecting = false;
+    if (gen === generation && roomSocketSubscribers.size && !socket) {
+      emitRoomSocketLive(false);
       scheduleRetry();
-    };
-  };
-  void connect();
+    }
+  });
+}
 
+export function connectRoomSocket(onEvent: (event: RoomSocketEvent) => void, onState: (live: boolean) => void): RoomSocket {
+  const subscriber: RoomSocketSubscriber = { onEvent, onState };
+  const first = roomSocketSubscribers.size === 0;
+  roomSocketSubscribers.add(subscriber);
+  if (first) {
+    kickConnect();
+  } else if (ready && readyUserId) {
+    // Late subscriber on a live socket: replay ready so it syncs
+    // exactly like a fresh connection would. Deferred a microtask
+    // so the caller holds its handle first, and a close before the
+    // replay cancels it.
+    const userId = readyUserId;
+    queueMicrotask(() => {
+      if (!roomSocketSubscribers.has(subscriber) || !ready || readyUserId !== userId) return;
+      try { subscriber.onState(true); } catch { /* subscriber only */ }
+      if (!roomSocketSubscribers.has(subscriber)) return;
+      try { subscriber.onEvent({ type: 'ready', userId }); } catch { /* subscriber only */ }
+    });
+    const verifyId = ++presenceVerifyId;
+    presenceHeld = true;
+    void verifyRoomSocketToken().finally(() => {
+      if (presenceVerifyId !== verifyId) return;
+      presenceHeld = false;
+      flushPresenceState();
+    });
+  } else if (authFailed || retry) {
+    // A new subscriber used to open its own socket right away, so
+    // do not make it wait out the shared backoff or a dead auth.
+    authFailed = false;
+    if (retry) { clearTimeout(retry); retry = null; }
+    kickConnect();
+  } else {
+    // A connection attempt is already running. Only a token change
+    // under it needs a restart.
+    void verifyRoomSocketToken();
+  }
+
+  let closed = false;
   return {
     sendPresenceState(foreground, activeRoomId) {
+      if (closed) return;
       latestPresenceState = { foreground, activeRoomId };
       flushPresenceState();
     },
     sendTyping(roomId, typing) {
-      if (!ready || !socket || socket.readyState !== WebSocket.OPEN) return;
+      if (closed || !ready || !socket || socket.readyState !== WebSocket.OPEN) return;
       try { socket.send(JSON.stringify({ type: 'typing', roomId, typing })); } catch { /* offline */ }
     },
     sendRecording(roomId, recording) {
-      if (!ready || !socket || socket.readyState !== WebSocket.OPEN) return;
+      if (closed || !ready || !socket || socket.readyState !== WebSocket.OPEN) return;
       try { socket.send(JSON.stringify({ type: 'recording', roomId, recording })); } catch { /* offline */ }
     },
     sendDelivered(roomId, at) {
-      if (!Number.isFinite(at) || at <= 0) return;
-      pendingDelivered.set(roomId, Math.max(pendingDelivered.get(roomId) || 0, Math.floor(at)));
-      flushDelivered();
+      if (closed || !Number.isFinite(at) || at <= 0) return;
+      const value = Math.floor(at);
+      if (queueSocketDelivered(roomId, value)) return;
+      pendingDelivered.set(roomId, Math.max(pendingDelivered.get(roomId) || 0, value));
       // HTTP is the durable fallback only while the socket is reconnecting.
       // It batches so a burst of messages stays one small set of requests.
-      if (!ready) queueRoomDelivered(roomId, at);
+      queueRoomDelivered(roomId, value);
     },
     close() {
+      if (closed) return;
       closed = true;
-      if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
-      if (retry) clearTimeout(retry);
-      try { socket?.close(); } catch { /* already closed */ }
+      roomSocketSubscribers.delete(subscriber);
+      // Only the last subscriber closes the shared socket. Presence
+      // and pending receipts stay for whoever is still subscribed.
+      if (roomSocketSubscribers.size === 0) resetSharedSocket();
     },
   };
 }

@@ -100,7 +100,7 @@ describe('photo orientation', () => {
     expect(food).toContain('preparePhotoBase64(photo.uri, photo.width, photo.height, undefined, photo.exif)');
     expect(food).toContain("uri: 'data:image/jpeg;base64,' + base64");
     const profile = read('client/ProfilePhotoEditor.tsx');
-    expect(profile).toContain('prepareOrientedPhoto(asset.uri, { exif: asset.exif, quality: 1 })');
+    expect(profile).toContain('prepareOrientedPhoto(asset.uri, { exif: asset.exif, quality: 0.92, maxSide: 1024, width: asset.width, height: asset.height })');
     expect(profile.indexOf('prepareOrientedPhoto')).toBeLessThan(profile.indexOf('{ crop:'));
     const aiChat = read('client/screens/AiChatScreen.tsx');
     expect(aiChat).toContain('preparePhotoBase64(asset.uri, asset.width, asset.height, 1024, asset.exif)');
@@ -132,8 +132,11 @@ describe('photo orientation', () => {
     expect(server).toContain("min(2048,iw)");
     expect(server).toContain('normalizeOrientedImageBuffer(rawBuffer, mimeType, 1600)');
     expect(server).toContain('normalizeOrientedImageBuffer(rawBuffer, mimeType, 512)');
-    expect(server).toContain("normalizeOrientedImageBuffer(buffer, 'image/jpeg', 512)");
+    expect(server).toContain('async function normalizeProfilePhotoBuffer(buffer, mimeType, maxSide = 1024, jpegQuality = 3)');
+    expect(server).toContain("for (const [side, quality] of [[1024, 3], [1024, 5], [768, 7], [512, 9]])");
+    expect(server).toContain('normalizeProfilePhotoBuffer(source, mimeType, side, quality)');
     expect(server).toContain("for (const [side, quality] of [[1280, 2], [1280, 5], [1024, 7], [800, 10], [640, 12]])");
+    expect(server).toContain("normalizeOrientedImageBuffer(buffer, 'image/jpeg', side, quality)");
     expect(server).toContain('ensureOrientedRoomAsset');
   });
 });

@@ -16,18 +16,20 @@ describe('chat composer plus and mic', () => {
   });
 
   it('opens one glass sheet with only the approved actions', () => {
-    for (const label of ['Photos', 'Videos', 'Documents', 'Camera', 'Stickers', 'Games']) {
+    for (const label of ['Media', 'Documents', 'Camera', 'Steps', 'Games']) {
       expect(roomChat).toContain(`label: '${label}'`);
     }
-    for (const label of ['Emoji', 'Music', 'Location', 'Poll', 'More']) {
+    for (const label of ['Photos', 'Videos', 'Stickers', 'Emoji', 'Music', 'Location', 'Poll', 'More']) {
       expect(roomChat).not.toContain(`label: '${label}'`);
     }
     expect(roomChat).toContain('Add to chat');
-    expect(roomChat).toContain('Photos, videos and documents together');
-    expect(roomChat).toContain("sendGalleryMedia(['images'])");
-    expect(roomChat).toContain("sendGalleryMedia(['videos'])");
+    expect(roomChat).toContain('Media and more together');
+    expect(roomChat).toContain("sendGalleryMedia(['images', 'videos'])");
+    expect(roomChat).not.toContain("sendGalleryMedia(['images'])");
+    expect(roomChat).not.toContain("sendGalleryMedia(['videos'])");
     expect(roomChat).toContain('sendDocument()');
     expect(roomChat).toContain('setShowCamera(true)');
+    expect(roomChat).toContain('onPress: () => void sendSteps()');
   });
 
   it('uses layered translucent glass with spring rise and reduced motion fade', () => {

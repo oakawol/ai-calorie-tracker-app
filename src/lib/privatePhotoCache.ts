@@ -1,0 +1,359 @@
+import { Directory, File, Paths } from 'expo-file-system';
+import { Platform } from 'react-native';
+import {
+  findPrivatePhotoCacheFile,
+  parsePrivatePhotoCacheFileName,
+  privatePhotoCacheAccountFolder,
+  privatePhotoCacheExtensionForMime,
+  privatePhotoCacheFileName,
+  privatePhotoCacheFilesToPrune,
+  privatePhotoCacheIdentity,
+  privatePhotoCacheMemoryKey,
+} from '../../shared/privatePhotoCacheLogic';
+
+// Persistent private cache for meal and progress photos.
+// A photo downloads once, lives in the app document folder under the
+// signed in account, and renders from the first frame on every later
+// open, offline and after restart included. The newest 200 photos stay
+// on the phone. Logout, account switch, account deletion and orphan
+// cleanup remove the files again.
+//
+// Privacy rule: only the active account can read this cache. A stale
+// screen still holding the previous account id gets nothing, even if a
+// folder delete failed, so the previous account photos never show.
+
+export interface PrivatePhotoDownload {
+  bytes: Uint8Array;
+  mimeType?: string | null;
+}
+
+const MEMORY_LIMIT = 200;
+const MISSES_LIMIT = 400;
+// A web data uri is the whole photo in memory. Never retain a large one.
+const WEB_MEMORY_MAX_CHARS = 1_500_000;
+
+let activeAccountId: string | null = null;
+const memory = new Map<string, string>();
+const misses = new Set<string>();
+const pending = new Map<string, Promise<string>>();
+const accountGenerations = new Map<string, number>();
+const removedGenerations = new Map<string, number>();
+
+/**
+ * One directory listing per account, reused by every photo lookup.
+ * Diary lists render many meal photos. Listing the folder for each one
+ * blocked the render thread. Writes, prunes and clears refresh it.
+ */
+const directoryIndex = new Map<string, File[]>();
+
+function setMemory(key: string, uri: string): void {
+  misses.delete(key);
+  memory.delete(key);
+  if (uri.startsWith('data:') && uri.length > WEB_MEMORY_MAX_CHARS) return;
+  memory.set(key, uri);
+  while (memory.size > MEMORY_LIMIT) {
+    const oldest = memory.keys().next().value;
+    if (oldest === undefined) break;
+    memory.delete(oldest);
+  }
+}
+
+function addMiss(key: string): void {
+  misses.delete(key);
+  misses.add(key);
+  while (misses.size > MISSES_LIMIT) {
+    const oldest = misses.values().next().value;
+    if (oldest === undefined) break;
+    misses.delete(oldest);
+  }
+}
+
+export function setActivePrivatePhotoCacheAccount(accountId: string | null): void {
+  activeAccountId = accountId || null;
+}
+
+export function activePrivatePhotoCacheAccount(): string | null {
+  return activeAccountId;
+}
+
+// The one account allowed to read or write right now. An explicit id
+// that is not the active account is refused, never served.
+function readableAccount(accountId: string | null | undefined): string | null {
+  if (!activeAccountId) return null;
+  if (accountId !== undefined && accountId !== null && accountId !== activeAccountId) return null;
+  return activeAccountId;
+}
+
+function accountDirectory(accountId: string): Directory | null {
+  if (Platform.OS === 'web') return null;
+  try {
+    return new Directory(Paths.document, 'private-photo-cache', privatePhotoCacheAccountFolder(accountId));
+  } catch {
+    return null;
+  }
+}
+
+function ensureDirectory(directory: Directory): void {
+  if (!directory.exists) directory.create({ intermediates: true, idempotent: true });
+}
+
+function listRawFiles(directory: Directory | null): File[] {
+  if (!directory) return [];
+  try {
+    if (!directory.exists) return [];
+    return directory.list().filter((item): item is File => item instanceof File);
+  } catch {
+    return [];
+  }
+}
+
+function indexedFiles(accountId: string): File[] {
+  const cached = directoryIndex.get(accountId);
+  if (cached) return cached;
+  const files = listRawFiles(accountDirectory(accountId)).filter(file => (file.size ?? 0) > 0);
+  directoryIndex.set(accountId, files);
+  return files;
+}
+
+function deleteFile(file: File): void {
+  try { if (file.exists) file.delete(); } catch { /* Best effort cleanup. */ }
+}
+
+function rememberedUri(key: string): string | null {
+  const remembered = memory.get(key);
+  if (!remembered) return null;
+  if (!remembered.startsWith('file://')) return remembered;
+  try {
+    const file = new File(remembered);
+    if (file.exists && (file.size ?? 0) > 0) return remembered;
+  } catch {
+    // A stale remembered path falls through to a fresh folder check.
+  }
+  memory.delete(key);
+  directoryIndex.clear();
+  return null;
+}
+
+// Synchronous first frame lookup. A stored photo renders in the same
+// frame as the diary row, with no placeholder flash and no network.
+export function cachedPrivatePhotoUriSync(
+  photoId: string | null | undefined,
+  accountId?: string | null,
+): string | null {
+  const account = readableAccount(accountId);
+  if (!account || !photoId) return null;
+  const key = privatePhotoCacheMemoryKey(account, photoId);
+  const remembered = rememberedUri(key);
+  if (remembered) return remembered;
+  if (misses.has(key)) return null;
+  const file = findPrivatePhotoCacheFile(indexedFiles(account), photoId);
+  if (!file) {
+    addMiss(key);
+    return null;
+  }
+  setMemory(key, file.uri);
+  return file.uri;
+}
+
+// Keep the newest 200 photos. Also sweeps partial temp files and empty
+// files a crash mid write can leave behind. Returns the survivors and
+// refreshes the directory index from the same single listing.
+function pruneAccount(accountId: string): File[] {
+  const rawFiles = listRawFiles(accountDirectory(accountId));
+  const deleted = new Set<File>();
+  for (const file of rawFiles) {
+    const tmp = file.name.match(/^\.tmp-[a-f0-9]+-(\d+)-/i);
+    if (tmp && Date.now() - Number(tmp[1]) > 60 * 60 * 1000) { deleteFile(file); deleted.add(file); }
+    else if (file.size === 0 && parsePrivatePhotoCacheFileName(file.name)) { deleteFile(file); deleted.add(file); }
+  }
+  const files = rawFiles.filter(file => !deleted.has(file) && (file.size ?? 0) > 0);
+  const prunedIdentities = new Set<string>();
+  for (const file of privatePhotoCacheFilesToPrune(files)) {
+    const parsed = parsePrivatePhotoCacheFileName(file.name);
+    deleteFile(file);
+    deleted.add(file);
+    if (parsed) prunedIdentities.add(parsed.identity);
+  }
+  const survivors = files.filter(file => !deleted.has(file));
+  if (prunedIdentities.size) {
+    const prefix = `${privatePhotoCacheAccountFolder(accountId)}|`;
+    for (const key of [...memory.keys()]) {
+      if (key.startsWith(prefix) && prunedIdentities.has(key.slice(prefix.length))) {
+        memory.delete(key);
+        addMiss(key);
+      }
+    }
+  }
+  directoryIndex.set(accountId, survivors);
+  return survivors;
+}
+
+function bytesToDataUri(bytes: Uint8Array, mimeType: string | null | undefined): string {
+  let binary = '';
+  for (let index = 0; index < bytes.length; index += 8192) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
+  }
+  return `data:${mimeType || 'image/jpeg'};base64,${btoa(binary)}`;
+}
+
+// Write downloaded or just uploaded bytes to the account folder. The
+// final name appears only after the whole file is on the phone, so a
+// row can never open a partly written photo.
+function storePhotoBytes(
+  accountId: string,
+  photoId: string,
+  download: PrivatePhotoDownload,
+  stillCurrent: () => boolean,
+): string {
+  const key = privatePhotoCacheMemoryKey(accountId, photoId);
+  const directory = accountDirectory(accountId);
+  if (!directory) {
+    // Web has no private document folder. Keep the bytes in memory only.
+    const uri = bytesToDataUri(download.bytes, download.mimeType);
+    setMemory(key, uri);
+    return uri;
+  }
+  ensureDirectory(directory);
+  const identity = privatePhotoCacheIdentity(photoId);
+  for (const candidate of listRawFiles(directory)) {
+    if (candidate.name.startsWith(`.tmp-${identity}-`)) deleteFile(candidate);
+  }
+  const extension = privatePhotoCacheExtensionForMime(download.mimeType);
+  const finalName = privatePhotoCacheFileName(photoId, Date.now(), extension);
+  const tempFile = new File(directory, `.tmp-${identity}-${Date.now()}-${Math.random().toString(36).slice(2)}.${extension}`);
+  try {
+    tempFile.create();
+    tempFile.write(download.bytes);
+    if ((tempFile.size ?? 0) !== download.bytes.length) {
+      throw new Error('This photo could not be saved on this phone. Please try again.');
+    }
+    // Recheck right before rename. A logout, switch or orphan delete
+    // during the write must not resurrect the file at the final name.
+    if (!stillCurrent()) throw new Error('Account changed.');
+    for (const candidate of listRawFiles(directory)) {
+      if (parsePrivatePhotoCacheFileName(candidate.name)?.identity === identity) deleteFile(candidate);
+    }
+    tempFile.rename(finalName);
+  } catch (error) {
+    deleteFile(tempFile);
+    throw error;
+  }
+  // Memory is set only after prune confirms the file survived.
+  const survivors = pruneAccount(accountId);
+  const ready = findPrivatePhotoCacheFile(survivors, photoId);
+  if (!ready) throw new Error('This photo could not be saved on this phone. Please try again.');
+  setMemory(key, ready.uri);
+  return ready.uri;
+}
+
+// Download once and store on the phone. Repeat calls for the same photo
+// share one download and later opens read the file with no network.
+export async function loadCachedPrivatePhotoUri(
+  photoId: string,
+  download: () => Promise<PrivatePhotoDownload>,
+  accountId?: string | null,
+): Promise<string> {
+  const account = readableAccount(accountId);
+  if (!account) throw new Error('Sign in again.');
+  const key = privatePhotoCacheMemoryKey(account, photoId);
+  const remembered = rememberedUri(key);
+  if (remembered) return remembered;
+  const stored = findPrivatePhotoCacheFile(indexedFiles(account), photoId);
+  if (stored) {
+    setMemory(key, stored.uri);
+    return stored.uri;
+  }
+  const running = pending.get(key);
+  if (running) return running;
+  const accountGeneration = accountGenerations.get(account) ?? 0;
+  const removedGeneration = removedGenerations.get(key) ?? 0;
+  const stillCurrent = () => (accountGenerations.get(account) ?? 0) === accountGeneration
+    && (removedGenerations.get(key) ?? 0) === removedGeneration
+    && activeAccountId === account;
+  const job = (async () => {
+    const result = await download();
+    if (!stillCurrent()) throw new Error('Account changed.');
+    if (!result.bytes.length) throw new Error('This photo is not available.');
+    return storePhotoBytes(account, photoId, result, stillCurrent);
+  })();
+  pending.set(key, job);
+  try {
+    return await job;
+  } finally {
+    if (pending.get(key) === job) pending.delete(key);
+    if ((removedGenerations.get(key) ?? 0) === removedGeneration) removedGenerations.delete(key);
+  }
+}
+
+// Seed the cache with bytes the phone already has, right after upload,
+// so a just taken meal or progress photo never downloads back. Best
+// effort only: a cache write must never fail the upload itself.
+export function seedCachedPrivatePhoto(
+  photoId: string,
+  download: PrivatePhotoDownload,
+  accountId?: string | null,
+): string | null {
+  const account = readableAccount(accountId);
+  if (!account || !photoId || !download.bytes.length) return null;
+  try {
+    return storePhotoBytes(account, photoId, download, () => activeAccountId === account);
+  } catch {
+    return null;
+  }
+}
+
+// Orphan cleanup: the diary no longer references this photo, so its
+// phone copy goes too. A download still in flight cannot write it back.
+export function removeCachedPrivatePhoto(
+  photoId: string,
+  accountId?: string | null,
+): void {
+  const account = readableAccount(accountId);
+  if (!account || !photoId) return;
+  const key = privatePhotoCacheMemoryKey(account, photoId);
+  if (pending.has(key)) {
+    removedGenerations.set(key, (removedGenerations.get(key) ?? 0) + 1);
+    while (removedGenerations.size > 500) {
+      const oldest = removedGenerations.keys().next().value;
+      if (oldest === undefined) break;
+      removedGenerations.delete(oldest);
+    }
+  }
+  memory.delete(key);
+  addMiss(key);
+  const identity = privatePhotoCacheIdentity(photoId);
+  let removed = false;
+  for (const file of listRawFiles(accountDirectory(account))) {
+    if (parsePrivatePhotoCacheFileName(file.name)?.identity === identity
+      || file.name.startsWith(`.tmp-${identity}-`)) {
+      deleteFile(file);
+      removed = true;
+    }
+  }
+  if (removed) directoryIndex.delete(account);
+}
+
+// Logout, account switch and account deletion remove that account
+// folder, its memory entries and any download still in flight.
+export function clearPrivatePhotoCache(accountId: string | null | undefined): void {
+  if (!accountId) return;
+  accountGenerations.set(accountId, (accountGenerations.get(accountId) ?? 0) + 1);
+  const prefix = `${privatePhotoCacheAccountFolder(accountId)}|`;
+  for (const key of [...memory.keys()]) {
+    if (key.startsWith(prefix)) memory.delete(key);
+  }
+  for (const key of [...misses]) {
+    if (key.startsWith(prefix)) misses.delete(key);
+  }
+  for (const key of [...pending.keys()]) {
+    if (key.startsWith(prefix)) pending.delete(key);
+  }
+  directoryIndex.delete(accountId);
+  const directory = accountDirectory(accountId);
+  try {
+    if (directory?.exists) directory.delete();
+  } catch {
+    // Best effort. The active account rule still blocks every read.
+  }
+  if (activeAccountId === accountId) activeAccountId = null;
+}

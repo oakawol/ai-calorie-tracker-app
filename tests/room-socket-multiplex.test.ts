@@ -1,0 +1,407 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RoomSocketEvent } from '../src/lib/roomChat';
+
+// The bridge and the chat screen each used to open their own room
+// socket. These tests pin the shared socket: one connection, one
+// heartbeat, one retry loop, events fanned out to every subscriber,
+// ready replayed to a late subscriber, token change restart, auth
+// error fan out, presence retained, and close only on the last
+// subscriber leaving.
+
+const hoisted = vi.hoisted(() => {
+  class FakeWebSocket {
+    static OPEN = 1;
+    static CLOSED = 3;
+    readyState = 0;
+    closed = false;
+    sent: string[] = [];
+    onopen: (() => void) | null = null;
+    onmessage: ((event: { data: string }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    onclose: (() => void) | null = null;
+    constructor(public url: string) {
+      state.sockets.push(this);
+    }
+    send(data: string): void {
+      this.sent.push(data);
+    }
+    close(): void {
+      if (this.closed) return;
+      this.closed = true;
+      this.readyState = FakeWebSocket.CLOSED;
+      this.onclose?.();
+    }
+    open(): void {
+      this.readyState = FakeWebSocket.OPEN;
+      this.onopen?.();
+    }
+    message(payload: unknown): void {
+      this.onmessage?.({ data: JSON.stringify(payload) });
+    }
+    frames(): Record<string, unknown>[] {
+      return this.sent.map(frame => JSON.parse(frame) as Record<string, unknown>);
+    }
+  }
+  const state = {
+    token: 'token-1' as string | null,
+    sockets: [] as FakeWebSocket[],
+  };
+  return { state, FakeWebSocket };
+});
+
+vi.mock('../src/lib/oracleAuth', () => ({
+  CALORIE_API_URL: 'https://example.test/calorie-api',
+  oracleSessionToken: async () => hoisted.state.token,
+}));
+
+vi.mock('../src/lib/chatMediaCache', () => ({
+  activeChatMediaCacheAccount: () => null,
+  cachedChatMediaThumbUriSync: () => null,
+  cachedChatMediaUriSync: () => null,
+  loadCachedChatMedia: async () => '',
+  loadCachedChatMediaThumb: async () => '',
+  removeCachedChatMedia: () => undefined,
+}));
+
+type FakeSocket = InstanceType<typeof hoisted.FakeWebSocket>;
+
+interface Subscriber {
+  events: RoomSocketEvent[];
+  states: boolean[];
+  onEvent: (event: RoomSocketEvent) => void;
+  onState: (live: boolean) => void;
+}
+
+function makeSubscriber(): Subscriber {
+  const subscriber: Subscriber = {
+    events: [],
+    states: [],
+    onEvent: event => { subscriber.events.push(event); },
+    onState: live => { subscriber.states.push(live); },
+  };
+  return subscriber;
+}
+
+const flush = async (): Promise<void> => {
+  await vi.advanceTimersByTimeAsync(0);
+  await Promise.resolve();
+};
+
+async function loadRoomChat(): Promise<typeof import('../src/lib/roomChat')> {
+  return import('../src/lib/roomChat');
+}
+
+function openReady(socket: FakeSocket, userId = 'user-1'): void {
+  socket.open();
+  socket.message({ type: 'ready', userId });
+}
+
+let fetchMock: ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+  vi.resetModules();
+  hoisted.state.token = 'token-1';
+  hoisted.state.sockets = [];
+  fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({}) }));
+  vi.stubGlobal('WebSocket', hoisted.FakeWebSocket);
+  vi.stubGlobal('fetch', fetchMock);
+  vi.spyOn(Math, 'random').mockReturnValue(0.5);
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('shared room socket', () => {
+  it('opens one socket for two subscribers, replays ready, fans out events and heartbeats once', async () => {
+    const { connectRoomSocket } = await loadRoomChat();
+    const bridge = makeSubscriber();
+    const screen = makeSubscriber();
+    const bridgeHandle = connectRoomSocket(bridge.onEvent, bridge.onState);
+    await flush();
+    expect(hoisted.state.sockets).toHaveLength(1);
+    const socket = hoisted.state.sockets[0]!;
+    openReady(socket);
+    expect(socket.frames()).toEqual([{ type: 'auth', token: 'token-1' }]);
+    expect(bridge.states).toEqual([true]);
+    expect(bridge.events).toEqual([{ type: 'ready', userId: 'user-1' }]);
+
+    const screenHandle = connectRoomSocket(screen.onEvent, screen.onState);
+    await flush();
+    // Still one socket, and the late subscriber replayed ready.
+    expect(hoisted.state.sockets).toHaveLength(1);
+    expect(screen.states).toEqual([true]);
+    expect(screen.events).toEqual([{ type: 'ready', userId: 'user-1' }]);
+    expect(bridge.states).toEqual([true]);
+
+    socket.message({ type: 'typing', roomId: 'room-1', userId: 'user-2', displayName: 'Dost', typing: true });
+    socket.message({ type: 'music', roomId: 'room-1', music: null });
+    expect(bridge.events).toHaveLength(2);
+    expect(screen.events).toHaveLength(2);
+    expect(screen.events[1]).toBe(bridge.events[1]);
+
+    await vi.advanceTimersByTimeAsync(25000);
+    expect(socket.frames().filter(frame => frame.type === 'ping')).toHaveLength(1);
+    socket.message({ type: 'pong' });
+    expect(bridge.events.at(-1)).toEqual({ type: 'pong' });
+    expect(screen.events.at(-1)).toEqual({ type: 'pong' });
+
+    screenHandle.close();
+    bridgeHandle.close();
+  });
+
+  it('keeps socket and presence when a non-last subscriber closes, closes on the last', async () => {
+    const { connectRoomSocket } = await loadRoomChat();
+    const bridge = makeSubscriber();
+    const screen = makeSubscriber();
+    const bridgeHandle = connectRoomSocket(bridge.onEvent, bridge.onState);
+    await flush();
+    const first = hoisted.state.sockets[0]!;
+    openReady(first);
+    const screenHandle = connectRoomSocket(screen.onEvent, screen.onState);
+    bridgeHandle.sendPresenceState(true, 'room-1');
+    expect(first.frames().filter(frame => frame.type === 'presence_state')).toHaveLength(0);
+    await flush();
+    expect(first.frames().at(-1)).toEqual({ type: 'presence_state', foreground: true, activeRoomId: 'room-1' });
+
+    screenHandle.close();
+    expect(first.closed).toBe(false);
+    first.message({ type: 'typing', roomId: 'room-1', userId: 'user-2', displayName: 'Dost', typing: true });
+    expect(bridge.events.at(-1)?.type).toBe('typing');
+    expect(screen.events.at(-1)?.type).toBe('ready');
+
+    // Presence belongs to the shared socket, so a reconnect replays
+    // it even though the screen subscriber already left.
+    first.close();
+    expect(bridge.states).toEqual([true, false]);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(hoisted.state.sockets).toHaveLength(2);
+    const second = hoisted.state.sockets[1]!;
+    openReady(second);
+    expect(second.frames()).toContainEqual({ type: 'presence_state', foreground: true, activeRoomId: 'room-1' });
+    expect(bridge.states).toEqual([true, false, true]);
+
+    bridgeHandle.close();
+    expect(second.closed).toBe(true);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(hoisted.state.sockets).toHaveLength(2);
+
+    // A fresh subscriber after the last close starts a clean socket.
+    const again = makeSubscriber();
+    const againHandle = connectRoomSocket(again.onEvent, again.onState);
+    await flush();
+    expect(hoisted.state.sockets).toHaveLength(3);
+    againHandle.close();
+  });
+
+  it('restarts on token change when a new subscriber joins, keeping presence', async () => {
+    const { connectRoomSocket } = await loadRoomChat();
+    const bridge = makeSubscriber();
+    const bridgeHandle = connectRoomSocket(bridge.onEvent, bridge.onState);
+    await flush();
+    const first = hoisted.state.sockets[0]!;
+    openReady(first, 'user-1');
+    bridgeHandle.sendPresenceState(true, 'room-1');
+
+    hoisted.state.token = 'token-2';
+    const screen = makeSubscriber();
+    const screenHandle = connectRoomSocket(screen.onEvent, screen.onState);
+    bridgeHandle.sendPresenceState(true, 'room-2');
+    expect(first.frames()).not.toContainEqual({ type: 'presence_state', foreground: true, activeRoomId: 'room-2' });
+    await flush();
+    expect(first.closed).toBe(true);
+    expect(hoisted.state.sockets).toHaveLength(2);
+    expect(bridge.states).toEqual([true, false]);
+
+    const second = hoisted.state.sockets[1]!;
+    second.open();
+    expect(second.frames()).toEqual([{ type: 'auth', token: 'token-2' }]);
+    second.message({ type: 'ready', userId: 'user-2' });
+    expect(bridge.states).toEqual([true, false, true]);
+    expect(screen.states.at(-1)).toBe(true);
+    expect(screen.events.at(-1)).toEqual({ type: 'ready', userId: 'user-2' });
+    expect(second.frames()).toContainEqual({ type: 'presence_state', foreground: true, activeRoomId: 'room-2' });
+
+    screenHandle.close();
+    bridgeHandle.close();
+  });
+
+  it('fans out auth_error, stops retrying that token, and recovers on a new subscriber with a new token', async () => {
+    const { connectRoomSocket } = await loadRoomChat();
+    const bridge = makeSubscriber();
+    const screen = makeSubscriber();
+    const bridgeHandle = connectRoomSocket(bridge.onEvent, bridge.onState);
+    const screenHandle = connectRoomSocket(screen.onEvent, screen.onState);
+    await flush();
+    expect(hoisted.state.sockets).toHaveLength(1);
+    const first = hoisted.state.sockets[0]!;
+    openReady(first);
+    first.message({ type: 'auth_error' });
+    await flush();
+    expect(bridge.events.at(-1)).toEqual({ type: 'auth_error' });
+    expect(screen.events.at(-1)).toEqual({ type: 'auth_error' });
+    expect(bridge.states).toEqual([true, false]);
+    expect(screen.states).toEqual([true, false]);
+    expect(first.closed).toBe(true);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(hoisted.state.sockets).toHaveLength(1);
+
+    hoisted.state.token = 'token-2';
+    const again = makeSubscriber();
+    const againHandle = connectRoomSocket(again.onEvent, again.onState);
+    await flush();
+    expect(hoisted.state.sockets).toHaveLength(2);
+    const second = hoisted.state.sockets[1]!;
+    second.open();
+    expect(second.frames()).toEqual([{ type: 'auth', token: 'token-2' }]);
+    second.message({ type: 'ready', userId: 'user-2' });
+    expect(bridge.states.at(-1)).toBe(true);
+    expect(screen.states.at(-1)).toBe(true);
+    expect(again.states).toEqual([true]);
+
+    againHandle.close();
+    screenHandle.close();
+    bridgeHandle.close();
+  });
+
+  it('runs one retry loop and a joining subscriber does not wait out the backoff', async () => {
+    const { connectRoomSocket } = await loadRoomChat();
+    const bridge = makeSubscriber();
+    const bridgeHandle = connectRoomSocket(bridge.onEvent, bridge.onState);
+    await flush();
+    const first = hoisted.state.sockets[0]!;
+    openReady(first);
+    first.close();
+    expect(bridge.states).toEqual([true, false]);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(hoisted.state.sockets).toHaveLength(1);
+
+    const screen = makeSubscriber();
+    const screenHandle = connectRoomSocket(screen.onEvent, screen.onState);
+    await flush();
+    expect(hoisted.state.sockets).toHaveLength(2);
+    openReady(hoisted.state.sockets[1]!);
+    expect(bridge.states).toEqual([true, false, true]);
+    expect(screen.states).toEqual([true]);
+
+    screenHandle.close();
+    bridgeHandle.close();
+  });
+
+  it('collapses duplicate delivered receipts into one socket frame with no HTTP request', async () => {
+    const { connectRoomSocket, queueRoomDelivered } = await loadRoomChat();
+    const bridge = makeSubscriber();
+    const screen = makeSubscriber();
+    const bridgeHandle = connectRoomSocket(bridge.onEvent, bridge.onState);
+    await flush();
+    const socket = hoisted.state.sockets[0]!;
+    openReady(socket);
+    const screenHandle = connectRoomSocket(screen.onEvent, screen.onState);
+    await flush();
+
+    // Bridge queue plus screen socket receipt for the same message.
+    queueRoomDelivered('room-1', 1000);
+    screenHandle.sendDelivered('room-1', 1000);
+    bridgeHandle.sendDelivered('room-1', 900);
+    expect(socket.frames().filter(frame => frame.type === 'delivered')).toEqual([
+      { type: 'delivered', roomId: 'room-1', at: 1000 },
+    ]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    screenHandle.close();
+    bridgeHandle.close();
+  });
+
+  it('keeps the HTTP delivered fallback while offline and skips it once the socket delivers', async () => {
+    const { connectRoomSocket, queueRoomDelivered } = await loadRoomChat();
+    const bridge = makeSubscriber();
+    const bridgeHandle = connectRoomSocket(bridge.onEvent, bridge.onState);
+    await flush();
+    const first = hoisted.state.sockets[0]!;
+    openReady(first);
+    first.close();
+
+    queueRoomDelivered('room-1', 1000);
+    await vi.advanceTimersByTimeAsync(900);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/rooms/room-1/delivered');
+
+    // Queued offline, then the socket reconnects and delivers the
+    // same receipt before the HTTP batch flushes: no second receipt.
+    queueRoomDelivered('room-2', 2000);
+    const screen = makeSubscriber();
+    const screenHandle = connectRoomSocket(screen.onEvent, screen.onState);
+    await flush();
+    const second = hoisted.state.sockets[1]!;
+    openReady(second);
+    screenHandle.sendDelivered('room-2', 2000);
+    expect(second.frames().filter(frame => frame.type === 'delivered')).toEqual([
+      { type: 'delivered', roomId: 'room-2', at: 2000 },
+    ]);
+    await vi.advanceTimersByTimeAsync(900);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    screenHandle.close();
+    bridgeHandle.close();
+  });
+
+  it('isolates a throwing subscriber, cancels replay on immediate close, and ignores sends from a closed handle', async () => {
+    const { connectRoomSocket } = await loadRoomChat();
+    const badHandle = connectRoomSocket(
+      () => { throw new Error('bad event handler'); },
+      () => { throw new Error('bad state handler'); },
+    );
+    const good = makeSubscriber();
+    const goodHandle = connectRoomSocket(good.onEvent, good.onState);
+    await flush();
+    const socket = hoisted.state.sockets[0]!;
+    openReady(socket);
+    expect(good.states).toEqual([true]);
+    socket.message({ type: 'typing', roomId: 'room-1', userId: 'user-2', displayName: 'Dost', typing: true });
+    expect(good.events.at(-1)?.type).toBe('typing');
+
+    const late = makeSubscriber();
+    const lateHandle = connectRoomSocket(late.onEvent, late.onState);
+    lateHandle.close();
+    await flush();
+    expect(late.states).toEqual([]);
+    expect(late.events).toEqual([]);
+    expect(socket.closed).toBe(false);
+
+    const sentBefore = socket.sent.length;
+    lateHandle.sendTyping('room-1', true);
+    lateHandle.sendPresenceState(false, null);
+    lateHandle.sendDelivered('room-1', 1000);
+    expect(socket.sent).toHaveLength(sentBefore);
+
+    goodHandle.close();
+    badHandle.close();
+    expect(socket.closed).toBe(true);
+  });
+
+  it('waits with no token and connects when a subscriber joins after sign in', async () => {
+    hoisted.state.token = null;
+    const { connectRoomSocket } = await loadRoomChat();
+    const bridge = makeSubscriber();
+    const bridgeHandle = connectRoomSocket(bridge.onEvent, bridge.onState);
+    await flush();
+    expect(hoisted.state.sockets).toHaveLength(0);
+    expect(bridge.states).toEqual([]);
+
+    hoisted.state.token = 'token-1';
+    const screen = makeSubscriber();
+    const screenHandle = connectRoomSocket(screen.onEvent, screen.onState);
+    await flush();
+    expect(hoisted.state.sockets).toHaveLength(1);
+    openReady(hoisted.state.sockets[0]!);
+    expect(bridge.states).toEqual([true]);
+    expect(screen.states).toEqual([true]);
+
+    screenHandle.close();
+    bridgeHandle.close();
+  });
+});

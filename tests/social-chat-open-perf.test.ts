@@ -25,10 +25,14 @@ describe('Social and chat open performance guards', () => {
     expect(roomChat).not.toContain('{chatListReady && (\n      <RoomComposer');
   });
 
-  it('keeps opening position correct once the list mounts', () => {
+  it('opens at the newest message once the list mounts', () => {
     expect(roomChat).toContain('if (!activeRoomId || !messages.length || !chatListReady) return;');
+    expect(roomChat).toContain('const key = `${activeRoomId}:bottom`;');
+    expect(roomChat).toContain('openingSettleUntilRef.current = Date.now() + 900;');
+    expect(roomChat).toContain('const timers = [0, 90, 240, 480].map(delay => setTimeout(() => {');
     expect(roomChat).toContain('listRef.current?.scrollToEnd({ animated: false })');
-    expect(roomChat).toContain('scrollToIndex({ index: dividerIndex');
+    expect(roomChat).toContain('onScrollBeginDrag={() => {\n          openingSettleUntilRef.current = 0;');
+    expect(roomChat).not.toContain('scrollToIndex({ index: dividerIndex');
   });
 
   it('does not prime music or media synchronously on room open', () => {

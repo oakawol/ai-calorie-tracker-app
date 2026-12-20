@@ -138,7 +138,7 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = 2000
     clearTimeout(timer);
   }
 }
-export async function oracleDownloadPhotoDataUri(photoId: string): Promise<string> {
+export async function oracleDownloadPhotoBytes(photoId: string): Promise<{ bytes: Uint8Array; mimeType: string }> {
   const token = await getToken();
   if (!token) throw new Error('Sign in again.');
   let response: Response;
@@ -147,7 +147,11 @@ export async function oracleDownloadPhotoDataUri(photoId: string): Promise<strin
   } catch { throw new Error('Could not reach the Oakawol server.'); }
   if (!response.ok) throw new Error('This meal photo is not available.');
   const bytes = new Uint8Array(await response.arrayBuffer());
-  return `data:image/jpeg;base64,${bytesToBase64(bytes)}`;
+  return { bytes, mimeType: response.headers.get('content-type')?.split(';')[0] || 'image/jpeg' };
+}
+export async function oracleDownloadPhotoDataUri(photoId: string): Promise<string> {
+  const { bytes, mimeType } = await oracleDownloadPhotoBytes(photoId);
+  return `data:${mimeType};base64,${bytesToBase64(bytes)}`;
 }
 export async function oracleDeletePhoto(photoId: string): Promise<void> {
   await call(`/photos/${encodeURIComponent(photoId)}`, { method: 'DELETE' }, true);

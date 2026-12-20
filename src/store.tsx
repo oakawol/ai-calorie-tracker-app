@@ -15,12 +15,13 @@ import { getHealthStatus, flushHealthDeletes, HEALTH_PROVIDER_NAME, readHealthSu
 import { createDemoLogs, createDemoWeights, DEFAULT_GOALS, DEFAULT_PROFILE } from '../shared/seed';
 import { localDate, parseLocalDate } from '../shared/dates';
 import { oracleCurrentUser, oracleDeleteAccount, oracleDeletePhoto, oracleLoadDiary, oracleLogout, oracleSaveDiary, oracleSetWeeklyReportPreference, oracleUploadPhoto, oracleUploadProfilePhoto, oracleWeeklyReportPreference, requestEmailOtp, verifyEmailOtp } from './lib/oracleAuth';
-import { hasInlineMealPhoto, inlinePhotoBase64, orphanedPhotoIds } from '../shared/mealPhoto';
+import { base64ToBytes, hasInlineMealPhoto, inlinePhotoBase64, orphanedPhotoIds, stripJpegMetadataBase64 } from '../shared/mealPhoto';
 import { migrateProfileAvatar } from '../shared/profilePhoto';
 import { normalizeGenderProfile } from '../shared/gender';
 import { DEFAULT_APP_SETTINGS, emptyExtras, foodSnapshot, type AccountData } from './lib/accountData';
 import { clearAvatarCache, setActiveAvatarCacheAccount } from './lib/avatarCache';
 import { clearChatMediaCache, setActiveChatMediaCacheAccount } from './lib/chatMediaCache';
+import { clearPrivatePhotoCache, removeCachedPrivatePhoto, seedCachedPrivatePhoto, setActivePrivatePhotoCacheAccount } from './lib/privatePhotoCache';
 import { diaryDateFor, dynamicCalorieGoals, mergeWeightsByHealthPriority, normalizeAppSettings, resolveDynamicCalories } from '../shared/appSettingsLogic';
 import { sha256 } from '../shared/sha256';
 import { playCelebrationChime, playPopSound, setSoundSettings } from './utils/sounds';
@@ -517,12 +518,14 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (userRef.current && userRef.current.id !== oracleUser.id) {
         clearAvatarCache(userRef.current.id);
         clearChatMediaCache(userRef.current.id);
+        clearPrivatePhotoCache(userRef.current.id);
       }
       diaryLoadedRef.current = false;
       setHealthSteps(null);
     }
     setActiveAvatarCacheAccount(oracleUser.id);
     setActiveChatMediaCacheAccount(oracleUser.id);
+    setActivePrivatePhotoCacheAccount(oracleUser.id);
     diaryBlockedRef.current = null;
     diaryUpdatedAtRef.current = null;
     diaryBaseKnownRef.current = false;
@@ -734,9 +737,11 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     if (userRef.current) {
       clearAvatarCache(userRef.current.id);
       clearChatMediaCache(userRef.current.id);
+      clearPrivatePhotoCache(userRef.current.id);
     }
     setActiveAvatarCacheAccount(null);
     setActiveChatMediaCacheAccount(null);
+    setActivePrivatePhotoCacheAccount(null);
     diaryBlockedRef.current = null;
     diaryUpdatedAtRef.current = null;
     diaryBaseKnownRef.current = false;
@@ -862,6 +867,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   function cleanupOrphanPhotos(before: AccountData, after: AccountData) {
     if (authKind.current !== 'oracle') return;
     for (const photoId of orphanedPhotoIds(before, after)) {
+      removeCachedPrivatePhoto(photoId, userRef.current?.id);
       void oracleDeletePhoto(photoId).catch(() => setError('The meal was removed. Its private photo could not be deleted yet.'));
     }
   }
@@ -1069,7 +1075,17 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       }
     },
     async updateProfile(patch) { await mutate(current => { const profile = normalizeGenderProfile(migrateProfileAvatar({ ...current.profile, ...patch })); const relevant = ['sex','calculationBasis','age','height','weight','targetWeight','activity','goal','weeklyRateKg','trainingExperience','bodyFatPct','proteinGoalG','fiberGoalG','waterGoalMl','dailyStepsGoal'].some(key => key in patch); return { ...current, profile, goals: relevant ? calculateDailyTargets(profile) : current.goals }; }); },
-    async uploadMealPhoto(imageBase64) { if (authKind.current !== 'oracle') return null; return oracleUploadPhoto(imageBase64); },
+    async uploadMealPhoto(imageBase64) {
+      if (authKind.current !== 'oracle') return null;
+      const owner = userRef.current?.id;
+      const photoId = await oracleUploadPhoto(imageBase64);
+      // The phone already has these bytes. Seed the disk cache so the
+      // meal or progress photo never downloads straight back.
+      try {
+        seedCachedPrivatePhoto(photoId, { bytes: base64ToBytes(stripJpegMetadataBase64(imageBase64)), mimeType: 'image/jpeg' }, owner);
+      } catch { /* The photo still downloads once on first open. */ }
+      return photoId;
+    },
     async weeklyReportEmail() { if (authKind.current !== 'oracle') return false; return oracleWeeklyReportPreference(); },
     async setWeeklyReportEmail(enabled) { if (authKind.current !== 'oracle') throw new Error('Sign in with your Oakawol email account first.'); return oracleSetWeeklyReportPreference(enabled); },
     async deleteAccount() {
@@ -1080,6 +1096,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       await oracleDeleteAccount();
       clearAvatarCache(owner);
       clearChatMediaCache(owner);
+      clearPrivatePhotoCache(owner);
       // Remove this account's device-only records too: phone and date of
       // birth, reminder and health opt-ins, coach voice and chat wallpaper.
       const scope = sha256(owner).slice(0, 24);
@@ -1303,6 +1320,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       if (owner) {
         clearAvatarCache(owner);
         clearChatMediaCache(owner);
+        clearPrivatePhotoCache(owner);
       }
       await AsyncStorage.removeItem(LAST_ORACLE_USER_KEY).catch(() => undefined);
       await loadGuestAccount();

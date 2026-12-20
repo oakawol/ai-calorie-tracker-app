@@ -7,7 +7,8 @@ import FastImage from '../FastImage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Line, Path, Text as SvgText } from 'react-native-svg';
 import { preparePhotoBase64 } from '../../src/services/preparePhoto';
-import { oracleDownloadPhotoDataUri } from '../../src/lib/oracleAuth';
+import { oracleDownloadPhotoBytes } from '../../src/lib/oracleAuth';
+import { cachedPrivatePhotoUriSync, loadCachedPrivatePhotoUri } from '../../src/lib/privatePhotoCache';
 import type { ProgressPhoto } from '../../shared/types';
 import { Camera, Droplets, Flame, Footprints, ImagePlus, Sparkles } from 'lucide-react-native';
 import { useNutritionPick } from '../../src/store';
@@ -124,18 +125,29 @@ import { formatLengthCm, formatWaterMl, formatWeightKg, lengthCmFromInput, weigh
 import { playCelebrationChime } from '../../src/utils/sounds';
 
 function ProgressPhotoThumb({ photo, userId }: { photo: ProgressPhoto; userId?: string }) {
-  const [uri, setUri] = useState<string | null>(photo.image ?? null);
+  // Keyed by account and photo, with a synchronous disk lookup, so a
+  // stored progress photo shows in the first frame and a previous
+  // account photo can never flash after a switch.
+  const key = `${userId ?? ''}|${photo.id}|${photo.photoId ?? ''}`;
+  const syncUri = (): string | null => photo.image
+    ?? (photo.photoId && userId ? cachedPrivatePhotoUriSync(photo.photoId, userId) : null);
+  const [state, setState] = useState<{ key: string; uri: string | null }>(() => ({ key, uri: syncUri() }));
+  const uri = state.key === key ? state.uri : syncUri();
   useEffect(() => {
-    setUri(photo.image ?? null);
-    if (photo.image || !photo.photoId || !userId) return;
+    const cached = photo.image
+      ?? (photo.photoId && userId ? cachedPrivatePhotoUriSync(photo.photoId, userId) : null);
+    setState({ key, uri: cached });
+    if (cached || !photo.photoId || !userId) return;
     let active = true;
-    // Signed in photos are stored by id only, so download the private copy.
-    // The active flag drops a late reply after an account switch or unmount.
-    void oracleDownloadPhotoDataUri(photo.photoId)
-      .then((dataUri) => { if (active) setUri(dataUri); })
-      .catch(() => { if (active) setUri(null); });
+    // Download once into the account folder. Later opens, restarts and
+    // offline reads use the stored file. The active flag drops a late
+    // reply after an account switch or unmount, and the cache itself
+    // refuses every account except the signed in one.
+    void loadCachedPrivatePhotoUri(photo.photoId, () => oracleDownloadPhotoBytes(photo.photoId!), userId)
+      .then((stored) => { if (active) setState({ key, uri: stored }); })
+      .catch(() => { if (active) setState({ key, uri: null }); });
     return () => { active = false; };
-  }, [photo.id, photo.image, photo.photoId, userId]);
+  }, [key, photo.image, photo.photoId, userId]);
   if (uri) {
     return <FastImage uri={uri} accessibilityLabel={`Progress photo ${photo.date}`} style={{ flexGrow: 1, flexBasis: '30%', maxWidth: '32%', aspectRatio: 1 / 1.26, borderRadius: 14 }} />;
   }

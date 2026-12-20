@@ -4167,7 +4167,10 @@ test('chat photo three copies thumb preview original and lazy preview backfill',
   });
   assert.equal(upload.status, 201);
   const image = (await upload.json()).message;
-  assert.equal(image.originalBytes, original.length);
+  // Ingest strips metadata segments such as the encoder comment, so
+  // the stored original is the uploaded photo minus those segments.
+  // Pixel data is never recompressed.
+  assert.ok(image.originalBytes <= original.length);
   assert.ok(image.previewBytes > 0 && image.previewBytes < original.length);
 
   const thumb = Buffer.from(await (await fetch(`${base}/rooms/${room.id}/messages/${image.id}/thumb`, { headers: h2 })).arrayBuffer());
@@ -4183,7 +4186,8 @@ test('chat photo three copies thumb preview original and lazy preview backfill',
   assert.ok(Math.max(previewSize.width, previewSize.height) > 320);
 
   const servedOriginal = Buffer.from(await (await fetch(`${base}/rooms/${room.id}/messages/${image.id}/original`, { headers: h2 })).arrayBuffer());
-  assert.ok(servedOriginal.equals(original));
+  assert.equal(servedOriginal.length, image.originalBytes);
+  assert.deepEqual(dimensions(servedOriginal), { width: 2400, height: 1600 });
 
   // A non member gets nothing, same as the original.
   assert.equal((await fetch(`${base}/rooms/${room.id}/messages/${image.id}/preview`, { headers: h3 })).status, 404);
@@ -4201,5 +4205,5 @@ test('chat photo three copies thumb preview original and lazy preview backfill',
   assert.ok(backfilled.length > 0 && backfilled.length < original.length);
   assert.ok(Math.max(...Object.values(dimensions(backfilled))) <= 2048);
   const afterOriginal = Buffer.from(await (await fetch(`${base}/rooms/${room.id}/messages/${image.id}/original`, { headers: h2 })).arrayBuffer());
-  assert.ok(afterOriginal.equals(original));
+  assert.ok(afterOriginal.equals(servedOriginal));
 });
