@@ -387,7 +387,7 @@ const CoachAssistantText = memo(function CoachAssistantText({ content, messageId
 export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () => void; initialPrompt?: string } = {}) {
   const { mode: themeMode } = useAppTheme(); // rerender in place on theme change, keep scroll position
   const isDarkUi = C.bg === '#000000' || C.bg.startsWith('#0') || C.bg.startsWith('#1');
-  const n = useNutritionPick(['addFood', 'addSavedFood', 'addWater', 'addWeight', 'appSettings', 'authKind', 'baseGoals', 'bodyLogs', 'deleteFood', 'deleteWater', 'deleteWeight', 'dynamicBaselineSteps', 'dynamicCaloriesEnabled', 'dynamicExtraCalories', 'dynamicSteps', 'goals', 'logs', 'profile', 'routines', 'savedFoods', 'sleepLogs', 'streak', 'todayDate', 'updateFoodLog', 'updateProfile', 'user', 'waterLogs', 'weights']);
+  const n = useNutritionPick(['addFood', 'addSavedFood', 'addWater', 'addWeight', 'appSettings', 'authKind', 'baseGoals', 'bodyLogs', 'deleteFood', 'deleteWater', 'deleteWeight', 'dynamicBaselineSteps', 'dynamicCaloriesEnabled', 'dynamicExtraCalories', 'dynamicSteps', 'goals', 'logs', 'profile', 'recentFoods', 'routines', 'savedFoods', 'sleepLogs', 'streak', 'todayDate', 'updateFoodLog', 'updateProfile', 'user', 'waterLogs', 'weights']);
   const aiProcessing = useAiProcessing();
   const today = n.todayDate;
   const waterText = (ml: number) => formatWaterMl(ml, n.appSettings.waterUnit);
@@ -615,18 +615,18 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     Animated.spring(drawerAnim, { toValue: drawer ? 1 : 0, damping: 22, stiffness: 210, mass: 0.9, useNativeDriver: true }).start();
   }, [drawer, drawerAnim]);
 
-  const refreshConversations = useCallback(async () => {
+  const refreshConversations = useCallback(async (force = false) => {
     const ownerAtStart = ownerRef.current;
-    const result = await oracleChatConversations();
+    const result = await oracleChatConversations({ force });
     if (ownerRef.current !== ownerAtStart) return [];
     setConversations(current => (plainValuesEqual(current, result.conversations) ? current : result.conversations));
     setSmartAvailable(result.smartAvailable);
     return result.conversations;
   }, []);
 
-  const refreshMemories = useCallback(async () => {
+  const refreshMemories = useCallback(async (force = false) => {
     const ownerAtStart = ownerRef.current;
-    const result = await oracleListCoachMemories();
+    const result = await oracleListCoachMemories({ force });
     if (ownerRef.current !== ownerAtStart) return [];
     setMemories(current => (plainValuesEqual(current, result) ? current : result));
     return result;
@@ -999,7 +999,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
     }
     if (action.kind === 'add_food') {
       try {
-        const found = searchIndianFoods(action.query, getBundledIndianFoods(), n.logs, 5)[0];
+        const found = searchIndianFoods(action.query, getBundledIndianFoods(), n.recentFoods, 5)[0];
         if (!found) {
           appendLocalMessages([assistantMessage(`"${action.query}" was not found in the food list, so nothing was added. Try a clearer name, or search for it on the Log screen. I will not make up nutrition numbers.`)], key, ownerAtStart);
           return;
@@ -1169,7 +1169,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       if (ownerRef.current !== ownerAtStart) return;
       await handleChatAction(action, key, ownerAtStart);
       if (ownerRef.current === ownerAtStart && (action.kind === 'remember_memory' || action.kind === 'forget_memory')) {
-        void refreshMemories().catch(() => undefined);
+        void refreshMemories(true).catch(() => undefined);
       }
     } catch {
       appendLocalMessages([assistantMessage('That action could not be completed, so nothing was added or changed. Please try again in a little while.')], startKey, ownerAtStart);
@@ -1493,8 +1493,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
           // The reply belongs to the conversation it was sent in, not the
           // one now on screen. It is kept locally and in server history.
           finishSend();
-          void refreshConversations().catch(() => undefined);
-          void refreshMemories().catch(() => undefined);
+          void refreshConversations(true).catch(() => undefined);
+          void refreshMemories(true).catch(() => undefined);
           return;
         }
         if (result.conversationId) {
@@ -1516,8 +1516,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         setPhoto(current => current === attachedPhoto ? null : current);
         setFailedSend(null);
         finishSend();
-        void refreshConversations().catch(() => undefined);
-        void refreshMemories().catch(() => undefined);
+        void refreshConversations(true).catch(() => undefined);
+        void refreshMemories(true).catch(() => undefined);
       },
       onError: sendError => {
         if (ownerRef.current !== ownerAtSend) return;
@@ -1526,7 +1526,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
           setFailedSend(pending);
         }
         finishSend();
-        void refreshMemories().catch(() => undefined);
+        void refreshMemories(true).catch(() => undefined);
       },
       onCancel: () => {
         if (ownerRef.current !== ownerAtSend) return;
@@ -1668,7 +1668,7 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
       }
       if (ownerRef.current !== ownerAtStart) return;
       setVoiceActionMessageId(lastAssistantMessageIdRef.current);
-      void refreshMemories().catch(() => undefined);
+      void refreshMemories(true).catch(() => undefined);
     })().catch(() => {
       appendLocalMessages([assistantMessage('That action could not be completed, so nothing was added or changed.')], startKey, ownerAtStart);
       if (ownerRef.current === ownerAtStart) setVoiceActionMessageId(lastAssistantMessageIdRef.current);
@@ -1728,8 +1728,8 @@ export default function AiChatScreen({ onBack, initialPrompt }: { onBack?: () =>
         })
         .catch(() => undefined);
     }
-    void refreshConversations().catch(() => undefined);
-    void refreshMemories().catch(() => undefined);
+    void refreshConversations(true).catch(() => undefined);
+    void refreshMemories(true).catch(() => undefined);
     if (stillHere) scrollToEnd();
   }
 

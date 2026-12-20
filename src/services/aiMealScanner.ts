@@ -1,5 +1,5 @@
 import type { ScanSourceBadge, ScannerEstimate } from '../../shared/types';
-import { cleanIngredientEstimates, dropImpossibleOptionalNutrients, ingredientTotals, normalizeEstimateIngredients } from '../../shared/ingredientEstimate';
+import { cleanIngredientEstimates, dropImpossibleOptionalNutrients, ingredientTotals, normalizeEstimateIngredients, parseScannerNumber } from '../../shared/ingredientEstimate';
 import { cleanPacketSearchCandidate, isMixedPacketEstimate, mergePacketSearchEstimate, normalizePacketText, packetIdentityMatches, packetSearchPrompt, preserveHomeMealEstimate, preserveMixedPacketEstimate } from '../../shared/packetSearch';
 import { oracleScannerRequest } from '../lib/oracleAuth';
 import { getScannerCredentials } from '../lib/scannerSettings';
@@ -135,9 +135,9 @@ export function validateEstimate(value: unknown, options: { requireIngredients?:
   }
   const badWord = (value: unknown) => typeof value === 'string' && ['null', 'undefined', 'unknown', 'none', 'nan'].includes(value.trim().toLowerCase());
   const numberValue = (field: string, max: number): number | null => {
-    const raw = data[field];
-    const token = typeof raw === 'string' ? raw.trim().match(/^-?\d+(?:[.,]\d+)?/) : null;
-    const number = typeof raw === 'number' ? raw : token ? Number(token[0].replace(',', '.')) : NaN;
+    // Shared parser: "1,200" is a thousands grouped label value, not
+    // the decimal comma 1.2 it used to read as.
+    const number = parseScannerNumber(data[field]);
     return Number.isFinite(number) && number >= 0 && number <= max ? number : null;
   };
   let ingredients: ReturnType<typeof cleanIngredientEstimates>;

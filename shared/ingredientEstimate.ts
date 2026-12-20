@@ -10,15 +10,34 @@ function cleanText(value: unknown, max: number): string | null {
   return text;
 }
 
-function cleanNumber(value: unknown, max: number): number | null {
-  // A string with no digit ("unknown", "lots") is missing data, never zero.
-  // A leading minus is invalid, not a positive value with the sign stripped.
+/**
+ * Parse the first number token of a scanner value.
+ *
+ * A comma is a thousands separator when it groups digits the way a
+ * label prints them: western groups ("1,200", "1,234,567") and Indian
+ * groups ("1,20,000", "12,34,567"), each with an optional decimal part
+ * ("1,200.5"). Reading "1,200" as a decimal comma turned a 1200 kcal
+ * or 1200 mg label value into 1.2. A comma that does not form a valid
+ * group stays a decimal comma: "2,5" is 2.5 and "1,20" is 1.2, never
+ * 120. A string with no leading digit ("unknown", "<1") is NaN, which
+ * callers treat as unknown, never zero.
+ */
+const GROUPED_NUMBER = /^-?(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.\d+)?$/;
+export function parseScannerNumber(value: unknown): number {
+  if (typeof value === 'number') return value;
+  if (typeof value !== 'string') return NaN;
   // Parse only the first number token: "10 g (20%)" is 10, never 1020.
-  // "2,5" is a decimal comma. "<1" and negatives are unknown, not values.
-  const token = typeof value === 'string' ? value.trim().match(/^-?\d+(?:[.,]\d+)?/) : null;
-  const number = typeof value === 'number' ? value
-    : token ? Number(token[0].replace(',', '.'))
-    : NaN;
+  const token = value.trim().match(/^-?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!\d)|\d{1,2}(?:,\d{2})+,\d{3}(?:\.\d+)?(?!\d)|\d+(?:[.,]\d+)?)/);
+  if (!token) return NaN;
+  const text = token[0];
+  return GROUPED_NUMBER.test(text)
+    ? Number(text.replace(/,/g, ''))
+    : Number(text.replace(',', '.'));
+}
+
+function cleanNumber(value: unknown, max: number): number | null {
+  // A leading minus is invalid, not a positive value with the sign stripped.
+  const number = parseScannerNumber(value);
   return Number.isFinite(number) && number >= 0 && number <= max ? number : null;
 }
 

@@ -21,7 +21,7 @@ describe('round16 muted badge rule', () => {
     { secret: false, unread: 0, mentionUnread: 0, muted: true },
   ];
 
-  it('counts muted rooms by mentions only, secret never', () => {
+  it('counts muted rooms by mentions only, secret not in the normal total', () => {
     expect(badgeUnreadForRoom(rooms[0]!)).toBe(4);
     expect(badgeUnreadForRoom(rooms[1]!)).toBe(2);
     expect(badgeUnreadForRoom(rooms[2]!)).toBe(0);

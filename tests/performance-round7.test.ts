@@ -93,7 +93,8 @@ describe('audit round 7 performance', () => {
     expect(push).toContain('registrationKey === lastRegisteredKey');
     expect(push).toContain('lastRegisteredKey = null');
     const oracle = read('src/lib/oracleAuth.ts');
-    expect(oracle).toContain('conversationsInFlight?.key === key');
+    expect(oracle).toContain('state.inFlight?.key === key && state.inFlight.generation === state.generation');
+    expect(oracle).toContain('COACH_LIST_TTL_MS = 60_000');
   });
 
   it('dedupes health work and caches opt in and granted state', () => {

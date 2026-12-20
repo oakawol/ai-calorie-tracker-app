@@ -21,7 +21,7 @@ test('round15 source wiring stays in place', () => {
   assert.match(serverSource, /memoryRateLimit\(`room-music-get:\$\{user\.id\}`, 240, 60000\)/);
   // Round17 moved the cap into the music host allowlist helper.
   assert.match(serverSource, /normalizeMusicThumbnailUrl/);
-  assert.match(serverSource, /memoryRateLimit\(`room-unread-total:\$\{user\.id\}`, 240, 60000\)/);
+  assert.match(serverSource, /memoryRateLimit\(`room-unread-total:\$\{user\.id\}`, ROOM_UNREAD_TOTAL_RATE_LIMIT, 60000\)/);
   // Game broadcast builds the shared message context once.
   assert.match(serverSource, /const messageCtx = buildRoomMessageContext\(roomId, \[broadcastRow\], members\);/);
   assert.match(serverSource, /serializeRoomMessage\(broadcastRow, members, member\.user_id, messageCtx\)/);
@@ -113,7 +113,7 @@ async function startServer(t) {
   throw new Error('server did not start');
 }
 
-test('health is minimal in public and full for session or direct loopback', async t => {
+test('health is minimal in public and for a session, full only for direct loopback', async t => {
   const { base, knownPath, orphanOldPath, orphanFreshPath, staleTempPath } = await startServer(t);
 
   const publicHealth = await (await fetch(`${base}/health`, {
@@ -128,12 +128,16 @@ test('health is minimal in public and full for session or direct loopback', asyn
   })).json();
   assert.deepEqual(Object.keys(badSessionHealth).sort(), ['ok', 'service']);
 
+  // A normal signed in user gets no recon from health. The storage
+  // fact Settings shows lives on its own authed route.
   const authedHealth = await (await fetch(`${base}/health`, {
     headers: { 'x-forwarded-for': '203.0.113.9', Authorization: `Bearer ${TOKEN}` },
   })).json();
-  assert.equal(authedHealth.scannerConfigured, false);
-  assert.ok('emailConfigured' in authedHealth);
-  assert.ok('missing' in authedHealth.videoStorage);
+  assert.deepEqual(Object.keys(authedHealth).sort(), ['ok', 'service']);
+  const storage = await (await fetch(`${base}/storage/status`, {
+    headers: { Authorization: `Bearer ${TOKEN}` },
+  })).json();
+  assert.deepEqual(Object.keys(storage.videoStorage).sort(), ['alertLevel', 'configured', 'freeBytes', 'usedBytes']);
 
   const loopbackHealth = await (await fetch(`${base}/health`)).json();
   assert.equal(loopbackHealth.scannerConfigured, false);

@@ -27,7 +27,7 @@ import { navigationBarLayout } from '../../shared/appSettingsLogic';
 import { DEFAULT_APP_ICON_SLUG, type AppIconSlug } from '../../src/data/appIcons';
 import { getAppIconState, subscribeAppIconState } from '../../src/services/appIcon';
 import { getSocialUnreadRevision, resetSocialUnread, setSocialUnread, subscribeSocialUnread } from '../../shared/socialUnread';
-import { getUnreadTotal } from '../../src/lib/roomChat';
+import { getUnreadSummary } from '../../src/lib/roomChat';
 const TABS = [
   { path: '/', label: 'Home', accent: 'orange', icon: LayoutDashboard },
   { path: '/log', label: 'Nutrition', accent: 'green', icon: Apple },
@@ -53,7 +53,7 @@ const slotForTab = (index: number) => (index >= 2 ? index + 1 : index);
  */
 function renderTabNavItems(desktop: boolean, activeIndex: number, previewIndex: number | null, colors: AppPalette, onTabPress: (index: number, wasActive: boolean) => void, socialUnread = 0) {
   return TABS.map((tab, index) => { const active = previewIndex !== null ? previewIndex === index : activeIndex === index; const Icon = tab.icon; const accent = colors[tab.accent];
-    return <FeedbackPressable key={tab.path} accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={tab.label} onPress={() => onTabPress(index, active)}
+    return <FeedbackPressable key={tab.path} accessibilityRole="tab" accessibilityState={{ selected: active }} accessibilityLabel={tab.label === 'Social' && socialUnread > 0 ? `Social, ${socialUnread} unread` : tab.label} onPress={() => onTabPress(index, active)}
       style={[styles.navItem, desktop ? styles.desktopNav : styles.mobileNav, active && desktop && { backgroundColor: colors.cardInner }]}>
       {active && desktop && <View style={[styles.navIndicator, { backgroundColor: accent }]} />}
       <View style={{ position: 'relative' }}><PopValue trigger={active ? `${tab.path}:active` : `${tab.path}:idle`}><Icon color={active ? accent : colors.muted} size={desktop ? 19 : 20} strokeWidth={active ? 2.2 : 1.7} /></PopValue>{tab.label === 'Social' && socialUnread > 0 && <View style={{ position: 'absolute', top: -8, right: -14, minWidth: 20, height: 20, borderRadius: 999, paddingHorizontal: 5, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F97316', shadowColor: '#F97316', shadowOpacity: Platform.OS === 'android' ? 0 : 0.85, shadowRadius: 8, shadowOffset: { width: 0, height: 0 }, elevation: Platform.OS === 'android' ? 0 : 6 }}><Text style={{ color: '#FFFFFF', fontSize: 11, lineHeight: 14, fontWeight: '900' }}>{socialUnread > 99 ? '99+' : socialUnread}</Text></View>}</View>
@@ -147,7 +147,7 @@ export default function TabLayout() {
   const [barWidth, setBarWidth] = useState(0);
   const [socialUnread, setSocialUnreadState] = useState(0);
   useEffect(() => subscribeSocialUnread(setSocialUnreadState), []);
-  useEffect(() => { resetSocialUnread(); if (!n.user) { setSocialUnread(0); return; } let alive = true; let loading = false; const load = () => { if (loading || AppState.currentState !== 'active') return; loading = true; const revision = getSocialUnreadRevision(); void getUnreadTotal().then(total => { if (alive) setSocialUnread(total, revision); }).catch(() => undefined).finally(() => { loading = false; }); }; load(); const timer = setInterval(load, 300000); const sub = AppState.addEventListener('change', state => { if (state === 'active') load(); }); return () => { alive = false; clearInterval(timer); sub.remove(); }; }, [n.user?.id]);
+  useEffect(() => { resetSocialUnread(); if (!n.user) { setSocialUnread(0, undefined, 0); return; } let alive = true; let loading = false; const load = () => { if (loading || AppState.currentState !== 'active') return; loading = true; const revision = getSocialUnreadRevision(); void getUnreadSummary().then(summary => { if (alive) setSocialUnread(summary.total, revision, summary.secretCount); }).catch(() => undefined).finally(() => { loading = false; }); }; load(); const timer = setInterval(load, 300000); const sub = AppState.addEventListener('change', state => { if (state === 'active') load(); }); return () => { alive = false; clearInterval(timer); sub.remove(); }; }, [n.user?.id]);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const pillX = useRef(new Animated.Value(0)).current;
   const immersiveAnim = useRef(new Animated.Value(0)).current;

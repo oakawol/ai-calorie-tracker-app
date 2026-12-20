@@ -550,7 +550,9 @@ const MemoFoodSearchRow = React.memo(function MemoFoodSearchRow({ item, note, li
 
 type FoodSearchPanelProps = {
   indianFoods: IndianFood[];
-  logs: Parameters<typeof searchIndianFoods>[2];
+  // Aggregated food history feeds both the recent list and the search
+  // personal boost index. The raw logs no longer enter this panel, so
+  // a diary edit that does not change history cannot rerender search.
   recentFoods: FoodHistoryEntry[];
   savedFoods: SavedFood[];
   busy: boolean;
@@ -568,7 +570,7 @@ type FoodSearchPanelProps = {
  * catalogue search runs on a short debounce and its list stays memoized.
  */
 const FoodSearchPanel = React.memo(function FoodSearchPanel({
-  indianFoods, logs, recentFoods, savedFoods, busy,
+  indianFoods, recentFoods, savedFoods, busy,
   renderFoodRow, onAddSaved, onManual, onPackagedSearch, onAiLog, emptyContent,
 }: FoodSearchPanelProps) {
   const [query, setQuery] = useState('');
@@ -609,10 +611,10 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
     const savedMatches = savedFoods
       .filter((_, index) => savedNames[index]!.includes(normalized) || words.some(word => savedNames[index]!.includes(word)))
       .slice(0, 6);
-    const indianResults = searchIndianFoods(debouncedQuery, indianFoods, logs, 20);
+    const indianResults = searchIndianFoods(debouncedQuery, indianFoods, recentFoods, 20);
     const packagedResults = packaged.filter(item => !indianResults.some(food => food.id === item.id));
     return { recentMatches, savedMatches, indianResults, packagedResults };
-  }, [debouncedQuery, indianFoods, logs, recentFoods, recentNames, savedFoods, savedNames, packaged]);
+  }, [debouncedQuery, indianFoods, recentFoods, recentNames, savedFoods, savedNames, packaged]);
 
   const results = useMemo(() => {
     if (!searchData) return null;
@@ -633,11 +635,11 @@ const FoodSearchPanel = React.memo(function FoodSearchPanel({
       </Card>;
       })}</>}
       <Text style={s.label}>Indian foods</Text>
-      {indianResults.length ? (showAllResults ? indianResults : indianResults.slice(0, 12)).map(item => renderFoodRow(item)) : <Text style={s.sub}>No close Indian food match. AI log above can still estimate it.</Text>}
+      {indianResults.length ? (showAllResults ? indianResults : indianResults.slice(0, 12)).map(item => renderFoodRow(item)) : <Text style={s.sub}>{normalizeFoodName(debouncedQuery).length === 1 ? 'Type one more letter to search Indian foods.' : 'No close Indian food match. AI log above can still estimate it.'}</Text>}
       {!showAllResults && indianResults.length > 12 && <Button title={`Show all ${indianResults.length} foods`} secondary onPress={() => setShowAllResults(true)} />}
       {!!packagedResults.length && <><Text style={s.label}>Packaged foods</Text>{packagedResults.map(item => renderFoodRow(item))}</>}
     </>;
-  }, [searchData, busy, renderFoodRow, onAddSaved, showAllResults]);
+  }, [searchData, debouncedQuery, busy, renderFoodRow, onAddSaved, showAllResults]);
 
   return <>
     <Card>
@@ -1482,7 +1484,6 @@ export default function LogScreen() {
     {!modeTransitioning && mode === 'Search' && <FoodSearchPanel
       key={accountOwnerKey}
       indianFoods={indianFoods}
-      logs={n.logs}
       recentFoods={n.recentFoods}
       savedFoods={n.savedFoods}
       busy={busy}

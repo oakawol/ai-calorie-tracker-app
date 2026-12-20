@@ -386,36 +386,90 @@ export interface OracleSendChatResult {
   duplicate?: boolean;
 }
 
+/**
+ * Coach list cache for conversations and memories. Focus returns,
+ * drawer opens and the refresh after every reply used to refetch both
+ * lists over the network each time. A list now stays fresh for sixty
+ * seconds, concurrent callers share one in flight request, and every
+ * change (create, rename, delete, send, memory edit) invalidates the
+ * cache so the next read, forced or not, fetches the new list. The
+ * generation counter keeps a request that started before a change
+ * from being joined after it or from caching its stale result.
+ * Keyed by session token hash, so an account switch never serves the
+ * previous account's list.
+ */
+const COACH_LIST_TTL_MS = 60_000;
+interface CoachListState<T> {
+  cache: { key: string; at: number; value: T } | null;
+  inFlight: { key: string; generation: number; job: Promise<T> } | null;
+  generation: number;
+}
+function createCoachListState<T>(): CoachListState<T> {
+  return { cache: null, inFlight: null, generation: 0 };
+}
+function invalidateCoachList<T>(state: CoachListState<T>): void {
+  state.generation += 1;
+  state.cache = null;
+}
+async function coachList<T>(
+  state: CoachListState<T>,
+  force: boolean,
+  load: (token: string) => Promise<T>,
+): Promise<T> {
+  const token = await getToken();
+  if (!token) throw new Error('Sign in again.');
+  const key = sha256(token).slice(0, 24);
+  if (!force && state.cache?.key === key && Date.now() - state.cache.at < COACH_LIST_TTL_MS) {
+    return state.cache.value;
+  }
+  if (state.inFlight?.key === key && state.inFlight.generation === state.generation) {
+    return state.inFlight.job;
+  }
+  const generation = state.generation;
+  const job = (async () => {
+    const value = await load(token);
+    if (state.generation === generation) state.cache = { key, at: Date.now(), value };
+    return value;
+  })();
+  state.inFlight = { key, generation, job };
+  const clear = () => { if (state.inFlight?.job === job) state.inFlight = null; };
+  void job.then(clear, clear);
+  return job;
+}
+const conversationsState = createCoachListState<{ conversations: ChatConversation[]; smartAvailable: boolean }>();
+const memoriesState = createCoachListState<CoachMemory[]>();
+
 export async function oracleChatHistory(): Promise<ChatMessage[]> {
   const body = await call('/chat/history', {}, true);
   return Array.isArray(body.messages) ? body.messages as ChatMessage[] : [];
 }
 export async function oracleClearChatHistory(): Promise<void> {
-  await call('/chat/history', { method: 'DELETE' }, true);
+  try {
+    await call('/chat/history', { method: 'DELETE' }, true);
+  } finally {
+    invalidateCoachList(conversationsState);
+  }
 }
-let conversationsInFlight: { key: string; job: Promise<{ conversations: ChatConversation[]; smartAvailable: boolean }> } | null = null;
-export async function oracleChatConversations(): Promise<{ conversations: ChatConversation[]; smartAvailable: boolean }> {
-  const token = await getToken();
-  if (!token) throw new Error('Sign in again.');
-  const key = sha256(token).slice(0, 24);
-  if (conversationsInFlight?.key === key) return conversationsInFlight.job;
-  const job = (async () => {
+export async function oracleChatConversations(
+  options: { force?: boolean } = {},
+): Promise<{ conversations: ChatConversation[]; smartAvailable: boolean }> {
+  return coachList(conversationsState, options.force === true, async token => {
     const body = await call('/chat/conversations', {}, true, 30000, undefined, token);
     return {
       conversations: Array.isArray(body.conversations) ? body.conversations as ChatConversation[] : [],
       smartAvailable: body.smartAvailable === true,
     };
-  })();
-  conversationsInFlight = { key, job };
-  const clear = () => { if (conversationsInFlight?.job === job) conversationsInFlight = null; };
-  void job.then(clear, clear);
-  return job;
+  });
 }
 export async function oracleCreateChatConversation(): Promise<ChatConversation> {
-  const body = await call('/chat/conversations', { method: 'POST', body: '{}' }, true);
-  const conversation = body.conversation as ChatConversation | undefined;
-  if (!conversation?.id) throw new Error('A new chat could not be started. Please try again shortly.');
-  return conversation;
+  try {
+    const body = await call('/chat/conversations', { method: 'POST', body: '{}' }, true);
+    const conversation = body.conversation as ChatConversation | undefined;
+    if (!conversation?.id) throw new Error('A new chat could not be started. Please try again shortly.');
+    return conversation;
+  } finally {
+    invalidateCoachList(conversationsState);
+  }
 }
 export async function oracleChatConversationMessages(
   id: string,
@@ -434,18 +488,43 @@ export async function oracleChatConversationMessages(
   };
 }
 export async function oracleRenameChatConversation(id: string, title: string): Promise<ChatConversation> {
-  const body = await call(`/chat/conversations/${encodeURIComponent(id)}`, {
-    method: 'PUT',
-    body: JSON.stringify({ title }),
-  }, true);
-  const conversation = body.conversation as ChatConversation | undefined;
-  if (!conversation?.id) throw new Error('The name could not be changed. Please try again shortly.');
-  return conversation;
+  try {
+    const body = await call(`/chat/conversations/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ title }),
+    }, true);
+    const conversation = body.conversation as ChatConversation | undefined;
+    if (!conversation?.id) throw new Error('The name could not be changed. Please try again shortly.');
+    return conversation;
+  } finally {
+    invalidateCoachList(conversationsState);
+  }
 }
 export async function oracleDeleteChatConversation(id: string): Promise<void> {
-  await call(`/chat/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }, true);
+  try {
+    await call(`/chat/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }, true);
+  } finally {
+    invalidateCoachList(conversationsState);
+  }
 }
 export async function oracleSendChat(
+  message: string,
+  context: string,
+  sessionId: string,
+  clientMessageId: string,
+  options: OracleSendChatOptions = {},
+): Promise<OracleSendChatResult> {
+  try {
+    return await oracleSendChatOnce(message, context, sessionId, clientMessageId, options);
+  } finally {
+    // A send can create a conversation, retitle it, move it to the top
+    // and save a coach memory, even when the reply then fails. Both
+    // lists must refetch after it, never serve the pre send cache.
+    invalidateCoachList(conversationsState);
+    invalidateCoachList(memoriesState);
+  }
+}
+async function oracleSendChatOnce(
   message: string,
   context: string,
   sessionId: string,
@@ -537,34 +616,52 @@ function requireCoachMemory(body: Record<string, unknown>): CoachMemory {
   return memory;
 }
 
-export async function oracleListCoachMemories(): Promise<CoachMemory[]> {
-  const body = await call('/chat/memory', {}, true);
-  const memories = Array.isArray(body.memories) ? body.memories : Array.isArray(body.items) ? body.items : [];
-  return memories
-    .map(parseCoachMemory)
-    .filter((memory): memory is CoachMemory => memory !== null);
+export async function oracleListCoachMemories(
+  options: { force?: boolean } = {},
+): Promise<CoachMemory[]> {
+  return coachList(memoriesState, options.force === true, async token => {
+    const body = await call('/chat/memory', {}, true, 30000, undefined, token);
+    const memories = Array.isArray(body.memories) ? body.memories : Array.isArray(body.items) ? body.items : [];
+    return memories
+      .map(parseCoachMemory)
+      .filter((memory): memory is CoachMemory => memory !== null);
+  });
 }
 
 export async function oracleCreateCoachMemory(input: string | CoachMemoryInput): Promise<CoachMemory> {
-  const body = await call('/chat/memory', {
-    method: 'POST',
-    body: JSON.stringify({ text: coachMemoryText(input) }),
-  }, true);
-  return requireCoachMemory(body);
+  const text = coachMemoryText(input);
+  try {
+    const body = await call('/chat/memory', {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }, true);
+    return requireCoachMemory(body);
+  } finally {
+    invalidateCoachList(memoriesState);
+  }
 }
 
 export async function oracleUpdateCoachMemory(id: string, input: string | CoachMemoryInput): Promise<CoachMemory> {
   if (!id.trim()) throw new Error('That memory is no longer saved.');
-  const body = await call(`/chat/memory/${encodeURIComponent(id)}`, {
-    method: 'PUT',
-    body: JSON.stringify({ text: coachMemoryText(input) }),
-  }, true);
-  return requireCoachMemory(body);
+  const text = coachMemoryText(input);
+  try {
+    const body = await call(`/chat/memory/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ text }),
+    }, true);
+    return requireCoachMemory(body);
+  } finally {
+    invalidateCoachList(memoriesState);
+  }
 }
 
 export async function oracleDeleteCoachMemory(id: string): Promise<void> {
   if (!id.trim()) throw new Error('That memory is no longer saved.');
-  await call(`/chat/memory/${encodeURIComponent(id)}`, { method: 'DELETE' }, true);
+  try {
+    await call(`/chat/memory/${encodeURIComponent(id)}`, { method: 'DELETE' }, true);
+  } finally {
+    invalidateCoachList(memoriesState);
+  }
 }
 
 export async function oracleUploadProfilePhoto(rawBase64: string): Promise<number> {

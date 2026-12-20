@@ -274,6 +274,19 @@ export class QuotaReservations {
     return total;
   }
 
+  // Every reservation one user holds, across all rooms. The global
+  // per user media cap counts these on top of stored media.
+  totalsForUser(userId, excludeId = null) {
+    let userBytes = 0;
+    let userCount = 0;
+    for (const entry of this.entries.values()) {
+      if (entry.id === excludeId || entry.userId !== String(userId)) continue;
+      userBytes += entry.bytes;
+      userCount += 1;
+    }
+    return { userBytes, userCount };
+  }
+
   totals(roomId, userId, excludeId = null) {
     let userBytes = 0;
     let roomBytes = 0;

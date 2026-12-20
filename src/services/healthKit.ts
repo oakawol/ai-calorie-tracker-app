@@ -6,7 +6,7 @@ import { sha256 } from '../../shared/sha256';
 import type { FoodLog, WeightLog } from '../../shared/types';
 import { clearHealthConnectSyncCaches, flushHealthConnectDeletes, getHealthConnectStatus, healthConnectOptedIn, openHealthConnectSettings, readHealthConnectStepsDetail, readHealthConnectSummary, readHealthConnectWeights, removeMealFromHealthConnect, removeWeightFromHealthConnect, requestHealthConnectAccess, healthConnectSyncCachesWarm, seedHealthConnectOptIn, seedHealthConnectPendingDeletes, setHealthConnectEnabled, writeMealToHealthConnect, writeWeightToHealthConnect } from './healthConnect';
 import { healthExportTimestamp } from '../../shared/appSettingsLogic';
-import { healthExportKey, isImportedHealthWeight, mealExportFingerprint, trimHealthExportMap, weightExportFingerprint } from '../../shared/healthExport';
+import { healthExportKey, isImportedHealthWeight, mealExportFingerprint, pruneHealthExportMap, trimHealthExportMap, weightExportFingerprint } from '../../shared/healthExport';
 import {
   bucketSkeleton, deriveWalkingSessions, intervalValueForWindow, mergeBucketValues,
   paceMinPerKm, stepsRangeWindow, sumNullable,
@@ -441,6 +441,9 @@ function parseExportedMap(raw: string | null): Record<string, string> {
       }
     }
   } catch { /* A damaged fingerprint map only costs one full export. */ }
+  // A map stored by an older build can be far past the cap. Prune on
+  // load and on prime, not only when the next record is written.
+  pruneHealthExportMap(map);
   return map;
 }
 async function loadExported(accountId?: string): Promise<Record<string, string>> {
@@ -479,11 +482,21 @@ async function writeWithFingerprint(
     if (!opted) { await write(); return; }
     const map = await loadExported(accountId);
     const key = healthExportKey(kind, id);
-    if (!options?.force && map[key] === fingerprint) return;
+    if (!options?.force && map[key] === fingerprint) {
+      // Seen again inside the export window: refresh insertion order
+      // so pruning drops records that fell out of the window first,
+      // never a record the current sync is still skipping by.
+      delete map[key];
+      map[key] = fingerprint;
+      return;
+    }
     await write();
     // Refresh insertion order so trimming keeps recent records.
     delete map[key];
     map[key] = fingerprint;
+    // Prune the live map too, not only the persisted copy, so memory
+    // and storage hold the same capped window.
+    pruneHealthExportMap(map);
     scheduleExportedPersist(accountId);
   });
 }

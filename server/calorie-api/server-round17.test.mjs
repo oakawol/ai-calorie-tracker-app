@@ -475,7 +475,11 @@ test('old image, gif, video and audio originals backfill stripped on first view'
   const authedHealth = await (await fetch(`${base}/health`, {
     headers: { 'x-forwarded-for': '203.0.113.9', Authorization: `Bearer ${TOKENS['user-1']}` },
   })).json();
-  assert.ok('videoStorage' in authedHealth);
+  assert.deepEqual(authedHealth, { ok: true, service: 'oakawol-calorie-api' });
+  const storage = await (await fetch(`${base}/storage/status`, {
+    headers: { Authorization: `Bearer ${TOKENS['user-1']}` },
+  })).json();
+  assert.ok('videoStorage' in storage);
 
   const jpeg = jpegWithExif(dir);
   const imageId = crypto.randomUUID();

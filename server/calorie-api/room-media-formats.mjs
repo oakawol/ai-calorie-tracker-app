@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import zlib from 'node:zlib';
+import { svgDimensionsSafe } from './server-round18.mjs';
 
 const ROWS = [
   ['image', 'image/jpeg', 'jpg', 'JPEG', ['jpg', 'jpeg', 'jfif', 'pjpeg']],
@@ -163,6 +164,10 @@ function svgReferenceUnsafe(rawValue) {
 export function isSafeSvg(buffer) {
   if (buffer.length > 256 * 1024) return false;
   const text = buffer.toString('utf8');
+  // Canvas cap: 20000 a side and 100 megapixels, same as raster
+  // images. A huge declared canvas must never reach the preview
+  // rasteriser, however small the file itself is.
+  if (!svgDimensionsSafe(text)) return false;
   const clean = text.replace(/^\uFEFF/, '').trimStart();
   if (!/^(?:<\?xml[\s\S]{0,500}?\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?:\s|>)/i.test(clean)) return false;
   if (/<!ENTITY|<!DOCTYPE[^>]*(?:\[|SYSTEM|PUBLIC)/i.test(text)) return false;

@@ -7,7 +7,7 @@ import type { RoomMessage, RoomMusicInvite } from '../lib/roomChat';
 import { parseChatDeepLink } from '../../shared/chatDeepLink';
 import { sha256 } from '../../shared/sha256';
 import { ackDeliveredPayload, clearPendingDeliveredAcks, ensureChatDeliveredTask, flushPendingDeliveredAcks } from './chatDeliveredTask';
-import { isSecretNotificationData, notificationTapRoomId, notificationTapUrl, SECRET_NOTIFICATION_TEXT } from '../../shared/secretChat';
+import { isSecretNotificationData, notificationTapRoomId, notificationTapUrl, secretNotificationData, SECRET_NOTIFICATION_TEXT } from '../../shared/secretChat';
 
 export { CHAT_DELIVERED_TASK, flushPendingDeliveredAcks } from './chatDeliveredTask';
 
@@ -16,6 +16,10 @@ export { parseChatDeepLink };
 type Notifications = typeof import('expo-notifications');
 let loaded: Promise<Notifications> | undefined;
 let activeRoomId: string | null = null;
+// The visible secret payload carries no room id, so the foreground
+// handler cannot match it to the open room. It only needs to know
+// a secret chat is open to keep the steps banner out of it.
+let activeRoomSecret = false;
 let pendingRoomId: string | null = null;
 let lastRegisteredToken: string | null = null;
 let lastRegisteredTokenType: 'native' | 'expo' | null = null;
@@ -48,7 +52,8 @@ let tokenListenerStarted = false;
 let ntfyCompanionConnected = false;
 
 const activeRoomListeners = new Set<(roomId: string | null) => void>();
-export function setActiveChatRoom(roomId: string | null): void {
+export function setActiveChatRoom(roomId: string | null, secret = false): void {
+  activeRoomSecret = roomId !== null && secret;
   if (activeRoomId === roomId) return;
   activeRoomId = roomId;
   // Room switches keep the same path so presence listeners need
@@ -185,8 +190,13 @@ async function notifications(): Promise<Notifications> {
   loaded ??= import('expo-notifications').then(async module => {
     module.setNotificationHandler({
       handleNotification: async notification => {
-        const roomId = notification.request.content.data?.roomId;
-        const inOpenRoom = typeof roomId === 'string' && roomId === activeRoomId;
+        const data = notification.request.content.data;
+        const roomId = data?.roomId;
+        // Secret data has no room id by design, boolean or string
+        // flag alike. While a secret chat is open its steps banner
+        // stays out of the chat.
+        const inOpenRoom = (typeof roomId === 'string' && roomId === activeRoomId)
+          || (isSecretNotificationData(data) && activeRoomSecret);
         return {
           shouldPlaySound: !inOpenRoom, shouldSetBadge: !inOpenRoom,
           shouldShowBanner: !inOpenRoom, shouldShowList: !inOpenRoom,
@@ -470,8 +480,10 @@ export async function notifyChatMessage(roomName: string, message: RoomMessage, 
         title: secret ? SECRET_NOTIFICATION_TEXT : mentioned ? `💬 You were mentioned in ${roomName}` : `💬 ${roomName}`,
         body: secret ? SECRET_NOTIFICATION_TEXT : `${message.senderName}: ${preview}`,
         sound: 'default',
+        // No room or message id in the secret payload. The tap can
+        // only open Home and can never name the room.
         data: secret
-          ? { url: '/', roomId: message.roomId, messageId: message.id, secret: true }
+          ? secretNotificationData()
           : { url: '/chat', roomId: message.roomId },
         categoryIdentifier: secret ? 'oakawol-health' : 'oakawol-chat',
       },
@@ -496,13 +508,15 @@ export async function notifyMusicInvite(roomId: string, invite: RoomMusicInvite,
     if (!await permissionGranted(module, false)) return;
     const secret = options?.secret === true;
     await module.scheduleNotificationAsync({
-      identifier: `oakawol-music-${invite.id}`,
+      // The secret identifier is generic too. No invite id rides
+      // along in the notification request.
+      identifier: secret ? `oakawol-steps-${Date.now()}` : `oakawol-music-${invite.id}`,
       content: {
         title: secret ? SECRET_NOTIFICATION_TEXT : `🎵 ${invite.title}`.slice(0, 120),
         body: secret ? SECRET_NOTIFICATION_TEXT : `${invite.hostName} is requesting that you listen to this song together`,
         sound: 'default',
         data: secret
-          ? { url: '/', roomId, musicInviteId: invite.id, secret: true }
+          ? secretNotificationData()
           : { url: '/chat', roomId, musicInviteId: invite.id, thumbnailUrl: invite.thumbnailUrl ?? '' },
         categoryIdentifier: secret ? 'oakawol-health' : 'oakawol-chat',
       },
@@ -607,8 +621,10 @@ export async function addNotificationTapListener(onTap: (url: string, roomId?: s
       seen.add(identifier);
       const data = response.notification.request.content.data;
       // Secret alerts say only Check your steps. Their tap opens
-      // Home only, never Social and never the secret room, even if
-      // older data still carries a chat url or a room id.
+      // Home only, never Social and never the secret room, and
+      // leaves no pending room behind. That holds for the boolean
+      // flag, the FCM string 'true', and older data that still
+      // carries a chat url or a room id.
       if (isSecretNotificationData(data)) {
         setPendingChatRoom(null);
         onTap(notificationTapUrl(data) ?? '/');

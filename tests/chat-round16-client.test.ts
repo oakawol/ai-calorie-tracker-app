@@ -131,10 +131,11 @@ describe('round 16 presence secret and commands', () => {
     expect(screen).toContain('if (listLayoutHeightRef.current > 0 && distance > 24) return;');
   });
 
-  it('secret hides on inactive and reveal resets filters', () => {
-    expect(screen).toContain("if (state !== 'active') hideSecretReveal();");
+  it('secret hides on background only and reveal resets filters', () => {
+    expect(screen).toContain("if (state === 'background') hideSecretReveal();");
+    expect(screen).not.toContain("if (state !== 'active') hideSecretReveal();");
     expect(screen).toContain("if (!secretRevealed && roomFilter === 'unread' && room.unread <= 0) return false;");
-    expect(screen).toContain("setRoomFilter('all');\n                      if (nextTap.revealed) setSearch('');");
+    expect(screen).toContain("if (!secretRevealed) setSearch('');");
   });
 
   it('silent reply command clears and never sends', () => {

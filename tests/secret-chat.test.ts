@@ -83,8 +83,11 @@ describe('secret visibility and badges', () => {
     expect(roomVisibleInSocial({ secret: false }, true)).toBe(false);
   });
 
-  it('excludes secret unread from the Social and OS badge totals', () => {
+  it('keeps secret out of the normal total and adds it once for display', async () => {
+    const { displayedSocialUnreadTotal, secretUnreadCount } = await import('../shared/secretChat');
     expect(socialUnreadTotal(rooms)).toBe(3);
+    expect(secretUnreadCount(rooms)).toBe(5);
+    expect(displayedSocialUnreadTotal(rooms)).toBe(8);
     expect(socialUnreadRoomCount(rooms)).toBe(2);
   });
 
@@ -111,8 +114,9 @@ describe('secret notifications', () => {
   it('uses the exact copy locally with no sender room or song preview', () => {
     expect(notifications).toContain('title: secret ? SECRET_NOTIFICATION_TEXT');
     expect(notifications).toContain('body: secret ? SECRET_NOTIFICATION_TEXT');
-    expect(notifications).toContain("data: secret\n          ? { url: '/', roomId: message.roomId, messageId: message.id, secret: true }");
-    expect(notifications).toContain("? { url: '/', roomId, musicInviteId: invite.id, secret: true }");
+    expect(notifications).toContain('? secretNotificationData()');
+    expect(notifications).not.toContain('roomId: message.roomId, messageId: message.id, secret: true');
+    expect(notifications).not.toContain('roomId, musicInviteId: invite.id, secret: true');
     expect(notifications).toContain("categoryIdentifier: secret ? 'oakawol-health' : 'oakawol-chat'");
     expect(notifications).toContain("channelId: secret ? 'oakawol-steps' : 'oakawol-chat'");
     expect(notifications).toContain('if (isSecretNotificationData(data)) {');
@@ -133,13 +137,13 @@ describe('secret chat wiring', () => {
     expect(roomChat).toContain("| { type: 'room_secret'; roomId: string; secret: boolean }");
     expect(roomChat).toContain('export async function setChatSecret');
     expect(roomChat).toContain('post(`/rooms/${roomId}/secret-room`, { secret })');
-    expect(roomChat).toContain('return socialUnreadTotal(rooms);');
+    expect(roomChat).toContain('return { total: socialUnreadTotal(rooms), secretCount: secretUnreadCount(rooms) };');
   });
 
   it('tracks secret, filters the list and search, and guards pending rooms', () => {
     expect(screen).toContain("'silentSend' | 'secret' | 'members'");
     expect(screen).toContain('if (!roomVisibleInSocial(room, secretRevealed)) return false;');
-    expect(screen).toContain('setSocialUnread(socialUnreadTotal(merged));');
+    expect(screen).toContain('setSocialUnread(socialUnreadTotal(merged), undefined, secretUnreadCount(merged));');
     expect(screen).toContain('socialUnreadRoomCount(rooms)');
     expect(screen).toContain('if (room?.secret) {');
     expect(screen).toContain('consumePendingChatRoom();');
@@ -151,10 +155,9 @@ describe('secret chat wiring', () => {
     expect(screen).toContain('nextSecretRevealTap(secretTapRef.current, Date.now())');
     expect(screen).toContain('scheduleSecretHide();\n                    setRoomFilter(tab.id);');
     expect(screen).toContain('SECRET_REVEAL_GRACE_MS');
-    expect(screen).toContain("if (state !== 'active') hideSecretReveal();");
-    expect(screen).toContain('cancelDeferredFocus(); if (!activeRoomRef.current) scheduleSecretHide();');
-    expect(screen).toContain('hideSecretReveal();\n      setRoomFilter(\'all\');');
-    expect(screen).toContain('flushPendingRead();\n    hideSecretReveal();');
+    expect(screen).toContain("if (state === 'background') hideSecretReveal();");
+    expect(screen).not.toContain("if (state !== 'active') hideSecretReveal();");
+    expect(screen).toContain('cancelDeferredFocus(); scheduleSecretHide(); socket.close()');
     expect(screen).toContain('scheduleSecretHide();');
     expect(screen).not.toContain('AsyncStorage.setItem(\'oakawol.secret');
   });

@@ -28,14 +28,14 @@ describe('performance jump guards', () => {
   });
 
   it('skips unchanged health writes and forces manual sync', () => {
-    expect(health).toContain('if (!options?.force && map[key] === fingerprint) return;');
+    expect(health).toContain('if (!options?.force && map[key] === fingerprint) {');
     expect(health).toContain('Never mark a record exported while health sync is off');
     expect(store).toContain('writeMealToHealth(log, owner, { force: manual })');
     expect(store).toContain('writeWeightToHealth(weight, owner, { force: manual })');
   });
 
   it('polls the light unread total instead of full rooms', () => {
-    expect(layout).toContain('getUnreadTotal()');
+    expect(layout).toContain('getUnreadSummary()');
     expect(layout).not.toContain('listRooms()');
     expect(roomChat).toContain("call('/rooms/unread-total', {}, 0, token)");
   });

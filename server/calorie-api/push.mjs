@@ -6,6 +6,9 @@ import http2 from 'node:http2';
 import {
   apnsErrorCode, apnsProviderTokenRejected, cappedPushBadge,
 } from './server-round17.mjs';
+import {
+  ApnsSessionPool, ApnsTokenCache, SECRET_PUSH_TYPE, isSecretPushData, safeDurationMs,
+} from './server-round18.mjs';
 
 const base64url = value => Buffer.from(value).toString('base64url');
 const jsonBase64url = value => base64url(JSON.stringify(value));
@@ -132,7 +135,7 @@ async function fetchFcmAccessToken(config, fetchImpl, cacheKey) {
   if (!response.ok || !body.access_token) throw new Error('FCM authentication failed');
   fcmAccess = {
     token: body.access_token,
-    expiresAt: Date.now() + Math.max(60, Number(body.expires_in || 3600) - 60) * 1000,
+    expiresAt: Date.now() + Math.max(60, (safeDurationMs(body.expires_in, 86400) || 3600) - 60) * 1000,
     key: cacheKey,
   };
   return fcmAccess.token;
@@ -144,9 +147,53 @@ function stringData(data = {}) {
     .map(([key, value]) => [key, String(value)]));
 }
 
+// FCM data values are strings, so the secret flag can be boolean
+// true or the string 'true', and the type marker is a plain
+// string. Every form is secret.
+function isSecretPush(message) {
+  return isSecretPushData(message.data);
+}
+
+const SECRET_PUSH_TEXT = 'Check your steps.';
+
+// The visible secret payload is Home plus the flag and nothing
+// else. Room, message, music, thumbnail and time identifiers are
+// dropped here even if a caller still passes them, and the copy is
+// forced to the steps line.
+function visiblePushData(message) {
+  if (isSecretPush(message)) return { url: '/', type: SECRET_PUSH_TYPE, secret: true };
+  return message.data || {};
+}
+
+function visiblePushTitle(message) {
+  return isSecretPush(message) ? SECRET_PUSH_TEXT : message.title;
+}
+
+function visiblePushBody(message) {
+  return isSecretPush(message) ? SECRET_PUSH_TEXT : message.body;
+}
+
+// Delivered ack identifiers travel outside the visible data for
+// secret rooms. They ride only the separate silent wake below, so
+// the double tick still lands while the tappable alert names no
+// room and no message.
+function pushAckData(message) {
+  return {
+    roomId: message.ackRoomId || message.data?.roomId || '',
+    messageId: message.ackMessageId || message.data?.messageId,
+    createdAt: message.ackCreatedAt ?? message.data?.createdAt ?? '',
+  };
+}
+
+function hasPushAck(message) {
+  const ack = pushAckData(message);
+  return Boolean(ack.roomId && ack.createdAt);
+}
+
 export function fcmDeliveredPayload(message) {
-  const roomId = String(message.data?.roomId || '');
-  const createdAt = String(message.data?.createdAt || '');
+  const ack = pushAckData(message);
+  const roomId = String(ack.roomId || '');
+  const createdAt = String(ack.createdAt || '');
   return {
     message: {
       token: message.to,
@@ -157,12 +204,12 @@ export function fcmDeliveredPayload(message) {
       data: stringData({
         ackType: 'chat-delivered',
         roomId,
-        messageId: message.data?.messageId,
+        messageId: ack.messageId,
         createdAt,
       }),
       android: {
         priority: 'HIGH',
-        ttl: `${Number(message.ttl || 86400)}s`,
+        ttl: `${safeDurationMs(message.ttl, 2419200) || 86400}s`,
         // One queued wake per room is enough. The newest createdAt
         // marks every earlier message delivered without marking read.
         collapse_key: roomId ? `chat-delivered-${roomId}` : undefined,
@@ -174,14 +221,15 @@ export function fcmDeliveredPayload(message) {
 
 export function fcmPayload(message) {
   const channelId = message.channelId || 'oakawol-chat';
+  const secret = isSecretPush(message);
   return {
     message: {
       token: message.to,
-      notification: { title: message.title, body: message.body },
-      data: stringData({ channelId, categoryId: message.categoryId || 'oakawol-chat', ...message.data }),
+      notification: { title: visiblePushTitle(message), body: visiblePushBody(message) },
+      data: stringData({ channelId, categoryId: message.categoryId || 'oakawol-chat', ...visiblePushData(message) }),
       android: {
         priority: 'HIGH',
-        ttl: `${Number(message.ttl || 86400)}s`,
+        ttl: `${safeDurationMs(message.ttl, 2419200) || 86400}s`,
         notification: {
           channel_id: channelId,
           sound: 'default',
@@ -189,9 +237,11 @@ export function fcmPayload(message) {
           notification_count: cappedPushBadge(message.badge) || undefined,
           // One tag per message. A room tag replaced the previous tray
           // notification, so a burst could hide every earlier alert.
+          // Secret alerts get no tag at all, so no message id rides
+          // in the tray identity either.
           // No click_action: FCM_PLUGIN_ACTIVITY belongs to a Cordova
           // plugin this app does not ship. Expo forwards taps itself.
-          tag: message.data?.messageId ? `message-${message.data.messageId}` : undefined,
+          tag: !secret && message.data?.messageId ? `message-${message.data.messageId}` : undefined,
         },
       },
     },
@@ -226,35 +276,38 @@ async function sendFcm(message, config, fetchImpl, payload = fcmPayload(message)
   };
 }
 
-let apnsJwt = { token: '', issuedAt: 0, key: '' };
-function apnsAuthorization(config, forceFresh = false) {
+const apnsTokenCache = new ApnsTokenCache();
+function apnsAuthorization(config, forceFresh = false, rejectedToken = '') {
   const cacheKey = `${config.teamId}:${config.keyId}:${keyFingerprint(config.key)}`;
-  if (!forceFresh && apnsJwt.token && apnsJwt.key === cacheKey && Date.now() - apnsJwt.issuedAt < 45 * 60 * 1000) return apnsJwt.token;
-  const token = signJwt(
-    { alg: 'ES256', kid: config.keyId, typ: 'JWT' },
-    { iss: config.teamId, iat: Math.floor(Date.now() / 1000) },
-    config.key,
-    'ES256',
-  );
-  apnsJwt = { token, issuedAt: Date.now(), key: cacheKey };
-  return token;
+  return apnsTokenCache.get({
+    cacheKey,
+    forceFresh,
+    rejectedToken,
+    mint: () => signJwt(
+      { alg: 'ES256', kid: config.keyId, typ: 'JWT' },
+      { iss: config.teamId, iat: Math.floor(Date.now() / 1000) },
+      config.key,
+      'ES256',
+    ),
+  });
 }
 function invalidateApnsAuthorization(token) {
   // Only the token Apple rejected is dropped. A newer token minted
   // by a parallel send stays cached.
-  if (apnsJwt.token === token) apnsJwt = { token: '', issuedAt: 0, key: '' };
+  apnsTokenCache.invalidate(token);
 }
 
 export function apnsDeliveredPayload(message) {
+  const ack = pushAckData(message);
   return {
     aps: {
       'content-available': 1,
     },
     ...stringData({
       type: 'chat_delivered',
-      roomId: message.data?.roomId,
-      messageId: message.data?.messageId,
-      createdAt: message.data?.createdAt,
+      roomId: ack.roomId,
+      messageId: ack.messageId,
+      createdAt: ack.createdAt,
     }),
   };
 }
@@ -262,53 +315,57 @@ export function apnsDeliveredPayload(message) {
 export function apnsPayload(message) {
   return {
     aps: {
-      alert: { title: message.title, body: message.body },
+      alert: { title: visiblePushTitle(message), body: visiblePushBody(message) },
       sound: 'default',
       badge: cappedPushBadge(message.badge),
       category: message.categoryId || 'oakawol-chat',
       'mutable-content': 1,
       'content-available': 1,
-      'thread-id': message.data?.roomId || 'oakawol-chat',
+      // Secret alerts group under one generic health thread,
+      // never under the room id.
+      'thread-id': isSecretPush(message) ? 'oakawol-health' : message.data?.roomId || 'oakawol-chat',
     },
-    ...stringData(message.data),
+    ...stringData(visiblePushData(message)),
   };
 }
 
 // One HTTP/2 session per APNs host, reused across sends. Apple
 // expects connection reuse and a fresh TLS plus HTTP/2 handshake per
-// notification was slow and could trip provider limits. A session
-// that errors, closes or gets a GOAWAY is evicted so the next send
-// opens a fresh one. The connect function is injectable for tests.
-const apnsSessions = new Map();
-function apnsSession(host, connectImpl) {
-  const cached = apnsSessions.get(host);
-  if (cached && !cached.destroyed && !cached.closed) return cached;
-  const client = connectImpl(host);
-  apnsSessions.set(host, client);
-  const evict = () => {
-    if (apnsSessions.get(host) === client) apnsSessions.delete(host);
-  };
-  client.on('error', evict);
-  client.on('close', evict);
-  client.on('goaway', evict);
-  return client;
-}
-function dropApnsSession(host, client) {
-  if (apnsSessions.get(host) === client) apnsSessions.delete(host);
-  try { client.destroy(); } catch {}
+// notification was slow and could trip provider limits. A stream
+// error evicts the session so the next send opens a fresh one, but
+// the session is never destroyed while other streams are active on
+// it. It closes once its last stream settles. The connect function
+// is injectable for tests. One pool per connect function keeps test
+// sessions apart from the real one.
+const apnsPools = new WeakMap();
+const defaultApnsConnect = host => http2.connect(host);
+function apnsPool(connectImpl) {
+  const key = connectImpl || defaultApnsConnect;
+  let pool = apnsPools.get(key);
+  if (!pool) {
+    pool = new ApnsSessionPool(key);
+    apnsPools.set(key, pool);
+  }
+  return pool;
 }
 
-function sendApnsOnce(message, config, payload, connectImpl, forceFreshToken) {
+function sendApnsOnce(message, config, payload, connectImpl, forceFreshToken, rejectedToken = '') {
   return new Promise(resolve => {
     let settled = false;
-    const finish = result => { if (!settled) { settled = true; resolve(result); } };
+    const pool = apnsPool(connectImpl);
+    let client = null;
+    const finish = result => {
+      if (settled) return;
+      settled = true;
+      if (client) pool.release(client);
+      resolve(result);
+    };
     let authorization;
-    try { authorization = apnsAuthorization(config, forceFreshToken); } catch {
+    try { authorization = apnsAuthorization(config, forceFreshToken, rejectedToken); } catch {
       finish({ ok: false, status: 0, errorCode: 'APNS_AUTH_FAILED', invalidToken: false });
       return;
     }
-    let client;
-    try { client = apnsSession(config.host, connectImpl); } catch {
+    try { client = pool.acquire(config.host); } catch {
       finish({ ok: false, status: 0, errorCode: 'APNS_NETWORK_FAILED', invalidToken: false, authorization });
       return;
     }
@@ -322,17 +379,19 @@ function sendApnsOnce(message, config, payload, connectImpl, forceFreshToken) {
         'apns-topic': config.bundleId,
         'apns-push-type': isBackground ? 'background' : 'alert',
         'apns-priority': isBackground ? '5' : '10',
-        'apns-expiration': String(Math.floor(Date.now() / 1000) + Number(message.ttl || 86400)),
+        'apns-expiration': String(Math.floor(Date.now() / 1000) + (safeDurationMs(message.ttl, 2419200) || 86400)),
         'content-type': 'application/json',
       });
     } catch {
-      dropApnsSession(config.host, client);
+      // Evict only. Other streams on this session keep running and
+      // the session closes when the last one settles.
+      pool.evict(config.host, client);
       finish({ ok: false, status: 0, errorCode: 'APNS_NETWORK_FAILED', invalidToken: false, authorization });
       return;
     }
     const timer = setTimeout(() => {
       try { request.close(); } catch {}
-      dropApnsSession(config.host, client);
+      pool.evict(config.host, client);
       finish({ ok: false, status: 0, errorCode: 'APNS_TIMEOUT', invalidToken: false, authorization });
     }, 10000);
     timer.unref?.();
@@ -343,7 +402,15 @@ function sendApnsOnce(message, config, payload, connectImpl, forceFreshToken) {
     request.on('data', chunk => { responseBody = appendCappedText(responseBody, chunk); });
     request.on('error', () => {
       clearTimeout(timer);
-      dropApnsSession(config.host, client);
+      // One stream failed. Evict the session for the next send but
+      // never destroy it under the streams still active on it.
+      pool.evict(config.host, client);
+      finish({ ok: false, status, errorCode: 'APNS_NETWORK_FAILED', invalidToken: false, authorization });
+    });
+    request.on('close', () => {
+      if (settled) return;
+      clearTimeout(timer);
+      pool.evict(config.host, client);
       finish({ ok: false, status, errorCode: 'APNS_NETWORK_FAILED', invalidToken: false, authorization });
     });
     request.on('end', () => {
@@ -363,16 +430,18 @@ function sendApnsOnce(message, config, payload, connectImpl, forceFreshToken) {
   });
 }
 
-async function sendApns(message, config, payload = apnsPayload(message), connectImpl = host => http2.connect(host)) {
+async function sendApns(message, config, payload = apnsPayload(message), connectImpl = defaultApnsConnect) {
   const first = await sendApnsOnce(message, config, payload, connectImpl, false);
   if (!apnsProviderTokenRejected(first.status, first.reason)) {
     const { authorization, reason, ...result } = first;
     return result;
   }
   // The cached provider token was rejected. Drop exactly that token
-  // and retry once with a fresh JWT on the same session.
+  // and retry once. Parallel retries share one fresh mint: the
+  // first retry mints, the rest reuse that token because it is not
+  // the rejected one.
   invalidateApnsAuthorization(first.authorization);
-  const second = await sendApnsOnce(message, config, payload, connectImpl, true);
+  const second = await sendApnsOnce(message, config, payload, connectImpl, true, first.authorization);
   const { authorization, reason, ...result } = second;
   return result;
 }
@@ -387,9 +456,20 @@ async function sendExpo(messages, fetchImpl, deleteToken, onTickets = null) {
         method: 'POST',
         signal: AbortSignal.timeout(10000),
         headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'Accept-Encoding': 'gzip, deflate' },
-        body: JSON.stringify(chunk.map(({ tokenType, platform, ackOnly, ...message }) => {
-          const capped = message.badge === undefined ? message : { ...message, badge: cappedPushBadge(message.badge) };
-          return capped.data?.roomId && capped.data?.createdAt ? { ...capped, _contentAvailable: true } : capped;
+        body: JSON.stringify(chunk.map(({ tokenType, platform, ackOnly, ackRoomId, ackMessageId, ackCreatedAt, ...message }) => {
+          // Ack identifiers never leave in the Expo payload, and a
+          // secret alert is reduced to Home plus the flag with the
+          // steps copy, same as the direct routes.
+          const visible = {
+            ...message,
+            title: visiblePushTitle(message),
+            body: visiblePushBody(message),
+            data: visiblePushData(message),
+            ...(isSecretPush(message) ? { richContent: undefined } : {}),
+          };
+          const capped = visible.badge === undefined ? visible : { ...visible, badge: cappedPushBadge(visible.badge) };
+          const ack = pushAckData({ ...message, ackRoomId, ackMessageId, ackCreatedAt });
+          return ack.roomId && ack.createdAt ? { ...capped, _contentAvailable: true } : capped;
         })),
       });
       const payload = await readProviderJson(response, 1048576).catch(() => null);
@@ -460,7 +540,7 @@ export async function sendPushMessages(messages, options = {}) {
       // Visible alert plus silent delivered wake. Muted rooms get the
       // silent wake only, so double grey still arrives with no banner.
       if (!message.ackOnly) queueDirect(message, 'visible', () => sendFcm(message, config.fcm, fetchImpl));
-      if (message.data?.roomId && message.data?.createdAt) {
+      if (hasPushAck(message)) {
         queueDirect(message, 'delivered', () => sendFcm(message, config.fcm, fetchImpl, fcmDeliveredPayload(message)));
       } else if (message.ackOnly) {
         noteFailure('FCM_ACK_DATA_MISSING');
@@ -468,7 +548,13 @@ export async function sendPushMessages(messages, options = {}) {
     } else if (message.tokenType === 'native' && message.platform === 'ios' && config.apns) {
       if (!message.ackOnly) {
         queueDirect(message, 'visible', () => sendApns(message, config.apns, apnsPayload(message), options.apnsConnect));
-      } else if (message.data?.roomId && message.data?.createdAt) {
+        // A normal visible alert carries its own ack data. A
+        // secret visible alert carries no ids, so its delivered
+        // ack rides a separate silent wake beside it.
+        if (isSecretPush(message) && hasPushAck(message)) {
+          queueDirect(message, 'delivered', () => sendApns(message, config.apns, apnsDeliveredPayload(message), options.apnsConnect));
+        }
+      } else if (hasPushAck(message)) {
         queueDirect(message, 'delivered', () => sendApns(message, config.apns, apnsDeliveredPayload(message), options.apnsConnect));
       }
     } else if (message.tokenType !== 'native' && config.expo && !message.ackOnly) {

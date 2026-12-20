@@ -321,8 +321,12 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   const persist = useCallback((next: AccountData, key = userRef.current ? accountKey(userRef.current.id) : GUEST_KEY, ready?: Promise<unknown>) => {
     return persistQueue.enqueue(key, () => diaryJson(next), ready);
   }, [diaryJson, persistQueue]);
-  const preserveCorruptRaw = useCallback(async (key: string, raw: string | null): Promise<boolean> => {
-    if (!raw || readData(raw)) return false;
+  const preserveCorruptRaw = useCallback(async (key: string, raw: string | null, alreadyRead?: AccountData | null): Promise<boolean> => {
+    // Callers that already read the diary pass that result in. Parsing
+    // and normalizing the whole diary twice on every cold start (once
+    // to prove it is not corrupt, once to use it) was pure waste, and
+    // normalize mutates its input, so one read is also the safe read.
+    if (!raw || (alreadyRead === undefined ? readData(raw) : alreadyRead)) return false;
     const backupKey = corruptBackupKey(key);
     const existing = await AsyncStorage.getItem(backupKey).catch(() => null);
     if (!existing) await AsyncStorage.setItem(backupKey, raw).catch(() => undefined);
@@ -727,9 +731,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
     try {
       const cachedRaw = await AsyncStorage.getItem(accountKey(oracleUser.id));
       if (turn !== revision.current) return;
-      const corruptCached = await preserveCorruptRaw(accountKey(oracleUser.id), cachedRaw);
+      const cached = readData(cachedRaw);
+      const corruptCached = await preserveCorruptRaw(accountKey(oracleUser.id), cachedRaw, cached);
       if (turn !== revision.current) return;
-      const cached = corruptCached ? null : readData(cachedRaw);
       if (cached) {
         if (!preserveLocal) {
           // Instant open: cached diary on screen and editable before the
@@ -858,9 +862,9 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           if (!claimedBy || claimedBy === oracleUser.id) {
             const guestRaw = await AsyncStorage.getItem(GUEST_KEY);
             if (turn !== revision.current) return;
-            corruptGuest = await preserveCorruptRaw(GUEST_KEY, guestRaw);
+            guest = readData(guestRaw);
+            corruptGuest = await preserveCorruptRaw(GUEST_KEY, guestRaw, guest);
             if (turn !== revision.current) return;
-            guest = corruptGuest ? null : readData(guestRaw);
           }
         }
         if ((corruptCached && !localBaseline) || corruptGuest) {
@@ -970,13 +974,14 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
       const claimedBy = await AsyncStorage.getItem(GUEST_CLAIMED_KEY).catch(() => null);
       const guestRaw = await AsyncStorage.getItem(GUEST_KEY);
       if (turn !== revision.current) return;
-      const corruptGuest = await preserveCorruptRaw(GUEST_KEY, guestRaw);
+      const guestData = readData(guestRaw);
+      const corruptGuest = await preserveCorruptRaw(GUEST_KEY, guestRaw, guestData);
       if (turn !== revision.current) return;
       if (claimedBy) {
         await AsyncStorage.removeItem(GUEST_KEY).catch(() => undefined);
         await AsyncStorage.removeItem(GUEST_DRAFT_KEY).catch(() => undefined);
       }
-      const cached = claimedBy || corruptGuest ? null : readData(guestRaw);
+      const cached = claimedBy || corruptGuest ? null : guestData;
       if (turn !== revision.current) return;
       if (!claimedBy && corruptGuest) {
         apply(emptyAccount());
@@ -1198,8 +1203,20 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           setSyncStatus('syncing');
           const remoteResult = await oracleLoadDiary<AccountData>();
           if (turn !== revision.current || userRef.current?.id !== owner) return;
-          const parsed = remoteResult.data ? normalizeDiaryData(remoteResult.data) : null;
-          if (remoteResult.data && (!parsed || remoteResult.updatedAt === null)) {
+          // Version check before normalize. A clean local diary whose
+          // known cloud base is already this version (or newer) has
+          // nothing to adopt, so the common foreground refresh must not
+          // normalize the whole cloud diary, food history rebuild and
+          // all, just to throw it away. Dirty local, edits during the
+          // load, a missing version or a newer cloud copy all fall
+          // through to the full normalize and merge below.
+          const unchanged = Boolean(remoteResult.data && !dirty && dataRef.current === localAtStart
+            && diaryRemoteExistsRef.current && diaryUpdatedAtRef.current !== null
+            && remoteResult.updatedAt !== null && remoteResult.updatedAt <= diaryUpdatedAtRef.current);
+          const parsed = unchanged ? null : remoteResult.data ? normalizeDiaryData(remoteResult.data) : null;
+          if (unchanged) {
+            setSyncStatus('synced'); setError(null);
+          } else if (remoteResult.data && (!parsed || remoteResult.updatedAt === null)) {
             diaryBlockedRef.current = parsed
               ? 'Cloud sync could not confirm the diary version. It was not overwritten, so your data stays safe. Try again in a moment.'
               : 'The cloud diary format could not be read. It was not overwritten, so your data stays safe. Update the app and try again.';

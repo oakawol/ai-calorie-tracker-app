@@ -1,4 +1,4 @@
-import type { Food, FoodLog, IndianFood } from '../../shared/types';
+import type { Food, FoodHistoryEntry, IndianFood } from '../../shared/types';
 
 export function normalizeFoodName(value: string): string {
   return value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -260,17 +260,36 @@ function isPlainFruit(food: IndianFood, names: string[]): boolean {
 }
 const COMMON_FRUIT_INDEX = new Map(COMMON_FRUITS.map((name, index) => [name, index]));
 
-const HISTORY_CACHE = new WeakMap<readonly FoodLog[], Map<string, { count: number; latest: number }>>();
-function foodHistoryIndex(logs: readonly FoodLog[]): Map<string, { count: number; latest: number }> {
-  let history = HISTORY_CACHE.get(logs);
+/**
+ * Personal boost index from the aggregated food history, not the raw
+ * logs. History already carries each food's log count and last logged
+ * time, including foods whose logs were later deleted, and it is far
+ * smaller than the whole diary: rebuilding from every log on the first
+ * search after each add scaled with diary size for no extra signal.
+ * Entries index under both their catalogue id and their normalized
+ * name, so a food logged from search and the same food logged by name
+ * both boost the catalogue entry. Serving variants of one food sum,
+ * matching the old per log count.
+ */
+const HISTORY_CACHE = new WeakMap<readonly FoodHistoryEntry[], Map<string, { count: number; latest: number }>>();
+function foodHistoryIndex(foodHistory: readonly FoodHistoryEntry[]): Map<string, { count: number; latest: number }> {
+  let history = HISTORY_CACHE.get(foodHistory);
   if (history) return history;
   history = new Map();
-  for (const log of logs) {
-    const key = log.foodId ?? normalizeFoodName(log.name);
-    const entry = history.get(key) ?? { count: 0, latest: 0 };
-    entry.count++; entry.latest = Math.max(entry.latest, Date.parse(log.createdAt) || 0); history.set(key, entry);
+  for (const item of foodHistory) {
+    const count = Number.isFinite(item.logCount) ? Math.max(0, Math.trunc(item.logCount)) : 0;
+    if (!count) continue;
+    const latest = Date.parse(item.lastLoggedAt) || 0;
+    const keys = item.foodId ? [item.foodId, normalizeFoodName(item.name)] : [normalizeFoodName(item.name)];
+    for (const key of keys) {
+      if (!key) continue;
+      const entry = history.get(key) ?? { count: 0, latest: 0 };
+      entry.count += count;
+      entry.latest = Math.max(entry.latest, latest);
+      history.set(key, entry);
+    }
   }
-  HISTORY_CACHE.set(logs, history);
+  HISTORY_CACHE.set(foodHistory, history);
   return history;
 }
 
@@ -385,12 +404,17 @@ function candidateMarks(effective: string, foods: readonly IndianFood[]): Uint8A
 }
 
 /** Relevance leads; bounded personal boosts never introduce unrelated foods. */
-export function searchIndianFoods(query: string, foods: readonly IndianFood[], logs: readonly FoodLog[], limit = 20, now = Date.now()): Food[] {
+export function searchIndianFoods(query: string, foods: readonly IndianFood[], foodHistory: readonly FoodHistoryEntry[], limit = 20, now = Date.now()): Food[] {
   const normalized = normalizeFoodName(query).slice(0, 120);
   const genericFruit = ['fruit','fruits','phal','fal'].includes(normalized);
   // "kiwi fruit" / "apple phal" means the plain fruit, not a dish with fruit in it.
   const effective = genericFruit ? normalized : normalized.replace(/ (?:fruit|fruits|phal)$/, '');
-  const history = foodHistoryIndex(logs);
+  // One character matches a large slice of the catalogue and ranks it
+  // almost arbitrarily, at the highest scoring cost of any keystroke.
+  // Skip catalogue scoring until a second character narrows it; recent
+  // and saved matches in the panel still show for one character.
+  if (effective.length === 1) return [];
+  const history = foodHistoryIndex(foodHistory);
   // Empty query ranks the whole catalogue by personal history, so it has
   // no candidate subset. Any real query only scores the index candidates.
   const marks = effective && foods.length >= FOOD_INDEX_MIN_FOODS ? candidateMarks(effective, foods) : null;

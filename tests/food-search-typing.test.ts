@@ -22,7 +22,8 @@ describe('food search instant typing', () => {
   it('debounces only the expensive catalogue search and memoizes the list', () => {
     expect(panel).toContain('setTimeout(() => setDebouncedQuery(query), 120)');
     expect(panel).toContain('const results = useMemo(() => {');
-    expect(panel).toContain('searchIndianFoods(debouncedQuery, indianFoods, logs, 20)');
+    expect(panel).toContain('searchIndianFoods(debouncedQuery, indianFoods, recentFoods, 20)');
+    expect(panel).not.toContain('logs: Parameters<typeof searchIndianFoods>');
     expect(panel).not.toContain('searchIndianFoods(query,');
     expect(parent).not.toContain('searchIndianFoods(');
   });

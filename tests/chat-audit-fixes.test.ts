@@ -31,7 +31,7 @@ describe('badge revision race', () => {
 
   it('layout poll captures the revision and room refresh keeps local unread', () => {
     expect(layout).toContain('const revision = getSocialUnreadRevision();');
-    expect(layout).toContain('setSocialUnread(total, revision)');
+    expect(layout).toContain('setSocialUnread(summary.total, revision, summary.secretCount)');
     expect(roomChat).toContain("unread: 'server', unreadSeqAtStart");
     expect(roomChat).toContain("unread: 'local'");
     expect(roomChat).toContain('if (seq !== refreshRoomsSeqRef.current || !isCapturedAccountCurrent(captured)) return;');

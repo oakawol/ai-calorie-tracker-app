@@ -19,18 +19,23 @@ test('secret push game music and ntfy copy says only Check your steps', async ()
   assert.match(serverSource, /secret: room\.secret === 1/);
   assert.match(serverSource, /const SECRET_NOTIFICATION_TEXT = 'Check your steps\.';/);
   // Message, game and music push all use the exact copy, Home url,
-  // health category, steps channel and opaque ids with secret true.
+  // health category and steps channel. The visible secret data
+  // carries no room, message or music ids. Ack ids stay outside it.
   assert.equal((serverSource.match(/title: secret \? SECRET_NOTIFICATION_TEXT/g) || []).length, 3);
   assert.equal((serverSource.match(/body: secret \? SECRET_NOTIFICATION_TEXT/g) || []).length, 3);
   assert.equal((serverSource.match(/categoryId: secret \? 'oakawol-health' : 'oakawol-chat'/g) || []).length, 3);
   assert.equal((serverSource.match(/channelId: secret \? 'oakawol-steps' : 'oakawol-chat'/g) || []).length, 3);
-  assert.match(serverSource, /\{ url: '\/', roomId: room\.id, messageId: message\.id,[^}]*secret: true \}/);
-  assert.match(serverSource, /\{ url: '\/', roomId: room\.id, messageId,[^}]*secret: true \}/);
-  assert.match(serverSource, /\{ url: '\/', roomId: room\.id, musicInviteId: invite\.id, secret: true \}/);
+  assert.equal((serverSource.match(/\{ url: '\/', type: 'secret_steps', secret: true \}/g) || []).length, 3);
+  assert.doesNotMatch(serverSource, /secretPushData\(\{ roomId: room\.id/);
+  assert.match(serverSource, /ackRoomId: room\.id, ackMessageId: message\.id/);
+  assert.match(serverSource, /ackRoomId: room\.id, ackMessageId: messageId/);
   assert.match(serverSource, /richContent: !secret && cappedMusicThumbnailUrl/);
   assert.equal((serverSource.match(/click: 'oakawol:\/\/\/',\n      secret: true,/g) || []).length, 3);
-  // Badges exclude secret rooms in both badge queries.
-  assert.equal((serverSource.match(/COALESCE\(rooms\.secret, 0\) = 0/g) || []).length, 2);
+  // Normal unread excludes secret once. The secret count query and
+  // the displayed push badge include secret, so the OS badge matches
+  // the Social tab total with the source hidden.
+  assert.equal((serverSource.match(/COALESCE\(rooms\.secret, 0\) = 0/g) || []).length, 1);
+  assert.equal((serverSource.match(/COALESCE\(rooms\.secret, 0\) = 1/g) || []).length, 2);
 
   // Even a leaking caller payload is forced to the exact copy, the
   // Home root click, footprints tag and Open app action by ntfy.
@@ -205,12 +210,19 @@ test('any member toggles the whole room, with broadcast and no system message', 
     .run(crypto.randomUUID(), normal.room.id, Date.now());
   db2.close();
 
-  // The room summary keeps its exact unread, but the badge total
-  // counts the normal room only.
+  // The room summary keeps its exact unread. The normal unread
+  // field counts the normal room only, secret rides apart.
   const roomsAfter = await (await fetch(`${base}/rooms`, { headers: headers(TOKENS[0]) })).json();
   assert.equal(roomsAfter.rooms.find(item => item.id === room.id).unread, 1);
   const total = await (await fetch(`${base}/rooms/unread-total`, { headers: headers(TOKENS[0]) })).json();
   assert.equal(total.unread, 1);
+  // Exact secret count for the disguised badge, kept out of the
+  // normal unread field so the client adds it exactly once. No
+  // room id, name or text rides with it.
+  assert.equal(total.secretCount, 1);
+  assert.equal(total.secretUnread, true);
+  assert.equal(total.unread + total.secretCount, 2);
+  assert.deepEqual(Object.keys(total).sort(), ['secretCount', 'secretUnread', 'unread']);
 
   // Any member can turn it back off for everyone.
   const off = await (await fetch(`${base}/rooms/${room.id}/secret-room`, {
@@ -220,4 +232,6 @@ test('any member toggles the whole room, with broadcast and no system message', 
   assert.equal(off.room.secret, false);
   const totalAfter = await (await fetch(`${base}/rooms/unread-total`, { headers: headers(TOKENS[0]) })).json();
   assert.equal(totalAfter.unread, 2);
+  assert.equal(totalAfter.secretCount, 0);
+  assert.equal(totalAfter.secretUnread, false);
 });

@@ -1,4 +1,5 @@
 import type { ScanSourceBadge, ScannerEstimate } from './types';
+import { parseScannerNumber } from './ingredientEstimate';
 
 export interface PacketSearchCandidate {
   exact_match: true;
@@ -39,7 +40,11 @@ function cleanText(value: unknown, max = 200) {
 }
 
 function cleanNumber(value: unknown, max: number) {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max ? value : undefined;
+  // Extraction models sometimes return label numbers as grouped
+  // strings ("1,200" mg sodium). Parse those instead of dropping the
+  // nutrient as unknown; non numeric strings still stay unknown.
+  const number = parseScannerNumber(value);
+  return Number.isFinite(number) && number >= 0 && number <= max ? number : undefined;
 }
 
 export function normalizePacketText(value: unknown) {

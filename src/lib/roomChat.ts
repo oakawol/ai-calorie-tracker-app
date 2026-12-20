@@ -18,7 +18,7 @@ import type { StepsSnapshot } from '../../shared/stepsCard';
 import { parseVideoStorageStatus, trustedVideoSourceUrl, type VideoStorageStatus } from '../../shared/videoStorage';
 import type { ChatLinkPreview } from '../../shared/linkPreview';
 import type { ChatGameAction, ChatGameState, ChatGameType } from '../../shared/chatGames';
-import { socialUnreadTotal } from '../../shared/secretChat';
+import { secretUnreadCount, socialUnreadTotal } from '../../shared/secretChat';
 import {
   loadRoomQueue, nextQueuedEntry, queueRetryDelayMs, queuedFileBase64, saveRoomQueue,
   type QueuedRoomEntry,
@@ -293,19 +293,38 @@ export async function listRooms(): Promise<{ rooms: ChatRoom[]; me: string }> {
   });
 }
 
-/** Light badge count. Falls back to the full room list on an older server. */
-export async function getUnreadTotal(): Promise<number> {
+export interface UnreadSummary {
+  // Normal badge total only. Secret rooms never count in it, so the
+  // client adds secretCount exactly once for display.
+  total: number;
+  // Exact secret unread count, no room detail. Undefined from an
+  // older server that does not send it yet, so the current count is
+  // kept instead of being cleared by a poll that cannot know.
+  secretCount?: number;
+}
+
+/** Light normal count plus secret count. Falls back to the room list on an older server. */
+export async function getUnreadSummary(): Promise<UnreadSummary> {
   try {
     const { token, key } = await accountKey();
     return await dedupeGet(`unread:${key}`, async () => {
       const body = await call('/rooms/unread-total', {}, 0, token);
-      return typeof body.unread === 'number' ? body.unread : 0;
+      return {
+        total: typeof body.unread === 'number' ? body.unread : 0,
+        secretCount: typeof body.secretCount === 'number' ? body.secretCount : undefined,
+      };
     });
   } catch (error) {
     if ((error as { status?: number })?.status !== 404) throw error;
     const { rooms } = await listRooms();
-    return socialUnreadTotal(rooms);
+    return { total: socialUnreadTotal(rooms), secretCount: secretUnreadCount(rooms) };
   }
+}
+
+// Displayed total, normal plus secret exactly once.
+export async function getUnreadTotal(): Promise<number> {
+  const summary = await getUnreadSummary();
+  return summary.total + (summary.secretCount ?? 0);
 }
 
 export async function createRoom(name: string, displayName: string, avatarId?: string): Promise<ChatRoom> {
@@ -1185,12 +1204,17 @@ export async function roomVideoBytes(
 
 export async function videoStorageStatus(): Promise<VideoStorageStatus | null> {
   try {
-    // Storage detail is behind the session. Public health only says
-    // the service is up, so send the stored token when there is one.
+    // Storage status has its own authed route with only the facts
+    // Settings shows. Health detail is operator only now. An older
+    // server without the route still answers on health, so fall
+    // back there only on a 404.
     const token = await oracleSessionToken().catch(() => null);
-    const response = await fetch(`${CALORIE_API_URL}/health`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
+    if (!token) return null;
+    const headers = { Authorization: `Bearer ${token}` };
+    let response = await fetch(`${CALORIE_API_URL}/storage/status`, { headers });
+    if (response.status === 404) {
+      response = await fetch(`${CALORIE_API_URL}/health`, { headers });
+    }
     if (!response.ok) return null;
     const body = await response.json() as { videoStorage?: unknown };
     return parseVideoStorageStatus(body.videoStorage);

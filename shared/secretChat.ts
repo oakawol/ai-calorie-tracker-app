@@ -35,10 +35,13 @@ export function visibleSocialRooms<T extends SecretRoomLike>(rooms: T[], secretR
   return rooms.filter(room => roomVisibleInSocial(room, secretRevealed));
 }
 
-// Badge rule, one place for the Social tab, the OS badge and the
-// server push badge: secret rooms never count. A muted room counts
-// only its unread mentions, and only while mention alerts are on.
-// The room row itself still shows the exact unread count.
+// Normal badge rule, one place for every normal total: secret rooms
+// never count here. A muted room counts only its unread mentions,
+// and only while mention alerts are on. The secret count below is
+// tracked apart and added once for display, so the Social tab and
+// OS badge show normal plus secret while the same secret number
+// sits beside AI Coach as if it were Coach unread. The room row
+// itself still shows the exact unread count.
 export function badgeUnreadForRoom(room: SecretRoomLike): number {
   if (isSecretRoom(room)) return 0;
   const unread = Math.max(0, Math.floor(room.unread || 0));
@@ -53,6 +56,27 @@ export function socialUnreadTotal(rooms: SecretRoomLike[]): number {
 
 export function socialUnreadRoomCount(rooms: SecretRoomLike[]): number {
   return rooms.filter(room => badgeUnreadForRoom(room) > 0).length;
+}
+
+// Exact secret unread count, never a name or room detail. Muted
+// secret rooms still count, matching the old lock rule, and reading
+// a secret room clears its share. Display caps at 99+ like every
+// other unread badge, but this count stays exact so it clears right.
+export function secretUnreadCount(rooms: SecretRoomLike[]): number {
+  return rooms.reduce(
+    (sum, room) => sum + (isSecretRoom(room) ? Math.max(0, Math.floor(room.unread || 0)) : 0),
+    0,
+  );
+}
+
+export function hasSecretUnread(rooms: SecretRoomLike[]): boolean {
+  return secretUnreadCount(rooms) > 0;
+}
+
+// Displayed Social and OS badge total. Normal and secret are added
+// exactly once here and nowhere else.
+export function displayedSocialUnreadTotal(rooms: SecretRoomLike[]): number {
+  return socialUnreadTotal(rooms) + secretUnreadCount(rooms);
 }
 
 export interface SecretRevealTapState {
@@ -70,9 +94,11 @@ export function hiddenSecretRevealTapState(): SecretRevealTapState {
 }
 
 // Three quick taps on the Groups pill unlock the reveal. Further
-// taps keep it showing. It hides only after the grace timer that
-// starts when leaving the secret chat or list, or when the app
-// closes. A slow tap before unlock restarts the count.
+// taps keep it showing. It hides only after the ten minute grace
+// timer that starts when leaving the secret chat or list while the
+// app stays open, or at once when the app backgrounds or closes.
+// Inactive alone never hides it. A slow tap before unlock restarts
+// the count.
 export function nextSecretRevealTap(
   state: SecretRevealTapState,
   now: number,
@@ -87,8 +113,17 @@ export function nextSecretRevealTap(
   return { count, lastTapAt: now, revealed: false };
 }
 
+// Push data crosses FCM as strings only, so the secret flag can
+// arrive as the string 'true' instead of a boolean. Both forms mean
+// the same thing and both must tap Home with no pending room.
 export function isSecretNotificationData(data: Record<string, unknown> | null | undefined): boolean {
-  return data?.secret === true;
+  return data?.secret === true || data?.secret === 'true' || data?.type === 'secret_steps';
+}
+
+// The visible secret payload carries no room, message, music or
+// thumbnail identifiers. Nothing in it can name or open the room.
+export function secretNotificationData(): { url: '/'; type: 'secret_steps'; secret: true } {
+  return { url: '/', type: 'secret_steps', secret: true };
 }
 
 // A secret notification tap opens Home only. It never opens Social

@@ -106,7 +106,7 @@ import { microSummary } from '../MicronutrientsCard';
 import { stepsSnapshotText } from '../../shared/stepsCard';
 import { REPLY_CARD_HEIGHT, WALLPAPER_CONTRAST, replyCardSummary } from '../../shared/replyCard';
 import { silentChatCommand } from '../../shared/silentChat';
-import { hiddenSecretRevealTapState, initialSecretRevealTapState, nextSecretRevealTap, SECRET_REVEAL_GRACE_MS, roomVisibleInSocial, secretChatCommand, socialUnreadRoomCount, socialUnreadTotal } from '../../shared/secretChat';
+import { hiddenSecretRevealTapState, initialSecretRevealTapState, nextSecretRevealTap, SECRET_REVEAL_GRACE_MS, roomVisibleInSocial, secretChatCommand, secretUnreadCount, socialUnreadRoomCount, socialUnreadTotal } from '../../shared/secretChat';
 import { loadRoomQueue, mergeLoadedQueue, newClientMessageId, nextQueuedEntry, persistQueuedBase64, persistQueuedFile, queuedFileBase64, QUEUE_PARK_AFTER_FAILURES, queueRetryDelayMs, removeQueuedFile, saveRoomQueue } from '../../src/lib/roomOfflineQueue';
 import { cancelVideoUpload, isPermanentVideoUploadFailure, loadVideoUploads, pauseVideoUpload, reconcileVideoUploads, resumeVideoUpload, startVideoUpload, subscribeVideoUploads, type VideoUploadRecord } from '../../src/lib/videoUploadQueue';
 import { videoUploadProgress } from '../../shared/videoUpload';
@@ -115,7 +115,7 @@ import { cachedAvatarUriSync, hasExactCachedAvatar, loadCachedAvatarUri } from '
 import { clearChatMediaCache, clearChatMediaRoomCache } from '../../src/lib/chatMediaCache';
 import { applyHiddenToRooms, applyMessageToRooms, applyMessageUpdateToRooms, applyRoomFieldToRooms, clearUnreadInRooms, compareMessageOrder, insertMessageInOrder, mergeCachedWithFresh, mergeFetchedMessages, mergeMissingMessages, plainValuesEqual, ROOM_CACHE_FIRST_PAGE, ROOM_CACHE_PREFETCH_ROOMS } from '../../shared/roomCacheLogic';
 import { anchorAfterLoadingOlder, countNotViewed, deriveUnreadAnchor, gatedViewedReadMark, isAtOrAfterUnreadAnchor, recomputeUnreadUnloaded, reconnectUnreadState, remainingMentionUnread, shouldCountNewBelow, shownAlbumMessages, UNREAD_ACCENT, unreadMessageIds, unviewedUnreadAfterMark, type UnreadAnchor } from '../../shared/unreadChat';
-import { setSocialUnread } from '../../shared/socialUnread';
+import { setSocialUnread, subscribeSecretUnreadCount } from '../../shared/socialUnread';
 
 
 function useDebouncedSearchText(value: string, onChange: (next: string) => void, resetKey: string) {
@@ -2092,6 +2092,13 @@ export default function RoomChatScreen() {
   const [searchResults, setSearchResults] = useState<{ roomId: string; query: string; messages: RoomMessage[] } | null>(null);
   const [queue, setQueue] = useState<QueuedRoomEntry[]>([]);
   const [showAiChat, setShowAiChat] = useState(false);
+  // Disguised unread number beside AI Coach. It mirrors the secret
+  // count in the shared store, the same count added once into the
+  // Social tab total, so both numbers always agree. AI Coach has no
+  // real unread of its own, and opening Coach clears nothing. Only
+  // reading the secret room clears it, through applyRooms below.
+  const [coachUnreadCount, setCoachUnreadCount] = useState(0);
+  useEffect(() => subscribeSecretUnreadCount(setCoachUnreadCount), []);
   const showAiChatRef = useRef(showAiChat);
   showAiChatRef.current = showAiChat;
   const [aiInitialPrompt, setAiInitialPrompt] = useState<string | undefined>(undefined);
@@ -2103,29 +2110,52 @@ export default function RoomChatScreen() {
   const secretRevealedRef = useRef(false);
   secretRevealedRef.current = secretRevealed;
   const secretHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The open room can be secret even before any unlock, for example
+  // right after /secret inside a normal chat. Background and grace
+  // expiry must still close it to the list. This ref is refreshed
+  // from the open room on every render below.
+  const secretActiveRoomRef = useRef(false);
+  // Sheets, actions, search and the open secret room itself are
+  // cleared through this ref. It is registered below once every
+  // setter it needs exists, and hide or expiry call the latest one.
+  const secretHideCleanupRef = useRef<(closeSecretRoom: boolean) => void>(() => undefined);
   const clearSecretHideTimer = useCallback(() => {
     if (secretHideTimerRef.current) clearTimeout(secretHideTimerRef.current);
     secretHideTimerRef.current = null;
   }, []);
+  // Backgrounding, closing or grace expiry hides and resets at
+  // once. An open secret chat closes back to the normal list, and
+  // every sheet, expanded action and search that could still name
+  // a secret room clears with it. A normal open room stays open.
+  // Inactive never calls this: a banner or call screen over the
+  // app is not leaving.
   const hideSecretReveal = useCallback(() => {
     clearSecretHideTimer();
+    const wasRevealed = secretTapRef.current.revealed || secretRevealedRef.current;
+    const closeSecretRoom = secretActiveRoomRef.current;
     secretTapRef.current = hiddenSecretRevealTapState();
+    secretRevealedRef.current = false;
     setSecretRevealed(false);
+    if (wasRevealed || closeSecretRoom) {
+      setRoomFilter('all');
+      secretHideCleanupRef.current(closeSecretRoom);
+    }
   }, [clearSecretHideTimer]);
-  // Leaving a secret chat or the secret list keeps secret chats
-  // visible for ten minutes while the app stays open. Opening a
-  // secret chat again cancels the timer. Closing or backgrounding
-  // the app hides at once through hideSecretReveal.
+  // Leaving a secret chat or the secret list keeps the unlock for
+  // ten minutes while the app stays open. Returning to the secret
+  // list or opening a secret chat again cancels the timer. The
+  // first leave starts the grace and later All, Unread or tab
+  // moves never renew it, so the unlock cannot be kept forever
+  // without going back into the secret list or chat. Expiry hides
+  // and closes a secret room still open behind another tab.
   const scheduleSecretHide = useCallback(() => {
-    if (!secretTapRef.current.revealed) return;
-    clearSecretHideTimer();
+    if (!secretTapRef.current.revealed && !secretActiveRoomRef.current) return;
+    if (secretHideTimerRef.current) return;
     secretHideTimerRef.current = setTimeout(() => {
       secretHideTimerRef.current = null;
-      secretTapRef.current = hiddenSecretRevealTapState();
-      if (secretRevealedRef.current) setRoomFilter('all');
-      setSecretRevealed(false);
+      hideSecretReveal();
     }, SECRET_REVEAL_GRACE_MS);
-  }, [clearSecretHideTimer]);
+  }, [hideSecretReveal]);
   const [expandedRoomActionsId, setExpandedRoomActionsId] = useState<string | null>(null);
   const openAiCoach = useCallback((prompt?: string) => {
     setAiInitialPrompt(prompt);
@@ -2534,17 +2564,96 @@ export default function RoomChatScreen() {
       }).catch(() => undefined);
     });
   }, [signedIn, activeRoomId, showAiChat, captureAccount, isCapturedAccountCurrent]);
-  useEffect(() => { activeRoomRef.current = activeRoomId; setActiveChatRoom(activeRoomId); setChatImmersive(!!activeRoomId); setChatFullBleed(!!activeRoomId || showAiChat); }, [activeRoomId, showAiChat]);
+  secretActiveRoomRef.current = activeRoom?.secret === true;
+  useEffect(() => { activeRoomRef.current = activeRoomId; setActiveChatRoom(activeRoomId, secretActiveRoomRef.current); setChatImmersive(!!activeRoomId); setChatFullBleed(!!activeRoomId || showAiChat); }, [activeRoomId, activeRoom?.secret, showAiChat]);
   useEffect(() => () => { setChatImmersive(false); setChatFullBleed(false); }, []);
   // Back is instant with no reverse animation. The back button, swipe back
-  // and Android back all land on the Social list right away.
+  // and Android back all land on the Social list right away. Leaving
+  // never hides the secret unlock here: the exit below shows the
+  // secret list and starts the ten minute grace. Backgrounding is
+  // the path that hides at once.
   const leaveChat = useCallback(() => {
     flushPendingRead();
-    hideSecretReveal();
     void hapticTabSelect();
     setChatImmersive(false);
     setLeavingChat(true);
-  }, [flushPendingRead, hideSecretReveal]);
+  }, [flushPendingRead]);
+  // Registered every render so hide and grace expiry always clear
+  // the latest sheets, actions and search. Closing a secret room
+  // mirrors the normal exit cleanup, only without the transition,
+  // so returning to Social lands on the normal list.
+  secretHideCleanupRef.current = (closeSecretRoom: boolean) => {
+    setSearch('');
+    setRoomSearch('');
+    setSearchResults(null);
+    setShowRoomSearch(false);
+    setExpandedRoomActionsId(null);
+    setNotificationRoomId(null);
+    setShowCreate(false);
+    setShowJoin(false);
+    setNewRoomName('');
+    setJoinCode('');
+    setJoinError('');
+    setActionFor(null);
+    setReactionFor(null);
+    setReactionBurst(null);
+    setShowMembers(false);
+    setPfpView(null);
+    setShowWallpaper(false);
+    setShowIcon(false);
+    setShowCamera(false);
+    setShowAttach(false);
+    setShowEmoji(false);
+    setStickerMode(false);
+    setReplyTo(null);
+    setEditing(null);
+    setHighlightId(null);
+    setToastText('');
+    setToastAction(null);
+    fullImageRequestRef.current += 1;
+    setFullImage(null);
+    setFullVideo(null);
+    setAlbumDraft(null);
+    setExpandedStacks(new Set());
+    if (!closeSecretRoom) return;
+    flushPendingRead();
+    openRoomTokenRef.current += 1;
+    if (typingTimer.current) { clearTimeout(typingTimer.current); typingTimer.current = null; }
+    if (activeRoomRef.current) {
+      draftsByRoomRef.current.set(activeRoomRef.current, draftRef.current);
+      if (typingActiveRef.current) {
+        typingActiveRef.current = false;
+        socketRef.current?.sendTyping(typingRoomRef.current ?? activeRoomRef.current, false);
+        typingRoomRef.current = null;
+        lastTypingSentAtRef.current = 0;
+      }
+    }
+    cancelVoiceSession();
+    setDraft('');
+    setError('');
+    prevLastMessageKeyRef.current = '';
+    positionedKeyRef.current = '';
+    setMessages([]);
+    messagesRef.current = [];
+    setPinnedIds([]);
+    setMusic(null);
+    setMusicExpanded(false);
+    musicRef.current = null;
+    activeRoomRef.current = null;
+    secretActiveRoomRef.current = false;
+    setActiveRoomId(null);
+    setActiveChatRoom(null);
+    setChatImmersive(false);
+    setChatFullBleed(showAiChatRef.current);
+    setLeavingChat(false);
+    setNewBelowCount(0);
+    newBelowIdsRef.current = new Set();
+    noAnchorUnreadRoomRef.current = null;
+    setUnreadRemaining(0);
+    setUnreadDividerVisible(false);
+    setUnreadAnchor(null);
+    anchorRef.current = null;
+  };
   useEffect(() => {
     if (!activeRoomId && !showAiChat) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -2770,12 +2879,12 @@ export default function RoomChatScreen() {
     if (merged.length === roomsRef.current.length
       && merged.every((room, index) => room === roomsRef.current[index])
       && (nextMe === undefined || nextMe === meRef.current)) {
-      setSocialUnread(socialUnreadTotal(merged));
+      setSocialUnread(socialUnreadTotal(merged), undefined, secretUnreadCount(merged));
       return;
     }
     roomsRef.current = merged;
     setRooms(merged);
-    setSocialUnread(socialUnreadTotal(merged));
+    setSocialUnread(socialUnreadTotal(merged), undefined, secretUnreadCount(merged));
     if (nextMe !== undefined) { meRef.current = nextMe; setMe(nextMe); }
     const cacheOwner = options?.captured?.accountId ?? generationAccountRef.current;
     if (cacheOwner && cacheOwner === generationAccountRef.current) {
@@ -3188,7 +3297,10 @@ export default function RoomChatScreen() {
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', state => {
-      if (state !== 'active') hideSecretReveal();
+      // Only background hides and resets, closing an open secret
+      // chat to the normal list. Inactive is a banner, call screen
+      // or app switcher peek over the app and never hides.
+      if (state === 'background') hideSecretReveal();
       if (state === 'active') tryOpenPendingRoom();
     });
     return () => sub.remove();
@@ -3197,7 +3309,11 @@ export default function RoomChatScreen() {
   useFocusEffect(useCallback(() => {
     if (!signedIn) return;
     const captured = captureAccount();
-    setActiveChatRoom(activeRoomRef.current);
+    // Back on the secret list or in the open secret chat inside
+    // the grace: the leave is undone, so the timer stops. Back on
+    // the normal list keeps the original expiry running.
+    if (secretRevealedRef.current || secretActiveRoomRef.current) clearSecretHideTimer();
+    setActiveChatRoom(activeRoomRef.current, secretActiveRoomRef.current);
     setChatImmersive(!!activeRoomRef.current);
     setChatFullBleed(!!activeRoomRef.current || showAiChatRef.current);
     tryOpenPendingRoom();
@@ -3556,7 +3672,10 @@ export default function RoomChatScreen() {
       }
     });
     socketRef.current = socket;
-    return () => { cancelDeferredFocus(); if (!activeRoomRef.current) scheduleSecretHide(); socket.close(); socketRef.current = null; setChatImmersive(false); setChatFullBleed(false); setActiveChatRoom(null); };
+    // Leaving Social for another tab starts the same ten minute
+    // grace, open secret chat included. Expiry closes that room
+    // behind the tab and hides. Returning inside the grace cancels.
+    return () => { cancelDeferredFocus(); scheduleSecretHide(); socket.close(); socketRef.current = null; setChatImmersive(false); setChatFullBleed(false); setActiveChatRoom(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signedIn, accountId]));
 
@@ -6538,25 +6657,33 @@ export default function RoomChatScreen() {
                     secretTapRef.current = nextTap;
                     if (nextTap.revealed) {
                       // Unlock on tap three. Every further Groups tap
-                      // keeps secret chats showing, never empty.
+                      // keeps secret chats showing, never empty, and
+                      // never wipes a search typed in the secret
+                      // list. Only the tap that first shows the
+                      // secret list clears the normal list search.
                       clearSecretHideTimer();
                       setRoomFilter('all');
-                      setSearch('');
+                      if (!secretRevealed) setSearch('');
                       setSecretRevealed(true);
                     } else {
                       setRoomFilter('groups');
                       setSecretRevealed(false);
                     }
                   } else {
-                    // Normal list now. Unlock grace keeps running, so
-                    // one Groups tap inside ten minutes shows secret
-                    // chats again. Timer expiry resets the count.
+                    // Normal list now. The first leave starts the
+                    // ten minute grace, so one Groups tap inside it
+                    // shows secret chats again. Later All or Unread
+                    // taps never renew that grace. Expiry resets
+                    // the count and clears sheets, actions, search.
                     setSecretRevealed(false);
                     scheduleSecretHide();
                     setRoomFilter(tab.id);
                   }
                 }}
                 style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 5,
                   borderRadius: 999,
                   paddingHorizontal: 14,
                   paddingVertical: 7,
@@ -6586,7 +6713,7 @@ export default function RoomChatScreen() {
                 style={{ padding: 14, gap: 10 }}
               >
                 <FeedbackPressable
-                  accessibilityLabel="Open AI Coach focus today"
+                  accessibilityLabel={coachUnreadCount > 0 ? `Open AI Coach, ${coachUnreadCount} unread` : 'Open AI Coach focus today'}
                   onPress={() => openAiCoach()}
                   style={{ gap: 10 }}
                 >
@@ -6606,6 +6733,11 @@ export default function RoomChatScreen() {
                   </View>
                   <View style={{ alignItems: 'flex-end', gap: 6 }}>
                     <Text style={{ color: colors.muted, fontSize: 11 }}>{aiPreview ? timeLabel(aiPreview.time) : 'Now'}</Text>
+                    {coachUnreadCount > 0 && (
+                      <View accessibilityLabel={`${coachUnreadCount} unread messages`} style={[styles.unreadBadge, { backgroundColor: UNREAD_ACCENT }]}>
+                        <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>{coachUnreadCount > 99 ? '99+' : coachUnreadCount}</Text>
+                      </View>
+                    )}
                   </View>
                 </View>
                 <Text numberOfLines={2} style={{ color: colors.text, fontSize: 13, lineHeight: 18 }}>
@@ -6832,9 +6964,18 @@ export default function RoomChatScreen() {
   const chatTopClearance = floatingHeaderClearance + (showRoomSearch ? 60 : 0) + (pinnedIds.length ? PINNED_BAR_CLEARANCE : 0) + (error ? 52 : 0);
   return (
     <ChatTransition leaving={leavingChat} onExited={() => {
+      // Leaving an unlocked secret chat lands on the secret list
+      // and starts the ten minute grace. Leaving a normal chat
+      // during that grace lands on the normal list and never
+      // renews it. A chat made secret without an unlock stays
+      // hidden in the normal list until the triple tap.
       if (secretTapRef.current.revealed) {
-        setRoomFilter('all');
-        setSecretRevealed(true);
+        if (secretActiveRoomRef.current) {
+          setRoomFilter('all');
+          setSecretRevealed(true);
+        } else {
+          setSecretRevealed(false);
+        }
         scheduleSecretHide();
       }
       openRoomTokenRef.current += 1;

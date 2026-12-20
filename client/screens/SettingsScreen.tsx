@@ -652,7 +652,7 @@ export default function SettingsScreen() {
                       }} />
                     </View>
                     <Text style={s.sub}>{videoStorageDetail(cloudVideoStorage)}</Text>
-                    {!!cloudVideoStorage?.configured && (
+                    {!!cloudVideoStorage?.configured && (cloudVideoStorage.cloudVideos > 0 || cloudVideoStorage.serverVideos > 0) && (
                       <Text style={s.sub}>
                         {cloudVideoStorage.cloudVideos} cloud videos · {cloudVideoStorage.serverVideos} server videos
                       </Text>

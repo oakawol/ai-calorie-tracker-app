@@ -81,7 +81,8 @@ describe('round eight music game bridge cache and busy guards', () => {
   });
 
   it('uses live mute state and the DM title in banners', () => {
-    expect(bridge).toContain('const lookupRooms = () => listRooms();');
+    expect(bridge).toContain('const lookupRooms = async () => {');
+    expect(bridge).toContain('setSecretUnreadCount(secretUnreadCount(result.rooms), revision);');
     expect(bridge).not.toContain('roomLookupAt');
     expect(bridge).toContain('roomDisplayTitle(room, me)');
   });

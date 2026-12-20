@@ -125,3 +125,47 @@ test('android chat sends visible alert and silent delivered wake', async () => {
   assert.equal(sent[0].message.notification, undefined);
   assert.equal(sent[0].message.data.ackType, 'chat-delivered');
 });
+
+test('round 18 secret push drops ids from every visible payload', () => {
+  const secret = {
+    ...message,
+    title: 'Private room',
+    body: 'Friend: private text',
+    categoryId: 'oakawol-health',
+    channelId: 'oakawol-steps',
+    ackRoomId: 'room-1',
+    ackMessageId: 'message-1',
+    ackCreatedAt: 123456,
+    data: {
+      url: '/chat', type: 'secret_steps', secret: 'true',
+      roomId: 'room-1', messageId: 'message-1', musicInviteId: 'invite-1',
+      thumbnailUrl: 'https://example.invalid/thumb.jpg', createdAt: 123456,
+    },
+  };
+  const fcm = fcmPayload(secret);
+  assert.equal(fcm.message.notification.title, 'Check your steps.');
+  assert.equal(fcm.message.notification.body, 'Check your steps.');
+  assert.deepEqual(fcm.message.data, {
+    channelId: 'oakawol-steps',
+    categoryId: 'oakawol-health',
+    url: '/',
+    type: 'secret_steps',
+    secret: 'true',
+  });
+  assert.equal(fcm.message.android.notification.tag, undefined);
+  const apns = apnsPayload({ ...secret, platform: 'ios' });
+  assert.equal(apns.aps.alert.title, 'Check your steps.');
+  assert.equal(apns.aps.alert.body, 'Check your steps.');
+  assert.equal(apns.aps['thread-id'], 'oakawol-health');
+  assert.equal(apns.url, '/');
+  assert.equal(apns.secret, 'true');
+  assert.equal(apns.roomId, undefined);
+  assert.equal(apns.messageId, undefined);
+  assert.equal(apns.musicInviteId, undefined);
+  // The silent ack wake is separate and still marks delivered.
+  const wake = fcmDeliveredPayload(secret);
+  assert.equal(wake.message.notification, undefined);
+  assert.equal(wake.message.data.roomId, 'room-1');
+  assert.equal(wake.message.data.messageId, 'message-1');
+  assert.equal(wake.message.data.createdAt, '123456');
+});

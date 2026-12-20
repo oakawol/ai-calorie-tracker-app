@@ -7,7 +7,8 @@ import { clearRoomDownloadsForAccount, connectRoomSocket, flushRoomOfflineQueue,
 import { syncBackgroundSteps } from '../src/services/backgroundSteps';
 import { registerFestivalIconBackgroundTask, syncFestivalAppIcon } from '../src/services/appIcon';
 import { addNotificationTapListener, checkStepMilestones, getActiveChatRoom, notifyChatMessage, notifyMusicInvite, parseChatDeepLink, refreshNtfyCompanionStatus, registerChatNotifications, setActiveChatRoom, setPendingChatRoom, subscribeActiveChatRoom } from '../src/services/chatNotifications';
-import { isSocialUnreadHydrated, subscribeSocialUnread } from '../shared/socialUnread';
+import { getSocialUnreadRevision, isSocialUnreadHydrated, setSecretUnreadCount, subscribeSocialUnread } from '../shared/socialUnread';
+import { secretUnreadCount } from '../shared/secretChat';
 import { getHealthStatus, readHealthSummary } from '../src/services/healthKit';
 import { localDate } from '../shared/dates';
 import { roomDisplayTitle } from '../shared/chatProfile';
@@ -111,8 +112,9 @@ export default function ChatNotificationBridge() {
     };
   }, []);
 
-  // The OS app badge follows the Social unread total on every
-  // change. One small native call per total change only.
+  // The OS app badge follows the displayed Social unread total on
+  // every change, secret count included once, so the badge and the
+  // tab never mismatch. One small native call per total change.
   useEffect(() => {
     if (Platform.OS === 'web') return undefined;
     let alive = true;
@@ -138,13 +140,24 @@ export default function ChatNotificationBridge() {
     // the bridge. It used to wait until the Social screen mounted,
     // so a queued message sat unsent while the person used Home.
     if (owner) void flushRoomOfflineQueue(owner).catch(() => undefined);
-    const lookupRooms = () => listRooms();
+    const capturedOwner = owner;
+    const lookupRooms = async () => {
+      const revision = getSocialUnreadRevision();
+      const result = await listRooms();
+      // Keep the disguised count current while the person is on
+      // another tab. The revision guard drops this snapshot if a
+      // local room update landed while it was loading, so reading
+      // a secret room can never be undone by a stale lookup.
+      if (ownerRef.current === capturedOwner && (!result.me || result.me === capturedOwner)) {
+        setSecretUnreadCount(secretUnreadCount(result.rooms), revision);
+      }
+      return result;
+    };
     // Silent music invites arrive as a small suppress event just
     // before the music state. Remember those invite ids so the
     // local banner stays quiet on a phone with no push token.
     const suppressedMusicInvites = new Set<string>();
     const seenSocketMessages = new Set<string>();
-    const capturedOwner = owner;
     const socket = connectRoomSocket(event => {
       if (ownerRef.current !== capturedOwner) return;
       const suppress = event as { type?: string; inviteId?: string };
